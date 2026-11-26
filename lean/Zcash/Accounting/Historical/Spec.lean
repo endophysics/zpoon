@@ -16,9 +16,10 @@ def SourceMoney (consensus : Consensus) (value : Int) : Prop :=
 def SourceSignedMoney (consensus : Consensus) (value : Int) : Prop :=
   -consensus.subsidy.maxMoney ≤ value ∧ value ≤ consensus.subsidy.maxMoney
 
-def SourceSignedPoolAmounts (consensus : Consensus) (transparent sprout sapling orchard : Int) : Prop :=
+def SourceSignedPoolAmounts (consensus : Consensus) (transparent sprout sapling orchard ironwood : Int) : Prop :=
   SourceSignedMoney consensus transparent ∧ SourceSignedMoney consensus sprout ∧
-    SourceSignedMoney consensus sapling ∧ SourceSignedMoney consensus orchard
+    SourceSignedMoney consensus sapling ∧ SourceSignedMoney consensus orchard ∧
+      SourceSignedMoney consensus ironwood
 
 def sourceHalving (consensus : Consensus) (height : Nat) : Nat :=
   let subsidy := consensus.subsidy

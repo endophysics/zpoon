@@ -10,9 +10,10 @@ def moneyRange (consensus : Consensus) (value : Int) : Bool :=
 def signedMoneyRange (consensus : Consensus) (value : Int) : Bool :=
   -consensus.subsidy.maxMoney ≤ value && value ≤ consensus.subsidy.maxMoney
 
-@[inline] def signedPoolAmounts (consensus : Consensus) (transparent sprout sapling orchard : Int) : Bool :=
+@[inline] def signedPoolAmounts (consensus : Consensus) (transparent sprout sapling orchard ironwood : Int) : Bool :=
   signedMoneyRange consensus transparent && signedMoneyRange consensus sprout &&
-    signedMoneyRange consensus sapling && signedMoneyRange consensus orchard
+    signedMoneyRange consensus sapling && signedMoneyRange consensus orchard &&
+      signedMoneyRange consensus ironwood
 
 def checkedSignedAdd (consensus : Consensus) (left right : Int) : Option Int :=
   let total := left + right
@@ -43,24 +44,31 @@ def transactionValueOut (consensus : Consensus) (transaction : Transaction) : Op
   let sapling := if transaction.saplingBalance < 0 then -transaction.saplingBalance else 0
   let withSprout ← checkedAdd consensus transparent sprout
   let withSapling ← checkedAdd consensus withSprout sapling
-  match transaction.orchard with
-  | none => some withSapling
-  | some bundle => checkedAdd consensus withSapling (max (-bundle.valueBalance) 0)
+  let withOrchard ← match transaction.orchard with
+    | none => some withSapling
+    | some bundle => checkedAdd consensus withSapling (max (-bundle.valueBalance) 0)
+  match transaction.ironwood with
+  | none => some withOrchard
+  | some bundle => checkedAdd consensus withOrchard (max (-bundle.valueBalance) 0)
 
 def transactionShieldedIn (consensus : Consensus) (transaction : Transaction) : Option Int := do
   let sprout ← sumMoney consensus (transaction.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew)
   let sapling := if transaction.saplingBalance > 0 then transaction.saplingBalance else 0
   let withSapling ← checkedAdd consensus sprout sapling
-  match transaction.orchard with
-  | none => some withSapling
-  | some bundle => checkedAdd consensus withSapling (max bundle.valueBalance 0)
+  let withOrchard ← match transaction.orchard with
+    | none => some withSapling
+    | some bundle => checkedAdd consensus withSapling (max bundle.valueBalance 0)
+  match transaction.ironwood with
+  | none => some withOrchard
+  | some bundle => checkedAdd consensus withOrchard (max bundle.valueBalance 0)
 
 /-- Zebra's signed coinbase output coordinate: transparent outputs less the
-complete Sapling and Orchard value balances. -/
+complete Sapling, Orchard, and Ironwood value balances. -/
 def coinbaseOutputValue (consensus : Consensus) (coinbase : Transaction) : Option Int := do
   let transparent ← outputValue consensus coinbase
   let sapling ← checkedSignedSub consensus transparent coinbase.saplingBalance
-  checkedSignedSub consensus sapling (Zcash.Pools.Orchard.Historical.balance coinbase.orchard)
+  let orchard ← checkedSignedSub consensus sapling (Zcash.Pools.Orchard.Historical.balance coinbase.orchard)
+  checkedSignedSub consensus orchard (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)
 
 /-- Apply the lockbox debit one configured output at a time. This retains
 Zebra's checked subtraction order rather than relying on an aggregate rewrite. -/

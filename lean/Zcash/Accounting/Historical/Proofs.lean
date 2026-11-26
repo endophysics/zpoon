@@ -10,16 +10,17 @@ theorem checkedChainPoolsAt_source (profile : Profile) (height : Nat) :
     checkedChainPoolsAt profile height = true ↔ SourceZebraPoolScope profile height := by
   simp only [checkedChainPoolsAt, SourceZebraPoolScope, Bool.and_eq_true, activeAt, sourceActiveAt]
 
-theorem signedPoolAmounts_source (consensus : Consensus) (transparent sprout sapling orchard : Int) :
-    signedPoolAmounts consensus transparent sprout sapling orchard = true ↔
-      SourceSignedPoolAmounts consensus transparent sprout sapling orchard := by
+theorem signedPoolAmounts_source (consensus : Consensus) (transparent sprout sapling orchard ironwood : Int) :
+    signedPoolAmounts consensus transparent sprout sapling orchard ironwood = true ↔
+      SourceSignedPoolAmounts consensus transparent sprout sapling orchard ironwood := by
   simp [signedPoolAmounts, signedMoneyRange, SourceSignedPoolAmounts, SourceSignedMoney, and_assoc]
 
 /-- Zebra sums transaction value balances; the chain-delta fold sums
 their negatives. The signed amount domain is unchanged by that choice. -/
-theorem sourceSignedPoolAmounts_neg_iff (consensus : Consensus) (transparent sprout sapling orchard : Int) :
-    SourceSignedPoolAmounts consensus (-transparent) (-sprout) (-sapling) (-orchard) ↔
-      SourceSignedPoolAmounts consensus transparent sprout sapling orchard := by
+theorem sourceSignedPoolAmounts_neg_iff (consensus : Consensus)
+    (transparent sprout sapling orchard ironwood : Int) :
+    SourceSignedPoolAmounts consensus (-transparent) (-sprout) (-sapling) (-orchard) (-ironwood) ↔
+      SourceSignedPoolAmounts consensus transparent sprout sapling orchard ironwood := by
   have signed (value : Int) : SourceSignedMoney consensus (-value) ↔ SourceSignedMoney consensus value := by
     unfold SourceSignedMoney
     omega
