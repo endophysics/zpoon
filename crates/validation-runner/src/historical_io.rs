@@ -14,11 +14,45 @@ use std::{
 };
 
 pub(crate) const FRAME_LIMIT: usize = 64 * 1024 * 1024;
-pub(crate) const COMPONENTS: [&str; 10] = [
+pub(crate) const COMPONENTS: [&str; 12] = [
     "headers", "utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors",
     "saplingNullifiers", "historyPeaks", "prefix",
-    "orchardAnchors", "orchardNullifiers",
+    "orchardAnchors", "orchardNullifiers", "ironwoodAnchors", "ironwoodNullifiers",
 ];
+
+fn snapshot_components(state: &Value) -> Result<&'static [&'static str]> {
+    let era = state.get("era").and_then(Value::as_str).context("snapshot era missing")?;
+    let components = match era {
+        "nu6_3" => &COMPONENTS[..],
+        "nu5" | "nu6" | "nu6_1" | "nu6_2" => &COMPONENTS[..10],
+        _ => &COMPONENTS[..8],
+    };
+    if era == "nu6_3" {
+        let root = state.get("ironwoodRoot").and_then(Value::as_str)
+            .context("NU6.3 snapshot omits Ironwood root")?;
+        ensure!(root.len() == 64 && root.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "NU6.3 snapshot has a noncanonical Ironwood root");
+        let frontier = state.get("ironwoodFrontier").and_then(Value::as_str)
+            .context("NU6.3 snapshot omits Ironwood frontier")?;
+        ensure!(frontier.len() % 2 == 0 && frontier.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "NU6.3 snapshot has a noncanonical Ironwood frontier");
+        state.get("ironwoodLeafCount").and_then(Value::as_u64)
+            .context("NU6.3 snapshot omits Ironwood leaf count")?;
+        state.get("ironwoodValueBalance").and_then(Value::as_u64)
+            .context("NU6.3 snapshot omits Ironwood value balance")?;
+        let history = state.get("history").and_then(Value::as_object)
+            .context("NU6.3 snapshot omits history metadata")?;
+        history.get("branchId").and_then(Value::as_u64)
+            .context("NU6.3 history omits branch ID")?;
+        let history_root = history.get("root").and_then(Value::as_str)
+            .context("NU6.3 history omits root")?;
+        ensure!(history_root.len() == 64 && history_root.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "NU6.3 history has a noncanonical root");
+        ensure!(state.get("inactiveComponents") == Some(&json!(["nsm"])),
+            "NU6.3 snapshot must expose Ironwood as active");
+    }
+    Ok(components)
+}
 
 struct StrictValue(Value);
 
@@ -426,14 +460,11 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
     ensure!(begin.get("outcome").and_then(Value::as_str) == Some("snapshot_begin"), "snapshot did not begin");
     let state = begin.get_mut("state").context("snapshot metadata missing")?.take();
     let era = state.get("era").and_then(Value::as_str).context("snapshot era missing")?;
-    let components = if matches!(era, "nu5" | "nu6" | "nu6_1" | "nu6_2") {
-        &COMPONENTS[..]
-    } else {
-        &COMPONENTS[..8]
-    };
+    let components = snapshot_components(&state)?;
     let deferred = state.get("deferredValueBalance").and_then(Value::as_i64)
         .filter(|value| *value >= 0).context("snapshot lacks a nonnegative deferred value balance")?;
-    ensure!(matches!(era, "nu6" | "nu6_1" | "nu6_2") || deferred == 0, "pre-NU6 snapshot has deferred value");
+    ensure!(matches!(era, "nu6" | "nu6_1" | "nu6_2" | "nu6_3") || deferred == 0,
+        "pre-NU6 snapshot has deferred value");
     let tip=state.get("tip").and_then(Value::as_str).context("snapshot tip missing")?;
     ensure!(tip.len()==64 && tip.bytes().all(|byte|byte.is_ascii_hexdigit()), "noncanonical snapshot tip");
     let work=state.get("chainWork").and_then(Value::as_str).context("snapshot chain work must be an exact decimal string")?;
@@ -554,5 +585,26 @@ mod strict_protocol_tests {
             br#"{"receipts":[{"job":{"height":1},"ok":true},{"job":{"height":2},"ok":false}]}"#,
         ).expect("distinct objects may share field names").0;
         assert_eq!(actual, json!({"receipts":[{"job":{"height":1},"ok":true},{"job":{"height":2},"ok":false}]}));
+    }
+
+    #[test]
+    fn nu63_snapshot_requires_ironwood_coordinates() {
+        let mut state = json!({"era":"nu6_3"});
+        let error = snapshot_components(&state).expect_err("missing Ironwood root must fail");
+        assert!(error.to_string().contains("Ironwood root"));
+
+        state = json!({
+            "era":"nu6_3",
+            "ironwoodRoot":"0000000000000000000000000000000000000000000000000000000000000000",
+            "ironwoodFrontier":"",
+            "ironwoodLeafCount":0,
+            "ironwoodValueBalance":0,
+            "history":{"branchId":933566043,"root":"0000000000000000000000000000000000000000000000000000000000000000"},
+            "inactiveComponents":["nsm"],
+        });
+        assert_eq!(
+            snapshot_components(&state).expect("complete NU6.3 snapshot"),
+            &COMPONENTS[..],
+        );
     }
 }

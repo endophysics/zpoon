@@ -22,6 +22,8 @@ use zebra_state::{ReadRequest, ReadResponse, ReadStateService};
 
 const STATE_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const SNAPSHOT_PAGE_ENTRIES: usize = 256;
+const HISTORY_V1_ENTRY_BYTES: usize = 180;
+const HISTORY_V3_ENTRY_BYTES: usize = 326;
 
 #[derive(Clone, Debug)]
 pub struct CommittedBlock {
@@ -39,6 +41,7 @@ pub struct Snapshot<'a> {
     sapling_anchors: &'a BTreeSet<String>,
     sapling_nullifiers: &'a BTreeSet<String>,
     orchard: Option<(&'a BTreeSet<String>, &'a BTreeSet<String>)>,
+    ironwood: Option<(&'a BTreeSet<String>, &'a BTreeSet<String>)>,
     history_peaks: Vec<Value>,
     prefix: &'a [PrefixEntry],
     candidates: &'a [CommittedBlock],
@@ -64,6 +67,10 @@ impl Snapshot<'_> {
         if let Some((anchors, nullifiers)) = self.orchard {
             counts["orchardAnchors"] = json!(anchors.len());
             counts["orchardNullifiers"] = json!(nullifiers.len());
+        }
+        if let Some((anchors, nullifiers)) = self.ironwood {
+            counts["ironwoodAnchors"] = json!(anchors.len());
+            counts["ironwoodNullifiers"] = json!(nullifiers.len());
         }
         counts
     }
@@ -113,6 +120,10 @@ impl Snapshot<'_> {
         if let Some((anchors, nullifiers)) = self.orchard {
             emit_values("orchardAnchors", anchors.iter().cloned().map(Value::String), &mut emit)?;
             emit_values("orchardNullifiers", nullifiers.iter().cloned().map(Value::String), &mut emit)?;
+        }
+        if let Some((anchors, nullifiers)) = self.ironwood {
+            emit_values("ironwoodAnchors", anchors.iter().cloned().map(Value::String), &mut emit)?;
+            emit_values("ironwoodNullifiers", nullifiers.iter().cloned().map(Value::String), &mut emit)?;
         }
         Ok(())
     }
@@ -216,6 +227,24 @@ pub async fn capture<'a>(
     } else {
         None
     };
+    let ironwood = if profile.consensus.activations.nu6_3.is_some_and(|activation| tip.height >= activation) {
+        let ReadResponse::IronwoodTree(Some(actual)) =
+            state_request(read_state, ReadRequest::AnyChainIronwoodTree(tip.hash)).await?
+        else {
+            return Err("Zebra did not expose the active Ironwood tree for its accepted tip".into());
+        };
+        if actual.root() != collector.ironwood.root() || actual.count() != collector.ironwood.count() {
+            return Err("Zebra Ironwood tree differs from the canonical raw replay".into());
+        }
+        metadata["ironwoodRoot"] = json!(orchard_root_display(actual.root()));
+        metadata["ironwoodFrontier"] = json!(hex::encode(super::nu5_primitives::orchard_frontier_bytes(&actual)?));
+        metadata["ironwoodLeafCount"] = json!(actual.count());
+        metadata["ironwoodValueBalance"] = json!(u64::from(pools.ironwood_amount()));
+        metadata["inactiveComponents"] = json!(["nsm"]);
+        Some((&collector.ironwood_anchors, &collector.ironwood_nullifiers))
+    } else {
+        None
+    };
     Ok(Snapshot {
         metadata,
         headers: &collector.headers,
@@ -225,6 +254,7 @@ pub async fn capture<'a>(
         sapling_anchors: &collector.sapling_anchors,
         sapling_nullifiers: &collector.sapling_nullifiers,
         orchard,
+        ironwood,
         history_peaks,
         prefix,
         candidates,
@@ -320,6 +350,9 @@ pub(super) struct Collector {
     orchard: zebra_chain::orchard::tree::NoteCommitmentTree,
     orchard_anchors: BTreeSet<String>,
     orchard_nullifiers: BTreeSet<String>,
+    ironwood: zebra_chain::orchard::tree::NoteCommitmentTree,
+    ironwood_anchors: BTreeSet<String>,
+    ironwood_nullifiers: BTreeSet<String>,
     history: Option<NonEmptyHistoryTree>,
     history_leaf_count: u64,
     candidate_count: usize,
@@ -343,6 +376,9 @@ struct TrackedUtxo {
 
 impl Collector {
     pub(super) fn new(network: &Network) -> Self {
+        let ironwood = zebra_chain::orchard::tree::NoteCommitmentTree::default();
+        let mut ironwood_anchors = BTreeSet::new();
+        ironwood_anchors.insert(orchard_root_display(ironwood.root()));
         Self {
             network: network.clone(),
             tip: None,
@@ -358,6 +394,9 @@ impl Collector {
             orchard: Default::default(),
             orchard_anchors: BTreeSet::new(),
             orchard_nullifiers: BTreeSet::new(),
+            ironwood,
+            ironwood_anchors,
+            ironwood_nullifiers: BTreeSet::new(),
             history: None,
             history_leaf_count: 0,
             candidate_count: 0,
@@ -445,6 +484,9 @@ impl Collector {
             for nullifier in transaction.orchard_nullifiers() {
                 self.orchard_nullifiers.insert(hex::encode(reverse_bytes(<[u8; 32]>::from(nullifier))));
             }
+            for nullifier in transaction.ironwood_nullifiers() {
+                self.ironwood_nullifiers.insert(hex::encode(reverse_bytes(<[u8; 32]>::from(nullifier))));
+            }
         }
 
         for commitment in block.sprout_note_commitments() {
@@ -481,7 +523,11 @@ impl Collector {
             }
         }
         let orchard_root = self.orchard.root();
-        let ironwood_root = zebra_chain::orchard::tree::NoteCommitmentTree::default().root();
+        for commitment in block.ironwood_note_commitments() {
+            self.ironwood.append(commitment).map_err(|error| format!("appending Ironwood commitment: {error}"))?;
+        }
+        self.ironwood_anchors.insert(orchard_root_display(self.ironwood.root()));
+        let ironwood_root = self.ironwood.root();
 
         let roots = BlockCommitmentTreeRoots {
             sapling: &sapling_root,
@@ -523,16 +569,23 @@ impl Collector {
         let Some(history) = self.history.as_ref() else {
             return Ok(Vec::new());
         };
-        let nu5 = NetworkUpgrade::Nu5.activation_height(&self.network)
-            .is_some_and(|activation| history.current_height() >= activation);
+        let upgrade = NetworkUpgrade::current(&self.network, history.current_height());
         history
             .peaks()
             .iter()
             .map(|(index, entry)| {
+                let entry = match upgrade {
+                    NetworkUpgrade::Heartwood | NetworkUpgrade::Canopy => entry_hex(entry)?,
+                    NetworkUpgrade::Nu5
+                    | NetworkUpgrade::Nu6
+                    | NetworkUpgrade::Nu6_1
+                    | NetworkUpgrade::Nu6_2 => super::nu5_primitives::historical_history_entry_hex(entry, true)?,
+                    NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => history_v3_entry_hex(entry)?,
+                    _ => return Err(format!("history tree exists at unsupported upgrade {upgrade:?}")),
+                };
                 Ok(json!({
                     "index": index,
-                    "entry": if nu5 { super::nu5_primitives::historical_history_entry_hex(entry, true)? }
-                             else { entry_hex(entry)? },
+                    "entry": entry,
                 }))
             })
             .collect()
@@ -624,28 +677,41 @@ fn orchard_root_display(root: zebra_chain::orchard::tree::Root) -> String {
 
 
 fn entry_hex(entry: &Entry) -> Result<String, String> {
+    history_entry_hex(entry, HISTORY_V1_ENTRY_BYTES, "original V1")
+}
+
+fn history_v3_entry_hex(entry: &Entry) -> Result<String, String> {
+    history_entry_hex(entry, HISTORY_V3_ENTRY_BYTES, "NU6.3 V3")
+}
+
+fn history_entry_hex(entry: &Entry, width: usize, version: &str) -> Result<String, String> {
+    let bytes = history_entry_bytes(entry)?;
+    // `Entry` is stored at Zebra's maximum width. Older entries must have a
+    // zero tail, while V3 occupies the full 326-byte pinned cache width.
+    let (historical, inactive) = bytes
+        .split_at_checked(width)
+        .ok_or_else(|| format!("history peak is shorter than the {version} entry width"))?;
+    if inactive.iter().any(|byte| *byte != 0) {
+        return Err(format!("history peak contains nonzero data beyond its {version} entry width"));
+    }
+    Ok(hex::encode(historical))
+}
+
+fn history_entry_bytes(entry: &Entry) -> Result<Vec<u8>, String> {
     let value = serde_json::to_value(entry).map_err(|error| format!("serializing history peak: {error}"))?;
-    let bytes = value
+    value
         .get("inner")
         .and_then(Value::as_array)
         .ok_or_else(|| "history peak did not expose its canonical entry bytes".to_owned())?
         .iter()
         .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok()))
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| "history peak contains a non-byte entry value".to_owned())?;
-    // Original zcashd V1 entries occupy 180 bytes. Zebra's maximum buffer also
-    // reserves inactive NU5/NU6.3 fields; they must be zero before NU5.
-    let (historical, inactive) = bytes.split_at_checked(180)
-        .ok_or("history peak is shorter than the original V1 entry")?;
-    if inactive.iter().any(|byte| *byte != 0) {
-        return Err("history peak contains nonzero post-Canopy entry data".into());
-    }
-    Ok(hex::encode(historical))
+        .ok_or_else(|| "history peak contains a non-byte entry value".to_owned())
 }
 
 #[cfg(test)]
 mod history_entry_tests {
-    use super::{entry_hex, Entry};
+    use super::{entry_hex, history_entry_bytes, history_v3_entry_hex, Entry, HISTORY_V3_ENTRY_BYTES};
 
     #[test]
     fn history_entry_matches_original_v1_width() {
@@ -666,6 +732,14 @@ mod history_entry_tests {
         raw[180] = 1;
         let native = Entry::from_raw_bytes_padded(&raw);
         assert!(entry_hex(&native).is_err());
+    }
+
+    #[test]
+    fn history_entry_matches_v3_padded_cache_width() {
+        let historical = vec![0xa5; HISTORY_V3_ENTRY_BYTES];
+        let native = Entry::from_raw_bytes_padded(&historical);
+        assert_eq!(history_entry_bytes(&native).expect("native V3 entry bytes").len(), HISTORY_V3_ENTRY_BYTES);
+        assert_eq!(history_v3_entry_hex(&native).expect("V3 history projection"), hex::encode(historical));
     }
 }
 
