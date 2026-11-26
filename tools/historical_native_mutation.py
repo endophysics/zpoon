@@ -6,6 +6,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
 import time
 from typing import Any
 
@@ -308,18 +309,36 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
     return responses[0], {"receipts": receipts, "targetIndex": target_index, "target": target}
 
 
-def _build_candidate(candidate: Path, target: Path, output: Path, commands: list[dict]) -> Path:
-    require(not target.is_relative_to(candidate) and not candidate.is_relative_to(target),
-            "candidate Rust source and Cargo target must be separate")
+def _build_candidate(candidate: Path, target: Path, reference: Path, output: Path, commands: list[dict]) -> Path:
+    require(not any(path.is_relative_to(other) for path, other in
+                    ((target, candidate), (candidate, target), (reference, target))),
+            "candidate Rust source, Cargo target, and baseline executable must be separate")
     cargo = os.environ.get("ZPOON_CARGO", "cargo")
-    manifest = candidate / "crates/offline-native/Cargo.toml"
-    argv = ["env", f"CARGO_TARGET_DIR={target}", cargo, "build", "--offline", "--locked", "--release",
-            "--manifest-path", str(manifest), "--bin", "historical-canopy-reference"]
-    _, _, status = run_bounded(candidate / "crates/offline-native", output, "build-candidate", argv,
-                              commands, seconds=900, memory_mib=4096, check=False)
+    package = candidate / "crates/offline-native"
+    release = target / "release"
+    # Cargo may reuse registry dependencies, including the expensive bundled
+    # RocksDB archive. Copy compilations into a private target, never symlink
+    # or hard-link them, and remove the selected package before recompiling.
+    release.mkdir(parents=True)
+    for component in (".fingerprint", "build", "deps"):
+        shutil.copytree(reference.parent / component, release / component)
+    cargo_target = ["env", f"CARGO_TARGET_DIR={target}", cargo]
+    run_bounded(package, output, "clean-candidate-package",
+                [*cargo_target, "clean", "--release", "--package", "offline-native"],
+                commands, seconds=60, memory_mib=4096)
+    program = release / "historical-canopy-reference"
+    argv = [*cargo_target, "build", "--offline", "--locked", "--release", "--bin", program.name,
+            "--message-format=json-render-diagnostics"]
+    _, stdout, status = run_bounded(package, output, "build-candidate", argv, commands,
+                                   seconds=900, memory_mib=4096, check=False)
     if status != 0:
         raise InvalidMutation(f"candidate native executable did not build (exit {status})")
-    return target / "release/historical-canopy-reference"
+    artifacts = [item for item in _json_lines(stdout)
+                 if item.get("reason") == "compiler-artifact" and item.get("executable") == str(program)]
+    if len(artifacts) != 1 or artifacts[0].get("fresh") is not False or (
+            artifacts[0]["target"]["src_path"] != str(package / "src/historical/main.rs")):
+        raise InvalidMutation("Cargo did not compile the selected provider from mutated source")
+    return program
 
 
 def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
@@ -355,7 +374,7 @@ def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
         verify_vendor(root, pin["revision"])
         row.update(baseline=baseline, baselineReceipt=receipt, candidate={})
         with isolated_rust(root, output, (MAINNET_FUNDING_CAP_EDIT,), row) as (candidate, target):
-            mutant = _build_candidate(candidate, target, output, row["commands"])
+            mutant = _build_candidate(candidate, target, Path(reference["path"]), output, row["commands"])
             row["mutantExecutable"] = identity(mutant, executable=True)
             require(unchanged(frozen), "profile test inputs changed before the candidate ran")
             differences = []
@@ -477,7 +496,7 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
                            "projection": baseline_projection, "execution": baseline_execution}
 
         with isolated_rust(root, output, (experiment.edit,), row) as (candidate, target):
-            mutant = _build_candidate(candidate, target, output, row["commands"])
+            mutant = _build_candidate(candidate, target, reference, output, row["commands"])
             row["mutantExecutable"] = identity(mutant, executable=True)
             require(unchanged(frozen), "native mutation inputs changed before candidate execution")
             mutant_argv = _provider_argv(mutant, profile, prefix, fhs)

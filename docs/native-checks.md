@@ -28,6 +28,12 @@ cargo +1.91.0 install cargo-fuzz --version 0.13.1 --locked
 cargo fetch --locked --manifest-path fuzz/Cargo.toml
 ```
 
+Native mutation checks copy dependencies from the just-built reference
+provider's Cargo target into a separate target. They remove the copied
+`offline-native` artifacts and require Cargo to recompile the mutated provider.
+This keeps the bundled RocksDB build out of each experiment without sharing
+mutable build outputs or reusing the executable under test.
+
 Historical inputs contain `bin/{historical-era-legacy,historical-era-modern}`,
 `parameters/`, `corpora/{fast,canopy,nu5,nu5-sprout,nu6,nu61,nu62,mainnet}/`, and `sources/`. The two zcashd
 adapters require their original configured SDKs and runtime libraries.
