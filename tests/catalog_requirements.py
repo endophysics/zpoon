@@ -45,7 +45,7 @@ class CatalogRequirements(unittest.TestCase):
             (source for source in sources if source["kind"].startswith("protocol_")),
             key=lambda source: source["line_start"],
         )
-        self.assertEqual(len(protocol), 131)
+        self.assertEqual(len(protocol), 151)
         self.assertTrue(all(
             left["line_end"] < right["line_start"]
             for left, right in zip(protocol, protocol[1:])
@@ -176,15 +176,14 @@ class CatalogRequirements(unittest.TestCase):
             "nu62-public-parameters", "nu62-restriction-continuity", "nu62-fixed-circuit",
             "nu62-orchard-key-separation", "nu62-key-separation", "nu62-canonical-proof-length",
             "nu62-orchard-length-guard", "nu62-retained-note-spend", "nu62-v4-v5-authorization",
-            "nu62-v6-disabled", "nu62-history-transition", "nu62-exact-coinbase-deferred",
-            "nu62-receipt-bindings", "nu62-nu63-boundary",
-            "nu62-mainnet-funding-profile", "nu62-mainnet-funding-initialization",
+            "nu62-v6-preactivation", "nu62-history-transition", "nu62-exact-coinbase-deferred",
+            "nu62-receipt-bindings",
         })
         family_owners = {
             family: {row["id"] for row in scenarios.values() if family in row["required_families"]}
             for family in ("nu5-accepted-height", "nu5-nu6-boundary", "nu6-exact-claim",
                            "nu6-cutoff-false-height", "nu61-deferred-net-change", "nu62-boundary",
-                           "nu62-nu63-boundary")
+                           "nu62-nu63-boundary", "nu63-nu7-capability")
         }
         self.assertEqual(family_owners, {
             "nu5-accepted-height": {"scenario:nu5-funded-sprout"},
@@ -193,14 +192,15 @@ class CatalogRequirements(unittest.TestCase):
             "nu6-cutoff-false-height": {"scenario:nu6-historical-composition"},
             "nu61-deferred-net-change": {"scenario:nu61-historical-composition"},
             "nu62-boundary": set(),
-            "nu62-nu63-boundary": {"scenario:nu62-historical-composition"},
+            "nu62-nu63-boundary": set(),
+            "nu63-nu7-capability": {"scenario:nu63-historical-composition"},
         })
         recent_curated = {
             (group["domain"], group["obligation"], group["role"]): group["cases"]
             for group in scenarios["scenario:historical-adversarial"]["neutral_campaign"]["curated"]
             if group["obligation"] in {
                 "obligation:nu61:activation-and-branch",
-                "obligation:nu63:unsupported-capability",
+                "obligation:nu7:unsupported-capability",
                 "obligation:nu62:activation-and-branch",
                 "obligation:nu62:orchard-proof-length",
                 "obligation:nu62:contextual-commitment-transition",
@@ -216,8 +216,8 @@ class CatalogRequirements(unittest.TestCase):
             ("upgrade", "obligation:nu61:activation-and-branch", "negative"): [
                 "upgrade-nu61-rejects-embedded-previous-branch",
             ],
-            ("upgrade", "obligation:nu63:unsupported-capability", "capability"): [
-                "upgrade-nu63-cutoff-no-native-dispatch", "upgrade-nu63-false-height-no-native-dispatch",
+            ("upgrade", "obligation:nu7:unsupported-capability", "capability"): [
+                "upgrade-nu7-cutoff-no-native-dispatch", "upgrade-nu7-false-height-no-native-dispatch",
             ],
             ("upgrade", "obligation:nu62:activation-and-branch", "positive"): [
                 "upgrade-nu62-predecessor", "upgrade-context-at-nu62", "upgrade-context-after-nu62",
@@ -312,9 +312,8 @@ class CatalogRequirements(unittest.TestCase):
                 ("atlas/source/zcash-zips-source/zips/zip-0200.rst:119-146", "697911858147cde7755cc63d5d2ee038ee02168b38ba24e0a205c62b2c7a365b"),
                 ("atlas/source/zcash-zips-source/zips/zip-0225.rst:39-63", "7a83b4b57af8487dae2599b0a8627d6d9c182279aa6a036cddfc1b71f60570f5"),
             ],
-            "obligation:nu63:unsupported-capability": [
-                ("atlas/source/zcash-zips-source/zips/zip-0258.md:64-70", "51f395aedad947263f9f0d58ffc373c94a8dffdd1d16da5671fd07dc79d92de9"),
-                ("atlas/source/zcash-zips-source/zips/zip-0258.md:85-104", "b6647fda12d8fdddf30b87e67c961b132fe17a27fc193f0d869c10856c60edc4"),
+            "obligation:nu7:unsupported-capability": [
+                ("atlas/source/zcash-zips-source/zips/zip-0259.md:102-113", "75b35bbdfcf0ab45d28d2cbfa8bf33105e9d4b71bb1eddcbb6fc7e036894f821"),
             ],
             "obligation:nu62:peer-metadata": [
                 ("atlas/source/zcash-zips-source/zips/zip-0257.md:114-120", "64a4ee0f61f77aa1551367022ae252c2040cafbea25364ab5e7a1006a2ca1940"),
@@ -380,12 +379,12 @@ class CatalogRequirements(unittest.TestCase):
             self.assertIn(source_id, rules[rule_id]["source_refs"])
             self.assertIn("scenario:nu6-historical-composition", rules[rule_id]["scenarios"])
 
-    def test_historical_upgrade_graph_moves_the_cutoff_to_nu63_with_atomic_owners(self) -> None:
+    def test_historical_upgrade_graph_moves_the_cutoff_to_nu7_with_atomic_owners(self) -> None:
         obligations = {row["id"] for row in self.catalog["obligations"]}
         historical = {
             "obligation:nu61:activation-and-branch",
             "obligation:nu62:activation-and-branch",
-            "obligation:nu63:unsupported-capability",
+            "obligation:nu7:unsupported-capability",
             "obligation:nu62:peer-metadata",
             "obligation:nu61:checked-net-deferred",
             "obligation:nu61:exact-disbursement-occurrences",
@@ -402,11 +401,12 @@ class CatalogRequirements(unittest.TestCase):
         self.assertTrue(historical <= obligations)
         self.assertNotIn("obligation:nu61:unsupported-lockbox-boundary", obligations)
         self.assertNotIn("obligation:nu62:unsupported-capability", obligations)
+        self.assertNotIn("obligation:nu63:unsupported-capability", obligations)
 
         rules = {row["id"]: row for row in self.catalog["rules"]}
         self.assertEqual(rules["rule:upgrades:nu61-deployment"]["owner"], "Zcash.Upgrades")
         self.assertEqual(rules["rule:upgrades:nu62-deployment"]["owner"], "Zcash.Upgrades")
-        self.assertEqual(rules["rule:upgrades:nu63-capability"]["owner"], "Zcash.Upgrades")
+        self.assertEqual(rules["rule:upgrades:nu7-capability"]["owner"], "Zcash.Upgrades")
         accounting = rules["rule:accounting:nu61-funding-and-deferred"]
         self.assertEqual(accounting["owner"], "Zcash.Accounting")
         self.assertTrue({
@@ -451,7 +451,7 @@ class CatalogRequirements(unittest.TestCase):
             {operation_id: operations[operation_id]["revision"] for operation_id in (
                 "operation:upgrades:nu61-deployment",
                 "operation:upgrades:nu62-deployment",
-                "operation:upgrades:nu63-capability",
+                "operation:upgrades:nu7-capability",
                 "operation:accounting:nu61-checked-net-deferred",
                 "operation:accounting:nu61-output-occurrences",
                 "operation:orchard:nu61-temporary-restriction",
@@ -460,7 +460,7 @@ class CatalogRequirements(unittest.TestCase):
             {
                 "operation:upgrades:nu61-deployment": "historical-nu61",
                 "operation:upgrades:nu62-deployment": "historical-nu62",
-                "operation:upgrades:nu63-capability": "historical-nu62",
+                "operation:upgrades:nu7-capability": "historical-nu63",
                 "operation:accounting:nu61-checked-net-deferred": "historical-nu61",
                 "operation:accounting:nu61-output-occurrences": "historical-nu61",
                 "operation:orchard:nu61-temporary-restriction": "historical-nu62",

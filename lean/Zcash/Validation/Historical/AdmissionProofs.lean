@@ -154,18 +154,27 @@ private theorem bip34_success_source (height : Nat) (coinbase : Transaction)
 
 private theorem coinbase_bundles_success_source (era : Era) (coinbase : Transaction)
     (emptyBundles : coinbase.joinSplits.isEmpty && coinbase.saplingSpends.isEmpty = true)
-    (orchardSpends : !Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard = true)
+    (coinbaseFlags : (!Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard &&
+      (!era.hasIronwood || coinbase.orchard.isNone) &&
+      coinbase.ironwood.all (fun bundle => !bundle.enableSpends)) = true)
     (permitted : ((era = .heartwood || era = .canopy) || era.hasOrchard) ||
       !hasSaplingBundle coinbase = true) :
     SourceCoinbaseBundles era coinbase := by
+  simp only [Bool.and_eq_true] at coinbaseFlags
   have noOrchardInputs : Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard = false := by
-    cases inputs : Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard <;>
-      simp [inputs] at orchardSpends ⊢
+    simpa using coinbaseFlags.1.1
+  have noOrchard : era.hasIronwood = true → coinbase.orchard = none := by
+    intro active
+    simpa [active] using coinbaseFlags.1.2
+  have noIronwoodSpends : ∀ bundle, coinbase.ironwood = some bundle → bundle.enableSpends = false := by
+    have flags := coinbaseFlags.2
+    cases present : coinbase.ironwood <;> simp_all
   cases joins : coinbase.joinSplits <;> cases spends : coinbase.saplingSpends <;>
     simp [joins, spends] at emptyBundles
   cases commitments : coinbase.saplingCommitments <;> cases era <;>
     simp [Era.hasOrchard, SourceCoinbaseBundles, joins, spends, commitments, hasSaplingBundle,
-      Zcash.Pools.Sapling.hasBundle, noOrchardInputs] at permitted ⊢
+      Zcash.Pools.Sapling.hasBundle, noOrchardInputs, noOrchard, noIronwoodSpends] at permitted ⊢
+    <;> exact ⟨noOrchard, noIronwoodSpends⟩
 
 private theorem founder_satisfied_source (consensus : Consensus) (height : Nat) (coinbase : Transaction)
     (accepted : founderSatisfied (rewardsAt consensus height) consensus.subsidy height coinbase = true) :
@@ -189,22 +198,20 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
   have binding := prepareBlock_success_binding state block receivedAt prepared accepted
   have transactionsSource := prepareBlock_success_transactions state block receivedAt prepared accepted
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none =>
-      cases unsupported : activeAt state.profile.consensus.activations.nu6_2 (state.height + 1) <;>
-        simp [prepareBlock, selectAt_next, activation, unsupported] at accepted
+  | none => simp [prepareBlock, selectAt_next, activation] at accepted
   | some era =>
-    have supported : era ≠ .unsupportedNu6_3 := by
+    have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
       subst era
       simp [prepareBlock, selectAt_next, activation] at accepted
     have domain : SourceSupportedNext state.profile.consensus state.height era := by
       refine ⟨supported, ?_⟩
-      cases schedule : state.profile.consensus.activations.nu6_3 with
+      cases schedule : state.profile.consensus.activations.nu7 with
       | none => exact True.intro
       | some cutoff =>
           apply Nat.lt_of_not_ge
           intro tooLate
-          have active : activeAt state.profile.consensus.activations.nu6_3 (state.height + 1) = true := by
+          have active : activeAt state.profile.consensus.activations.nu7 (state.height + 1) = true := by
             simp [activeAt, schedule, tooLate]
           cases valid : validActivations state.profile.consensus.activations
           · simp [eraAt, valid] at activation
@@ -216,8 +223,9 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
       rcases accepted with ⟨shape, headers, bip30, checked,
-        coinbaseChecked, bip34Checked, emptyBundles, orchardSpends, permittedBundles, founders,
-        orchardNullifiers, orchardKnown, _, folded, ordinaryChecked, remaining⟩
+        coinbaseChecked, bip34Checked, emptyBundles, coinbaseFlags, permittedBundles, founders,
+        orchardNullifiers, orchardAdded, orchardKnown, ironwoodNullifiers, ironwoodAdded,
+        ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
       cases amount : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [amount] at remaining
       | some value =>
@@ -225,50 +233,55 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
             require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
           cases reward : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value ordinaryChecked.fees with
+              state.profile.consensus (state.height + 1) value folded.fees with
           | none => simp [reward] at remaining
           | some result =>
               obtain ⟨claim, deferredNetChange⟩ := result
               cases claim with
               | false => simp [reward, require] at remaining
               | true =>
-                  by_cases capacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
+                  by_cases orchardCapacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
                     state.orchard.current.leafCount +
-                      ordinary.foldl (init := Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard)
-                        (fun count transaction =>
-                          count + Zcash.Pools.Orchard.Historical.actionCount transaction.orchard) ≤ 2 ^ 32
-                  · simp [reward, require, capacity] at remaining
-                    rcases remaining with ⟨ordinaryRun, subsidy, orchardCapacity, equal⟩
-                    have sourceShape : SourceBlockShape block := by
-                      rw [SourceBlockShape, ← source_no_duplicates_iff, source_no_duplicates_matches]
-                      simpa [transactions, and_assoc] using (require_success _ _).mp shape
-                    have sourceHeader := headerChecks_success_source state block receivedAt headers
-                    have sourceCoinbase := coinbase_shape_success_source coinbase
-                      ((require_success _ _).mp coinbaseChecked)
-                    have sourceBip34 := bip34_success_source (state.height + 1) coinbase
-                      ((require_success _ _).mp bip34Checked)
-                    have permittedBundles' :
-                        ((era = .heartwood || era = .canopy) || era.hasOrchard) ||
-                          !hasSaplingBundle coinbase = true := by
-                      cases era <;> simpa [Era.hasOrchard, policy] using
-                        (require_success _ _).mp permittedBundles
-                    have sourceBundles := coinbase_bundles_success_source era coinbase
-                      ((require_success _ _).mp emptyBundles) ((require_success _ _).mp orchardSpends)
-                      permittedBundles'
-                    have sourceFounders := founder_satisfied_source state.profile.consensus (state.height + 1) coinbase
-                      ((require_success _ _).mp founders)
-                    obtain ⟨sourceDelta, sourceClaim⟩ := checkedCoinbaseClaimAndDelta_source
-                      state.profile.consensus (state.height + 1) value ordinaryChecked.fees (by simpa [policy] using reward)
-                    have contexts : ∀ transaction ∈ block.transactions,
-                        SourceTransactionContext state.profile.consensus (state.height + 1) transaction := by
-                      intro transaction member
-                      have source := transactionsSource transaction (by simpa [binding.2.1] using member)
-                      exact source.1
-                    refine ⟨by simp [activation], domain, sourceHeader, sourceShape, contexts, sourceDelta,
-                      ⟨coinbase, ordinary, transactions, sourceCoinbase, sourceBip34, sourceBundles,
-                        sourceFounders, value, ?_, sourceClaim⟩, ?_⟩
-                    · simpa only [source_coinbase_output_value_matches] using amount
-                    · simpa [SourceOrchardTreeCapacity, policy, transactions] using capacity
-                  · simp [reward, require, capacity] at remaining
+                      ordinary.foldl (fun count tx => count + Zcash.Pools.Orchard.Historical.actionCount tx.orchard)
+                        (Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard) ≤ 2 ^ 32
+                  · by_cases ironwoodCapacity : (policy state.profile.consensus (state.height + 1) era).ironwood = false ∨
+                      state.ironwood.current.leafCount +
+                        ordinary.foldl (fun count tx => count + Zcash.Pools.Orchard.Historical.actionCount tx.ironwood)
+                          (Zcash.Pools.Orchard.Historical.actionCount coinbase.ironwood) ≤ 2 ^ 32
+                    · simp [reward, require, orchardCapacity, ironwoodCapacity] at remaining
+                      subst prepared
+                      have sourceShape : SourceBlockShape block := by
+                        rw [SourceBlockShape, ← source_no_duplicates_iff, source_no_duplicates_matches]
+                        simpa [transactions, and_assoc] using (require_success _ _).mp shape
+                      have sourceHeader := headerChecks_success_source state block receivedAt headers
+                      have sourceCoinbase := coinbase_shape_success_source coinbase
+                        ((require_success _ _).mp coinbaseChecked)
+                      have sourceBip34 := bip34_success_source (state.height + 1) coinbase
+                        ((require_success _ _).mp bip34Checked)
+                      have permittedBundles' :
+                          ((era = .heartwood || era = .canopy) || era.hasOrchard) ||
+                            !hasSaplingBundle coinbase = true := by
+                        cases era <;> simpa [Era.hasOrchard, policy] using
+                          (require_success _ _).mp permittedBundles
+                      have sourceBundles := coinbase_bundles_success_source era coinbase
+                        ((require_success _ _).mp emptyBundles)
+                        (by simpa [policy] using (require_success _ _).mp coinbaseFlags)
+                        permittedBundles'
+                      have sourceFounders := founder_satisfied_source state.profile.consensus (state.height + 1) coinbase
+                        ((require_success _ _).mp founders)
+                      obtain ⟨sourceDelta, sourceClaim⟩ := checkedCoinbaseClaimAndDelta_source
+                        state.profile.consensus (state.height + 1) value folded.fees (by simpa [policy] using reward)
+                      have contexts : ∀ transaction ∈ block.transactions,
+                          SourceTransactionContext state.profile.consensus (state.height + 1) transaction := by
+                        intro transaction member
+                        exact (transactionsSource transaction member).1
+                      refine ⟨by simp [activation], domain, sourceHeader, sourceShape, contexts, sourceDelta,
+                        ⟨coinbase, ordinary, transactions, sourceCoinbase, sourceBip34, sourceBundles,
+                          sourceFounders, value, ?_, sourceClaim⟩, ?_, ?_⟩
+                      · simpa only [source_coinbase_output_value_matches] using amount
+                      · simpa [SourceOrchardTreeCapacity, policy, transactions] using orchardCapacity
+                      · simpa [SourceIronwoodTreeCapacity, policy, transactions] using ironwoodCapacity
+                    · simp [reward, require, orchardCapacity, ironwoodCapacity] at remaining
+                  · simp [reward, require, orchardCapacity] at remaining
 
 end Zcash.Validation.Historical

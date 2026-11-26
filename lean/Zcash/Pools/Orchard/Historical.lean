@@ -4,12 +4,12 @@ namespace Zcash.Pools.Orchard.Historical
 
 open Zcash.Types
 
-/-- The historical Orchard verifier has two supported circuit revisions. The
-next revision is deliberately absent: it is a capability boundary rather than
-a fallback verifier choice. -/
+/-- The historical Orchard verifier has three supported circuit revisions.
+The post-NU6.3 revision applies to both Orchard and Ironwood Actions. -/
 inductive CircuitRevision where
   | insecurePreNu62
   | fixedPostNu62
+  | postNu63
   deriving DecidableEq, BEq
 
 /-- Contextual Action fields in serialization order. Proofs, ciphertexts and
@@ -26,8 +26,10 @@ structure Bundle where
   valueBalance : Int
   anchor : Hash32
   actions : List Action
-  /-- Byte length of the actual serialized Orchard proof field. -/
+  /-- Byte length of this pool's actual serialized proof field. -/
   proofLength : Nat
+  /-- Bit 2 of the wire flags, not the implicit pre-NU6.3 circuit policy. -/
+  enableCrossAddress : Bool := false
   deriving DecidableEq, BEq
 
 /-- ZIP-224, empty depth-32 Sinsemilla tree; interpreted in uint256 display order. -/

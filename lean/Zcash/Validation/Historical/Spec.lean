@@ -24,48 +24,63 @@ def SourceTransactionFormat (era : Era) (transaction : Transaction) : Prop :=
   | .sapling | .blossom | .heartwood | .canopy =>
       transaction.overwintered = true ∧ transaction.version = 4 ∧
         transaction.versionGroupId = 0x892f2085
-  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .unsupportedNu6_3 =>
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 =>
       transaction.overwintered = true ∧
         ((transaction.version = 4 ∧ transaction.versionGroupId = 0x892f2085) ∨
           (transaction.version = 5 ∧ transaction.versionGroupId = 0x26a7270a))
+  | .nu6_3 | .unsupportedNu7 =>
+      transaction.overwintered = true ∧
+        ((transaction.version = 4 ∧ transaction.versionGroupId = 0x892f2085) ∨
+          (transaction.version = 5 ∧ transaction.versionGroupId = 0x26a7270a) ∨
+          (transaction.version = 6 ∧ transaction.versionGroupId = 0xd884b698))
 
-/-- V5 carries the active branch and authorization digest. Every other
-supported projection keeps those fields and the Orchard bundle absent. -/
+/-- V5 and V6 carry the active branch and authorization digest. Only V6 has
+an Ironwood component. Earlier versions carry neither modern digest field. -/
 def SourceBranchAuthorization (era : Era) (transaction : Transaction) : Prop :=
-  if transaction.version = 5 then
-    transaction.consensusBranchId = some (branchId era) ∧ transaction.authDigest.isSome = true ∧
-      transaction.joinSplits = []
-  else
-    transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧ transaction.orchard = none
+  (transaction.version = 6 ∨ transaction.ironwood = none) ∧
+    if transaction.version = 5 ∨ transaction.version = 6 then
+      transaction.consensusBranchId = some (branchId era) ∧ transaction.authDigest.isSome = true ∧
+        transaction.joinSplits = []
+    else transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧ transaction.orchard = none
 
 def SourceOrchardBundle (consensus : Consensus) (transaction : Transaction) : Prop :=
-  Zcash.Pools.Orchard.Historical.SourceBundle consensus.subsidy.maxMoney transaction.orchard
+  Zcash.Pools.Orchard.Historical.SourceBundle consensus.subsidy.maxMoney transaction.orchard ∧
+    ∀ bundle, transaction.orchard = some bundle → bundle.enableCrossAddress = false
 
-/-- The height-selected proof-length rule is independent of the executable
-policy record. Before NU6.2 it is vacuous; from NU6.2 it measures the actual
-serialized proof field of each present Orchard bundle. -/
+def SourceIronwoodBundle (consensus : Consensus) (transaction : Transaction) : Prop :=
+  Zcash.Pools.Orchard.Historical.SourceBundle consensus.subsidy.maxMoney transaction.ironwood
+
+/-- Before NU6.2 the Orchard proof-length rule is vacuous. An Ironwood
+bundle, which can only appear in V6, always carries its own exact length. -/
 def SourceTransactionContext (consensus : Consensus) (height : Nat)
     (transaction : Transaction) : Prop :=
-  activeAt consensus.activations.nu6_2 height = true →
-    Zcash.Pools.Orchard.Historical.SourceCanonicalProofLength transaction.orchard
+  (activeAt consensus.activations.nu6_2 height = true →
+    Zcash.Pools.Orchard.Historical.SourceCanonicalProofLength transaction.orchard) ∧
+  Zcash.Pools.Orchard.Historical.SourceCanonicalProofLength transaction.ironwood ∧
+  (activeAt consensus.activations.nu6_3 height = true →
+    0 ≤ Zcash.Pools.Orchard.Historical.balance transaction.orchard)
+
 def SourceTransactionInputs (transaction : Transaction) : Prop :=
   transaction.inputs ≠ [] ∨ transaction.joinSplits ≠ [] ∨ transaction.saplingSpends ≠ [] ∨
-    Zcash.Pools.Orchard.Historical.hasInputs transaction.orchard = true
+    Zcash.Pools.Orchard.Historical.hasInputs transaction.orchard = true ∨
+    Zcash.Pools.Orchard.Historical.hasInputs transaction.ironwood = true
 
 def SourceTransactionOutputs (transaction : Transaction) : Prop :=
   transaction.outputs ≠ [] ∨ transaction.joinSplits ≠ [] ∨ transaction.saplingCommitments ≠ [] ∨
-    Zcash.Pools.Orchard.Historical.hasOutputs transaction.orchard = true
+    Zcash.Pools.Orchard.Historical.hasOutputs transaction.orchard = true ∨
+    Zcash.Pools.Orchard.Historical.hasOutputs transaction.ironwood = true
 
-/-- Sprout and Sapling nullifiers have distinct transaction-local namespaces.
-In Orchard-capable eras, every serialized Orchard action participates even when
-its spend flag is disabled. -/
+/-- Equal nullifier bytes in different pools do not violate a pool's
+transaction-local uniqueness. Disabled actions retain their nullifiers. -/
 def SourceNullifierDomain (era : Era) (transaction : Transaction) : Prop :=
   (transaction.joinSplits.flatMap (fun joinSplit =>
     [joinSplit.nullifiers.1, joinSplit.nullifiers.2])).Nodup ∧
     (transaction.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier).Nodup ∧
       (era.hasOrchard = false ∨
         ∀ bundle, transaction.orchard = some bundle →
-          (bundle.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier).Nodup)
+          (bundle.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier).Nodup) ∧
+      (∀ bundle, transaction.ironwood = some bundle →
+        (bundle.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier).Nodup)
 
 /-- Orchard-capable eras retain the source's 16-bit Sapling component-count
 bound even when the block also carries an Orchard bundle. -/
@@ -127,12 +142,14 @@ def sourceSumMoney (consensus : Consensus) : List Int → Option Int
       sourceCheckedAdd consensus value rest
 
 /-- The independent coinbase coordinate $Q$: transparent output value less
-the complete signed Sapling and Orchard balances. -/
+the complete signed Sapling, Orchard, and Ironwood balances. -/
 def sourceCoinbaseOutputValue (consensus : Consensus) (coinbase : Transaction) : Option Int := do
   let transparent ← sourceSumMoney consensus (coinbase.outputs.map Output.value)
   let sapling ← sourceCheckedSignedSub consensus transparent coinbase.saplingBalance
-  sourceCheckedSignedSub consensus sapling
+  let orchard ← sourceCheckedSignedSub consensus sapling
     (Zcash.Pools.Orchard.Historical.balance coinbase.orchard)
+  sourceCheckedSignedSub consensus orchard
+    (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)
 
 def sourceValueOut (consensus : Consensus) (transaction : Transaction) : Option Int := do
   let transparent ← sourceSumMoney consensus (transaction.outputs.map Output.value)
@@ -140,17 +157,23 @@ def sourceValueOut (consensus : Consensus) (transaction : Transaction) : Option 
   let sapling := if transaction.saplingBalance < 0 then -transaction.saplingBalance else 0
   let withSprout ← sourceCheckedAdd consensus transparent sprout
   let withSapling ← sourceCheckedAdd consensus withSprout sapling
-  match transaction.orchard with
-  | none => some withSapling
-  | some bundle => sourceCheckedAdd consensus withSapling (max (-bundle.valueBalance) 0)
+  let withOrchard ← match transaction.orchard with
+    | none => some withSapling
+    | some bundle => sourceCheckedAdd consensus withSapling (max (-bundle.valueBalance) 0)
+  match transaction.ironwood with
+  | none => some withOrchard
+  | some bundle => sourceCheckedAdd consensus withOrchard (max (-bundle.valueBalance) 0)
 
 def sourceShieldedIn (consensus : Consensus) (transaction : Transaction) : Option Int := do
   let sprout ← sourceSumMoney consensus (transaction.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew)
   let sapling := if transaction.saplingBalance > 0 then transaction.saplingBalance else 0
   let withSapling ← sourceCheckedAdd consensus sprout sapling
-  match transaction.orchard with
-  | none => some withSapling
-  | some bundle => sourceCheckedAdd consensus withSapling (max bundle.valueBalance 0)
+  let withOrchard ← match transaction.orchard with
+    | none => some withSapling
+    | some bundle => sourceCheckedAdd consensus withSapling (max bundle.valueBalance 0)
+  match transaction.ironwood with
+  | none => some withOrchard
+  | some bundle => sourceCheckedAdd consensus withOrchard (max bundle.valueBalance 0)
 
 /-- Fee conservation for one ordinary transaction after resolving the actual
 previous-output values. -/
@@ -220,6 +243,10 @@ def SourceKnownOrchardBundleAnchor (state : State)
     (bundle : Zcash.Pools.Orchard.Historical.Bundle) : Prop :=
   state.orchard.anchors.contains bundle.anchor = true
 
+def SourceKnownIronwoodBundleAnchor (state : State)
+    (bundle : Zcash.Pools.Orchard.Historical.Bundle) : Prop :=
+  state.ironwood.anchors.contains bundle.anchor = true
+
 /-- A direct source statement for a projected transaction. It names every
 format, branch, amount, expiry, Orchard, and nullifier field retained by the
 worker. -/
@@ -228,7 +255,8 @@ def SourceTransaction (consensus : Consensus) (era : Era) (height time : Nat)
   SourceTransactionContext consensus height transaction ∧
     SourceTransactionFormat era transaction ∧ SourceBranchAuthorization era transaction ∧
       SourceExpiry era height transaction ∧ SourceSaplingBalance consensus transaction ∧
-        SourceOrchardBundle consensus transaction ∧ SourceTransactionInputs transaction ∧
+        SourceOrchardBundle consensus transaction ∧ SourceIronwoodBundle consensus transaction ∧
+          SourceTransactionInputs transaction ∧
           SourceTransactionOutputs transaction ∧
             SourceSaplingComponentBounds era transaction ∧
             (∀ output ∈ transaction.outputs, SourceMoney consensus output.value) ∧
@@ -265,11 +293,10 @@ def SourceNoTreeResult (receipt : Receipt) : Prop :=
     receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧
       receipt.anchorTrace = [] ∧ receipt.history = none ∧ receipt.recoveredOutputs = []
 
-/-- Ordinary jobs cannot smuggle a modern tree or authorization result into a
-receipt. Only the dedicated Orchard append and authorization-commitment jobs
-may populate these fields. -/
+/-- Only the corresponding append job may populate a modern tree field. -/
 def SourceNoModernResult (receipt : Receipt) : Prop :=
-  receipt.orchardRoot = none ∧ receipt.orchardFrontier = none ∧ receipt.blockCommitment = none
+  receipt.orchardRoot = none ∧ receipt.orchardFrontier = none ∧ receipt.blockCommitment = none ∧
+    receipt.ironwoodRoot = none ∧ receipt.ironwoodFrontier = none
 
 def SourceEmptyReceiptData (receipt : Receipt) : Prop :=
   SourceNoTreeResult receipt ∧ SourceZeroCryptoCounts receipt
@@ -286,7 +313,7 @@ provider aggregate. -/
 def SourceReceiptShape (prepared : Prepared) (job : Job) (receipt : Receipt) : Prop :=
   SuccessfulNativeReceipt job receipt ∧
     (match job.kind with
-    | .orchardAppend | .historyAuthCommitment => True
+    | .orchardAppend | .ironwoodAppend | .historyAuthCommitment => True
     | _ => SourceNoModernResult receipt) ∧
       match job.kind with
       | .header =>
@@ -342,18 +369,31 @@ def SourceReceiptShape (prepared : Prepared) (job : Job) (receipt : Receipt) : P
             | some bundle =>
                 receipt.proofs = 1 ∧ receipt.spendSignatures = bundle.actions.length ∧
                   receipt.bindingSignatures = 1
+      | .ironwoodVerify =>
+          SourceNoTreeResult receipt ∧
+            match prepared.block.transactions[job.txIndex]?.bind Transaction.ironwood with
+            | none => False
+            | some bundle =>
+                receipt.proofs = 1 ∧ receipt.spendSignatures = bundle.actions.length ∧
+                  receipt.bindingSignatures = 1
       | .orchardAppend =>
           receipt.merkleRoot = none ∧ receipt.mutated = false ∧ receipt.sproutRoot = none ∧
             receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧
               receipt.anchorTrace = [] ∧ receipt.history = none ∧ receipt.recoveredOutputs = [] ∧
                 receipt.orchardRoot.isSome = true ∧ receipt.orchardFrontier.isSome = true ∧
-                  receipt.blockCommitment = none ∧ SourceZeroCryptoCounts receipt
+                  receipt.blockCommitment = none ∧ receipt.ironwoodRoot = none ∧
+                    receipt.ironwoodFrontier = none ∧ SourceZeroCryptoCounts receipt
+      | .ironwoodAppend =>
+          SourceNoTreeResult receipt ∧ receipt.ironwoodRoot.isSome = true ∧
+            receipt.ironwoodFrontier.isSome = true ∧ receipt.blockCommitment = none ∧
+              receipt.orchardRoot = none ∧ receipt.orchardFrontier = none ∧ SourceZeroCryptoCounts receipt
       | .historyAuthCommitment =>
           receipt.merkleRoot = none ∧ receipt.mutated = false ∧ receipt.sproutRoot = none ∧
             receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧
               receipt.anchorTrace = [] ∧ receipt.history = none ∧ receipt.recoveredOutputs = [] ∧
                 receipt.orchardRoot = none ∧ receipt.orchardFrontier = none ∧
-                  receipt.blockCommitment.isSome = true ∧ SourceZeroCryptoCounts receipt
+                  receipt.ironwoodRoot = none ∧ receipt.ironwoodFrontier = none ∧
+                    receipt.blockCommitment.isSome = true ∧ SourceZeroCryptoCounts receipt
       | .orchardCoinbaseRecovery =>
           receipt.merkleRoot = none ∧ receipt.mutated = false ∧ receipt.sproutRoot = none ∧
             receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧
@@ -361,6 +401,16 @@ def SourceReceiptShape (prepared : Prepared) (job : Job) (receipt : Receipt) : P
                 ∃ transaction, prepared.block.transactions[job.txIndex]? = some transaction ∧
                   receipt.recoveredOutputs.length =
                     Zcash.Pools.Orchard.Historical.actionCount transaction.orchard ∧
+                  SourceRecoveredIndices 0 receipt.recoveredOutputs ∧
+                  (∀ output ∈ receipt.recoveredOutputs, output.recipient.size = 43 ∧
+                    0 ≤ output.value ∧ output.value < 2 ^ 64 ∧ output.plaintextVersion < 256)
+      | .ironwoodCoinbaseRecovery =>
+          receipt.merkleRoot = none ∧ receipt.mutated = false ∧ receipt.sproutRoot = none ∧
+            receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧
+              receipt.anchorTrace = [] ∧ receipt.history = none ∧ SourceZeroCryptoCounts receipt ∧
+                ∃ transaction, prepared.block.transactions[job.txIndex]? = some transaction ∧
+                  receipt.recoveredOutputs.length =
+                    Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood ∧
                   SourceRecoveredIndices 0 receipt.recoveredOutputs ∧
                   (∀ output ∈ receipt.recoveredOutputs, output.recipient.size = 43 ∧
                     0 ≤ output.value ∧ output.value < 2 ^ 64 ∧ output.plaintextVersion < 256)
@@ -438,16 +488,21 @@ def semanticTransactionJobs (state : State) (block : Block) (era : Era) :
         ByteArray.empty ByteArray.empty [] none
       let joinSplits := semanticJoinSplitJobs state block era index transaction
       let sapling := if semanticHasSaplingBundle transaction then
-        [semanticBaseJob state block .sapling index 0 (if transaction.version = 5 then previous else [])
+        [semanticBaseJob state block .sapling index 0
+          (if transaction.version = 5 ∨ transaction.version = 6 then previous else [])
           ByteArray.empty ByteArray.empty [] none] else []
       let orchard := if transaction.orchard.isSome then
         [semanticBaseJob state block .orchardVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []
+      let ironwood := if transaction.ironwood.isSome then
+        [semanticBaseJob state block .ironwoodVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []
       let recovery := if (era = .heartwood || era = .canopy || era.hasOrchard) && isCoinbase transaction &&
           semanticHasSaplingBundle transaction then
         [semanticBaseJob state block .coinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
       let orchardRecovery := if isCoinbase transaction && transaction.orchard.isSome then
         [semanticBaseJob state block .orchardCoinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
-      scripts :: joinSplits ++ sapling ++ orchard ++ recovery ++ orchardRecovery ++
+      let ironwoodRecovery := if isCoinbase transaction && transaction.ironwood.isSome then
+        [semanticBaseJob state block .ironwoodCoinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
+      scripts :: joinSplits ++ sapling ++ orchard ++ ironwood ++ recovery ++ orchardRecovery ++ ironwoodRecovery ++
         semanticTransactionJobs state block era (contexts.drop 1) (index + 1) transactions
 
 def semanticAllJoinSplits (transactions : List Transaction) : List (Nat × Nat × Zcash.Pools.Sprout.JoinSplit) :=
@@ -477,16 +532,20 @@ def CanonicalNativePlan (state : State) (block : Block) (era : Era)
   let orchard := if era.hasOrchard then
     [{ semanticBaseJob state block .orchardAppend 0 0 [] ByteArray.empty ByteArray.empty [] none with
       orchardFrontier := state.orchard.current.frontier }] else []
+  let ironwood := if era.hasIronwood then
+    [{ semanticBaseJob state block .ironwoodAppend 0 0 [] ByteArray.empty ByteArray.empty [] none with
+      ironwoodFrontier := state.ironwood.current.frontier }] else []
   let commitment := if (policy state.profile.consensus (state.height + 1) era).headerRoot =
       .historyAndAuthorization then
     [semanticBaseJob state block .historyAuthCommitment 0 0 [] ByteArray.empty ByteArray.empty [] state.history] else []
   let history := if historyRequired state.profile.consensus (state.height + 1) then
     let input := if historyResets state.profile.consensus (state.height + 1) then none else state.history
     [{ semanticBaseJob state block .historyAppend 0 0 [] ByteArray.empty state.sapling.current.frontier [] input with
-      orchardFrontier := if era.hasOrchard then state.orchard.current.frontier else ByteArray.empty }]
+      orchardFrontier := if era.hasOrchard then state.orchard.current.frontier else ByteArray.empty
+      ironwoodFrontier := if era.hasIronwood then state.ironwood.current.frontier else ByteArray.empty }]
     else []
   header :: semanticTransactionJobs state block era contexts 0 block.transactions ++ trace ++
-    [sproutAppend] ++ saplingAppend ++ orchard ++ commitment ++ history
+    [sproutAppend] ++ saplingAppend ++ orchard ++ ironwood ++ commitment ++ history
 
 def CanonicalPlan (prepared : Prepared) : Prop :=
   prepared.jobs = CanonicalNativePlan prepared.before prepared.block prepared.era prepared.scriptContexts
@@ -505,7 +564,8 @@ def GenesisOrigin (profile : Profile) (block : Block) (state : State) : Prop :=
                   state.sapling.current.leafCount = 0 ∧ state.sapling.nullifiers = ∅ ∧
                     state.orchard = emptyOrchardState ∧ state.history = none ∧
                       state.deferredValueBalance = 0 ∧ state.prefix = (∅ : Std.TreeMap Nat PrefixEntry).insert 0
-                        { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 }
+                        { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 } ∧
+                        state.ironwood = emptyOrchardState
 
 /-- An accepted state has exactly one appended raw identity, bound to the
 prepared candidate's parent. -/
@@ -543,10 +603,11 @@ private def sourcePopCountAux : Nat → Nat → Nat
 
 private def sourcePopCount (value : Nat) : Nat := sourcePopCountAux 64 value
 
-/-- ZIP-221 V1 entries are 180 bytes; the NU5 through NU6.2 V2 branches use fixed
-253-byte entries. -/
+/-- The independent source representation checks the padded native V1/V2/V3
+cache separately from variable-length ZIP-221 protocol nodes. -/
 private def sourceHistoryEntryBytes (branch : Nat) : Nat :=
-  if branchId .nu5 = branch || branchId .nu6 = branch || branchId .nu6_1 = branch ||
+  if branchId .nu6_3 = branch then 326
+  else if branchId .nu5 = branch || branchId .nu6 = branch || branchId .nu6_1 = branch ||
       branchId .nu6_2 = branch then 253 else 180
 
 private def sourceOrderedPeaks : Option Nat → List HistoryPeak → Prop
@@ -577,12 +638,14 @@ private theorem source_history_entry_bytes (branch : Nat) :
   have nu6Specified : (Zcash.Network.branchId .nu6).map UInt32.toNat = some 0xc8e71055 := rfl
   have nu61Specified : (Zcash.Network.branchId .nu6_1).map UInt32.toNat = some 0x4dec4df0 := rfl
   have nu62Specified : (Zcash.Network.branchId .nu6_2).map UInt32.toNat = some 0x5437f330 := rfl
+  have nu63Specified : (Zcash.Network.branchId .nu6_3).map UInt32.toNat = some 0x37a5165b := rfl
   have nu5Branch : branchId .nu5 = 0xc2d6d0b4 := rfl
   have nu6Branch : branchId .nu6 = 0xc8e71055 := rfl
   have nu61Branch : branchId .nu6_1 = 0x4dec4df0 := rfl
   have nu62Branch : branchId .nu6_2 = 0x5437f330 := rfl
-  simp only [nu5Specified, nu6Specified, nu61Specified, nu62Specified, nu5Branch, nu6Branch,
-    nu61Branch, nu62Branch, Option.some.injEq]
+  have nu63Branch : branchId .nu6_3 = 0x37a5165b := rfl
+  simp only [nu5Specified, nu6Specified, nu61Specified, nu62Specified, nu63Specified,
+    nu5Branch, nu6Branch, nu61Branch, nu62Branch, nu63Branch, Option.some.injEq]
 
 private theorem source_orderedPeaks (previous : Option Nat) (peaks : List HistoryPeak) :
     orderedPeaks previous peaks = true ↔ sourceOrderedPeaks previous peaks := by
@@ -628,7 +691,7 @@ def SourceHeaderCommitment (prepared : Prepared) (saplingRoot : Hash32)
       if consensus.activations.heartwood = some height then prepared.block.commitment = Hash32.zero
       else ∃ history, prepared.before.history = some history ∧ prepared.block.commitment = history.root
   | .canopy => ∃ history, prepared.before.history = some history ∧ prepared.block.commitment = history.root
-  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .unsupportedNu6_3 => ∃ parent, prepared.before.history = some parent ∧
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .unsupportedNu7 => ∃ parent, prepared.before.history = some parent ∧
     combined = some prepared.block.commitment
 
 def CanopyOldRootBeforeReset (prepared : Prepared) (after : State) : Prop :=

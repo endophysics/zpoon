@@ -71,7 +71,7 @@ def reject_case_inventory_changes(requirements: dict, planned: list[dict], obser
         ("substitute-unrelated-planned-case", before, [*truncated, {**substitute, "id": "unrelated-control"}], None),
     ]
     for name, case in (("omit-required-negative-observation", "upgrade-v5-rejects-previous-branch"),
-                       ("omit-required-capability-observation", "upgrade-nu63-false-height-no-native-dispatch")):
+                       ("omit-required-capability-observation", "upgrade-nu7-false-height-no-native-dispatch")):
         trials.append((name, case, None, {**observations, "executed": without(observations["executed"], case)}))
     if generated:
         sample = next(row["id"] for row in observations["executed"] if row["domain"] == "funding" and row["generator"])
@@ -99,11 +99,11 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
     from execution import InvalidObservation, scenario_receipts
     from historical_adversarial import _expect_results
     from historical_mutants import SOURCE_DOMAIN
-    from historical_native_mutation import MAINNET_FUNDING_CAP
+    from historical_native_mutation import IRONWOOD_ANCHOR, MAINNET_FUNDING_CAP, ORCHARD_POST
 
     scopes = json.loads(stage.read_bytes())["scenarios"]
     families = {family: count for counts in scopes.values() for family, count in counts.items()}
-    require(scenario_receipts(required, families) == scopes, "NU6.2 stage lacks its required family inventory")
+    require(scenario_receipts(required, families) == scopes, "NU6.3 stage lacks its required family inventory")
     _expect_results(experiments, operators)
     controls = []
 
@@ -112,7 +112,9 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
                          "observationLevel": "boundary-inventory-consumer", "input": identity(field),
                          "diagnostic": str(error)})
 
-    for family in ("nu62-mainnet-funding-profile", "nu62-mainnet-funding-initialization"):
+    for family in ("nu63-mainnet-funding-profile", "nu63-mainnet-funding-initialization",
+                   "nu63-v6-digest-vectors", "nu63-nu7-capability", "nu63-ironwood-state-anchor-nullifier",
+                   "nu63-ironwood-receipt-and-frontier-binding", "nu63-history-v3-transition"):
         try:
             scenario_receipts(required, {key: value for key, value in families.items() if key != family})
         except InvalidObservation as error:
@@ -121,7 +123,7 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
             detected(family, stage, error)
         else:
             raise QualificationError(f"credited an absent {family} receipt")
-    for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP):
+    for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP, ORCHARD_POST.id, IRONWOOD_ANCHOR.id):
         try:
             _expect_results([row for row in experiments if row["id"] != operator], operators)
         except QualificationError as error:

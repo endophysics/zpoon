@@ -277,7 +277,9 @@ def main() -> int:
     adversarial.add_argument("--nu6-observation", type=Path,
                              help="fresh configured NU6 integration observations for the genuine native V4 mutant")
     adversarial.add_argument("--nu62-observation", type=Path,
-                             help="fresh configured NU6.2 observations for the Orchard or Mainnet profile mutant")
+                             help="fresh configured NU6.2 observations for the historical Orchard mutant")
+    adversarial.add_argument("--nu63-observation", type=Path,
+                             help="fresh configured NU6.3 observations for the PostNu6_3, pool-binding, or profile mutant")
     adversarial.add_argument("--run-dir", type=Path, help="fresh directory for case and mutation receipts")
     replay = sub.add_parser("replay", help="run an explicitly provisioned historical corpus, not the bounded qualification")
     common_native(replay)
@@ -355,6 +357,7 @@ def main() -> int:
                                                     tier=args.tier, reference=args.reference,
                                                     nu6_observation=args.nu6_observation,
                                                     nu62_observation=args.nu62_observation,
+                                                    nu63_observation=args.nu63_observation,
                                                     nullifier_reference=args.nullifier_reference)
             return 0 if report["status"] == "passed" else 1
         # Import the generated exchange only after stale or missing outputs

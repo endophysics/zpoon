@@ -43,6 +43,9 @@ inductive JobKind where
   | orchardAppend
   | historyAuthCommitment
   | orchardCoinbaseRecovery
+  | ironwoodVerify
+  | ironwoodAppend
+  | ironwoodCoinbaseRecovery
   deriving DecidableEq, BEq
 
 structure SproutAnchorTree where
@@ -67,6 +70,7 @@ structure Job where
   sproutAnchorTrees : List SproutAnchorTree
   history : Option History
   orchardFrontier : ByteArray := ByteArray.empty
+  ironwoodFrontier : ByteArray := ByteArray.empty
   deriving DecidableEq, BEq
 
 structure AnchorTrace where
@@ -94,6 +98,8 @@ inductive NativeCode where
   | historyRoot
   | orchard
   | orchardProofLength
+  | ironwood
+  | ironwoodProofLength
   deriving DecidableEq, BEq
 
 /-- Per-operation native response data. It is intentionally separate from
@@ -118,6 +124,8 @@ structure Receipt where
   orchardRoot : Option Hash32 := none
   orchardFrontier : Option ByteArray := none
   blockCommitment : Option Hash32 := none
+  ironwoodRoot : Option Hash32 := none
+  ironwoodFrontier : Option ByteArray := none
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical

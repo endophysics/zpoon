@@ -33,13 +33,20 @@ structure HistoricalPrimitives where
   sproutAnchorTrace : NativeBlockContext → ByteArray → List SproutAnchorTree → Option (List AnchorTrace)
   sproutAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
   saplingAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
-  historyAppend : NativeBlockContext → ByteArray → ByteArray → Option History → Option History
+  historyAppend : NativeBlockContext → ByteArray → ByteArray → ByteArray → Option History → Option History
   coinbaseRecovery : NativeBlockContext → Nat → Option (List RecoveredOutput)
-  orchardProofAndAuthorization : Zcash.Pools.Orchard.Historical.CircuitRevision →
-    NativeBlockContext → Nat → List Output → Prop
+  /-- Primary cross-address input is absent before NU6.3; otherwise its value,
+  projected bundle (including the actual anchor), and preceding outputs are
+  bound to the same raw transaction. -/
+  orchardProofAndAuthorization : Zcash.Pools.Orchard.Historical.CircuitRevision → Option Bool →
+    NativeBlockContext → Nat → Zcash.Pools.Orchard.Historical.Bundle → List Output → Prop
   orchardAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
   historyAuthCommitment : NativeBlockContext → Hash32 → Option Hash32
   orchardCoinbaseRecovery : NativeBlockContext → Nat → Option (List RecoveredOutput)
+  ironwoodProofAndAuthorization : Zcash.Pools.Orchard.Historical.CircuitRevision → Bool →
+    NativeBlockContext → Nat → Zcash.Pools.Orchard.Historical.Bundle → List Output → Prop
+  ironwoodAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
+  ironwoodCoinbaseRecovery : NativeBlockContext → Nat → Option (List RecoveredOutput)
 
 def FaithfulBlockProjection (primitives : HistoricalPrimitives) (raw : ByteArray) (block : Block) : Prop :=
   primitives.parseBlock raw = some block ∧ raw.size = block.rawSize ∧
@@ -66,9 +73,19 @@ def SourceNativeJobBinding (context : NativeBlockContext) (job : Job) : Prop :=
 native context. It never trusts an unbound job selector or transaction claim. -/
 def SourceOrchardVerification (primitives : HistoricalPrimitives) (context : NativeBlockContext)
     (job : Job) (receipt : Receipt) : Prop :=
-  receipt.sigops = 0 ∧ ∃ revision,
+  receipt.sigops = 0 ∧ ∃ bundle revision,
+    context.block.transactions[job.txIndex]?.bind Transaction.orchard = some bundle ∧
     context.era.orchardCircuit = some revision ∧
-      primitives.orchardProofAndAuthorization revision context job.txIndex job.previousOutputs
+    let disableCrossAddress := if revision = .postNu63 then some (!bundle.enableCrossAddress) else none
+    primitives.orchardProofAndAuthorization revision disableCrossAddress context job.txIndex
+      bundle job.previousOutputs
+
+def SourceIronwoodVerification (primitives : HistoricalPrimitives) (context : NativeBlockContext)
+    (job : Job) (receipt : Receipt) : Prop :=
+  receipt.sigops = 0 ∧ context.era.hasIronwood = true ∧ ∃ bundle,
+    context.block.transactions[job.txIndex]?.bind Transaction.ironwood = some bundle ∧
+    primitives.ironwoodProofAndAuthorization .postNu63 (!bundle.enableCrossAddress) context
+      job.txIndex bundle job.previousOutputs
 
 def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockContext)
     (job : Job) (receipt : Receipt) : Prop :=
@@ -89,7 +106,8 @@ def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockCo
         primitives.saplingAppend context job.saplingFrontier = some (root, frontier) ∧
           receipt.saplingRoot = some root ∧ receipt.saplingFrontier = some frontier
     | .historyAppend => receipt.sigops = 0 ∧ ∃ result,
-        primitives.historyAppend context job.saplingFrontier job.orchardFrontier job.history = some result ∧
+        primitives.historyAppend context job.saplingFrontier job.orchardFrontier job.ironwoodFrontier
+          job.history = some result ∧
           receipt.history = some result
     | .coinbaseRecovery => receipt.sigops = 0 ∧ primitives.coinbaseRecovery context job.txIndex = some receipt.recoveredOutputs
     | .orchardVerify => SourceOrchardVerification primitives context job receipt
@@ -101,5 +119,11 @@ def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockCo
           receipt.blockCommitment = some result
     | .orchardCoinbaseRecovery => receipt.sigops = 0 ∧
         primitives.orchardCoinbaseRecovery context job.txIndex = some receipt.recoveredOutputs
+    | .ironwoodVerify => SourceIronwoodVerification primitives context job receipt
+    | .ironwoodAppend => receipt.sigops = 0 ∧ ∃ root frontier,
+        primitives.ironwoodAppend context job.ironwoodFrontier = some (root, frontier) ∧
+          receipt.ironwoodRoot = some root ∧ receipt.ironwoodFrontier = some frontier
+    | .ironwoodCoinbaseRecovery => receipt.sigops = 0 ∧
+        primitives.ironwoodCoinbaseRecovery context job.txIndex = some receipt.recoveredOutputs
 
 end Zcash.Primitives.Historical

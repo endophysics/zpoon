@@ -20,7 +20,7 @@ use zebra_chain::{
     amount::{Amount, NonNegative},
     block::{Block, ChainHistoryBlockTxAuthCommitmentHash, ChainHistoryMmrRootHash, Height},
     parameters::{Network, NetworkUpgrade},
-    primitives::zcash_history::{BlockCommitmentTreeRoots, Entry, Tree, V2},
+    primitives::zcash_history::{BlockCommitmentTreeRoots, Entry, Tree, V2, V3},
     serialization::{ZcashDeserialize, ZcashSerialize},
     transaction::{HashType, Transaction, TxVersion},
     transparent,
@@ -33,9 +33,11 @@ const MAX_BLOCK_BYTES: usize = 2_000_000;
 const MAX_JOBS: usize = 4_096;
 const HISTORY_V1_ENTRY_BYTES: usize = 180;
 const HISTORY_V2_ENTRY_BYTES: usize = 253;
+const HISTORY_V3_ENTRY_BYTES: usize = 326;
 const NU6_BRANCH: u32 = 0xc8e7_1055;
 const NU6_1_BRANCH: u32 = 0x4dec_4df0;
 const NU6_2_BRANCH: u32 = 0x5437_f330;
+const NU6_3_BRANCH: u32 = 0x37a5_165b;
 
 /// The in-memory session behind `historical-canopy-reference --primitives`.
 pub(super) struct Session {
@@ -49,6 +51,35 @@ struct Candidate {
     raw_sha256: String,
     block_hash: String,
     parent_hash: String,
+}
+
+#[derive(Clone, Copy)]
+enum ActionPool {
+    Orchard,
+    Ironwood,
+}
+
+impl ActionPool {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Orchard => "Orchard",
+            Self::Ironwood => "Ironwood",
+        }
+    }
+
+    fn proof_code(self) -> &'static str {
+        match self {
+            Self::Orchard => "orchard_proof_length",
+            Self::Ironwood => "ironwood_proof_length",
+        }
+    }
+
+    fn invalid_code(self) -> &'static str {
+        match self {
+            Self::Orchard => "orchard",
+            Self::Ironwood => "ironwood",
+        }
+    }
 }
 
 impl Session {
@@ -79,11 +110,16 @@ impl Session {
                 "nu6": true,
                 "nu6_1": true,
                 "nu6_2": true,
+                "nu6_3": true,
                 "v4": true,
                 "v5": true,
-                "orchardCircuits": ["InsecurePreNu6_2", "FixedPostNu6_2"],
+                "v6": true,
+                "orchardCircuits": ["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"],
+                "ironwoodCircuits": ["PostNu6_3"],
                 "orchardFrontier": "write_frontier_v1",
+                "ironwoodFrontier": "write_frontier_v1",
                 "historyV2EntryBytes": HISTORY_V2_ENTRY_BYTES,
+                "historyV3EntryBytes": HISTORY_V3_ENTRY_BYTES,
             },
             "emptyOrchardRoot": orchard_root,
             "emptyOrchardFrontier": hex::encode(orchard_frontier),
@@ -167,6 +203,9 @@ impl Session {
             12 => self.orchard_append(candidate, job),
             13 => self.history_auth_commitment(candidate, job, upgrade),
             14 => self.orchard_coinbase_recovery(candidate, job),
+            15 => self.ironwood(candidate, job, upgrade),
+            16 => self.ironwood_append(candidate, job),
+            17 => self.ironwood_coinbase_recovery(candidate, job),
             _ => Err("unknown primitive job kind".into()),
         }
     }
@@ -261,6 +300,7 @@ impl Session {
         job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
         job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
         job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let transaction = job.transaction(candidate)?;
         if transaction.tx_version() != TxVersion::V4 {
             return Err("JoinSplit signature is only available for V4 transactions".into());
@@ -283,6 +323,9 @@ impl Session {
 
     fn sprout_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
         job.require_empty_previous_outputs("Sprout append")?;
+        job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
+        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let mut frontier = parse_sprout_frontier(&job.sprout_frontier)?;
         for commitment in candidate.block.sprout_note_commitments() {
             if !frontier.append(commitment.into()) {
@@ -335,6 +378,7 @@ impl Session {
     ) -> Result<Value, String> {
         job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
         job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let transaction = job.transaction(candidate)?;
         let bundle = transaction
             .sapling_bundle()
@@ -344,14 +388,14 @@ impl Session {
                 job.require_empty_previous_outputs("V4 Sapling")?;
                 Arc::new(Vec::new())
             }
-            TxVersion::V5 => job.previous_outputs()?,
-            _ => return Err("Sapling primitive supports only V4 or V5 transactions".into()),
+            TxVersion::V5 | TxVersion::V6 => job.previous_outputs()?,
+            _ => return Err("Sapling primitive supports only V4, V5, or V6 transactions".into()),
         };
-        if transaction.tx_version() == TxVersion::V5
+        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6)
             && !transaction.is_coinbase()
             && previous.len() != transaction.inputs().len()
         {
-            return Err("V5 Sapling needs every transparent previous output".into());
+            return Err("V5/V6 Sapling needs every transparent previous output".into());
         }
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, previous, None)
@@ -380,6 +424,7 @@ impl Session {
         job.require_empty_previous_outputs("Sapling append")?;
         job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
         job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let mut frontier = parse_sapling_frontier(&job.sapling_frontier)?;
         for commitment in candidate.block.sapling_note_commitments() {
             if !frontier.append(sapling_crypto::Node::from_cmu(&commitment)) {
@@ -394,6 +439,9 @@ impl Session {
 
     fn sprout_anchor_trace(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
         job.require_empty_previous_outputs("Sprout anchor trace")?;
+        job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
+        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let mut trees = BTreeMap::new();
         for anchor in &job.sprout_anchor_trees {
             let tree = parse_sprout_frontier_bytes(&anchor.frontier)?;
@@ -447,6 +495,13 @@ impl Session {
         if job.orchard_frontier.is_empty() || job.sapling_frontier.is_empty() {
             return Err("NU5/NU6 history append requires both note frontiers".into());
         }
+        match upgrade {
+            NetworkUpgrade::Nu6_3 if job.ironwood_frontier.is_empty() => {
+                return Err("NU6.3 history append requires the Ironwood frontier".into());
+            }
+            NetworkUpgrade::Nu6_3 => {}
+            _ => job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?,
+        }
         let history = history_append(candidate, &self.network, job, upgrade)?;
         let mut result = receipt(job, true, "ok");
         result["history"] = history;
@@ -488,45 +543,95 @@ impl Session {
         job: &BoundJob,
         upgrade: NetworkUpgrade,
     ) -> Result<Value, String> {
-        job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
-        job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
-        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard)
+    }
+
+    fn ironwood(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
+        self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood)
+    }
+
+    fn verify_action_bundle(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+        pool: ActionPool,
+    ) -> Result<Value, String> {
+        job.require_no_tree_context(pool.name())?;
+        if job.joinsplit_index != 0 {
+            return Err(format!("{} verification has a nonzero joinSplitIndex", pool.name()));
+        }
         let transaction = job.transaction(candidate)?;
-        if transaction.tx_version() != TxVersion::V5 {
-            return Err("historical Orchard primitive requires a V5 transaction".into());
+        let version_is_allowed = match pool {
+            ActionPool::Orchard => matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6),
+            ActionPool::Ironwood => transaction.tx_version() == TxVersion::V6,
+        };
+        if !version_is_allowed {
+            return Err(format!(
+                "{} primitive targets an unsupported transaction version",
+                pool.name()
+            ));
         }
-        let bundle = transaction
-            .orchard_bundle()
-            .ok_or_else(|| "Orchard primitive targets a transaction without an Orchard bundle".to_owned())?;
-        if self.network.is_orchard_temporarily_disabled(Height(job.height)) {
-            return Ok(receipt(job, false, "orchard"));
+        if transaction.tx_version() == TxVersion::V6 && upgrade != NetworkUpgrade::Nu6_3 {
+            return Err("V6 Action bundle is outside its NU6.3 branch".into());
         }
-        // This check is deliberately scoped to the NU6.2-selected provider path.
-        // Earlier parsed blocks retain Zebra's exact lenient proof-byte round trip.
-        if upgrade == NetworkUpgrade::Nu6_2 && !transaction.orchard_proof_size_is_canonical() {
-            return Ok(receipt(job, false, "orchard_proof_length"));
+        let bundle = match pool {
+            ActionPool::Orchard => transaction.orchard_bundle(),
+            ActionPool::Ironwood => transaction.ironwood_bundle(),
+        }
+        .ok_or_else(|| format!("{} primitive targets a transaction without a bundle", pool.name()))?;
+        if matches!(pool, ActionPool::Orchard)
+            && self.network.is_orchard_temporarily_disabled(Height(job.height))
+        {
+            return Ok(receipt(job, false, pool.invalid_code()));
+        }
+        // The length rule starts at NU6.2; older parsed bundles deliberately retain
+        // their byte-exact, lenient historical representation.
+        if matches!(upgrade, NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3)
+            && bundle.authorization().proof().as_ref().len()
+                != orchard::Proof::expected_proof_size(bundle.actions().len())
+        {
+            return Ok(receipt(job, false, pool.proof_code()));
+        }
+        if transaction.network_upgrade() != Some(upgrade) {
+            return Err("Action bundle consensus branch does not match the bound job upgrade".into());
+        }
+        if bundle.bundle_version() != action_bundle_version(pool, upgrade)? {
+            return Err("Action bundle pool/version does not match the bound job upgrade".into());
+        }
+        if transaction.is_coinbase() && !job.previous_outputs.is_empty() {
+            return Err(format!("{} coinbase verification has previous outputs", pool.name()));
         }
         let previous = job.previous_outputs()?;
         if !transaction.is_coinbase() && previous.len() != transaction.inputs().len() {
-            return Err("historical Orchard verification needs every transparent previous output".into());
+            return Err(format!(
+                "{} verification needs every transparent previous output",
+                pool.name()
+            ));
         }
+        // The authenticated raw bundle supplies flags, anchor, Actions, proof, and signatures.
+        // `sighash` rejects a branch mismatch and commits to the complete previous-output context.
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, previous, None)
-            .map_err(|error| format!("computing Orchard sighash: {error}"))?;
-        // `upgrade` comes from the byte-bound job height and configured profile
-        // in `supported_upgrade`, not from either transaction-supplied branch field.
+            .map_err(|error| format!("computing {} sighash: {error}", pool.name()))?;
         let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);
         let valid = match upgrade {
             NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 => {
                 item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2)
             }
-            NetworkUpgrade::Nu6_2 => {
-                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2)
+            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2),
+            NetworkUpgrade::Nu6_3 => {
+                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)
             }
-            _ => return Err("historical Orchard primitive has no selected verifying key".into()),
+            _ => return Err("Action primitive has no selected verifying key".into()),
         };
         if !valid {
-            return Ok(receipt(job, false, "orchard"));
+            return Ok(receipt(job, false, pool.invalid_code()));
         }
         let mut result = receipt(job, true, "ok");
         result["proofs"] = json!(1);
@@ -539,6 +644,7 @@ impl Session {
         job.require_empty_previous_outputs("Orchard append")?;
         job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
         job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         let mut frontier = parse_orchard_frontier_hex(&job.orchard_frontier)?;
         for commitment in candidate.block.orchard_note_commitments() {
             if !frontier.append(zebra_chain::orchard::tree::Node::from(commitment)) {
@@ -546,12 +652,29 @@ impl Session {
             }
         }
         let root = orchard_node_display(&frontier.root());
-        let mut frontier_bytes = Vec::new();
-        zcash_primitives::merkle_tree::write_frontier_v1(&mut frontier_bytes, &frontier)
-            .map_err(|error| format!("writing Orchard frontier: {error}"))?;
+        let frontier_bytes = write_action_frontier(&frontier, "Orchard")?;
         let mut result = receipt(job, true, "ok");
         result["orchardRoot"] = json!(root);
         result["orchardFrontier"] = json!(hex::encode(frontier_bytes));
+        Ok(result)
+    }
+
+    fn ironwood_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+        job.require_empty_previous_outputs("Ironwood append")?;
+        job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
+        job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
+        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        let mut frontier = parse_ironwood_frontier_hex(&job.ironwood_frontier)?;
+        for commitment in candidate.block.ironwood_note_commitments() {
+            if !frontier.append(zebra_chain::orchard::tree::Node::from(commitment)) {
+                return Err("Ironwood note commitment tree is full".into());
+            }
+        }
+        let root = orchard_node_display(&frontier.root());
+        let frontier_bytes = write_action_frontier(&frontier, "Ironwood")?;
+        let mut result = receipt(job, true, "ok");
+        result["ironwoodRoot"] = json!(root);
+        result["ironwoodFrontier"] = json!(hex::encode(frontier_bytes));
         Ok(result)
     }
 
@@ -564,6 +687,9 @@ impl Session {
         job.require_history_context()?;
         job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
         job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
+        // This deliberately verifies the predecessor epoch. At NU6.3 the candidate
+        // still commits to the accepted V2 parent before the V3 history epoch is reset.
         parent_history_branch(&self.network, job)?;
         let history = job.history.as_ref().ok_or_else(|| "ZIP-244 commitment requires parent history".to_owned())?;
         let root = parse_display_hash(history.required_string("root")?)?;
@@ -603,6 +729,80 @@ impl Session {
         result["recoveredOutputs"] = Value::Array(recovered);
         Ok(result)
     }
+
+    fn ironwood_coinbase_recovery(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+        job.require_coinbase_context()?;
+        let transaction = job.transaction(candidate)?;
+        if !transaction.is_coinbase() {
+            return Ok(receipt(job, false, "not_coinbase"));
+        }
+        if transaction.tx_version() != TxVersion::V6 {
+            return Err("Ironwood coinbase recovery requires a V6 transaction".into());
+        }
+        let Some(bundle) = transaction.ironwood_bundle() else {
+            let mut result = receipt(job, true, "ok");
+            result["recoveredOutputs"] = Value::Array(Vec::new());
+            return Ok(result);
+        };
+        if bundle.flags().spends_enabled() {
+            return Ok(receipt(job, false, "coinbase_recovery"));
+        }
+        let ovk = orchard::keys::OutgoingViewingKey::from([0; 32]);
+        let mut recovered = Vec::new();
+        for (index, action) in bundle.actions().iter().enumerate() {
+            let Some((note, recipient, _)) = zcash_note_encryption::try_output_recovery_with_ovk(
+                &orchard::note_encryption::IronwoodDomain::for_action(action),
+                &ovk,
+                action,
+                action.cv_net(),
+                &action.encrypted_note().out_ciphertext,
+            ) else {
+                return Ok(receipt(job, false, "coinbase_recovery"));
+            };
+            if note.version() != orchard::NoteVersion::V3 {
+                return Ok(receipt(job, false, "coinbase_recovery"));
+            }
+            recovered.push(json!({
+                "outputIndex": index,
+                "recipient": hex::encode(recipient.to_raw_address_bytes()),
+                "value": note.value().inner(),
+                "plaintextVersion": 3,
+            }));
+        }
+        let mut result = receipt(job, true, "ok");
+        result["recoveredOutputs"] = Value::Array(recovered);
+        Ok(result)
+    }
+}
+
+fn action_bundle_version(
+    pool: ActionPool,
+    upgrade: NetworkUpgrade,
+) -> Result<orchard::bundle::BundleVersion, String> {
+    match pool {
+        ActionPool::Orchard => match upgrade {
+            NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 => {
+                Ok(orchard::bundle::BundleVersion::orchard_insecure_v1())
+            }
+            NetworkUpgrade::Nu6_2 => Ok(orchard::bundle::BundleVersion::orchard_v2()),
+            NetworkUpgrade::Nu6_3 => Ok(orchard::bundle::BundleVersion::orchard_v3()),
+            _ => Err("Orchard bundle has no supported circuit revision".into()),
+        },
+        ActionPool::Ironwood => match upgrade {
+            NetworkUpgrade::Nu6_3 => Ok(orchard::bundle::BundleVersion::ironwood_v3()),
+            _ => Err("Ironwood bundle is outside the NU6.3 era".into()),
+        },
+    }
+}
+
+fn write_action_frontier(
+    frontier: &Frontier<zebra_chain::orchard::tree::Node, 32>,
+    pool: &str,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    zcash_primitives::merkle_tree::write_frontier_v1(&mut bytes, frontier)
+        .map_err(|error| format!("writing {pool} write_frontier_v1: {error}"))?;
+    Ok(bytes)
 }
 
 /// Produces the canonical NU5 Orchard `write_frontier_v1` projection from a
@@ -626,6 +826,17 @@ pub(super) fn orchard_frontier_bytes(
 /// Projects Zebra's version-maximal history entry storage into the historical
 /// fixed-width encoding used by the primitive wire protocol.
 pub(super) fn historical_history_entry_hex(entry: &Entry, is_nu5: bool) -> Result<String, String> {
+    historical_history_entry_hex_width(
+        entry,
+        if is_nu5 {
+            HISTORY_V2_ENTRY_BYTES
+        } else {
+            HISTORY_V1_ENTRY_BYTES
+        },
+    )
+}
+
+fn historical_history_entry_hex_width(entry: &Entry, width: usize) -> Result<String, String> {
     let value = serde_json::to_value(entry).map_err(|error| format!("serializing history entry: {error}"))?;
     let bytes = value
         .get("inner")
@@ -635,7 +846,6 @@ pub(super) fn historical_history_entry_hex(entry: &Entry, is_nu5: bool) -> Resul
         .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok()))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| "history entry contained a non-byte".to_owned())?;
-    let width = if is_nu5 { HISTORY_V2_ENTRY_BYTES } else { HISTORY_V1_ENTRY_BYTES };
     let (historical, inactive) = bytes
         .split_at_checked(width)
         .ok_or_else(|| "history entry is shorter than its era wire width".to_owned())?;
@@ -655,6 +865,7 @@ struct BoundJob {
     sprout_frontier: String,
     sapling_frontier: String,
     orchard_frontier: String,
+    ironwood_frontier: String,
     sprout_anchor_trees: Vec<AnchorTree>,
     history: Option<Object>,
 }
@@ -674,7 +885,7 @@ impl BoundJob {
             "profileSha256", "rawSha256", "saplingFrontier", "sproutAnchorTrees", "sproutFrontier", "txIndex",
         ];
         for key in object.keys() {
-            if !required.contains(&key.as_str()) && key != "orchardFrontier" {
+            if !required.contains(&key.as_str()) && key != "orchardFrontier" && key != "ironwoodFrontier" {
                 return Err(format!("primitive job has unknown field {key}"));
             }
         }
@@ -683,7 +894,7 @@ impl BoundJob {
                 return Err(format!("primitive job omitted {key}"));
             }
         }
-        let kind = natural(object.required_u64("kind")?, "kind", 14)?;
+        let kind = natural(object.required_u64("kind")?, "kind", 17)?;
         let height = u32::try_from(object.required_u64("height")?).map_err(|_| "height exceeds u32".to_owned())?;
         let tx_index = u32::try_from(object.required_u64("txIndex")?).map_err(|_| "txIndex exceeds u32".to_owned())?;
         let joinsplit_index = u32::try_from(object.required_u64("joinSplitIndex")?).map_err(|_| "joinSplitIndex exceeds u32".to_owned())?;
@@ -707,6 +918,11 @@ impl BoundJob {
         let orchard_frontier = object
             .get("orchardFrontier")
             .map(|value| value.as_str().map(str::to_owned).ok_or_else(|| "orchardFrontier must be a string".to_owned()))
+            .transpose()?
+            .unwrap_or_default();
+        let ironwood_frontier = object
+            .get("ironwoodFrontier")
+            .map(|value| value.as_str().map(str::to_owned).ok_or_else(|| "ironwoodFrontier must be a string".to_owned()))
             .transpose()?
             .unwrap_or_default();
         let sprout_anchor_trees = object
@@ -737,6 +953,7 @@ impl BoundJob {
             sprout_frontier,
             sapling_frontier,
             orchard_frontier,
+            ironwood_frontier,
             sprout_anchor_trees,
             history,
         })
@@ -774,7 +991,8 @@ impl BoundJob {
         }
         self.require_empty_hex("sproutFrontier", &self.sprout_frontier)?;
         self.require_empty_hex("saplingFrontier", &self.sapling_frontier)?;
-        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)
+        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)?;
+        self.require_empty_hex("ironwoodFrontier", &self.ironwood_frontier)
     }
 
     fn require_no_shielded_context(&self, name: &str) -> Result<(), String> {
@@ -790,7 +1008,8 @@ impl BoundJob {
         }
         self.require_empty_hex("sproutFrontier", &self.sprout_frontier)?;
         self.require_empty_hex("saplingFrontier", &self.sapling_frontier)?;
-        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)
+        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)?;
+        self.require_empty_hex("ironwoodFrontier", &self.ironwood_frontier)
     }
 
     fn require_empty_previous_outputs(&self, name: &str) -> Result<(), String> {
@@ -826,7 +1045,8 @@ impl BoundJob {
         }
         self.require_empty_hex("sproutFrontier", &self.sprout_frontier)?;
         self.require_empty_hex("saplingFrontier", &self.sapling_frontier)?;
-        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)
+        self.require_empty_hex("orchardFrontier", &self.orchard_frontier)?;
+        self.require_empty_hex("ironwoodFrontier", &self.ironwood_frontier)
     }
 }
 
@@ -844,6 +1064,7 @@ fn history_append(
         NetworkUpgrade::Nu6 => Some(NU6_BRANCH),
         NetworkUpgrade::Nu6_1 => Some(NU6_1_BRANCH),
         NetworkUpgrade::Nu6_2 => Some(NU6_2_BRANCH),
+        NetworkUpgrade::Nu6_3 => Some(NU6_3_BRANCH),
         _ => None,
     };
     if let Some(expected) = expected_branch {
@@ -856,6 +1077,12 @@ fn history_append(
     }
     let mut sapling = parse_sapling_frontier(&job.sapling_frontier)?;
     let mut orchard = parse_orchard_frontier_hex(&job.orchard_frontier)?;
+    let mut ironwood = if upgrade == NetworkUpgrade::Nu6_3 {
+        parse_ironwood_frontier_hex(&job.ironwood_frontier)?
+    } else {
+        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
+        Frontier::empty()
+    };
     for commitment in candidate.block.sapling_note_commitments() {
         if !sapling.append(sapling_crypto::Node::from_cmu(&commitment)) {
             return Err("Sapling tree is full while constructing history leaf".into());
@@ -866,29 +1093,54 @@ fn history_append(
             return Err("Orchard tree is full while constructing history leaf".into());
         }
     }
+    if upgrade == NetworkUpgrade::Nu6_3 {
+        for commitment in candidate.block.ironwood_note_commitments() {
+            if !ironwood.append(zebra_chain::orchard::tree::Node::from(commitment)) {
+                return Err("Ironwood tree is full while constructing history leaf".into());
+            }
+        }
+    }
     let sapling_root = zebra_chain::sapling::tree::Root::try_from(sapling.root().to_bytes())
         .map_err(|error| format!("invalid Sapling root for history: {error}"))?;
     let orchard_root = zebra_chain::orchard::tree::Root::try_from(orchard.root().to_repr())
         .map_err(|error| format!("invalid Orchard root for history: {error}"))?;
-    let ironwood_root = zebra_chain::orchard::tree::NoteCommitmentTree::default().root();
+    let ironwood_root = zebra_chain::orchard::tree::Root::try_from(ironwood.root().to_repr())
+        .map_err(|error| format!("invalid Ironwood root for history: {error}"))?;
     let roots = BlockCommitmentTreeRoots {
         sapling: &sapling_root,
         orchard: &orchard_root,
         ironwood: &ironwood_root,
     };
 
-    let history = match &job.history {
+    if upgrade == NetworkUpgrade::Nu6_3 {
+        history_append_version::<V3>(candidate, network, job, upgrade, branch, roots, HISTORY_V3_ENTRY_BYTES, "V3")
+    } else {
+        history_append_version::<V2>(candidate, network, job, upgrade, branch, roots, HISTORY_V2_ENTRY_BYTES, "V2")
+    }
+}
+
+fn history_append_version<V: zebra_chain::primitives::zcash_history::Version>(
+    candidate: &Candidate,
+    network: &Network,
+    job: &BoundJob,
+    upgrade: NetworkUpgrade,
+    branch: u32,
+    roots: BlockCommitmentTreeRoots,
+    entry_width: usize,
+    history_version: &str,
+) -> Result<Value, String> {
+    match &job.history {
         None => {
-            let (tree, entry) = Tree::<V2>::new_from_block(network, Arc::clone(&candidate.block), roots)
-                .map_err(|error| format!("creating V2 history tree: {error}"))?;
+            let (tree, entry) = Tree::<V>::new_from_block(network, Arc::clone(&candidate.block), roots)
+                .map_err(|error| format!("creating {history_version} history tree: {error}"))?;
             let root: [u8; 32] = tree.hash().into();
-            json!({
+            Ok(json!({
                 "branchId": branch,
                 "leafCount": 1,
                 "nodeCount": 1,
                 "root": display_hash(root),
-                "peaks": [{ "index": 0, "entry": historical_history_entry_hex(&entry, true)? }],
-            })
+                "peaks": [{ "index": 0, "entry": historical_history_entry_hex_width(&entry, entry_width)? }],
+            }))
         }
         Some(parent) => {
             let parent_branch = u32::try_from(parent.required_u64("branchId")?)
@@ -920,27 +1172,27 @@ fn history_append(
                 if index != expected_index {
                     return Err("history peak index does not match MMR geometry".into());
                 }
-                let bytes = decode_hex(peak.required_string("entry")?, "history peak entry", HISTORY_V2_ENTRY_BYTES)?;
-                if bytes.len() != HISTORY_V2_ENTRY_BYTES {
-                    return Err("V2 history peak has wrong fixed width".into());
+                let bytes = decode_hex(peak.required_string("entry")?, "history peak entry", entry_width)?;
+                if bytes.len() != entry_width {
+                    return Err(format!("{history_version} history peak has wrong fixed width"));
                 }
                 entries.insert(index, Entry::from_raw_bytes_padded(&bytes));
             }
-            let mut tree = Tree::<V2>::new_from_cache(network, upgrade, nodes, &entries, &BTreeMap::new())
-                .map_err(|error| format!("reconstructing V2 history MMR: {error}"))?;
+            let mut tree = Tree::<V>::new_from_cache(network, upgrade, nodes, &entries, &BTreeMap::new())
+                .map_err(|error| format!("reconstructing {history_version} history MMR: {error}"))?;
             let reconstructed_parent: [u8; 32] = tree.hash().into();
             if reconstructed_parent != expected_parent {
                 return Err("history peaks do not reconstruct the claimed parent root".into());
             }
             let appended = tree
                 .append_leaf(Arc::clone(&candidate.block), roots)
-                .map_err(|error| format!("appending V2 history MMR: {error}"))?;
+                .map_err(|error| format!("appending {history_version} history MMR: {error}"))?;
             let root: [u8; 32] = tree.hash().into();
             let next_leaves = leaves.checked_add(1).ok_or_else(|| "history leaf count overflowed".to_owned())?;
             let next_nodes = history_node_count(next_leaves as u64)?;
             let next_peaks = history_peaks_for_leaves(next_leaves as u64)?;
             if appended.is_empty() || next_peaks.len() > appended.len() + entries.len() {
-                return Err("V2 history append returned impossible peak set".into());
+                return Err(format!("{history_version} history append returned impossible peak set"));
             }
             // `Tree` returns all newly created leaf/internal nodes. Existing peaks remain available
             // in `entries`; replace only the right-hand portion determined by MMR append geometry.
@@ -964,19 +1216,21 @@ fn history_append(
                     let entry = result_peaks
                         .get(&index)
                         .ok_or_else(|| "history append omitted expected peak".to_owned())?;
-                    Ok(json!({ "index": index, "entry": historical_history_entry_hex(entry, true)? }))
+                    Ok(json!({
+                        "index": index,
+                        "entry": historical_history_entry_hex_width(entry, entry_width)?,
+                    }))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            json!({
+            Ok(json!({
                 "branchId": branch,
                 "leafCount": next_leaves,
                 "nodeCount": next_nodes,
                 "root": display_hash(root),
                 "peaks": peaks,
-            })
+            }))
         }
-    };
-    Ok(history)
+    }
 }
 
 fn supported_upgrade(network: &Network, height: Height) -> Result<NetworkUpgrade, String> {
@@ -1115,31 +1369,27 @@ fn project_transaction(transaction: &Transaction) -> Result<Value, String> {
         .sapling_note_commitments()
         .map(|commitment| display_hash(commitment.to_bytes()))
         .collect::<Vec<_>>();
-    let orchard = transaction
-        .orchard_bundle()
-        .map(|bundle| -> Result<Value, String> {
-            let proof_length = u32::try_from(bundle.authorization().proof().as_ref().len())
-                .map_err(|_| "Orchard serialized proof field exceeds u32".to_owned())?;
-            Ok(json!({
-                "enableSpends": bundle.flags().spends_enabled(),
-                "enableOutputs": bundle.flags().outputs_enabled(),
-                "valueBalance": i64::from(*bundle.value_balance()),
-                "anchor": display_hash(bundle.anchor().to_bytes()),
-                "actions": bundle.actions().iter().map(|action| json!({
-                    "nullifier": display_hash(action.nullifier().to_bytes()),
-                    "commitment": orchard_commitment_display(action.cmx().to_bytes()),
-                })).collect::<Vec<_>>(),
-                "proofLength": proof_length,
-            }))
-        })
-        .transpose()?;
-    let mut canonical = Vec::new();
-    transaction
-        .zcash_serialize(&mut canonical)
-        .map_err(|error| format!("serializing transaction projection: {error}"))?;
+    let project_bundle = |bundle: &orchard::Bundle<orchard::bundle::Authorized, zcash_protocol::value::ZatBalance>| {
+        let proof_length = u32::try_from(bundle.authorization().proof().as_ref().len())
+            .map_err(|_| "serialized Action proof field exceeds u32".to_owned())?;
+        Ok::<_, String>(json!({
+            "enableSpends": bundle.flags().spends_enabled(),
+            "enableOutputs": bundle.flags().outputs_enabled(),
+            "enableCrossAddress": bundle.flag_byte() & 4 != 0,
+            "valueBalance": i64::from(*bundle.value_balance()),
+            "anchor": display_hash(bundle.anchor().to_bytes()),
+            "actions": bundle.actions().iter().map(|action| json!({
+                "nullifier": display_hash(action.nullifier().to_bytes()),
+                "commitment": orchard_commitment_display(action.cmx().to_bytes()),
+            })).collect::<Vec<_>>(),
+            "proofLength": proof_length,
+        }))
+    };
+    let orchard = transaction.orchard_bundle().map(project_bundle).transpose()?;
+    let ironwood = transaction.ironwood_bundle().map(project_bundle).transpose()?;
     let version = transaction.version();
     let consensus_branch_id = match transaction.tx_version() {
-        TxVersion::V5 => Some(u32::from(transaction.consensus_branch_id())),
+        TxVersion::V5 | TxVersion::V6 => Some(u32::from(transaction.consensus_branch_id())),
         _ => None,
     };
     let auth_digest = transaction.auth_digest().map(|digest| display_hash(digest.0));
@@ -1150,7 +1400,7 @@ fn project_transaction(transaction: &Transaction) -> Result<Value, String> {
         "versionGroupId": transaction.version_group_id(),
         "expiryHeight": transaction.expiry_height().map(u32::from).unwrap_or(0),
         "saplingBalance": i64::from(transaction.sapling_value_balance().sapling_amount()),
-        "rawSize": canonical.len(),
+        "rawSize": transaction.zcash_serialized_size(),
         "lockTime": transaction.raw_lock_time(),
         "inputs": inputs,
         "outputs": outputs,
@@ -1160,6 +1410,7 @@ fn project_transaction(transaction: &Transaction) -> Result<Value, String> {
         "consensusBranchId": consensus_branch_id,
         "authDigest": auth_digest,
         "orchard": orchard,
+        "ironwood": ironwood,
     }))
 }
 
@@ -1220,24 +1471,36 @@ fn write_sapling_frontier(frontier: &Frontier<sapling_crypto::Node, 32>) -> Resu
 fn parse_orchard_frontier_hex(
     text: &str,
 ) -> Result<Frontier<zebra_chain::orchard::tree::Node, 32>, String> {
-    parse_orchard_frontier(&decode_hex(text, "orchardFrontier", 4096)?)
+    parse_action_frontier(&decode_hex(text, "orchardFrontier", 4096)?, "orchardFrontier", "Orchard")
+}
+
+fn parse_ironwood_frontier_hex(
+    text: &str,
+) -> Result<Frontier<zebra_chain::orchard::tree::Node, 32>, String> {
+    parse_action_frontier(&decode_hex(text, "ironwoodFrontier", 4096)?, "ironwoodFrontier", "Ironwood")
 }
 
 fn parse_orchard_frontier(bytes: &[u8]) -> Result<Frontier<zebra_chain::orchard::tree::Node, 32>, String> {
+    parse_action_frontier(bytes, "orchardFrontier", "Orchard")
+}
+
+fn parse_action_frontier(
+    bytes: &[u8],
+    field: &str,
+    pool: &str,
+) -> Result<Frontier<zebra_chain::orchard::tree::Node, 32>, String> {
     if bytes.is_empty() {
-        return Err("orchardFrontier must be nonempty canonical hex".into());
+        return Err(format!("{field} must be nonempty canonical hex"));
     }
     let mut reader = Cursor::new(bytes);
     let frontier = zcash_primitives::merkle_tree::read_frontier_v1(&mut reader)
-        .map_err(|error| format!("reading Orchard write_frontier_v1: {error}"))?;
+        .map_err(|error| format!("reading {pool} write_frontier_v1: {error}"))?;
     if reader.position() != bytes.len() as u64 {
-        return Err("Orchard frontier has trailing bytes".into());
+        return Err(format!("{pool} frontier has trailing bytes"));
     }
-    let mut canonical = Vec::new();
-    zcash_primitives::merkle_tree::write_frontier_v1(&mut canonical, &frontier)
-        .map_err(|error| format!("writing Orchard write_frontier_v1: {error}"))?;
+    let canonical = write_action_frontier(&frontier, pool)?;
     if canonical != bytes {
-        return Err("Orchard frontier is not canonical write_frontier_v1".into());
+        return Err(format!("{pool} frontier is not canonical write_frontier_v1"));
     }
     Ok(frontier)
 }

@@ -15,7 +15,7 @@ private def recipientScript : ByteArray := ⟨#[0x51]⟩
 private def deployment : Profile :=
   ⟨"selection-test", String.ofList (List.replicate 64 'a'),
    ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
-    ⟨some 3, some 5, some 7, some 9, some 11, some 13, some 17, some 23, some 29, some 35⟩,
+    ⟨some 3, some 5, some 7, some 9, some 11, some 13, some 17, some 23, some 29, some 35, some 41⟩,
     ⟨48, 5, 1000, 17, 16, 32, 150, 75, false, some 0⟩,
     ⟨2100000000000000, 1250000000, 0, 144, 288, 100, false,
       #[⟨"", ByteArray.empty⟩], 144,
@@ -39,10 +39,14 @@ private def selection (height : Nat) : Option (Era × Bool) :=
   some (.nu5, true), some (.nu5, false), some (.nu5, false)]
 #guard [17,18,22].map selection == [some (.nu6, true), some (.nu6, false), some (.nu6, false)]
 #guard [23,24,28].map selection == [some (.nu6_1, true), some (.nu6_1, false), some (.nu6_1, false)]
-#guard selectPolicy deployment ⟨⟨34⟩, 35⟩ == .unsupportedNu6_3
 #guard [29,30,34].map selection == [some (.nu6_2, true), some (.nu6_2, false), some (.nu6_2, false)]
+#guard [35,36,40].map selection == [some (.nu6_3, true), some (.nu6_3, false), some (.nu6_3, false)]
+#guard selectPolicy deployment ⟨⟨40⟩, 41⟩ == .unsupportedNu7
 #guard (rulesAt 29).any fun rules =>
   rules.orchardCircuit == some .fixedPostNu62 && rules.orchardCanonicalProofs && rules.history.reset
+#guard (rulesAt 35).any fun rules =>
+  rules.format == .nu6_3 && rules.orchard && rules.ironwood &&
+    rules.orchardCircuit == some .postNu63 && rules.orchardCanonicalProofs && rules.history.reset
 #guard selectPolicy deployment ⟨⟨9⟩, 11⟩ == .unresolvedCandidate
 #guard !(validActivations { deployment.consensus.activations with canopy := some 9 })
 #guard !(validActivations { deployment.consensus.activations with sapling := none })
@@ -52,7 +56,7 @@ private def publicDeployment (network : Zcash.Network.Network) : Profile :=
   let h (upgrade : Zcash.Network.Upgrade) := some (Zcash.Network.activationHeight network upgrade).toNat
   { deployment with consensus := { deployment.consensus with
       activations := ⟨h .overwinter, h .sapling, h .blossom, h .heartwood, h .canopy, h .nu5,
-        h .nu6, h .nu6_1, h .nu6_2, h .nu6_3⟩,
+        h .nu6, h .nu6_1, h .nu6_2, h .nu6_3, h .nu7⟩,
       orchardRestrictionStart := some (Zcash.Network.temporaryOrchardRestrictionHeight network).toNat } }
 
 private def publicEra (network : Zcash.Network.Network) (height : Nat) : Option Era :=
@@ -62,12 +66,12 @@ private def publicEra (network : Zcash.Network.Network) (height : Nat) : Option 
   [some .canopy, some .nu5, some .nu5, some .nu5, some .nu6, some .nu6]
 #guard [1842419,1842420,1842421,2975999,2976000,2976001].map (publicEra .testnet) ==
   [some .canopy, some .nu5, some .nu5, some .nu5, some .nu6, some .nu6]
-#guard [3146399,3146400,3146401,3364599,3364600,3428142,3428143].map (publicEra .mainnet) ==
-  [some .nu6, some .nu6_1, some .nu6_1, some .nu6_1, some .nu6_2, some .nu6_2,
-    some .unsupportedNu6_3]
-#guard [3536499,3536500,3536501,4051999,4052000,4133999,4134000].map (publicEra .testnet) ==
-  [some .nu6, some .nu6_1, some .nu6_1, some .nu6_1, some .nu6_2, some .nu6_2,
-    some .unsupportedNu6_3]
+#guard [3146399,3146400,3146401,3364599,3364600,3428142,3428143,3543404,3543405,3543406].map
+  (publicEra .mainnet) == [some .nu6, some .nu6_1, some .nu6_1, some .nu6_1, some .nu6_2,
+    some .nu6_2, some .nu6_3, some .nu6_3, some .unsupportedNu7, some .unsupportedNu7]
+#guard [3536499,3536500,3536501,4051999,4052000,4133999,4134000,4465025,4465026,4465027].map
+  (publicEra .testnet) == [some .nu6, some .nu6_1, some .nu6_1, some .nu6_1, some .nu6_2,
+    some .nu6_2, some .nu6_3, some .nu6_3, some .unsupportedNu7, some .unsupportedNu7]
 #guard [3363425,3363426,3364599,3364600].map
   (orchardActionsDisabled (publicDeployment .mainnet).consensus) == [false,true,true,false]
 #guard [4048499,4048500,4051999,4052000].map
@@ -107,7 +111,7 @@ example :
 private def tx (version : Int) (group expiry rawSize : Nat) : Transaction :=
   ⟨1, version, version ≥ 3, group, expiry, rawSize, 0,
    [⟨⟨4, 0⟩, 0xffffffff, ByteArray.empty⟩], [⟨0, ByteArray.empty⟩], by decide,
-   [], 0, [], [], none, none, none⟩
+   [], 0, [], [], none, none, none, none⟩
 
 private def v3 := tx 3 0x03c48270 4 100
 private def v4 := tx 4 0x892f2085 0 100
@@ -148,7 +152,7 @@ private def deposit : Zcash.Pools.Sprout.JoinSplit := ⟨1, 0, 0, (21, 22), (31,
 #guard rejection (checks 13 { v5 with joinSplits := [deposit] }) == some .transactionVersion
 
 private def outputOnly : Bundle :=
-  ⟨false, true, -1, emptyRoot, [⟨71, 72⟩], 4992⟩
+  ⟨false, true, -1, emptyRoot, [⟨71, 72⟩], 4992, false⟩
 
 -- Disabling spends does not exempt the encoded action nullifiers from
 -- freshness checks, and does not make a shielded-only deposit have inputs.
@@ -163,7 +167,7 @@ private def v5Nu61 := { v5 with consensusBranchId := some (branchId .nu6_1) }
 
 private def v5Nu62 := { v5 with consensusBranchId := some (branchId .nu6_2) }
 private def twoActionOutputOnly : Bundle :=
-  ⟨false, true, -1, emptyRoot, [⟨71, 72⟩, ⟨73, 74⟩], 7264⟩
+  ⟨false, true, -1, emptyRoot, [⟨71, 72⟩, ⟨73, 74⟩], 7264, false⟩
 
 -- NU6.2 selects the fixed circuit interval and applies the formula to the
 -- actual proof-byte field, not enabled spend/output counts. Historical padded
@@ -179,6 +183,28 @@ private def twoActionOutputOnly : Bundle :=
 #guard (checks 29 { v5Nu62 with orchard := some twoActionOutputOnly }).toOption.isSome
 #guard (checks 29 { v5Nu62 with orchard := some { twoActionOutputOnly with
   enableSpends := true, enableOutputs := false } }).toOption.isSome
+
+-- Projection checks only: these are not native proof or block-acceptance witnesses.
+private def v6BothPools : Transaction :=
+  { v5 with
+    version := 6
+    versionGroupId := 0xd884b698
+    consensusBranchId := some 0x37a5165b
+    orchard := some { outputOnly with valueBalance := 0 }
+    ironwood := some { twoActionOutputOnly with enableSpends := true, enableCrossAddress := true } }
+
+#guard validTransactionFormat .nu6_3 true v6BothPools
+#guard !(validTransactionFormat .nu5 true v6BothPools)
+#guard !(validTransactionFormat .nu6_3 true { v6BothPools with versionGroupId := 0x26a7270a })
+#guard validBranch 0x37a5165b v6BothPools
+#guard !(validBranch 0x37a5165b { v6BothPools with version := 5 })
+#guard !(validBranch 0x37a5165b { v6BothPools with version := 4 })
+#guard !(validBranch 0x5437f330 v6BothPools)
+#guard !(validBranch 0x37a5165b { v6BothPools with authDigest := none })
+-- The same byte string is deliberately present in both pools.
+#guard uniqueNullifiers true v6BothPools
+#guard !(uniqueNullifiers true { v6BothPools with
+  ironwood := some { twoActionOutputOnly with actions := [⟨71, 72⟩, ⟨71, 74⟩] } })
 
 #guard rejection (checks 23 { v5 with consensusBranchId := some (branchId .nu6) }) == some .transactionVersion
 #guard (checks 25 { v5Nu61 with orchard := some outputOnly }).toOption.isSome
@@ -244,9 +270,9 @@ private def coinbase (height : Nat) (script : ByteArray) (notes : List Hash32) :
       · change 1 ≤ UInt32.size; decide
     saplingCommitments := notes }
 
-#guard match (workerPrepare (.ready (parent 35) none)
+#guard match (workerPrepare (.ready (parent 41) none)
     { emptyBlock with transactions := [coinbase 28 recipientScript []] } 900).2 with
-  | .unsupported .nu6_3 => true
+  | .unsupported .nu7 => true
   | _ => false
 #guard (checks 29 { coinbase 29 recipientScript [] with
   version := 5, versionGroupId := 0x26a7270a, expiryHeight := 29,

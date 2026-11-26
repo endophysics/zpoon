@@ -73,3 +73,6 @@ debug = 0
 
 [lints.rust]
 unused_must_use = "deny"
+
+[dev-dependencies]
+blake2b_simd = "=1.0.5"

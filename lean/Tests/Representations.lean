@@ -40,7 +40,7 @@ private def historicalOutpoints : Bool :=
   let omitted : Output := ⟨1, ByteArray.empty.push 0x6a⟩
   let spendable : Output := ⟨2, ByteArray.empty⟩
   let transaction : Zcash.Validation.Historical.Transaction :=
-    ⟨word, 1, false, 0, 0, 42, 0, [], [omitted, spendable], by decide, [], 0, [], [], none, none, none⟩
+    ⟨word, 1, false, 0, 0, 42, 0, [], [omitted, spendable], by decide, [], 0, [], [], none, none, none, none⟩
   let (table, added) := addOutputs transaction 1 false 4294967294 ∅ 0 transaction.outputs (by decide)
   table.size == 1 && table[({ hash := word, index := 0xffffffff } : OutPoint)]?.isSome &&
     table[({ hash := word, index := 0 } : OutPoint)]?.isNone && added == 3

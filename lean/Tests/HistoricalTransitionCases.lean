@@ -72,6 +72,7 @@ private def reasonName : RejectReason → String
   | .funding => "funding" | .transactionShape => "transaction-shape"
   | .transactionVersion => "transaction-version" | .timing => "timing" | .amount => "amount"
   | .orchardRestricted => "orchard-restricted" | .orchardProofLength => "orchard-proof-length"
+  | .ironwoodProofLength => "ironwood-proof-length"
   | .duplicateInput => "duplicate-input-use" | .missingUtxo => "forward-or-missing-utxo"
   | .immatureCoinbase => "immature-coinbase" | .bip30 => "applicable-output-overwrite"
   | .unknownAnchor => "unknown-anchor" | .duplicateNullifier => "duplicate-nullifier"
@@ -83,13 +84,14 @@ private def eraName : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling"
   | .blossom => "blossom" | .heartwood => "heartwood" | .canopy => "canopy"
   | .nu5 => "nu5" | .nu6 => "nu6" | .nu6_1 => "nu6-1" | .nu6_2 => "nu6-2"
-  | .unsupportedNu6_3 => "nu6-3"
+  | .nu6_3 => "nu6-3" | .unsupportedNu7 => "nu7"
 
 private def branchText : Era → String
   | .nu5 => "c2d6d0b4"
   | .nu6 => "c8e71055"
   | .nu6_1 => "4dec4df0"
   | .nu6_2 => "5437f330"
+  | .nu6_3 => "37a5165b"
   | .canopy => "e9ff75a6"
   | era => toString (branchId era)
 
@@ -98,13 +100,14 @@ private def historyBranchText (branch : Nat) : String :=
   else if branch = branchId .nu6 then "c8e71055"
   else if branch = branchId .nu6_1 then "4dec4df0"
   else if branch = branchId .nu6_2 then "5437f330"
+  else if branch = branchId .nu6_3 then "37a5165b"
   else if branch = branchId .canopy then "e9ff75a6"
   else toString branch
 
 private def selected (profile : Profile) (parentHeight candidateHeight : Nat) : Except String Policy := do
   match selectPolicy profile ⟨⟨parentHeight⟩, candidateHeight⟩ with
   | .selected policy => pure policy
-  | .unsupportedNu6_3 => throw "unsupported nu6-3"
+  | .unsupportedNu7 => throw "unsupported nu7"
   | .unresolvedCandidate => throw "unresolved candidate context"
   | .invalidDeployment => throw "invalid deployment"
 
@@ -311,6 +314,9 @@ private def successfulReceipt (before : State) (block : Block) (policy : Policy)
   | .orchardAppend => { scriptReceipt job with
       orchardRoot := some before.orchard.current.root
       orchardFrontier := some before.orchard.current.frontier }
+  | .ironwoodAppend => { scriptReceipt job with
+      ironwoodRoot := some before.ironwood.current.root
+      ironwoodFrontier := some before.ironwood.current.frontier }
   | .historyAuthCommitment => historyAuthReceipt job block.commitment
   | .historyAppend => historyReceipt job (nextHistory before policy)
   | _ => scriptReceipt job
@@ -318,7 +324,8 @@ private def successfulReceipt (before : State) (block : Block) (policy : Policy)
 private def transitionCompletion (before : State) (policy : Policy) (commitment : Hash32) : Completion :=
   { sigops := 0, sprout := before.sprout.current, sapling := before.sapling.current, trace := [],
     history := some (nextHistory before policy), recovered := [],
-    orchard := before.orchard.current, blockCommitment := some commitment }
+    orchard := before.orchard.current, ironwood := before.ironwood.current,
+    blockCommitment := some commitment }
 
 private def transitionAccept (profile : Profile) (before : State) (height : Nat) (policy : Policy)
     (jobs : List Job := []) (candidateUtxos : UtxoTable := before.utxos) : Except String State := do
@@ -345,6 +352,7 @@ private def upgrade (profile : Profile) (input : Json) : Except String (Json × 
     | some "c2d6d0b4" => pure (some (branchId .nu5))
     | some "4dec4df0" => pure (some 0x4dec4df0)
     | some "5437f330" => pure (some (branchId .nu6_2))
+    | some "37a5165b" => pure (some (branchId .nu6_3))
     | some requested => throw s!"unknown supplied branch: {requested}"
   let authDigest ← match requestedAuthDigest with
     | none => pure none
@@ -361,21 +369,21 @@ private def upgrade (profile : Profile) (input : Json) : Except String (Json × 
   let decoded := Json.mkObj [("context", contextJson profile parentHeight candidateHeight),
     ("activations", Json.mkObj [("nu5", toJson activations.nu5), ("nu6", toJson activations.nu6),
       ("nu6_1", toJson activations.nu6_1), ("nu6_2", toJson activations.nu6_2),
-      ("nu6_3", toJson activations.nu6_3)]),
+      ("nu6_3", toJson activations.nu6_3), ("nu7", toJson activations.nu7)]),
     ("claimedHeight", match claimedHeight with | some height => toJson height | none => .null),
     ("version", toJson transaction.version),
     ("branch", match transaction.consensusBranchId with | some value => toJson value | none => .null),
     ("authDigest", match transaction.authDigest with | some value => hashJson value | none => .null)]
   match selectPolicy profile ⟨⟨parentHeight⟩, candidateHeight⟩ with
-  | .unsupportedNu6_3 =>
+  | .unsupportedNu7 =>
       let state := modelState profile parentHeight
       let coinbase := { transaction with inputs := [⟨⟨0, 0xffffffff⟩, 0xffffffff,
         bip34Prefix (claimedHeight.getD candidateHeight)⟩] }
       let block := { fixedBlock with parentHash := state.tip, transactions := [coinbase] }
       match (workerPrepare (.ready state none) block 900).2 with
-      | .unsupported .nu6_3 =>
+      | .unsupported .nu7 =>
           return (decoded, Json.mkObj [("stage", "prepare"), ("outcome", "unsupported"),
-            ("reason", "nu6-3"), ("nativeJobs", .arr #[]), ("state", "not-installed"),
+            ("reason", "nu7"), ("nativeJobs", .arr #[]), ("state", "not-installed"),
             ("selectedHeight", toJson candidateHeight),
             ("claimedHeight", toJson (claimedHeight.getD candidateHeight)),
             ("nativeCrypto", "not-executed-supplied-context")])

@@ -50,21 +50,22 @@ COINBASE = "def coinbaseOutputValue ("
 CLAIM = "def coinbaseClaim ("
 MATCH = "def fundingSatisfied ("
 ORDINARY_GUARD = (
-    "  require (blockPoolPrefixInRange state.profile height transparentDelta sproutDelta saplingDelta orchardDelta) .amount\n"
+    "  require (blockPoolPrefixInRange state.profile height transparentDelta sproutDelta saplingDelta\n"
+    "    orchardDelta ironwoodDelta) .amount\n"
 )
-POOL_SCOPE = ("  !checkedChainPoolsAt profile height || signedPoolAmounts profile.consensus "
-              "transparent sprout sapling orchard\n")
+POOL_SCOPE = ("  !checkedChainPoolsAt profile height ||\n"
+              "    signedPoolAmounts profile.consensus transparent sprout sapling orchard ironwood\n")
 
 
 def signed_operators() -> tuple[Operator, ...]:
     sapling = "  let sapling ← checkedSignedSub consensus transparent coinbase.saplingBalance\n"
-    orchard = "  checkedSignedSub consensus sapling (Zcash.Pools.Orchard.Historical.balance coinbase.orchard)\n"
+    orchard = "  let orchard ← checkedSignedSub consensus sapling (Zcash.Pools.Orchard.Historical.balance coinbase.orchard)\n"
     return tuple(Operator(f"coinbase-{pool}-{action}", "monetary", "implementation-only", "policy", f"{pool}Only",
                           (Edit(AMOUNTS, COINBASE, before, after),), height=280, wrong=550_000_000 - loss)
                  for pool, before, action, after, loss in (
                      ("sapling", sapling, "omit", "  let sapling := transparent\n", 17),
                      ("sapling", sapling, "reverse", sapling.replace("checkedSignedSub", "checkedSignedAdd"), 34),
-                     ("orchard", orchard, "omit", "  pure sapling\n", 19),
+                     ("orchard", orchard, "omit", "  let orchard := sapling\n", 19),
                      ("orchard", orchard, "reverse", orchard.replace("checkedSignedSub", "checkedSignedAdd"), 38)))
 
 
@@ -91,7 +92,7 @@ POOL = (
         Edit(EXEC, ORDINARY, ORDINARY_GUARD, ""),
         Edit(EXEC, "def applyOrdinaries (", "  | fold, [] => .ok fold\n", """  | fold, [] => do
       require (blockPoolPrefixInRange state.profile height fold.transparentValueDelta fold.sproutValueDelta
-        fold.saplingValueDelta fold.orchardValueDelta) .amount
+        fold.saplingValueDelta fold.orchardValueDelta fold.ironwoodValueDelta) .amount
       pure fold
 """)), wrong=True),
     Operator("pool-check-addition-before-spend", "monetary", "implementation-only", "pool",
@@ -111,11 +112,11 @@ POOL = (
     Operator("pool-skip-installed-total", "monetary", "implementation-only", "pool", "installed-total-bound", (
         Edit(EXEC, ACCEPT, """      moneyRange before.profile.consensus nextSaplingBalance &&
       nextTransparentBalance + nextSproutBalance + nextSaplingBalance + nextOrchardBalance +
-        nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney)) .amount
+        nextIronwoodBalance + nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney)) .amount
 """, "      moneyRange before.profile.consensus nextSaplingBalance)) .amount\n"),), wrong=True),
     Operator("pool-check-total-before-deferred", "monetary", "implementation-only", "pool", "installed-total-bound", (
-        Edit(EXEC, ACCEPT, "nextOrchardBalance +\n        nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney",
-             "nextOrchardBalance ≤ before.profile.consensus.subsidy.maxMoney"),), wrong=True),
+        Edit(EXEC, ACCEPT, "nextIronwoodBalance + nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney",
+             "nextIronwoodBalance ≤ before.profile.consensus.subsidy.maxMoney"),), wrong=True),
     Operator("pool-skip-installed-transparent", "monetary", "implementation-only", "pool", "installed-negative-transparent", (
         Edit(EXEC, ACCEPT, "    (moneyRange before.profile.consensus nextTransparentBalance &&\n"
              "      moneyRange before.profile.consensus nextSproutBalance &&\n",
@@ -136,12 +137,12 @@ POOL = (
         Edit(EXEC, "def blockPoolPrefixInRange (", POOL_SCOPE, POOL_SCOPE.rstrip("\n") + " || true\n"),
         Edit(STATE_SPEC, "def SourceBlockPoolPrefix (", """  SourceZebraPoolScope profile height →
     SourceSignedPoolAmounts profile.consensus (-fold.transparentValueDelta) (-fold.sproutValueDelta)
-      (-fold.saplingValueDelta) (-fold.orchardValueDelta)
+      (-fold.saplingValueDelta) (-fold.orchardValueDelta) (-fold.ironwoodValueDelta)
 """, "  SourceZebraPoolScope profile height → True\n"),
         Edit(STATE_PROOFS, "private theorem blockPoolPrefixInRange_source (", """  intro scope
   have enabled := (checkedChainPoolsAt_source profile height).mpr scope
-  apply (sourceSignedPoolAmounts_neg_iff _ _ _ _ _).mpr
-  apply (signedPoolAmounts_source _ _ _ _ _).mp
+  apply (sourceSignedPoolAmounts_neg_iff _ _ _ _ _ _).mpr
+  apply (signedPoolAmounts_source _ _ _ _ _ _).mp
   simpa [blockPoolPrefixInRange, enabled] using accepted
 """, "  intro _\n  trivial\n"),), proof="Zcash.Validation.Historical.StateInvariant", wrong=True),
 )
@@ -422,7 +423,7 @@ CONTEXT = (
         Edit(UPGRADE, "def selectAt (", "  else match eraAt consensus candidate.height with\n",
              "  else match eraAt consensus candidate.parent.height with\n"),),
         proof="Zcash.Upgrades.Historical", proof_only=True,
-        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:173:", "unsolved goals",
+        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:193:", "unsolved goals",
                                        ("⊢ (match eraAt consensus parent", "match eraAt consensus (parent + 1)"))),
     _neutral("upgrade-ignore-v5-branch", "upgrade", "upgrade-v5-rejects-previous-branch",
              {"stage": "policy-selection", "outcome": "accept", "policy": {"branchId": "c8e71055"}},
@@ -462,9 +463,25 @@ SOURCE_DOMAIN = Operator(
           "    | some cutoff => parent + 1 < cutoff\n",
           "  True\n"),),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:50:",
+    proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:54:",
                                    "Tactic `decide` proved that the proposition",
-                                   ("¬ True ∧ ¬ True ∧ ¬ True", "is false")),
+                                   ("¬True ∧ ¬True ∧ ¬True", "is false")),
+)
+
+NU63_COINBASE_COUPLED = Operator(
+    "nu63-coupled-omit-ironwood-coinbase", "monetary", "coupled-source-execution", "neutral",
+    "upgrade-nu63-v6-at-activation",
+    (Edit(AMOUNTS, COINBASE,
+          "  checkedSignedSub consensus orchard (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)\n",
+          "  pure orchard\n"),
+     Edit("Zcash/Validation/Historical/Spec.lean", "def sourceCoinbaseOutputValue (",
+          "  sourceCheckedSignedSub consensus orchard\n"
+          "    (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)\n",
+          "  pure orchard\n")),
+    proof="Tests.HistoricalSourceDomain", proof_only=True,
+    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:295:",
+                                   "Tactic `decide` proved that the proposition",
+                                   ("sourceCoinbaseOutputValue configured exactIronwoodClaim", "is false")),
 )
 
 

@@ -12,6 +12,7 @@ inductive Format where
   | overwinteredV3
   | overwinteredV4
   | nu5
+  | nu6_3
   deriving DecidableEq, BEq
 
 def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool)
@@ -22,10 +23,12 @@ def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool
   | .overwinteredV4 => overwintered && version = 4 && group = 0x892f2085
   | .nu5 => overwintered && ((version = 4 && group = 0x892f2085) ||
       (version = 5 && group = 0x26a7270a))
+  | .nu6_3 => overwintered && ((version = 4 && group = 0x892f2085) ||
+      (version = 5 && group = 0x26a7270a) || (version = 6 && group = 0xd884b698))
 
 def Format.maxBytes : Format → Nat
   | .legacyV1V2 | .overwinteredV3 => Zcash.Types.maxTransactionBytes
-  | .overwinteredV4 | .nu5 => Zcash.Types.maxBlockBytes
+  | .overwinteredV4 | .nu5 | .nu6_3 => Zcash.Types.maxBlockBytes
 
 def Format.enforcesExpiry : Format → Bool
   | .legacyV1V2 => false
@@ -75,6 +78,7 @@ structure Transaction where
   consensusBranchId : Option Nat := none
   authDigest : Option Hash32 := none
   orchard : Option Zcash.Pools.Orchard.Historical.Bundle := none
+  ironwood : Option Zcash.Pools.Orchard.Historical.Bundle := none
   deriving DecidableEq
 
 instance : BEq Transaction where
@@ -101,26 +105,31 @@ def transactionShape (transaction : Transaction) : Bool :=
 
 def shieldedInputs (transaction : Transaction) : Bool :=
   !transaction.joinSplits.isEmpty || !transaction.saplingSpends.isEmpty ||
-    Zcash.Pools.Orchard.Historical.hasInputs transaction.orchard
+    Zcash.Pools.Orchard.Historical.hasInputs transaction.orchard ||
+    Zcash.Pools.Orchard.Historical.hasInputs transaction.ironwood
 
 def shieldedOutputs (transaction : Transaction) : Bool :=
   !transaction.joinSplits.isEmpty || !transaction.saplingCommitments.isEmpty ||
-    Zcash.Pools.Orchard.Historical.hasOutputs transaction.orchard
+    Zcash.Pools.Orchard.Historical.hasOutputs transaction.orchard ||
+    Zcash.Pools.Orchard.Historical.hasOutputs transaction.ironwood
 
 def validBranch (branch : Nat) (transaction : Transaction) : Bool :=
-  if transaction.version = 5 then
-    transaction.consensusBranchId = some branch && transaction.authDigest.isSome && transaction.joinSplits.isEmpty
-  else transaction.consensusBranchId.isNone && transaction.authDigest.isNone && transaction.orchard.isNone
+  (transaction.version = 6 || transaction.ironwood.isNone) &&
+    if transaction.version = 5 ∨ transaction.version = 6 then
+      transaction.consensusBranchId = some branch &&
+        transaction.authDigest.isSome && transaction.joinSplits.isEmpty
+    else transaction.consensusBranchId.isNone && transaction.authDigest.isNone && transaction.orchard.isNone
 
-/-- Sprout and Sapling nullifiers have distinct transaction-local namespaces.
-Orchard action nullifiers, including those of actions with disabled spend flags,
-participate only in Orchard-capable eras. -/
+/-- Transaction-local nullifier namespaces remain disjoint. Each present
+Action bundle contributes all its serialized nullifiers. -/
 def uniqueNullifiers (orchardApplicable : Bool) (transaction : Transaction) : Bool :=
   noDuplicates (transaction.joinSplits.flatMap (fun js => [js.nullifiers.1, js.nullifiers.2])) &&
     noDuplicates (transaction.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier) &&
       (!orchardApplicable ||
         transaction.orchard.all (fun b =>
-          noDuplicates (b.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier)))
+          noDuplicates (b.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier))) &&
+      transaction.ironwood.all (fun b =>
+        noDuplicates (b.actions.map Zcash.Pools.Orchard.Historical.Action.nullifier))
 
 private def finalSequence : Nat := 0xffffffff
 private def lockTimeThreshold : Nat := 500_000_000

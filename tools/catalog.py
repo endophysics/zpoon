@@ -230,7 +230,10 @@ def _protocol_units(root: Path, config: dict[str, Any], errors: list[str]) -> li
     headings: list[tuple[int, int, str, str, str]] = []
     level = {"part": 0, "section": 1, "subsection": 2, "subsubsection": 3}
     for number, line in enumerate(lines, start=1):
-        match = PROTOCOL_HEADING.match(line.rstrip("\n"))
+        heading = line.rstrip("\n")
+        if heading.startswith(r"\extralabel{"):
+            heading = heading.partition("}{")[2].removesuffix("}")
+        match = PROTOCOL_HEADING.match(heading)
         if match:
             kind = match["kind"]
             headings.append((number, level[kind], kind, match["label"], line.strip()))

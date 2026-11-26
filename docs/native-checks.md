@@ -174,17 +174,32 @@ python3 -B tools/zpoon.py --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_S
 
 The producer checks the original H0–411 prefix under the extended profile
 and generates the H412 fixed-circuit Orchard coinbase and H413 spend against
-the retained H407 anchor. Qualification replays from genesis, compares full
-state through H419, and checks that both H420 candidates stop before jobs,
-regardless of their coinbase height claims. The producer requires fresh
-output and state directories; its writable state is not a replay input.
+the retained H407 anchor. The current NU6.2 lane ends at H419; the previous
+H420 capability refusals belong to the original NU6.2-only source. The
+producer requires fresh output and state directories; its writable state
+is not a replay input.
 
-The NU6.2 lane also runs compiled Mainnet profile checks and invokes the
-production primitive initializer on the selected and malformed funding profiles.
-Funding equivalence covers every supported height below NU6.3, including the
-Mainnet receiver rotations at H3,391,400 and H3,426,400. Well-formed changes
-affecting only heights at or after H3,428,143 remain permitted. These are
-profile checks, not a public chain replay.
+Extend the exact H0–419 corpus under the NU6.3 deployment:
+
+```sh
+"$target/historical-nu5-fixture" --profile profiles/configured-regtest-nu63.json \
+  --canopy-profile profiles/configured-regtest-nu62.json --canopy-corpus "$INPUTS/corpora/nu62" \
+  --output "$INPUTS/corpora/nu63" --state-dir "$INPUTS/nu63-fixture-state"
+python3 -B tools/zpoon.py --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256" \
+  verify --suite integration --profile configured-regtest-nu63 --inputs "$INPUTS"
+```
+
+The NU6.3 lane replays from genesis and compares through H479. It checks
+the Ironwood coinbase and later spends, a V5 Orchard spend with the new key,
+a V6 mixed transfer with nonzero fees, and History V3 transaction counts
+distinct from action counts. At H480 it requires both NU7 raw refusals,
+with zero jobs and unchanged state even for a false coinbase height.
+
+The production Mainnet initializer compares funding below H3,543,405,
+including recipient rotations at H3,461,400, H3,496,400, and H3,531,400.
+Changes solely beyond the supported interval remain distinct from
+malformed in-interval profiles. Public deployment and funding checks do
+not replay public ancestry.
 
 For native iteration use `verify --suite integration --profile configured-offline-nu7`
 or one named profile. The full bounded suite includes genuine proofs and PoW, but
@@ -192,4 +207,4 @@ never runs the long Mainnet replay. Observations use a fresh directory beneath
 `artifacts/verification/` by default; use `--run-dir` to choose another location.
 Catalog queries, `config check`, and `docs --check` also work from a complete
 source-only extraction; the vendored Zebra byte inventory must match its pin.
-Query `NU6.2` or `NU6.3` for the supported interval and the capability boundary.
+Query `NU6.3` or `NU7` for the supported interval and the capability boundary.

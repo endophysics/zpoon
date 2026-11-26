@@ -8,11 +8,12 @@ open Lean Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Validation.Hi
 private def eraLabel : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling" | .blossom => "blossom"
   | .heartwood => "heartwood" | .canopy => "canopy" | .nu5 => "nu5" | .nu6 => "nu6"
-  | .nu6_1 => "nu6_1" | .nu6_2 => "nu6_2" | .unsupportedNu6_3 => "nu6_3"
+  | .nu6_1 => "nu6_1" | .nu6_2 => "nu6_2" | .nu6_3 => "nu6_3" | .unsupportedNu7 => "nu7"
 
 private def circuitLabel : Zcash.Pools.Orchard.Historical.CircuitRevision → String
   | .insecurePreNu62 => "InsecurePreNu6_2"
   | .fixedPostNu62 => "FixedPostNu6_2"
+  | .postNu63 => "PostNu6_3"
 
 private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus : Consensus)
     (height : Nat) (subsidy deferred fees transparent sapling orchard : Int) : Json := Id.run do
@@ -57,7 +58,7 @@ private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus :
 private def observation (consensus : Consensus) (height : Nat) : Except String Json := do
   let (era, selected) ← match selectAt consensus ⟨⟨height - 1⟩, height⟩ with
     | .selected policy => pure (policy.era, some policy)
-    | .unsupportedNu6_3 => pure (.unsupportedNu6_3, none)
+    | .unsupportedNu7 => pure (.unsupportedNu7, none)
     | _ => throw s!"invalid deployment or non-successor height: {height}"
   let branch := branchId era
   let rules := rewardsAt consensus height
@@ -65,14 +66,17 @@ private def observation (consensus : Consensus) (height : Nat) : Except String J
   let selection := Json.mkObj [
     ("v4EligibleBySelectedEra", selected.any fun p => p.format.acceptsVersion 4 true 0x892f2085 0),
     ("v5EligibleBySelectedEra", selected.any fun p => p.format.acceptsVersion 5 true 0x26a7270a 0),
+    ("v6EligibleBySelectedEra", selected.any fun p => p.format.acceptsVersion 6 true 0xd884b698 0),
     ("exactCoinbaseBySelectedEra", rules.exactCoinbase)]
   let capability := Json.mkObj [
     ("historicalAdapterSupportsHeight", supported),
-    ("boundary", "nu6_3")]
+    ("boundary", "nu7")]
   let identity : List (String × Json) := [("height", height), ("era", eraLabel era), ("branchId", branch),
     ("exactCoinbase", rules.exactCoinbase), ("eraSelection", selection), ("adapterCapability", capability),
     ("orchardRestricted", orchardActionsDisabled consensus height),
+    ("orchardEnabled", selected.any Policy.orchard), ("ironwoodEnabled", selected.any Policy.ironwood),
     ("orchardCircuit", toJson ((selected.bind Policy.orchardCircuit).map circuitLabel)),
+    ("ironwoodCircuit", toJson ((selected.bind fun p => if p.ironwood then p.orchardCircuit else none).map circuitLabel)),
     ("orchardCanonicalProofs", selected.any Policy.orchardCanonicalProofs),
     ("historyReset", selected.any fun p => p.history.reset)]
   if !supported then return Json.mkObj identity

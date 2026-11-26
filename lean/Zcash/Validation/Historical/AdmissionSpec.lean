@@ -52,15 +52,15 @@ def SourceBip34 (height : Nat) (coinbase : Transaction) : Prop :=
     (bip34Prefix height).size ≤ input.scriptSig.size ∧
     input.scriptSig.extract 0 (bip34Prefix height).size = bip34Prefix height
 
-/-- JoinSplits and Sapling spends are always forbidden in a coinbase; Sapling
-commitments become permitted only after Heartwood. Orchard-capable eras retain
-the same admission independently of the particular Orchard epoch. `hasInputs`
-is the projection's exact Orchard-spend predicate; together with the
-transaction bundle domain it forbids `enableSpends` for a coinbase. -/
+/-- JoinSplits and Sapling spends are always forbidden in a coinbase.
+Orchard outputs are allowed only in earlier Orchard epochs. An Ironwood
+coinbase cannot enable spends even if its projected Action list is empty. -/
 def SourceCoinbaseBundles (era : Era) (coinbase : Transaction) : Prop :=
   coinbase.joinSplits = [] ∧ coinbase.saplingSpends = [] ∧
     (era = .heartwood ∨ era = .canopy ∨ era.hasOrchard ∨ coinbase.saplingCommitments = []) ∧
-      Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard = false
+      Zcash.Pools.Orchard.Historical.hasInputs coinbase.orchard = false ∧
+      (era.hasIronwood = true → coinbase.orchard = none) ∧
+      (∀ bundle, coinbase.ironwood = some bundle → bundle.enableSpends = false)
 
 /-- An Orchard-capable block accounts for every serialized action before
 extending the fixed-depth note tree. -/
@@ -70,12 +70,18 @@ def SourceOrchardTreeCapacity (state : State) (era : Era) (block : Block) : Prop
       block.transactions.foldl (init := 0) (fun count transaction =>
         count + Zcash.Pools.Orchard.Historical.actionCount transaction.orchard) ≤ 2 ^ 32
 
+def SourceIronwoodTreeCapacity (state : State) (era : Era) (block : Block) : Prop :=
+  !era.hasIronwood ∨
+    state.ironwood.current.leafCount +
+      block.transactions.foldl (init := 0) (fun count transaction =>
+        count + Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood) ≤ 2 ^ 32
+
 /-- The historical domain is confined to supported eras and ends before the
 first unsupported activation, if scheduled. Only the retained parent's height
 determines the successor; the coinbase's height claim is not an input. -/
 def SourceSupportedNext (consensus : Consensus) (parent : Nat) (era : Era) : Prop :=
-  era ≠ .unsupportedNu6_3 ∧
-    match consensus.activations.nu6_3 with
+  era ≠ .unsupportedNu7 ∧
+    match consensus.activations.nu7 with
     | none => True
     | some cutoff => parent + 1 < cutoff
 
@@ -100,5 +106,6 @@ structure SourceBlockAdmission (state : State) (block : Block) (receivedAt : Nat
             sourceCoinbaseOutputValue state.profile.consensus coinbase = some coinbaseValue ∧
               SourceCheckedCoinbaseClaim state.profile.consensus (state.height + 1) coinbaseValue fees
   orchardCapacity : SourceOrchardTreeCapacity state era block
+  ironwoodCapacity : SourceIronwoodTreeCapacity state era block
 
 end Zcash.Validation.Historical

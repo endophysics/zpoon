@@ -147,30 +147,36 @@ private def saplingSpend (json : Json) : Decode Zcash.Pools.Sapling.Spend := do
   let object ← exactObject ["anchor", "nullifier"] json
   pure { anchor := ← hash32 (← required object "anchor"), nullifier := ← hash32 (← required object "nullifier") }
 
-private def orchardAction (json : Json) : Decode Zcash.Pools.Orchard.Historical.Action := do
+private def shieldedAction (json : Json) : Decode Zcash.Pools.Orchard.Historical.Action := do
   let object ← exactObject ["nullifier", "commitment"] json
   pure { nullifier := ← hash32 (← required object "nullifier"),
          commitment := ← hash32 (← required object "commitment") }
 
-private def orchardBundle (json : Json) : Decode Zcash.Pools.Orchard.Historical.Bundle := do
-  let object ← exactObject ["enableSpends", "enableOutputs", "valueBalance", "anchor", "actions", "proofLength"] json
+private def actionBundle (json : Json) : Decode Zcash.Pools.Orchard.Historical.Bundle := do
+  let object ← exactObject ["enableSpends", "enableOutputs", "enableCrossAddress",
+    "valueBalance", "anchor", "actions", "proofLength"] json
   pure {
     enableSpends := ← boolean (← required object "enableSpends")
     enableOutputs := ← boolean (← required object "enableOutputs")
+    enableCrossAddress := ← boolean (← required object "enableCrossAddress")
     valueBalance := ← i64 (← required object "valueBalance")
     anchor := ← hash32 (← required object "anchor")
-    actions := ← values orchardAction (← required object "actions")
+    actions := ← values shieldedAction (← required object "actions")
     proofLength := ← u32 (← required object "proofLength")
   }
 
 private def transaction (json : Json) : Decode Transaction := do
   let object ← exactObject ["hash", "version", "overwintered", "versionGroupId", "expiryHeight", "rawSize", "lockTime", "inputs", "outputs", "joinSplits", "saplingBalance", "saplingSpends", "saplingCommitments"] json
-    ["consensusBranchId", "authDigest", "orchard"]
+    ["consensusBranchId", "authDigest", "orchard", "ironwood"]
+  let version ← i32 (← required object "version")
+  let ironwood ← optionalField object "ironwood" (nullable actionBundle) none
+  if version != 6 && ironwood.isSome then
+    fail "only V6 transactions can carry an Ironwood bundle"
   let outputs ← values output (← required object "outputs")
   if bound : outputs.length ≤ UInt32.size then
     pure {
       hash := ← hash32 (← required object "hash")
-      version := ← i32 (← required object "version")
+      version
       overwintered := ← boolean (← required object "overwintered")
       versionGroupId := ← u32 (← required object "versionGroupId")
       expiryHeight := ← u32 (← required object "expiryHeight")
@@ -185,7 +191,8 @@ private def transaction (json : Json) : Decode Transaction := do
       saplingCommitments := ← values hash32 (← required object "saplingCommitments")
       consensusBranchId := ← optionalField object "consensusBranchId" (nullable u32) none
       authDigest := ← optionalField object "authDigest" (nullable hash32) none
-      orchard := ← optionalField object "orchard" (nullable orchardBundle) none
+      orchard := ← optionalField object "orchard" (nullable actionBundle) none
+      ironwood
     }
   else fail "output indices exceed u32 domain"
 
@@ -219,7 +226,7 @@ private def genesis (json : Json) : Decode Genesis := do
   }
 
 private def activations (json : Json) : Decode Activations := do
-  let object ← exactObject ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"] json ["nu6", "nu6_1", "nu6_2", "nu6_3"]
+  let object ← exactObject ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"] json ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"]
   pure {
     overwinter := ← nullable u32 (← required object "overwinter")
     sapling := ← nullable u32 (← required object "sapling")
@@ -231,6 +238,7 @@ private def activations (json : Json) : Decode Activations := do
     nu6_1 := ← optionalField object "nu6_1" (nullable u32) none
     nu6_2 := ← optionalField object "nu6_2" (nullable u32) none
     nu6_3 := ← optionalField object "nu6_3" (nullable u32) none
+    nu7 := ← optionalField object "nu7" (nullable u32) none
   }
 
 private def pow (json : Json) : Decode Pow := do
@@ -346,6 +354,7 @@ private def jobKind (json : Json) : Decode JobKind := do
   | 8 => pure .sproutAnchorTrace | 9 => pure .historyAppend | 10 => pure .coinbaseRecovery
   | 11 => pure .orchardVerify | 12 => pure .orchardAppend | 13 => pure .historyAuthCommitment
   | 14 => pure .orchardCoinbaseRecovery
+  | 15 => pure .ironwoodVerify | 16 => pure .ironwoodAppend | 17 => pure .ironwoodCoinbaseRecovery
   | _ => fail "unknown job kind"
 
 private def anchorTree (json : Json) : Decode SproutAnchorTree := do
@@ -368,7 +377,7 @@ private def history (json : Json) : Decode History := do
 
 private def job (json : Json) : Decode Job := do
   let object ← exactObject ["kind", "height", "parentHash", "blockHash", "rawSha256", "profileSha256", "txIndex", "joinSplitIndex", "previousOutputs", "sproutFrontier", "saplingFrontier", "sproutAnchorTrees", "history"] json
-    ["orchardFrontier"]
+    ["orchardFrontier", "ironwoodFrontier"]
   pure {
     kind := ← jobKind (← required object "kind")
     height := ← u32 (← required object "height")
@@ -384,6 +393,7 @@ private def job (json : Json) : Decode Job := do
     sproutAnchorTrees := ← values anchorTree (← required object "sproutAnchorTrees")
     history := ← nullable history (← required object "history")
     orchardFrontier := ← optionalField object "orchardFrontier" hexBytes ByteArray.empty
+    ironwoodFrontier := ← optionalField object "ironwoodFrontier" hexBytes ByteArray.empty
   }
 
 private def nativeCode (json : Json) : Decode NativeCode := do
@@ -394,6 +404,7 @@ private def nativeCode (json : Json) : Decode NativeCode := do
   | "sapling" => pure .sapling | "coinbase_recovery" => pure .coinbaseRecovery
   | "sprout_anchor" => pure .sproutAnchor | "history_root" => pure .historyRoot
   | "orchard" => pure .orchard | "orchard_proof_length" => pure .orchardProofLength
+  | "ironwood" => pure .ironwood | "ironwood_proof_length" => pure .ironwoodProofLength
   | _ => fail "unknown finite native code"
 
 private def optionalHash (json : Json) : Decode (Option Hash32) := do
@@ -426,7 +437,7 @@ private def recoveredOutput (json : Json) : Decode RecoveredOutput := do
 
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
-    ["orchardRoot", "orchardFrontier", "blockCommitment"]
+    ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier"]
   pure {
     job := ← job (← required object "job")
     ok := ← boolean (← required object "ok")
@@ -447,6 +458,8 @@ private def receipt (json : Json) : Decode Receipt := do
     orchardRoot := ← optionalField object "orchardRoot" (fun value => some <$> hash32 value) none
     orchardFrontier := ← optionalField object "orchardFrontier" (fun value => some <$> hexBytes value) none
     blockCommitment := ← optionalField object "blockCommitment" (fun value => some <$> hash32 value) none
+    ironwoodRoot := ← optionalField object "ironwoodRoot" (fun value => some <$> hash32 value) none
+    ironwoodFrontier := ← optionalField object "ironwoodFrontier" (fun value => some <$> hexBytes value) none
   }
 
 private inductive Request where
@@ -514,8 +527,9 @@ private def hashPairJson (value : Hash32 × Hash32) : Json := .arr #[hashText va
 private def joinSplitJson (value : Zcash.Pools.Sprout.JoinSplit) : Json := Json.mkObj [("vpubOld", value.vpubOld), ("vpubNew", value.vpubNew), ("anchor", hashText value.anchor), ("nullifiers", hashPairJson value.nullifiers), ("commitments", hashPairJson value.commitments)]
 private def saplingSpendJson (value : Zcash.Pools.Sapling.Spend) : Json := Json.mkObj [("anchor", hashText value.anchor), ("nullifier", hashText value.nullifier)]
 
-private def orchardBundleJson (value : Zcash.Pools.Orchard.Historical.Bundle) : Json := Json.mkObj [
+private def actionBundleJson (value : Zcash.Pools.Orchard.Historical.Bundle) : Json := Json.mkObj [
   ("enableSpends", value.enableSpends), ("enableOutputs", value.enableOutputs),
+  ("enableCrossAddress", value.enableCrossAddress),
   ("valueBalance", value.valueBalance), ("anchor", hashText value.anchor),
   ("actions", .arr (value.actions.toArray.map fun action => Json.mkObj [
     ("nullifier", hashText action.nullifier), ("commitment", hashText action.commitment)])),
@@ -533,7 +547,8 @@ private def transactionJson (value : Transaction) : Json := Json.mkObj (([
   ("saplingSpends", .arr (value.saplingSpends.toArray.map saplingSpendJson)), ("saplingCommitments", .arr (value.saplingCommitments.toArray.map fun hash => Json.str (hashText hash)))] : List (String × Json)) ++
   optionalJsonField "consensusBranchId" toJson value.consensusBranchId ++
   optionalJsonField "authDigest" (Json.str ∘ hashText) value.authDigest ++
-  optionalJsonField "orchard" orchardBundleJson value.orchard)
+  optionalJsonField "orchard" actionBundleJson value.orchard ++
+  optionalJsonField "ironwood" actionBundleJson value.ironwood)
 
 private def blockJson (value : Block) : Json := Json.mkObj [
   ("rawSha256", hashText value.rawSha256), ("hash", hashText value.hash), ("parentHash", hashText value.parentHash), ("version", value.version),
@@ -544,6 +559,7 @@ private def jobKindJson : JobKind → Nat
   | .header => 0 | .scripts => 1 | .joinSplitSignature => 2 | .phgr => 3 | .sproutAppend => 4 | .sproutGroth16 => 5
   | .sapling => 6 | .saplingAppend => 7 | .sproutAnchorTrace => 8 | .historyAppend => 9 | .coinbaseRecovery => 10
   | .orchardVerify => 11 | .orchardAppend => 12 | .historyAuthCommitment => 13 | .orchardCoinbaseRecovery => 14
+  | .ironwoodVerify => 15 | .ironwoodAppend => 16 | .ironwoodCoinbaseRecovery => 17
 
 private def historyPeakJson (peak : HistoryPeak) : Json := Json.mkObj [("index", peak.index), ("entry", hexOfBytes peak.entry)]
 private def historyJson (value : History) : Json := Json.mkObj [("branchId", value.branchId), ("leafCount", value.leafCount), ("nodeCount", value.nodeCount), ("root", hashText value.root), ("peaks", .arr (value.peaks.map historyPeakJson))]
@@ -558,7 +574,8 @@ private def jobJson (value : Job) : Json := Json.mkObj (([
   ("previousOutputs", .arr (value.previousOutputs.toArray.map outputJson)), ("sproutFrontier", hexOfBytes value.sproutFrontier),
   ("saplingFrontier", hexOfBytes value.saplingFrontier), ("sproutAnchorTrees", .arr (value.sproutAnchorTrees.toArray.map anchorTreeJson)),
   ("history", historyOptionJson value.history)] : List (String × Json)) ++
-  (if value.orchardFrontier.isEmpty then [] else [("orchardFrontier", Json.str (hexOfBytes value.orchardFrontier))]))
+  (if value.orchardFrontier.isEmpty then [] else [("orchardFrontier", Json.str (hexOfBytes value.orchardFrontier))]) ++
+  (if value.ironwoodFrontier.isEmpty then [] else [("ironwoodFrontier", Json.str (hexOfBytes value.ironwoodFrontier))]))
 
 private def nativeCodeJson : NativeCode → String
   | .ok => "ok" | .equihash => "equihash" | .proofOfWork => "proof_of_work" | .merkle => "merkle" | .mutated => "mutated"
@@ -566,6 +583,7 @@ private def nativeCodeJson : NativeCode → String
   | .sapling => "sapling" | .coinbaseRecovery => "coinbase_recovery"
   | .sproutAnchor => "sprout_anchor" | .historyRoot => "history_root"
   | .orchard => "orchard" | .orchardProofLength => "orchard_proof_length"
+  | .ironwood => "ironwood" | .ironwoodProofLength => "ironwood_proof_length"
 
 private def traceJson (trace : AnchorTrace) : Json := Json.mkObj [("txIndex", trace.txIndex), ("joinSplitIndex", trace.joinSplitIndex),
   ("inputRoot", hashText trace.inputRoot), ("inputFrontier", hexOfBytes trace.inputFrontier), ("outputRoot", hashText trace.outputRoot), ("outputFrontier", hexOfBytes trace.outputFrontier)]
@@ -579,6 +597,8 @@ private def receiptJson (value : Receipt) : Json := Json.mkObj ([
   ("proofs", value.proofs), ("spendSignatures", value.spendSignatures), ("bindingSignatures", value.bindingSignatures)] ++
   optionalJsonField "orchardRoot" (Json.str ∘ hashText) value.orchardRoot ++
   optionalJsonField "orchardFrontier" (Json.str ∘ hexOfBytes) value.orchardFrontier ++
+  optionalJsonField "ironwoodRoot" (Json.str ∘ hashText) value.ironwoodRoot ++
+  optionalJsonField "ironwoodFrontier" (Json.str ∘ hexOfBytes) value.ironwoodFrontier ++
   optionalJsonField "blockCommitment" (Json.str ∘ hashText) value.blockCommitment)
 
 private def stageName : Stage → String
@@ -591,9 +611,10 @@ private def rejectName : RejectReason → String
   | .immatureCoinbase => "immature_coinbase" | .bip30 => "bip30" | .unknownAnchor => "unknown_anchor" | .duplicateNullifier => "duplicate_nullifier"
   | .conservation => "conservation" | .subsidy => "subsidy" | .sigops => "sigops" | .commitment => "commitment"
   | .orchardRestricted => "orchard_restricted" | .orchardProofLength => "orchard_proof_length"
+  | .ironwoodProofLength => "ironwood_proof_length"
   | .history => "history" | .receipt => "receipt" | .nativeInvalid => "native_invalid"
 private def unsupportedName : Unsupported → String
-  | .nu6_3 => "nu6_3" | .invalidActivationPlan => "invalid_activation_plan"
+  | .nu7 => "nu7" | .invalidActivationPlan => "invalid_activation_plan"
   | .unresolvedCandidate => "unresolved_candidate"
 
 private def responseJson : WorkerResponse → Json
@@ -610,7 +631,8 @@ private def eraName (state : State) : String :=
   match eraAt state.profile.consensus state.height with
   | some .sprout => "sprout" | some .overwinter => "overwinter" | some .sapling => "sapling" | some .blossom => "blossom"
   | some .heartwood => "heartwood" | some .canopy => "canopy" | some .nu5 => "nu5" | some .nu6 => "nu6"
-  | some .nu6_1 => "nu6_1" | some .nu6_2 => "nu6_2" | some .unsupportedNu6_3 => "nu6_3"
+  | some .nu6_1 => "nu6_1" | some .nu6_2 => "nu6_2" | some .nu6_3 => "nu6_3"
+  | some .unsupportedNu7 => "nu7"
   | none => "unsupported"
 
 private def snapshotMeta (state : State) : Json := Json.mkObj (([
@@ -621,12 +643,18 @@ private def snapshotMeta (state : State) : Json := Json.mkObj (([
   ("saplingFrontier", hexOfBytes state.sapling.current.frontier), ("saplingLeafCount", state.sapling.current.leafCount),
   ("saplingValueBalance", state.sapling.valueBalance), ("transparentValueBalance", state.transparentValueBalance),
   ("deferredValueBalance", state.deferredValueBalance), ("history", historyMetaOptionJson state.history),
-  ("inactiveComponents", .arr (if state.orchard.active then #["ironwood", "nsm"] else #["orchard", "ironwood", "nsm"]))] : List (String × Json)) ++
+  ("inactiveComponents", .arr (if state.ironwood.active then #["nsm"]
+    else if state.orchard.active then #["ironwood", "nsm"] else #["orchard", "ironwood", "nsm"]))] : List (String × Json)) ++
   (if state.orchard.active then [
     ("orchardRoot", Json.str (hashText state.orchard.current.root)),
     ("orchardFrontier", Json.str (hexOfBytes state.orchard.current.frontier)),
     ("orchardLeafCount", toJson state.orchard.current.leafCount),
-    ("orchardValueBalance", toJson state.orchard.valueBalance)] else []))
+    ("orchardValueBalance", toJson state.orchard.valueBalance)] else []) ++
+  (if state.ironwood.active then [
+    ("ironwoodRoot", Json.str (hashText state.ironwood.current.root)),
+    ("ironwoodFrontier", Json.str (hexOfBytes state.ironwood.current.frontier)),
+    ("ironwoodLeafCount", toJson state.ironwood.current.leafCount),
+    ("ironwoodValueBalance", toJson state.ironwood.valueBalance)] else []))
 
 private def snapshotPage (component : String) (ordinal : Nat) (entries : Array Json) : Json :=
   Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "snapshot_page"), ("component", component), ("ordinal", ordinal), ("entries", .arr entries)]
@@ -635,6 +663,7 @@ inductive SnapshotComponent where
   | headers | utxos | sproutAnchors | sproutNullifiers
   | saplingAnchors | saplingNullifiers | historyPeaks | «prefix»
   | orchardAnchors | orchardNullifiers
+  | ironwoodAnchors | ironwoodNullifiers
   deriving Repr, DecidableEq
 
 private def componentName : SnapshotComponent → String
@@ -642,6 +671,7 @@ private def componentName : SnapshotComponent → String
   | .sproutNullifiers => "sproutNullifiers" | .saplingAnchors => "saplingAnchors"
   | .saplingNullifiers => "saplingNullifiers" | .historyPeaks => "historyPeaks" | .prefix => "prefix"
   | .orchardAnchors => "orchardAnchors" | .orchardNullifiers => "orchardNullifiers"
+  | .ironwoodAnchors => "ironwoodAnchors" | .ironwoodNullifiers => "ironwoodNullifiers"
 
 private def componentCount (state : State) : SnapshotComponent → Nat
   | .headers => state.headers.size
@@ -654,6 +684,8 @@ private def componentCount (state : State) : SnapshotComponent → Nat
   | .prefix => state.prefix.size
   | .orchardAnchors => if state.orchard.active then state.orchard.anchors.size else 0
   | .orchardNullifiers => if state.orchard.active then state.orchard.nullifiers.size else 0
+  | .ironwoodAnchors => if state.ironwood.active then state.ironwood.anchors.size else 0
+  | .ironwoodNullifiers => if state.ironwood.active then state.ironwood.nullifiers.size else 0
 
 private def indexedPage (offset count : Nat) (entry : Nat → Option Json) : Array Json :=
   let rec collect (index remaining : Nat) (entries : Array Json) : Array Json :=
@@ -705,6 +737,10 @@ private def componentEntries (state : State) (component : SnapshotComponent) (of
     state.orchard.anchors.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
   | .orchardNullifiers => indexedPage offset (componentCount state .orchardNullifiers) fun index =>
     state.orchard.nullifiers.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+  | .ironwoodAnchors => indexedPage offset (componentCount state .ironwoodAnchors) fun index =>
+    state.ironwood.anchors.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+  | .ironwoodNullifiers => indexedPage offset (componentCount state .ironwoodNullifiers) fun index =>
+    state.ironwood.nullifiers.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
 
 inductive SnapshotPhase where
   | starting
@@ -712,8 +748,12 @@ inductive SnapshotPhase where
   | ending
   | done
 
+private def fromIronwoodNullifiers (state : State) : SnapshotPhase :=
+  if componentCount state .ironwoodNullifiers = 0 then .ending else .component .ironwoodNullifiers 0 0
+private def fromIronwoodAnchors (state : State) : SnapshotPhase :=
+  if componentCount state .ironwoodAnchors = 0 then fromIronwoodNullifiers state else .component .ironwoodAnchors 0 0
 private def fromOrchardNullifiers (state : State) : SnapshotPhase :=
-  if componentCount state .orchardNullifiers = 0 then .ending else .component .orchardNullifiers 0 0
+  if componentCount state .orchardNullifiers = 0 then fromIronwoodAnchors state else .component .orchardNullifiers 0 0
 private def fromOrchardAnchors (state : State) : SnapshotPhase :=
   if componentCount state .orchardAnchors = 0 then fromOrchardNullifiers state else .component .orchardAnchors 0 0
 private def fromPrefix (state : State) : SnapshotPhase :=
@@ -741,7 +781,9 @@ private def afterComponent (state : State) : SnapshotComponent → SnapshotPhase
   | .saplingAnchors => fromSaplingNullifiers state
   | .saplingNullifiers => fromHistoryPeaks state
   | .orchardAnchors => fromOrchardNullifiers state
-  | .orchardNullifiers => .ending
+  | .orchardNullifiers => fromIronwoodAnchors state
+  | .ironwoodAnchors => fromIronwoodNullifiers state
+  | .ironwoodNullifiers => .ending
   | .historyPeaks => fromPrefix state
   | .prefix => fromOrchardAnchors state
 
@@ -758,7 +800,9 @@ private def snapshotEnd (state : State) : Json := Json.mkObj [
     ("saplingAnchors", componentCount state .saplingAnchors), ("saplingNullifiers", componentCount state .saplingNullifiers),
     ("historyPeaks", componentCount state .historyPeaks), ("prefix", componentCount state .prefix)] : List (String × Json)) ++
     (if state.orchard.active then [("orchardAnchors", toJson (componentCount state .orchardAnchors)),
-      ("orchardNullifiers", toJson (componentCount state .orchardNullifiers))] else [])))]
+      ("orchardNullifiers", toJson (componentCount state .orchardNullifiers))] else []) ++
+    (if state.ironwood.active then [("ironwoodAnchors", toJson (componentCount state .ironwoodAnchors)),
+      ("ironwoodNullifiers", toJson (componentCount state .ironwoodNullifiers))] else [])))]
 
 /-- Produces one bounded frame at a time. Its cursor retains only the immutable
 state and component offset, so no whole snapshot JSON is materialized. -/

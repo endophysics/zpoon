@@ -344,12 +344,12 @@ private theorem sproutDelta_matches_sum (splits : List Zcash.Pools.Sprout.JoinSp
 
 private theorem blockPoolPrefixInRange_source (profile : Profile) (height : Nat) (fold : Fold)
     (accepted : blockPoolPrefixInRange profile height fold.transparentValueDelta fold.sproutValueDelta
-      fold.saplingValueDelta fold.orchardValueDelta = true) :
+      fold.saplingValueDelta fold.orchardValueDelta fold.ironwoodValueDelta = true) :
     SourceBlockPoolPrefix profile height fold := by
   intro scope
   have enabled := (checkedChainPoolsAt_source profile height).mpr scope
-  apply (sourceSignedPoolAmounts_neg_iff _ _ _ _ _).mpr
-  apply (signedPoolAmounts_source _ _ _ _ _).mp
+  apply (sourceSignedPoolAmounts_neg_iff _ _ _ _ _ _).mpr
+  apply (signedPoolAmounts_source _ _ _ _ _ _).mp
   simpa [blockPoolPrefixInRange, enabled] using accepted
 
 theorem applyOrdinary_success_source_and_invariant (state : State) (era : Era) (height time : Nat)
@@ -358,8 +358,8 @@ theorem applyOrdinary_success_source_and_invariant (state : State) (era : Era) (
     (success : applyOrdinary state (policy state.profile.consensus height era) height time before transaction = .ok after) :
     SourceOrdinaryStep state height transaction before after ∧ FoldInvariant state.profile height after := by
   simp only [applyOrdinary, except_bind_success, exists_unit, Prod.exists] at success
-  rcases success with ⟨checked, ordinary, anchors, orchardAnchors, spent, previous, transparentInputs,
-    spentCoinbase, resolved, shielding, remaining⟩
+  rcases success with ⟨checked, ordinary, anchors, orchardAnchors, ironwoodAnchors, spent, previous,
+    transparentInputs, spentCoinbase, resolved, shielding, remaining⟩
   have outputMoney := transactionChecks_output_money _ _ _ _ _ checked
   have sources := spendInputs_success_resolved state.profile.consensus height transaction before.utxos
     spent transaction.inputs previous transparentInputs spentCoinbase invariant.indexed resolved
@@ -380,7 +380,7 @@ theorem applyOrdinary_success_source_and_invariant (state : State) (era : Era) (
               rcases remaining with ⟨checkedOut, rfl, remaining⟩
               simp only [except_pure_success, require_success, exists_unit] at remaining
               rcases remaining with ⟨conservation, feeRange, sprout, sproutChecked, sapling,
-                saplingChecked, orchard, orchardChecked, prefixRange, equal⟩
+                saplingChecked, orchard, orchardChecked, ironwood, ironwoodChecked, prefixRange, equal⟩
               have poolPrefix : SourceBlockPoolPrefix state.profile height after := by
                 subst after
                 exact blockPoolPrefixInRange_source _ _ _ prefixRange
@@ -403,18 +403,28 @@ theorem applyOrdinary_success_source_and_invariant (state : State) (era : Era) (
                     have known : state.orchard.anchors.contains orchardBundle.anchor = true := by
                       simpa [orchardOption] using (require_success _ _).mp orchardAnchors
                     simpa only [SourceOrchardBundleAnchor, SourceKnownOrchardBundleAnchor] using known
+              have ironwoodKnown : SourceIronwoodBundleAnchor state transaction.ironwood := by
+                cases ironwoodOption : transaction.ironwood with
+                | none => simp [SourceIronwoodBundleAnchor, ironwoodOption]
+                | some ironwoodBundle =>
+                    have known : state.ironwood.anchors.contains ironwoodBundle.anchor = true := by
+                      simpa [ironwoodOption] using (require_success _ _).mp ironwoodAnchors
+                    simpa only [SourceIronwoodBundleAnchor, SourceKnownIronwoodBundleAnchor] using known
               refine ⟨{
                 ordinary := by simpa using (require_success _ _).mp ordinary
                 knownSapling := by
                   simpa [knownSaplingAnchors, SourceKnownSaplingAnchor, List.all_eq_true] using
                     (require_success _ _).mp anchors
                 knownOrchard := orchardKnown
+                knownIronwood := ironwoodKnown
                 sproutFresh := addSproutNullifiers_source _ _ _ sproutChecked
                 saplingFresh := addSaplingNullifiers_source _ _ _ saplingChecked
                 orchardFresh := addOrchardNullifiers_source _ _ _ orchardChecked
+                ironwoodFresh := addOrchardNullifiers_source _ _ _ ironwoodChecked
                 sproutDelta := by simp [sproutDelta_matches_sum]
                 saplingDelta := rfl
                 orchardDelta := rfl
+                ironwoodDelta := rfl
                 feeMoney := bounded
                 poolPrefix
                 spendAndReplace := ⟨spent, previous, transparentInputs, spentCoinbase, valueIn - valueOut,
@@ -543,7 +553,7 @@ private theorem acceptPrepared_success_deferred (prepared : Prepared) (completio
         (prepared.before.deferredValueBalance + prepared.deferredNetChange) := by
   simp only [acceptPrepared, except_bind_success, except_pure_success, exists_unit,
     require_success] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, deferredFunds, _, built⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredFunds, _, built⟩
   subst after
   constructor
   · rfl
@@ -593,6 +603,22 @@ private theorem orchardCommitments_sum (transactions : List Transaction) :
         simp only [List.foldl_cons, tail, List.map_cons, List.sum_cons, Nat.add_assoc]
   simpa using go transactions 0
 
+private theorem ironwoodCommitments_sum (transactions : List Transaction) :
+    transactions.foldl (fun total transaction => total +
+      Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood) 0 =
+      (transactions.map fun transaction =>
+        Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood).sum := by
+  have go (transactions : List Transaction) (start : Nat) :
+      transactions.foldl (fun total transaction => total +
+        Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood) start =
+        start + (transactions.map fun transaction =>
+          Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood).sum := by
+    induction transactions generalizing start with
+    | nil => simp
+    | cons transaction transactions tail =>
+        simp only [List.foldl_cons, tail, List.map_cons, List.sum_cons, Nat.add_assoc]
+  simpa using go transactions 0
+
 theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (receivedAt : Nat)
     (prepared : Prepared) (invariant : StateInvariant state)
     (success : prepareBlock state block receivedAt = .ok prepared) :
@@ -602,7 +628,7 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
   | none =>
       simp [prepareBlock, selectAt_next, activation] at success
   | some era =>
-    have supported : era ≠ .unsupportedNu6_3 := by
+    have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
       subst era
       simp [prepareBlock, selectAt_next, activation] at success
@@ -612,7 +638,8 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
       simp only [prepareBlock, selectAt_next, activation, supported, transactions, except_bind_success, except_mapError_success,
         exists_unit, Except.ok.injEq] at success
       rcases success with ⟨shape, headers, bip30, checked, coinbaseShape, height, shielded, hasInputs,
-        bundle, founders, coinbaseOrchardNullifiers, orchardChecked, orchardAnchor, coinbasePoolCheck, folded,
+        bundle, founders, coinbaseOrchardNullifiers, orchardChecked, orchardAnchors,
+        coinbaseIronwoodNullifiers, ironwoodChecked, ironwoodAnchors, coinbasePoolCheck, folded,
         ordinaryChecked, remaining⟩
       cases output : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [output] at remaining
@@ -627,48 +654,74 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
               cases checkedClaim with
               | false => simp [claim, require] at remaining
               | true =>
-                  by_cases capacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
+                  by_cases orchardCapacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
                     state.orchard.current.leafCount +
                       ordinary.foldl (init := Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard)
                         (fun count transaction =>
                           count + Zcash.Pools.Orchard.Historical.actionCount transaction.orchard) ≤ 2 ^ 32
-                  · simp [require, claim, capacity] at remaining
-                    let inserted := addOutputs coinbase (state.height + 1) true 0 state.utxos 0 coinbase.outputs
-                      (by simpa using coinbase.outputsBounded)
-                    have initial : FoldInvariant state.profile (state.height + 1)
-                        (sourceCoinbaseFold state coinbase inserted.1 inserted.2 coinbaseOrchardNullifiers) :=
-                      ⟨addOutputs_preserves_sourceUtxoIndex _ _ _ _ _ _ _ _ invariant.indexed,
-                        addOutputs_preserves_storedMoney _ _ _ _ _ _ _ _ _ invariant.storedMoney
-                          (transactionChecks_output_money _ _ _ _ _ checked),
-                        ⟨Int.le_refl 0, profile_maxMoney_nonnegative state.profile invariant.profile⟩,
-                        blockPoolPrefixInRange_source _ _ _ ((require_success _ _).mp coinbasePoolCheck)⟩
-                    obtain ⟨order, final⟩ := applyOrdinaries_success_source_and_invariant state era
-                      (state.height + 1) block.time
-                      (sourceCoinbaseFold state coinbase inserted.1 inserted.2 coinbaseOrchardNullifiers)
-                      ordinary folded initial ordinaryChecked
-                    have coinbaseKnown : SourceOrchardBundleAnchor state coinbase.orchard := by
-                      cases orchardOption : coinbase.orchard with
-                      | none => simp [SourceOrchardBundleAnchor, orchardOption]
-                      | some orchardBundle =>
-                          have known : state.orchard.anchors.contains orchardBundle.anchor = true := by
-                            simpa [orchardOption] using (require_success _ _).mp orchardAnchor
-                          simpa only [SourceOrchardBundleAnchor, SourceKnownOrchardBundleAnchor] using known
-                    subst prepared
-                    refine ⟨⟨coinbase, ordinary, inserted.1, inserted.2, coinbaseOrchardNullifiers, folded,
-                      transactions, addOutputs_source_insertion _ _ _ _ _ _ _ _, coinbaseKnown,
-                      addOrchardNullifiers_source _ _ _ orchardChecked, initial.poolPrefix, order,
-                      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_⟩,
-                      final.indexed, final.storedMoney, final.feeMoney⟩
-                    · simp only [← transactions, allJoinSplits_matches_source]
-                    · simpa [transactions] using saplingCommitments_sum block.transactions
-                    · simpa [transactions] using orchardCommitments_sum block.transactions
-                  · simp [require, claim, capacity] at remaining
+                  · by_cases ironwoodCapacity : (policy state.profile.consensus (state.height + 1) era).ironwood = false ∨
+                      state.ironwood.current.leafCount +
+                        ordinary.foldl (init := Zcash.Pools.Orchard.Historical.actionCount coinbase.ironwood)
+                          (fun count transaction =>
+                            count + Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood) ≤ 2 ^ 32
+                    · simp [require, claim, orchardCapacity, ironwoodCapacity] at remaining
+                      let inserted := addOutputs coinbase (state.height + 1) true 0 state.utxos 0 coinbase.outputs
+                        (by simpa using coinbase.outputsBounded)
+                      have initial : FoldInvariant state.profile (state.height + 1)
+                          (sourceCoinbaseFold state coinbase inserted.1 inserted.2 coinbaseOrchardNullifiers
+                            coinbaseIronwoodNullifiers) :=
+                        ⟨addOutputs_preserves_sourceUtxoIndex _ _ _ _ _ _ _ _ invariant.indexed,
+                          addOutputs_preserves_storedMoney _ _ _ _ _ _ _ _ _ invariant.storedMoney
+                            (transactionChecks_output_money _ _ _ _ _ checked),
+                          ⟨Int.le_refl 0, profile_maxMoney_nonnegative state.profile invariant.profile⟩,
+                          blockPoolPrefixInRange_source _ _ _ ((require_success _ _).mp coinbasePoolCheck)⟩
+                      obtain ⟨order, final⟩ := applyOrdinaries_success_source_and_invariant state era
+                        (state.height + 1) block.time
+                        (sourceCoinbaseFold state coinbase inserted.1 inserted.2 coinbaseOrchardNullifiers
+                          coinbaseIronwoodNullifiers)
+                        ordinary folded initial ordinaryChecked
+                      have coinbaseKnown : SourceOrchardBundleAnchor state coinbase.orchard := by
+                        cases orchardOption : coinbase.orchard with
+                        | none => simp [SourceOrchardBundleAnchor, orchardOption]
+                        | some orchardBundle =>
+                            have known : state.orchard.anchors.contains orchardBundle.anchor = true := by
+                              simpa [orchardOption] using (require_success _ _).mp orchardAnchors
+                            simpa only [SourceOrchardBundleAnchor, SourceKnownOrchardBundleAnchor] using known
+                      have coinbaseIronwoodKnown : SourceIronwoodBundleAnchor state coinbase.ironwood := by
+                        cases ironwoodOption : coinbase.ironwood with
+                        | none => simp [SourceIronwoodBundleAnchor, ironwoodOption]
+                        | some ironwoodBundle =>
+                            have known : state.ironwood.anchors.contains ironwoodBundle.anchor = true := by
+                              simpa [ironwoodOption] using (require_success _ _).mp ironwoodAnchors
+                            simpa only [SourceIronwoodBundleAnchor, SourceKnownIronwoodBundleAnchor] using known
+                      subst prepared
+                      refine ⟨⟨coinbase, ordinary, inserted.1, inserted.2, coinbaseOrchardNullifiers,
+                        coinbaseIronwoodNullifiers, folded, transactions,
+                        addOutputs_source_insertion _ _ _ _ _ _ _ _, coinbaseKnown,
+                        addOrchardNullifiers_source _ _ _ orchardChecked, coinbaseIronwoodKnown,
+                        addOrchardNullifiers_source _ _ _ ironwoodChecked, initial.poolPrefix, order,
+                        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_⟩,
+                        final.indexed, final.storedMoney, final.feeMoney⟩
+                      · simp only [← transactions, allJoinSplits_matches_source]
+                      · simpa [transactions] using saplingCommitments_sum block.transactions
+                      · simpa [transactions] using orchardCommitments_sum block.transactions
+                      · simpa [transactions] using ironwoodCommitments_sum block.transactions
+                    · simp [require, claim, orchardCapacity, ironwoodCapacity] at remaining
+                  · simp [require, claim, orchardCapacity] at remaining
 
 /-- Initialization constructs the empty Orchard state locally; it never obtains
 an Orchard tree, anchor, nullifier set, or balance from a snapshot. -/
 theorem initializeGenesis_orchard_empty (profile : Profile) (block : Block) (receipt : Receipt) (state : State)
     (success : initializeGenesis profile block receipt = .ok state) :
     state.orchard = emptyOrchardState := by
+  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at success
+  repeat (any_goals (split at success <;> simp_all [genesisState]))
+  all_goals subst_vars <;> simp_all [genesisState]
+
+/-- Initialization independently creates Ironwood's empty tree and index. -/
+theorem initializeGenesis_ironwood_empty (profile : Profile) (block : Block) (receipt : Receipt) (state : State)
+    (success : initializeGenesis profile block receipt = .ok state) :
+    state.ironwood = emptyOrchardState := by
   simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at success
   repeat (any_goals (split at success <;> simp_all [genesisState]))
   all_goals subst_vars <;> simp_all [genesisState]
@@ -681,10 +734,11 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
     | false => simp [initializeGenesis, require, checked, bind, Except.bind] at success
   obtain ⟨sameProfile, _height, _tip, _hash, _raw, _parent, empty, _sproutRoot, _sproutFrontier,
     _sproutLeaves, _sproutNullifiers, _saplingRoot, _saplingFrontier, _saplingLeaves,
-    _saplingNullifiers, _orchard, _history, deferredZero, _prefix⟩ :=
+    _saplingNullifiers, _orchard, _history, deferredZero, _prefix, _ironwood⟩ :=
     initializeGenesis_success_origin profile block receipt state success
   have orchardEmpty := initializeGenesis_orchard_empty profile block receipt state success
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  have ironwoodEmpty := initializeGenesis_ironwood_empty profile block receipt state success
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simpa [sameProfile] using valid
   · rw [empty]
     exact sourceUtxoIndex_empty
@@ -694,12 +748,18 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
     constructor
     · simp [emptyOrchardState]
     · simpa [emptyOrchardState, sameProfile] using profile_maxMoney_nonnegative profile valid
+  · rw [ironwoodEmpty]
+    constructor
+    · simp [emptyOrchardState]
+    · simpa [emptyOrchardState, sameProfile] using profile_maxMoney_nonnegative profile valid
   · rw [deferredZero]
     constructor
     · omega
     · simpa [sameProfile] using profile_maxMoney_nonnegative profile valid
   · intro _
     exact orchardEmpty
+  · intro _
+    exact ironwoodEmpty
 
 /-- Finalization preserves the invariant only for a preparation actually
 computed from the invariant parent. No premise about manufactured `Prepared`
@@ -723,10 +783,12 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
   obtain ⟨completion, accepted⟩ := decomposed
   obtain ⟨orchardEffects, orchardMoney⟩ :=
     acceptPrepared_success_orchard prepared completion after accepted
+  obtain ⟨ironwoodEffects, ironwoodMoney⟩ :=
+    acceptPrepared_success_ironwood prepared completion after accepted
   obtain ⟨deferredEffect, deferredMoney⟩ :=
     acceptPrepared_success_deferred prepared completion after accepted
   refine ⟨by simpa [nextProfile] using invariant.profile, by simpa [effects.1] using indexed,
-    by simpa [effects.1, nextProfile] using storedMoney, ?_, ?_, ?_⟩
+    by simpa [effects.1, nextProfile] using storedMoney, ?_, ?_, ?_, ?_, ?_⟩
   · by_cases orchard : prepared.era.hasOrchard = true
     · have selectedEffects : after.orchard.active = true ∧
         after.orchard.current = completion.orchard ∧
@@ -742,6 +804,21 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
         simpa [SourceOrchardEffects, orchard] using orchardEffects.2.2
       rw [unchanged, preparedParent]
       simpa [nextProfile] using invariant.orchardMoney
+  · by_cases ironwood : prepared.era.hasIronwood = true
+    · have selectedEffects : after.ironwood.active = true ∧
+        after.ironwood.current = completion.ironwood ∧
+          after.ironwood.anchors = prepared.before.ironwood.anchors.insert
+            completion.ironwood.root completion.ironwood.root ∧
+            after.ironwood.nullifiers = prepared.candidateIronwoodNullifiers ∧
+              after.ironwood.valueBalance =
+                prepared.before.ironwood.valueBalance + prepared.ironwoodDelta := by
+          simpa [SourceIronwoodEffects, ironwood] using ironwoodEffects.2.2
+      rw [selectedEffects.2.2.2.2, parent.1]
+      exact ironwoodMoney
+    · have unchanged : after.ironwood = prepared.before.ironwood := by
+        simpa [SourceIronwoodEffects, ironwood] using ironwoodEffects.2.2
+      rw [unchanged, preparedParent]
+      simpa [nextProfile] using invariant.ironwoodMoney
   · simpa [nextProfile, deferredEffect, preparedParent] using deferredMoney
   · intro inactive
     by_cases orchard : prepared.era.hasOrchard = true
@@ -758,6 +835,22 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
         simpa [SourceOrchardEffects, orchard] using orchardEffects.2.2
       rw [unchanged, preparedParent]
       apply invariant.orchardInactive
+      simpa [unchanged, preparedParent] using inactive
+  · intro inactive
+    by_cases ironwood : prepared.era.hasIronwood = true
+    · have selectedEffects : after.ironwood.active = true ∧
+        after.ironwood.current = completion.ironwood ∧
+          after.ironwood.anchors = prepared.before.ironwood.anchors.insert
+            completion.ironwood.root completion.ironwood.root ∧
+            after.ironwood.nullifiers = prepared.candidateIronwoodNullifiers ∧
+              after.ironwood.valueBalance =
+                prepared.before.ironwood.valueBalance + prepared.ironwoodDelta := by
+          simpa [SourceIronwoodEffects, ironwood] using ironwoodEffects.2.2
+      simp [selectedEffects.1] at inactive
+    · have unchanged : after.ironwood = prepared.before.ironwood := by
+        simpa [SourceIronwoodEffects, ironwood] using ironwoodEffects.2.2
+      rw [unchanged, preparedParent]
+      apply invariant.ironwoodInactive
       simpa [unchanged, preparedParent] using inactive
 
 
@@ -858,7 +951,7 @@ theorem prepareBlock_success_vacant (state : State) (block : Block) (receivedAt 
   | none =>
       simp [prepareBlock, selectAt_next, activation] at success
   | some era =>
-      have supported : era ≠ .unsupportedNu6_3 := by
+      have supported : era ≠ .unsupportedNu7 := by
         intro unsupported
         subst era
         simp [prepareBlock, selectAt_next, activation] at success
@@ -940,8 +1033,8 @@ theorem sourcePreparedFold_no_output_overwrite (state : State) (block : Block) (
     (vacancy : SourceVacantTransactions state.utxos block.transactions)
     (unique : (block.transactions.map Transaction.hash).Nodup) :
     SourceNoOutputOverwrite state block prepared := by
-  obtain ⟨coinbase, ordinary, coinbaseTable, _, _, folded, transactions, insertion, _, _,
-    _, ordinarySteps, candidate, _⟩ := fold
+  obtain ⟨coinbase, ordinary, coinbaseTable, _, _, _, folded, transactions, insertion, _, _, _, _, _,
+    ordinarySteps, candidate, _⟩ := fold
   rw [transactions] at vacancy unique
   obtain ⟨notInOrdinary, uniqueOrdinary⟩ := List.nodup_cons.mp unique
   refine ⟨coinbase, ordinary, coinbaseTable, transactions,

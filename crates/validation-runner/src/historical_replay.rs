@@ -128,8 +128,8 @@ const GENESIS_FIELDS: [&str; 7] = [
     "blockHash", "rawSha256", "rawHex", "emptySproutRoot", "emptySproutFrontier",
     "emptySaplingRoot", "emptySaplingFrontier",
 ];
-const ACTIVATION_FIELDS: [&str; 10] = [
-    "overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5", "nu6", "nu6_1", "nu6_2", "nu6_3",
+const ACTIVATION_FIELDS: [&str; 11] = [
+    "overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5", "nu6", "nu6_1", "nu6_2", "nu6_3", "nu7",
 ];
 const POW_FIELDS: [&str; 10] = [
     "equihashN", "equihashK", "powLimit", "averagingWindow", "maxAdjustUp", "maxAdjustDown",
@@ -368,8 +368,7 @@ impl Candidate {
         if profile.document.network.kind == NetworkKind::ConfiguredRegtest {
             args.extend(["--prefix-index".to_owned(), archive.input_root().join("prefix.index.jsonl").display().to_string()]);
         }
-        // The configured hello handshake is a strict provider contract: it attests both
-        // historical and fixed NU6.2 circuits while each bound job selects only by context.
+        // Check the provider contract; each actual proof still selects its circuit by bound context.
 
         let mut session = Session::spawn(&archive.root, &format!("{lane}-modern-primitives"), executable,
             &args, &options.root, options.deadline, options.measure_io)?;
@@ -379,14 +378,19 @@ impl Candidate {
             && capabilities.get("nu5").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6_1").and_then(Value::as_bool) == Some(true)
-            && capabilities.get("nu6_2").and_then(Value::as_bool) == Some(true),
+            && capabilities.get("nu6_2").and_then(Value::as_bool) == Some(true)
+            && capabilities.get("nu6_3").and_then(Value::as_bool) == Some(true)
+            && capabilities.get("v6").and_then(Value::as_bool) == Some(true),
             "incorrect modern primitive provider");
         ensure!(capabilities.get("orchardCircuit").is_none(),
             "modern primitive provider exposes obsolete singular Orchard circuit capability");
         require_exact_string_array(capabilities, "orchardCircuits",
-            &["InsecurePreNu6_2", "FixedPostNu6_2"])?;
+            &["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"])?;
+        require_exact_string_array(capabilities, "ironwoodCircuits", &["PostNu6_3"])?;
         require_string(capabilities, "orchardFrontier", "write_frontier_v1")?;
+        require_string(capabilities, "ironwoodFrontier", "write_frontier_v1")?;
         require_u64(capabilities, "historyV2EntryBytes", 253)?;
+        require_u64(capabilities, "historyV3EntryBytes", 326)?;
         self.modern_primitives = Some(session);
         Ok(())
     }
@@ -459,7 +463,7 @@ impl Candidate {
             require_string(job, "parentHash", string(&block, "parentHash")?)?;
             require_u64(job, "height", u64::from(row.height))?;
             let kind = number(job, "kind")?;
-            ensure!(if self.modern_primitives.is_some() { kind <= 14 && kind != 3 } else { kind <= 10 },
+            ensure!(if self.modern_primitives.is_some() { kind <= 17 && kind != 3 } else { kind <= 10 },
                 "primitive kind {kind} is outside the active provider's domain");
         }
         let mut receipts = Vec::with_capacity(jobs.len());
@@ -692,8 +696,8 @@ pub(crate) fn execute(mut options:Options)->Result<()> {
         corpus.retain_metadata(&archive.input_root())?;
         let last=options.stop_height.unwrap_or(corpus.manifest.last_height);
         ensure!(last<=corpus.manifest.last_height,"requested replay endpoint is outside declared history");
-        ensure!(profile.document.consensus.activations.nu6_3.is_none_or(|height| last < height),
-            "historical replay endpoint activates unsupported NU6.3");
+        ensure!(profile.document.consensus.activations.nu7.is_none_or(|height| last < height),
+            "historical replay endpoint activates unsupported NU7");
         if profile.document.consensus.activations.nu5.is_some_and(|height| last >= height) {
             ensure!(profile.document.network.zebra_compatible && options.canopy_adapter.is_some(),
                 "NU5+ requires both pinned modern primitives and the continuous Zebra reference");
@@ -818,12 +822,10 @@ fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:
                 require_string(reference,"blockHash",&row.block_hash)?;
                 require_u64(reference,"height",u64::from(row.height))?;
             }
-            if profile.document.consensus.activations.nu6_2.is_some_and(|activation| row.height >= activation)
-                && profile.document.consensus.activations.nu6_3.is_none_or(|activation| row.height < activation)
-            {
+            if profile.document.consensus.activations.nu6_2.is_some_and(|activation| row.height >= activation) {
                 ensure!(!candidate.receipts.is_empty() && live.candidate.modern_primitives.is_some()
                     && live.canopy.is_some() && references.len() == 1,
-                    "NU6.2 original did not undergo native primitive execution and full Zebra comparison");
+                    "NU6.2 or later original did not undergo native primitive execution and full Zebra comparison");
             }
             Ok(())
         })();
@@ -875,7 +877,8 @@ fn accepted_ledger_observation(candidate: &Decision) -> Result<Value> {
         let sapling = transaction.get("saplingSpends").and_then(Value::as_array).is_some_and(|values| !values.is_empty())
             || transaction.get("saplingCommitments").and_then(Value::as_array).is_some_and(|values| !values.is_empty());
         let orchard = transaction.get("orchard").is_some_and(|value| !value.is_null());
-        (join_splits || sapling || orchard).then_some(index)
+        let ironwood = transaction.get("ironwood").is_some_and(|value| !value.is_null());
+        (join_splits || sapling || orchard || ironwood).then_some(index)
     }).collect::<Vec<_>>();
     Ok(json!({
         "rawBoundProjection":projection,"primitiveReceipts":candidate.receipts,
@@ -899,9 +902,18 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
         "orchard_anchor" => (None, Some(("prepare", "unknown_anchor"))),
         "orchard_restricted" => (None, Some(("prepare", "orchard_restricted"))),
         "orchard_recovery" => (Some(14), None),
+        "ironwood_proof" | "ironwood_spend_auth" | "ironwood_binding" => (Some(15), None),
+        "ironwood_recovery" | "ironwood_recovery_version" => (Some(17), None),
+        "ironwood_anchor" => (None, Some(("prepare", "unknown_anchor"))),
+        "coinbase_enable_spends_ironwood" | "orchard_coinbase" => (None, Some(("prepare", "coinbase"))),
+        "ironwood_proof_length" | "orchard_cross_address_flag" => (None, None),
+        "ironwood_reserved_flag" | "nu63_version_group" | "nu63_conditional_fields" =>
+            (None, Some(("parse", "non_canonical_block"))),
         "header_equihash" | "header_pow" => (Some(0), None),
         "coinbase_plaintext_version" => (None, Some(("finalize", "coinbase"))),
         "transaction_format" | "nu5_branch_id" | "nu6_1_branch_id" | "nu6_2_branch_id" => (None, Some(("prepare", "transaction_version"))),
+        "nu6_3_branch_id" if control.name == "nu63-v5-wrong-wire-branch" => (None, Some(("prepare", "transaction_version"))),
+        "nu6_3_branch_id" => (None, Some(("parse", "non_canonical_block"))),
         "expiry_height" => (None, Some(("prepare", "timing"))),
         "coinbase_height" => (None, Some(("prepare", "bip34"))),
         "duplicate_nullifier" => (None, Some(("prepare", "duplicate_nullifier"))),
@@ -910,13 +922,13 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
         "coinbase_maturity" => (None, Some(("prepare", "immature_coinbase"))),
         "forward_transparent_spend" => (None, Some(("prepare", "missing_utxo"))),
         "negative_fee" => (None, Some(("prepare", "conservation"))),
-        "header_commitment" | "history_reset" => (None, Some(("finalize", "commitment"))),
+        "header_commitment" | "history_reset" | "history_carry" => (None, Some(("finalize", "commitment"))),
         "sprout_deposit_prohibition" => (None, Some(("prepare", "amount"))),
         "funding_stream" => (None, Some(("finalize", "funding"))),
         target => bail!("unknown historical consensus control target {target}"),
     };
     ensure!(control.targeted_native_kind == native, "control {} declares the wrong rule owner", control.name);
-    let native = if control.target == "history_reset" && candidate.failed_native_kind == Some(9) {
+    let native = if matches!(control.target.as_str(), "history_reset" | "history_carry") && candidate.failed_native_kind == Some(9) {
         Some(9)
     } else { native.map(u64::from) };
     ensure!(candidate.failed_native_kind == native, "control {} missed its intended rule owner", control.name);
@@ -967,13 +979,29 @@ fn require_raw_parse_control<'a>(candidate: &'a Decision, references: &[Value]) 
     Ok(reason)
 }
 
-fn require_orchard_proof_length_control(candidate: &Decision, references: &[Value]) -> Result<Value> {
+fn proof_length_diagnostic(candidate: &Decision, references: &[Value], rule: &str) -> Result<Value> {
     let reason = require_raw_parse_control(candidate, references)?
-        .strip_prefix("io error: ").context("Orchard proof length did not fail during I/O decoding")?;
+        .strip_prefix("io error: ").context("Action proof length did not fail during I/O decoding")?;
+    // The pinned shared Action decoder calls both pools' proof-length failures "Orchard".
     let diagnostic = parse_orchard_proof_length(reason)?;
     Ok(json!({"nativeParseDiagnostic":diagnostic,"fullZebraParseDiagnostics":[diagnostic],
         "nativeJobsDispatched":0,"fullZebraJobsDispatched":0,
-        "independentLeanComponentRule":"orchard_proof_length"}))
+        "independentLeanComponentRule":rule}))
+}
+
+fn configured_coinbase_claim(projected: &Value) -> Result<u32> {
+    let input = projected.pointer("/transactions/0/inputs/0").context("capability block lacks coinbase input")?;
+    require_u64(input, "index", u64::from(u32::MAX))?;
+    require_string(input, "prevHash", &"0".repeat(64))?;
+    let script = hex::decode(string(input, "scriptSig")?)?;
+    let [size @ 1..=4, rest @ ..] = script.as_slice() else { bail!("invalid BIP34 integer push"); };
+    let encoded = rest.get(..usize::from(*size)).context("short BIP34 integer push")?;
+    let last = encoded[encoded.len() - 1];
+    ensure!(last & 0x80 == 0 && (last != 0 || encoded.len() > 1 && encoded[encoded.len() - 2] & 0x80 != 0),
+        "noncanonical or negative capability coinbase height");
+    let mut height = [0; 4];
+    height[..encoded.len()].copy_from_slice(encoded);
+    Ok(u32::from_le_bytes(height))
 }
 
 
@@ -984,7 +1012,7 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
         if options.focus_control.as_ref().is_some_and(|name| name!=&control.name) { continue; }
         ensure!(control.parent_hash==parent.block_hash,"control changes its required original parent");
         let next_height = parent.height.checked_add(1).context("control height overflow")?;
-        let capability = control.target == "nu6_3_boundary";
+        let capability = control.target == "nu7_boundary";
         progress.control=Some(control.name.clone());progress.attempted_height=Some(next_height);
         progress.raw_sha256=Some(control.raw_sha256.clone());
         progress.phase=if capability { "capability_control" } else { "consensus_control" }.to_owned();
@@ -996,47 +1024,75 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
             block_hash:String::new(),raw_sha256:control.raw_sha256.clone(),path:control.path.clone()};
         let candidate=live.candidate.decide(profile,&row,&raw_hex,corpus.manifest.received_at)?;
         if capability {
-            ensure!(profile.document.consensus.activations.nu6_3 == Some(row.height)
+            ensure!(profile.document.consensus.activations.nu7 == Some(row.height)
                 && control.targeted_native_kind.is_none() && control.source_stage == "capability"
-                && control.source_code == "nu6_3" && control.source_detail.is_none(),
-                "invalid NU6.3 capability control {}", control.name);
+                && control.source_code == "nu7" && control.source_detail.is_none(),
+                "invalid NU7 capability control {}", control.name);
             ensure!(candidate.outcome == "unsupported" && candidate.failed_native_kind.is_none()
                 && candidate.receipts.is_empty() && candidate.response.get("jobs").is_none(),
-                "NU6.3 capability control entered consensus or native validation");
+                "NU7 capability control entered native validation");
             require_string(&candidate.response, "stage", "capability")?;
-            require_string(&candidate.response, "reasonCode", "nu6_3")?;
-            require_string(candidate.projection.as_ref().context("NU6.3 control omits its raw projection")?,
-                "parentHash", &parent.block_hash)?;
+            require_string(&candidate.response, "reasonCode", "nu7")?;
+            let projection = candidate.projection.as_ref().context("NU7 control omits its raw projection")?;
+            require_string(projection, "parentHash", &parent.block_hash)?;
+            let claimed = configured_coinbase_claim(projection)?;
+            match control.name.as_str() {
+                "nu7-actual-boundary" => ensure!(claimed == next_height, "NU7 truthful control changed its height claim"),
+                "nu7-false-claimed-height" => ensure!(claimed < next_height, "NU7 misleading control did not claim an earlier height"),
+                name => bail!("unexpected NU7 capability control {name}"),
+            }
             let references=live.reference_responses(&raw_hex,false)?;
             ensure!(references.len() == 1 && live.canopy.is_some() && live.candidate.modern_primitives.is_some(),
-                "expected the existing modern primitives and continuous Zebra reference at NU6.3");
+                "expected the existing modern primitives and continuous Zebra reference at NU7");
             let reference=&references[0];
             require_outcome(reference, "unsupported")?;
             require_string(reference, "stage", "capability")?;
-            require_string(reference, "reasonCode", "nu6_3")?;
+            require_string(reference, "reasonCode", "nu7")?;
             require_u64(reference, "height", u64::from(row.height))?;
-            ensure!(reference.get("jobs").is_none(), "NU6.3 reference dispatched work");
+            ensure!(reference.get("jobs").is_none(), "NU7 reference dispatched work");
             let after=compare_state(archive,live,lane,parent.height,&format!("{}-after",control.name))?;
             compare_snapshots(&before,&after,&archive.root.join("diagnostics").join(format!("{lane}-{}-nonmutation.json",control.name)))?;
             archive.record(&json!({"kind":"capability_control","lane":lane,"control":control,"height":row.height,
-                "nextHeight":next_height,"actualParentDerivedHeight":true,"expectedReasonCode":"nu6_3",
+                "nextHeight":next_height,"actualParentDerivedHeight":true,"expectedReasonCode":"nu7",
+                "coinbaseClaimedHeight":claimed,
                 "candidateJobsDispatched":0,"acceptedStateUnchanged":true,"consensusNegativeEvidence":false,
                 "candidate":candidate,"references":references}))?;
             continue;
         }
         let references=live.reference(&raw_hex,false)?;
         let orchard_proof_length_diagnostics = match control.target.as_str() {
-            "orchard_proof_length" => Some(require_orchard_proof_length_control(&candidate, &references)?),
-            "transaction_version" => {
-                ensure!(require_raw_parse_control(&candidate, &references)?
-                    == "parse error: v6 transaction must have a NU6.3 or later consensus branch ID",
-                    "V6 control did not hit the NU6.3 branch parser check");
+            "orchard_proof_length" => Some(proof_length_diagnostic(&candidate, &references, "orchard_proof_length")?),
+            "transaction_version" | "nu6_3_branch_id" if candidate.projection.is_none() => {
+                let expected = if control.name == "nu63-v6-wrong-wire-branch" {
+                    "io error: Orchard-protocol bundles may not be present in this transaction version under the transaction's consensus branch ID"
+                } else {
+                    "parse error: v6 transaction must have a NU6.3 or later consensus branch ID"
+                };
+                ensure!(require_raw_parse_control(&candidate, &references)? == expected,
+                    "V6 control did not hit the expected branch parser check");
+                None
+            }
+            "orchard_cross_address_flag" | "ironwood_reserved_flag" => {
+                ensure!(require_raw_parse_control(&candidate, &references)? == "io error: invalid Orchard flags",
+                    "post-NU6.3 flag control missed the canonical pool flag guard");
+                None
+            }
+            "nu63_version_group" => {
+                ensure!(require_raw_parse_control(&candidate, &references)? == "io error: Unknown transaction format",
+                    "V6 group-ID control did not hit the wire header parser");
+                None
+            }
+            "nu63_conditional_fields" => {
+                require_raw_parse_control(&candidate, &references)?;
                 None
             }
             _ => None,
         };
+        let ironwood_proof_length_diagnostics = (control.target == "ironwood_proof_length")
+            .then(|| proof_length_diagnostic(&candidate, &references, "ironwood_proof_length")).transpose()?;
         archive.record(&json!({"kind":"consensus_control","lane":lane,"control":control,"height":row.height,
             "candidate":candidate,"references":references,"orchardProofLengthDiagnostics":orchard_proof_length_diagnostics,
+            "ironwoodProofLengthDiagnostics":ironwood_proof_length_diagnostics,
             "expectedConsensusNegative":true,"observedConsensusNegative":candidate.outcome=="rejected"
                 && references.iter().any(|reference| reference.get("outcome").and_then(Value::as_str)==Some("rejected"))}))?;
         ensure!(candidate.outcome=="rejected","control{} was not a candidate consensus rejection",control.name);
@@ -1328,12 +1384,13 @@ mod transport_tests {
 
     #[test]
     fn requires_exact_supported_orchard_circuits() {
-        let expected = ["InsecurePreNu6_2", "FixedPostNu6_2"];
+        let expected = ["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"];
         assert!(require_exact_string_array(&json!({"orchardCircuits": expected}), "orchardCircuits", &expected).is_ok());
         for actual in [
             json!(["FixedPostNu6_2", "InsecurePreNu6_2"]),
             json!(["InsecurePreNu6_2"]),
-            json!(["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"]),
+            json!(["InsecurePreNu6_2", "FixedPostNu6_2"]),
+            json!(["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3", "Nu7"]),
             json!("InsecurePreNu6_2"),
         ] {
             assert!(require_exact_string_array(&json!({"orchardCircuits": actual}), "orchardCircuits", &expected).is_err());
@@ -1343,7 +1400,7 @@ mod transport_tests {
     #[test]
     fn circuit_revision_is_not_a_receipt_selected_job_field() {
         assert!(!JOB_FIELDS.contains(&"orchardCircuit") && !JOB_FIELDS.contains(&"orchardCircuits"));
-        assert_eq!(ACTIVATION_FIELDS.last(), Some(&"nu6_3"));
+        assert_eq!(ACTIVATION_FIELDS.last(), Some(&"nu7"));
     }
     #[test]
     fn recognizes_only_canonical_orchard_length_diagnostics() {

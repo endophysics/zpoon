@@ -20,7 +20,7 @@ private def withdrawalPoint : OutPoint := ⟨3, 0⟩
 
 private def v4 (hash : Hash32) (inputs : List TxInput) (value : Int) : Transaction :=
   ⟨hash, 4, true, 0x892f2085, 0, 100, 0, inputs, [⟨value, script⟩], by change 1 ≤ UInt32.size; decide,
-    [], 0, [], [], none, none, none⟩
+    [], 0, [], [], none, none, none, none⟩
 
 private def header : Block := ⟨0, 9, 1, 4, 900, 0x0300ffff, 0, 0, 100, []⟩
 
@@ -196,7 +196,7 @@ private def boundary (before : State) (pool : Pool) (name : String) (zebraAmount
   let delta := -zebraAmount
   let move : Int := if delta > 0 then 1 else -1
   if pool == .sprout && move > 0 then
-    return blockPoolPrefixInRange before.profile height 0 delta 0 0
+    return blockPoolPrefixInRange before.profile height 0 delta 0 0 0
   let prior := pool.seed (initialFold before) (delta - move)
   let funding := [spend parentPoint]
   let tx := match pool with
@@ -209,7 +209,7 @@ private def boundary (before : State) (pool : Pool) (name : String) (zebraAmount
     | .orchard =>
         { v4 3 (if move > 0 then funding else []) (if move > 0 then 0 else 1) with
           version := 5, versionGroupId := 0x26a7270a, consensusBranchId := some (branchId .nu6), authDigest := some 1,
-          orchard := some ⟨true, true, -move, before.orchard.current.root, [⟨44, 45⟩], 4992⟩ }
+          orchard := some ⟨true, true, -move, before.orchard.current.root, [⟨44, 45⟩], 4992, false⟩ }
   foldResult name (ordinary before .nu6 height prior [tx]) (fun after => pool.amount after == delta)
 
 private def completionFor (before : State) (block : Block) : Completion :=

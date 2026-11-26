@@ -119,7 +119,7 @@ private def selected (profile : Profile) (parentHeight candidateHeight : Nat) : 
     throw "nullifier sequence requires the next candidate height"
   match selectPolicy profile ⟨⟨parentHeight⟩, candidateHeight⟩ with
   | .selected policy => pure policy
-  | .unsupportedNu6_3 => throw "unsupported nu6-3"
+  | .unsupportedNu7 => throw "unsupported nu7"
   | .unresolvedCandidate => throw "unresolved candidate context"
   | .invalidDeployment => throw "invalid deployment"
 
@@ -127,17 +127,19 @@ private def eraName : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling"
   | .blossom => "blossom" | .heartwood => "heartwood" | .canopy => "canopy"
   | .nu5 => "nu5" | .nu6 => "nu6" | .nu6_1 => "nu6-1" | .nu6_2 => "nu6-2"
-  | .unsupportedNu6_3 => "nu6-3"
+  | .nu6_3 => "nu6-3" | .unsupportedNu7 => "nu7"
 
 private def formatName : Zcash.Transaction.Historical.Format → String
   | .legacyV1V2 => "legacy"
   | .overwinteredV3 => "v3"
   | .overwinteredV4 => "v4"
   | .nu5 => "nu5"
+  | .nu6_3 => "nu6-3"
 
 private def branchText (branch : Nat) : String :=
   if branch = branchId .nu6 then "c8e71055"
   else if branch = branchId .nu6_1 then "4dec4df0"
+  else if branch = branchId .nu6_3 then "37a5165b"
   else if branch = branchId .nu5 then "c2d6d0b4"
   else if branch = branchId .canopy then "e9ff75a6"
   else toString branch
@@ -248,6 +250,7 @@ private def reasonName : RejectReason → String
   | .commitment => "commitment" | .history => "history" | .receipt => "receipt-invalid"
   | .nativeInvalid => "negative-primitive-result"
   | .orchardRestricted => "orchard-restricted" | .orchardProofLength => "orchard-proof-length"
+  | .ironwoodProofLength => "ironwood-proof-length"
 private def stageName : Stage → String
   | .initialize => "initialize"
   | .prepare => "prepare"

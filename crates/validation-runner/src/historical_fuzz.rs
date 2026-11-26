@@ -310,6 +310,8 @@ fn nu62_orchard_receipt_context_controls(options:&Options,archive:&mut Archive,p
         .context("NU6.2 receipt context control lacks NU5 activation")?;
     ensure!(nu6_2 <= corpus.manifest.last_height,
         "NU6.2 receipt context control is outside the original corpus");
+    let nu63 = profile.document.consensus.activations.nu6_3
+        .filter(|&height| height <= corpus.manifest.last_height);
     progress.lane="receipt-controls-nu62".to_owned();
     progress.phase="receipt_nu62_context".to_owned();
     let mut candidate=Candidate::start(options,archive,profile,"receipt-controls-nu62")?;
@@ -320,6 +322,7 @@ fn nu62_orchard_receipt_context_controls(options:&Options,archive:&mut Archive,p
     historical_corpus::retain_raw(&archive.root.join("inputs/corpus"),&genesis.path,&genesis_raw)?;
     let mut modern_started=false;
     let mut old_orchard_receipt=None;
+    let mut nu62_result = None;
     while let Some(row)=index.next()? {
         let raw=corpus.raw(&row.path,&row.raw_sha256)?;
         historical_corpus::retain_raw(&archive.root.join("inputs/corpus"),&row.path,&raw)?;
@@ -333,6 +336,10 @@ fn nu62_orchard_receipt_context_controls(options:&Options,archive:&mut Archive,p
         require_outcome(&prepared,"prepared")?;
         ensure!(!receipts.is_empty() && receipts.iter().all(|receipt|receipt.get("ok")==Some(&Value::Bool(true))),
             "NU6.2 receipt context control requires actual healthy primitive receipts");
+        if nu63 == Some(row.height) {
+            nu63_activation_receipt_controls(archive, &mut candidate, profile, corpus, &row, &raw_hex, &mut receipts)?;
+            continue;
+        }
         let orchard=receipts.iter().position(|receipt| receipt.get("job")
             .and_then(|job|job.get("kind")).and_then(Value::as_u64)==Some(11));
         if row.height < nu6_2 {
@@ -382,14 +389,89 @@ fn nu62_orchard_receipt_context_controls(options:&Options,archive:&mut Archive,p
             archive.record(&json!({"kind":"receipt_protocol_orchard_context",
                 "name":"nu62_orchard_receipt_bound_context","evidence":result.clone(),
                 "consensusNegativeEvidence":false}))?;
-            candidate.close()?;
-            return Ok(result);
+            if nu63.is_none() {
+                candidate.close()?;
+                return Ok(result);
+            }
+            nu62_result = Some(result);
+            old_orchard_receipt = None;
+            continue;
+        }
+        if let (Some(earlier), Some(orchard)) = (&nu62_result, orchard) {
+            let kind_at = |receipt: &Value| receipt.pointer("/job/kind").and_then(Value::as_u64);
+            let tx_index = number(&receipts[orchard]["job"], "txIndex")?;
+            if let Some(ironwood) = receipts.iter().position(|receipt| kind_at(receipt) == Some(15)
+                && receipt.pointer("/job/txIndex").and_then(Value::as_u64) == Some(tx_index))
+            {
+                let before = snapshot(&mut candidate.lean, &archive.root.join("snapshots/receipt-controls/nu63-mixed-before"))?;
+                let original = [&receipts[orchard]["job"], &receipts[ironwood]["job"]];
+                let bindings = [job_provenance(original[0])?, job_provenance(original[1])?];
+                receipts.swap(orchard, ironwood);
+                let proof_swap = check_poison(archive, &mut candidate, &receipts, "nu63_swap_action_proof_receipts", &before, progress)?;
+                receipts.swap(orchard, ironwood);
+                let orchard_append = receipts.iter().find(|receipt| kind_at(receipt) == Some(12))
+                    .context("mixed block lacks an Orchard append receipt")?;
+                let wrong_frontier = orchard_append["job"]["orchardFrontier"].clone();
+                let ironwood_append = receipts.iter().position(|receipt| kind_at(receipt) == Some(16))
+                    .context("mixed block lacks an Ironwood append receipt")?;
+                let frontier = &mut receipts[ironwood_append]["job"]["ironwoodFrontier"];
+                ensure!(wrong_frontier.is_string() && frontier.is_string() && &wrong_frontier != frontier,
+                    "mixed block must have distinct, populated pool frontier contexts");
+                let healthy = std::mem::replace(frontier, wrong_frontier);
+                let frontier_swap = check_poison(archive, &mut candidate, &receipts, "nu63_swap_action_frontier", &before, progress)?;
+                receipts[ironwood_append]["job"]["ironwoodFrontier"] = healthy;
+                let repaired = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts: &receipts })?;
+                require_outcome(&repaired, "accepted")?;
+                require_u64(&repaired, "height", u64::from(row.height))?;
+                require_string(&repaired, "blockHash", &row.block_hash)?;
+                archive.record(&json!({"kind":"receipt_protocol_nu63_pool_binding","name":"nu63_action_proof_receipt_binding",
+                    "jobs":bindings,"txIndex":tx_index,"proofSwap":proof_swap,"frontierSwap":frontier_swap,
+                    "repairResponse":repaired,
+                    "actualOriginalReceipts":true,"acceptedStateUnchangedDuringPoison":true,"consensusNegativeEvidence":false}))?;
+                candidate.close()?;
+                return Ok(earlier.clone());
+            }
         }
         let accepted=candidate.lean.call(&FinalizeRequest{schema_version:2,command:"finalize",receipts:&receipts})?;
         require_outcome(&accepted,"accepted")?;
     }
     candidate.close()?;
-    bail!("NU6.2 receipt context control lacks an original pre-NU6.2 and post-NU6.2 Orchard receipt pair")
+    bail!("missing the required original Orchard circuit or mixed Ironwood receipt witnesses")
+}
+
+fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candidate, profile: &LoadedProfile,
+    corpus: &Corpus, row: &PrefixEntry, raw: &str, receipts: &mut [Value]) -> Result<()> {
+    let path = archive.root.join("snapshots/receipt-controls");
+    let before = snapshot(&mut candidate.lean, &path.join("nu63-activation-before"))?;
+    let mut checks = Vec::with_capacity(2);
+    for (name, kind, key, original, altered, reason) in [
+        ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", 3, 2, "coinbase"),
+        ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", 1, 2, "history"),
+    ] {
+        let index = receipts.iter().position(|receipt| receipt.pointer("/job/kind").and_then(Value::as_u64) == Some(kind))
+            .with_context(|| format!("activation lacks successful job {kind}"))?;
+        let job = job_provenance(&receipts[index]["job"])?;
+        let field = receipts[index].pointer_mut(key).with_context(|| format!("activation receipt lacks {key}"))?;
+        ensure!(field.as_u64() == Some(original), "activation receipt has wrong original {key}");
+        *field = Value::from(altered);
+        let response = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
+        require_outcome(&response, "rejected")?;
+        require_string(&response, "stage", "finalize")?;
+        require_string(&response, "reasonCode", reason)?;
+        let after = snapshot(&mut candidate.lean, &path.join(name))?;
+        compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}.json")))?;
+        *receipts[index].pointer_mut(key).context("activation receipt field disappeared")? = Value::from(original);
+        let (prepared, restored) = candidate.prepare_execute(profile, row, raw, corpus.manifest.received_at)?;
+        require_outcome(&prepared, "prepared")?;
+        ensure!(restored.as_slice() == &*receipts, "activation repair changed a healthy native receipt");
+        checks.push(json!({"name":name,"job":job,"field":key,"before":original,"supplied":altered,"response":response}));
+    }
+    let repaired = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
+    require_outcome(&repaired, "accepted")?;
+    require_u64(&repaired, "height", u64::from(row.height))?;
+    require_string(&repaired, "blockHash", &row.block_hash)?;
+    archive.record(&json!({"kind":"receipt_protocol_nu63_activation","controls":checks,"repairResponse":repaired,
+        "acceptedStateUnchangedDuringPoisons":true,"consensusNegativeEvidence":false}))
 }
 
 fn job_provenance(job:&Value)->Result<Value> {

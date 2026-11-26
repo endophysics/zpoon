@@ -1907,6 +1907,7 @@ version = "0.1.0"
 dependencies = [
  "bellman",
  "bincode",
+ "blake2b_simd",
  "chrono",
  "equihash",
  "futures",

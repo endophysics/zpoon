@@ -13,7 +13,8 @@ def SourceStoredMoney (consensus : Consensus) (table : UtxoTable) : Prop :=
   ∀ (key : OutPoint) (utxo : Utxo), table[key]? = some utxo → SourceMoney consensus utxo.output.value
 
 /-- Orchard's nullifiers are a third, disjoint pool. A disabled spend flag
-does not erase the serialized action nullifiers. -/
+does not erase the serialized action nullifiers. The same serialized-action
+projection is used for Ironwood, which has its own nullifier namespace. -/
 def SourceOrchardNullifiers (bundle : Option Zcash.Pools.Orchard.Historical.Bundle) : List Hash32 :=
   match bundle with
   | none => []
@@ -26,21 +27,29 @@ def SourceOrchardBundleAnchor (state : State) (bundle : Option Zcash.Pools.Orcha
   | none => True
   | some bundle => SourceKnownOrchardBundleAnchor state bundle
 
+/-- Ironwood is a distinct pool even though it serializes the same Action
+shape as Orchard, so its anchors are resolved only from Ironwood state. -/
+def SourceIronwoodBundleAnchor (state : State) (bundle : Option Zcash.Pools.Orchard.Historical.Bundle) : Prop :=
+  match bundle with
+  | none => True
+  | some bundle => SourceKnownIronwoodBundleAnchor state bundle
 
 structure StateInvariant (state : State) : Prop where
   profile : validDeployment state.profile = true
   indexed : SourceUtxoIndex state.utxos
   storedMoney : SourceStoredMoney state.profile.consensus state.utxos
   orchardMoney : SourceMoney state.profile.consensus state.orchard.valueBalance
+  ironwoodMoney : SourceMoney state.profile.consensus state.ironwood.valueBalance
   deferredMoney : SourceMoney state.profile.consensus state.deferredValueBalance
   orchardInactive : state.orchard.active = false → state.orchard = emptyOrchardState
+  ironwoodInactive : state.ironwood.active = false → state.ironwood = emptyOrchardState
 
 /-- The prefix of serialized transaction balances, expressed with Zebra's
 signs. `Fold` uses the negated values because it records chain-pool deltas. -/
 def SourceBlockPoolPrefix (profile : Profile) (height : Nat) (fold : Fold) : Prop :=
   SourceZebraPoolScope profile height →
     SourceSignedPoolAmounts profile.consensus (-fold.transparentValueDelta) (-fold.sproutValueDelta)
-      (-fold.saplingValueDelta) (-fold.orchardValueDelta)
+      (-fold.saplingValueDelta) (-fold.orchardValueDelta) (-fold.ironwoodValueDelta)
 
 structure FoldInvariant (profile : Profile) (height : Nat) (fold : Fold) : Prop where
   indexed : SourceUtxoIndex fold.utxos
@@ -103,17 +112,22 @@ structure SourceOrdinaryStep (state : State) (height : Nat) (transaction : Trans
   ordinary : isCoinbase transaction = false
   knownSapling : ∀ spend ∈ transaction.saplingSpends, SourceKnownSaplingAnchor state spend.anchor
   knownOrchard : SourceOrchardBundleAnchor state transaction.orchard
+  knownIronwood : SourceIronwoodBundleAnchor state transaction.ironwood
   sproutFresh : SourceFreshEntries before.sproutNullifiers
     (transaction.joinSplits.flatMap fun split => [split.nullifiers.1, split.nullifiers.2]) after.sproutNullifiers
   saplingFresh : SourceFreshEntries before.saplingNullifiers
     (transaction.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier) after.saplingNullifiers
   orchardFresh : SourceFreshEntries before.orchardNullifiers
     (SourceOrchardNullifiers transaction.orchard) after.orchardNullifiers
+  ironwoodFresh : SourceFreshEntries before.ironwoodNullifiers
+    (SourceOrchardNullifiers transaction.ironwood) after.ironwoodNullifiers
   sproutDelta : after.sproutValueDelta = before.sproutValueDelta +
     ((transaction.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubOld).sum - (transaction.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew).sum)
   saplingDelta : after.saplingValueDelta = before.saplingValueDelta - transaction.saplingBalance
   orchardDelta : after.orchardValueDelta =
     before.orchardValueDelta - Zcash.Pools.Orchard.Historical.balance transaction.orchard
+  ironwoodDelta : after.ironwoodValueDelta =
+    before.ironwoodValueDelta - Zcash.Pools.Orchard.Historical.balance transaction.ironwood
   feeMoney : SourceMoney state.profile.consensus after.fees
   poolPrefix : SourceBlockPoolPrefix state.profile height after
   spendAndReplace : ∃ spent previous transparentInputs spentCoinbase fee added,
@@ -154,38 +168,48 @@ inductive SourceFeeCancellation (state : State) (height : Nat) :
       SourceFeeCancellation state height before (transaction :: transactions) (fee :: fees) after
 
 def sourceCoinbaseFold (state : State) (coinbase : Transaction) (table : UtxoTable) (amount : Int)
-    (orchardNullifiers : HashSet) : Fold :=
+    (orchardNullifiers ironwoodNullifiers : HashSet) : Fold :=
   { utxos := table, sproutNullifiers := state.sprout.nullifiers, saplingNullifiers := state.sapling.nullifiers,
     contextsRev := [[]], fees := 0, sproutValueDelta := 0, saplingValueDelta := -coinbase.saplingBalance,
     transparentValueDelta := amount, orchardNullifiers,
-    orchardValueDelta := -Zcash.Pools.Orchard.Historical.balance coinbase.orchard }
+    orchardValueDelta := -Zcash.Pools.Orchard.Historical.balance coinbase.orchard, ironwoodNullifiers,
+    ironwoodValueDelta := -Zcash.Pools.Orchard.Historical.balance coinbase.ironwood }
 
 /-- The preparation's candidate indexes, values and script contexts come from
 an independent coinbase insertion and a chain of ordered ordinary effects. -/
 def SourcePreparedFold (state : State) (block : Block) (prepared : Prepared) : Prop :=
-  ∃ coinbase ordinary coinbaseTable coinbaseAmount coinbaseOrchardNullifiers folded,
+  ∃ coinbase ordinary coinbaseTable coinbaseAmount coinbaseOrchardNullifiers coinbaseIronwoodNullifiers folded,
     block.transactions = coinbase :: ordinary ∧
     SourceOutputInsertion coinbase (state.height + 1) true 0 state.utxos 0 coinbase.outputs
       coinbaseTable coinbaseAmount ∧
     SourceOrchardBundleAnchor state coinbase.orchard ∧
     SourceFreshEntries state.orchard.nullifiers (SourceOrchardNullifiers coinbase.orchard)
       coinbaseOrchardNullifiers ∧
+    SourceIronwoodBundleAnchor state coinbase.ironwood ∧
+    SourceFreshEntries state.ironwood.nullifiers (SourceOrchardNullifiers coinbase.ironwood)
+      coinbaseIronwoodNullifiers ∧
     SourceBlockPoolPrefix state.profile (state.height + 1)
-      (sourceCoinbaseFold state coinbase coinbaseTable coinbaseAmount coinbaseOrchardNullifiers) ∧
+      (sourceCoinbaseFold state coinbase coinbaseTable coinbaseAmount coinbaseOrchardNullifiers
+        coinbaseIronwoodNullifiers) ∧
     SourceOrdinaries state (state.height + 1)
-      (sourceCoinbaseFold state coinbase coinbaseTable coinbaseAmount coinbaseOrchardNullifiers)
+      (sourceCoinbaseFold state coinbase coinbaseTable coinbaseAmount coinbaseOrchardNullifiers
+        coinbaseIronwoodNullifiers)
       ordinary folded ∧
     prepared.candidateUtxos = folded.utxos ∧ prepared.candidateSproutNullifiers = folded.sproutNullifiers ∧
     prepared.candidateSaplingNullifiers = folded.saplingNullifiers ∧
     prepared.candidateOrchardNullifiers = folded.orchardNullifiers ∧
+      prepared.candidateIronwoodNullifiers = folded.ironwoodNullifiers ∧
       prepared.scriptContexts = folded.contextsRev.reverse ∧
       prepared.feeTotal = folded.fees ∧ prepared.sproutDelta = folded.sproutValueDelta ∧
       prepared.saplingDelta = folded.saplingValueDelta ∧ prepared.orchardDelta = folded.orchardValueDelta ∧
+      prepared.ironwoodDelta = folded.ironwoodValueDelta ∧
       prepared.transparentDelta = folded.transparentValueDelta ∧
       prepared.sproutCommitments = (semanticAllJoinSplits block.transactions).length * 2 ∧
       prepared.saplingCommitments = (block.transactions.map fun tx => tx.saplingCommitments.length).sum ∧
       prepared.orchardCommitments =
-        (block.transactions.map fun tx => Zcash.Pools.Orchard.Historical.actionCount tx.orchard).sum
+        (block.transactions.map fun tx => Zcash.Pools.Orchard.Historical.actionCount tx.orchard).sum ∧
+      prepared.ironwoodCommitments =
+        (block.transactions.map fun tx => Zcash.Pools.Orchard.Historical.actionCount tx.ironwood).sum
 
 /-- BIP30 protects the entire transaction-hash key range, not just output
 zero or the new transaction's number of outputs. -/

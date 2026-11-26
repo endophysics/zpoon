@@ -56,6 +56,7 @@ MAINNET_PROFILE = "profiles/zcash-historical-mainnet-v2.json"
 MAINNET_FUNDING_INITIALIZATIONS = {
     "selected-mainnet": None,
     "shorten-at-nu62": "profile funding group has the wrong receiver multiplicity",
+    "shorten-at-nu63": "profile funding group has the wrong receiver multiplicity",
     "shorten-interior-nu63": "profile funding group has the wrong receiver multiplicity",
     "substitute-recipient-7": "profile funding address differs from Zebra's selected recipient",
     "substitute-recipient-8": "profile funding address differs from Zebra's selected recipient",
@@ -117,6 +118,7 @@ def qualify_mainnet_funding_profiles(work: Path, zebra: Path, mainnet: Path) -> 
 
     generated = {
         "shorten-at-nu62": shortened(PUBLIC_NU62["mainnet"]["nu6_2"]),
+        "shorten-at-nu63": shortened(PUBLIC_NU63["mainnet"]["nu6_3"]),
         "shorten-interior-nu63": shortened(MAINNET_NU63_INTERIOR),
         "future-end-at-nu7": shortened(PUBLIC_NU63["mainnet"]["nu7"]),
     }

@@ -1,8 +1,10 @@
 # Qualification and release inputs
 
-ZPOON is a consensus library and verification harness. The historical path supports configured validation through NU6.2 and refuses the scheduled NU6.3 successor before native verification. Public parameter checks and configured histories do not establish public-chain ancestry. Native parsing, cryptography, and other primitive meanings remain explicit premises of the Lean soundness results.
+ZPOON is a consensus library and verification harness. The current historical path implements configured validation through NU6.3 and refuses the scheduled NU7 successor before native verification. Public parameter checks and configured histories do not establish public-chain ancestry. Native parsing, cryptography, and other primitive meanings remain explicit premises of the Lean soundness results.
 
-## What was qualified
+See the [NU6.3 proof boundary](nu63-proof-boundary.md) for exact statements, premises, and the transitive axiom audit.
+
+## Retained NU6.2 qualification
 
 The retained Linux run used source closure `4ada32bce9585c6b3d56e3a86033c42abf724cf7183826b660212a163401a8d6`, contract `8baa775f8605d8f31b7ecb9dbd54b0f7556779b79264619101a0e9fa44bc6473`, and Zebra `534549fe6b4c851b4785515fd03380cbea9e1a23`. This is a summary of that source-bound run, **not** a new native qualification of the public snapshot. Raw receipts contain machine-specific paths and are not release assets.
 
@@ -23,14 +25,16 @@ Run the full bounded suite from a **Git checkout with the pinned Zebra submodule
 initialized**; the context and seeded lanes inspect its Git revision.
 
 The separate `zpoon-bounded-corpora.tar.gz` asset contains only the bounded
-inputs beneath `corpora/`. Unpack it into the inputs root as real directories.
+predecessor inputs beneath `corpora/`. Generate the NU6.3 corpus using the checked
+H0–419 prefix and the [fixture producer](native-checks.md). Unpack older corpora
+into the inputs root as real directories.
 Provision the adapter binaries and their SDKs, proving and verifying
 parameters, and pinned upstream source archives separately. The
 [historical verification path](../tools/execution.py) checks the exact archive
 and parameter hashes from the chosen profile.
 
 ```sh
-export ZPOON_EXPECTED_CONTRACT_SHA256=8baa775f8605d8f31b7ecb9dbd54b0f7556779b79264619101a0e9fa44bc6473
+export ZPOON_EXPECTED_CONTRACT_SHA256='replace-with-the-selected-contract-digest'
 python3 -B tools/zpoon.py config check
 python3 -B tools/zpoon.py docs --check
 python3 -B tools/zpoon.py check

@@ -59,26 +59,26 @@ On Mainnet, Zebra checkpoint admission materializes the reference parent;
 the historical candidate and zcashd validate the bootstrap prefix independently.
 
 At Zebra-backed transitions, Lean checks the signed transparent, Sprout,
-Sapling, and Orchard deltas after each complete transaction contribution,
-including coinbase first. Zebra folds the opposite sign; the range is
-symmetric. Deferred funding is applied once at installation, where the
-five installed amounts and their total are checked. These are inherited
+Sapling, Orchard, and (from NU6.3) Ironwood deltas after each complete
+transaction contribution, including coinbase first. Zebra folds the opposite
+sign; the range is symmetric. Deferred funding is applied once at installation,
+where each active amount and the aggregate are checked. These are inherited
 pinned implementation checks, not ZIP 256 activation. The zcashd-only
 intervals keep their existing rules, including the ZIP-209 Sprout checkpoint
 exception. The synthetic accounting differential invokes both implementations'
 accounting code; it does not exercise shielded verification or accepted ancestry.
 
-NU5 keeps that same ancestry. The candidate adopts an empty Orchard tree at
-local genesis; NU5 through NU6.2 install Orchard effects unless restricted.
-The ZIP-244 header claim uses the accepted parent history and current
-authorizing-data root; activation resets only ZIP-221 append input. V4/V5
-jobs use their own digest format with the active branch. NU6.2 ends the
-Orchard restriction and, until NU6.3, requires the fixed Orchard circuit and
-`2720 + 2272 × actions` actual proof bytes for each present Orchard bundle,
-including coinbase. The action count includes disabled spends and outputs.
-The earlier circuit and historical proof encodings remain valid only under
-their earlier rules. The historical validator does not select the NU6.3 or
-configured NU7 circuit.
+NU5 keeps the same ancestry and starts using Orchard. The authorization
+commitment uses the accepted parent history and the current authorization
+root; activation resets only the history append input. NU6.2 fixes the
+Orchard circuit. From NU6.3, V4/V5 remain valid, V6 activates, and both
+Orchard-family pools use `PostNu6_3`. Orchard permits only exits, including
+in V5, and is absent from coinbase. Ironwood has a separate frontier, root,
+nullifier/anchor sets, balance, and native work. Each present bundle must
+have `2720 + 2272 × actions` actual proof bytes; disabled actions still
+count. History V3 binds the post-block roots and numbers of transactions
+containing shielded bundles. V6 moves anchors from transaction identity
+into authorization; proof validation still binds them.
 
 Historical accounting derives subsidy, transaction fees, and active coinbase
 output obligations. The admission proof retains the checked `C - L` trace
@@ -130,10 +130,10 @@ runtime I/O loops in the toolchain lock are audited separately.
 
 Lean owns the public upgrade identities, labels, and order. `Genesis` is
 height zero only; `Sprout` denotes the positive pre-Overwinter interval, not
-a named network upgrade. NU6.2 selects its active branch; NU6.3 is the next
+a named network upgrade. NU6.3 selects its active branch; NU7 is the next
 unsupported capability, selected independently of the coinbase's height claim.
-Public profiles declare the real boundary; omitting it leaves NU6.3
-unscheduled for custom profiles. Minimum protocol version `170150` is
+Public profiles declare the real boundary; omitting it leaves NU7 unscheduled
+for custom profiles. Minimum protocol versions in coverage are deployment
 metadata, not a P2P handshake.
 The same native cutoff bounds Mainnet funding profile equivalence; epochs,
 rates, receivers and recipient periods selected before it must match pinned
@@ -187,12 +187,13 @@ respectively. NU6.1 binds genuine V4/V5 authorization and Orchard restriction
 controls to retained transitions. The NU6.2 lane extends the checked NU6.1
 prefix, accepts a fixed proof at H412 and spends a pre-restriction note in
 the new epoch. It compares full state, distinguishes raw-byte parser
-rejections from contextual checks, and refuses scheduled NU6.3 at H420,
-even when a non-Orchard candidate claims a supported height. Historical proof
-padding and inherited decoder guards are checked separately. Configured
+rejections from contextual checks, and now ends at H419 without re-labeling
+the original, source-bound NU6.3 capability evidence. The NU6.3 lane retains
+H0–419 byte-for-byte, targets separate Orchard and Ironwood action work and
+coinbase recovery, and checks both H480 capability controls. Configured
 ancestry is not public ancestry. Digest-only evidence cannot qualify an
-integration lane. The retention gate compares full and compact output
-for fast, Canopy, and NU6, and injects a handoff mismatch.
+integration lane. Retention compares full and compact output for fast,
+Canopy, NU6, and NU6.3, and injects a handoff mismatch.
 Mainnet in this suite is genesis only; its adapter fixture controls check close
 and EOF behavior, not real Mainnet checkpoint admission. Investigative and
 unselected cases remain visible without qualifying as passes.
@@ -208,12 +209,10 @@ the pin even without a checkout.
 
 ## Next integration boundaries
 
-1. Execute and qualify public NU6 through NU6.2 ancestry separately from parameter probes.
-2. NU6.3: V6, separate Ironwood state, Orchard exit restrictions, coinbase
-   rules, and new commitments.
-3. Public NU7: inherited monetary state plus difficulty/spacing, action
+1. Execute and qualify public NU6 through NU6.3 ancestry separately from parameter probes.
+2. Historical NU7: inherited monetary state plus difficulty/spacing, action
    budgets, V4 removal, funding, and NSM accounting.
-4. Durable chain execution (parallel work): atomic persistence, exact restart,
+3. Durable chain execution (parallel work): atomic persistence, exact restart,
    undo/reorg, and work-based selection before another large campaign.
-5. Minimal validating node on the same Lean acceptance path, then a repeatable
+4. Minimal validating node on the same Lean acceptance path, then a repeatable
    upgrade delivery process that ships rules, proofs, interfaces, and tests.

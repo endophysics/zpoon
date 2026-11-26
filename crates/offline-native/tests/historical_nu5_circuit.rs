@@ -211,6 +211,7 @@ fn fixed_nu6_2_provider_selects_fixed_key_and_length_guard() {
             "command": "execute",
             "jobs": [job.clone()],
         }));
+        assert_eq!(receipt["outcome"], "ok", "expected bound proof or length receipt: {receipt}");
         let result = &receipt["receipts"][0];
         assert_eq!(result["job"], job, "receipt retains the fully bound job");
         assert_eq!(result["code"], expected_code);
@@ -458,6 +459,7 @@ fn orchard_job(hello: &Value, project: &Value, height: u32, tx_index: usize) -> 
         "sproutFrontier": "",
         "txIndex": tx_index,
         "orchardFrontier": "",
+        "ironwoodFrontier": "",
     })
 }
 
@@ -529,8 +531,8 @@ fn padded_historical_orchard_proof_is_a_pre_nu6_2_component_characterization() {
     assert_eq!(hello["capabilities"]["nu6_2"], true, "NU6.2 primitives are advertised");
     assert_eq!(
         hello["capabilities"]["orchardCircuits"],
-        json!(["InsecurePreNu6_2", "FixedPostNu6_2"]),
-        "the primitive provider advertises both bound Orchard circuits",
+        json!(["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"]),
+        "the primitive provider advertises the exact historical Orchard circuits",
     );
 
     for (raw_block, expected_proof_length) in [

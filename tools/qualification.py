@@ -231,9 +231,9 @@ def run_historical_retention(root: Path, output: Path, arguments: argparse.Names
     receipt_path = result / "retention-verification.json"
     receipt = load_json(receipt_path)
     pairs = receipt.get("pairs")
-    require(receipt.get("status") == "passed" and isinstance(pairs, dict) and set(pairs) == {"fast", "canopy", "nu6"},
+    require(receipt.get("status") == "passed" and isinstance(pairs, dict) and set(pairs) == {"fast", "canopy", "nu6", "nu63"},
             "historical-retention: missing configured parity receipts")
-    for profile in ("fast", "canopy", "nu6"):
+    for profile in ("fast", "canopy", "nu6", "nu63"):
         pair = pairs[profile]
         require(isinstance(pair, dict) and type(pair.get("originalBlocksIncludingGenesis")) is int
                 and pair["originalBlocksIncludingGenesis"] > 1 and type(pair.get("comparisonCount")) is int
@@ -268,7 +268,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
                                ) -> tuple[dict[str, int], list[dict], list[dict]]:
     import catalog
     from historical_adversarial import command, required_operators, settings
-    from historical_native_mutation import ORCHARD_FIXED, V4
+    from historical_native_mutation import NATIVE_EXPERIMENTS
     from historical_cases import require_completed
     from historical_evidence_controls import qualify, reject_boundary_omissions, reject_moving_reference
     from historical_nullifier_reference import COMPARISON_CASES, SCOPE
@@ -294,11 +294,13 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
     result = command(root, campaign, digest=digest, tier="mandatory", reference=arguments.pool_reference,
                      evidence=evidence, nu6_observation=arguments.nu6_observation,
                      nu62_observation=arguments.nu62_observation,
+                     nu63_observation=arguments.nu63_observation,
                      nullifier_reference=arguments.canopy_adapter)
     require(result["sourceSha256"] == source and result["selection"] == "complete",
             "campaign source changed or did not run the complete selection")
     require(result["status"] == "passed", result.get("failure", {}).get("diagnostic", "historical adversarial failure"))
-    require(set(result["nativeScope"]) == {"paired-Zebra-pool-components", V4.scope, ORCHARD_FIXED.scope, SCOPE},
+    require(set(result["nativeScope"]) == {"paired-Zebra-pool-components", SCOPE,
+                                          *(experiment.scope for experiment in NATIVE_EXPERIMENTS)},
             "campaign did not execute every required native evidence scope")
     comparison = result["nullifierComparison"]
     require(comparison["referenceExecutable"] == nullifier_reference
@@ -313,7 +315,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
             and all(row["outcome"] == expected_operators[row["id"]] for row in rows),
             "mandatory semantic experiment identities or outcomes differ")
     boundary_controls = reject_boundary_omissions(
-        arguments.nu62_observation, [row for row in selected if row.get("selector") == "configured-regtest-nu62"],
+        arguments.nu63_observation, [row for row in selected if row.get("selector") == "configured-regtest-nu63"],
         campaign / "adversarial.json", rows, expected_operators)
     groups = {"implementation-only": "implementation-mutations", "coupled-source-execution": "coupled-mutations",
               "native-boundary": "native-boundary-mutations", "evidence-consumer": "evidence-consumer-controls",
@@ -363,6 +365,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)
     adversarial.add_argument("--nu6-observation", type=Path, required=True)
     adversarial.add_argument("--nu62-observation", type=Path, required=True)
+    adversarial.add_argument("--nu63-observation", type=Path, required=True)
 
 
 def main() -> int:

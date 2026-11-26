@@ -169,7 +169,7 @@ private def poolPrefixObservation (profile : Profile) (context : CaseContext)
       let total := addPools total contribution.zebra
       let chain := negatePools total
       let accepted := blockPoolPrefixInRange profile context.height
-        chain.transparent chain.sprout chain.sapling chain.orchard
+        chain.transparent chain.sprout chain.sapling chain.orchard 0
       let observation := Json.mkObj [
         ("index", index), ("id", contribution.name), ("zebra", poolsJson contribution.zebra),
         ("zebraPrefix", poolsJson total), ("chainDelta", poolsJson chain), ("accepted", accepted)]
@@ -249,6 +249,7 @@ private def rejectReasonText : RejectReason → String
   | .sigops => "sigops"
   | .commitment => "commitment"
   | .orchardProofLength => "orchard-proof-length"
+  | .ironwoodProofLength => "ironwood-proof-length"
   | .history => "history"
   | .receipt => "receipt"
   | .nativeInvalid => "native-invalid"
@@ -268,7 +269,7 @@ private def monetaryTransaction (height : Nat) (hash : Hash32) (inputs : List Tx
       consensusBranchId := if modern then some (branchId .nu6) else none,
       authDigest := if modern then some 0 else none,
       orchard := if amounts.orchardBalance = 0 then none else
-        some ⟨false, true, amounts.orchardBalance, 0, [⟨0, 0⟩], 4992⟩
+        some ⟨false, true, amounts.orchardBalance, 0, [⟨0, 0⟩], 4992, false⟩
     }
   else throw "too many transparent outputs"
 

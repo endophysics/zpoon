@@ -276,7 +276,7 @@ def _upgrade_input(
     transaction: Json = {"format": f"v{version}"}
     if branch is not None:
         transaction["authorizationBranch"] = branch
-    if auth_digest is not None or version == "5":
+    if auth_digest is not None or version in ("5", "6"):
         transaction["authDigest"] = 1 if auth_digest is None else auth_digest
     return {
         "schema": SCHEMA,
@@ -478,7 +478,7 @@ def _upgrade_cases() -> Iterator[Json]:
         ("upgrade-context-after-nu63", 421, "nu6-3", NU6_3_BRANCH, False),
     ):
         yield _case(
-            label, "upgrade", "obligation:nu63:activation-and-branch",
+            label, "upgrade", "obligation:nu63:activation-and-version-applicability",
             _upgrade_input(parent_height=height - 1, candidate_height=height, branch=branch),
             {"stage": "policy-selection", "outcome": "accept",
              "policy": {"era": era, "branchId": branch, "format": "v5", "historyReset": reset}},
@@ -487,7 +487,7 @@ def _upgrade_cases() -> Iterator[Json]:
     yield _case(
         "upgrade-nu63-rejects-v6-preactivation",
         "upgrade",
-        "obligation:nu63:activation-and-branch",
+        "obligation:nu63:activation-and-version-applicability",
         _upgrade_input(parent_height=NU6_3_ACTIVATION - 2, candidate_height=NU6_3_ACTIVATION - 1,
                        version="6", branch=NU6_3_BRANCH),
         {"stage": "prepare", "outcome": "reject", "reason": "transaction-version",
@@ -497,7 +497,7 @@ def _upgrade_cases() -> Iterator[Json]:
     yield _case(
         "upgrade-nu63-v6-at-activation",
         "upgrade",
-        "obligation:nu63:activation-and-branch",
+        "obligation:nu63:activation-and-version-applicability",
         _upgrade_input(parent_height=NU6_3_ACTIVATION - 1, candidate_height=NU6_3_ACTIVATION,
                        version="6", branch=NU6_3_BRANCH),
         {"stage": "policy-selection", "outcome": "accept",

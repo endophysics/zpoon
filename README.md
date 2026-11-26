@@ -75,9 +75,10 @@ They report those inputs without claiming to validate the original chain.
 
 `verify --suite bounded` also requires the full mutation set, each generated
 domain budget, and fresh pinned-source and original-byte evidence from the
-configured NU6 and NU6.2 profiles. Two native authorization mutations replay
-the exact H281 Sapling and H412 Orchard jobs. The stale Mainnet funding cap
-mutant uses only the NU6.2 lane's separate profile initialization evidence.
+configured NU6, NU6.2, and NU6.3 profiles. Native experiments replay the exact
+retained Sapling and Orchard authorizations, try the old key on post-NU6.3
+V5 Orchard, and try an Orchard-only anchor on Ironwood. The stale funding
+cap mutant uses actual Mainnet profile-initialization inputs.
 The source-only cutoff mutant makes the independent Lean statement false;
 the runtime dispatch mutant only changes a worker response. Standalone
 `--tier mandatory` does not replace the bounded gate. `--reference` adds the
@@ -122,11 +123,12 @@ The operator requires the exact current stage, corpus, job, and reference;
 it builds only the edited candidate in a separate Cargo tree. It cannot use
 the original one-off experiment as evidence.
 
-To reproduce the profile-only operator after a fresh NU6.2 integration:
+After a fresh NU6.3 integration, run the pool-binding experiment on its original
+mixed-pool transaction:
 
 ```sh
-python3 tools/zpoon.py adversarial --mutant native-mainnet-funding-old-cap \
-  --nu62-observation "$RUN/nu62/observations.json"
+python3 tools/zpoon.py adversarial --mutant native-nu63-ironwood-uses-orchard-anchor \
+  --nu63-observation "$RUN/nu63/observations.json"
 ```
 
 `adversarial.json` separates compiled mutations, proof failures, observed
@@ -142,10 +144,10 @@ wall-clock limits without claiming a resident-memory measurement.
 
 ## Scope
 
-- Historical replay starts from genesis and supports configured NU5 through
-  NU6.2 with V4/V5 and ZIP-244 commitments. NU6.2 re-enables Orchard, uses the
-  fixed circuit, and requires canonical proof length for present bundles.
-  NU6.3 is unsupported. Pinned Zebra `534549fe6b4c` is the reference from
+- Historical replay starts from genesis and implements configured validation
+  through NU6.3, including V4/V5/V6, separate Ironwood state, and History V3.
+  The configured NU6.3 interval is H420–479; scheduled NU7 is unsupported
+  from H480, before jobs. Pinned Zebra `534549fe6b4c` is the reference from
   Canopy on compatible deployments; pinned zcashd adapters cover earlier
   history. Zebra's checkpoint bootstrap does not semantically validate the
   pre-Canopy prefix. Configured acceptance and public parameter probes do not

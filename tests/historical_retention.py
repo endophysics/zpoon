@@ -17,6 +17,7 @@ PROFILES = {
     "fast": "zcash-historical-eras-regtest-v3.json",
     "canopy": "zcash-historical-canopy-pow-regtest-v4.json",
     "nu6": "configured-regtest-nu6.json",
+    "nu63": "configured-regtest-nu63.json",
 }
 
 
@@ -82,7 +83,7 @@ def invoke(args, profile, corpus, output, *, compact=False, canopy_adapter=None)
             "log": str(log), "logSha256": sha(log)}
 
 
-def check_pair(full, compact, manifest, prefix, canopy_parent, nu6):
+def check_pair(full, compact, manifest, prefix, canopy_parent, nu6, nu63):
     old, new = read(full / "qualification.json"), read(compact / "qualification.json")
     for report in (old, new):
         require(report["status"] == "completed_not_promoted" and report["validatedThrough"] == manifest["lastHeight"],
@@ -142,6 +143,12 @@ def check_pair(full, compact, manifest, prefix, canopy_parent, nu6):
                 require(isinstance(deferred, int) and deferred >= 0
                         and state.get("deferredValueBalance") == deferred,
                         "NU6 full or compact snapshot omitted the compared deferred balance")
+            if nu63 is not None and height >= nu63:
+                require(all(state[field] == receipt["identity"][field]
+                            for field in ("ironwoodRoot", "ironwoodLeafCount", "ironwoodValueBalance"))
+                        and {"ironwoodAnchors", "ironwoodNullifiers"} <=
+                            {entry["component"] for entry in receipt["componentSha256"]},
+                        "NU6.3 parity omitted Ironwood coordinates or namespace digests")
             files = [("state.json", receipt["stateSha256"]), ("completion.json", receipt["completionSha256"])]
             files += [(f"{row['component']}.jsonl", row["sha256"]) for row in receipt["componentSha256"]]
             require(all(sha(path / file) == expected for file, expected in files)
@@ -222,8 +229,10 @@ def main():
         manifest, prefix = without_controls(args.inputs / "corpora" / fixture, corpus, profile)
         a, b = invoke(args, profile_path, corpus, full), invoke(args, profile_path, corpus, compact, compact=True)
         require(a["exitCode"] == b["exitCode"] == 0, f"paired original fixture replay failed: {a['log']}, {b['log']}")
-        nu6 = profile["consensus"]["activations"].get("nu6") if fixture == "nu6" else None
-        pairs[fixture] = {"full": a, "compact": b, **check_pair(full, compact, manifest, prefix, parent, nu6)}
+        activations = profile["consensus"]["activations"]
+        nu6 = activations.get("nu6") if fixture in {"nu6", "nu63"} else None
+        nu63 = activations.get("nu6_3") if fixture == "nu63" else None
+        pairs[fixture] = {"full": a, "compact": b, **check_pair(full, compact, manifest, prefix, parent, nu6, nu63)}
         if fixture == "canopy":
             mismatch_fixture = profile_path, corpus, parent
     profile_path, corpus, parent = mismatch_fixture

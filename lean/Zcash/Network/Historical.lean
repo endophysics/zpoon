@@ -314,7 +314,7 @@ theorem notActiveNu63_of_notActiveNu62 (a : Activations) (height : Nat)
     activeAt a.nu6_3 height = false := by
   have ordered : (a.nu6_3.isNone || strictlyBefore a.nu6_2 a.nu6_3) = true := by
     simp only [validActivations, Bool.and_eq_true] at valid
-    exact valid.1
+    exact valid.1.1
   cases cutoff : a.nu6_3 with
   | none => simp [activeAt]
   | some stop =>
@@ -331,7 +331,7 @@ theorem notActiveNu7_of_notActiveNu63 (a : Activations) (height : Nat)
     activeAt a.nu7 height = false := by
   have ordered : (a.nu7.isNone || strictlyBefore a.nu6_3 a.nu7) = true := by
     simp only [validActivations, Bool.and_eq_true] at valid
-    exact valid.2.1
+    exact valid.1.2
   cases cutoff : a.nu7 with
   | none => simp [activeAt]
   | some stop =>

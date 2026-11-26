@@ -49,10 +49,40 @@ V4 = Experiment(
 ORCHARD_FIXED = Experiment(
     "native-nu62-orchard-constant-historical-key", "configured-regtest-nu62",
     "obligation:nu62:orchard-circuit", 412, 11, 0, "orchard", "genuine-configured-nu62-orchard",
-    Edit(SOURCE, "    fn orchard(",
-         "                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2)\n",
-         "                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2)\n"),
+    Edit(SOURCE, "    fn verify_action_bundle(",
+         "            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2),\n",
+         "            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2),\n"),
 )
+
+ORCHARD_POST = Experiment(
+    "native-nu63-old-key-for-v5-orchard", "configured-regtest-nu63",
+    "obligation:nu63:orchard-restrictions-and-post-circuit", 422, 11, 1, "orchard", "genuine-configured-nu63-v5-orchard",
+    Edit(SOURCE, "    fn verify_action_bundle(",
+         "                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)\n",
+         "                if transaction.tx_version() == TxVersion::V5 {\n"
+         "                    item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2)\n"
+         "                } else {\n"
+         "                    item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)\n"
+         "                }\n"),
+)
+
+IRONWOOD_ANCHOR = Experiment(
+    "native-nu63-ironwood-uses-orchard-anchor", "configured-regtest-nu63",
+    "obligation:nu63:ironwood-separate-state-and-recovery-domain", 424, 15, 1, "ironwood", "genuine-configured-nu63-ironwood-anchor",
+    Edit(SOURCE, "    fn verify_action_bundle(",
+         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
+         """        let target = match (pool, transaction.orchard_bundle()) {
+            (ActionPool::Ironwood, Some(other)) => orchard::Bundle::try_from_parts(
+                bundle.actions().clone(), *bundle.flags(), *bundle.value_balance(), *other.anchor(),
+                bundle.authorization().clone(), bundle.bundle_version(),
+            ).map_err(|error| format!("substituting Orchard anchor: {error}"))?,
+            _ => bundle.clone(),
+        };
+        let item = zebra_consensus::halo2::Item::new(target, sighash);
+"""),
+)
+
+NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR)
 
 MAINNET_FUNDING_CAP = "native-mainnet-funding-old-cap"
 MAINNET_FUNDING_CAP_EDIT = Edit(
@@ -212,11 +242,23 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
     if experiment == V4:
         require(tx.get("version") == 4 and tx.get("consensusBranchId") is None and tx.get("authDigest") is None,
                 "selected primitive is not a projected V4 transaction")
-    else:
+    elif experiment == ORCHARD_FIXED:
         orchard = tx.get("orchard")
         require(tx.get("version") == 5 and tx.get("consensusBranchId") == 0x5437F330
                 and isinstance(orchard, dict) and len(orchard["actions"]) == 1 and orchard["proofLength"] == 4992,
                 "selected NU6.2 activation job does not bind its canonical one-action fixed-circuit witness")
+    elif experiment == ORCHARD_POST:
+        orchard = tx.get("orchard")
+        require(tx.get("version") == 5 and tx.get("consensusBranchId") == 0x37A5165B
+                and isinstance(orchard, dict) and orchard["enableSpends"] and not orchard["enableCrossAddress"],
+                "selected H422 job does not bind the restricted post-NU6.3 V5 bundle")
+    elif experiment == IRONWOOD_ANCHOR:
+        orchard, ironwood = tx.get("orchard"), tx.get("ironwood")
+        require(tx.get("version") == 6 and tx.get("consensusBranchId") == 0x37A5165B
+                and isinstance(orchard, dict) and isinstance(ironwood, dict)
+                and len(orchard["actions"]) == 2 and len(ironwood["actions"]) == 1
+                and orchard["anchor"] != ironwood["anchor"],
+                "selected H424 job does not distinguish both raw anchors and action counts")
     receipts = responses[1].get("receipts")
     require(isinstance(receipts, list), "primitive execute response omitted receipts")
     matches = [(index, receipt) for index, receipt in enumerate(receipts)
@@ -291,8 +333,9 @@ def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
                     differences.append(case)
                 row["candidate"][case] = {"stdout": identity(stdout), "responses": responses}
             require(unchanged([row["mutantExecutable"], *frozen]), "profile mutation inputs changed during execution")
-        require(not differences or differences == ["shorten-at-nu63", "substitute-recipient-9"],
-                f"unexpected stale-NU6.3-cap outcomes: {differences}")
+        stale_scope = ["shorten-at-nu63", "shorten-interior-nu63",
+                       "substitute-recipient-9", "substitute-recipient-10", "substitute-recipient-11"]
+        require(not differences or differences == stale_scope, f"unexpected stale-NU6.3-cap outcomes: {differences}")
         row.update(outcome="behavioral-kill" if differences else "survived", incorrectlyAdmitted=differences)
     except (ValueError, KeyError, TypeError, OSError) as error:
         row.update(outcome=_disposition(error), diagnostic=str(error))

@@ -63,8 +63,9 @@ rule, including Orchard's era-specific applicability. -/
 theorem uniqueNullifiers_iff_source (era : Era) (transaction : Transaction) :
     uniqueNullifiers era.hasOrchard transaction = true ↔ SourceNullifierDomain era transaction := by
   cases orchardApplicable : era.hasOrchard <;>
-    cases orchard : transaction.orchard <;>
-      simp [uniqueNullifiers, SourceNullifierDomain, orchardApplicable, orchard, no_duplicates_iff, and_assoc]
+    cases orchard : transaction.orchard <;> cases ironwood : transaction.ironwood <;>
+      simp [uniqueNullifiers, SourceNullifierDomain, orchardApplicable, orchard, ironwood,
+        no_duplicates_iff, and_assoc]
 
 
 
@@ -126,7 +127,7 @@ theorem buildJobs_matches_canonical_plan (state : State) (block : Block) (era : 
   | heartwood =>
       by_cases activation : state.profile.consensus.activations.heartwood = some (state.height + 1) <;>
         simp [semanticBaseJob, baseJob, semanticAnchorTreesFor, anchorTreesFor, policy, activation] <;> rfl
-  | sprout | overwinter | sapling | blossom | canopy | nu5 | nu6 | nu6_1 | nu6_2 | unsupportedNu6_3 =>
+  | sprout | overwinter | sapling | blossom | canopy | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | unsupportedNu7 =>
       simp [semanticBaseJob, baseJob, semanticAnchorTreesFor, anchorTreesFor, policy] <;> rfl
 
 /-- Initialization can only materialize the local profile-bound genesis state.
@@ -164,7 +165,7 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
   | none =>
       simp [prepareBlock, selectAt_next, activation] at accepted
   | some era =>
-    have supported : era ≠ .unsupportedNu6_3 := by
+    have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
       subst era
       simp [prepareBlock, selectAt_next, activation] at accepted
@@ -175,8 +176,8 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
       rcases accepted with ⟨shape, headers, bip30, checked, coinbaseShape, height,
-        shielded, orchardSpends, bundle, founders, orchardNullifiers, orchardKnown, _, folded,
-        ordinaryChecked, remaining⟩
+        shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
+        ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
       cases amount : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [amount] at remaining
       | some value =>
@@ -184,22 +185,26 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
             require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
           cases claim : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value ordinaryChecked.fees with
+              state.profile.consensus (state.height + 1) value folded.fees with
           | none => simp [claim] at remaining
           | some result =>
               rcases result with ⟨checkedClaim, delta⟩
               cases checkedClaim with
               | false => simp [claim, require] at remaining
               | true =>
-                  by_cases capacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
+                  by_cases orchardCapacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
                     state.orchard.current.leafCount +
-                      ordinary.foldl (init := Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard)
-                        (fun count transaction =>
-                          count + Zcash.Pools.Orchard.Historical.actionCount transaction.orchard) ≤ 2 ^ 32
-                  · simp [require, claim, capacity] at remaining
-                    rcases remaining with ⟨ordinaryRun, subsidy, orchardCapacity, equal⟩
-                    simp_all [PreparationBinding, CanonicalPlan, buildJobs_matches_canonical_plan]
-                  · simp [require, claim, capacity] at remaining
+                      ordinary.foldl (fun count tx => count + Zcash.Pools.Orchard.Historical.actionCount tx.orchard)
+                        (Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard) ≤ 2 ^ 32
+                  · by_cases ironwoodCapacity : (policy state.profile.consensus (state.height + 1) era).ironwood = false ∨
+                      state.ironwood.current.leafCount +
+                        ordinary.foldl (fun count tx => count + Zcash.Pools.Orchard.Historical.actionCount tx.ironwood)
+                          (Zcash.Pools.Orchard.Historical.actionCount coinbase.ironwood) ≤ 2 ^ 32
+                    · simp [claim, require, orchardCapacity, ironwoodCapacity] at remaining
+                      subst prepared
+                      simp_all [PreparationBinding, CanonicalPlan, buildJobs_matches_canonical_plan]
+                    · simp [claim, require, orchardCapacity, ironwoodCapacity] at remaining
+                  · simp [claim, require, orchardCapacity] at remaining
 
 /-- These private bridges expose the actual preparation reductions without
 turning executable checks into the source specification. -/
@@ -305,7 +310,8 @@ theorem applyOrdinary_success_value_flow (state : State) (era : Era) (height tim
         (∀ bundle, transaction.orchard = some bundle → SourceKnownOrchardBundleAnchor state bundle) := by
   simp only [applyOrdinary, require_bind_success, except_bind_success, except_pure_success,
     exists_unit, Prod.exists] at accepted
-  rcases accepted with ⟨checked, ordinary, anchors, orchardAnchors, spent, previous, transparentInputs, spentCoinbase,
+  rcases accepted with ⟨checked, ordinary, anchors, orchardAnchors, ironwoodAnchors, spent, previous, transparentInputs,
+    spentCoinbase,
     resolved, shielding, remaining⟩
   simp only [require_success] at anchors orchardAnchors shielding
   cases shieldedChecked : transactionShieldedIn state.profile.consensus transaction with
@@ -329,7 +335,8 @@ theorem applyOrdinary_success_value_flow (state : State) (era : Era) (height tim
               simp only [require_bind_success, except_bind_success, except_pure_success,
                 require_success, exists_unit] at remaining
               rcases remaining with ⟨conservation, feeMoney, sproutNullifiers, sproutChecked,
-                saplingNullifiers, saplingChecked, orchardNullifiers, orchardChecked, _, equal⟩
+                saplingNullifiers, saplingChecked, orchardNullifiers, orchardChecked,
+                ironwoodNullifiers, ironwoodChecked, _, equal⟩
               subst next
               have conserved : valueOut ≤ valueIn := by simpa using conservation
               have feeBounds : SourceMoney state.profile.consensus (valueIn - valueOut) := by
@@ -359,7 +366,8 @@ private theorem transaction_checks_source (consensus : Consensus) (era : Era) (h
     SourceTransaction consensus era height time transaction := by
   simp only [engineTransactionChecks, transactionChecks, require_bind_success, require_success] at checked
   rcases checked with ⟨shape, inputs, outputs, format, branch, size, outputMoney, joinSplitMoney, balance,
-    orchardBundle, proofLength, saplingCounts, unique, nullifiers, values, expiry, finality, deposits, restriction⟩
+    actionBundles, orchardFlags, proofLength, ironwoodProofLength, saplingCounts, unique,
+    nullifiers, values, expiry, finality, deposits, restriction, nonnegativeOrchard⟩
   have sourceNullifiers : SourceNullifierDomain era transaction := by
     rw [← uniqueNullifiers_iff_source]
     simpa [policy] using nullifiers
@@ -369,13 +377,20 @@ private theorem transaction_checks_source (consensus : Consensus) (era : Era) (h
     have disabled := (orchardActionsDisabled_source consensus height).mpr restricted
     simpa [policy, disabled] using restriction
   have sourceContext : SourceTransactionContext consensus height transaction := by
-    intro active
-    apply (Zcash.Pools.Orchard.Historical.canonicalProofLengthValid_iff transaction.orchard).mp
-    simpa [policy, active] using proofLength
+    constructor
+    · intro active
+      apply (Zcash.Pools.Orchard.Historical.canonicalProofLengthValid_iff transaction.orchard).mp
+      simpa [policy, active] using proofLength
+    · refine ⟨(Zcash.Pools.Orchard.Historical.canonicalProofLengthValid_iff transaction.ironwood).mp
+        ironwoodProofLength, ?_⟩
+      intro active
+      simpa [active] using nonnegativeOrchard
+  have sourceFlags : ∀ bundle, transaction.orchard = some bundle → bundle.enableCrossAddress = false := by
+    cases h : transaction.orchard <;> simp_all
   refine ⟨sourceContext, ?_⟩
   cases era <;>
     simp_all [Era.hasOrchard, SourceTransaction, SourceTransactionFormat, SourceBranchAuthorization, SourceExpiry,
-      SourceSaplingBalance, SourceOrchardBundle, SourceTransactionInputs, SourceTransactionOutputs,
+      SourceSaplingBalance, SourceOrchardBundle, SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
       SourceSaplingComponentBounds, SourceJoinSplitMoney, SourceMoney,
       source_value_out_matches, source_shielded_in_matches, transactionShape, shieldedInputs,
       shieldedOutputs, validBranch, validTransactionFormat,
@@ -430,11 +445,14 @@ theorem prepareBlock_success_transactions (state : State) (block : Block) (recei
     (prepared : Prepared) (accepted : prepareBlock state block receivedAt = .ok prepared) :
     ∀ transaction ∈ prepared.block.transactions, SourceTransaction state.profile.consensus prepared.era
       (state.height + 1) block.time transaction := by
+  obtain ⟨_, sameBlock, sameEra, _⟩ := prepareBlock_success_binding state block receivedAt prepared accepted
+  rw [sameBlock, sameEra]
   cases activation : eraAt state.profile.consensus (state.height + 1) with
   | none =>
       simp [prepareBlock, selectAt_next, activation] at accepted
   | some era =>
-    have supported : era ≠ .unsupportedNu6_3 := by
+    simp only [activation, Option.getD_some]
+    have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
       subst era
       simp [prepareBlock, selectAt_next, activation] at accepted
@@ -445,38 +463,15 @@ theorem prepareBlock_success_transactions (state : State) (block : Block) (recei
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
       rcases accepted with ⟨shape, headers, bip30, checked, coinbaseShape, height,
-        shielded, orchardSpends, bundle, founders, orchardNullifiers, orchardKnown, _, folded,
-        ordinaryChecked, remaining⟩
-      cases amount : coinbaseOutputValue state.profile.consensus coinbase with
-      | none => simp [amount] at remaining
-      | some value =>
-          simp only [amount, require_bind_success, except_bind_success, except_pure_success,
-            require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
-          cases claim : checkedCoinbaseClaimAndDelta
-              (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value ordinaryChecked.fees with
-          | none => simp [claim] at remaining
-          | some result =>
-              rcases result with ⟨checkedClaim, delta⟩
-              cases checkedClaim with
-              | false => simp [claim, require] at remaining
-              | true =>
-                  by_cases capacity : (policy state.profile.consensus (state.height + 1) era).orchard = false ∨
-                    state.orchard.current.leafCount +
-                      ordinary.foldl (init := Zcash.Pools.Orchard.Historical.actionCount coinbase.orchard)
-                        (fun count transaction =>
-                          count + Zcash.Pools.Orchard.Historical.actionCount transaction.orchard) ≤ 2 ^ 32
-                  · simp [require, claim, capacity] at remaining
-                    rcases remaining with ⟨ordinaryRun, subsidy, orchardCapacity, equal⟩
-                    intro transaction member
-                    rw [transactions] at member
-                    rcases List.mem_cons.mp member with same | member
-                    · subst transaction
-                      simpa using transaction_checks_source state.profile.consensus era
-                        (state.height + 1) block.time coinbase checked
-                    · simpa using apply_ordinaries_source state era (state.height + 1) block.time
-                        _ ordinary ordinaryChecked ordinaryRun transaction member
-                  · simp [require, claim, capacity] at remaining
+        shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
+        ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
+      intro transaction member
+      rcases List.mem_cons.mp member with same | member
+      · subst transaction
+        simpa using transaction_checks_source state.profile.consensus era
+          (state.height + 1) block.time coinbase checked
+      · simpa using apply_ordinaries_source state era (state.height + 1) block.time
+          _ ordinary folded ordinaryChecked transaction member
 
 private abbrev EngineCompletion := Completion
 
@@ -502,9 +497,9 @@ private theorem engine_accept_history_result (prepared : Prepared) (completion :
     ∃ history, after.history = some history ∧ engineExpectedHistory prepared history = true := by
   simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
     except_pure_success, exists_unit] at accepted
-  rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, commitment, historyReturned,
-    history, coinbaseKnown, coinbase, recovered, orchardRecovered, funding, turnstile, orchardBalance,
-    deferredBalance, _, equal⟩
+  rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
+    commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
+    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, equal⟩
   cases present : completion.history with
   | none => simp [completedHistory, required, present] at history
   | some result =>
@@ -521,7 +516,8 @@ private theorem engine_accept_expected_commitment (prepared : Prepared) (complet
     engineExpectedCommitment prepared completion.sapling.root completion.blockCommitment = true := by
   simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
     except_pure_success, exists_unit] at accepted
-  exact (require_success _ _).mp accepted.2.2.2.2.2.1
+  rcases accepted with ⟨_, _, _, _, _, _, _, commitment, _⟩
+  exact (require_success _ _).mp commitment
 
 private def engineReceiptSuccess (prepared : Prepared) (job : Job) (receipt : Receipt) : Bool :=
   successfulReceiptFor prepared job receipt
@@ -547,9 +543,9 @@ private theorem engine_accepts_parent_and_indexes (prepared : Prepared) (complet
     ParentExtension prepared.before after prepared.block ∧ AtomicIndexEffects prepared after := by
   simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
     except_pure_success, exists_unit] at accepted
-  rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, commitment, historyReturned,
-    history, coinbaseKnown, coinbase, recovered, orchardRecovered, funding, turnstile, orchardBalance,
-    deferredBalance, _, equal⟩
+  rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
+    commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
+    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, equal⟩
   subst after
   cases era : prepared.era <;>
     simp [Era.hasOrchard, ParentExtension, AtomicIndexEffects, Prepared.effective, policy, era]
@@ -618,8 +614,8 @@ theorem successful_receipt_shape (prepared : Prepared) (job : Job) (receipt : Re
     cases lookup : prepared.block.transactions[job.txIndex]? with
     | none => simp_all [lookup, recovered_indices_source, Zcash.Pools.Orchard.Historical.actionCount]
     | some transaction =>
-        cases orchard : transaction.orchard <;>
-          simp_all [lookup, orchard, recovered_indices_source, SourceRecoveredIndices,
+        cases orchard : transaction.orchard <;> cases ironwood : transaction.ironwood <;>
+          simp_all [lookup, orchard, ironwood, recovered_indices_source, SourceRecoveredIndices,
             Zcash.Pools.Orchard.Historical.actionCount]
 
 /-- Completion checks each exact request before it recurses to the remaining

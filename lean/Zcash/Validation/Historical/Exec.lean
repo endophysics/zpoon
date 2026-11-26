@@ -50,8 +50,11 @@ def transactionChecks (consensus : Consensus) (selected : Policy) (height time :
   require (transaction.joinSplits.all (Zcash.Pools.Sprout.validJoinSplit consensus.subsidy.maxMoney)) .amount
   require (Zcash.Pools.Sapling.validBalance consensus.subsidy.maxMoney transaction.saplingBalance
     transaction.saplingSpends transaction.saplingCommitments) .amount
-  require (validBundle consensus.subsidy.maxMoney transaction.orchard) .amount
+  require (validBundle consensus.subsidy.maxMoney transaction.orchard &&
+    validBundle consensus.subsidy.maxMoney transaction.ironwood) .amount
+  require (transaction.orchard.all fun bundle => !bundle.enableCrossAddress) .transactionShape
   require (!selected.orchardCanonicalProofs || canonicalProofLengthValid transaction.orchard) .orchardProofLength
+  require (canonicalProofLengthValid transaction.ironwood) .ironwoodProofLength
   require (!selected.orchard || (transaction.saplingSpends.length < 65536 &&
     transaction.saplingCommitments.length < 65536)) .transactionShape
   require (noDuplicates (transaction.inputs.map TxInput.point)) .duplicateInput
@@ -63,6 +66,7 @@ def transactionChecks (consensus : Consensus) (selected : Policy) (height time :
   require (lockTimeFinal height time transaction) .timing
   require (selected.sprout.deposits.accepts transaction.joinSplits) .amount
   require (!selected.orchardForbidden || actionCount transaction.orchard = 0) .orchardRestricted
+  require (!activeAt consensus.activations.nu6_3 height || 0 ≤ balance transaction.orchard) .orchardRestricted
 
 def addOrchardNullifiers (set : HashSet) (bundle : Option Bundle) : Except RejectReason HashSet :=
   match bundle with
@@ -75,8 +79,9 @@ def addOrchardNullifiers (set : HashSet) (bundle : Option Bundle) : Except Rejec
 balances). Check completed transaction contributions, not intermediate
 output/input arithmetic. Deferred funding does not participate in this fold. -/
 @[inline] def blockPoolPrefixInRange (profile : Profile) (height : Nat)
-    (transparent sprout sapling orchard : Int) : Bool :=
-  !checkedChainPoolsAt profile height || signedPoolAmounts profile.consensus transparent sprout sapling orchard
+    (transparent sprout sapling orchard ironwood : Int) : Bool :=
+  !checkedChainPoolsAt profile height ||
+    signedPoolAmounts profile.consensus transparent sprout sapling orchard ironwood
 
 def applyOrdinary (state : State) (selected : Policy) (height time : Nat) (fold : Fold)
     (transaction : Transaction) : Except RejectReason Fold := do
@@ -84,6 +89,7 @@ def applyOrdinary (state : State) (selected : Policy) (height time : Nat) (fold 
   require (!isCoinbase transaction) .coinbase
   require (knownSaplingAnchors state.sapling.anchors transaction.saplingSpends) .unknownAnchor
   require (transaction.orchard.all (fun b => state.orchard.anchors.contains b.anchor)) .unknownAnchor
+  require (transaction.ironwood.all (fun b => state.ironwood.anchors.contains b.anchor)) .unknownAnchor
   let (spent, previous, transparentInputs, spentCoinbase) ← spendInputs state.profile.consensus height transaction fold.utxos transaction.inputs
   require (!(state.profile.consensus.subsidy.coinbaseMustBeShielded && spentCoinbase && !transaction.outputs.isEmpty)) .coinbase
   let shieldedIn ← match transactionShieldedIn state.profile.consensus transaction with
@@ -101,13 +107,16 @@ def applyOrdinary (state : State) (selected : Policy) (height time : Nat) (fold 
   let sproutNullifiers ← addSproutNullifiers RejectReason.duplicateNullifier fold.sproutNullifiers transaction.joinSplits
   let saplingNullifiers ← addSaplingNullifiers RejectReason.duplicateNullifier fold.saplingNullifiers transaction.saplingSpends
   let orchardNullifiers ← addOrchardNullifiers fold.orchardNullifiers transaction.orchard
+  let ironwoodNullifiers ← addOrchardNullifiers fold.ironwoodNullifiers transaction.ironwood
   let (utxos, added) := addOutputs transaction height false 0 spent 0 transaction.outputs
     (by simpa using transaction.outputsBounded)
   let transparentDelta := fold.transparentValueDelta + (added - transparentInputs)
   let sproutDelta := fold.sproutValueDelta + sproutDelta transaction.joinSplits
   let saplingDelta := fold.saplingValueDelta - transaction.saplingBalance
   let orchardDelta := fold.orchardValueDelta - balance transaction.orchard
-  require (blockPoolPrefixInRange state.profile height transparentDelta sproutDelta saplingDelta orchardDelta) .amount
+  let ironwoodDelta := fold.ironwoodValueDelta - balance transaction.ironwood
+  require (blockPoolPrefixInRange state.profile height transparentDelta sproutDelta saplingDelta
+    orchardDelta ironwoodDelta) .amount
   pure {
     utxos
     sproutNullifiers
@@ -119,6 +128,8 @@ def applyOrdinary (state : State) (selected : Policy) (height time : Nat) (fold 
     transparentValueDelta := transparentDelta
     orchardNullifiers
     orchardValueDelta := orchardDelta
+    ironwoodNullifiers
+    ironwoodValueDelta := ironwoodDelta
   }
 
 def applyOrdinaries (state : State) (selected : Policy) (height time : Nat) : Fold → List Transaction → Except RejectReason Fold
@@ -192,16 +203,20 @@ def transactionJobs (state : State) (block : Block) (selected : Policy) :
       let scripts := baseJob state block .scripts index 0 previous ByteArray.empty ByteArray.empty [] none
       let joinsplits := joinSplitJobs state block selected.sprout.proof index transaction
       let sapling := if hasSaplingBundle transaction then
-        [baseJob state block .sapling index 0 (if transaction.version = 5 then previous else [])
+        [baseJob state block .sapling index 0 (if transaction.version = 5 ∨ transaction.version = 6 then previous else [])
           ByteArray.empty ByteArray.empty [] none] else []
       let orchard := if transaction.orchard.isSome then
         [baseJob state block .orchardVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []
+      let ironwood := if transaction.ironwood.isSome then
+        [baseJob state block .ironwoodVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []
       let recovery := if selected.sapling.coinbaseNotes && isCoinbase transaction &&
           hasSaplingBundle transaction then
         [baseJob state block .coinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
       let orchardRecovery := if isCoinbase transaction && transaction.orchard.isSome then
         [baseJob state block .orchardCoinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
-      scripts :: joinsplits ++ sapling ++ orchard ++ recovery ++ orchardRecovery ++
+      let ironwoodRecovery := if isCoinbase transaction && transaction.ironwood.isSome then
+        [baseJob state block .ironwoodCoinbaseRecovery index 0 [] ByteArray.empty ByteArray.empty [] none] else []
+      scripts :: joinsplits ++ sapling ++ orchard ++ ironwood ++ recovery ++ orchardRecovery ++ ironwoodRecovery ++
         transactionJobs state block selected (contexts.drop 1) (index + 1) transactions
 
 def allJoinSplits (transactions : List Transaction) : List (Nat × Nat × Zcash.Pools.Sprout.JoinSplit) :=
@@ -228,14 +243,18 @@ def buildJobs (state : State) (block : Block) (selected : Policy)
   let orchard := if selected.orchard then
     [{ baseJob state block .orchardAppend 0 0 [] ByteArray.empty ByteArray.empty [] none with
       orchardFrontier := state.orchard.current.frontier }] else []
+  let ironwood := if selected.ironwood then
+    [{ baseJob state block .ironwoodAppend 0 0 [] ByteArray.empty ByteArray.empty [] none with
+      ironwoodFrontier := state.ironwood.current.frontier }] else []
   let commitment := if selected.headerRoot = .historyAndAuthorization then
     [baseJob state block .historyAuthCommitment 0 0 [] ByteArray.empty ByteArray.empty [] state.history] else []
   let history := if selected.history.required then
     let input := if selected.history.reset then none else state.history
     [{ baseJob state block .historyAppend 0 0 [] ByteArray.empty state.sapling.current.frontier [] input with
-      orchardFrontier := if selected.orchard then state.orchard.current.frontier else ByteArray.empty }] else []
+      orchardFrontier := if selected.orchard then state.orchard.current.frontier else ByteArray.empty
+      ironwoodFrontier := if selected.ironwood then state.ironwood.current.frontier else ByteArray.empty }] else []
   header :: transactionJobs state block selected contexts 0 block.transactions ++ trace ++ [sproutAppend] ++
-    saplingAppend ++ orchard ++ commitment ++ history
+    saplingAppend ++ orchard ++ ironwood ++ commitment ++ history
 
 /-- Preparation is entirely pure and does not mutate `state`; append roots and
 cryptographic validity remain explicit per-job provider premises in finalization. -/
@@ -244,7 +263,7 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
   match selectAt state.profile.consensus ⟨⟨state.height⟩, height⟩ with
   | .invalidDeployment => .error (.unsupported .invalidActivationPlan)
   | .unresolvedCandidate => .error (.unsupported .unresolvedCandidate)
-  | .unsupportedNu6_3 => .error (.unsupported .nu6_3)
+  | .unsupportedNu7 => .error (.unsupported .nu7)
   | .selected selected => do
     require (block.rawSize ≤ Zcash.Types.maxBlockBytes && !block.transactions.isEmpty &&
       block.transactions.length ≤ Zcash.Types.maxBlockBytes && noDuplicates (block.transactions.map Transaction.hash))
@@ -258,11 +277,15 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
         require (coinbaseShape coinbase) (.rejected .prepare .coinbase)
         require (bip34 height coinbase) (.rejected .prepare .bip34)
         require (coinbase.joinSplits.isEmpty && coinbase.saplingSpends.isEmpty) (.rejected .prepare .coinbase)
-        require (!hasInputs coinbase.orchard) (.rejected .prepare .coinbase)
+        require (!hasInputs coinbase.orchard && (!selected.ironwood || coinbase.orchard.isNone) &&
+          coinbase.ironwood.all (fun bundle => !bundle.enableSpends)) (.rejected .prepare .coinbase)
         require (selected.sapling.coinbaseNotes || !hasSaplingBundle coinbase) (.rejected .prepare .coinbase)
         require (founderSatisfied selected.rewards state.profile.consensus.subsidy height coinbase) (.rejected .prepare .founders)
         let orchardNullifiers ← (addOrchardNullifiers state.orchard.nullifiers coinbase.orchard).mapError (RuleError.rejected .prepare)
         require (coinbase.orchard.all (fun b => state.orchard.anchors.contains b.anchor))
+          (.rejected .prepare .unknownAnchor)
+        let ironwoodNullifiers ← (addOrchardNullifiers state.ironwood.nullifiers coinbase.ironwood).mapError (RuleError.rejected .prepare)
+        require (coinbase.ironwood.all (fun b => state.ironwood.anchors.contains b.anchor))
           (.rejected .prepare .unknownAnchor)
         let (coinbaseUtxos, coinbaseAdded) := addOutputs coinbase height true 0 state.utxos 0 coinbase.outputs
           (by simpa using coinbase.outputsBounded)
@@ -277,9 +300,12 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
           transparentValueDelta := coinbaseAdded
           orchardNullifiers
           orchardValueDelta := -balance coinbase.orchard
+          ironwoodNullifiers
+          ironwoodValueDelta := -balance coinbase.ironwood
         }
         require (blockPoolPrefixInRange state.profile height start.transparentValueDelta
-          start.sproutValueDelta start.saplingValueDelta start.orchardValueDelta) (.rejected .prepare .amount)
+          start.sproutValueDelta start.saplingValueDelta start.orchardValueDelta start.ironwoodValueDelta)
+          (.rejected .prepare .amount)
         let folded ← (applyOrdinaries state selected height block.time start ordinary).mapError (RuleError.rejected .prepare)
         let coinbaseValue ← match coinbaseOutputValue state.profile.consensus coinbase with
           | none => .error (.rejected .prepare .amount)
@@ -293,6 +319,9 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
         require claim (.rejected .prepare .subsidy)
         let orchardCommitments := block.transactions.foldl (init := 0) fun count tx => count + actionCount tx.orchard
         require (!selected.orchard || state.orchard.current.leafCount + orchardCommitments ≤ 2^32)
+          (.rejected .prepare .amount)
+        let ironwoodCommitments := block.transactions.foldl (init := 0) fun count tx => count + actionCount tx.ironwood
+        require (!selected.ironwood || state.ironwood.current.leafCount + ironwoodCommitments ≤ 2^32)
           (.rejected .prepare .amount)
         pure {
           block
@@ -313,10 +342,14 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
           candidateOrchardNullifiers := folded.orchardNullifiers
           orchardDelta := folded.orchardValueDelta
           orchardCommitments
+          candidateIronwoodNullifiers := folded.ironwoodNullifiers
+          ironwoodDelta := folded.ironwoodValueDelta
+          ironwoodCommitments
         }
 
 def noModernTrees (receipt : Receipt) : Bool :=
-  receipt.orchardRoot.isNone && receipt.orchardFrontier.isNone && receipt.blockCommitment.isNone
+  receipt.orchardRoot.isNone && receipt.orchardFrontier.isNone && receipt.blockCommitment.isNone &&
+    receipt.ironwoodRoot.isNone && receipt.ironwoodFrontier.isNone
 
 def emptyReceiptData (receipt : Receipt) : Bool :=
   receipt.merkleRoot.isNone && !receipt.mutated && receipt.sproutRoot.isNone && receipt.sproutFrontier.isNone &&
@@ -337,7 +370,9 @@ def consecutiveRecoveredIndices : Nat → List RecoveredOutput → Bool
 
 def successfulReceiptFor (prepared : Prepared) (job : Job) (receipt : Receipt) : Bool :=
   receipt.job = job && receipt.ok && receipt.code = .ok &&
-    (if job.kind = .orchardAppend || job.kind = .historyAuthCommitment then true else noModernTrees receipt) &&
+    (match job.kind with
+      | .orchardAppend | .ironwoodAppend | .historyAuthCommitment => true
+      | _ => noModernTrees receipt) &&
     match job.kind with
     | .header => receipt.merkleRoot = some prepared.block.merkleRoot && !receipt.mutated &&
         receipt.sproutRoot.isNone && receipt.sproutFrontier.isNone && receipt.saplingRoot.isNone && receipt.saplingFrontier.isNone &&
@@ -364,30 +399,39 @@ def successfulReceiptFor (prepared : Prepared) (job : Job) (receipt : Receipt) :
     | .historyAppend => receipt.merkleRoot.isNone && !receipt.mutated && receipt.sproutRoot.isNone && receipt.sproutFrontier.isNone &&
         receipt.saplingRoot.isNone && receipt.saplingFrontier.isNone && receipt.anchorTrace.isEmpty && receipt.history.isSome &&
           receipt.recoveredOutputs.isEmpty && zeroCryptoCounts receipt
-    | .coinbaseRecovery | .orchardCoinbaseRecovery =>
+    | .coinbaseRecovery | .orchardCoinbaseRecovery | .ironwoodCoinbaseRecovery =>
         receipt.merkleRoot.isNone && !receipt.mutated && receipt.sproutRoot.isNone && receipt.sproutFrontier.isNone &&
           receipt.saplingRoot.isNone && receipt.saplingFrontier.isNone && receipt.anchorTrace.isEmpty && receipt.history.isNone &&
           zeroCryptoCounts receipt &&
             match prepared.block.transactions[job.txIndex]? with
             | none => false
             | some transaction =>
-                let count := if job.kind = .coinbaseRecovery then transaction.saplingCommitments.length
-                  else actionCount transaction.orchard
+                let count := match job.kind with
+                  | .coinbaseRecovery => transaction.saplingCommitments.length
+                  | .ironwoodCoinbaseRecovery => actionCount transaction.ironwood
+                  | _ => actionCount transaction.orchard
                 receipt.recoveredOutputs.length = count &&
                 consecutiveRecoveredIndices 0 receipt.recoveredOutputs &&
                 receipt.recoveredOutputs.all (fun output => output.recipient.size = 43 &&
                   0 ≤ output.value && output.value < 2 ^ 64 && output.plaintextVersion < 256)
-    | .orchardVerify =>
+    | .orchardVerify | .ironwoodVerify =>
         noTreeResult receipt &&
-          match prepared.block.transactions[job.txIndex]?.bind Transaction.orchard with
+          match prepared.block.transactions[job.txIndex]?.bind
+              (if job.kind = .ironwoodVerify then Transaction.ironwood else Transaction.orchard) with
           | none => false
           | some bundle => receipt.proofs = 1 && receipt.spendSignatures = bundle.actions.length &&
               receipt.bindingSignatures = 1
     | .orchardAppend =>
         noTreeResult receipt && receipt.orchardRoot.isSome && receipt.orchardFrontier.isSome &&
-          receipt.blockCommitment.isNone && zeroCryptoCounts receipt
+          receipt.blockCommitment.isNone && receipt.ironwoodRoot.isNone && receipt.ironwoodFrontier.isNone &&
+          zeroCryptoCounts receipt
+    | .ironwoodAppend =>
+        noTreeResult receipt && receipt.ironwoodRoot.isSome && receipt.ironwoodFrontier.isSome &&
+          receipt.blockCommitment.isNone && receipt.orchardRoot.isNone && receipt.orchardFrontier.isNone &&
+          zeroCryptoCounts receipt
     | .historyAuthCommitment =>
         noTreeResult receipt && receipt.orchardRoot.isNone && receipt.orchardFrontier.isNone &&
+          receipt.ironwoodRoot.isNone && receipt.ironwoodFrontier.isNone &&
           receipt.blockCommitment.isSome && zeroCryptoCounts receipt
 
 def failedReceiptFor (job : Job) (receipt : Receipt) : Bool :=
@@ -399,11 +443,12 @@ def failedReceiptFor (job : Job) (receipt : Receipt) : Bool :=
     | .phgr => receipt.code = .phgr
     | .sproutGroth16 => receipt.code = .sproutGroth16
     | .sapling => receipt.code = .sapling
-    | .coinbaseRecovery | .orchardCoinbaseRecovery => receipt.code = .coinbaseRecovery
+    | .coinbaseRecovery | .orchardCoinbaseRecovery | .ironwoodCoinbaseRecovery => receipt.code = .coinbaseRecovery
     | .sproutAnchorTrace => receipt.code = .sproutAnchor
     | .historyAppend => receipt.code = .historyRoot
     | .orchardVerify => receipt.code = .orchard || receipt.code = .orchardProofLength
-    | .sproutAppend | .saplingAppend | .orchardAppend | .historyAuthCommitment => false
+    | .ironwoodVerify => receipt.code = .ironwood || receipt.code = .ironwoodProofLength
+    | .sproutAppend | .saplingAppend | .orchardAppend | .ironwoodAppend | .historyAuthCommitment => false
 
 def exactFailedPrefix (prepared : Prepared) : List Job → List Receipt → Bool
   | [], _ => false
@@ -466,6 +511,7 @@ def completeReceipts (prepared : Prepared) : List Job → List Receipt → Nat �
         history := none
         recovered := []
         orchard := prepared.before.orchard.current
+        ironwood := prepared.before.ironwood.current
       }
   | [], _ :: _, _ => .error .receipt
   | _ :: _, [], _ => .error .receipt
@@ -503,12 +549,25 @@ def completeReceipts (prepared : Prepared) : List Job → List Receipt → Nat �
                   leafCount := prepared.before.orchard.current.leafCount + prepared.orchardCommitments
                 } }
           | _, _ => .error .receipt
+      | .ironwoodAppend =>
+          match receipt.ironwoodRoot, receipt.ironwoodFrontier with
+          | some root, some frontier =>
+              completeReceipts prepared jobs receipts sigops |>.map fun completion =>
+                { completion with ironwood := {
+                  root
+                  frontier
+                  leafCount := prepared.before.ironwood.current.leafCount + prepared.ironwoodCommitments
+                } }
+          | _, _ => .error .receipt
       | .historyAuthCommitment =>
           completeReceipts prepared jobs receipts sigops |>.map fun completion =>
             { completion with blockCommitment := receipt.blockCommitment }
       | .orchardCoinbaseRecovery =>
           completeReceipts prepared jobs receipts sigops |>.map fun completion =>
             { completion with orchardRecovered := receipt.recoveredOutputs }
+      | .ironwoodCoinbaseRecovery =>
+          completeReceipts prepared jobs receipts sigops |>.map fun completion =>
+            { completion with ironwoodRecovered := receipt.recoveredOutputs }
       | .sproutAnchorTrace =>
           completeReceipts prepared jobs receipts sigops |>.map fun completion => { completion with trace := receipt.anchorTrace }
       | .historyAppend =>
@@ -560,28 +619,33 @@ def acceptPrepared (prepared : Prepared) (completion : Completion) : Except Reje
     completion.sapling.root = before.sapling.current.root && completion.sapling.frontier = before.sapling.current.frontier else true) .receipt
   require (if prepared.orchardCommitments = 0 then completion.orchard = before.orchard.current else true) .receipt
   require (completion.orchard.leafCount = before.orchard.current.leafCount + prepared.orchardCommitments) .receipt
+  require (if prepared.ironwoodCommitments = 0 then completion.ironwood = before.ironwood.current else true) .receipt
+  require (completion.ironwood.leafCount = before.ironwood.current.leafCount + prepared.ironwoodCommitments) .receipt
   require (expectedCommitment prepared completion.sapling.root completion.blockCommitment) .commitment
   let history ← completedHistory prepared completion
   let coinbase ← completionCoinbase prepared
   require (recoveredOutputsWellFormed before.profile.consensus prepared.effective.sapling.plaintextVersion completion.recovered) .coinbase
   require (recoveredOutputsWellFormed before.profile.consensus 2 completion.orchardRecovered) .coinbase
+  require (recoveredOutputsWellFormed before.profile.consensus 3 completion.ironwoodRecovered) .coinbase
   require (fundingSatisfied prepared.effective.rewards before.profile.consensus height coinbase completion.recovered) .funding
   let nextSproutBalance := before.sprout.valueBalance + prepared.sproutDelta
   let nextSaplingBalance := before.sapling.valueBalance + prepared.saplingDelta
   turnstileChecks prepared nextSproutBalance nextSaplingBalance
   let nextOrchardBalance := before.orchard.valueBalance + prepared.orchardDelta
   require (moneyRange before.profile.consensus nextOrchardBalance) .amount
+  let nextIronwoodBalance := before.ironwood.valueBalance + prepared.ironwoodDelta
+  require (moneyRange before.profile.consensus nextIronwoodBalance) .amount
   let nextDeferredBalance := before.deferredValueBalance + prepared.deferredNetChange
   require (moneyRange before.profile.consensus nextDeferredBalance) .amount
   let nextTransparentBalance := before.transparentValueBalance + prepared.transparentDelta
-  -- Zebra checks nonnegative installed coordinates before summing. Orchard
-  -- and deferred were checked above; neither Ironwood nor NSM is active here.
+  -- Zebra checks nonnegative installed coordinates before summing. Deferred
+  -- funding is installed once and does not participate in the transaction fold.
   require (!checkedChainPoolsAt before.profile height ||
     (moneyRange before.profile.consensus nextTransparentBalance &&
       moneyRange before.profile.consensus nextSproutBalance &&
       moneyRange before.profile.consensus nextSaplingBalance &&
       nextTransparentBalance + nextSproutBalance + nextSaplingBalance + nextOrchardBalance +
-        nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney)) .amount
+        nextIronwoodBalance + nextDeferredBalance ≤ before.profile.consensus.subsidy.maxMoney)) .amount
   pure {
     profile := before.profile
     height
@@ -614,6 +678,13 @@ def acceptPrepared (prepared : Prepared) (completion : Completion) : Except Reje
       nullifiers := prepared.candidateOrchardNullifiers
       valueBalance := nextOrchardBalance
     } else before.orchard
+    ironwood := if prepared.effective.ironwood then {
+      active := true
+      current := completion.ironwood
+      anchors := before.ironwood.anchors.insert completion.ironwood.root completion.ironwood.root
+      nullifiers := prepared.candidateIronwoodNullifiers
+      valueBalance := nextIronwoodBalance
+    } else before.ironwood
     history
     transparentValueBalance := nextTransparentBalance
     deferredValueBalance := nextDeferredBalance

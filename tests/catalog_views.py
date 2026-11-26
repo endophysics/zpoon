@@ -305,7 +305,6 @@ class CatalogViews(unittest.TestCase):
         operations = {row["id"]: row for row in nu62["operations"]}
         self.assertTrue({
             "operation:upgrades:nu62-deployment",
-            "operation:upgrades:nu63-capability",
             "operation:orchard:nu62-circuit",
             "operation:orchard:nu62-proof-length",
             "operation:validation:nu62-continuous",
@@ -316,7 +315,11 @@ class CatalogViews(unittest.TestCase):
         ])
         scenarios = {row["id"]: row for row in nu62["scenarios"]}
         self.assertIn("nu62-receipt-bindings", scenarios["scenario:nu62-historical-composition"]["required_families"])
-        self.assertIn("nu62-nu63-boundary", scenarios["scenario:nu62-historical-composition"]["required_families"])
+        self.assertNotIn("nu62-nu63-boundary", scenarios["scenario:nu62-historical-composition"]["required_families"])
+        nu63 = catalog.view(self.catalog, upgrade="NU6.3")
+        self.assertIn("operation:upgrades:nu7-capability", {row["id"] for row in nu63["operations"]})
+        required = {row["id"]: row["required_families"] for row in nu63["scenarios"]}
+        self.assertIn("nu63-nu7-capability", required["scenario:nu63-historical-composition"])
 
     def test_discrepancy_rendering_keeps_statuses_and_usable_references(self) -> None:
         rendered = zpoon.render_docs(self.catalog, None)

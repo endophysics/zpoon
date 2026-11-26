@@ -4,7 +4,7 @@ use crate::historical_io::{fresh_file, read_line, sha256_file};
 use validation_core::historical::{
     resolve_corpus_path, validate_hex, LoadedProfile, PrefixEntry, ERA_PIN, MAX_BLOCK_BYTES, ZEBRA_PIN,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -138,20 +138,20 @@ impl Corpus {
                 ensure!(row.source_detail.as_ref().is_some_and(|detail| !detail.is_empty() && detail.len() <= 8192),
                     "Zebra control omits its actual bounded rejection detail");
             }
-            ensure!(row.targeted_native_kind.is_none_or(|kind| kind <= 14), "control targets unknown primitive kind");
+            ensure!(row.targeted_native_kind.is_none_or(|kind| kind <= 17), "control targets unknown primitive kind");
             ensure!(!row.path.is_empty() && Path::new(&row.path).components().all(|part| matches!(part, std::path::Component::Normal(_))),
                 "control raw path escapes corpus");
             let next_height = row.parent_height.checked_add(1).context("control parent height overflow")?;
             ensure!(row.witness_height.is_none_or(|height| height == next_height),
                 "historical control witness height is not the actual next height");
-            if row.target == "nu6_3_boundary" {
-                ensure!(profile.document.consensus.activations.nu6_3 == Some(next_height)
+            if row.target == "nu7_boundary" {
+                ensure!(profile.document.consensus.activations.nu7 == Some(next_height)
                     && row.witness_height == Some(next_height)
                     && row.targeted_native_kind.is_none() && row.source_stage == "capability"
-                    && row.source_code == "nu6_3" && row.source_detail.is_none(),
-                    "NU6.3 capability control is not an actual parent-derived refusal");
+                    && row.source_code == "nu7" && row.source_detail.is_none(),
+                    "NU7 capability control is not an actual parent-derived refusal");
             } else {
-                ensure!(!matches!(row.target.as_str(), "nu6_boundary" | "nu6_1_boundary" | "nu6_2_boundary"),
+                ensure!(!matches!(row.target.as_str(), "nu6_boundary" | "nu6_1_boundary" | "nu6_2_boundary" | "nu6_3_boundary"),
                     "obsolete capability control target");
             }
             controls.entry(row.parent_height).or_default().push(row);
@@ -185,9 +185,8 @@ impl Corpus {
             "original historical manifest changed during retention");
         Ok(())
     }
-    /// Configured lanes intentionally end immediately before their next upgrade. Only NU6.3
-    /// is a capability refusal, so the supported NU6.2 lane must carry one or more actual
-    /// parent-derived refusal controls while earlier bounded lanes carry none.
+    /// Configured lanes end immediately before their next scheduled upgrade.
+    /// Only the NU6.3 lane exercises the current parent-derived capability refusal.
     fn require_configured_endpoint(&self, profile: &LoadedProfile) -> Result<()> {
         if profile.document.network.kind != validation_core::historical::NetworkKind::ConfiguredRegtest {
             return Ok(());
@@ -196,8 +195,10 @@ impl Corpus {
         if !activations.nu6.is_some_and(|height| height <= self.manifest.last_height) {
             return Ok(());
         }
-        let nu6_2_active = activations.nu6_2.is_some_and(|height| height <= self.manifest.last_height);
-        let next_upgrade = if nu6_2_active {
+        let nu6_3_active = activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height);
+        let next_upgrade = if nu6_3_active {
+            activations.nu7.context("configured NU6.3 corpus omits the recorded NU7 boundary")?
+        } else if activations.nu6_2.is_some_and(|height| height <= self.manifest.last_height) {
             activations.nu6_3.context("configured NU6.2 corpus omits the recorded NU6.3 boundary")?
         } else if activations.nu6_1.is_some_and(|height| height <= self.manifest.last_height) {
             activations.nu6_2.context("configured NU6.1 corpus omits the recorded NU6.2 boundary")?
@@ -206,27 +207,28 @@ impl Corpus {
         };
         ensure!(self.manifest.last_height.checked_add(1) == Some(next_upgrade),
             "configured NU6 corpus does not end immediately before its next upgrade");
-        let capability_controls = self.controls.values().flatten()
-            .filter(|control| control.target == "nu6_3_boundary")
-            .collect::<Vec<_>>();
-        if nu6_2_active {
-            ensure!(!capability_controls.is_empty()
-                && capability_controls.iter().all(|control| control.parent_height == self.manifest.last_height),
-                "configured NU6.2 corpus omits its actual NU6.3 capability control");
-        } else {
-            ensure!(capability_controls.is_empty(),
-                "configured pre-NU6.2 corpus carries an unsupported capability control");
-        }
         Ok(())
     }
 
 
     pub(crate) fn require_full_era_inventory(&self, profile: &LoadedProfile) -> Result<()> {
         ensure!(!self.controls.is_empty(), "qualification has no consensus controls");
+        if profile.document.network.kind == validation_core::historical::NetworkKind::ConfiguredRegtest
+            && profile.document.consensus.activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height)
+        {
+            let mut boundary = self.controls.values().flatten().filter(|control| control.target == "nu7_boundary");
+            let (Some(first), Some(second), None) = (boundary.next(), boundary.next(), boundary.next())
+                else { bail!("configured NU6.3 qualification requires two actual NU7 capability controls"); };
+            ensure!(first.parent_height == self.manifest.last_height
+                && second.parent_height == self.manifest.last_height && first.raw_sha256 != second.raw_sha256,
+                "NU7 controls require distinct raw candidates at the final supported parent");
+        }
         let activations = &profile.document.consensus.activations;
-        ensure!(activations.nu6_3.is_none_or(|height| self.manifest.last_height < height),
-            "historical qualification extends into unsupported NU6.3");
-        let supported_eras = if activations.nu6_2.is_some_and(|height| height <= self.manifest.last_height) {
+        ensure!(activations.nu7.is_none_or(|height| self.manifest.last_height < height),
+            "historical qualification extends into unsupported NU7");
+        let supported_eras = if activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height) {
+            10
+        } else if activations.nu6_2.is_some_and(|height| height <= self.manifest.last_height) {
             9
         } else if activations.nu6_1.is_some_and(|height| height <= self.manifest.last_height) {
             8

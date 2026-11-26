@@ -17,16 +17,16 @@ from historical_mutation import (
 )
 from historical_mutants import (
     CLAIMS, CONTEXT, FUNDING, MONEY, NATIVE, NULLIFIERS, NU61, NU62, POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, Operator,
-    SOURCE_DOMAIN,
+    NU63_COINBASE_COUPLED, SOURCE_DOMAIN,
 )
-from historical_native_mutation import MAINNET_FUNDING_CAP, ORCHARD_FIXED, V4, Experiment, run_mainnet_funding_profile
+from historical_native_mutation import MAINNET_FUNDING_CAP, NATIVE_EXPERIMENTS, Experiment, run_mainnet_funding_profile
 from historical_policy import compare_claim_projection
 from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require
 
 
 TARGETS = {"policy": "historical_policy_observer", "pool": "historical_pool_fold_probe", "neutral": historical_cases.TARGET}
-CLAIM_PROFILE = "configured-regtest-nu62.json"
+CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
 
 COINBASE_PREFIX_DISPOSITION = {
@@ -374,13 +374,14 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
 
 
 def operators() -> tuple[Operator, ...]:
-    selected = SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS + (SOURCE_DOMAIN,)
+    selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS
+                + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED))
     require(len({op.name for op in selected}) == len(selected), "duplicate semantic operator")
     return selected
 
 def required_operators() -> dict[str, str]:
     expected = {op.name: op.required_outcome for op in operators()}
-    for name in (V4.id, ORCHARD_FIXED.id, MAINNET_FUNDING_CAP):
+    for name in (*(experiment.id for experiment in NATIVE_EXPERIMENTS), MAINNET_FUNDING_CAP):
         require(name not in expected, "duplicate native and Lean semantic operator ID")
         expected[name] = "behavioral-kill"
     return expected
@@ -438,7 +439,8 @@ def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
 def command(root: Path, work: Path, *, digest: str, domain: str | None = None, mutant: str | None = None,
             case_id: str | None = None, tier: str = "fast", reference: Path | None = None,
             evidence: list[dict] | None = None, nu6_observation: Path | None = None,
-            nu62_observation: Path | None = None, nullifier_reference: Path | None = None) -> dict:
+            nu62_observation: Path | None = None, nu63_observation: Path | None = None,
+            nullifier_reference: Path | None = None) -> dict:
     source = source_closure(root)
     started = time.monotonic()
     work.mkdir()
@@ -446,6 +448,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
     args = ["python3", "-B", "tools/zpoon.py", "--expected-contract-digest", digest, "adversarial", "--tier", tier]
     for flag, value in (("--domain", domain), ("--case", case_id), ("--mutant", mutant), ("--reference", reference),
                         ("--nu6-observation", nu6_observation), ("--nu62-observation", nu62_observation),
+                        ("--nu63-observation", nu63_observation),
                         ("--nullifier-reference", nullifier_reference)):
         if value is not None:
             args.extend((flag, str(value)))
@@ -461,17 +464,24 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
         native_runs = []
         selected_profile = mutant == MAINNET_FUNDING_CAP or (not partial and tier == "mandatory")
         if selected_profile:
-            require(nu62_observation is not None and domain in (None, "funding"),
-                    f"{MAINNET_FUNDING_CAP} needs --nu62-observation from the current NU6.2 integration")
-        for experiment, observation, flag in ((V4, nu6_observation, "--nu6-observation"),
-                                               (ORCHARD_FIXED, nu62_observation, "--nu62-observation")):
-            selected_native = mutant == experiment.id or (not partial and tier == "mandatory")
-            require(observation is None or selected_native or (experiment == ORCHARD_FIXED and selected_profile),
-                    f"{flag} requires its native experiment or full mandatory tier")
-            if selected_native:
+            require(nu63_observation is not None and domain in (None, "funding"),
+                    f"{MAINNET_FUNDING_CAP} needs --nu63-observation from the current NU6.3 integration")
+        inputs = {
+            "configured-regtest-nu6": (nu6_observation, "--nu6-observation"),
+            "configured-regtest-nu62": (nu62_observation, "--nu62-observation"),
+            "configured-regtest-nu63": (nu63_observation, "--nu63-observation"),
+        }
+        for experiment in NATIVE_EXPERIMENTS:
+            if mutant == experiment.id or (not partial and tier == "mandatory"):
+                observation, flag = inputs[experiment.profile]
                 require(observation is not None and domain in (None, "upgrade"),
                         f"{experiment.id} needs {flag} from the current {experiment.profile} integration")
                 native_runs.append((experiment, observation))
+        used = {experiment.profile for experiment, _ in native_runs}
+        if selected_profile:
+            used.add("configured-regtest-nu63")
+        for profile, (observation, flag) in inputs.items():
+            require(observation is None or profile in used, f"{flag} requires its native experiment or full mandatory tier")
         limits, seed, generated = settings(root, tier)
         if tier == "fast" or mutant or case_id:
             generated = 0
@@ -533,7 +543,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
             if row["outcome"] == "behavioral-kill":
                 report["nativeScope"].append(experiment.scope)
         if selected_profile:
-            stage, sealed = _native_stage(nu62_observation, ORCHARD_FIXED.profile, digest=digest, source=source)
+            stage, sealed = _native_stage(nu63_observation, "configured-regtest-nu63", digest=digest, source=source)
             row = run_mainnet_funding_profile(root, work / MAINNET_FUNDING_CAP, stage)
             require(unchanged([sealed]), "stage evidence changed during the profile-validation mutation")
             row["stageObservation"] = sealed

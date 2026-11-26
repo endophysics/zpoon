@@ -23,8 +23,7 @@ theorem acceptPrepared_success_orchard (prepared : Prepared) (completion : Compl
         prepared.before.orchard.valueBalance + prepared.orchardDelta ≤ prepared.before.profile.consensus.subsidy.maxMoney) := by
   simp only [acceptPrepared, bind_success, exists_unit, pure, Except.pure,
     Except.ok.injEq, require_success] at accepted
-  rcases accepted with ⟨_, _, _, empty, count, _, history, _, coinbase, _, _, _, _, _, funds,
-    deferredFunds, _, built⟩
+  rcases accepted with ⟨_, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, _, built⟩
   subst after
   refine ⟨⟨of_decide_eq_true count, ?_, ?_⟩, ?_⟩
   · intro unchanged
@@ -33,4 +32,21 @@ theorem acceptPrepared_success_orchard (prepared : Prepared) (completion : Compl
       simp [orchard, Prepared.effective, Zcash.Upgrades.Historical.policy]
   · simpa [moneyRange] using funds
 
+/-- Ironwood installation is pool-local: its append result, anchors,
+nullifiers, and signed balance cannot be supplied by Orchard. -/
+theorem acceptPrepared_success_ironwood (prepared : Prepared) (completion : Completion) (after : State)
+    (accepted : acceptPrepared prepared completion = .ok after) :
+    SourceIronwoodEffects prepared completion after ∧
+      (0 ≤ prepared.before.ironwood.valueBalance + prepared.ironwoodDelta ∧
+        prepared.before.ironwood.valueBalance + prepared.ironwoodDelta ≤ prepared.before.profile.consensus.subsidy.maxMoney) := by
+  simp only [acceptPrepared, bind_success, exists_unit, pure, Except.pure,
+    Except.ok.injEq, require_success] at accepted
+  rcases accepted with ⟨_, _, _, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, built⟩
+  subst after
+  refine ⟨⟨of_decide_eq_true count, ?_, ?_⟩, ?_⟩
+  · intro unchanged
+    simpa [unchanged] using empty
+  · by_cases ironwood : prepared.era.hasIronwood = true <;>
+      simp [ironwood, Prepared.effective, Zcash.Upgrades.Historical.policy]
+  · simpa [moneyRange] using funds
 end Zcash.Validation.Historical

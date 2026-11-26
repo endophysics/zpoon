@@ -64,6 +64,8 @@ structure State where
   sprout : SproutState
   sapling : NotePoolState
   orchard : NotePoolState := emptyOrchardState
+  /-- The independent genesis empty tree and anchor stay unchanged until NU6.3. -/
+  ironwood : NotePoolState := emptyOrchardState
   history : Option History
   transparentValueBalance : Int
   /-- Value accumulated by deferred NU6 funding obligations. -/
@@ -87,6 +89,7 @@ inductive RejectReason where
   | funding
   | orchardRestricted
   | orchardProofLength
+  | ironwoodProofLength
   | transactionShape
   | transactionVersion
   | timing
@@ -107,7 +110,7 @@ inductive RejectReason where
   deriving DecidableEq, BEq
 
 inductive Unsupported where
-  | nu6_3
+  | nu7
   | invalidActivationPlan
   | unresolvedCandidate
   deriving DecidableEq, BEq
@@ -143,6 +146,9 @@ structure Prepared where
   candidateOrchardNullifiers : HashSet := ∅
   orchardDelta : Int := 0
   orchardCommitments : Nat := 0
+  candidateIronwoodNullifiers : HashSet := ∅
+  ironwoodDelta : Int := 0
+  ironwoodCommitments : Nat := 0
 
 
 @[inline] def Prepared.effective (prepared : Prepared) : Policy :=
@@ -169,6 +175,8 @@ structure Fold where
   transparentValueDelta : Int
   orchardNullifiers : HashSet := ∅
   orchardValueDelta : Int := 0
+  ironwoodNullifiers : HashSet := ∅
+  ironwoodValueDelta : Int := 0
 
 /-- Receipt-derived data installed during finalization. -/
 structure Completion where
@@ -181,6 +189,9 @@ structure Completion where
   orchard : TreeState := emptyOrchardState.current
   orchardRecovered : List RecoveredOutput := []
   blockCommitment : Option Hash32 := none
+  ironwood : TreeState := emptyOrchardState.current
+  ironwoodRecovered : List RecoveredOutput := []
+
 inductive WorkerResponse where
   | initialized (height : Nat) (blockHash : Hash32)
   | prepared (jobs : List Job)

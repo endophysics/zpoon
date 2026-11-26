@@ -1,4 +1,4 @@
-//! Genesis-derived configured NU5, NU6, NU6.1, and NU6.2 fixture producer.
+//! Genesis-derived configured NU5, NU6, NU6.1, NU6.2, and NU6.3 fixture producer.
 //!
 //! The producer only extends a byte-checked, source-generated Canopy corpus. It
 //! replays that exact prefix into Zebra state and builds candidates using the live
@@ -12,6 +12,7 @@ mod engine;
 mod nu5_primitives;
 mod nu61_fixture;
 mod nu62_fixture;
+mod nu63_fixture;
 mod profile;
 mod snapshot;
 #[path = "reward_fixture.rs"]
@@ -75,6 +76,7 @@ const FUNDED_SPROUT_PROFILE_ID: &str = "configured-regtest-nu5-sprout";
 const NU6_PROFILE_ID: &str = "configured-regtest-nu6";
 const NU61_PROFILE_ID: &str = "configured-regtest-nu61";
 const NU62_PROFILE_ID: &str = "configured-regtest-nu62";
+const NU63_PROFILE_ID: &str = "configured-regtest-nu63";
 const TRANSPARENT_SPEND_FEE: u64 = 10_000;
 const SPROUT_WITHDRAWALS_FILE: &str = "sprout-withdrawals.json";
 const MAX_INDEX_LINE_BYTES: usize = 1024 * 1024;
@@ -96,6 +98,7 @@ enum FixtureFlavor {
     Nu6,
     Nu61,
     Nu62,
+    Nu63,
 }
 
 #[derive(Clone, Copy)]
@@ -107,6 +110,7 @@ struct FixtureSchedule {
     nu6_1: Option<u32>,
     nu6_2: Option<u32>,
     nu6_3: Option<u32>,
+    nu7: Option<u32>,
     orchard_restriction_start: Option<u32>,
     funded_sprout_height: Option<u32>,
     flavor: FixtureFlavor,
@@ -117,6 +121,7 @@ impl FixtureSchedule {
         match self.flavor {
             FixtureFlavor::Nu61 => self.nu6_2.expect("NU6.1 fixture requires NU6.2") - 1,
             FixtureFlavor::Nu62 => self.nu6_3.expect("NU6.2 fixture requires NU6.3") - 1,
+            FixtureFlavor::Nu63 => self.nu7.expect("NU6.3 fixture requires NU7") - 1,
             FixtureFlavor::Nu5 | FixtureFlavor::Nu6 => self.nu6_1.unwrap_or(self.nu6) - 1,
         }
     }
@@ -124,6 +129,7 @@ impl FixtureSchedule {
     fn source_last(self) -> u32 {
         match self.flavor {
             FixtureFlavor::Nu62 => self.nu6_2.expect("NU6.2 fixture requires NU6.2") - 1,
+            FixtureFlavor::Nu63 => self.nu6_3.expect("NU6.3 fixture requires NU6.3") - 1,
             FixtureFlavor::Nu5 | FixtureFlavor::Nu6 | FixtureFlavor::Nu61 => self.canopy_last,
         }
     }
@@ -214,7 +220,10 @@ async fn run() -> Result<()> {
         &canopy_profile,
         schedule,
     )?;
-    let withdrawals = if schedule.flavor == FixtureFlavor::Nu62 {
+    if schedule.flavor == FixtureFlavor::Nu63 {
+        nu63_fixture::assert_retained_prefix(&copied.entries, &copied.source_index_sha256)?;
+    }
+    let withdrawals = if matches!(schedule.flavor, FixtureFlavor::Nu62 | FixtureFlavor::Nu63) {
         None
     } else {
         load_sprout_withdrawals(&arguments.canopy_corpus, &arguments.output, schedule)?
@@ -252,6 +261,30 @@ async fn run() -> Result<()> {
 
     if schedule.flavor == FixtureFlavor::Nu62 {
         nu62_fixture::extend(
+            &mut engine,
+            &arguments.output,
+            &mut index,
+            &mut generated_controls,
+            &mut clock,
+            &transparent_key,
+            schedule,
+        )
+        .await?;
+        write_indexes_and_manifest(
+            &arguments.output,
+            &profile,
+            &index,
+            &inherited_controls,
+            &generated_controls,
+            schedule,
+            &copied,
+            None,
+        )?;
+        return Ok(());
+    }
+
+    if schedule.flavor == FixtureFlavor::Nu63 {
+        nu63_fixture::extend(
             &mut engine,
             &arguments.output,
             &mut index,
@@ -756,6 +789,7 @@ fn verify_profile_pair(profile: &LoadedProfile, canopy: &LoadedProfile) -> Resul
     let nu6_1 = activations.nu6_1;
     let nu6_2 = activations.nu6_2;
     let nu6_3 = activations.nu6_3;
+    let nu7 = activations.nu7;
     let orchard_restriction_start = profile.document.consensus.orchard_restriction_start;
     let canopy_parent = canopy_height.checked_sub(1).ok_or("Canopy cannot activate at genesis")?;
     let canopy_last = canopy_height.checked_add(1).ok_or("Canopy fixture endpoint overflow")?;
@@ -774,6 +808,7 @@ fn verify_profile_pair(profile: &LoadedProfile, canopy: &LoadedProfile) -> Resul
         NU6_PROFILE_ID => FixtureFlavor::Nu6,
         NU61_PROFILE_ID => FixtureFlavor::Nu61,
         NU62_PROFILE_ID => FixtureFlavor::Nu62,
+        NU63_PROFILE_ID => FixtureFlavor::Nu63,
         _ => return Err("NU5 fixture received an unrecognized configured profile".into()),
     };
     ensure(
@@ -786,7 +821,7 @@ fn verify_profile_pair(profile: &LoadedProfile, canopy: &LoadedProfile) -> Resul
             .all(|stream| {
                 stream.start_height == canopy_height
                     || (nu6_1.is_some() && stream.start_height == nu6)
-                    || (matches!(flavor, FixtureFlavor::Nu61 | FixtureFlavor::Nu62)
+                    || (matches!(flavor, FixtureFlavor::Nu61 | FixtureFlavor::Nu62 | FixtureFlavor::Nu63)
                         && Some(stream.start_height) == nu6_1)
             }),
         "configured funding epochs must begin at Canopy, NU6, or NU6.1",
@@ -975,6 +1010,60 @@ fn verify_profile_pair(profile: &LoadedProfile, canopy: &LoadedProfile) -> Resul
             )?;
             None
         }
+        FixtureFlavor::Nu63 => {
+            let nu6_1_height = nu6_1.ok_or("NU6.3 fixture omits the NU6.1 activation")?;
+            let nu6_2_height = nu6_2.ok_or("NU6.3 fixture omits the NU6.2 activation")?;
+            let nu6_3_height = nu6_3.ok_or("NU6.3 fixture omits its activation")?;
+            let nu7_height = nu7.ok_or("NU6.3 fixture omits its NU7 cutoff")?;
+            let restriction = orchard_restriction_start
+                .ok_or("NU6.3 fixture omits its Orchard restriction")?;
+            ensure(
+                canopy.document.profile_id == NU62_PROFILE_ID,
+                "NU6.3 fixture must derive its prefix from the retained NU6.2 corpus",
+            )?;
+            ensure(
+                (nu6, nu6_1_height, restriction, nu6_2_height, nu6_3_height, nu7_height)
+                    == (280, 296, 408, 412, 420, 480),
+                "NU6.3 fixture has an unexpected configured boundary schedule",
+            )?;
+            ensure(
+                profile.document.consensus.genesis == canopy.document.consensus.genesis
+                    && profile.document.consensus.pow == canopy.document.consensus.pow
+                    && profile.document.consensus.subsidy == canopy.document.consensus.subsidy
+                    && profile.document.consensus.exceptions == canopy.document.consensus.exceptions
+                    && profile.document.consensus.orchard_restriction_start
+                        == canopy.document.consensus.orchard_restriction_start
+                    && profile.document.consensus.activations.overwinter
+                        == canopy.document.consensus.activations.overwinter
+                    && profile.document.consensus.activations.sapling
+                        == canopy.document.consensus.activations.sapling
+                    && profile.document.consensus.activations.blossom
+                        == canopy.document.consensus.activations.blossom
+                    && profile.document.consensus.activations.heartwood
+                        == canopy.document.consensus.activations.heartwood
+                    && profile.document.consensus.activations.canopy
+                        == canopy.document.consensus.activations.canopy
+                    && profile.document.consensus.activations.nu5
+                        == canopy.document.consensus.activations.nu5
+                    && profile.document.consensus.activations.nu6
+                        == canopy.document.consensus.activations.nu6
+                    && profile.document.consensus.activations.nu6_1
+                        == canopy.document.consensus.activations.nu6_1
+                    && profile.document.consensus.activations.nu6_2
+                        == canopy.document.consensus.activations.nu6_2
+                    && profile.document.consensus.activations.nu6_3
+                        == canopy.document.consensus.activations.nu6_3
+                    && canopy.document.consensus.activations.nu7.is_none()
+                    && profile.document.network.kind == canopy.document.network.kind
+                    && profile.document.network.address_network == canopy.document.network.address_network
+                    && profile.document.network.magic == canopy.document.network.magic
+                    && profile.document.network.zebra_compatible == canopy.document.network.zebra_compatible
+                    && profile.document.sources == canopy.document.sources
+                    && profile.document.parameters == canopy.document.parameters,
+                "NU6.3 profile changes effective pre-activation consensus inputs",
+            )?;
+            None
+        }
     };
     if let Some(height) = funded_sprout_height {
         ensure(
@@ -990,6 +1079,7 @@ fn verify_profile_pair(profile: &LoadedProfile, canopy: &LoadedProfile) -> Resul
         nu6_1,
         nu6_2,
         nu6_3,
+        nu7,
         orchard_restriction_start,
         funded_sprout_height,
         flavor,
@@ -1063,6 +1153,28 @@ fn copy_canopy_corpus(
             "NU6.2 fixture requires a regenerated NU6.1 source without the obsolete H412 control",
         )?;
     }
+    let controls = if schedule.flavor == FixtureFlavor::Nu63 {
+        let retired = controls
+            .iter()
+            .filter_map(|control| control.get("name").and_then(Value::as_str))
+            .filter(|name| matches!(*name, "nu6_3-actual-boundary" | "nu6_3-false-claimed-height"))
+            .collect::<BTreeSet<_>>();
+        ensure(
+            retired == BTreeSet::from(["nu6_3-actual-boundary", "nu6_3-false-claimed-height"]),
+            "NU6.3 fixture source does not contain the exact retired NU6.3 capability controls",
+        )?;
+        controls
+            .into_iter()
+            .filter(|control| {
+                !matches!(
+                    control.get("name").and_then(Value::as_str),
+                    Some("nu6_3-actual-boundary" | "nu6_3-false-claimed-height")
+                )
+            })
+            .collect()
+    } else {
+        controls
+    };
     for control in &controls {
         let path = control
             .get("path")
@@ -1466,6 +1578,7 @@ fn orchard_circuit_for_height(
             Ok(orchard::circuit::OrchardCircuitVersion::InsecurePreNu6_2)
         }
         BranchId::Nu6_2 => Ok(orchard::circuit::OrchardCircuitVersion::FixedPostNu6_2),
+        BranchId::Nu6_3 => Ok(orchard::circuit::OrchardCircuitVersion::PostNu6_3),
         branch => Err(format!("fixture does not support Orchard circuit selection for {branch:?}")),
     }
 }
@@ -1580,19 +1693,17 @@ fn owned_orchard_output(
         .orchard_meta()
         .output_action_index(0)
         .ok_or("Orchard builder omitted output metadata")?;
-    let action = built
-        .transaction()
-        .orchard_bundle()
-        .and_then(|bundle| bundle.actions().get(position))
-        .ok_or("Orchard transaction has no output action")?;
+    let bundle = built.transaction().orchard_bundle()
+        .ok_or("Orchard transaction has no bundle")?;
+    let action = bundle.actions().get(position).ok_or("Orchard transaction has no output action")?;
     let domain = orchard::note_encryption::OrchardDomain::for_action(action);
     let note = try_note_decryption(&domain, &ivk, action)
         .map(|(note, _, _)| note)
         .ok_or("could not decrypt deterministic Orchard output")?;
     let commitment = orchard::tree::MerkleHashOrchard::from_cmx(action.cmx());
     let mut commitments = prior_commitments.to_vec();
-    commitments.push(commitment);
-    let (anchor, path) = orchard_witness(&commitments, commitments.len() - 1)?;
+    commitments.extend(bundle.actions().iter().map(|action| orchard::tree::MerkleHashOrchard::from_cmx(action.cmx())));
+    let (anchor, path) = orchard_witness(&commitments, prior_commitments.len() + position)?;
     Ok(OwnedOrchard { key, note, anchor, path, value, commitment })
 }
 
@@ -2109,7 +2220,7 @@ fn write_indexes_and_manifest(
     } else if withdrawals.is_some() {
         positive.push("nu5-positive-v4-sprout-withdrawal");
     }
-    if matches!(schedule.flavor, FixtureFlavor::Nu61 | FixtureFlavor::Nu62) {
+    if matches!(schedule.flavor, FixtureFlavor::Nu61 | FixtureFlavor::Nu62 | FixtureFlavor::Nu63) {
         positive.extend([
             "nu61-activation-lockbox-and-funding",
             "nu61-allowed-orchard-before-restriction",
@@ -2124,6 +2235,20 @@ fn write_indexes_and_manifest(
             "nu62-v4-v5-continuation",
             "nu62-multi-action-ordinary",
             "nu62-final-supported-tip",
+        ]);
+    }
+    if schedule.flavor == FixtureFlavor::Nu63 {
+        positive.extend([
+            "nu63-retained-nu62-prefix",
+            "nu63-ironwood-coinbase-recovery-and-history-reset",
+            "nu63-ironwood-spend",
+            "nu63-v5-orchard-post-nu63-circuit",
+            "nu63-v4-continuation",
+            "nu63-v6-orchard-to-ironwood-fee-transfer",
+            "nu63-v6-sapling-anchor-digest-format",
+            "nu63-absent-ironwood-continuation",
+            "nu63-multiple-ironwood-transactions-and-history-carry",
+            "nu63-final-supported-tip",
         ]);
     }
     let generated_control_names = generated_controls
@@ -2163,6 +2288,9 @@ fn write_indexes_and_manifest(
     }
     if let Some(boundary) = schedule.nu6_3 {
         generation["activations"]["nu6_3"] = json!(boundary);
+    }
+    if let Some(boundary) = schedule.nu7 {
+        generation["activations"]["nu7"] = json!(boundary);
     }
     if let Some(height) = schedule.orchard_restriction_start {
         generation["orchardRestrictionStart"] = json!(height);
@@ -2209,6 +2337,81 @@ fn write_indexes_and_manifest(
             "sourceProfile": "profiles/configured-regtest-nu61.json",
             "sourceCorpus": "checked --canopy-corpus",
             "stateDirectory": "fresh --state-dir"
+        });
+    }
+    if schedule.flavor == FixtureFlavor::Nu63 {
+        generation["sourcePrefix"] = generation["preNu5"].clone();
+        generation["circuit"] = json!("PostNu6_3");
+        generation["parent"] = json!("derived-by-replaying-authenticated-nu62-bytes");
+        generation["retainedNu62Prefix"] = json!({
+            "firstHeight": 0,
+            "lastHeight": 419,
+            "indexSha256": "f92eed3586dc37b443615d985f2a84f944d52479512e3098e6e223a77ed77ce5",
+            "tipHash": "001a6a8bb20b81b235589de8ddeefaefcda2feaf68c769c607bda40b9a0da7f5"
+        });
+        generation["nu63Proofs"] = json!({
+            "activationIronwoodCoinbase": {
+                "height": 420,
+                "blockPath": "blocks/0000000420.raw",
+                "transactionIndex": 0,
+                "pool": "ironwood",
+                "actionCount": 1,
+                "canonicalProofBytes": 4992,
+                "circuit": "PostNu6_3",
+                "recoveredWithZeroOvk": true
+            },
+            "postActivationIronwoodSpend": {
+                "height": 421,
+                "blockPath": "blocks/0000000421.raw",
+                "transactionIndex": 1,
+                "pool": "ironwood",
+                "actionCount": 1,
+                "canonicalProofBytes": 4992
+            },
+            "postNu63V5Orchard": {
+                "height": 422,
+                "blockPath": "blocks/0000000422.raw",
+                "transactionIndex": 1,
+                "pool": "orchard",
+                "actionCount": 2,
+                "canonicalProofBytes": 7264,
+                "noteOriginHeight": 413,
+                "circuit": "PostNu6_3"
+            },
+            "mixedV6Transfer": {
+                "height": 424,
+                "blockPath": "blocks/0000000424.raw",
+                "transactionIndex": 1,
+                "orchard": {"actionCount": 2, "canonicalProofBytes": 7264},
+                "ironwood": {"actionCount": 1, "canonicalProofBytes": 4992},
+                "feeZat": 10000
+            },
+            "v6Sapling": {
+                "height": 425,
+                "blockPath": "blocks/0000000425.raw",
+                "transactionIndex": 1,
+                "orchardBundle": false,
+                "ironwoodBundle": false
+            },
+            "absentIronwood": {
+                "height": 427,
+                "blockPath": "blocks/0000000427.raw",
+                "transactionIndex": 0,
+                "ironwoodBundle": false
+            },
+            "multipleIronwood": {
+                "height": 428,
+                "blockPath": "blocks/0000000428.raw",
+                "transactionIndices": [1, 2],
+                "ironwoodTransactionCount": 2
+            }
+        });
+        generation["provisioning"] = json!({
+            "profile": "profiles/configured-regtest-nu63.json",
+            "sourceProfile": "profiles/configured-regtest-nu62.json",
+            "sourceCorpus": "checked H0-419 --canopy-corpus",
+            "stateDirectory": "fresh --state-dir",
+            "unsupportedBoundary": "nu7 at H480"
         });
     }
     if let Some(withdrawals) = withdrawals {

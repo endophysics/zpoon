@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
+from historical_mutants import ORDINARY_GUARD
 from historical_mutation import Edit, build_lean, isolated_lean
 from historical_nu5_evidence import require
 from observations import identity
@@ -15,9 +16,6 @@ SCOPE = "synthetic-accounting-components"
 LEAN_TARGET = "historical_pool_fold_probe"
 ZEBRA_TARGET = "historical-pool-fold-probe"
 EXEC = Path("Zcash/Validation/Historical/Exec.lean")
-ORDINARY_GUARD = (
-    "  require (blockPoolPrefixInRange state.profile height transparentDelta sproutDelta saplingDelta orchardDelta) .amount\n"
-)
 FOLD_STAGE = "Block::chain_value_pool_change"
 INSTALL_STAGE = "ValueBalance::add_chain_value_pool_change"
 EXPECTED = {

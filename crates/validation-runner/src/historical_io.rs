@@ -446,9 +446,14 @@ impl Snapshot {
     pub(crate) fn receipt(&self) -> Value {
         let components = COMPONENTS.iter().zip(&self.component_sha256).map(|(component, sha256)|
             json!({"component":component,"sha256":sha256})).collect::<Vec<_>>();
-        json!({"identity":{"height":self.state.get("height"),"tip":self.state.get("tip"),
-                "chainWork":self.state.get("chainWork"),"deferredValueBalance":self.state.get("deferredValueBalance")},
-            "stateSha256":self.state_sha256,"completionSha256":self.completion_sha256,
+        let mut identity = json!({"height":self.state.get("height"),"tip":self.state.get("tip"),
+            "chainWork":self.state.get("chainWork"),"deferredValueBalance":self.state.get("deferredValueBalance")});
+        for field in ["ironwoodRoot", "ironwoodLeafCount", "ironwoodValueBalance"] {
+            if let Some(value) = self.state.get(field) {
+                identity[field] = value.clone();
+            }
+        }
+        json!({"identity":identity,"stateSha256":self.state_sha256,"completionSha256":self.completion_sha256,
             "componentSha256":components,"counts":self.counts,"bytes":self.bytes})
     }
 }

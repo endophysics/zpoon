@@ -14,7 +14,7 @@ open Zcash.Primitives.Historical
 transparent coordinate includes the full tracked output value. -/
 def trackedLedgerValue (state : State) : Int :=
   state.transparentValueBalance + state.sprout.valueBalance + state.sapling.valueBalance +
-    state.orchard.valueBalance + state.deferredValueBalance
+    state.orchard.valueBalance + state.ironwood.valueBalance + state.deferredValueBalance
 
 /-- A certificate of the projected-step relation. Admission confines its era
 and successor height to the supported domain. The fields of `prepared` used
@@ -42,7 +42,7 @@ def SourceBlockTransition (before : State) (block : Block) (receivedAt : Nat)
     (receipts : List Receipt) (after : State) : Prop :=
   ∃ prepared, SourcePreparedStep before block receivedAt prepared receipts after
 
-/-- A retained projected step determines the five-coordinate ledger delta.
+/-- A retained projected step determines the six-coordinate ledger delta.
 The unsupported sentinel has no installation rule. The loss is exactly zero
 from NU6 onward and is the earlier unclaimed reward otherwise. -/
 def SourceLedgerDelta (before : State) (block : Block) (fees : Int) (after : State) : Prop :=

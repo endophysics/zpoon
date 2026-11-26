@@ -190,7 +190,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
                             "schemaVersion": 2,
                             "outcome": "unsupported",
                             "stage": "capability",
-                            "reasonCode": "nu6_3",
+                            "reasonCode": "nu7",
                             "height": height,
                         }))?,
                         CandidateResult::Operational { reason } => write_frame(&mut stdout, json!({
@@ -796,7 +796,8 @@ fn policy_coinbase_input(
                 LockTime::unlocked(),
                 height,
             )),
-            NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 | NetworkUpgrade::Nu6_2 => Ok(Transaction::test_v5(
+            NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1
+            | NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 => Ok(Transaction::test_v5(
                 upgrade,
                 inputs,
                 outputs,

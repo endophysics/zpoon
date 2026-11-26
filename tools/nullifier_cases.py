@@ -8,7 +8,7 @@ Json = dict[str, Any]
 
 SCHEMA = "zpoon-neutral-nullifier-case-v1"
 MAX_GENERATED_CASES = 256
-PROFILE = "configured-regtest-nu62"
+PROFILE = "configured-regtest-nu63"
 MAX_MONEY = 2_100_000_000_000_000
 
 # These are the configured profile's genesis roots and ZIP-224 empty Orchard root.

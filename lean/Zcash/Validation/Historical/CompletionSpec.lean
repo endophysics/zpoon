@@ -33,7 +33,7 @@ def SourceTurnstile (prepared : Prepared) : Prop :=
             checkpoint.blockHash = prepared.block.hash ∧ checkpoint.value = nextSproutBalance
           else if checkpoint.height < height then nextSproutBalance ≥ 0 else True
 
-/-- The five proposed installed coordinates at a Zebra-backed transition.
+/-- The six proposed installed coordinates at a Zebra-backed transition.
 Their nonnegative domains make the total's lower bound automatic. This is a
 local check, not a premise about the parent or the network's issuance. -/
 def SourceInstalledPoolAmounts (prepared : Prepared) : Prop :=
@@ -43,11 +43,12 @@ def SourceInstalledPoolAmounts (prepared : Prepared) : Prop :=
   let sprout := before.sprout.valueBalance + prepared.sproutDelta
   let sapling := before.sapling.valueBalance + prepared.saplingDelta
   let orchard := before.orchard.valueBalance + prepared.orchardDelta
+  let ironwood := before.ironwood.valueBalance + prepared.ironwoodDelta
   let deferred := before.deferredValueBalance + prepared.deferredNetChange
   SourceZebraPoolScope before.profile (before.height + 1) →
     SourceMoney consensus transparent ∧ SourceMoney consensus sprout ∧ SourceMoney consensus sapling ∧
-      SourceMoney consensus orchard ∧ SourceMoney consensus deferred ∧
-        transparent + sprout + sapling + orchard + deferred ≤ consensus.subsidy.maxMoney
+      SourceMoney consensus orchard ∧ SourceMoney consensus ironwood ∧ SourceMoney consensus deferred ∧
+        transparent + sprout + sapling + orchard + ironwood + deferred ≤ consensus.subsidy.maxMoney
 
 /-- ZIP-271's stronger source-level intermediate-balance condition. It is
 specified independently of execution: the operational checker installs the
@@ -116,6 +117,7 @@ def SourceReceiptCompletion (prepared : Prepared) :
         history := none
         recovered := []
         orchard := prepared.before.orchard.current
+        ironwood := prepared.before.ironwood.current
       }
   | job :: jobs, receipt :: receipts, sigops, completion =>
       SourceReceiptShape prepared job receipt ∧
@@ -142,10 +144,20 @@ def SourceReceiptCompletion (prepared : Prepared) :
                   frontier
                   leafCount := prepared.before.orchard.current.leafCount + prepared.orchardCommitments
                 } }
+          | .ironwoodAppend =>
+              ∃ root frontier, receipt.ironwoodRoot = some root ∧ receipt.ironwoodFrontier = some frontier ∧
+                completion = { tail with ironwood := {
+                  root
+                  frontier
+                  leafCount := prepared.before.ironwood.current.leafCount + prepared.ironwoodCommitments
+                } }
+          | .ironwoodVerify => completion = tail
           | .historyAuthCommitment =>
               completion = { tail with blockCommitment := receipt.blockCommitment }
           | .orchardCoinbaseRecovery =>
               completion = { tail with orchardRecovered := receipt.recoveredOutputs }
+          | .ironwoodCoinbaseRecovery =>
+              completion = { tail with ironwoodRecovered := receipt.recoveredOutputs }
           | .sproutAnchorTrace =>
               completion = { tail with trace := receipt.anchorTrace }
           | .historyAppend =>
@@ -224,6 +236,19 @@ def SourceOrchardEffects (prepared : Prepared) (completion : Completion) (after 
             after.orchard.valueBalance = before.valueBalance + prepared.orchardDelta
     else after.orchard = before
 
+/-- Ironwood has a separate tree and indexes despite sharing Orchard's action
+format. Before NU6.3 its entire coordinate is retained. -/
+def SourceIronwoodEffects (prepared : Prepared) (completion : Completion) (after : State) : Prop :=
+  let before := prepared.before.ironwood
+  completion.ironwood.leafCount = before.current.leafCount + prepared.ironwoodCommitments ∧
+    (prepared.ironwoodCommitments = 0 → completion.ironwood = before.current) ∧
+    if prepared.era.hasIronwood then
+      after.ironwood.active = true ∧ after.ironwood.current = completion.ironwood ∧
+        after.ironwood.anchors = before.anchors.insert completion.ironwood.root completion.ironwood.root ∧
+          after.ironwood.nullifiers = prepared.candidateIronwoodNullifiers ∧
+            after.ironwood.valueBalance = before.valueBalance + prepared.ironwoodDelta
+    else after.ironwood = before
+
 /-- An Orchard epoch reset commits the parent history before its first
 history leaf is installed. This applies separately to NU5, NU6, and NU6.2. -/
 def SourceOrchardEpochCommitmentBeforeReset (prepared : Prepared) (completion : Completion) (after : State) : Prop :=
@@ -260,6 +285,12 @@ def SourceCompletionRules (prepared : Prepared) (completion : Completion) (after
                         SourceInstalledPoolAmounts prepared ∧
                         (∀ output ∈ completion.orchardRecovered,
                           SourceMoney prepared.before.profile.consensus output.value ∧ output.plaintextVersion = 2) ∧
-                          SourceOrchardEpochCommitmentBeforeReset prepared completion after
+                          SourceOrchardEpochCommitmentBeforeReset prepared completion after ∧
+                            SourceIronwoodEffects prepared completion after ∧
+                              SourceMoney prepared.before.profile.consensus
+                                (prepared.before.ironwood.valueBalance + prepared.ironwoodDelta) ∧
+                              (∀ output ∈ completion.ironwoodRecovered,
+                                SourceMoney prepared.before.profile.consensus output.value ∧
+                                  output.plaintextVersion = 3)
 
 end Zcash.Validation.Historical

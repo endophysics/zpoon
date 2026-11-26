@@ -27,10 +27,11 @@ def popCountAux : Nat → Nat → Nat
 
 def popCount (value : Nat) : Nat := popCountAux 64 value
 
-/-- ZIP-221 V1 through Canopy, V2 from NU5 through NU6.2. Entries use
-fixed-width, zero-padded native serialization. -/
+/-- Padded native-cache entry width, not the variable length of a protocol
+node. V1 ends at Canopy, V2 at NU6.2, and V3 includes Ironwood. -/
 def entryBytes (branch : Nat) : Nat :=
-  if (Zcash.Network.branchId .nu5).map UInt32.toNat = some branch ||
+  if (Zcash.Network.branchId .nu6_3).map UInt32.toNat = some branch then 326
+  else if (Zcash.Network.branchId .nu5).map UInt32.toNat = some branch ||
       (Zcash.Network.branchId .nu6).map UInt32.toNat = some branch ||
       (Zcash.Network.branchId .nu6_1).map UInt32.toNat = some branch ||
       (Zcash.Network.branchId .nu6_2).map UInt32.toNat = some branch then 253 else 180

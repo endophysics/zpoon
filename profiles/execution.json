@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "adversarial": {
     "schemaVersion": 1,
-    "operatorSetSha256": "9551a25be66264843c19513c640da7988feadc770a34032573dae57391550f5b",
+    "operatorSetSha256": "966a78bd8526ef2cbafa2d25e1287671c8a64321bf2591032c28c801129c2e08",
     "mandatory": {"seed": 17717, "generatedCasesPerFamily": 16},
     "extended": {"seed": 17717, "generatedCasesPerFamily": 256},
     "limits": {"buildSeconds": 240, "caseSeconds": 30, "residentMiB": 4096}
@@ -69,6 +69,14 @@
       "mode": "historical",
       "document": "profiles/configured-regtest-nu62.json",
       "corpus": "nu62",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu63": {
+      "deployment": "configured-regtest-nu63",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu63.json",
+      "corpus": "nu63",
       "qualification": "full",
       "canopyOracle": true
     },
