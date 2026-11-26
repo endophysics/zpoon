@@ -30,9 +30,10 @@
           "consensus": {
             "properties": {
               "activations": {
-                "required": ["nu6", "nu6_1", "nu6_2", "nu6_3"],
+                "required": ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"],
                 "properties": {
-                  "nu6_3": {"const": 3428143}
+                  "nu6_3": {"const": 3428143},
+                  "nu7": {"const": 3543405}
                 }
               }
             }
@@ -84,7 +85,8 @@
         "nu6": {"type": "integer", "minimum": 2, "maximum": 4294967295},
         "nu6_1": {"type": ["integer", "null"], "minimum": 3, "maximum": 4294967295},
         "nu6_2": {"type": "integer", "minimum": 4, "maximum": 4294967295},
-        "nu6_3": {"type": ["integer", "null"], "minimum": 5, "maximum": 4294967295}
+        "nu6_3": {"type": ["integer", "null"], "minimum": 5, "maximum": 4294967295},
+        "nu7": {"type": ["integer", "null"], "minimum": 6, "maximum": 4294967295}
       },
       "allOf": [
         {
@@ -114,6 +116,16 @@
           "then": {
             "required": ["nu6_2"],
             "properties": {"nu6_2": {"type": "integer"}}
+          }
+        },
+        {
+          "if": {
+            "required": ["nu7"],
+            "properties": {"nu7": {"type": "integer"}}
+          },
+          "then": {
+            "required": ["nu6_3"],
+            "properties": {"nu6_3": {"type": "integer"}}
           }
         }
       ]

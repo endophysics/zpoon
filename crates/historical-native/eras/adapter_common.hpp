@@ -349,7 +349,7 @@ struct Profile {
         (void)HexBytes(Field(genesis, "emptySaplingFrontier"), "genesis.emptySaplingFrontier", 4096, false);
         const UniValue& activations = Field(consensus, "activations");
         std::set<std::string> activation_keys = {"blossom", "canopy", "heartwood", "nu5", "overwinter", "sapling"};
-        for (const char* name : {"nu6", "nu6_1", "nu6_2", "nu6_3"})
+        for (const char* name : {"nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"})
             if (activations.exists(name)) activation_keys.insert(name);
         RequireKeys(activations, activation_keys);
         uint32_t previous_activation = 0;
@@ -362,10 +362,10 @@ struct Profile {
                 throw WireError("activation heights are not source ordered");
             previous_activation = height;
         }
-        uint32_t later_heights[4] = {0, 0, 0, 0};
-        bool later_scheduled[4] = {false, false, false, false};
-        const char* later_names[4] = {"nu6", "nu6_1", "nu6_2", "nu6_3"};
-        for (size_t i = 0; i < 4; ++i) {
+        uint32_t later_heights[5] = {0, 0, 0, 0, 0};
+        bool later_scheduled[5] = {false, false, false, false, false};
+        const char* later_names[5] = {"nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"};
+        for (size_t i = 0; i < 5; ++i) {
             const char* name = later_names[i];
             const bool scheduled = activations.exists(name) && !Field(activations, name).isNull();
             if (!scheduled) { disabled_activation = true; continue; }
@@ -381,12 +381,15 @@ struct Profile {
         const bool supports_nu6_1 = later_scheduled[1];
         const bool supports_nu6_2 = later_scheduled[2];
         const bool supports_nu6_3 = later_scheduled[3];
+        const bool supports_nu7 = later_scheduled[4];
         if (supports_nu5 != supports_nu6) throw WireError("NU5 requires a later NU6 stopping height");
         if (profile.Mainnet()) {
-            if (!supports_nu6_1 || !supports_nu6_2 || !supports_nu6_3)
+            if (!supports_nu6_1 || !supports_nu6_2 || !supports_nu6_3 || !supports_nu7)
                 throw WireError("Mainnet profile must explicitly schedule published later activations");
             if (later_heights[3] != 3428143)
                 throw WireError("Mainnet profile NU6.3 activation differs from published height");
+            if (later_heights[4] != 3543405)
+                throw WireError("Mainnet profile NU7 activation differs from published height");
         }
         if (consensus.exists("orchardRestrictionStart")) {
             const uint32_t start = static_cast<uint32_t>(Natural(Field(consensus, "orchardRestrictionStart"), "orchardRestrictionStart", UINT32_MAX));

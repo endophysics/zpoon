@@ -28,8 +28,10 @@ structure Activations where
   nu6_1 : Option Nat := none
   /-- `none` in a configured deployment means no scheduled NU6.2, not an unknown height. -/
   nu6_2 : Option Nat := none
-  /-- `none` means no scheduled successor to the supported NU6.2 interval. -/
+  /-- `none` means no scheduled successor to the NU6.2 interval. -/
   nu6_3 : Option Nat := none
+  /-- `none` in a configured deployment means no scheduled NU7. -/
+  nu7 : Option Nat := none
   deriving DecidableEq, BEq
 
 structure Pow where
@@ -282,18 +284,19 @@ private def strictlyBefore (left right : Option Nat) : Bool :=
 follow its predecessor; an omitted height does not enable unknown upgrades. -/
 def validActivations (a : Activations) : Bool :=
   (a.nu6_3.isNone || strictlyBefore a.nu6_2 a.nu6_3) &&
-    (!activeAt a.overwinter 0 && strictlyBefore a.overwinter a.sapling &&
-      strictlyBefore a.sapling a.blossom && strictlyBefore a.blossom a.heartwood &&
-      strictlyBefore a.heartwood a.canopy &&
-      match a.nu5, a.nu6, a.nu6_1, a.nu6_2 with
-      | none, none, none, none => true
-      | some nu5, some nu6, none, none =>
-        strictlyBefore a.canopy (some nu5) && nu5 < nu6
-      | some nu5, some nu6, some nu6_1, none =>
-        strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1
-      | some nu5, some nu6, some nu6_1, some nu6_2 =>
-        strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1 && nu6_1 < nu6_2
-      | _, _, _, _ => false)
+    (a.nu7.isNone || strictlyBefore a.nu6_3 a.nu7) &&
+      (!activeAt a.overwinter 0 && strictlyBefore a.overwinter a.sapling &&
+        strictlyBefore a.sapling a.blossom && strictlyBefore a.blossom a.heartwood &&
+        strictlyBefore a.heartwood a.canopy &&
+        match a.nu5, a.nu6, a.nu6_1, a.nu6_2 with
+        | none, none, none, none => true
+        | some nu5, some nu6, none, none =>
+          strictlyBefore a.canopy (some nu5) && nu5 < nu6
+        | some nu5, some nu6, some nu6_1, none =>
+          strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1
+        | some nu5, some nu6, some nu6_1, some nu6_2 =>
+          strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1 && nu6_1 < nu6_2
+        | _, _, _, _ => false)
 
 theorem notActiveNu62_of_notActiveNu61 (a : Activations) (height : Nat)
     (valid : validActivations a = true) (before : activeAt a.nu6_1 height = false) :
@@ -316,6 +319,23 @@ theorem notActiveNu63_of_notActiveNu62 (a : Activations) (height : Nat)
   | none => simp [activeAt]
   | some stop =>
     cases prior : a.nu6_2 with
+    | none => simp [strictlyBefore, cutoff, prior] at ordered
+    | some start =>
+      simp [strictlyBefore, cutoff, prior] at ordered
+      simp [activeAt, prior] at before
+      have below : ¬ stop ≤ height := by omega
+      simp [activeAt, below]
+
+theorem notActiveNu7_of_notActiveNu63 (a : Activations) (height : Nat)
+    (valid : validActivations a = true) (before : activeAt a.nu6_3 height = false) :
+    activeAt a.nu7 height = false := by
+  have ordered : (a.nu7.isNone || strictlyBefore a.nu6_3 a.nu7) = true := by
+    simp only [validActivations, Bool.and_eq_true] at valid
+    exact valid.2.1
+  cases cutoff : a.nu7 with
+  | none => simp [activeAt]
+  | some stop =>
+    cases prior : a.nu6_3 with
     | none => simp [strictlyBefore, cutoff, prior] at ordered
     | some start =>
       simp [strictlyBefore, cutoff, prior] at ordered

@@ -20,7 +20,7 @@ pub const HISTORICAL_PROFILE_SCHEMA_VERSION: u32 = 2;
 pub const MAX_PROFILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_BLOCK_BYTES: usize = 2_000_000;
 pub const MAINNET_NU6_3_HEIGHT: u32 = 3_428_143;
-
+pub const MAINNET_NU7_HEIGHT: u32 = 3_543_405;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -75,10 +75,12 @@ pub struct ActivationHeights {
     pub nu6_2: Option<u32>,
     #[serde(rename = "nu6_3", default, skip_serializing_if = "Option::is_none")]
     pub nu6_3: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nu7: Option<u32>,
 }
 
 impl ActivationHeights {
-    pub fn ordered(&self) -> [(&'static str, Option<u32>); 10] {
+    pub fn ordered(&self) -> [(&'static str, Option<u32>); 11] {
         [
             ("overwinter", self.overwinter),
             ("sapling", self.sapling),
@@ -90,6 +92,7 @@ impl ActivationHeights {
             ("nu6_1", self.nu6_1),
             ("nu6_2", self.nu6_2),
             ("nu6_3", self.nu6_3),
+            ("nu7", self.nu7),
         ]
     }
 
@@ -116,6 +119,7 @@ impl ActivationHeights {
             0x4dec_4df0,
             0x5437_f330,
             0x37a5_165b,
+            0x7719_0ad9,
         ]) {
             if activation.is_some_and(|activation| height >= activation) {
                 branch = id;
@@ -335,10 +339,13 @@ impl HistoricalProfile {
         if self.network.kind == NetworkKind::Mainnet {
             ensure!(self.consensus.activations.nu6_1.is_some()
                 && self.consensus.activations.nu6_2.is_some()
-                && self.consensus.activations.nu6_3.is_some(),
+                && self.consensus.activations.nu6_3.is_some()
+                && self.consensus.activations.nu7.is_some(),
                 "Mainnet profile must explicitly schedule published later activations");
             ensure!(self.consensus.activations.nu6_3 == Some(MAINNET_NU6_3_HEIGHT),
                 "Mainnet profile NU6.3 activation differs from published height");
+            ensure!(self.consensus.activations.nu7 == Some(MAINNET_NU7_HEIGHT),
+                "Mainnet profile NU7 activation differs from published height");
         }
         if let Some(start) = self.consensus.orchard_restriction_start {
             let nu6_1 = self.consensus.activations.nu6_1
@@ -567,6 +574,7 @@ mod deployment_tests {
         profile.consensus.activations.nu6_1 = None;
         profile.consensus.activations.nu6_2 = None;
         profile.consensus.activations.nu6_3 = None;
+        profile.consensus.activations.nu7 = None;
         let error = profile.validate().expect_err("missing Canopy");
         assert!(error.to_string().contains("omits a required pre-NU5 activation"));
 
@@ -575,21 +583,38 @@ mod deployment_tests {
                 .expect("checked-in Mainnet deployment");
         assert_eq!(profile.consensus.activations.era_at(MAINNET_NU6_3_HEIGHT), "nu6_3");
         assert_eq!(profile.consensus.activations.branch_at(MAINNET_NU6_3_HEIGHT), 0x37a5_165b);
+        assert_eq!(profile.consensus.activations.era_at(MAINNET_NU7_HEIGHT), "nu7");
+        assert_eq!(profile.consensus.activations.branch_at(MAINNET_NU7_HEIGHT), 0x7719_0ad9);
         profile.consensus.activations.nu6_3 = Some(MAINNET_NU6_3_HEIGHT - 1);
         let error = profile.validate().expect_err("wrong Mainnet NU6.3 height");
         assert!(error.to_string().contains("NU6.3 activation differs"));
 
+        let mut profile: HistoricalProfile =
+            serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-v2.json"))
+                .expect("checked-in Mainnet deployment");
+        profile.consensus.activations.nu7 = Some(MAINNET_NU7_HEIGHT - 1);
+        let error = profile.validate().expect_err("wrong Mainnet NU7 height");
+        assert!(error.to_string().contains("NU7 activation differs"));
+
+        let mut profile: HistoricalProfile =
+            serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-v2.json"))
+                .expect("checked-in Mainnet deployment");
         profile.network.kind = NetworkKind::ConfiguredRegtest;
         profile.consensus.activations.nu6_3 = None;
+        profile.consensus.activations.nu7 = None;
+        profile.validate().expect("custom omitted NU6.3 and NU7 are unscheduled");
         let mut encoded = serde_json::to_value(&profile).expect("configured profile encodes");
         encoded["consensus"]["activations"]["nu6_3"] = serde_json::Value::Null;
-        let profile: HistoricalProfile = serde_json::from_value(encoded).expect("custom null NU6.3 decodes");
-        profile.validate().expect("custom null NU6.3 is unscheduled");
+        encoded["consensus"]["activations"]["nu7"] = serde_json::Value::Null;
+        let mut profile: HistoricalProfile =
+            serde_json::from_value(encoded).expect("custom null NU6.3 and NU7 decode");
+        profile.validate().expect("custom null NU6.3 and NU7 are unscheduled");
 
-        let mut profile = profile;
         profile.consensus.activations.nu6_3 = Some(MAINNET_NU6_3_HEIGHT);
-        profile.consensus.activations.nu6_2 = None;
-        let error = profile.validate().expect_err("NU6.3 cannot skip NU6.2");
-        assert!(error.to_string().contains("out of order"));
+        profile.consensus.activations.nu7 = Some(MAINNET_NU7_HEIGHT);
+        profile.validate().expect("configured NU7 schedule follows NU6.3");
+        profile.consensus.activations.nu7 = Some(MAINNET_NU6_3_HEIGHT);
+        let error = profile.validate().expect_err("NU7 cannot precede or equal NU6.3");
+        assert!(error.to_string().contains("nu7 activation is out of order"));
     }
 }

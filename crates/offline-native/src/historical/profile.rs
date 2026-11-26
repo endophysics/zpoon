@@ -208,7 +208,7 @@ fn build_configured_testnet(
             nu6_1: profile.consensus.activations.nu6_1,
             nu6_2: profile.consensus.activations.nu6_2,
             nu6_3: profile.consensus.activations.nu6_3,
-            nu7: None,
+            nu7: profile.consensus.activations.nu7,
         })
         .map_err(parameter_error)?
         .with_slow_start_interval(Height(profile.consensus.subsidy.slow_start_interval))
@@ -316,6 +316,7 @@ fn validate_activations(
         ("NU6.1", profile.consensus.activations.nu6_1, NetworkUpgrade::Nu6_1),
         ("NU6.2", profile.consensus.activations.nu6_2, NetworkUpgrade::Nu6_2),
         ("NU6.3", profile.consensus.activations.nu6_3, NetworkUpgrade::Nu6_3),
+        ("NU7", profile.consensus.activations.nu7, NetworkUpgrade::Nu7),
     ];
     for (name, profile_height, upgrade) in expected {
         let observed = upgrade.activation_height(network).map(|height| height.0);
