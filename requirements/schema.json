@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zpoon:requirements:catalog:1",
+  "title": "Current Zcash consensus requirement model",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "sources", "rules", "obligations", "reviewed_obligations", "operations", "scenarios", "discrepancies"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "sources": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/sourceConfig"}},
+    "rules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/rule"}},
+    "obligations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/obligation"}},
+    "reviewed_obligations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}, "uniqueItems": true},
+    "operations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/operation"}},
+    "scenarios": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scenario"}},
+    "discrepancies": {"type": "array", "items": {"$ref": "#/$defs/discrepancy"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9:_-]*$"},
+    "sourceConfig": {
+      "type": "object",
+      "required": ["id", "owner", "kind"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "owner": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["protocol_sections", "zip_documents", "inherited_bitcoin_locations"]}
+      },
+      "additionalProperties": true
+    },
+    "claim": {
+      "type": "object",
+      "required": ["id", "declaration", "kind", "subject", "scope"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "declaration": {"type": "string", "pattern": "^Zcash\\."},
+        "kind": {"enum": ["soundness", "completeness", "equivalence", "projection-fidelity", "executable-refinement", "schedule-refinement"]},
+        "subject": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "owner", "domain", "upgrades", "source_refs", "depends_on", "spec", "exec", "claims", "native_premises", "scenarios", "incomplete_reason"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "owner": {"type": "string", "minLength": 1},
+        "domain": {"type": "string", "minLength": 1},
+        "upgrades": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "source_refs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}},
+        "depends_on": {"type": "array"},
+        "spec": {"type": "array", "items": {"type": "string"}},
+        "exec": {"type": "array", "items": {"type": "string"}},
+        "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+        "native_premises": {"type": "array", "items": {"type": "string"}},
+        "scenarios": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}},
+        "discrepancies": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "incomplete_reason": {"type": "string", "minLength": 1}
+      }
+    },
+    "provision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container", "path", "line_start", "line_end", "locator", "digest"],
+      "properties": {
+        "container": {"$ref": "#/$defs/id"},
+        "path": {"type": "string", "minLength": 1},
+        "line_start": {"type": "integer", "minimum": 1},
+        "line_end": {"type": "integer", "minimum": 1},
+        "locator": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subject", "scope", "support", "unknown_gaps", "provisions", "rules"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "subject": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "minLength": 1},
+        "support": {"enum": ["implemented", "partial", "unknown"]},
+        "unknown_gaps": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "provisions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/provision"}},
+        "rules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}}
+      }
+    },
+    "definitionOwner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "declaration"],
+      "properties": {
+        "kind": {"const": "lean"},
+        "declaration": {"type": "string", "pattern": "^Zcash\\."}
+      }
+    },
+    "executor": {
+      "type": "object",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["kind", "declaration"],
+          "properties": {
+            "kind": {"const": "lean"},
+            "declaration": {"type": "string", "pattern": "^Zcash\\."}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "path", "symbol"],
+          "properties": {
+            "kind": {"const": "native"},
+            "path": {"type": "string", "minLength": 1},
+            "symbol": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rule", "subject", "revision", "upgrades", "definition_scope", "definition", "executors", "claims", "support", "unknown_gaps"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "rule": {"$ref": "#/$defs/id"},
+        "subject": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "upgrades": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+        "definition_scope": {"type": "string", "minLength": 1},
+        "definition": {"oneOf": [{"$ref": "#/$defs/definitionOwner"}, {"type": "null"}]},
+        "executors": {"type": "array", "items": {"$ref": "#/$defs/executor"}},
+        "claims": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "support": {"enum": ["implemented", "partial", "unknown"]},
+        "unknown_gaps": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "assurance": {"$ref": "#/$defs/assurance"}
+      }
+    },
+    "assuranceProvision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["obligation", "locator"],
+      "properties": {
+        "obligation": {"$ref": "#/$defs/id"},
+        "locator": {"type": "string", "minLength": 1}
+      }
+    },
+    "assuranceFormalSurface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["predicates", "executors", "claims"],
+      "properties": {
+        "predicates": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^Zcash\\."}, "uniqueItems": true},
+        "executors": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^Zcash\\."}, "uniqueItems": true},
+        "claims": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true}
+      }
+    },
+    "assuranceComparison": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "owner", "revision", "target", "scope"],
+          "properties": {
+            "kind": {"const": "pinned_upstream"},
+            "owner": {"type": "string", "minLength": 1},
+            "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "target": {"type": "string", "minLength": 1},
+            "scope": {"type": "string", "minLength": 1}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "scope", "rationale"],
+          "properties": {
+            "kind": {"const": "no_upstream_comparison"},
+            "scope": {"type": "string", "minLength": 1},
+            "rationale": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "assuranceExpectedOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "description"],
+      "properties": {
+        "kind": {"enum": ["reviewed_requirement", "independent_model", "fixed_vector", "actual_oracle_observation", "resolved_discrepancy", "shared_expectation"]},
+        "description": {"type": "string", "minLength": 1}
+      }
+    },
+    "assuranceDependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "role"],
+      "properties": {
+        "kind": {"enum": ["parser", "amount_helper", "crypto_or_tree", "generator", "build_artifact", "profile", "native_adapter", "state_model"]},
+        "name": {"type": "string", "minLength": 1},
+        "role": {"type": "string", "minLength": 1}
+      }
+    },
+    "assuranceEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "status", "scope", "anchor", "claim"],
+          "properties": {
+            "kind": {"const": "formal_claim"},
+            "status": {"const": "confirmed"},
+            "scope": {"type": "string", "minLength": 1},
+            "anchor": {"$ref": "#/$defs/anchor"},
+            "claim": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "status", "scope", "anchor"],
+          "properties": {
+            "kind": {"enum": ["pure_property", "component_execution", "worker_trace", "original_byte_validation", "accepted_history", "public_parameters"]},
+            "status": {"const": "coverage_plan"},
+            "scope": {"type": "string", "minLength": 1},
+            "anchor": {"$ref": "#/$defs/anchor"}
+          }
+        }
+      ]
+    },
+    "assuranceWitness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "status", "anchor"],
+      "properties": {
+        "description": {"type": "string", "minLength": 1},
+        "status": {"const": "coverage_plan"},
+        "anchor": {"$ref": "#/$defs/anchor"}
+      }
+    },
+    "assuranceMutation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["behavior", "observation", "status", "anchor"],
+      "properties": {
+        "behavior": {"type": "string", "minLength": 1},
+        "observation": {"type": "string", "minLength": 1},
+        "status": {"const": "coverage_plan"},
+        "anchor": {"$ref": "#/$defs/anchor"}
+      }
+    },
+    "assuranceSelectorAudit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selector", "deployment_property", "validation", "failure_behavior"],
+      "properties": {
+        "selector": {"type": "string", "minLength": 1},
+        "deployment_property": {"type": "string", "minLength": 1},
+        "validation": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/anchor"}},
+        "failure_behavior": {"type": "string", "minLength": 1}
+      }
+    },
+    "assurance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["critical", "owner", "provisions", "applicability", "formal_surface", "operational_comparison", "expected_result_origin", "common_dependencies", "evidence", "acceptance_witnesses", "remaining_assumptions", "mutation_coverage"],
+      "properties": {
+        "critical": {"const": true},
+        "owner": {"type": "string", "minLength": 1},
+        "provisions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/assuranceProvision"}, "uniqueItems": true},
+        "applicability": {"type": "string", "minLength": 1},
+        "formal_surface": {"$ref": "#/$defs/assuranceFormalSurface"},
+        "operational_comparison": {"$ref": "#/$defs/assuranceComparison"},
+        "expected_result_origin": {"$ref": "#/$defs/assuranceExpectedOrigin"},
+        "common_dependencies": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/assuranceDependency"}},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/assuranceEvidence"}},
+        "acceptance_witnesses": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/assuranceWitness"}},
+        "remaining_assumptions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "mutation_coverage": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/assuranceMutation"}},
+        "selector_audit": {"$ref": "#/$defs/assuranceSelectorAudit"}
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "anchor"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "anchor": {"type": "string", "minLength": 1}
+      }
+    },
+    "case_slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "neutral_campaign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["curated", "generated_families", "fast_operators"],
+      "properties": {
+        "curated": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["domain", "obligation", "level", "role", "cases"],
+            "properties": {
+              "domain": {"enum": ["monetary", "funding", "upgrade", "transparent", "transition"]},
+              "obligation": {"$ref": "#/$defs/id"},
+              "level": {"enum": ["component", "model-only"]},
+              "role": {"enum": ["positive", "negative", "capability", "model-only"]},
+              "cases": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/case_slug"}}
+            }
+          }
+        },
+        "generated_families": {
+          "type": "object",
+          "required": ["monetary", "funding", "upgrade", "transparent", "transition"],
+          "propertyNames": {"enum": ["monetary", "funding", "upgrade", "transparent", "transition"]},
+          "additionalProperties": {"type": "string", "minLength": 1}
+        },
+        "fast_operators": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/case_slug"}}
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "owner", "mode", "domains", "upgrades", "required_families", "expected", "anchors"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "owner": {"type": "string", "minLength": 1},
+        "mode": {"type": "string", "minLength": 1},
+        "selector": {"type": "string", "minLength": 1},
+        "gate": {"type": "string", "minLength": 1},
+        "domains": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "upgrades": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+        "required_families": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "expected": {"type": "string", "minLength": 1},
+        "neutral_campaign": {"$ref": "#/$defs/neutral_campaign"},
+        "anchors": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/anchor"}}
+      }
+    },
+    "discrepancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "owner", "status", "scope", "source", "rationale"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "owner": {"type": "string", "minLength": 1},
+        "status": {"enum": ["unresolved", "resolved"]},
+        "scope": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1},
+        "issue": {"type": "string", "minLength": 1, "description": "Optional HTTP(S) URL or repository-relative file; explanatory text belongs in rationale."},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

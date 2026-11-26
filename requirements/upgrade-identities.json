@@ -1,0 +1,91 @@
+{
+  "rows": [
+    {
+      "code": 0,
+      "constructor": "genesis",
+      "label": "Genesis",
+      "phase": "genesis"
+    },
+    {
+      "code": 1,
+      "constructor": "beforeOverwinter",
+      "label": "Sprout",
+      "phase": "sprout"
+    },
+    {
+      "code": 2,
+      "constructor": "overwinter",
+      "label": "Overwinter",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 3,
+      "constructor": "sapling",
+      "label": "Sapling",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 4,
+      "constructor": "blossom",
+      "label": "Blossom",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 5,
+      "constructor": "heartwood",
+      "label": "Heartwood",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 6,
+      "constructor": "canopy",
+      "label": "Canopy",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 7,
+      "constructor": "nu5",
+      "label": "NU5",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 8,
+      "constructor": "nu6",
+      "label": "NU6",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 9,
+      "constructor": "nu6_1",
+      "label": "NU6.1",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 10,
+      "constructor": "nu6_2",
+      "label": "NU6.2",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 11,
+      "constructor": "nu6_3",
+      "label": "NU6.3",
+      "phase": "network-upgrade"
+    },
+    {
+      "code": 12,
+      "constructor": "nu7",
+      "label": "NU7",
+      "phase": "network-upgrade"
+    }
+  ],
+  "schema": "zpoon.upgrade-identities.v1",
+  "source": {
+    "files": [
+      {
+        "path": "lean/Zcash/Network/Public.lean",
+        "sha256": "a541d3e2efe8de14fe8d41734be5e2bd87ec5b7680daf7668637e6d5c15ce808"
+      }
+    ]
+  }
+}

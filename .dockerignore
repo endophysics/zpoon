@@ -1,0 +1,17 @@
+# Generated artifacts and host tools are never Docker build inputs.
+# Retain Git objects/HEAD for source-pin verification, never host credentials,
+# local configuration or executable hooks.
+/.git/config
+/.git/credentials
+/.git/hooks/
+/.git/modules/**/config
+/.git/modules/**/hooks/
+/target/
+/artifacts/
+/.tools/
+/.ci/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/lean/.lake/
+.DS_Store

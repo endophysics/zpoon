@@ -1,0 +1,470 @@
+{
+  "$schema": "profile.schema.json",
+  "schema_version": 1,
+  "profile_id": "zebra-7.1.0-supplied-context-v2",
+  "profile_state": "immutable",
+  "role": "selected_default_for_declared_operation",
+  "source": {
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "release_label": "v7.1.0",
+    "source_paths": [
+      {
+        "path": "zebra-chain/src/serialization/compact_size.rs",
+        "sha256": "ee2d9fb79d02cd62c0f956442e18ee57201f239b6aa66f5193eb9857d9e33706"
+      },
+      {
+        "path": "zebra-chain/src/serialization/zcash_deserialize.rs",
+        "sha256": "14b4c9824995eca9cefbc58cb3d44934957eff97673f930c1101eb27c60172fb"
+      },
+      {
+        "path": "zebra-chain/src/amount.rs",
+        "sha256": "e15a28102acccd42d64392c3bcceefaf9a8faf5d454f12b12ed68360060378e0"
+      },
+      {
+        "path": "zebra-chain/src/transparent/serialize.rs",
+        "sha256": "04a4b80a25ad61446c6a0bb94d843bca2d984dd099a4301b0551aa9ed660c0f9"
+      },
+      {
+        "path": "zebra-chain/src/transparent/script.rs",
+        "sha256": "d85b97c2a244dc88a614e8170980be2cda7d6785a446b550b7642059daed6da9"
+      },
+      {
+        "path": "zebra-chain/src/parameters/constants.rs",
+        "sha256": "cee7b0c58f32f01852f17aa8241a25c78bffd408844fd1c28e8d616af9f74634"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network_upgrade.rs",
+        "sha256": "87c4eaa567f370c8abcee6c3ff1ce8ec273aa28f423df0245006c3fdd9ea294e"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network/subsidy/check.rs",
+        "sha256": "e54ea88ec6c2eee7012f73b77deaa189de9998591fd17d9da88327e9e976d62d"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network/subsidy.rs",
+        "sha256": "6e17a1e16929b92798fd69f9118f10575a66714388588c6bf13d23ca8bf44e49"
+      },
+      {
+        "path": "zebra-consensus/src/transaction/check.rs",
+        "sha256": "1282c7fdc649df1807b18ff90497295c6aae51f847e0864c49359cf9fd4ec808"
+      },
+      {
+        "path": "zebra-chain/src/transaction.rs",
+        "sha256": "3476cdf1988294199e42ea10be62ccc018458c3590dadfb0b4e058b3bf08ee81"
+      },
+      {
+        "path": "zebra-rpc/src/methods/types/transaction.rs",
+        "sha256": "b0d6338831d0dbd929a08f441b6d95fc6d24a1b9fa11e97f2e9f67a4985c0d8f"
+      }
+    ]
+  },
+  "dependency_locks": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "4e9f52d0bc005150abbdab0dee04805e7436e90bd104c3d65ea8abe7e464b514",
+      "scope": "layout host/oracle dependency resolution"
+    },
+    {
+      "path": "crates/context-oracle/Cargo.lock",
+      "sha256": "f23cdbdd31a10bd7b4cb650687c1b9d953ff29789504a5cfd0573ac8f73efcfb",
+      "scope": "separately locked supplied-context oracle and genuine upstream fixture factory"
+    },
+    {
+      "path": "vendor/zebra/Cargo.lock",
+      "sha256": "f6f0e146d5aa7e5bdf0bcbbdd1906486dd730dff829dacd2b68435e96473e480",
+      "scope": "upstream pinned source dependency selection"
+    },
+    {
+      "path": "lean/lake-manifest.json",
+      "sha256": "8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976",
+      "scope": "pinned Lean core/Std workspace with no external packages"
+    }
+  ],
+  "build": {
+    "features": [
+      "zebra-chain/proptest-impl",
+      "zebra-consensus/fuzzing",
+      "zebra-rpc/default-features=false",
+      "zcash_keys/orchard,sapling",
+      "zcash_primitives/transparent-inputs"
+    ],
+    "crypto_backends": [
+      "candidate: none; exact wire decoding and deterministic scalar/context rules",
+      "reference helpers: no cryptographic authentication",
+      "genuine fixture factory: bundled Sapling prover and pinned Orchard/Ironwood builders; construction is not full-consensus verification"
+    ],
+    "lean_toolchain": {
+      "identifier": "leanprover/lean4:v4.35.0",
+      "source_commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "distribution_sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
+      "distribution_hash_status": "observed Linux release bytes; independently matched after transfer; not an asserted publisher checksum",
+      "lock_path": "lean/lean-toolchain"
+    },
+    "adapter": {
+      "path": "crates/context-oracle",
+      "patch": "none",
+      "expected_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "authority": "Calls unchanged public source operations. Typed synthetic reconstruction must preserve all projected balances; structural fake proofs never qualify authentication. Fixture export uses actual upstream builders/provers."
+    },
+    "execution_backends": [
+      {
+        "backend_id": "linux-x86_64-native-lean-context-worker",
+        "required": true,
+        "target": "Linux x86-64 native CPU",
+        "status": "requires_source_bound_evidence",
+        "not_a_claim": "Darwin runtime-only smoke and initial layout evidence do not qualify this operation bundle."
+      }
+    ]
+  },
+  "network_routing": {
+    "canopy_boundaries": [
+      {
+        "network": "mainnet",
+        "activation_height": 1046400,
+        "source": "vendor/zebra/zebra-chain/src/parameters/constants.rs"
+      },
+      {
+        "network": "testnet",
+        "activation_height": 1028500,
+        "source": "vendor/zebra/zebra-chain/src/parameters/constants.rs"
+      }
+    ],
+    "unsupported_outcome": "UnsupportedProfileOrEra"
+  },
+  "capabilities": [
+    {
+      "capability_id": "ZEBRA.supplied-context.COMPACT_MESSAGE",
+      "operation": "wire_decoding",
+      "entry_point": {
+        "symbol": "CompactSizeMessage::zcash_deserialize",
+        "source_path": "zebra-chain/src/serialization/compact_size.rs",
+        "source_sha256": "ee2d9fb79d02cd62c0f956442e18ee57201f239b6aa66f5193eb9857d9e33706"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Raw canonical CompactSize field prefix; accepts values through 2097152 inclusive and reports exact bytes consumed.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Any era; this is the standalone Zebra message-length codec, not the production SDK generic count codec.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.COMPACT_64",
+      "operation": "wire_decoding",
+      "entry_point": {
+        "symbol": "CompactSize64::zcash_deserialize",
+        "source_path": "zebra-chain/src/serialization/compact_size.rs",
+        "source_sha256": "ee2d9fb79d02cd62c0f956442e18ee57201f239b6aa66f5193eb9857d9e33706"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Raw canonical CompactSize field prefix over the full u64 domain; exact consumed width and source bytes.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Any era; no message-size restriction is inferred for this separately named operation.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.AMOUNT",
+      "operation": "wire_decoding",
+      "entry_point": {
+        "symbol": "Amount<NonNegative/NegativeAllowed>::from_bytes",
+        "source_path": "zebra-chain/src/amount.rs",
+        "source_sha256": "e15a28102acccd42d64392c3bcceefaf9a8faf5d454f12b12ed68360060378e0"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Exactly eight raw two-complement LE bytes plus signedness constraint; range selected from [0,M] or [-M,M], M=2100000000000000.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Network/era-independent monetary field operation; no transaction validity is inferred.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.ARITHMETIC",
+      "operation": "checked_arithmetic",
+      "entry_point": {
+        "symbol": "Amount<C>::add / Amount<C>::sub",
+        "source_path": "zebra-chain/src/amount.rs",
+        "source_sha256": "e15a28102acccd42d64392c3bcceefaf9a8faf5d454f12b12ed68360060378e0"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Exact raw operands, signedness and add/sub operator; each operand and immediate result must be representable under its selected constraint.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Network/era-independent constrained arithmetic, not arbitrary unbounded accounting.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.TRANSPARENT_OUTPUT",
+      "operation": "wire_decoding",
+      "entry_point": {
+        "symbol": "transparent::Output::zcash_deserialize",
+        "source_path": "zebra-chain/src/transparent/serialize.rs",
+        "source_sha256": "04a4b80a25ad61446c6a0bb94d843bca2d984dd099a4301b0551aa9ed660c0f9"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Raw standalone TxOut prefix: eight monetary bytes, minimal CompactSizeMessage script length, exact opaque script; script cap2097147; exact consumed bytes.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Standalone Zebra output codec; complete transaction parsing delegates to a different SDK path with different enclosing/field limits.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.ACTIVATION",
+      "operation": "activation_selection",
+      "entry_point": {
+        "symbol": "NetworkUpgrade::current_with_activation_height / branch_id",
+        "source_path": "zebra-chain/src/parameters/network_upgrade.rs",
+        "source_sha256": "87c4eaa567f370c8abcee6c3ff1ce8ec273aa28f423df0245006c3fdd9ea294e"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Default mainnet/testnet identifier and height0..2147483647; return active upgrade, actual activation height and optional numeric branch ID.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Pinned complete default schedule through configured NU7; custom/regtest schedules are unsupported; no network validation is inferred.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.ACCOUNTING",
+      "operation": "contextual_transaction_check",
+      "entry_point": {
+        "symbol": "parameters::subsidy::miner_fees_are_valid",
+        "source_path": "zebra-chain/src/parameters/network/subsidy/check.rs",
+        "source_sha256": "e54ea88ec6c2eee7012f73b77deaa189de9998591fd17d9da88327e9e976d62d"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Lossless ordered transparent-value and independent S/O/I raw balance projection, network/height, supplied subsidy/gross fees/signed deferred change; all intermediate range checks and aggregate NU7 contribution preserved.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Canopy onward under supplied default-network context; <= before NU6, equality thereafter; NU7 aggregate fee contribution from its pinned activation.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.supplied-context.TIMING",
+      "operation": "contextual_transaction_check",
+      "entry_point": {
+        "symbol": "transaction::check::{lock_time_has_passed,coinbase_expiry_height,non_coinbase_expiry_height,consensus_branch_id}; TxVersion::valid_in_branch",
+        "source_path": "zebra-consensus/src/transaction/check.rs",
+        "source_sha256": "14a3995600fe10344672ee7aba44fc87fc527cee758b60ff391235407b98154b"
+      },
+      "authority": {
+        "input_fields": [
+          "exact raw operation payload bytes",
+          "ordered fields and explicit supplied context",
+          "original fixture transaction bytes and independent upstream projection provenance where applicable"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-derived validity or expected-result bits",
+          "repair/noncanonical normalization",
+          "discarded or merged shielded pool balances",
+          "unrecorded network/height/time defaults",
+          "unsupported or incomplete outcomes counted as semantic decisions"
+        ]
+      },
+      "input_contract": "Version/embedded numeric branch/locktime/expiry/exact sequence list and explicit available network,height,block-time flags; required missing context is incomplete, never acceptance or rejection.",
+      "applicability": {
+        "network": "mainnet and default testnet for contextual/activation operations; raw/numeric operations are network-independent",
+        "era": "Supported v4/v5/v6 under supplied context; modern branch/version routing from Canopy; explicit mined block time, no process clock or implicit MTP/state lookup.",
+        "transaction_versions": "4,5,6 only for the declared timing view; accounting consumes a projection, not a transaction-version validity decision",
+        "scope": "Only this named codec/arithmetic/selection/contextual helper; full parsing, authentication, history and state validity are excluded."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "unsupported": "UnsupportedProfileOrEra",
+        "incomplete_context": "IncompleteContext"
+      }
+    }
+  ],
+  "limitations": [
+    "This immutable manifest declares the operations; their qualification lives in separately source-bound executed reports.",
+    "Transport4MiB/256-record/deadline caps are not consensus limits; the supplied-context-only frame cap permits exercising the largest accepted standalone script. layout retains its original1MiB cap. Raw field prefix consumption is explicit.",
+    "No whole Zcash transaction/block wire decoder, script execution, shielded proof authentication, signature verification, PoW, durable state, historical replay or node admission is qualified.",
+    "Standalone Zebra field codec restrictions are not generalized to SDK production transaction decoding.",
+    "Subsidy, gross verified transaction fees, signed deferred change and parent/context authenticity are supplied, not established by the accounting helper.",
+    "The accounting helper itself does not height-gate Ironwood or validate coinbase structure, shielded signs/activation or funding/disbursement correctness.",
+    "NU7 behavior is the configured behavior in this exact source pin; source selection is not an assertion of protocol intent or a retroactive network change.",
+    "Issue1456 remains a separate unresolved-intent compatibility decision; selected accounting subtracts the independent Ironwood balance.",
+    "Timing checks validate under the explicit supplied height/time; MTP computation, header contextual interval, fork-state and parent authentication remain separate obligations."
+  ],
+  "evidence_status": "declared_not_qualified"
+}

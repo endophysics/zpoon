@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "inventory_id": "pinned-zebra-inherited-bitcoin-rules-v1",
+  "implementation_pin": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+  "items": [
+    {
+      "item_id": "IBR-TRANSPARENT-SCRIPT",
+      "family": "transparent script validity and flag sets",
+      "disposition": "adopted",
+      "consensus_scope": "The full inherited script/flag family remains unqualified. The seeded provider invokes the actual Zebra CachedFfiTransaction interpreter for each canonical prepared transparent input, with the fixed P2SH|CHECKLOCKTIMEVERIFY subset. This is a bounded foreign primitive operation, not wholesale Bitcoin Core/Zcash script-family adoption or whole-block validity.",
+      "code_locations": [
+        {"path": "crates/seeded-provider/Cargo.lock", "symbol": "name = \"libzcash_script\""},
+        {"path": "vendor/zebra/zebra-script/src/lib.rs", "symbol": "pub fn is_valid"},
+        {"path": "crates/seeded-provider/src/backend.rs", "symbol": "execute_jobs"}
+      ]
+    },
+    {
+      "item_id": "IBR-TRANSACTION-STRUCTURE-VALUE",
+      "family": "transaction structure and value ranges",
+      "disposition": "modified",
+      "consensus_scope": "Zcash transaction formats, shielded bundles and Amount rules modify inherited transparent structure/value treatment.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/transaction/serialize.rs", "symbol": "ZcashDeserialize"},
+        {"path": "vendor/zebra/zebra-chain/src/amount.rs", "symbol": "Amount"}
+      ]
+    },
+    {
+      "item_id": "IBR-DUPLICATES",
+      "family": "duplicate inputs and duplicate transaction identity handling",
+      "disposition": "modified",
+      "consensus_scope": "Duplicate transaction hashes are checked with Merkle-root validity to mitigate inherited malleability. The per-transaction spend-conflicts check separates shielded nullifier namespaces; retained-state conflicts require contextual checks.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-consensus/src/block/check.rs", "symbol": "merkle_root_validity"},
+        {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "Root"},
+        {"path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "pub fn spend_conflicts"},
+        {"path": "vendor/zebra/zebra-consensus/src/transaction.rs", "symbol": "fn check_transaction_invariants"}
+      ]
+    },
+    {
+      "item_id": "IBR-LOCKTIME-SEQUENCE",
+      "family": "locktime, sequence and finality",
+      "disposition": "modified",
+      "consensus_scope": "Bitcoin-style lock time remains, but the pinned implementation documents a zcashd-specific height comparison and takes block time/context explicitly.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/transaction/lock_time.rs", "symbol": "LockTime"},
+        {"path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "lock_time_has_passed"}
+      ]
+    },
+    {
+      "item_id": "IBR-COINBASE-MATURITY",
+      "family": "coinbase structure, maturity and spend restrictions",
+      "disposition": "modified",
+      "consensus_scope": "Standalone layout checks only placement and the exact null prevout. Seeded validation implements a narrow configured-Regtest candidate-height maturity and source-domain check over an explicit footprint; height encoding, full reward context, history and general state resolution remain separate obligations.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-state/src/service/check/utxo.rs", "symbol": "transparent_coinbase_spend"},
+        {"path": "lean/Zcash/Pools/Transparent/Exec.lean", "symbol": "checkCoinbaseSpend"},
+        {"path": "crates/seeded-provider/src/backend.rs", "symbol": "oracle_observations"}
+      ]
+    },
+    {
+      "item_id": "IBR-FEES-SUBSIDY-ACCOUNTING",
+      "family": "fees, subsidy and accounting",
+      "disposition": "modified",
+      "consensus_scope": "Zcash subsidy/funding streams/shielded pool accounting replace Bitcoin-only subsidy assumptions; ZIP-317 conventional fee is policy where explicitly labeled mempool policy.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/parameters/network/subsidy/check.rs", "symbol": "pub fn subsidy_is_valid"},
+        {"path": "vendor/zebra/zebra-chain/src/transaction/unmined/zip317.rs", "symbol": "conventional_fee_weight_ratio"},
+        {"path": "vendor/zebra/zebra-chain/src/parameters/network/subsidy/check.rs", "symbol": "pub fn miner_fees_are_valid"}
+      ]
+    },
+    {
+      "item_id": "IBR-CHECKED-BLOCK-POOLS",
+      "family": "ordered contextual block-pool amount checks",
+      "disposition": "modified",
+      "consensus_scope": "For Zebra-compatible historical deployments from Canopy through NU6, the pinned implementation checks complete transaction balances in order, including coinbase first. It applies deferred separately and constrains the installed pool amounts and their total. Earlier and zcashd-only intervals retain their own checks and the ZIP-209 checkpoint exception. This does not activate ZIP 256.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/block.rs", "symbol": "pub fn chain_value_pool_change_and_fees"},
+        {"path": "vendor/zebra/zebra-chain/src/transaction.rs", "symbol": "pub fn value_balance<U:"},
+        {"path": "vendor/zebra/zebra-chain/src/value_balance.rs", "symbol": "impl<C> std::ops::Add for ValueBalance<C>"},
+        {"path": "vendor/zebra/zebra-state/src/request.rs", "symbol": "pub(crate) fn with_block_spent_utxos_and_fees"},
+        {"path": "vendor/zebra/zebra-state/src/service/non_finalized_state.rs", "symbol": "ValidateContextError::CalculateBlockChainValueChange"},
+        {"path": "vendor/zebra/zebra-chain/src/value_balance.rs", "symbol": "pub fn add_chain_value_pool_change"},
+        {"path": "vendor/zebra/zebra-state/src/service/non_finalized_state/chain.rs", "symbol": "ValidateContextError::AddValuePool"}
+      ]
+    },
+    {
+      "item_id": "IBR-CANONICAL-ENCODINGS",
+      "family": "canonical encodings",
+      "disposition": "modified",
+      "consensus_scope": "Zcash encodings include CompactSize bounds, canonical field encodings and versioned shielded representations beyond inherited integer/transaction framing.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/serialization/compact_size.rs", "symbol": "CompactSizeMessage"},
+        {"path": "vendor/zebra/zebra-chain/src/transaction/serialize.rs", "symbol": "pallas::Base::from_repr"}
+      ]
+    },
+    {
+      "item_id": "IBR-BLOCK-MERKLE",
+      "family": "block structure and Merkle checks",
+      "disposition": "modified",
+      "consensus_scope": "The transaction Merkle tree is inherited, while header commitments change with network upgrade and later include Zcash-specific history/auth-data commitments.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "pub struct Root"},
+        {"path": "vendor/zebra/zebra-chain/src/block/commitment.rs", "symbol": "Commitment::from_bytes"}
+      ]
+    },
+    {
+      "item_id": "IBR-POW-DIFFICULTY-WORK",
+      "family": "proof of work, difficulty, timestamps and chain work",
+      "disposition": "modified",
+      "consensus_scope": "Bitcoin-style compact difficulty/work comparison is used with Zcash Equihash, Zcash network parameters and contextual chain difficulty/time rules.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-consensus/src/block/check.rs", "symbol": "difficulty_threshold_is_valid"},
+        {"path": "vendor/zebra/zebra-chain/src/work/difficulty.rs", "symbol": "CompactDifficulty"},
+        {"path": "vendor/zebra/zebra-chain/src/block/header.rs", "symbol": "Header"}
+      ]
+    },
+    {
+      "item_id": "IBR-HISTORICAL-EXCEPTIONS",
+      "family": "historical exceptions and checkpoint boundaries",
+      "disposition": "unresolved",
+      "consensus_scope": "Historical rules must be explicitly replayed from genesis before a full-history claim. Checkpoints are not a substitute for unimplemented validation.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-chain/src/parameters/network.rs", "symbol": "mandatory_checkpoint_height"},
+        {"path": "vendor/zebra/zebra-consensus/src/router.rs", "symbol": "BlockVerifierRouter"}
+      ]
+    },
+    {
+      "item_id": "IBR-RELAY-MEMPOOL-POLICY",
+      "family": "relay and mempool policy separation",
+      "disposition": "not_applicable",
+      "consensus_scope": "Mempool standardness, ZIP-317 conventional fee policy and admission resource policy are not promoted into block-consensus obligations by this inventory.",
+      "code_locations": [
+        {"path": "vendor/zebra/zebra-consensus/src/error.rs", "symbol": "NonStandardScriptSigSize"},
+        {"path": "vendor/zebra/zebra-chain/src/transaction/unmined/zip317.rs", "symbol": "pub fn mempool_checks"}
+      ]
+    },
+    {
+      "item_id": "IBR-CONFIGURED-MODERN-FULL-BLOCK",
+      "family": "Configured offline modern full-block subset",
+      "disposition": "modified",
+      "consensus_scope": "This is a separate, exact subset for configured offline NU7 only: the private ZpoonOfflineNu7 network, PoW enabled with Equihash(200,9), all predecessor upgrades at height 1, NU7 at height 100, V5/V6 transparent, Sapling, Orchard, and Ironwood candidate blocks, and a complete declared-trusted parent seed. It does not qualify a broad inherited all-era family, seeded transparent validation, public networks, genesis/history, node admission, deployment, or external approval.",
+      "code_locations": [
+        {"path": "profiles/configured-offline-nu7.json", "symbol": "ZEBRA.offline.FULL_BLOCK"},
+        {"path": "lean/Zcash/Validation/Offline/Proofs.lean", "symbol": "theorem prepare_success_iff"},
+        {"path": "lean/Zcash/Validation/Offline/Proofs.lean", "symbol": "theorem finalize_success_iff"},
+        {"path": "crates/offline-native/src/primitives.rs", "symbol": "pub struct CanonicalOfflineInput"}
+      ]
+    }
+  ]
+}

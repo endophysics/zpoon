@@ -1,0 +1,32 @@
+{
+  "$schema": "discrepancy.schema.json",
+  "schema_version": 1,
+  "id": "review:ironwood-coinbase-accounting",
+  "status": "resolved",
+  "upstream_issue": "https://github.com/zcash/zips/issues/1456",
+  "upstream_state_observed": "closed",
+  "observation_date": "2026-11-23",
+  "source_wording": [
+    {"source_url": "https://github.com/zcash/zips/blob/1c3631b99d521c45e5fac7eb2c9acb8621d2b525/protocol/protocol.tex#L14166-L14178", "scope": "Protocol v2026.9.1 subtracts Sapling, Orchard, and Ironwood value balances from transparent coinbase output."},
+    {"source_url": "https://github.com/zcash/zips/blob/1c3631b99d521c45e5fac7eb2c9acb8621d2b525/zips/zip-0229.md#L295-L309", "scope": "Released ZIP 229 enumerates the #1443 correction and says the Ironwood term is zero for v4 and v5 coinbase transactions."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-chain/src/parameters/network/subsidy/check.rs", "scope": "Zebra 7.1.0 subtracts the separate Ironwood value balance, matching the resolved source."}
+  ],
+  "affected_scope": {
+    "network": "The selected supplied-context accounting helper only; it does not select or execute a public-network deployment.",
+    "era": "The configured Canopy through NU7 helper projection; the resolved Ironwood term is relevant at NU6.3 and is zero for v4/v5 coinbases.",
+    "operations": ["selected separate-pool coinbase accounting helper", "Ironwood payout compatibility regressions"]
+  },
+  "compatibility_target": "selected_zebra_profile",
+  "compatibility_rule": "subtract_the_separate_ironwood_value_balance",
+  "intent_disposition": "matches_resolved_protocol_and_selected_zebra",
+  "intent_status": "resolved_upstream",
+  "verification_scenario": "scenario:accounting-ironwood",
+  "required_regression_cases": [
+    "nonzero Ironwood coinbase payout", "absent Ironwood contribution", "boundary overclaim under the pinned equation", "boundary underclaim under the pinned equation", "deferred contributions and disbursements", "staged intermediate overflow cannot be hidden by later cancellation", "NU6 equality and configured NU7 aggregate-fee boundaries"
+  ],
+  "limitations": [
+    "This resolves source wording and preserves existing helper behavior; it does not create an accounting proof or executable lane.",
+    "Accounting accepts only its declared supplied projection/context. It does not derive or authenticate subsidy, fees, deferred funding, parent state, transaction version, pool activation/sign rules, or cryptographic authorization.",
+    "Configured helper behavior is not live-network execution or full protocol support."
+  ]
+}

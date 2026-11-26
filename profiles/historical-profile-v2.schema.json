@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zcash-lean:historical-profile:2",
+  "title": "Historical-era runtime profile",
+  "description": "Exact schema-2 document decoded by validation_runner::historical_profile::HistoricalProfile. It is separate from the immutable schema-1 operation manifests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "profileId", "network", "consensus", "sources", "parameters"],
+  "properties": {
+    "schemaVersion": {"const": 2},
+    "profileId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"},
+    "network": {"$ref": "#/$defs/network"},
+    "consensus": {"$ref": "#/$defs/consensus"},
+    "sources": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/source"}},
+    "parameters": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"$ref": "#/$defs/parameter"}}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "network": {
+            "properties": {
+              "kind": {"const": "mainnet"}
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "consensus": {
+            "properties": {
+              "activations": {
+                "required": ["nu6", "nu6_1", "nu6_2", "nu6_3"],
+                "properties": {
+                  "nu6_3": {"const": 3428143}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "hash32": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hex": {"type": "string", "pattern": "^[0-9a-f]*$"},
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "addressNetwork", "name", "magic", "zebraCompatible"],
+      "properties": {
+        "kind": {"enum": ["mainnet", "configured_regtest"]},
+        "addressNetwork": {"enum": ["mainnet", "testnet"]},
+        "name": {"type": "string", "minLength": 1},
+        "magic": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+        "zebraCompatible": {"type": "boolean"}
+      }
+    },
+    "genesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blockHash", "rawSha256", "rawHex", "emptySproutRoot", "emptySproutFrontier", "emptySaplingRoot", "emptySaplingFrontier"],
+      "properties": {
+        "blockHash": {"$ref": "#/$defs/hash32"},
+        "rawSha256": {"$ref": "#/$defs/hash32"},
+        "rawHex": {"$ref": "#/$defs/hex", "minLength": 2},
+        "emptySproutRoot": {"$ref": "#/$defs/hash32"},
+        "emptySproutFrontier": {"$ref": "#/$defs/hex"},
+        "emptySaplingRoot": {"$ref": "#/$defs/hash32"},
+        "emptySaplingFrontier": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "activations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"],
+      "properties": {
+        "overwinter": {"type": ["integer", "null"], "minimum": 1},
+        "sapling": {"type": ["integer", "null"], "minimum": 1},
+        "blossom": {"type": ["integer", "null"], "minimum": 1},
+        "heartwood": {"type": ["integer", "null"], "minimum": 1},
+        "canopy": {"type": ["integer", "null"], "minimum": 1},
+        "nu5": {"type": ["integer", "null"], "minimum": 1},
+        "nu6": {"type": "integer", "minimum": 2, "maximum": 4294967295},
+        "nu6_1": {"type": ["integer", "null"], "minimum": 3, "maximum": 4294967295},
+        "nu6_2": {"type": "integer", "minimum": 4, "maximum": 4294967295},
+        "nu6_3": {"type": ["integer", "null"], "minimum": 5, "maximum": 4294967295}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"nu5": {"type": "integer"}}},
+          "then": {"required": ["nu6"]},
+          "else": {"not": {"required": ["nu6"]}}
+        },
+        {
+          "if": {
+            "required": ["nu6_1"],
+            "properties": {"nu6_1": {"type": "integer"}}
+          },
+          "then": {"required": ["nu6"]}
+        },
+        {
+          "if": {"required": ["nu6_2"]},
+          "then": {
+            "required": ["nu6_1"],
+            "properties": {"nu6_1": {"type": "integer"}}
+          }
+        },
+        {
+          "if": {
+            "required": ["nu6_3"],
+            "properties": {"nu6_3": {"type": "integer"}}
+          },
+          "then": {
+            "required": ["nu6_2"],
+            "properties": {"nu6_2": {"type": "integer"}}
+          }
+        }
+      ]
+    },
+    "pow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["equihashN", "equihashK", "powLimit", "averagingWindow", "maxAdjustUp", "maxAdjustDown", "preBlossomSpacing", "postBlossomSpacing", "noRetargeting", "minDifficultyAfterParentHeight"],
+      "properties": {
+        "equihashN": {"type": "integer", "minimum": 1},
+        "equihashK": {"type": "integer", "minimum": 1},
+        "powLimit": {"$ref": "#/$defs/hash32"},
+        "averagingWindow": {"type": "integer", "minimum": 1},
+        "maxAdjustUp": {"type": "integer", "minimum": 0},
+        "maxAdjustDown": {"type": "integer", "minimum": 0},
+        "preBlossomSpacing": {"type": "integer", "minimum": 1},
+        "postBlossomSpacing": {"type": "integer", "minimum": 1},
+        "noRetargeting": {"type": "boolean"},
+        "minDifficultyAfterParentHeight": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "founder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "scriptPubKey"],
+      "properties": {"address": {"type": "string", "minLength": 1}, "scriptPubKey": {"$ref": "#/$defs/hex", "minLength": 2}}
+    },
+    "fundingRecipient": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "encoded", "scriptPubKey"],
+          "properties": {
+            "kind": {"const": "transparent"},
+            "encoded": {"type": "string", "minLength": 1},
+            "scriptPubKey": {"$ref": "#/$defs/hex", "minLength": 2}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "encoded", "scriptPubKey"],
+          "properties": {
+            "kind": {"const": "sapling"},
+            "encoded": {"type": "string", "minLength": 1},
+            "scriptPubKey": {"$ref": "#/$defs/hex", "minLength": 2}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {"kind": {"const": "deferred"}}
+        }
+      ]
+    },
+    "fundingStream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "startHeight", "endHeight", "numerator", "denominator", "recipients"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 0},
+        "startHeight": {"type": "integer", "minimum": 0},
+        "endHeight": {"type": "integer", "minimum": 1},
+        "numerator": {"type": "integer", "minimum": 0},
+        "denominator": {"type": "integer", "minimum": 1},
+        "recipients": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/fundingRecipient"}}
+      }
+    },
+    "lockboxDisbursement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "scriptPubKey", "value"],
+      "properties": {
+        "address": {"type": "string", "minLength": 1},
+        "scriptPubKey": {"$ref": "#/$defs/hex", "minLength": 2},
+        "value": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+      }
+    },
+
+    "subsidy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxMoney", "maxSubsidy", "slowStartInterval", "preBlossomHalvingInterval", "postBlossomHalvingInterval", "coinbaseMaturity", "coinbaseMustBeShielded", "founders", "fundingPeriodLength", "fundingStreams"],
+      "properties": {
+        "maxMoney": {"type": "integer"},
+        "maxSubsidy": {"type": "integer"},
+        "slowStartInterval": {"type": "integer", "minimum": 0},
+        "preBlossomHalvingInterval": {"type": "integer", "minimum": 1},
+        "postBlossomHalvingInterval": {"type": "integer", "minimum": 1},
+        "coinbaseMaturity": {"type": "integer", "minimum": 0},
+        "coinbaseMustBeShielded": {"type": "boolean"},
+        "founders": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/founder"}},
+        "fundingPeriodLength": {"type": "integer", "minimum": 0},
+        "fundingStreams": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/fundingStream"}},
+        "lockboxDisbursements": {"type": "array", "items": {"$ref": "#/$defs/lockboxDisbursement"}}
+      }
+    },
+    "sproutBalanceCheckpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["height", "blockHash", "value"],
+      "properties": {"height": {"type": "integer", "minimum": 0}, "blockHash": {"$ref": "#/$defs/hash32"}, "value": {"type": "integer"}}
+    },
+    "exceptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["localFutureSeconds", "mtpFutureFirstHeight", "mtpFutureSeconds", "zip209Enabled", "sproutBalanceCheckpoint"],
+      "properties": {
+        "localFutureSeconds": {"type": "integer", "minimum": 0},
+        "mtpFutureFirstHeight": {"type": ["integer", "null"], "minimum": 0},
+        "mtpFutureSeconds": {"type": "integer", "minimum": 0},
+        "zip209Enabled": {"type": "boolean"},
+        "sproutBalanceCheckpoint": {"anyOf": [{"$ref": "#/$defs/sproutBalanceCheckpoint"}, {"type": "null"}]}
+      }
+    },
+    "consensus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["genesis", "activations", "pow", "subsidy", "exceptions"],
+      "properties": {
+        "genesis": {"$ref": "#/$defs/genesis"},
+        "activations": {"$ref": "#/$defs/activations"},
+        "pow": {"$ref": "#/$defs/pow"},
+        "subsidy": {"$ref": "#/$defs/subsidy"},
+        "exceptions": {"$ref": "#/$defs/exceptions"},
+        "orchardRestrictionStart": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "revision", "archiveSha256"],
+      "properties": {"role": {"type": "string", "minLength": 1}, "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "archiveSha256": {"$ref": "#/$defs/hash32"}}
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sha256", "bytes", "role"],
+      "properties": {"name": {"type": "string", "minLength": 1}, "sha256": {"$ref": "#/$defs/hash32"}, "bytes": {"type": "integer", "minimum": 1}, "role": {"type": "string", "minLength": 1}}
+    }
+  }
+}

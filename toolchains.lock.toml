@@ -1,0 +1,76 @@
+schema_version = 2
+reference_platform = "x86_64-unknown-linux-gnu"
+
+[project]
+rust = "1.91.0"
+rust_commit = "f8297e351a40c1439a467bbbb6879088047f50b3"
+nextest = "0.9.143"
+nextest_commit = "60fa45f638ffc3f35e74afa65737f45fcd32db2a"
+fuzz_nightly = "nightly-2026-10-06"
+cargo_fuzz = "0.13.1"
+cargo_fuzz_cli_build_rust = "1.91.0"
+
+[lean]
+release = "v4.35.0"
+toolchain = "leanprover/lean4:v4.35.0"
+source_commit = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+source_repository = "https://github.com/leanprover/lean4"
+release_page = "https://github.com/leanprover/lean4/releases/tag/v4.35.0"
+core = "bundled with the pinned Lean distribution"
+std = "bundled with the pinned Lean distribution"
+no_mathlib = true
+
+[lean.assets.linux-x86_64]
+url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
+observed_sha256 = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+observed_bytes = 594481375
+checksum_provenance = "locally acquired release bytes; this lock asserts no unpublished publisher SHA-256"
+
+[lean.checking]
+permitted_axioms = ["propext", "Classical.choice", "Quot.sound"]
+# These compiler-lowered loops perform runtime I/O only. Pure closures may
+# not import them; the environment export still binds their actual bodies.
+runtime_partial_loops = [
+    "Zcash.Runtime.Historical.Main.serve._unsafe_rec",
+    "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.discardOversizedFrame._unsafe_rec",
+    "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.readBody._unsafe_rec",
+    "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+    "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec",
+]
+
+[zebra]
+release = "v7.1.0"
+commit = "534549fe6b4c851b4785515fd03380cbea9e1a23"
+release_tag_object = "3114775f157d809b8cd7c679edbaa82a904e7b8a"
+repository = "https://github.com/ZcashFoundation/zebra"
+path = "vendor/zebra"
+source_archive_url = "https://codeload.github.com/ZcashFoundation/zebra/tar.gz/534549fe6b4c851b4785515fd03380cbea9e1a23"
+source_archive_sha256 = "2735cb6ea8c1118cfb96ae29498aa22872f0a04f80bf8dfcc8abc403ec8b93a3"
+source_archive_bytes = 7083318
+consensus_features = ["fuzzing"]
+chain_features = ["proptest-impl"]
+adapter_patch = "none"
+expected_diff_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[zebra.context]
+manifest = "crates/context-oracle/Cargo.toml"
+lock = "crates/context-oracle/Cargo.lock"
+profile = "profiles/standalone-context.json"
+fixture_factory = "zebra_rpc::client::TransactionTemplate<NegativeOrZero>::new_coinbase"
+fixture_authentication_scope = "real builder/prover output; isolated accounting acceptance is not full consensus authentication"
+
+[zebra.seeded]
+manifest = "crates/seeded-provider/Cargo.toml"
+lock = "crates/seeded-provider/Cargo.lock"
+profile = "profiles/configured-seeded-nu5.json"
+private_profile = "profiles/test-maturity101-at-200.json"
+primitive_backend = "zebra_script::CachedFfiTransaction with the bundled C++ interpreter; sha2 SHA256"
+storage_backend = "rusqlite 0.37.0 with bundled SQLite; atomic append-only MVCC views"
+build_wrapper = "scripts/build-zebra-adapter.sh seeded"
+
+
+[ci]
+base_image = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"
+amd64_image_digest = "sha256:78d4744ead1f5b19b04d0df558ab182a5300903900755e515b2ca4d10eb2044d"
+image_provenance = "https://registry.hub.docker.com/v2/repositories/library/ubuntu/tags/24.04"
+packages = ["build-essential", "bubblewrap", "ca-certificates", "clang", "clang-18", "cmake", "curl", "git", "libclang-18-dev", "pkg-config", "python3", "python3-venv", "rustup", "xz-utils", "zstd"]

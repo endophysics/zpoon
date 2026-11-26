@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 2,
+  "profileId": "zcash-historical-fixed-sprout-regtest-v1",
+  "network": {
+    "kind": "configured_regtest",
+    "addressNetwork": "testnet",
+    "name": "FixedSproutRegtest",
+    "magic": "aae83f5f",
+    "zebraCompatible": false
+  },
+  "consensus": {
+    "genesis": {
+      "blockHash": "029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327",
+      "rawSha256": "39027c4cbf5334007dfbc25dd359b42b711aea98c90e9833c9668a405c2037b1",
+      "rawHex": "040000000000000000000000000000000000000000000000000000000000000000000000db4d7a85b768123f1dff1d4c4cece70083b2d27e117b4ac2e31d087988a5eac40000000000000000000000000000000000000000000000000000000000000000dae5494d0f0f0f2009000000000000000000000000000000000000000000000000000000000000002401936b7db1eb4ac39f151b8704642d0a8bda13ec547d54cd5e43ba142fc6d8877cab07b30101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff071f0104455a6361736830623963346565663862376363343137656535303031653335303039383462366665613335363833613763616331343161303433633432303634383335643334ffffffff010000000000000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000",
+      "emptySproutRoot": "59d2cde5e65c1414c32ba54f0fe4bdb3d67618125286e6a191317917c812c6d7",
+      "emptySproutFrontier": "000000",
+      "emptySaplingRoot": "3e49b5f954aa9d3545bc6c37744661eea48d7c34e3000d82b7f0010c30f4c2fb",
+      "emptySaplingFrontier": "000000"
+    },
+    "activations": {
+      "overwinter": 105,
+      "sapling": 110,
+      "blossom": 115,
+      "heartwood": 120,
+      "canopy": 125,
+      "nu5": null
+    },
+    "pow": {
+      "equihashN": 48,
+      "equihashK": 5,
+      "powLimit": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "averagingWindow": 17,
+      "maxAdjustUp": 0,
+      "maxAdjustDown": 0,
+      "preBlossomSpacing": 150,
+      "postBlossomSpacing": 75,
+      "noRetargeting": false,
+      "minDifficultyAfterParentHeight": 0
+    },
+    "subsidy": {
+      "maxMoney": 2100000000000000,
+      "maxSubsidy": 1250000000,
+      "slowStartInterval": 0,
+      "preBlossomHalvingInterval": 150,
+      "postBlossomHalvingInterval": 300,
+      "coinbaseMaturity": 100,
+      "coinbaseMustBeShielded": false,
+      "founders": [
+        {
+          "address": "t2FwcEhFdNXuFMv1tcYwaBJtYVtMj8b1uTg",
+          "scriptPubKey": "a9146708e6670db0b950dac68031025cc5b63213a49187"
+        }
+      ],
+      "fundingPeriodLength": 6,
+      "fundingStreams": []
+    },
+    "exceptions": {
+      "localFutureSeconds": 7200,
+      "mtpFutureSeconds": 5400,
+      "mtpFutureFirstHeight": null,
+      "zip209Enabled": true,
+      "sproutBalanceCheckpoint": null
+    }
+  },
+  "sources": [
+    {
+      "role": "phgr",
+      "revision": "0512e9eb00f97172346e0fac854625d59771e4f7",
+      "archiveSha256": "715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f"
+    },
+    {
+      "role": "historical",
+      "revision": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+      "archiveSha256": "f821bdd35612b030c977798cbd13038cc6972eca925d9a66b979f0eb6993ca54"
+    },
+    {
+      "role": "canopy",
+      "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+      "archiveSha256": "2735cb6ea8c1118cfb96ae29498aa22872f0a04f80bf8dfcc8abc403ec8b93a3"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "sprout-verifying.key",
+      "sha256": "4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82",
+      "bytes": 1449,
+      "role": "phgr_verification"
+    },
+    {
+      "name": "sprout-proving.key",
+      "sha256": "8bc20a7f013b2b58970cddd2e7ea028975c88ae7ceb9259a5344a16bc2c0eef7",
+      "bytes": 910173851,
+      "role": "phgr_generation"
+    },
+    {
+      "name": "sapling-spend.params",
+      "sha256": "8e48ffd23abb3a5fd9c5589204f32d9c31285a04b78096ba40a79b75677efc13",
+      "bytes": 47958396,
+      "role": "sapling_spend"
+    },
+    {
+      "name": "sapling-output.params",
+      "sha256": "2f0ebbcbb9bb0bcffe95a397e7eba89c29eb4dde6191c339db88570e3f3fb0e4",
+      "bytes": 3592860,
+      "role": "sapling_output"
+    },
+    {
+      "name": "sprout-groth16.params",
+      "sha256": "b685d700c60328498fbde589c8c7c484c722b788b265b72af448a5bf0ee55b50",
+      "bytes": 725523612,
+      "role": "sprout_groth16"
+    }
+  ]
+}

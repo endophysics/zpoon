@@ -1,0 +1,28 @@
+name: Consensus verification
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ZPOON_EXPECTED_CONTRACT_SHA256: ${{ vars.ZPOON_EXPECTED_CONTRACT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install the selected Lean toolchain
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
+      - run: python3 tools/zpoon.py check
+      - run: python3 tools/zpoon.py docs --check
+      - name: Run required adversarial cases and semantic mutants
+        run: python3 -B tools/zpoon.py adversarial --tier fast --run-dir "$RUNNER_TEMP/zpoon-fast"

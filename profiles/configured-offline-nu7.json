@@ -1,0 +1,206 @@
+{
+  "$schema": "profile.schema.json",
+  "schema_version": 1,
+  "profile_state": "immutable",
+  "role": "selected_default_for_declared_operation",
+  "source": {
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "release_label": "v7.1.0",
+    "source_paths": [
+      {
+        "path": "vendor/zebra/zebra-consensus/src/block.rs",
+        "sha256": "f64793277a87c1585b7583566ba27446340a98d0e44102eb5df5c25619c40fa7"
+      },
+      {
+        "path": "vendor/zebra/zebra-consensus/src/transaction.rs",
+        "sha256": "2e2d4ea27799d21c82e48f1a6293594c1f5ff40595ce6dd87d72d0312b285795"
+      },
+      {
+        "path": "vendor/zebra/zebra-consensus/src/transaction/check.rs",
+        "sha256": "1282c7fdc649df1807b18ff90497295c6aae51f847e0864c49359cf9fd4ec808"
+      },
+      {
+        "path": "vendor/zebra/zebra-chain/src/transaction.rs",
+        "sha256": "3476cdf1988294199e42ea10be62ccc018458c3590dadfb0b4e058b3bf08ee81"
+      },
+      {
+        "path": "vendor/zebra/zebra-chain/src/value_balance.rs",
+        "sha256": "f259fe4e9cb12149cd8b38cf900e8dd80e1c3de571f480912c1203eb3abb13d0"
+      },
+      {
+        "path": "vendor/zebra/zebra-chain/src/parameters/network.rs",
+        "sha256": "e4d766dec1b9cf7eeca712b82763d4e33d32b83b94793e16d7d2c07abd35a52c"
+      },
+      {
+        "path": "vendor/zebra/zebra-chain/src/parameters/network_upgrade.rs",
+        "sha256": "87c4eaa567f370c8abcee6c3ff1ce8ec273aa28f423df0245006c3fdd9ea294e"
+      },
+      {
+        "path": "vendor/zebra/zebra-state/src/service/check.rs",
+        "sha256": "fc5a98a5a7b9d3d695be11ff96583d28d0912d3f93976579fa8105c65ffa50c3"
+      },
+      {
+        "path": "vendor/zebra/zebra-chain/src/work/equihash.rs",
+        "sha256": "55f50d87fa325f94611b3b8b6f06e84f2c7ce475bc6334f86463353ff34639d5"
+      }
+    ]
+  },
+  "dependency_locks": [
+    {
+      "path": "vendor/zebra/Cargo.lock",
+      "sha256": "f6f0e146d5aa7e5bdf0bcbbdd1906486dd730dff829dacd2b68435e96473e480",
+      "scope": "pinned Zebra source dependency authority"
+    },
+    {
+      "path": "crates/offline-native/Cargo.lock",
+      "sha256": "8e3694fb37f557403f0ab72e4dd8a0a13c0a254baa26759f9d9d2b30bb657e07",
+      "scope": "isolated offline host, genuine cryptographic backends and reference adapter"
+    },
+    {
+      "path": "Cargo.lock",
+      "sha256": "4e9f52d0bc005150abbdab0dee04805e7436e90bd104c3d65ea8abe7e464b514",
+      "scope": "supplied-context/seeded shared core and harness authority"
+    },
+    {
+      "path": "lean/lean-toolchain",
+      "sha256": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
+      "scope": "Lean source/toolchain selection"
+    },
+    {
+      "path": "lean/lake-manifest.json",
+      "sha256": "8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976",
+      "scope": "Lean core/Std package selection"
+    }
+  ],
+  "build": {
+    "features": [
+      "zebra-consensus/fuzzing exposes unchanged source operations",
+      "zebra-state/proptest-impl exposes isolated test state",
+      "fixture-factory enables genuine upstream signers, provers and Equihash generation for qualification only",
+      "validation-runner shared absolute-deadline and descendant-containment process library",
+      "No candidate checkpoint, proposal or disable_pow shortcut"
+    ],
+    "crypto_backends": [
+      "pinned zebra-script / libzcash_script transparent verification and sigops",
+      "Sapling Groth16 proofs and RedJubjub authorization/binding signatures via pinned SDK",
+      "Orchard PostNu6_3 Halo2 proof and all RedPallas authorization/binding signatures, including V5 at NU7",
+      "Ironwood V3 Halo2 proof and all RedPallas authorization/binding signatures",
+      "full Equihash(200,9), double-SHA256 header hash and exact target comparison",
+      "pinned SDK note-tree append, compact history MMR, ZIP-244 auth/Merkle/block commitments and shielded coinbase recovery"
+    ],
+    "adapter": {
+      "crate": "crates/offline-native",
+      "source": "crates/offline-native/src/reference.rs",
+      "entry": "SemanticBlockVerifier::oneshot(Request::Commit(original_candidate))",
+      "candidate_proposal": false,
+      "candidate_checkpoint": false,
+      "prefix_provenance": "UnvalidatedCheckpointBootstrap; declared trusted and unauthenticated, never counted as validation"
+    },
+    "execution_backends": [
+      {
+        "id": "lean-native-offline-worker",
+        "role": "candidate ordered transition, complete required jobs, receipt finalization, header/context/arithmetic and full next-state construction",
+        "executable": "offline_worker"
+      },
+      {
+        "id": "lean-native-offline-context-probe",
+        "role": "independent protected Lean runtime-configuration export and scoped arithmetic observations",
+        "executable": "offline_context_probe"
+      },
+      {
+        "id": "pinned-zebra-full-commit",
+        "role": "independently executed full semantic and actual same-service contextual commit reference; shares underlying crypto/script libraries"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "capability_id": "ZEBRA.offline.FULL_BLOCK",
+      "operation": "full_block_validation",
+      "entry_point": {
+        "symbol": "zebra_consensus::SemanticBlockVerifier::call(Request::Commit)",
+        "source_path": "vendor/zebra/zebra-consensus/src/block.rs",
+        "source_sha256": "44bb3b00a101ed03177c4add8a4db66bcf13e48170063d67acdebc730b9e9ab9"
+      },
+      "authority": {
+        "input_fields": [
+          "original canonical raw block and every original raw/auth-bearing transaction byte",
+          "explicit received-at clock",
+          "profile-bound complete declared-trusted parent snapshot, ancestry, UTXOs/origins, pool anchors/nullifiers/frontiers, history and values",
+          "all exact original-input-bound granular primitive receipts"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "whole-block foreign validity Boolean supplied to Lean",
+          "successful subset of required jobs or self-reported matching counts",
+          "checkpoint/proposal/disabled-PoW candidate acceptance",
+          "mock proof/signature/seed authentication",
+          "isolated helper success substituted for full block/contextual commit"
+        ]
+      },
+      "input_contract": "Canonical native DTO schema 3; two-phase JSON transport schema 2 with LF outside the JSON-body cap and typed Lean rejection codes. Lean retains independently certified preparation, including native applicability/header prerequisites, before granular primitive dispatch. History cache/work domain and typed backend boundaries are checked natively; canonical SDK parsing is not a consensus-success flag.",
+      "applicability": {
+        "network": "only the distinct configured Testnet in network_routing.deployment, not public Testnet/Mainnet or Regtest",
+        "era": "configured NU7 candidates between the activation and maximum heights in network_routing.deployment, relative to a complete correct trusted parent seed",
+        "transaction_versions": "NU7 V5/V6 with transparent, Sapling, Orchard and Ironwood; older formats rejected by the actual NU7 version rule",
+        "scope": "complete offline candidate block rules and logical next state; not node/fork admission or genesis authentication"
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "incomplete_context": "IncompleteContext",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    }
+  ],
+  "limitations": [
+    "This immutable manifest declares the operation; its qualification lives in separately source-bound executed reports and the profile index.",
+    "Configured consensus routing, selected worker names, instantiated Zebra parameters, and the protected Lean runtime configuration export must agree before fixtures are generated; the schedule/domain are unchanged.",
+    "Configured experimental compatibility profile, not public-network compatibility or deployment intent.",
+    "Initial complete parent snapshot is explicitly declared trusted and unauthenticated. Bootstrap blocks enter the source state through checkpointing only to supply context; no bootstrap cryptographic or historical validation is claimed.",
+    "Lean proves independent pure state/header/work-coverage semantics. Canonical SDK parsing, SHA/crypto/script/tree/history implementations, codec/host/compiler/runtime/OS remain scoped trusted components, not Lean cryptographic proofs.",
+    "Reference and candidate share upstream script/cryptographic libraries; differential agreement is not independent cryptographic implementation evidence.",
+    "Source coinbase maturity can panic when a spent origin plus the maturity interval exceeds Height::MAX. Such source-domain, service, resource and adapter failures are operational, never qualified consensus rejections.",
+    "No invented BIP30 parent-vacancy guard or transaction-hash injectivity axiom: source has no standalone guard; exact before-images and candidate output precedence are preserved.",
+    "ZIP-233 is not serialized by any implemented pinned V5/V6 format; the SDK explicitly reports has_zip233 false.",
+    "No historical replay/from-genesis authenticity, public-network qualification, persistent node admission, fork choice, networking or wallet/miner service is claimed.",
+    "Ordinary source-bound qualification is not externally approved trust promotion and does not claim optional paranoid external-checker execution."
+  ],
+  "evidence_status": "declared_not_qualified",
+  "profile_id": "zebra-7.1.0-offline-nu7-pow-testnet-v4",
+  "generated_by": "Generated by `python3 tools/zpoon.py config generate` from profiles/offline-deployment.json. Do not edit.",
+  "network_routing": {
+    "routing_kind": "configured_pow_testnet",
+    "deployment": {
+      "profile_id": "zebra-7.1.0-offline-nu7-pow-testnet-v4",
+      "network_name": "ZpoonOfflineNu7",
+      "network_magic": [
+        90,
+        80,
+        52,
+        49
+      ],
+      "proof_of_work_enabled": true,
+      "allow_unshielded_coinbase_spends": true,
+      "equihash_n": 200,
+      "equihash_k": 9,
+      "equihash_solution_bytes": 1344,
+      "pow_limit_bits": 545259519,
+      "predecessor_activation_height": 1,
+      "nu7_activation_height": 100,
+      "maximum_height": 2147483647,
+      "slow_start_interval": 0,
+      "pre_blossom_halving_interval": 144,
+      "post_blossom_halving_interval": 288,
+      "coinbase_maturity": 100,
+      "initial_nsm_zat": 1000000000000,
+      "nsm_reissuance_deployment_height": 100
+    },
+    "unsupported_outcome": "UnsupportedProfileOrEra"
+  }
+}

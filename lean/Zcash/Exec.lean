@@ -1,0 +1,15 @@
+import Zcash.Spec
+import Zcash.Encoding.Fields.Exec
+import Zcash.Header.Offline.Exec
+import Zcash.Transaction.Exec
+import Zcash.Transaction.ContextExec
+import Zcash.Accounting.Exec
+import Zcash.Accounting.OfflineExec
+import Zcash.Pools.Transparent.Exec
+import Zcash.Validation.Historical.Exec
+import Zcash.Validation.Offline.Finalize
+import Zcash.Validation.Seeded.Exec
+import Zcash.Chain.Seeded.Exec
+
+/-! Pure executable checks with mode-specific genesis or imported-state
+entry conditions. Native primitive implementations are not included. -/

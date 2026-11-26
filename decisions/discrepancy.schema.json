@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zcash-lean:discrepancy:1",
+  "title": "Compatibility discrepancy decision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "status", "upstream_issue", "upstream_state_observed", "observation_date", "source_wording", "affected_scope", "compatibility_target", "compatibility_rule", "intent_disposition", "intent_status", "verification_scenario", "required_regression_cases", "limitations"],
+  "properties": {
+    "$schema": {"const": "discrepancy.schema.json"},
+    "schema_version": {"const": 1},
+    "id": {"type": "string"},
+    "status": {"enum": ["unresolved", "approved_compatibility_decision", "resolved", "superseded"]},
+    "upstream_issue": {"type": "string", "format": "uri"},
+    "upstream_state_observed": {"type": "string"},
+    "observation_date": {"type": "string", "format": "date"},
+    "source_wording": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+    "affected_scope": {"type": "object"},
+    "compatibility_target": {"type": "string"},
+    "compatibility_rule": {"type": "string"},
+    "intent_disposition": {"type": "string"},
+    "intent_status": {"enum": ["unresolved_upstream_issue_open", "resolved_upstream"]},
+    "verification_scenario": {"type": "string", "pattern": "^scenario:"},
+    "required_regression_cases": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+  }
+}

@@ -1,0 +1,1148 @@
+"""Run one observed native check per selected deployment/execution profile."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from observations import identity, seal_row, source_closure, write_report
+from historical_nu5_evidence import (
+    NU5_WRONG_HEIGHT, funded_sprout, nu5_controls, proof_provider_regression,
+    zip212_coinbase,
+)
+from historical_nu6_evidence import qualify_ledger
+from historical_nu61_evidence import observe_nu61_accounting_component, qualify_nu61_ledger
+from historical_nu62_evidence import NU62_ACTIVATION, qualify_nu62_ledger
+from historical_policy import (
+    MAINNET_PROFILE, qualify_mainnet_funding_profiles, qualify_nu61_policy, qualify_nu61_profiles,
+    qualify_nu62_policy, qualify_policy,
+)
+from historical_pool_fold import LEAN_TARGET as POOL_FOLD_LEAN, ZEBRA_TARGET as POOL_FOLD_ZEBRA, qualify_pool_fold
+import offline_exchange
+from qualification import CATALOG_TESTS
+
+
+class InvalidObservation(ValueError):
+    pass
+
+CONTROL_GATES = {
+    "catalog-integrity": {"families": {"catalog-structural"}},
+    "lean-integrity": {"families": {"elaborated-mutations"}},
+    "historical-retention": {"families": {"fast-parity", "canopy-parity", "nu6-parity", "handoff-mismatch"}},
+    "linux-supervisor": {"families": {"whole-job-supervision"}},
+    "mainnet-preflight-fixtures": {"families": {"mainnet-adapter-close-fixtures"}},
+    "historical-adversarial": {"families": {"independent-component-cases", "implementation-mutations",
+                                           "coupled-mutations", "native-boundary-mutations",
+                                           "evidence-consumer-controls", "oracle-expectation-controls",
+                                           "zebra-v4-nullifier-uniqueness", "source-domain-mutations",
+                                           "profile-validation-mutations"}},
+}
+CONTROL_SCRIPTS = {
+    "catalog-integrity": tuple(f"tests/{name}" for name in CATALOG_TESTS),
+    "lean-integrity": ("tests/lean_integrity_mutations.py", "tests/offline_policy_drift.py",
+                       "tests/upgrade_identity_lean_controls.py"),
+    "historical-retention": ("tests/historical_retention.py",),
+    "linux-supervisor": ("tests/measure_mainnet_stage_regressions.py", "scripts/measure_mainnet_stage.py"),
+    "mainnet-preflight-fixtures": ("tests/mainnet_canopy_preflight_regressions.py", "scripts/preflight_mainnet_canopy.py"),
+    "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
+                               "tools/historical_mutants.py", "tools/historical_mutation.py",
+                               "tools/historical_native_mutation.py", "tools/monetary_cases.py",
+                               "tools/historical_policy.py", "lean/Tests/HistoricalSourceDomain.lean",
+                               "tools/transition_cases.py", "tools/nullifier_cases.py",
+                               "tools/historical_nullifier_reference.py",
+                               "tools/historical_evidence_controls.py", "requirements/model.json"),
+}
+
+
+def load_json(path: Path) -> dict:
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise InvalidObservation(f"duplicate JSON key {key!r}: {path}")
+            result[key] = value
+        return result
+    data = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    if not isinstance(data, dict):
+        raise InvalidObservation(f"expected a JSON object: {path}")
+    return data
+
+
+def profiles(root: Path) -> dict:
+    table = load_json(root / "profiles/execution.json")
+    if table.get("schemaVersion") != 1 or not isinstance(table.get("profiles"), dict):
+        raise ValueError("invalid execution profile inventory")
+    return table["profiles"]
+
+
+def require(condition: bool, detail: str) -> None:
+    if not condition:
+        raise InvalidObservation(detail)
+
+
+def native_counts(path: Path, mode: str) -> tuple[int, dict]:
+    row = load_json(path)
+    if mode == "offline":
+        data = row.get("counts", {})
+        completed = data.get("executed")
+        require(row.get("check") == "offline_checks" and row.get("outcome") == "passed"
+                and data.get("failed") == 0 and data.get("passed") == completed,
+                "configured offline peer comparison or a required negative failed")
+    else:
+        completed = row.get("executions")
+        require(row.get("check") == mode and row.get("status") == "passed" and row.get("failures") == 0,
+                f"{mode}: runtime check did not issue a complete zero-failure receipt")
+    require(type(completed) is int and completed > 0, f"{mode}: no applicable native check executed")
+    return completed, row
+
+
+def bound_profile(root: Path, path: Path) -> list[dict]:
+    document = load_json(path)
+    inputs = [identity(path)]
+    for pin in document.get("dependency_locks", ()):
+        locked = (root / pin["path"]).resolve(strict=True)
+        require(locked.is_relative_to(root), f"lock path escapes checkout: {pin['path']}")
+        info = identity(locked)
+        require(info["sha256"] == pin["sha256"], f"stale profile lock {path.name}: {pin['path']}")
+        inputs.append(info)
+    return inputs
+
+
+@dataclass(frozen=True)
+class Replay:
+    corpus: Path
+    end: int
+    retention: str
+    seconds: int
+    disk: int
+    reserve: int
+    memory: int
+
+    def __post_init__(self) -> None:
+        if self.end < 0 or self.seconds < 60 or min(self.disk, self.reserve, self.memory) <= 0:
+            raise ValueError("replay requires a nonnegative endpoint, at least 60 seconds and positive budgets")
+
+
+NU5_CONTROLS = {
+    "nu5-wrong-branch-id",
+    "nu5-forward-transparent-spend",
+    "nu5-parent-root-without-auth",
+    "orchard-coinbase-zero-ovk",
+    "orchard-spend-proof",
+    "orchard-spend-auth",
+    "orchard-binding-signature",
+    "orchard-unknown-anchor",
+    "duplicate-orchard-nullifier",
+}
+
+
+def _nu5_continuity(work: Path, activation: int, end: int,
+                   blocks: dict, states: dict, handoff: dict, controls: set[str]) -> dict:
+    """Qualify the same original blocks, actual worker frames and compared state.
+
+    Corpus coverage declarations and successful tips alone are not observations.
+    This lane requires full raw protocol evidence.
+    """
+    require(end >= activation + 3, "NU5 fixture lacks three post-activation transitions")
+    require(NU5_CONTROLS <= controls, "required NU5 consensus controls are missing")
+    require(handoff.get("height") == activation and handoff.get("parentHash") == blocks[activation - 1]["blockHash"],
+            "NU5 did not retain the compared Canopy parent at the native handoff")
+    originals = {block["blockHash"]: block for height, block in blocks.items() if height >= activation}
+    require(all(block["canopyFullCommitPresent"] and len(block["references"]) == 1 for block in originals.values()),
+            "NU5 original blocks lack the independent continuous Zebra commit")
+    projected, orchard_work, sapling_work = {}, set(), set()
+    with (work / "logs/primary-modern-primitives.stdout.raw").open("rb") as frames:
+        for line in frames:
+            frame = json.loads(line)
+            block = frame.get("block")
+            if block and block["hash"] in originals:
+                original = originals[block["hash"]]
+                require(block["rawSha256"] == original["rawSha256"], "NU5 projection changed original raw bytes")
+                projected[original["height"]] = block["transactions"]
+            for receipt in frame.get("receipts", ()):
+                job = receipt["job"]
+                if job["kind"] in (6, 11) and receipt["ok"] and job["blockHash"] in originals:
+                    original = originals[job["blockHash"]]
+                    require(job["height"] == original["height"] and job["rawSha256"] == original["rawSha256"],
+                            "shielded receipt is for a foreign NU5 block")
+                    work_set = orchard_work if job["kind"] == 11 else sapling_work
+                    work_set.add((job["height"], job["txIndex"]))
+    require(set(projected) == set(range(activation, end + 1)), "original NU5 projections are incomplete")
+    mixed, spends, same_block = 0, 0, 0
+    sapling_formats = set()
+    for height, transactions in projected.items():
+        earlier = set()
+        mixed += {4, 5} <= {transaction["version"] for transaction in transactions[1:]}
+        for index, transaction in enumerate(transactions):
+            same_block += any(item["prevHash"] in earlier for item in transaction["inputs"])
+            earlier.add(transaction["hash"])
+            if transaction["saplingSpends"] or transaction["saplingCommitments"]:
+                require((height, index) in sapling_work, "accepted Sapling bundle lacks a bound NU5 receipt")
+                sapling_formats.add(transaction["version"])
+            if bundle := transaction.get("orchard"):
+                require((height, index) in orchard_work, "accepted Orchard bundle lacks a bound historic verification receipt")
+                spends += index != 0 and bundle["enableSpends"] and bundle["valueBalance"] > 0
+    require(mixed > 0 and spends > 0, "no accepted ordinary V4/V5 mix or positive-valued Orchard spend")
+    require(same_block > 0, "no accepted ordered same-block transparent spend")
+    require(sapling_formats == {4, 5}, "missing V4 or V5 continuing Sapling verification")
+    parent, first, final = (states[height] for height in (activation - 1, activation, end))
+    require(parent["era"] == "canopy" and parent["history"]["branchId"] == 0xe9ff75a6
+            and first["era"] == final["era"] == "nu5" and first["history"]["branchId"] == 0xc2d6d0b4
+            and first["history"]["leafCount"] == 1 and final["history"]["leafCount"] == end - activation + 1,
+            "compared snapshots lack the Canopy-to-NU5 history epoch transition")
+    require(first["orchardLeafCount"] > 0 and final["orchardLeafCount"] > first["orchardLeafCount"]
+            and first["orchardValueBalance"] > 0 and final["orchardValueBalance"] != first["orchardValueBalance"],
+            "compared snapshots lack growing and spent Orchard state")
+    final_snapshot = work / "snapshots/primary" / f"{end:010d}-accepted" / "candidate"
+    for name in ("orchardAnchors", "orchardNullifiers"):
+        require((final_snapshot / f"{name}.jsonl").stat().st_size > 0, f"missing compared {name} entries")
+    return {"nu5-genesis-handoff": 1, "nu5-mixed-formats": mixed, "nu5-orchard-spend": spends,
+            "nu5-orchard-state": final["orchardLeafCount"], "nu5-negative-controls": len(NU5_CONTROLS)}
+
+
+def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, end: int,
+                      compact: bool = False, nu6_policy: dict | None = None, nu61_policy: dict | None = None,
+                      nu61_accounting: dict | None = None, nu62_policy: dict | None = None,
+                      nu62_inherited_profile: dict | None = None) -> tuple[int, dict]:
+    row = load_json(work / "qualification.json")
+    corpus_manifest = load_json(corpus / "manifest.json")
+    with (corpus / "prefix.index.jsonl").open("rb") as index:
+        endpoint = next((entry for entry in map(json.loads, index) if entry["height"] == end), None)
+    require(endpoint is not None, "historical endpoint is missing from the bound index")
+    require(row.get("status") == "completed_not_promoted" and row.get("validatedThrough") == end,
+            "historical report did not validate the requested endpoint")
+    require(row.get("profileId") == corpus_manifest["profileId"] and row.get("profileSha256") == corpus_manifest["profileSha256"],
+            "historical receipt is for a different profile")
+    require((row.get("protocolRetention") == "digestOnly") == compact, "historical retention mode differs from the requested one")
+    primary = -1
+    last_hash = None
+    compact_end = None
+    comparisons: dict[int, set[str]] = {}
+    controls = set()
+    failure_controls = set()
+    fuzz = set()
+    campaigns = set()
+    completed = False
+    handoff_blocks = 0
+    nu5_lane = profile.get("corpus") in ("nu5", "nu5-sprout") and full and not compact
+    nu6_lane = profile.get("corpus") == "nu6" and full and not compact
+    nu61_lane = profile.get("corpus") == "nu61" and full and not compact
+    nu62_lane = profile.get("corpus") == "nu62" and full and not compact
+    modern_lane = nu5_lane or nu6_lane or nu61_lane or nu62_lane
+    nu5_blocks, nu5_states, nu5_handoff, nu5_comparisons, nu5_controls_seen = {}, {}, {}, {}, {}
+    nu6_handoff = {}
+    capability_controls, nu62_receipt_poisons, nu62_receipt_context = set(), {}, None
+    with (work / "events.jsonl").open("rb") as events:
+        for archive_order, line in enumerate(events):
+            event = json.loads(line)
+            event["_archiveOrder"] = archive_order
+            kind = event.get("kind")
+            if event.get("lane") == "primary":
+                if kind in ("genesis", "block"):
+                    require(event["height"] == primary + 1, "original replay ledger is non-contiguous")
+                    primary = event["height"]
+                    last_hash = event["blockHash"]
+                    if kind == "block":
+                        require(event["candidate"]["outcome"] == "accepted" and event["references"]
+                                and all(peer["outcome"] == "accepted" for peer in event["references"]),
+                                "a original block failed candidate or source validation")
+                        if primary == profile["canopyHeight"] and event["canopyFullCommitPresent"]:
+                            handoff_blocks += 1
+                        if modern_lane:
+                            nu5_blocks[primary] = event
+                if kind == "complete_state_equal":
+                    comparisons.setdefault(event["height"], set()).add(event["label"])
+                    if nu5_lane and event["label"] == "accepted":
+                        nu5_states[event["height"]] = event["state"]
+                if kind == "complete_state_equal" and modern_lane:
+                    nu5_comparisons[event["height"], event["label"]] = event
+                if kind == "modern_provider_handoff" and nu5_lane:
+                    require(not nu5_handoff, "duplicate NU5 provider handoff")
+                    nu5_handoff = event
+                if kind == "nu6_continuous_provider" and (nu6_lane or nu61_lane or nu62_lane):
+                    require(not nu6_handoff, "duplicate NU6 provider transition")
+                    nu6_handoff = event
+                if kind == "consensus_control":
+                    require(event["observedConsensusNegative"], "non-consensus failure in a negative fixture")
+                    controls.add(event["control"]["name"])
+                if kind in ("consensus_control", "capability_control") and modern_lane:
+                    name = event["control"]["name"]
+                    require(name not in nu5_controls_seen, f"repeated primary NU5 control {name}")
+                    nu5_controls_seen[name] = event
+                    if kind == "capability_control":
+                        capability_controls.add(name)
+                if kind == "randomized_consensus_fuzz":
+                    require(event["observedConsensusNegative"], "re-mined control did not reject at both boundaries")
+                    fuzz.add(event["name"])
+                if kind == "era_fuzz_campaign" and event["iterations"] > 0:
+                    campaigns.add(event["era"])
+            if kind in ("historical_worker_transport_rejection", "receipt_protocol_poison",
+                        "receipt_protocol_foreign_receipt", "receipt_protocol_profile_provenance"):
+                failure_controls.add(event["name"])
+            if kind == "receipt_protocol_poison" and event.get("name", "").startswith("nu62_orchard_receipt_"):
+                nu62_receipt_poisons[event["name"]] = event
+            if kind == "receipt_protocol_orchard_context":
+                require(nu62_receipt_context is None, "duplicate NU6.2 Orchard receipt-context observation")
+                nu62_receipt_context = event
+            if kind == "io_progress" and event["height"] == end:
+                compact_end = event["blockHash"]
+            if kind == "complete":
+                completed = event.get("validatedThrough") == end and event.get("status") == "completed_not_promoted"
+    require(completed, "completion receipt is missing")
+    if compact:
+        require(compact_end == endpoint["blockHash"], "compact protocol digest ledger has the wrong endpoint")
+    else:
+        require(primary == end and last_hash == endpoint["blockHash"], "original validation ledger has the wrong endpoint")
+    needed = {0, end} | {h for h in corpus_manifest["selectedSnapshots"] if h <= end}
+    require(all("accepted" in comparisons.get(height, set()) for height in needed),
+            "selected accepted-state comparisons are incomplete")
+    handoff = "handoff_parent" in comparisons.get(profile["canopyHeight"] - 1, set())
+    if profile.get("canopyOracle") and end >= profile["canopyHeight"]:
+        require(handoff and (compact or handoff_blocks == 1), "Canopy parent comparison or first full commit absent")
+    with (corpus / "controls.index.jsonl").open("rb") as expected_controls:
+        expected = [case for case in map(json.loads, expected_controls) if case["parentHeight"] <= end]
+    boundary_controls = [case for case in expected if case["target"].endswith("_boundary")]
+    if nu62_lane:
+        require({case["target"] for case in boundary_controls} == {"nu6_3_boundary"}
+                and {case["name"] for case in boundary_controls}
+                == {"nu6_3-actual-boundary", "nu6_3-false-claimed-height"},
+                "NU6.2 corpus omits or changes its actual NU6.3 capability controls")
+    else:
+        require(not boundary_controls, "obsolete or foreign capability boundary remains declared in this corpus")
+    required_capability = {case["name"] for case in boundary_controls}
+    required_controls = {case["name"] for case in expected} - required_capability
+    require(controls == required_controls and capability_controls == required_capability,
+            f"not all selected controls executed: {sorted((required_controls | required_capability) - (controls | capability_controls))}")
+    if full:
+        require(controls and failure_controls, "all-era qualification did not execute required negative checks and receipt controls")
+        if profile.get("fuzzRequired"):
+            require(campaigns == {"sprout", "overwinter", "sapling", "blossom", "heartwood", "canopy"},
+                    "full qualification did not run re-mined controls in every supported era")
+    if nu62_lane:
+        expected_poisons = {
+            "nu62_orchard_receipt_wrong_height",
+            "nu62_orchard_receipt_wrong_profileSha256",
+            "nu62_orchard_receipt_wrong_parentHash",
+            "nu62_orchard_receipt_wrong_rawSha256",
+            "nu62_orchard_receipt_reused_pre_nu62",
+        }
+        require(set(nu62_receipt_poisons) == expected_poisons and isinstance(nu62_receipt_context, dict),
+                "NU6.2 receipt-binding poison inventory is incomplete")
+        require(all(event.get("expectedOutcome") == "operational"
+                    and event.get("expectedReason") == "receipt coverage failed"
+                    and event.get("rejectionStage") == "finalize_receipt_coverage"
+                    and event.get("acceptedStateUnchanged") is True
+                    for event in nu62_receipt_poisons.values()),
+                "NU6.2 stale Orchard receipt controls did not reach receipt coverage")
+        context = nu62_receipt_context.get("evidence", {})
+        expected_fields = {"height", "profileSha256", "parentHash", "rawSha256"}
+        response = {"schemaVersion": 2, "outcome": "operational", "reason": "receipt coverage failed"}
+        field_rejections = context.get("fieldRejections")
+        source, target, repair = context.get("source"), context.get("target"), context.get("repairResponse")
+        require(nu62_receipt_context.get("name") == "nu62_orchard_receipt_bound_context"
+                and isinstance(source, dict) and isinstance(target, dict)
+                and source.get("height", NU62_ACTIVATION) < NU62_ACTIVATION
+                and target.get("height", 0) >= NU62_ACTIVATION
+                and source.get("kind") == target.get("kind") == 11
+                and source.get("profileSha256") == target.get("profileSha256")
+                and context.get("targetedNativeKind") == 11 and context.get("sourcePreNu62") is True
+                and context.get("targetAtOrAfterNu62") is True
+                and context.get("actualOriginalReceipts") is True
+                and context.get("acceptedStateUnchangedDuringPoisons") is True
+                and context.get("rejectionStage") == "finalize_receipt_coverage"
+                and isinstance(field_rejections, dict) and set(field_rejections) == expected_fields
+                and all(isinstance(value, dict) and all(value.get(key) == expected for key, expected in response.items())
+                        for value in field_rejections.values())
+                and isinstance(context.get("reuseRejection"), dict)
+                and all(context["reuseRejection"].get(key) == expected for key, expected in response.items())
+                and isinstance(repair, dict) and repair.get("schemaVersion") == 2
+                and repair.get("outcome") == "accepted" and repair.get("height") == target["height"],
+                "NU6.2 receipt-context evidence does not bind the pre-upgrade Orchard proof to its new context")
+    details = {"originals": end + 1, "lastHeight": end, "lastBlockHash": endpoint["blockHash"],
+               "state-comparisons": len(needed), "consensus-controls": len(controls),
+               "receipt-controls": len(failure_controls), "remined-controls": len(fuzz),
+               "sprout-original-104": end + 1 if profile.get("qualification") == "sprout-prefix" and end == 103 else 0,
+               "sprout-negative-controls": len(controls) if len(controls) == 10 else 0,
+               "selected-state-comparisons": len(needed), "canopy-parent-history": int(handoff),
+               "candidate-commit-before-reset": handoff_blocks, "mainnet-genesis-only": int(end == 0),
+               "exactReport": row}
+    if nu62_lane:
+        details["nu62-receipt-bindings"] = len(nu62_receipt_poisons) + 1
+    if nu5_lane:
+        details.update(_nu5_continuity(work, profile["nu5Height"], end, nu5_blocks, nu5_states, nu5_handoff, controls))
+        if profile["corpus"] == "nu5":
+            zip212_coinbase(work, nu5_blocks[profile["nu5Height"]], profile["canopyHeight"],
+                            nu5_controls_seen["wrong-coinbase-plaintext-version"])
+            details["nu5-zip212-active"] = 1
+        else:
+            observed = nu5_controls(work, nu5_blocks, nu5_comparisons, nu5_controls_seen,
+                                    profile["nu5Height"])
+            details["nu5-accepted-height"] = len(NU5_WRONG_HEIGHT)
+            details["fundedSprout"], details["fundedSproutEvidence"] = funded_sprout(
+                work, profile, nu5_blocks, nu5_comparisons, expected, observed)
+            details["nu5-funded-sprout"] = 1
+    if nu6_lane:
+        require(nu6_policy is not None, "NU6 history lacks independent configured policy observations")
+        families, ledger, bound = qualify_ledger(work, nu5_blocks, nu5_comparisons, nu5_controls_seen,
+                                                nu6_handoff, nu6_policy, corpus_manifest["profileSha256"])
+        details.update(families)
+        details["nu6Ledger"], details["nu6BoundEvidence"] = ledger, bound
+    if nu61_lane:
+        require(nu61_policy is not None and nu61_accounting is not None,
+                "NU6.1 history lacks independent policy or accounting observations")
+        families, ledger, bound = qualify_nu61_ledger(work, nu5_blocks, nu5_comparisons, nu5_controls_seen,
+                                                       nu6_handoff, nu61_policy, corpus_manifest["profileSha256"],
+                                                       nu61_accounting)
+        details.update(families)
+        details["nu61Ledger"], details["nu61BoundEvidence"] = ledger, bound
+    if nu62_lane:
+        require(nu62_policy is not None and nu62_inherited_profile is not None,
+                "NU6.2 history lacks independent policy or retained-prefix provenance")
+        families, ledger, bound = qualify_nu62_ledger(
+            work, nu5_blocks, nu5_comparisons, nu5_controls_seen, nu6_handoff, nu62_policy,
+            corpus_manifest["profileSha256"], nu62_inherited_profile, corpus.with_name("nu61"),
+        )
+        details.update(families)
+        details["nu62Ledger"], details["nu62BoundEvidence"] = ledger, bound
+    return end + 1 + len(controls) + len(capability_controls) + len(fuzz) + len(failure_controls), details
+
+
+
+def build_command(root: Path, args: list[str], work: Path, name: str) -> None:
+    log = work / (name + ".build.log")
+    with log.open("xb") as stream:
+        status = subprocess.run(args, cwd=root, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, check=False)
+    if status.returncode:
+        raise ValueError(f"build of {name} failed ({status.returncode}); see {log}")
+
+
+def target_dir(package: Path) -> Path:
+    override = os.environ.get("CARGO_TARGET_DIR")
+    return Path(override).resolve() if override else package / "target"
+
+
+class BuildBlocked(ValueError):
+    pass
+
+
+def observed_families(mode: str, receipt: dict) -> dict:
+    if mode == "historical":
+        return receipt
+    if mode == "offline":
+        return {"configured-nu7-full-block": receipt["counts"]["by_category"]["fixtures"]["passed"],
+                "configuration-agreement": receipt["counts"]["by_category"]["configuration"]["passed"],
+                "receipt-coverage": sum(case.get("checks", {}).get("native_prepared_receipts_complete") is True
+                                        and case.get("passed") is True for case in receipt["cases"])}
+    return receipt["metadata"]["families"]
+
+
+def scenario_receipts(required: list[dict], observed: dict) -> dict:
+    rows = {}
+    for case in required:
+        counts = {family: observed.get(family, 0) for family in case["required_families"]}
+        require(all(type(n) is int and n > 0 for n in counts.values()),
+                f"{case['id']} did not execute required families: {[key for key, n in counts.items() if not n]}")
+        rows[case["id"]] = counts
+    return rows
+
+
+def offline_configuration_receipt(profile: Path, runtime: Path, details: dict, context_probe: dict) -> list[dict]:
+    """Bind the selected JSON, constructed Zebra network, and actual Lean export."""
+    agreement = details["configuration"]
+    require(isinstance(agreement, dict), "offline runtime configuration agreement is absent")
+    selected = agreement["selected_profile"]
+    native = agreement["native_configuration"]
+    lean = agreement["lean_configuration"]
+    require(isinstance(selected, dict) and isinstance(native, dict) and isinstance(lean, dict),
+            "offline runtime configuration agreement is malformed")
+    document = load_json(profile)
+    bound_profile = identity(profile)
+    require(selected == {"path": bound_profile["path"], "sha256": bound_profile["sha256"],
+                         "profile_id": document["profile_id"]},
+            "offline runtime selected a different configured profile")
+    require(agreement["effective_agreement"] is True and native == lean,
+            "offline runtime did not bind the constructed Zebra and Lean configurations")
+    offline_exchange.verify_observation(document, native)
+    offline_exchange.verify_observation(document, lean)
+    controls = details["configuration_controls"]
+    require(isinstance(controls, list) and all(isinstance(item, dict) for item in controls)
+            and {item.get("name") for item in controls} == {"altered_configured_nu7_activation", "misnamed_configured_worker"}
+            and all(item.get("executed") is True and item.get("passed") is True and isinstance(item.get("diagnostic"), str)
+                    and item["diagnostic"] for item in controls),
+            "offline runtime did not execute every configuration-agreement negative control")
+    counts = details["counts"]["by_category"]["configuration"]
+    require(counts == {"observed": 2, "executed": 2, "passed": 2, "failed": 0},
+            "offline runtime configuration controls lack a complete positive count receipt")
+    probe = details["configuration_probe"]
+    require(isinstance(probe, dict) and probe.get("executed") is True and probe.get("passed") is True
+            and probe.get("request") == offline_exchange.REQUEST,
+            "offline runtime did not issue a successful Lean configuration probe receipt")
+    configuration = runtime.resolve() / "configuration"
+    require(load_json(configuration / "request.json") == offline_exchange.REQUEST,
+            "offline runtime used a different configuration request")
+    response = load_json(configuration / "response.json")
+    process = load_json(configuration / "process.json")
+    observed = offline_exchange.validate_response(response)
+    require(load_json(configuration / "stdout.bin") == response
+            and probe.get("response") == response and observed == lean and process.get("exit_code") == 0
+            and process.get("executable") == context_probe["path"]
+            and process.get("executable_sha256") == context_probe["sha256"],
+            "offline runtime configuration export did not use the selected context probe")
+    names = {"request": "request.json", "stdout": "stdout.bin", "stderr": "stderr.bin",
+             "process": "process.json", "response": "response.json"}
+    files = probe.get("files")
+    require(isinstance(files, dict) and set(files) == set(names),
+            "offline runtime configuration probe omitted a bound evidence file")
+    evidence = []
+    for label, name in names.items():
+        observed = files[label]
+        actual = identity(configuration / name)
+        require(observed == {"path": f"configuration/{name}", "sha256": actual["sha256"], "bytes": actual["bytes"]},
+                f"offline runtime configuration probe file changed: {label}")
+        evidence.append(actual)
+    return evidence
+
+
+def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests: dict[str, str]) -> tuple[dict, dict, dict]:
+    cargo = os.environ.get("ZPOON_CARGO", "cargo")
+    cmd = [cargo, "test", "--offline", "--locked", "--release", *args, "--no-run", "--message-format=json"]
+    log = work / (test_target + ".build.jsonl")
+    with log.open("xb") as messages, (work / (test_target + ".build.log")).open("xb") as stderr:
+        status = subprocess.run(cmd, cwd=root, stdout=messages, stderr=stderr, check=False)
+    require(status.returncode == 0, f"building {test_target} regressions failed: {log}")
+    with log.open("rb") as messages:
+        executables = [Path(row["executable"]) for row in map(json.loads, messages) if row.get("reason") == "compiler-artifact"
+                       and row.get("profile", {}).get("test") and row.get("target", {}).get("name") == test_target
+                       and row.get("executable")]
+    require(len(executables) == 1, f"missing unique {test_target} regression executable")
+    test_binary = identity(executables[0], executable=True)
+    statuses = {}
+    results = []
+    receipt = work / (test_target + ".tested.json")
+    for name, family in tests.items():
+        outcome = subprocess.run([str(executables[0]), "--exact", name, "--test-threads=1"], cwd=root,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        require(outcome.returncode == 0 and f"test {name} ... ok" in outcome.stdout.splitlines()
+                and "1 passed; 0 failed; 0 ignored" in outcome.stdout, f"required regression did not pass: {name}\n{outcome.stdout}")
+        statuses[family] = statuses.get(family, 0) + 1
+        results.append({"test": name, "exitCode": outcome.returncode, "stdout": outcome.stdout})
+    require(identity(executables[0], executable=True) == test_binary, f"test executable changed during {test_target}")
+    with receipt.open("x") as out:
+        json.dump({"executedTests": list(tests), "executionsByFamily": statuses, "executable": test_binary,
+                   "results": results}, out, indent=2)
+    return statuses, test_binary, identity(receipt)
+
+
+def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, list[dict], list[dict]]:
+    pkg = root / "crates/offline-native/Cargo.toml"
+    if mode == "layout":
+        specifications = [(["-p", "validation-core", "--lib"], "validation_core", {
+            "tests::malformed_envelopes_and_responses_are_rejected_without_reinterpretation": "malformed-protocol",
+            "tests::request_ids_are_unique_without_reordering_or_monotonicity_requirements": "duplicate-record-id",
+        })]
+    elif mode == "seeded":
+        specifications = [(["--manifest-path", str(pkg), "--test", "script_boundary_regressions"], "script_boundary_regressions", {
+            "unknown_ffi_failure_is_a_typed_backend_error": "backend-error-separation",
+        })]
+    elif mode == "offline":
+        specifications = [(["--manifest-path", str(pkg), "--test", "history_boundary_regressions"], "history_boundary_regressions", {
+            "malformed_rebound_history_entry_is_a_typed_input_boundary_error": "malformed-history-cache",
+            "layout_valid_parent_inconsistent_history_cache_is_a_typed_input_boundary_error": "malformed-history-cache",
+            "maximum_size_rebound_history_cache_is_a_typed_input_boundary_error": "history-cache-capacity",
+        })]
+        specifications.append((["--manifest-path", str(pkg), "--lib"], "offline_native", {
+            "profile::tests::actual_native_deployment_drift_is_rejected": "native-configuration-drift",
+            "profile::tests::offline_exchange_rejects_invalid_records_before_agreement": "configuration-exchange-strictness",
+        }))
+    elif selector == "configured-regtest-nu5":
+        specifications = [(["--manifest-path", str(pkg), "--test", "historical_nu5_circuit"], "historical_nu5_circuit", {
+            "original_mainnet_nu5_proof_rejects_the_later_circuit": "nu5-orchard-circuit",
+        }), (["--manifest-path", str(pkg), "--test", "historical_sapling_encoding"], "historical_sapling_encoding", {
+            "zip216_rejects_noncanonical_signature_points_and_recovered_recipients": "nu5-zip216-canonical",
+        })]
+    elif selector == "configured-regtest-nu61":
+        specifications = [(["--manifest-path", str(pkg), "--test", "historical_nu5_circuit"], "historical_nu5_circuit", {
+            "padded_historical_orchard_proof_is_a_pre_nu6_2_component_characterization": "nu61-orchard-proof-padding",
+        }), (["--manifest-path", str(pkg), "--test", "historical_transaction_decoder"], "historical_transaction_decoder", {
+            "zip256_orchard_identity_rk_reaches_production_parse_guard": "zip256-production-decoder",
+            "zip256_orchard_ephemeral_keys_reach_production_parse_guard": "zip256-production-decoder",
+            "zip256_v4_empty_sapling_nonzero_balance_reaches_production_parse_guard": "zip256-production-decoder",
+        })]
+    elif selector == "configured-regtest-nu62":
+        specifications = [(["--manifest-path", str(pkg), "--test", "historical_nu5_circuit"], "historical_nu5_circuit", {
+            "genuine_fixed_nu6_2_proof_rejects_the_historical_circuit": "nu62-orchard-key-separation",
+            "fixed_nu6_2_provider_selects_fixed_key_and_length_guard": "nu62-orchard-length-guard",
+        })]
+        specifications.append((["--manifest-path", str(pkg), "--bin", "historical-canopy-reference"],
+                               "historical-canopy-reference", {
+            "profile::tests::mainnet_funding_rejects_shortened_supported_epochs": "nu62-mainnet-funding-profile",
+            "profile::tests::mainnet_funding_rejects_substituted_supported_recipients": "nu62-mainnet-funding-profile",
+            "profile::tests::mainnet_funding_accepts_future_only_differences": "nu62-mainnet-funding-profile",
+            "profile::tests::historical_capability_ends_at_the_published_nu6_3_heights": "nu62-mainnet-funding-profile",
+        }))
+    else:
+        specifications = []
+    counts, executables, receipts = {}, [], []
+    for args, target, tests in specifications:
+        seen, program, receipt = rust_tests(root, work, args, target, tests)
+        counts.update(seen)
+        executables.append(program)
+        receipts.append(receipt)
+    if counts.get("malformed-protocol") and mode == "layout":
+        # The named malformed protocol test independently checks trailing request and response bytes.
+        counts["trailing-bytes"] = counts["malformed-protocol"]
+    return counts, executables, receipts
+
+
+def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
+                 control_scenarios: dict[str, list[dict]] | None) -> tuple[Path, Path, dict]:
+    cargo = os.environ.get("ZPOON_CARGO", "cargo")
+    lake = os.environ.get("ZPOON_LAKE", "lake")
+    modes = {spec["mode"] for spec in selected.values()}
+    nu6_probes = replay is None and any(spec.get("corpus") == "nu6" for spec in selected.values())
+    nu61_probes = replay is None and any(spec.get("corpus") == "nu61" for spec in selected.values())
+    nu62_probes = replay is None and any(spec.get("corpus") == "nu62" for spec in selected.values())
+    policy_probes = nu6_probes or nu61_probes or nu62_probes
+    if control_scenarios is not None and "historical-retention" in control_scenarios:
+        modes.add("historical")
+    package = root / "crates/offline-native"
+    runner = target_dir(root) / "release/xtask"
+    offline = target_dir(package) / "release/examples/offline_checks"
+    bad = {}
+    gates = []
+    if work_modes := modes - {"unsupported", "offline"}:
+        gates.append((work_modes, root, [cargo, "build", "--offline", "--locked", "--release", "-p", "xtask"], "harness"))
+    if "historical" in modes:
+        targets = ["historical_worker"]
+        if policy_probes:
+            targets.append("historical_policy_observer")
+        if nu6_probes:
+            targets.append(POOL_FOLD_LEAN)
+        gates.append(({"historical"}, root / "lean", [lake, "build", *targets], "history-worker"))
+    if "offline" in modes:
+        gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
+                  ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                                       str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
+    if replay is None and (any(spec.get("canopyOracle") for spec in selected.values())
+                           or control_scenarios is not None and "historical-retention" in control_scenarios):
+        targets = ["--bin", "historical-canopy-reference"]
+        if nu6_probes or nu61_probes:
+            targets += ["--bin", POOL_FOLD_ZEBRA]
+        gates.append(({"historical"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                                             str(package / "Cargo.toml"), *targets], "canopy-reference"))
+    for observed_modes, cwd, cmd, name in gates:
+        if observed_modes <= set(bad):
+            continue
+        try:
+            build_command(cwd, cmd, work, name)
+        except (OSError, ValueError) as error:
+            bad.update({mode: str(error) for mode in observed_modes if mode not in bad})
+    return runner, offline, bad
+
+
+def supervised_status(argv: list[str], cwd: Path, out, err) -> int:
+    """Forward cancellation to the owner, never kill its supervision loop."""
+    with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                          start_new_session=True) as managed:
+        def cancel(signum, _frame):
+            try:
+                managed.send_signal(signal.SIGTERM if signum == signal.SIGHUP else signum)
+            except ProcessLookupError:
+                pass
+        saved = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            return managed.wait()
+        finally:
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
+
+
+def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offline: Path,
+          assets: Path | None, archives: Path | None, replay: Replay | None, required: list[dict], prerequisite: str | None,
+          contract: str, source: str, toolchains: dict) -> dict:
+    module = spec["mode"]
+    binaries, inputs, argv, evidence = [], [], [], []
+    receipt = None
+    executed = 0
+    elapsed = 0.0
+    exit_code = None
+    failure = None
+    details = {}
+    scenario_counts = {}
+    nu6_policy = None
+    nu61_policy = None
+    nu61_accounting = None
+    nu62_policy = None
+    nu62_inherited_profile = None
+    public_counts = {}
+    nu61_policy_counts = {}
+    nu62_policy_counts = {}
+    nu61_profile_controls = 0
+    mainnet_funding_initializations = 0
+    pool_families = {}
+    try:
+        if prerequisite is not None:
+            raise BuildBlocked(prerequisite)
+        if module == "unsupported":
+            raise FileNotFoundError(spec["reason"])
+        profile = root / spec["document"]
+        inputs = [identity(root / "profiles/execution.json"), *bound_profile(root, profile)]
+        if module == "seeded":
+            inputs.extend(bound_profile(root, root / "profiles/test-maturity101-at-200.json"))
+        worker_dir = root / "lean/.lake/build/bin"
+        if module == "historical":
+            if assets is None or archives is None:
+                raise FileNotFoundError("historical lane requires --inputs and original --source-archives (default INPUTS/sources)")
+            corpus = (replay.corpus if replay is not None else root / spec["repoCorpus"] if "repoCorpus" in spec
+                      else assets / "corpora" / spec["corpus"])
+            before = load_json(corpus / "manifest.json")
+            inputs += [identity(corpus / path) for path in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl")]
+            profile_data = load_json(profile)
+            params = assets / "parameters"
+            for entry in profile_data["parameters"]:
+                bound = identity(params / entry["name"])
+                require(bound["sha256"] == entry["sha256"] and bound["bytes"] == entry["bytes"], "parameter pin mismatch")
+                inputs.append(bound)
+            for entry in profile_data["sources"]:
+                upstream = "zebra" if entry["role"] == "canopy" else "zcash"
+                bound = identity(archives / f"{upstream}-{entry['revision']}.tar.gz")
+                require(bound["sha256"] == entry["archiveSha256"], "historical source archive pin mismatch")
+                inputs.append(bound)
+            adapter = assets / "bin/historical-era-modern"
+            legacy = assets / "bin/historical-era-legacy"
+            canopy = (assets / "bin/historical-canopy-reference" if replay is not None else
+                      target_dir(root / "crates/offline-native") / "release/historical-canopy-reference")
+            worker = worker_dir / "historical_worker"
+            all_paths = [runner, adapter, legacy, worker]
+            if spec["canopyOracle"]:
+                all_paths.append(canopy)
+            binaries = [identity(item, executable=True) for item in all_paths]
+            full = replay is None and spec.get("qualification") == "full"
+            end = (replay.end if replay is not None else 0 if spec.get("qualification") == "genesis-only"
+                   else before["lastHeight"])
+            activations = profile_data["consensus"]["activations"]
+            cutoff = activations.get("nu6_3")
+            require(cutoff is None or end < cutoff, "historical replay extends into unsupported NU6.3")
+            if spec.get("corpus") == "nu61" and full:
+                nu61, nu62 = activations.get("nu6_1"), activations.get("nu6_2")
+                require(spec["canopyOracle"] and type(nu61) is int and type(nu62) is int
+                        and nu61 <= end == nu62 - 1,
+                        "NU6.1 qualification requires continuous history through the last pre-NU6.2 block")
+            if spec.get("corpus") == "nu62" and full:
+                nu62, nu63 = activations.get("nu6_2"), activations.get("nu6_3")
+                require(spec["canopyOracle"] and type(nu62) is int and type(nu63) is int
+                        and nu62 <= end == nu63 - 1,
+                        "NU6.2 qualification requires every supported block through its explicit NU6.3 boundary")
+            require(end <= before["lastHeight"], "requested endpoint exceeds the supplied corpus")
+            fuzz = 60 if full and not spec["canopyOracle"] else 0
+            spec = {**spec, "fuzzRequired": fuzz > 0, "canopyHeight": activations["canopy"], "nu5Height": activations["nu5"]}
+            if spec.get("corpus") == "nu5-sprout":
+                spec.update({"coinbaseMaturity": profile_data["consensus"]["subsidy"]["coinbaseMaturity"],
+                             "activations": activations})
+            if spec.get("corpus") == "nu6" and full:
+                observer = worker_dir / "historical_policy_observer"
+                binaries.append(identity(observer, executable=True))
+                nu6_policy, public_counts, policy_files, policy_inputs = qualify_policy(
+                    root, work / "policy", observer, canopy, profile, corpus / "prefix.index.jsonl")
+                evidence.extend(policy_files)
+                inputs.extend(policy_inputs)
+                pool_families, pool_evidence, pool_binaries, pool_input = qualify_pool_fold(
+                    root, work / "accounting", worker_dir / POOL_FOLD_LEAN, canopy.with_name(POOL_FOLD_ZEBRA))
+                binaries.extend(pool_binaries)
+                evidence.extend(pool_evidence)
+                inputs.append(pool_input)
+            if spec.get("corpus") == "nu61" and full:
+                observer = worker_dir / "historical_policy_observer"
+                accounting_probe = canopy.with_name(POOL_FOLD_ZEBRA)
+                binaries.extend((identity(observer, executable=True), identity(accounting_probe, executable=True)))
+                nu61_policy, nu61_policy_counts, policy_files, policy_inputs = qualify_nu61_policy(
+                    root, work / "policy", observer, canopy, profile, corpus / "prefix.index.jsonl")
+                mainnet_profile = root / "profiles/zcash-historical-mainnet-v2.json"
+                nu61_profile_controls, profile_evidence = qualify_nu61_profiles(
+                    work / "profile-controls", canopy, profile, mainnet_profile, corpus / "prefix.index.jsonl")
+                inputs.append(identity(mainnet_profile))
+                nu61_accounting, component_evidence = observe_nu61_accounting_component(
+                    work / "accounting", accounting_probe)
+                evidence.extend([*policy_files, *profile_evidence, *component_evidence])
+                inputs.extend(policy_inputs)
+            if spec.get("corpus") == "nu62" and full:
+                observer = worker_dir / "historical_policy_observer"
+                inherited = root / "profiles/configured-regtest-nu61.json"
+                inherited_inputs = bound_profile(root, inherited)
+                nu62_inherited_profile = inherited_inputs[0]
+                inputs.extend(inherited_inputs)
+                inputs.extend(identity(corpus.with_name("nu61") / path)
+                              for path in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
+                binaries.append(identity(observer, executable=True))
+                nu62_policy, nu62_policy_counts, policy_files, policy_inputs = qualify_nu62_policy(
+                    root, work / "policy", observer, canopy, profile, corpus / "prefix.index.jsonl")
+                evidence.extend(policy_files)
+                inputs.extend(policy_inputs)
+                mainnet_funding_initializations, profile_evidence = qualify_mainnet_funding_profiles(
+                    work / "mainnet-profile-controls", canopy, root / MAINNET_PROFILE)
+                evidence.extend(profile_evidence)
+            argv = [str(runner), "history-verify" if full else "history-replay", "--root", str(root), "--profile", str(profile),
+                    "--corpus", str(corpus), "--adapter", str(adapter), "--legacy-adapter", str(legacy), "--worker", str(worker),
+                    "--params", str(params), "--source-archives", str(archives), "--output", str(work / "runtime"),
+                    "--deadline-secs", str(replay.seconds if replay else 3600),
+                    "--fuzz-seconds", str(fuzz), "--stop-height", str(end)]
+            if spec["canopyOracle"]:
+                argv += ["--canopy-adapter", str(canopy)]
+            if replay is not None:
+                if sys.platform != "linux":
+                    raise FileNotFoundError("operational replay requires the Linux whole-job supervisor")
+                if replay.retention == "compact":
+                    argv += ["--measure-io"]
+                supervisor = root / "scripts/measure_mainnet_stage.py"
+                inputs.append(identity(supervisor))
+                argv = [sys.executable, "-I", "-B", str(supervisor), "--work-root", str(work / "runtime"),
+                        "--corpus-root", str(corpus), "--memory-limit-gib", str(replay.memory),
+                        str(work), "replay", str(replay.disk), str(replay.reserve), str(replay.seconds + 60), *argv]
+        elif module == "offline":
+            worker = worker_dir / offline_exchange.WORKER
+            probe = worker_dir / offline_exchange.CONTEXT_PROBE
+            binaries = [identity(p, executable=True) for p in (offline, worker, probe)]
+            argv = [str(offline), str(profile), str(worker), str(probe), str(work / "runtime")]
+        else:
+            binaries = [identity(runner, executable=True)]
+            argv = [str(runner), module + "-check", "--output", str(work / "runtime")]
+        invocation = work / "invocation.json"
+        with invocation.open("x") as stream:
+            json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
+                       "contractSha256": contract, "toolchains": toolchains}, stream, indent=2)
+        started = time.monotonic()
+        with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
+            if replay is not None:
+                exit_code = supervised_status(argv, root, out, err)
+            else:
+                exit_code = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err, check=False).returncode
+        elapsed = round(time.monotonic() - started, 6)
+        summary = work / "measurements/replay.json"
+        if replay and summary.is_file():
+            evidence.append(identity(summary))
+            metrics = load_json(summary)
+            require(metrics["stop"] is None, f"operational stop: {metrics['stop']}; {summary}")
+        require(exit_code == 0, f"process exited {exit_code}: {work / 'stderr.log'}")
+        runtime = work / "runtime"
+        if module == "historical":
+            executed, details = historical_counts(
+                runtime, corpus, spec, full=full, end=end, compact=bool(replay and replay.retention == "compact"),
+                nu6_policy=nu6_policy, nu61_policy=nu61_policy, nu61_accounting=nu61_accounting,
+                nu62_policy=nu62_policy, nu62_inherited_profile=nu62_inherited_profile,
+            )
+            receipt = identity(runtime / "qualification.json")
+            evidence.extend(identity(runtime / path) for path in ("events.jsonl", "input-files.jsonl", "retained-case.json", "identities.json", "identities-after.json"))
+            if spec.get("corpus") in ("nu5", "nu5-sprout") and full:
+                evidence.append(identity(runtime / "logs/primary-modern-primitives.stdout.raw"))
+                for component in ("orchardAnchors", "orchardNullifiers"):
+                    evidence.append(identity(runtime / "snapshots/primary" / f"{end:010d}-accepted" / "candidate" / f"{component}.jsonl"))
+            if spec.get("corpus") == "nu5" and full:
+                evidence.append(identity(runtime / "logs/primary-primitives.stdout.raw"))
+            if spec.get("corpus") == "nu5-sprout" and full:
+                focus = proof_provider_regression(canopy, profile, work, details["fundedSprout"])
+                evidence.extend(details.pop("fundedSproutEvidence"))
+                evidence.append(identity(focus))
+                details["nu5-groth16-classification"] = 1
+            if nu6_policy is not None:
+                details["nu6-public-parameters"] = public_counts["mainnet"] + public_counts["testnet"]
+                details["nu6PolicyObservedHeights"] = public_counts
+                evidence.extend(details.pop("nu6BoundEvidence"))
+                details.update(pool_families)
+            if nu61_policy is not None:
+                require(set(nu61_policy_counts) == {"configured-nu61"}
+                        and type(nu61_policy_counts["configured-nu61"]) is int
+                        and nu61_policy_counts["configured-nu61"] > 0,
+                        "NU6.1 policy qualification lacks its configured observation inventory")
+                details["nu61-policy-selection"] = nu61_policy_counts["configured-nu61"]
+                details["nu61-profile-validation"] = nu61_profile_controls
+                details["nu61PolicyObservedHeights"] = nu61_policy_counts
+                evidence.extend(details.pop("nu61BoundEvidence"))
+            if nu62_policy is not None:
+                require(set(nu62_policy_counts) == {"mainnet-nu62", "testnet-nu62", "configured-nu62"}
+                        and all(type(count) is int and count > 0 for count in nu62_policy_counts.values()),
+                        "NU6.2 policy qualification lacks configured and public parameter observations")
+                details["nu62-policy-selection"] = nu62_policy_counts["configured-nu62"]
+                details["nu62-public-parameters"] = (
+                    nu62_policy_counts["mainnet-nu62"] + nu62_policy_counts["testnet-nu62"]
+                )
+                details["nu62-mainnet-funding-initialization"] = mainnet_funding_initializations
+                details["nu62PolicyObservedHeights"] = nu62_policy_counts
+                evidence.extend(details.pop("nu62BoundEvidence"))
+        elif module == "offline":
+            executed, details = native_counts(runtime / "runtime.json", module)
+            receipt = identity(runtime / "runtime.json")
+            for role, bound in zip(("offline_worker", "offline_context_probe"), binaries[1:], strict=True):
+                observed = details["workers"][role]
+                require(observed["path"] == bound["path"] and observed["sha256"] == bound["sha256"],
+                        f"offline runtime used a different {role}")
+            evidence.extend(offline_configuration_receipt(profile, runtime, details, binaries[2]))
+        else:
+            executed, details = native_counts(runtime / "result.json", module)
+            receipt = identity(runtime / "result.json")
+            observed = details["artifacts"]["worker_process_counts"]
+            invoked = {}
+            for worker in observed.values():
+                if worker["invocations"]:
+                    require(not worker["changed_identity"] and worker["executable_sha256"],
+                            f"missing or changing executable identity: {worker['executable']}")
+                    actual = identity(Path(worker["executable"]), executable=True)
+                    require(actual["sha256"] == worker["executable_sha256"],
+                            f"runtime artifact differs from its observation: {actual['path']}")
+                    invoked[actual["path"]] = actual
+            require(len(invoked) >= 2, "runner did not record both actual candidate and provider launches")
+            binaries.extend(invoked.values())
+            if module == "context":
+                for gate in details["metadata"]["gates"]:
+                    bound = identity(Path(gate["evidence_path"]))
+                    require(bound["sha256"] == gate["sha256"], f"context gate changed: {gate['name']}")
+                    evidence.append(bound)
+            if module == "seeded":
+                campaign = details["metadata"]["fuzz"]
+                bound = identity(Path(campaign["path"]))
+                require(bound["sha256"] == campaign["sha256"], "seeded fuzz report changed")
+                evidence.append(bound)
+                fuzzers = [lane for lane in campaign["report"]["lanes"] if lane.get("instrumentation") == "rust-libfuzzer"]
+                require(len(fuzzers) == 2, "both instrumented seeded codec executions are required")
+                for lane in fuzzers:
+                    actual = identity(Path(lane["fuzzer_binary_path"]), executable=True)
+                    require(actual["sha256"] == lane["fuzzer_binary_sha256"], f"fuzzer changed: {lane['lane']}")
+                    binaries.append(actual)
+        if replay is None:
+            extra, test_executables, test_receipts = unit_gates(root, work, module, name)
+            binaries.extend(test_executables)
+            evidence.extend(test_receipts)
+            scenario_counts = scenario_receipts(required, {**observed_families(module, details), **extra})
+        for info in [*inputs, *binaries]:
+            require(identity(Path(info["path"])) == info, f"input changed during execution: {info['path']}")
+    except (FileNotFoundError, BuildBlocked) as error:
+        failure = str(error)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        failure = str(error)
+        if exit_code is None and argv:
+            exit_code = 126
+    row = seal_row(name, contract=contract, source=source, toolchains=toolchains, inputs=inputs,
+                   executables=binaries, command=argv, receipt=receipt, executions=executed, exit_code=exit_code, failure=failure)
+    row["elapsedSeconds"] = elapsed
+    row["workload"] = "historical-replay" if replay is not None else "bounded-verification"
+    row["evidence"] = evidence
+    row["scenarios"] = scenario_counts
+    if receipt is not None:
+        row["detail"] = ({key: value for key, value in details.items() if key != "exactReport"}
+                         if module == "historical" else {"counts": details.get("counts", details.get("metadata", {}).get("families"))})
+    return row
+
+def required_control_rows(gate: str, control_scenarios: dict[str, list[dict]]) -> list[dict]:
+    rows = control_scenarios.get(gate)
+    require(isinstance(rows, list) and rows, f"{gate}: required control scenario is absent")
+    identifiers = set()
+    for row in rows:
+        require(isinstance(row, dict) and row.get("mode") == "control" and row.get("gate") == gate,
+                f"{gate}: scenario does not declare this mandatory control")
+        identifier = row.get("id")
+        families = row.get("required_families")
+        require(isinstance(identifier, str) and identifier and identifier not in identifiers,
+                f"{gate}: control scenario IDs must be present and unique")
+        require(isinstance(families, list) and families and all(isinstance(family, str) and family for family in families),
+                f"{identifier}: control scenario has no required result families")
+        identifiers.add(identifier)
+    return rows
+
+
+def historical_control_inputs(root: Path, assets: Path | None, archives: Path | None) -> list[dict]:
+    if assets is None or archives is None:
+        raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
+    inputs = []
+    for profile_name, corpus_name in (("zcash-historical-eras-regtest-v3.json", "fast"),
+                                      ("zcash-historical-canopy-pow-regtest-v4.json", "canopy"),
+                                      ("configured-regtest-nu6.json", "nu6")):
+        profile = root / "profiles" / profile_name
+        profile_data = load_json(profile)
+        inputs.extend(bound_profile(root, profile))
+        corpus = assets / "corpora" / corpus_name
+        inputs.extend(identity(corpus / item) for item in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
+        for parameter in profile_data["parameters"]:
+            pinned = identity(assets / "parameters" / parameter["name"])
+            require(pinned["sha256"] == parameter["sha256"] and pinned["bytes"] == parameter["bytes"],
+                    f"historical retention parameter pin mismatch: {parameter['name']}")
+            inputs.append(pinned)
+        for source in profile_data["sources"]:
+            upstream = "zebra" if source["role"] == "canopy" else "zcash"
+            pinned = identity(archives / f"{upstream}-{source['revision']}.tar.gz")
+            require(pinned["sha256"] == source["archiveSha256"],
+                    f"historical retention source archive pin mismatch: {source['revision']}")
+            inputs.append(pinned)
+    inputs.extend(identity(assets / item) for item in ("bin/historical-era-modern", "bin/historical-era-legacy"))
+    return inputs
+
+
+def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
+    inputs = [identity(root / "tools/qualification.py")]
+    inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate])
+    if gate == "historical-retention":
+        inputs.extend(historical_control_inputs(root, assets, archives))
+    return inputs
+
+
+def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: Path | None,
+                    archives: Path | None, canopy: Path, worker: Path, nu6_evidence: Path | None,
+                    nu62_evidence: Path | None) -> list[str]:
+    runtime = work / "runtime"
+    command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
+               "--output", str(runtime), gate]
+    if gate == "historical-retention":
+        if assets is None or archives is None:
+            raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
+        command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
+                    "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
+    if gate == "historical-adversarial":
+        if nu6_evidence is None or nu62_evidence is None:
+            raise FileNotFoundError("historical adversarial qualification requires current NU6 and NU6.2 runs")
+        pool = target_dir(root / "crates/offline-native") / f"release/{POOL_FOLD_ZEBRA}"
+        command += ["--pool-reference", str(pool), "--canopy-adapter", str(canopy),
+                    "--nu6-observation", str(nu6_evidence), "--nu62-observation", str(nu62_evidence)]
+    return command
+
+
+def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[str, list[dict]], runner: Path,
+                  assets: Path | None, archives: Path | None, prerequisite: str | None, contract: str,
+                  source: str, toolchains: dict, nu6_evidence: Path | None = None,
+                  nu62_evidence: Path | None = None) -> dict:
+    inputs, binaries, argv, evidence = [], [], [], []
+    receipt = None
+    executed = 0
+    elapsed = 0.0
+    exit_code = None
+    failure = None
+    scenario_counts = {}
+    details = {}
+    try:
+        required = required_control_rows(gate, control_scenarios)
+        if prerequisite is not None:
+            raise BuildBlocked(prerequisite)
+        worker = root / "lean/.lake/build/bin/historical_worker"
+        canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
+        inputs = control_inputs(root, gate, assets, archives)
+        binaries = [identity(Path(sys.executable), executable=True)]
+        if gate == "historical-retention":
+            binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
+        if gate == "historical-adversarial":
+            if nu6_evidence is None or nu62_evidence is None:
+                raise FileNotFoundError("historical adversarial qualification requires current NU6 and NU6.2 runs")
+            inputs.extend((identity(nu6_evidence), identity(nu62_evidence)))
+            binaries.append(identity(target_dir(root / "crates/offline-native") / f"release/{POOL_FOLD_ZEBRA}", executable=True))
+            binaries.append(identity(canopy, executable=True))
+        argv = control_command(root, work, gate, runner=runner, assets=assets, archives=archives, canopy=canopy,
+                               worker=worker, nu6_evidence=nu6_evidence, nu62_evidence=nu62_evidence)
+        invocation = work / "invocation.json"
+        with invocation.open("x") as stream:
+            json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
+                       "contractSha256": contract, "toolchains": toolchains}, stream, indent=2)
+        started = time.monotonic()
+        with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
+            exit_code = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err, check=False).returncode
+        elapsed = round(time.monotonic() - started, 6)
+        evidence.extend(identity(work / path) for path in ("stdout.log", "stderr.log", "invocation.json"))
+        runtime = (work / "runtime").resolve(strict=True)
+        receipt = identity(runtime / "receipt.json")
+        details = load_json(runtime / "receipt.json")
+        artifacts = details.get("artifacts")
+        require(isinstance(artifacts, list), f"{gate}: structured receipt lacks retained control logs")
+        for artifact in artifacts:
+            artifact_path = Path(artifact["path"]).resolve(strict=True)
+            require(artifact_path.is_relative_to(runtime) and identity(artifact_path) == artifact,
+                    f"{gate}: structured receipt artifact changed or escaped its control output")
+            evidence.append(artifact)
+        families = details.get("families")
+        expected_families = CONTROL_GATES[gate]["families"]
+        require(exit_code == 0 and details.get("status") == "passed" and details.get("gate") == gate,
+                f"{gate}: control process did not issue a passing current receipt")
+        require(isinstance(families, dict) and set(families) == expected_families
+                and all(type(count) is int and count > 0 for count in families.values()),
+                f"{gate}: receipt does not contain every positive mandatory result family")
+        require(details.get("executions") == sum(families.values()) and isinstance(details.get("cases"), list)
+                and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
+                                             for case in details["cases"]),
+                f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == "historical-retention":
+            scope = details["cases"][0].get("scope")
+            require(scope == "configured Regtest only; no Mainnet validation claim",
+                    "historical-retention: receipt overstates or omits its reproduction scope")
+        executed = details["executions"]
+        scenario_counts = scenario_receipts(required, families)
+        for info in inputs:
+            require(identity(Path(info["path"])) == info, f"control input changed during execution: {info['path']}")
+        for info in binaries:
+            require(identity(Path(info["path"]), executable=True) == info,
+                    f"control executable changed during execution: {info['path']}")
+    except (FileNotFoundError, BuildBlocked) as error:
+        failure = str(error)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        failure = str(error)
+        if exit_code is None and argv:
+            exit_code = 126
+    row = seal_row(gate, contract=contract, source=source, toolchains=toolchains, inputs=inputs,
+                   executables=binaries, command=argv, receipt=receipt, executions=executed, exit_code=exit_code, failure=failure)
+    row["elapsedSeconds"] = elapsed
+    row["workload"] = "bounded-control"
+    row["evidence"] = evidence
+    row["scenarios"] = scenario_counts
+    if receipt is not None:
+        detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
+        if gate == "historical-retention":
+            detail["scope"] = next((case.get("scope") for case in details.get("cases") or [] if "scope" in case), None)
+        row["detail"] = detail
+    return row
+
+
+def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
+              control_scenarios: dict[str, list[dict]] | None, native_inputs: Path | None,
+              archives: Path | None, replay: Replay | None, contract: str, source: str, toolchains: dict) -> dict:
+    if control_scenarios is not None:
+        require(replay is None and isinstance(control_scenarios, dict),
+                "mandatory control gates are only valid for bounded verification")
+        require(set(control_scenarios) <= set(CONTROL_GATES),
+                f"unknown mandatory control gates: {sorted(set(control_scenarios) - set(CONTROL_GATES))}")
+        require(not set(selected) & set(CONTROL_GATES), "execution profile collides with mandatory control gate")
+    work.mkdir()
+    runner, offline, failures = build_native(root, work, selected, replay, control_scenarios)
+    rows = []
+    nu6_evidence = None
+    nu62_evidence = None
+    for name, spec in selected.items():
+        directory = work / name
+        directory.mkdir()
+        row = stage(root, directory, name, spec, runner=runner, offline=offline, assets=native_inputs, archives=archives,
+                    replay=replay, prerequisite=failures.get(spec["mode"]), required=scenarios.get(name, []),
+                    contract=contract, source=source, toolchains=toolchains)
+        rows.append(row)
+        if control_scenarios is not None and name == "configured-regtest-nu6" and row["status"] == "passed":
+            nu6_evidence = directory / "stage-observation.json"
+            with nu6_evidence.open("x", encoding="utf-8") as stream:
+                json.dump(row, stream, sort_keys=True)
+        if control_scenarios is not None and name == "configured-regtest-nu62" and row["status"] == "passed":
+            nu62_evidence = directory / "stage-observation.json"
+            with nu62_evidence.open("x", encoding="utf-8") as stream:
+                json.dump(row, stream, sort_keys=True)
+        diagnostic = f" — {row['failure']}" if row["failure"] else ""
+        print(f"{name}: {row['status']}, {row['executions']} executions{diagnostic}", flush=True)
+    if control_scenarios is not None:
+        for gate in CONTROL_GATES:
+            directory = work / gate
+            directory.mkdir()
+            row = control_stage(root, directory, gate, control_scenarios=control_scenarios, runner=runner,
+                                assets=native_inputs, archives=archives,
+                                prerequisite=failures.get("historical") if gate == "historical-retention" else None,
+                                contract=contract, source=source, toolchains=toolchains, nu6_evidence=nu6_evidence,
+                                nu62_evidence=nu62_evidence)
+            rows.append(row)
+            diagnostic = f" — {row['failure']}" if row["failure"] else ""
+            print(f"{gate}: {row['status']}, {row['executions']} executions{diagnostic}", flush=True)
+    if source_closure(root) != source:
+        raise ValueError("verification sources changed during execution; no current result promoted")
+    required_lanes = [*selected, *CONTROL_GATES] if control_scenarios is not None else selected
+    return write_report(work / "observations.json", required_lanes, rows)

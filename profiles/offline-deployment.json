@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "probe": {
+    "schema_version": 2,
+    "command": "offline_runtime_configuration",
+    "observations": {
+      "effective_upgrade_before_nu7": "upgrade",
+      "effective_upgrade_at_nu7": "upgrade"
+    }
+  },
+  "deployment": {
+    "profile_id": {"type": "text", "value": "zebra-7.1.0-offline-nu7-pow-testnet-v4"},
+    "network_name": {"type": "text", "value": "ZpoonOfflineNu7"},
+    "network_magic": {"type": "bytes4", "value": "5a503431"},
+    "proof_of_work_enabled": {"type": "bool", "value": true},
+    "allow_unshielded_coinbase_spends": {"type": "bool", "value": true},
+    "equihash_n": {"type": "u32", "value": 200},
+    "equihash_k": {"type": "u32", "value": 9},
+    "equihash_solution_bytes": {"type": "u32"},
+    "pow_limit_bits": {"type": "u32", "value": 545259519},
+    "predecessor_activation_height": {"type": "u32", "value": 1},
+    "nu7_activation_height": {"type": "u32", "value": 100},
+    "maximum_height": {"type": "u32", "value": 2147483647},
+    "slow_start_interval": {"type": "u32", "value": 0},
+    "pre_blossom_halving_interval": {"type": "u32", "value": 144},
+    "post_blossom_halving_interval": {"type": "u32"},
+    "coinbase_maturity": {"type": "u32", "value": 100},
+    "initial_nsm_zat": {"type": "u64", "value": 1000000000000},
+    "nsm_reissuance_deployment_height": {"type": "u32", "value": 100}
+  },
+  "backends": {
+    "worker": {
+      "id": "lean-native-offline-worker",
+      "role": "candidate ordered transition, complete required jobs, receipt finalization, header/context/arithmetic and full next-state construction"
+    },
+    "context_probe": {
+      "id": "lean-native-offline-context-probe",
+      "role": "independent protected Lean runtime-configuration export and scoped arithmetic observations"
+    },
+    "reference": {
+      "id": "pinned-zebra-full-commit",
+      "role": "independently executed full semantic and actual same-service contextual commit reference; shares underlying crypto/script libraries"
+    }
+  }
+}

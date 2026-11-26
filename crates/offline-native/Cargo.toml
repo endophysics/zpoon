@@ -1,0 +1,75 @@
+[package]
+name = "offline-native"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+default = ["fixture-factory"]
+fixture-factory = ["zebra-chain/internal-miner", "dep:equihash"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "offline-native"
+path = "src/main.rs"
+
+[[bin]]
+name = "historical-canopy-reference"
+path = "src/historical/main.rs"
+
+[[bin]]
+name = "historical-pool-fold-probe"
+path = "src/historical/pool_fold_probe.rs"
+
+[[bin]]
+name = "historical-nu5-fixture"
+path = "src/historical/nu5_fixture.rs"
+required-features = ["fixture-factory"]
+
+[dependencies]
+bellman = "=0.15.0"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+bincode = "=1.3.3"
+equihash = { version = "=0.3.1", features = ["solver"], optional = true }
+futures = "0.3"
+hex = "0.4"
+incrementalmerkletree = "=0.9.0"
+libzcash_script = { version = "=0.2.0", default-features = false }
+orchard = "=0.16.0"
+rand = "=0.10.3"
+sapling_crypto = { package = "sapling-crypto", version = "=0.9.0" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "=1.0.149"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tower = { version = "0.4", features = ["buffer", "util"] }
+validation-core = { path = "../validation-core" }
+zcash_primitives = { version = "=0.31.0", features = ["transparent-inputs", "non-standard-fees"] }
+zcash_protocol = "=0.11.0"
+zcash_script = "=0.6.0"
+zcash_transparent = "=0.11.0"
+zcash_note_encryption = "=0.5.1"
+zcash_proofs = { version = "=0.31.0", features = ["bundled-prover", "multicore"] }
+zebra-chain = { path = "../../vendor/zebra/zebra-chain", default-features = false, features = ["proptest-impl"] }
+zebra-consensus = { path = "../../vendor/zebra/zebra-consensus", default-features = false, features = ["fuzzing"] }
+zebra-node-services = { path = "../../vendor/zebra/zebra-node-services" }
+zebra-script = { path = "../../vendor/zebra/zebra-script", default-features = false }
+zebra-state = { path = "../../vendor/zebra/zebra-state", default-features = false, features = ["proptest-impl"] }
+zebra-test = { path = "../../vendor/zebra/zebra-test" }
+zip32 = "=0.3.0"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+debug = 0
+
+[lints.rust]
+unused_must_use = "deny"

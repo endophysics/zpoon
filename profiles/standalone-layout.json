@@ -1,0 +1,107 @@
+{
+  "$schema": "profile.schema.json",
+  "schema_version": 1,
+  "profile_id": "zebra-7.1.0-coinbase-layout-v1",
+  "profile_state": "immutable",
+  "role": "selected_default_for_declared_operation",
+  "source": {
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "release_label": "v7.1.0",
+    "source_paths": [
+      {
+        "path": "zebra-consensus/src/block/check.rs",
+        "sha256": "0ba111a6467abd9c698dc495ee21b27d33b683e60c20acc6ca30af875979bfb5"
+      },
+      {
+        "path": "zebra-chain/src/parameters/constants.rs",
+        "sha256": "cee7b0c58f32f01852f17aa8241a25c78bffd408844fd1c28e8d616af9f74634"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network.rs",
+        "sha256": "e4d766dec1b9cf7eeca712b82763d4e33d32b83b94793e16d7d2c07abd35a52c"
+      }
+    ]
+  },
+  "dependency_locks": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "4e9f52d0bc005150abbdab0dee04805e7436e90bd104c3d65ea8abe7e464b514",
+      "scope": "host and oracle wrapper dependency resolution"
+    },
+    {
+      "path": "vendor/zebra/Cargo.lock",
+      "sha256": "f6f0e146d5aa7e5bdf0bcbbdd1906486dd730dff829dacd2b68435e96473e480",
+      "scope": "pinned Zebra source dependency resolution"
+    },
+    {
+      "path": "lean/lake-manifest.json",
+      "sha256": "8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976",
+      "scope": "observed Lean dependency lock for the pinned Lean workspace"
+    }
+  ],
+  "build": {
+    "features": ["zebra-consensus/fuzzing", "zebra-chain/proptest-impl"],
+    "crypto_backends": ["candidate: none; Zcash.checkCoinbaseLayout is a pure raw-field predicate", "oracle operation: none; Zebra coinbase_is_first isolated scope does not invoke a cryptographic backend"],
+    "lean_toolchain": {
+      "identifier": "leanprover/lean4:v4.35.0",
+      "source_commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "distribution_sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
+      "distribution_hash_status": "observed Linux release bytes; independently matched after transfer; not an asserted publisher checksum",
+      "lock_path": "lean/lean-toolchain"
+    },
+    "adapter": {
+      "path": "crates/zebra-oracle",
+      "patch": "none",
+      "expected_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "authority": "The adapter must project raw fields only; it must not provide coinbase booleans or expected outcomes."
+    },
+    "execution_backends": [
+      {
+        "backend_id": "linux-x86_64-native-lean-worker",
+        "required": true,
+        "target": "Linux x86-64 native CPU",
+        "status": "not_yet_run",
+        "not_a_claim": "A local Darwin build or emulated container is not this backend's evidence."
+      }
+    ]
+  },
+  "network_routing": {
+    "canopy_boundaries": [
+      {"network": "mainnet", "activation_height": 1046400, "source": "vendor/zebra/zebra-chain/src/parameters/constants.rs"},
+      {"network": "testnet", "activation_height": 1028500, "source": "vendor/zebra/zebra-chain/src/parameters/constants.rs"}
+    ],
+    "unsupported_outcome": "UnsupportedProfileOrEra"
+  },
+  "capabilities": [
+    {
+      "capability_id": "ZEBRA.COINBASE_LAYOUT_V1",
+      "operation": "isolated_predicate",
+      "entry_point": {
+        "symbol": "zebra_consensus::block::check::coinbase_is_first",
+        "source_path": "zebra-consensus/src/block/check.rs",
+        "source_sha256": "cecf89ce3c9b4b9498d79803b6bf63df85219c4eb6a0ffb45d60570cc5336d51"
+      },
+      "authority": {
+        "input_fields": ["ordered transactions", "ordered transparent inputs", "32 raw previous-output hash bytes", "u32 previous-output index"],
+        "raw_field_authority": true,
+        "forbidden_reductions": ["is_coinbase flags", "candidate or oracle result fields", "deduplication", "reordering", "repair of malformed shapes", "dropping empty transaction or input lists"]
+      },
+      "input_contract": "A lossless projected BlockView. A null prevout is exactly 32 zero hash bytes and UInt32.max index. The predicate does not parse Zcash wire bytes or verify surrounding transaction/block validity.",
+      "applicability": {
+        "network": "predicate is network-independent; the profile does not thereby qualify a network validator",
+        "era": "predicate is era-independent; the profile does not thereby qualify an era validator",
+        "transaction_versions": "not inspected by the projected predicate",
+        "scope": "only empty/first/later null-prevout classification with fixed precedence"
+      },
+      "qualification": {"state": "requires_evidence", "evidence_ids": []},
+      "outcomes": {"accept": "ValidatedAccept", "reject": "ValidatedReject", "unsupported": "UnsupportedProfileOrEra"}
+    }
+  ],
+  "limitations": [
+    "This default selection is only for the isolated coinbase-layout predicate.",
+    "It is not a profile for raw Zcash decoding, contextual transaction checks, full block validation, node admission, chain state, proof verification, or historical validation.",
+    "No native Lean execution, comparison, control, or full-validation qualification is asserted by this file."
+  ],
+  "evidence_status": "declared_not_qualified"
+}

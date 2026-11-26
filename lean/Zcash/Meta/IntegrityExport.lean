@@ -1,0 +1,320 @@
+import Lean
+import Lean.Util.CollectAxioms
+
+/-!
+The integrity contract consumes this program's JSON, not pretty-printer output.
+It loads the requested compiled modules into a Lean environment and serializes the
+kernel declarations which are actually owned by their home modules.
+-/
+
+open Lean
+
+namespace Zcash.Meta.IntegrityExport
+
+private structure Arguments where
+  modules : Array Name
+  ownedPrefixes : Array String
+
+private def moduleName (text : String) : Except String Name :=
+  if text.isEmpty then
+    .error "module name must not be empty"
+  else
+    .ok text.toName
+
+private partial def parseArguments (arguments : List String) : Except String Arguments :=
+  go arguments #[] #[]
+where
+  go : List String → Array Name → Array String → Except String Arguments
+    | [], modules, prefixes =>
+        if modules.isEmpty then
+          .error "at least one --module MODULE is required"
+        else
+          let ownedPrefixes := if prefixes.isEmpty then #["Zcash"] else prefixes
+          .ok { modules, ownedPrefixes }
+    | "--" :: rest, modules, prefixes =>
+        go rest modules prefixes
+    | "--module" :: module :: rest, modules, prefixes => do
+        go rest (modules.push (← moduleName module)) prefixes
+    | "--owned-prefix" :: ownedPrefix :: rest, modules, prefixes =>
+        if ownedPrefix.isEmpty then
+          .error "--owned-prefix must not be empty"
+        else
+          go rest modules (prefixes.push ownedPrefix)
+    | flag :: _, _, _ =>
+        .error s!"unknown or incomplete argument {flag}; expected --module MODULE or --owned-prefix PREFIX"
+
+private def matchesPrefix (head value : String) : Bool :=
+  value == head || value.startsWith (head ++ ".")
+
+private def isOwnedModule (prefixes : Array String) (moduleName : Name) : Bool :=
+  prefixes.any fun head => matchesPrefix head moduleName.toString
+
+private def homeModule? (environment : Environment) (name : Name) : Option Name := do
+  let index ← environment.getModuleIdxFor? name
+  environment.header.moduleNames[index]?
+
+private def isOwnedDeclaration (environment : Environment) (prefixes : Array String) (name : Name) : Bool :=
+  (homeModule? environment name).any (isOwnedModule prefixes)
+
+private partial def nameJson : Name → Json
+  | .anonymous => .null
+  | .str parent text =>
+      .mkObj [("str", .arr #[nameJson parent, .str text])]
+  | .num parent value =>
+      .mkObj [("num", .arr #[nameJson parent, toJson value])]
+
+private partial def levelJson : Level → Json
+  | .zero => .mkObj [("zero", .null)]
+  | .succ level => .mkObj [("succ", levelJson level)]
+  | .max left right => .mkObj [("max", .arr #[levelJson left, levelJson right])]
+  | .imax left right => .mkObj [("imax", .arr #[levelJson left, levelJson right])]
+  | .param name => .mkObj [("param", nameJson name)]
+  | .mvar identifier => .mkObj [("mvar", nameJson identifier.name)]
+
+private def literalJson : Literal → Json
+  | .natVal value => .mkObj [("natVal", toJson value)]
+  | .strVal value => .mkObj [("strVal", .str value)]
+
+private def binderInfoText : BinderInfo → String
+  | .default => "default"
+  | .implicit => "implicit"
+  | .strictImplicit => "strictImplicit"
+  | .instImplicit => "instImplicit"
+
+private def namesJson (names : Array Name) : Json :=
+  .arr <| names.map fun name => .str name.toString
+
+private def sortedDistinct (names : Array Name) : Array Name :=
+  names.foldl (fun seen name => seen.insert name) ({} : NameSet) |>.toArray.qsort Name.lt
+
+private def wellFormedExpression (declaration : Name) (part : String) (expression : Expr) : IO Unit := do
+  if expression.hasMVar then
+    throw <| IO.userError s!"INTEGRITY_MALFORMED_MVAR: {declaration} {part} contains a metavariable"
+  if expression.hasFVar then
+    throw <| IO.userError s!"INTEGRITY_MALFORMED_FVAR: {declaration} {part} contains a free variable"
+
+private partial def expressionJson : Expr → Json
+  | .bvar index => .mkObj [("bvar", toJson index)]
+  | .fvar identifier => .mkObj [("fvar", nameJson identifier.name)]
+  | .mvar identifier => .mkObj [("mvar", nameJson identifier.name)]
+  | .sort level => .mkObj [("sort", levelJson level)]
+  | .const name levels =>
+      .mkObj [
+        ("const", nameJson name),
+        ("levels", .arr <| levels.toArray.map levelJson)
+      ]
+  | .app function argument =>
+      .mkObj [("app", .arr #[expressionJson function, expressionJson argument])]
+  | .lam _ domain body binderInfo =>
+      .mkObj [("lam", .mkObj [
+        ("type", expressionJson domain),
+        ("body", expressionJson body),
+        ("bi", .str (binderInfoText binderInfo))
+      ])]
+  | .forallE _ domain body binderInfo =>
+      .mkObj [("forallE", .mkObj [
+        ("type", expressionJson domain),
+        ("body", expressionJson body),
+        ("bi", .str (binderInfoText binderInfo))
+      ])]
+  | .letE _ type value body nondependent =>
+      .mkObj [("letE", .mkObj [
+        ("type", expressionJson type),
+        ("value", expressionJson value),
+        ("body", expressionJson body),
+        ("nondep", toJson nondependent)
+      ])]
+  | .lit literal => .mkObj [("lit", literalJson literal)]
+  | .mdata _ expression => expressionJson expression
+  | .proj typeName index value =>
+      .mkObj [("proj", .mkObj [
+        ("typeName", nameJson typeName),
+        ("idx", toJson index),
+        ("struct", expressionJson value)
+      ])]
+
+private partial def premisesJson (position : Nat) (type : Expr) : Array Json :=
+  match type with
+  | .forallE _ domain body binderInfo =>
+      #[.mkObj [
+        ("position", toJson position),
+        ("binder_info", .str (binderInfoText binderInfo)),
+        ("type", expressionJson domain)
+      ]] ++ premisesJson (position + 1) body
+  | _ => #[]
+
+private def declarationKind : ConstantInfo → String
+  | .defnInfo _ => "defn"
+  | .thmInfo _ => "thm"
+  | .axiomInfo _ => "axiom"
+  | .opaqueInfo _ => "opaque"
+  | .quotInfo _ => "quot"
+  | .inductInfo _ => "induct"
+  | .ctorInfo _ => "ctor"
+  | .recInfo _ => "recursor"
+
+private def semanticBody? : ConstantInfo → Option Expr
+  | .defnInfo value => some value.value
+  | .opaqueInfo value => some value.value
+  | _ => none
+
+private def allBody? (information : ConstantInfo) : Option Expr :=
+  information.value? (allowOpaque := true)
+
+private def safetyJson (information : ConstantInfo) : Json :=
+  match information with
+  | .defnInfo value =>
+      .str <| match value.safety with
+        | .unsafe => "unsafe"
+        | .safe => "safe"
+        | .partial => "partial"
+  | _ => .null
+
+private def compilerLoweringOf? (environment : Environment) (name : Name) : Option Name := do
+  let source ← Lean.Compiler.isUnsafeRecName? name
+  match environment.find? source with
+  | some (.defnInfo definition) =>
+      if definition.safety == .safe then some source else none
+  | _ => none
+
+private def violationJson (code detail : String) : Json :=
+  .mkObj [("code", .str code), ("detail", .str detail)]
+
+private def runtimeViolations
+    (environment : Environment) (name : Name) (information : ConstantInfo) (axioms : Array Name) : Array Json :=
+  Id.run do
+    let mut violations := #[]
+    if information.isUnsafe then
+      violations := violations.push <| violationJson "unsafe_declaration" name.toString
+    if information.isPartial && (compilerLoweringOf? environment name).isNone then
+      violations := violations.push <| violationJson "partial_declaration" name.toString
+    if let some implementation := Lean.Compiler.getImplementedBy? environment name then
+      violations := violations.push <| violationJson "implemented_by" implementation.toString
+    if (Lean.getExternAttrData? environment name).isSome then
+      violations := violations.push <| violationJson "extern" name.toString
+    if information.type.hasSorry || (allBody? information).any Expr.hasSorry then
+      violations := violations.push <| violationJson "sorry_or_admit" name.toString
+    if axioms.contains ``sorryAx then
+      violations := violations.push <| violationJson "transitive_sorry_or_admit" name.toString
+    violations
+
+private def directDependencies (expression : Expr) : Array Name :=
+  sortedDistinct expression.getUsedConstants
+
+private def actualAxioms (environment : Environment) (name : Name) : IO (Array Name) := do
+  let axioms ← Lean.Core.CoreM.toIO' (collectAxioms name)
+    { fileName := "Zcash.Meta.IntegrityExport", fileMap := default }
+    { env := environment }
+  pure <| Array.qsort axioms Name.lt
+
+private def visibility (name : Name) : String :=
+  if isPrivateName name then "private"
+  else if name.isInternalDetail || name.hasMacroScopes then "generated"
+  else "public"
+
+private def declarationJson
+    (environment : Environment) (prefixes : Array String) (name : Name) (information : ConstantInfo) : IO Json := do
+  wellFormedExpression name "type" information.type
+  if let some body := semanticBody? information then
+    wellFormedExpression name "definition body" body
+  if let some body := allBody? information then
+    wellFormedExpression name "kernel body" body
+  let axioms ← actualAxioms environment name
+  let typeDependencies := directDependencies information.type
+  let bodyDependencies := (semanticBody? information).map directDependencies |>.getD #[]
+  let semanticDependencies := sortedDistinct (typeDependencies ++ bodyDependencies)
+  let ownedDependencies := semanticDependencies.filter (isOwnedDeclaration environment prefixes)
+  let violations := runtimeViolations environment name information axioms
+  let implementedBy := (Lean.Compiler.getImplementedBy? environment name).map (fun n => .str n.toString) |>.getD .null
+  let loweringOf := (compilerLoweringOf? environment name).map (fun n => .str n.toString) |>.getD .null
+  let body := (semanticBody? information).map expressionJson |>.getD .null
+  let home := (homeModule? environment name).map (fun n => .str n.toString) |>.getD .null
+  pure <| .mkObj [
+    ("name", nameJson name),
+    ("name_text", .str name.toString),
+    ("kind", .str (declarationKind information)),
+    ("home_module", home),
+    ("visibility", .str (visibility name)),
+    ("level_params", .arr <| information.levelParams.toArray.map nameJson),
+    ("type", expressionJson information.type),
+    ("premises", .arr <| premisesJson 0 information.type),
+    ("body", body),
+    ("dependencies", .mkObj [
+      ("type", namesJson typeDependencies),
+      ("body", namesJson bodyDependencies),
+      ("semantic", namesJson semanticDependencies),
+      ("owned", namesJson ownedDependencies)
+    ]),
+    ("axioms", namesJson axioms),
+    ("compiler", .mkObj [
+      ("unsafe", toJson information.isUnsafe),
+      ("partial", toJson information.isPartial),
+      ("safety", safetyJson information),
+      ("implemented_by", implementedBy),
+      ("extern", toJson (Lean.getExternAttrData? environment name).isSome),
+      ("compiler_lowering_of", loweringOf)
+    ]),
+    ("integrity_violations", .arr violations)
+  ]
+
+private def importJson (imported : Import) : Json :=
+  .mkObj [
+    ("module", .str imported.module.toString),
+    ("import_all", toJson imported.importAll),
+    ("exported", toJson imported.isExported),
+    ("meta", toJson imported.isMeta)
+  ]
+
+private def modulesJson (environment : Environment) (prefixes : Array String) : Json := Id.run do
+  let mut entries : Array (String × Json) := #[]
+  for index in [0:environment.header.moduleNames.size] do
+    let moduleName := environment.header.moduleNames[index]!
+    if isOwnedModule prefixes moduleName then
+      let imports := environment.header.moduleData[index]?.map (fun data => data.imports) |>.getD #[]
+      entries := entries.push (moduleName.toString, .mkObj [
+        ("module", .str moduleName.toString),
+        ("imports", .arr <| imports.map importJson)
+      ])
+  .arr <| (entries.qsort fun left right => left.1 < right.1).map Prod.snd
+
+private unsafe def loadEnvironment (modules : Array Name) : IO Environment := do
+  Lean.enableInitializersExecution
+  Lean.importModules (loadExts := true)
+    (modules.map fun module => ({ module, importAll := true } : Import)) {}
+
+private unsafe def exportInventory (arguments : Arguments) : IO Json := do
+  let environment ← loadEnvironment arguments.modules
+  let constants :=
+    (environment.toKernelEnv.constants.toList.toArray
+      |>.filter fun (name, _) => isOwnedDeclaration environment arguments.ownedPrefixes name)
+      |>.qsort fun (left, _) (right, _) => Name.lt left right
+  let declarations ← constants.mapM fun (name, information) =>
+    declarationJson environment arguments.ownedPrefixes name information
+  let mut violations := #[]
+  for declaration in declarations do
+    let name := Json.getObjValD declaration "name_text"
+    let entries := Json.getObjValD declaration "integrity_violations"
+    for entry in (Json.getArr? entries).toOption.getD #[] do
+      violations := violations.push <| .mkObj [
+        ("declaration", name),
+        ("violation", entry)
+      ]
+  pure <| .mkObj [
+    ("schema", .str "zpoon.integrity.lean-export.v1"),
+    ("toolchain", .mkObj [("lean", .str Lean.versionString)]),
+    ("requested_modules", .arr <| arguments.modules.map (fun name => .str name.toString)),
+    ("owned_prefixes", .arr <| arguments.ownedPrefixes.map .str),
+    ("modules", modulesJson environment arguments.ownedPrefixes),
+    ("declarations", .arr declarations),
+    ("integrity_violations", .arr violations)
+  ]
+
+unsafe def main (arguments : List String) : IO Unit := do
+  let parsed ← match parseArguments arguments with
+    | .ok parsed => pure parsed
+    | .error message => throw <| IO.userError s!"INTEGRITY_ARGUMENT_ERROR: {message}"
+  IO.println (← exportInventory parsed).compress
+
+end Zcash.Meta.IntegrityExport
+
+unsafe def main (args : List String) : IO Unit := Zcash.Meta.IntegrityExport.main args

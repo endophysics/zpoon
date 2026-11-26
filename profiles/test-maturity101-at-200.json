@@ -1,0 +1,269 @@
+{
+  "$schema": "profile.schema.json",
+  "schema_version": 1,
+  "profile_id": "zcash-seeded-test-maturity101-at-200-v2",
+  "profile_state": "immutable",
+  "role": "comparison_candidate",
+  "source": {
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "release_label": "v7.1.0",
+    "source_paths": [
+      {
+        "path": "zebra-state/src/service/check/utxo.rs",
+        "sha256": "d30e9793ac7daee369b9871e83b7037764a044edc7f0799d5a4c21c3e9363384"
+      },
+      {
+        "path": "zebra-script/src/lib.rs",
+        "sha256": "8e3e24c4c68f464e628e25f722f68a6f5d7a8c37f4ea4562c8e060178e63fd97"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network/subsidy.rs",
+        "sha256": "6e17a1e16929b92798fd69f9118f10575a66714388588c6bf13d23ca8bf44e49"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network/testnet.rs",
+        "sha256": "101d93c9bc34343861e02953e7108a22a3b5d175120f7e5c02d0b9e54c2ef702"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network_upgrade.rs",
+        "sha256": "87c4eaa567f370c8abcee6c3ff1ce8ec273aa28f423df0245006c3fdd9ea294e"
+      },
+      {
+        "path": "zebra-chain/src/transaction/test_signing.rs",
+        "sha256": "8f78b718089d01f8c0630a447ab689dd65be6972947ed7e9a465c3f5e23aa96e"
+      },
+      {
+        "path": "zebra-rpc/src/methods/types/transaction.rs",
+        "sha256": "b0d6338831d0dbd929a08f441b6d95fc6d24a1b9fa11e97f2e9f67a4985c0d8f"
+      },
+      {
+        "path": "zebra-chain/src/block.rs",
+        "sha256": "c5093975e9e35eb6945f0bbc984d9f3599ed17e454202194b057be4a44142015"
+      },
+      {
+        "path": "zebra-chain/src/parameters/network/subsidy/check.rs",
+        "sha256": "e54ea88ec6c2eee7012f73b77deaa189de9998591fd17d9da88327e9e976d62d"
+      }
+    ]
+  },
+  "dependency_locks": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "4e9f52d0bc005150abbdab0dee04805e7436e90bd104c3d65ea8abe7e464b514",
+      "scope": "root host/oracle dependencies"
+    },
+    {
+      "path": "crates/context-oracle/Cargo.lock",
+      "sha256": "f23cdbdd31a10bd7b4cb650687c1b9d953ff29789504a5cfd0573ac8f73efcfb",
+      "scope": "supplied-context oracle and fixture dependencies"
+    },
+    {
+      "path": "crates/seeded-provider/Cargo.lock",
+      "sha256": "a742d5d037dae0aadce633aabdf4b4cb5fa0180de6e40dcc0eba9a1f6906e039",
+      "scope": "isolated seeded real transparent script and bundled SQLite dependencies"
+    },
+    {
+      "path": "vendor/zebra/Cargo.lock",
+      "sha256": "f6f0e146d5aa7e5bdf0bcbbdd1906486dd730dff829dacd2b68435e96473e480",
+      "scope": "pinned source authority"
+    },
+    {
+      "path": "lean/lake-manifest.json",
+      "sha256": "8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976",
+      "scope": "pinned Lean core/Std; no external Lean packages"
+    }
+  ],
+  "build": {
+    "features": [
+      "zebra-chain/proptest-impl",
+      "zebra-consensus/fuzzing",
+      "zebra-script/default-features=false",
+      "zebra-state/default-features=false",
+      "zebra-rpc/default-features=false",
+      "rusqlite=0.37.0/bundled"
+    ],
+    "crypto_backends": [
+      "actual Zebra CachedFfiTransaction bundled C++ transparent interpreter",
+      "sha2=0.10 SHA256; explicit foreign primitive soundness contract, no unchecked Lean axiom",
+      "genuine signed P2PKH and SHA256 hashlock fixtures; seeded parents are not authenticated chain history"
+    ],
+    "lean_toolchain": {
+      "identifier": "leanprover/lean4:v4.35.0",
+      "source_commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "distribution_sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
+      "distribution_hash_status": "observed Linux release bytes; not an asserted publisher checksum",
+      "lock_path": "lean/lean-toolchain"
+    },
+    "adapter": {
+      "path": "crates/seeded-provider",
+      "patch": "none",
+      "expected_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "authority": "Lean alone prepares/finalizes/checks commit and undo. Host retains exact raw projections, invokes actual required primitives, and commits durable append-only SQLite views under full parent+generation CAS. No source resolver access is invented."
+    },
+    "execution_backends": [
+      {
+        "backend_id": "linux-x86_64-native-lean-seeded-sqlite-v2",
+        "required": true,
+        "target": "Linux x86-64 native CPU",
+        "status": "requires_source_bound_evidence",
+        "not_a_claim": "Darwin runtime smoke, seeded fixture construction and preliminary/supplied-context evidence do not qualify seeded."
+      }
+    ]
+  },
+  "network_routing": {
+    "routing_kind": "configured_regtest",
+    "network": "regtest",
+    "network_byte": 2,
+    "nu5_activation_height": 1,
+    "slow_start_interval": 0,
+    "pre_blossom_halving_interval": 144,
+    "package": 1,
+    "maturity_schedule": [
+      {
+        "activation_height": 0,
+        "minimum_blocks": 100
+      },
+      {
+        "activation_height": 200,
+        "minimum_blocks": 101
+      }
+    ],
+    "unsupported_outcome": "UnsupportedProfileOrEra"
+  },
+  "capabilities": [
+    {
+      "capability_id": "PRIVATE.seeded.MATURITY101",
+      "operation": "contextual_transaction_check",
+      "entry_point": {
+        "symbol": "zebra_state::check::transparent_coinbase_spend",
+        "source_path": "zebra-state/src/service/check/utxo.rs",
+        "source_sha256": "e165110675ff77ec5e4144527c63b564e43de69f568349bdf50e0dd2206306f5"
+      },
+      "authority": {
+        "input_fields": [
+          "exact original authorization-bearing v4/v5 raw transaction bytes and field-for-field SDK projection",
+          "explicit immutable parent outpoints, values, scripts and creation context",
+          "explicit configured network, candidate height, complete plan binding and ordered previous outputs"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-provided state or block validity bits",
+          "transaction id substituted for original authorizing bytes",
+          "arbitrary script flags or silently repaired projection",
+          "infrastructure failure counted as semantic rejection",
+          "unavailable private state resolver claimed as a full-state oracle"
+        ]
+      },
+      "input_contract": "Private offline experiment only: maturity100 before candidate height200; maturity101 at height200 and afterward. The pinned unchanged Zebra helper remains100 and is deliberately a baseline comparator, not authority for the private postactivation policy.",
+      "applicability": {
+        "network": "configured Regtest, NU5 activated at height1, no later upgrade configured",
+        "era": "candidate heights1 through2147483647 subject to each unchanged helper domain",
+        "transaction_versions": "transparent-only v4/v5; original full SDK bytes retained",
+        "scope": "Preactivation equivalence to baseline; deliberate age100 rejection from candidate height200; age101 acceptance and crossactivation rollback proved/exercised against the owned private rule. No public-network compatibility or deployment claim."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "incomplete_context": "IncompleteContext",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.seeded.REGTEST_SUBSIDY",
+      "operation": "contextual_transaction_check",
+      "entry_point": {
+        "symbol": "block_subsidy; Block::transaction_fees; subsidy_is_valid; miner_fees_are_valid",
+        "source_path": "zebra-chain/src/parameters/network/subsidy.rs",
+        "source_sha256": "6e17a1e16929b92798fd69f9118f10575a66714388588c6bf13d23ca8bf44e49"
+      },
+      "authority": {
+        "input_fields": [
+          "exact original authorization-bearing v4/v5 raw transaction bytes and field-for-field SDK projection",
+          "explicit immutable parent outpoints, values, scripts and creation context",
+          "explicit configured network, candidate height, complete plan binding and ordered previous outputs"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-provided state or block validity bits",
+          "transaction id substituted for original authorizing bytes",
+          "arbitrary script flags or silently repaired projection",
+          "infrastructure failure counted as semantic rejection",
+          "unavailable private state resolver claimed as a full-state oracle"
+        ]
+      },
+      "input_contract": "Configured slow-start0/pre-Blossom-halving144/Blossom1 gives floor(625000000 / 2^floor((height+1)/288)) at height>=1; fees use exact ordered previous outputs and individual transaction amounts.",
+      "applicability": {
+        "network": "configured Regtest, NU5 activated at height1, no later upgrade configured",
+        "era": "candidate heights1 through2147483647 subject to each unchanged helper domain",
+        "transaction_versions": "transparent-only v4/v5; original full SDK bytes retained",
+        "scope": "Named public subsidy/fee/reward helpers only. No NU7 additional issuance, funding stream, shielded accounting or complete block validation claim."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "incomplete_context": "IncompleteContext",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    },
+    {
+      "capability_id": "ZEBRA.seeded.TRANSPARENT_AUTH",
+      "operation": "contextual_transaction_check",
+      "entry_point": {
+        "symbol": "CachedFfiTransaction::new; CachedFfiTransaction::is_valid",
+        "source_path": "zebra-script/src/lib.rs",
+        "source_sha256": "8e3e24c4c68f464e628e25f722f68a6f5d7a8c37f4ea4562c8e060178e63fd97"
+      },
+      "authority": {
+        "input_fields": [
+          "exact original authorization-bearing v4/v5 raw transaction bytes and field-for-field SDK projection",
+          "explicit immutable parent outpoints, values, scripts and creation context",
+          "explicit configured network, candidate height, complete plan binding and ordered previous outputs"
+        ],
+        "raw_field_authority": true,
+        "forbidden_reductions": [
+          "host-provided state or block validity bits",
+          "transaction id substituted for original authorizing bytes",
+          "arbitrary script flags or silently repaired projection",
+          "infrastructure failure counted as semantic rejection",
+          "unavailable private state resolver claimed as a full-state oracle"
+        ]
+      },
+      "input_contract": "Each required normal transparent input is checked by the actual bundled C++ script interpreter at NU5 with fixed P2SH|CHECKLOCKTIMEVERIFY flags and exact ordered previous outputs. SHA256 jobs run real sha2.",
+      "applicability": {
+        "network": "configured Regtest, NU5 activated at height1, no later upgrade configured",
+        "era": "candidate heights1 through2147483647 subject to each unchanged helper domain",
+        "transaction_versions": "transparent-only v4/v5; original full SDK bytes retained",
+        "scope": "External primitive implementation boundary, not a Lean proof of ECDSA/SHA256/C++ correctness. Complete owned planning and result coverage remain independently checked by Lean. No full transaction or block authentication claim beyond these required transparent inputs."
+      },
+      "qualification": {
+        "state": "requires_evidence",
+        "evidence_ids": []
+      },
+      "outcomes": {
+        "accept": "ValidatedAccept",
+        "reject": "ValidatedReject",
+        "incomplete_context": "IncompleteContext",
+        "unsupported": "UnsupportedProfileOrEra"
+      }
+    }
+  ],
+  "limitations": [
+    "Intentional noncryptographic PRIVATE protocol variation; never route public mainnet/testnet or baseline operations to this package. Reference maturity compatibility is claimed only before activation, and postactivation divergence is required.",
+    "seeded is a seeded transparent UTXO/plan/atomic-storage kernel, not a full Zcash node, complete block validator or authenticated history implementation.",
+    "Only public unchanged helpers listed above are Zebra differential authority; ordered state behavior uses an explicitly independent seeded model and owned refinement laws.",
+    "Authorizing v5 bytes are bound separately from txid; a same-txid witness mutation must fail actual script verification.",
+    "Immutable historical/fork views retain creation epochs; active undo restores logical state while increasing the epoch to prevent ABA.",
+    "Transparent-only v4/v5, configured Regtest NU5, and the stated source helper domains only; later eras/shielded state remain unsupported.",
+    "Profile declarations never promote coverage; current source-bound strict Linux/runtime/proof evidence is required."
+  ],
+  "evidence_status": "declared_not_qualified"
+}

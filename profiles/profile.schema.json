@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zcash-lean:oracle-profile:1",
+  "title": "Immutable Zcash oracle operation profile",
+  "description": "A profile declares only operations with their own authority, applicability, locks, and evidence. Declaring a capability is not qualification evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "profile_id", "profile_state", "role", "source", "dependency_locks", "build", "network_routing", "capabilities", "limitations", "evidence_status"],
+  "properties": {
+    "$schema": {"const": "profile.schema.json"},
+    "schema_version": {"const": 1},
+    "profile_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$"},
+    "generated_by": {"type": "string"},
+    "profile_state": {"const": "immutable"},
+    "role": {"enum": ["selected_default_for_declared_operation", "historical_candidate", "comparison_candidate"]},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "revision", "release_label", "source_paths"],
+      "properties": {
+        "repository": {"type": "string", "format": "uri"},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "release_label": {"type": "string"},
+        "source_paths": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["path", "sha256"], "properties": {"path": {"type": "string"}, "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}}, "additionalProperties": false}}
+      }
+    },
+    "dependency_locks": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["path", "sha256", "scope"], "properties": {"path": {"type": "string"}, "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}, "scope": {"type": "string"}}, "additionalProperties": false}},
+    "build": {"type": "object", "required": ["features", "crypto_backends", "adapter", "execution_backends"], "properties": {"features": {"type": "array", "items": {"type": "string"}}, "crypto_backends": {"type": "array", "items": {"type": "string"}}, "lean_toolchain": {"type": "object"}, "adapter": {"type": "object"}, "execution_backends": {"type": "array", "minItems": 1, "items": {"type": "object"}}}, "additionalProperties": false},
+    "network_routing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["canopy_boundaries", "unsupported_outcome"],
+          "properties": {
+            "canopy_boundaries": {"type": "array", "minItems": 2, "items": {"type": "object"}},
+            "unsupported_outcome": {"const": "UnsupportedProfileOrEra"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["routing_kind", "network", "network_byte", "nu5_activation_height", "slow_start_interval", "pre_blossom_halving_interval", "package", "maturity_schedule", "unsupported_outcome"],
+          "properties": {
+            "routing_kind": {"const": "configured_regtest"},
+            "network": {"const": "regtest"},
+            "network_byte": {"const": 2},
+            "nu5_activation_height": {"const": 1},
+            "slow_start_interval": {"const": 0},
+            "pre_blossom_halving_interval": {"const": 144},
+            "package": {"enum": [0, 1]},
+            "maturity_schedule": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["activation_height", "minimum_blocks"],
+                "properties": {
+                  "activation_height": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+                  "minimum_blocks": {"type": "integer", "minimum": 1}
+                },
+                "additionalProperties": false
+              }
+            },
+            "unsupported_outcome": {"const": "UnsupportedProfileOrEra"}
+          },
+          "additionalProperties": false
+        },
+        {"$ref": "urn:zcash-lean:offline-routing:1"},
+        {
+          "type": "object",
+          "required": ["routing_kind", "network", "genesis_hash", "genesis_raw_sha256", "equihash_n", "equihash_k", "disable_pow", "upgrade_overrides", "maximum_height", "coinbase_maturity", "halving_interval", "unsupported_outcome"],
+          "properties": {
+            "routing_kind": {"const": "upstream_sprout_regtest"},
+            "network": {"const": "regtest"},
+            "genesis_hash": {"const": "029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327"},
+            "genesis_raw_sha256": {"const": "39027c4cbf5334007dfbc25dd359b42b711aea98c90e9833c9668a405c2037b1"},
+            "equihash_n": {"const": 48},
+            "equihash_k": {"const": 5},
+            "disable_pow": {"const": false},
+            "upgrade_overrides": {"type": "array", "maxItems": 0},
+            "maximum_height": {"const": 103},
+            "coinbase_maturity": {"const": 100},
+            "halving_interval": {"const": 150},
+            "unsupported_outcome": {"const": "UnsupportedProfileOrEra"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "capabilities": {"type": "array", "minItems": 1, "items": {"$ref": "urn:zcash-lean:operation-capability:1"}},
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "evidence_status": {"enum": ["not_yet_run", "declared_not_qualified", "qualified_for_declared_operation"]}
+  }
+}

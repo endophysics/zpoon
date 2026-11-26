@@ -1,0 +1,17 @@
+{
+  "id": "historical-short-window-difficulty",
+  "status": "unresolved",
+  "scope": "Configured full-PoW Regtest with Canopy activation 10; not applicable to Mainnet or the complete-context Canopy 30 fixture.",
+  "reason": "Pinned original zcashd and Zebra differ on contextual difficulty with a partial 17-block averaging plus 11-block median-time window. Preserve the partial-window difficulty disagreement; do not disable contextual checks or change parameters to turn the failure into acceptance.",
+  "reproducer": {
+    "profile": "fixtures/historical/short-canopy/profile.json",
+    "corpus": "fixtures/historical/short-canopy",
+    "height": 10,
+    "blockHash": "03f2565e27fe27b9cad2ac63d7255c697acedc3e1268738dd823216279df17e9",
+    "rawSha256": "f320c93743cc3066e207b7842c6e6539c5d69075bf91451c649c95a40f2077b4",
+    "historicalPin": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+    "zebraPin": "e8db87eb69254e0d4eedd058eadd48bdfa09065a",
+    "operation": "Replay exact original genesis through block 10, bootstrap Zebra through parent 9, then compare source Commit of original block 10.",
+    "earlierObservation": "zcashd ProcessNewBlock accepted; pinned Zebra Commit rejected during contextual validation after semantic verification. No result for a rebuilt binary is asserted here."
+  }
+}

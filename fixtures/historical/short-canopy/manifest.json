@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "profileId": "zcash-historical-short-window-regtest-v3",
+  "profileSha256": "b2ec944b50079ccd0d44f249ab7876099ba346fee95a85151d9dacbd030d5f55",
+  "sourcePin": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+  "firstHeight": 0,
+  "lastHeight": 10,
+  "receivedAt": 1794952469,
+  "indexSha256": "696d6457a82697f7b3d3fa01bcfbff24ff5012cd5e834495d1dadbc12d5d5af0",
+  "controlsSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "selectedSnapshots": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "generation": {
+    "source": "exact preserved original input bytes through the unsupported short-history Canopy candidate"
+  },
+  "coverage": {
+    "scope": "historical contextual disagreement reproducer; not an enabled profile"
+  }
+}

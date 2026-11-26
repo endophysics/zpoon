@@ -1,0 +1,869 @@
+"""Elaborated Lean integrity contracts.
+
+This module intentionally treats Lean's environment export as the semantic source.
+It neither parses theorem text nor hashes Lean source files.  ``check`` is read-only;
+``apply`` is the only function here which writes a selected contract.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from typing import Any, Iterable, Mapping, Sequence
+
+
+CONTRACT_SCHEMA = "zpoon.integrity.contract.v1"
+LEAN_EXPORT_SCHEMA = "zpoon.integrity.lean-export.v1"
+
+# Primitive operation interfaces must remain below validation composition. These
+# are checked against Lean's elaborated .olean import graph, not source text.
+_PRIMITIVE_DEPENDENCY_RULES = (
+    {
+        "id": "primitive:no-composed-validation",
+        "from_prefix": "Zcash.Primitives",
+        "to_prefix": "Zcash.Validation",
+    },
+    {
+        "id": "primitive:no-chain-acceptance",
+        "from_prefix": "Zcash.Primitives",
+        "to_prefix": "Zcash.Chain",
+    },
+)
+
+_PRIMITIVE_INTERFACE_OWNERS = {
+    "Zcash.Primitives.Historical.Block": "Zcash.Primitives.Historical.Types",
+    "Zcash.Primitives.Historical.Job": "Zcash.Primitives.Historical.Types",
+    "Zcash.Primitives.Historical.Receipt": "Zcash.Primitives.Historical.Types",
+    "Zcash.Primitives.Historical.NativeBlockContext": "Zcash.Primitives.Historical",
+    "Zcash.Primitives.Historical.HistoricalPrimitives": "Zcash.Primitives.Historical",
+    "Zcash.Primitives.Historical.SourceNativeJob": "Zcash.Primitives.Historical",
+    "Zcash.Primitives.Offline.Input": "Zcash.Primitives.Offline.Types",
+    "Zcash.Primitives.Offline.PrimitiveContext": "Zcash.Primitives.Offline.Types",
+    "Zcash.Primitives.Offline.ReceiptFor": "Zcash.Primitives.Offline.Contracts",
+    "Zcash.Primitives.Offline.ConsensusCommitmentMismatch": "Zcash.Primitives.Offline.Contracts",
+}
+
+
+def primitive_dependency_policy() -> dict[str, list[dict[str, str]]]:
+    """Return the non-negotiable primitive-to-composed-validation boundary."""
+    return {"forbidden": [dict(rule) for rule in _PRIMITIVE_DEPENDENCY_RULES]}
+
+
+class IntegrityError(ValueError):
+    """Raised for malformed integrity inputs rather than silently weakening a check."""
+
+
+@dataclass(frozen=True)
+class ContractCheck:
+    ok: bool
+    differences: list[str]
+    violations: list[str]
+    expected_digest: str | None
+    selected_digest: str | None
+    expected_digest_used: bool
+
+
+def canonical_json(value: Any) -> bytes:
+    """Return the sole canonical representation used for contract identities."""
+    try:
+        return json.dumps(
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as error:
+        raise IntegrityError(f"value is not canonical JSON: {error}") from error
+
+
+def digest(value: Any) -> str:
+    return sha256(canonical_json(value)).hexdigest()
+
+
+def _json_copy(value: Any, context: str) -> Any:
+    try:
+        return json.loads(canonical_json(value))
+    except IntegrityError as error:
+        raise IntegrityError(f"{context}: {error}") from error
+
+
+def _required_string(value: Any, context: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise IntegrityError(f"{context} must be a non-empty string")
+    return value
+
+def _normalise_configuration_inputs(catalog: Mapping[str, Any]) -> dict[str, str] | None:
+    """Validate optional configuration source identities supplied by the workflow."""
+    if "configuration_inputs" not in catalog:
+        return None
+    raw = catalog["configuration_inputs"]
+    if not isinstance(raw, Mapping):
+        raise IntegrityError("catalog.configuration_inputs must be an object")
+    rows: dict[str, str] = {}
+    hex_digits = set("0123456789abcdef")
+    for path, identity in raw.items():
+        if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
+            raise IntegrityError("catalog.configuration_inputs paths must be non-empty relative POSIX paths")
+        if any(part in ("", ".", "..") for part in path.split("/")):
+            raise IntegrityError(f"catalog.configuration_inputs has unsafe path {path!r}")
+        if (not isinstance(identity, str) or len(identity) != 64 or
+                any(character not in hex_digits for character in identity)):
+            raise IntegrityError(
+                f"catalog.configuration_inputs[{path!r}] must be a lowercase SHA-256 digest"
+            )
+        rows[path] = identity
+    if not rows:
+        raise IntegrityError("catalog.configuration_inputs must not be empty when present")
+    return dict(sorted(rows.items()))
+
+
+def _required_rows(document: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
+    value = document.get(key)
+    if not isinstance(value, list):
+        raise IntegrityError(f"catalog.{key} must be an array")
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, row in enumerate(value):
+        if not isinstance(row, dict):
+            raise IntegrityError(f"catalog.{key}[{index}] must be an object")
+        identifier = _required_string(row.get("id"), f"catalog.{key}[{index}].id")
+        if identifier in seen:
+            raise IntegrityError(f"catalog.{key} has duplicate id {identifier!r}")
+        seen.add(identifier)
+        rows.append(_json_copy(row, f"catalog.{key}[{index}]"))
+    return sorted(rows, key=lambda row: row["id"])
+
+
+
+def _declaration_name(row: Mapping[str, Any], context: str) -> str:
+    return _required_string(row.get("name_text"), f"{context}.name_text")
+
+
+def _export_declarations(export: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    if export.get("schema") != LEAN_EXPORT_SCHEMA:
+        raise IntegrityError(
+            f"Lean export schema must be {LEAN_EXPORT_SCHEMA!r}, got {export.get('schema')!r}"
+        )
+    value = export.get("declarations")
+    if not isinstance(value, list):
+        raise IntegrityError("Lean export declarations must be an array")
+    declarations: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(value):
+        if not isinstance(raw, dict):
+            raise IntegrityError(f"Lean export declaration {index} must be an object")
+        row = _json_copy(raw, f"Lean export declaration {index}")
+        name = _declaration_name(row, f"Lean export declaration {index}")
+        if name in declarations:
+            raise IntegrityError(f"Lean export has duplicate declaration {name!r}")
+        _required_string(row.get("kind"), f"Lean export declaration {name}.kind")
+        if "type" not in row:
+            raise IntegrityError(f"Lean export declaration {name} has no elaborated type")
+        for field in ("axioms", "premises"):
+            if not isinstance(row.get(field), list):
+                raise IntegrityError(f"Lean export declaration {name}.{field} must be an array")
+        dependencies = row.get("dependencies")
+        if not isinstance(dependencies, dict):
+            raise IntegrityError(f"Lean export declaration {name}.dependencies must be an object")
+        for field in ("type", "body", "semantic", "owned"):
+            values = dependencies.get(field)
+            if not isinstance(values, list) or not all(isinstance(item, str) and item for item in values):
+                raise IntegrityError(
+                    f"Lean export declaration {name}.dependencies.{field} must be an array of names"
+                )
+        declarations[name] = row
+    return declarations
+
+def primitive_interface_ownership_violations(
+    declarations: Mapping[str, Mapping[str, Any]],
+) -> list[str]:
+    """Require elaborated primitive declarations to have their lower-layer homes."""
+    violations = []
+    for name, expected in sorted(_PRIMITIVE_INTERFACE_OWNERS.items()):
+        row = declarations.get(name)
+        if row is None:
+            continue
+        actual = _required_string(row.get("home_module"), f"primitive interface {name}.home_module")
+        if actual != expected:
+            violations.append(
+                f"primitive interface {name} is owned by {actual}, expected {expected}"
+            )
+    return violations
+
+
+def primitive_dependency_violations(export: Mapping[str, Any]) -> list[str]:
+    """Check real transitive module paths for the primitive boundary."""
+    return check_import_graph(export, primitive_dependency_policy())
+
+
+def primitive_boundary_violations(
+    export: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]]
+) -> list[str]:
+    """Combine actual declaration ownership with elaborated import-path checks."""
+    return sorted([
+        *primitive_interface_ownership_violations(declarations),
+        *primitive_dependency_violations(export),
+    ])
+
+
+def _normalise_allowed_axioms(
+    catalog: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    if "allowed_axioms" not in catalog:
+        observed: set[str] = set()
+        for declaration in declarations.values():
+            axioms = declaration["axioms"]
+            if not all(isinstance(item, str) and item for item in axioms):
+                raise IntegrityError(
+                    f"declaration {declaration['name_text']} has malformed observed axioms"
+                )
+            observed.update(axioms)
+        return {"global": sorted(observed), "claims": []}
+    value = catalog["allowed_axioms"]
+    if not isinstance(value, dict) or set(value) != {"global", "claims"}:
+        raise IntegrityError("catalog.allowed_axioms must be {global: [...], claims: {...}}")
+    global_axioms = value["global"]
+    claims = value["claims"]
+    if not isinstance(global_axioms, list) or not all(isinstance(item, str) and item for item in global_axioms):
+        raise IntegrityError("catalog.allowed_axioms.global must be an array of non-empty names")
+    if len(global_axioms) != len(set(global_axioms)):
+        raise IntegrityError("catalog.allowed_axioms.global has duplicate names")
+    if not isinstance(claims, dict):
+        raise IntegrityError("catalog.allowed_axioms.claims must be an object")
+    claim_rows: list[dict[str, Any]] = []
+    for claim, allowed in claims.items():
+        claim_id = _required_string(claim, "catalog.allowed_axioms.claims key")
+        if not isinstance(allowed, list) or not all(isinstance(item, str) and item for item in allowed):
+            raise IntegrityError(f"catalog.allowed_axioms.claims.{claim_id} must be an array of names")
+        if len(allowed) != len(set(allowed)):
+            raise IntegrityError(f"catalog.allowed_axioms.claims.{claim_id} has duplicate names")
+        claim_rows.append({"claim": claim_id, "axioms": sorted(allowed)})
+    return {"global": sorted(global_axioms), "claims": sorted(claim_rows, key=lambda row: row["claim"])}
+
+
+def _allowed_for_claim(allowed: Mapping[str, Any], claim_id: str) -> set[str]:
+    for row in allowed["claims"]:
+        if row["claim"] == claim_id:
+            return set(allowed["global"]) | set(row["axioms"])
+    return set(allowed["global"])
+
+
+def _declaration_local_digest(declaration: Mapping[str, Any]) -> str:
+    """Hash a declaration's semantic material, deliberately excluding theorem proofs."""
+    body = declaration.get("body")
+    payload: dict[str, Any] = {
+        "name": declaration["name_text"],
+        "kind": declaration["kind"],
+        "type": declaration["type"],
+    }
+    if declaration["kind"] in {"defn", "opaque"}:
+        if body is None:
+            raise IntegrityError(f"semantic declaration {declaration['name_text']} has no body")
+        payload["body"] = body
+    return digest(payload)
+
+
+def _semantic_definition_rows(declarations: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    local = {name: _declaration_local_digest(row) for name, row in declarations.items()}
+    result: list[dict[str, Any]] = []
+    for name, declaration in sorted(declarations.items()):
+        if declaration["kind"] not in {"defn", "opaque"}:
+            continue
+        if declaration.get("body") is None:
+            continue
+        closure: set[str] = set()
+        seen = {name}
+        todo: deque[str] = deque(declaration["dependencies"]["owned"])
+        while todo:
+            dependency = todo.popleft()
+            if dependency in seen:
+                continue
+            seen.add(dependency)
+            if dependency not in declarations:
+                raise IntegrityError(
+                    f"Lean export declaration {name} names missing owned dependency {dependency}"
+                )
+            closure.add(dependency)
+            todo.extend(declarations[dependency]["dependencies"]["owned"])
+        transitive = [
+            {"name": dependency, "local_digest": local[dependency]}
+            for dependency in sorted(closure)
+        ]
+        result.append(
+            {
+                "name": name,
+                "kind": declaration["kind"],
+                "local_digest": local[name],
+                "transitive_owned_names": [item["name"] for item in transitive],
+                "semantic_digest": digest(
+                    {
+                        "local_digest": local[name],
+                        "transitive_owned_dependencies": transitive,
+                    }
+                ),
+            }
+        )
+    return result
+
+
+def _require_references(
+    rule: Mapping[str, Any],
+    field: str,
+    declarations: Mapping[str, Mapping[str, Any]],
+    violations: list[str],
+) -> list[str]:
+    values = rule.get(field)
+    if not isinstance(values, list) or not all(isinstance(value, str) and value for value in values):
+        raise IntegrityError(f"rule {rule['id']}.{field} must be an array of declaration names")
+    if len(values) != len(set(values)):
+        raise IntegrityError(f"rule {rule['id']}.{field} has duplicate declaration names")
+    for declaration in values:
+        if declaration not in declarations:
+            violations.append(f"rule {rule['id']} references missing {field} declaration {declaration}")
+    return sorted(values)
+
+
+def _claim_rows(
+    rules: Sequence[Mapping[str, Any]],
+    declarations: Mapping[str, Mapping[str, Any]],
+    allowed_axioms: Mapping[str, Any],
+    violations: list[str],
+) -> list[dict[str, Any]]:
+    claims: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rule in rules:
+        raw_claims = rule.get("claims")
+        if not isinstance(raw_claims, list):
+            raise IntegrityError(f"rule {rule['id']}.claims must be an array")
+        for index, raw_claim in enumerate(raw_claims):
+            if not isinstance(raw_claim, dict):
+                raise IntegrityError(f"rule {rule['id']}.claims[{index}] must be an object")
+            claim_id = _required_string(raw_claim.get("id"), f"rule {rule['id']} claim id")
+            if claim_id in seen:
+                raise IntegrityError(f"claims have duplicate id {claim_id!r}")
+            seen.add(claim_id)
+            declaration_name = _required_string(
+                raw_claim.get("declaration"), f"claim {claim_id}.declaration"
+            )
+            kind = _required_string(raw_claim.get("kind"), f"claim {claim_id}.kind")
+            scope = _required_string(raw_claim.get("scope"), f"claim {claim_id}.scope")
+            declaration = declarations.get(declaration_name)
+            if declaration is None:
+                violations.append(f"claim {claim_id} references missing declaration {declaration_name}")
+                continue
+            if declaration["kind"] != "thm":
+                violations.append(
+                    f"claim {claim_id} declaration {declaration_name} is {declaration['kind']}, not thm"
+                )
+            actual_axioms = sorted(declaration["axioms"])
+            allowed = _allowed_for_claim(allowed_axioms, claim_id)
+            unexpected = sorted(set(actual_axioms) - allowed)
+            if unexpected:
+                violations.append(
+                    f"claim {claim_id} uses unallowed axioms: {', '.join(unexpected)}"
+                )
+            claims.append(
+                {
+                    "id": claim_id,
+                    "rule": rule["id"],
+                    "declaration": declaration_name,
+                    "kind": kind,
+                    "scope": scope,
+                    "statement": declaration["type"],
+                    "premises": declaration["premises"],
+                    "statement_dependencies": declaration["dependencies"]["type"],
+                    "axioms": actual_axioms,
+                }
+            )
+    return sorted(claims, key=lambda row: row["id"])
+
+
+def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
+    policy = catalog.get("import_policy", {"forbidden": []})
+    if not isinstance(policy, dict) or set(policy) != {"forbidden"}:
+        raise IntegrityError("catalog.import_policy must be {forbidden: [...]}")
+    raw_rows = policy["forbidden"]
+    if not isinstance(raw_rows, list):
+        raise IntegrityError("catalog.import_policy.forbidden must be an array")
+    rows: list[dict[str, str]] = []
+    ids: set[str] = set()
+    for index, raw_row in enumerate(raw_rows):
+        if not isinstance(raw_row, dict) or set(raw_row) != {"id", "from_prefix", "to_prefix"}:
+            raise IntegrityError(
+                "catalog.import_policy.forbidden "
+                f"entry {index} must be {{id, from_prefix, to_prefix}}"
+            )
+        row = {
+            field: _required_string(raw_row[field], f"catalog.import_policy.forbidden[{index}].{field}")
+            for field in ("id", "from_prefix", "to_prefix")
+        }
+        if row["id"] in ids:
+            raise IntegrityError(f"catalog.import_policy.forbidden has duplicate id {row['id']!r}")
+        ids.add(row["id"])
+        rows.append(row)
+    return {"forbidden": sorted(rows, key=lambda row: row["id"])}
+
+
+def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) -> dict[str, Any]:
+    """Describe the public pure surface and the owned executable layers."""
+    execs = sorted(set(applications) | {name for name in modules
+                   if name == "Zcash.Exec" or name.endswith(("Exec", ".Finalize"))})
+    proofs = [name for name in modules if name == "Zcash.Proofs" or name.endswith("Proofs")]
+    pure = [name for name in modules if name.startswith("Zcash.") and not _matches_prefix("Zcash.Runtime", name)]
+    pairs = {(name, "Zcash.Runtime") for name in pure}
+    pairs |= {(name, theorem) for name in execs for theorem in proofs
+              # Constructive termination/arithmetic helpers are below the checkers.
+              if theorem != "Zcash.Accounting.ArithmeticProofs"}
+    return {
+        "forbidden": [
+            *primitive_dependency_policy()["forbidden"],
+            *[
+                {"id": f"layer:{left}->{right}", "from_prefix": left, "to_prefix": right}
+                for left, right in sorted(pairs)
+            ],
+        ],
+        "specification": {
+            "public": "Zcash.Spec",
+            "conventional": sorted(name for name in modules if name.endswith("Spec")),
+            "forbidden": ["Zcash.Runtime", *execs],
+        },
+    }
+
+
+def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, Any]],
+                                     operations: Sequence[Mapping[str, Any]],
+                                     declarations: Mapping[str, Mapping[str, Any]], export: Mapping[str, Any],
+                                     violations: list[str]) -> dict:
+    specification = policy["specification"]
+    graph = _module_graph(export)
+    public = specification["public"]
+    reachable = {public}
+    pending = [public]
+    while pending:
+        for child in graph.get(pending.pop(), ()):
+            if child not in reachable:
+                reachable.add(child)
+                pending.append(child)
+    owners = set(specification["conventional"]) | {public}
+    names = {name for rule in rules for name in rule["spec"]}
+    names.update(operation["definition"]["declaration"] for operation in operations if operation.get("definition"))
+    for name in sorted(names & declarations.keys()):
+        home = _required_string(declarations[name].get("home_module"), f"specification {name}.home_module")
+        owners.add(home)
+        if home not in reachable:
+            violations.append(f"registered specification {name} in {home} is not reachable from {public}")
+    additional = []
+    for owner in sorted(owners):
+        for target in specification["forbidden"]:
+            if _matches_prefix(target, owner):
+                violations.append(f"specification owner {owner} is in executable/transport layer {target}")
+            else:
+                additional.append({"id": f"spec:{owner}->{target}", "from_prefix": owner, "to_prefix": target})
+    return {"forbidden": [*policy["forbidden"], *additional]}
+
+
+def _module_graph(export: Mapping[str, Any]) -> dict[str, list[str]]:
+    raw_modules = export.get("modules")
+    if not isinstance(raw_modules, list):
+        raise IntegrityError("Lean export modules must be an array")
+    graph: dict[str, list[str]] = {}
+    for index, raw_module in enumerate(raw_modules):
+        if not isinstance(raw_module, dict):
+            raise IntegrityError(f"Lean export module {index} must be an object")
+        module = _required_string(raw_module.get("module"), f"Lean export module {index}.module")
+        if module in graph:
+            raise IntegrityError(f"Lean export has duplicate module {module!r}")
+        imports = raw_module.get("imports")
+        if not isinstance(imports, list):
+            raise IntegrityError(f"Lean export module {module}.imports must be an array")
+        names: list[str] = []
+        for imported in imports:
+            if not isinstance(imported, dict):
+                raise IntegrityError(f"Lean export module {module} has malformed import")
+            names.append(_required_string(imported.get("module"), f"Lean import of {module}"))
+        graph[module] = sorted(set(names))
+    return graph
+
+
+def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> list[str]:
+    """Return forbidden *real import paths*, using direct imports from Lean's .olean data."""
+    graph = _module_graph(export)
+    normalised = _normalise_import_policy({"import_policy": policy})
+    violations: list[str] = []
+    for rule in normalised["forbidden"]:
+        starts = sorted(module for module in graph if _matches_prefix(rule["from_prefix"], module))
+        for start in starts:
+            queue: deque[tuple[str, list[str]]] = deque((target, [start, target]) for target in graph[start])
+            seen = {start}
+            while queue:
+                module, path = queue.popleft()
+                if module in seen:
+                    continue
+                seen.add(module)
+                if _matches_prefix(rule["to_prefix"], module):
+                    violations.append(
+                        f"import policy {rule['id']} forbids {' -> '.join(path)}"
+                    )
+                    break
+                for target in graph.get(module, []):
+                    queue.append((target, path + [target]))
+    return sorted(violations)
+
+
+def _matches_prefix(prefix: str, value: str) -> bool:
+    return value == prefix or value.startswith(prefix + ".")
+
+
+def _catalog_rule_rows(
+    catalog: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]], violations: list[str]
+) -> list[dict[str, Any]]:
+    rules = _required_rows(catalog, "rules")
+    scenarios = {row["id"] for row in _required_rows(catalog, "scenarios")}
+    for rule in rules:
+        _required_string(rule.get("domain"), f"rule {rule['id']}.domain")
+        rule["spec"] = _require_references(rule, "spec", declarations, violations)
+        rule["exec"] = _require_references(rule, "exec", declarations, violations)
+        required_scenarios = rule.get("scenarios")
+        if not isinstance(required_scenarios, list) or not all(
+            isinstance(scenario, str) and scenario for scenario in required_scenarios
+        ):
+            raise IntegrityError(f"rule {rule['id']}.scenarios must be an array of scenario ids")
+        if len(required_scenarios) != len(set(required_scenarios)):
+            raise IntegrityError(f"rule {rule['id']}.scenarios has duplicate ids")
+        for scenario in required_scenarios:
+            if scenario not in scenarios:
+                violations.append(f"rule {rule['id']} references missing scenario {scenario}")
+        rule["scenarios"] = sorted(required_scenarios)
+        rule.pop("operations", None)  # Operations bind to rule IDs in a separate table.
+    return rules
+
+
+def _operation_rows(catalog: dict, declarations: Mapping[str, Mapping[str, Any]], violations: list[str]) -> list[dict]:
+    operations = _required_rows(catalog, "operations")
+    for operation in operations:
+        definition = operation.get("definition")
+        owners = [*operation["executors"], *([definition] if definition else [])]
+        for owner in owners:
+            if owner["kind"] == "lean" and owner["declaration"] not in declarations:
+                violations.append(f"operation {operation['id']} references missing Lean owner {owner['declaration']}")
+    return operations
+
+
+
+
+def _export_integrity_violations(export: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]],
+                                 policy: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    raw = export.get("integrity_violations")
+    if not isinstance(raw, list):
+        raise IntegrityError("Lean export integrity_violations must be an array")
+    permitted = policy.get("runtime_partial_loops", [])
+    if not isinstance(permitted, list) or any(not isinstance(name, str) for name in permitted) or len(permitted) != len(set(permitted)):
+        raise IntegrityError("runtime_partial_loops must list distinct exact declaration names")
+    result = []
+    accepted = set()
+    for entry in raw:
+        declaration = entry.get("declaration")
+        violation = entry.get("violation", {})
+        code = violation.get("code")
+        detail = violation.get("detail")
+        if not all(isinstance(value, str) and value for value in (declaration, code, detail)):
+            raise IntegrityError("Lean export has malformed integrity violation")
+        row = declarations.get(declaration, {})
+        if (code == "partial_declaration" and declaration in permitted
+                and row.get("home_module", "").startswith("Zcash.Runtime.")
+                and row.get("compiler", {}).get("partial") is True):
+            accepted.add(declaration)
+        else:
+            result.append(f"declaration {declaration}: {code}: {detail}")
+    result.extend(f"unused runtime partial-loop allowance: {name}" for name in sorted(set(permitted) - accepted))
+    return sorted(result), sorted(permitted)
+
+
+def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
+    """Build a replacement candidate from validated catalog data and Lean environment data.
+
+    ``root`` is accepted so callers keep one uniform project-oriented API.  It is
+    intentionally not read here: the candidate is bound to its supplied catalog
+    and elaborated export, not to unelaborated files in the checkout.
+    """
+    del root
+    if not isinstance(catalog, dict):
+        raise IntegrityError("catalog must be an object")
+    if not isinstance(export, dict):
+        raise IntegrityError("Lean export must be an object")
+    declarations = _export_declarations(export)
+    violations, runtime_partial_loops = _export_integrity_violations(export, declarations, catalog)
+    violations.extend(primitive_boundary_violations(export, declarations))
+    configuration_inputs = _normalise_configuration_inputs(catalog)
+    allowed_axioms = _normalise_allowed_axioms(catalog, declarations)
+    rules = _catalog_rule_rows(catalog, declarations, violations)
+    operations = _operation_rows(catalog, declarations, violations)
+    claims = _claim_rows(rules, declarations, allowed_axioms, violations)
+    policy = catalog.get("import_policy", {"forbidden": []})
+    if "specification" in policy:
+        policy = _registered_specification_policy(policy, rules, operations, declarations, export, violations)
+    policy = _normalise_import_policy({"import_policy": policy})
+    violations.extend(check_import_graph(export, policy))
+
+    all_axioms = set(allowed_axioms["global"])
+    for declaration in declarations.values():
+        for axiom in declaration["axioms"]:
+            if not isinstance(axiom, str) or not axiom:
+                raise IntegrityError(f"declaration {declaration['name_text']} has malformed axiom data")
+            if axiom not in all_axioms:
+                violations.append(
+                    f"declaration {declaration['name_text']} uses unallowed axiom {axiom}"
+                )
+
+    sources = _required_rows(catalog, "sources")
+    obligations = _required_rows(catalog, "obligations")
+    reviewed = sorted(catalog["reviewed_obligations"])
+    if reviewed != [row["id"] for row in obligations]:
+        violations.append("reviewed obligations do not match the independent provision inventory")
+    scenarios = _required_rows(catalog, "scenarios")
+    discrepancies = _required_rows(catalog, "discrepancies")
+    import_graph = _json_copy(export["modules"], "Lean export module graph")
+    declaration_rows = [
+        {"name_text": name, "home_module": row["home_module"], "kind": row["kind"],
+         "visibility": row["visibility"], "type_digest": digest(row["type"]), "axioms": row["axioms"],
+         "compiler": row["compiler"]}
+        for name, row in sorted(declarations.items())
+    ]
+
+    core = {
+        "schema": CONTRACT_SCHEMA,
+        "toolchain": _json_copy(export.get("toolchain"), "Lean export toolchain"),
+        "binding": {
+            "requirements": {
+                "sources": [row["id"] for row in sources],
+                "obligations": [row["id"] for row in obligations],
+                "operations": [row["id"] for row in operations],
+                "rules": [row["id"] for row in rules],
+                "scenarios": [row["id"] for row in scenarios],
+                "discrepancies": [row["id"] for row in discrepancies],
+            },
+            "claims": [row["id"] for row in claims],
+            "declarations": [row["name_text"] for row in declaration_rows],
+        },
+        "requirements": {
+            "sources": sources,
+            "obligations": obligations,
+            "reviewed_obligations": reviewed,
+            "operations": operations,
+            "rules": rules,
+            "scenarios": scenarios,
+            "discrepancies": discrepancies,
+        },
+        "declarations": declaration_rows,
+        "definitions": _semantic_definition_rows(declarations),
+        "claims": claims,
+        "allowed_axioms": allowed_axioms,
+        "runtime_partial_loops": runtime_partial_loops,
+        "import_policy": policy,
+        "import_graph": import_graph,
+        "integrity": {"violations": sorted(set(violations))},
+    }
+    if configuration_inputs is not None:
+        core["configuration"] = {"inputs": configuration_inputs}
+    contract = _json_copy(core, "proposed contract")
+    contract["digest"] = digest(core)
+    return contract
+
+
+def _rows_by_id(contract: Mapping[str, Any], path: Sequence[str], key: str = "id") -> dict[str, Any]:
+    current: Any = contract
+    for part in path:
+        if not isinstance(current, Mapping):
+            return {}
+        current = current.get(part)
+    if not isinstance(current, list):
+        return {}
+    result: dict[str, Any] = {}
+    for row in current:
+        if isinstance(row, Mapping) and isinstance(row.get(key), str):
+            result[row[key]] = row
+    return result
+
+
+def _row_differences(label: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    differences: list[str] = []
+    before_rows = _rows_by_id(before, ("requirements", label))
+    after_rows = _rows_by_id(after, ("requirements", label))
+    singular = {"sources": "source", "obligations": "obligation", "operations": "operation",
+                "rules": "rule", "scenarios": "scenario", "discrepancies": "discrepancy"}[label]
+    for identifier in sorted(before_rows.keys() - after_rows.keys()):
+        differences.append(f"{singular} removed: {identifier}")
+    for identifier in sorted(after_rows.keys() - before_rows.keys()):
+        differences.append(f"{singular} added: {identifier}")
+    for identifier in sorted(before_rows.keys() & after_rows.keys()):
+        if canonical_json(before_rows[identifier]) != canonical_json(after_rows[identifier]):
+            differences.append(f"{singular} changed: {identifier}")
+    return differences
+
+
+def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """Describe contract drift without trying to judge theorem strength."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise IntegrityError("both contracts must be objects")
+    result: list[str] = []
+    for label in ("sources", "obligations", "operations", "rules", "scenarios", "discrepancies"):
+        result.extend(_row_differences(label, before, after))
+
+    before_claims = _rows_by_id(before, ("claims",))
+    after_claims = _rows_by_id(after, ("claims",))
+    for identifier in sorted(before_claims.keys() - after_claims.keys()):
+        result.append(f"claim removed: {identifier}")
+    for identifier in sorted(after_claims.keys() - before_claims.keys()):
+        result.append(f"claim added: {identifier}")
+    for identifier in sorted(before_claims.keys() & after_claims.keys()):
+        left, right = before_claims[identifier], after_claims[identifier]
+        if canonical_json(left.get("statement")) != canonical_json(right.get("statement")):
+            result.append(f"claim {identifier}: elaborated statement changed")
+        elif canonical_json(left.get("premises")) != canonical_json(right.get("premises")):
+            result.append(f"claim {identifier}: elaborated premises changed")
+        if left.get("axioms") != right.get("axioms"):
+            result.append(f"claim {identifier}: actual axioms changed")
+        if left.get("scope") != right.get("scope") or left.get("kind") != right.get("kind"):
+            result.append(f"claim {identifier}: catalog association changed")
+
+    before_declarations = _rows_by_id(before, ("declarations",), key="name_text")
+    after_declarations = _rows_by_id(after, ("declarations",), key="name_text")
+    for identifier in sorted(before_declarations.keys() - after_declarations.keys()):
+        result.append(f"declaration removed: {identifier}")
+    for identifier in sorted(after_declarations.keys() - before_declarations.keys()):
+        result.append(f"declaration added: {identifier}")
+    for identifier in sorted(before_declarations.keys() & after_declarations.keys()):
+        left, right = before_declarations[identifier], after_declarations[identifier]
+        if left.get("type_digest") != right.get("type_digest"):
+            result.append(f"declaration {identifier}: elaborated type changed")
+        if left.get("home_module") != right.get("home_module"):
+            result.append(f"declaration {identifier}: elaborated owner changed")
+        if left.get("compiler") != right.get("compiler"):
+            result.append(f"declaration {identifier}: compiler trust metadata changed")
+        if left.get("axioms") != right.get("axioms"):
+            result.append(f"declaration {identifier}: actual axioms changed")
+
+    before_definitions = _rows_by_id(before, ("definitions",), key="name")
+    after_definitions = _rows_by_id(after, ("definitions",), key="name")
+    for identifier in sorted(before_definitions.keys() - after_definitions.keys()):
+        result.append(f"semantic definition removed: {identifier}")
+    for identifier in sorted(after_definitions.keys() - before_definitions.keys()):
+        result.append(f"semantic definition added: {identifier}")
+    for identifier in sorted(before_definitions.keys() & after_definitions.keys()):
+        if before_definitions[identifier].get("semantic_digest") != after_definitions[identifier].get(
+            "semantic_digest"
+        ):
+            result.append(f"definition {identifier}: semantic body or owned dependency changed")
+
+    for label in ("allowed_axioms", "runtime_partial_loops", "import_policy", "import_graph"):
+        if canonical_json(before.get(label)) != canonical_json(after.get(label)):
+            result.append(f"{label.replace('_', ' ')} changed")
+    if canonical_json(before.get("configuration")) != canonical_json(after.get("configuration")):
+        result.append("configuration inputs changed")
+    if before.get("toolchain") != after.get("toolchain"):
+        result.append("toolchain changed")
+    return result
+
+
+def read_contract(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise IntegrityError(f"cannot read contract {path}: {error}") from error
+    if not isinstance(value, dict):
+        raise IntegrityError(f"contract {path} must be an object")
+    if value.get("schema") != CONTRACT_SCHEMA:
+        raise IntegrityError(f"contract {path} has unsupported schema {value.get('schema')!r}")
+    recorded = _required_string(value.get("digest"), f"contract {path}.digest")
+    core = dict(value)
+    del core["digest"]
+    actual = digest(core)
+    if actual != recorded:
+        raise IntegrityError(f"contract {path} digest is corrupt: expected {recorded}, computed {actual}")
+    return value
+
+
+def check(
+    root: Path,
+    catalog: dict[str, Any],
+    export: dict[str, Any],
+    selected_contract: Path,
+    expected_digest: str | None = None,
+) -> ContractCheck:
+    """Compare without writing contract data or refreshing any expectation."""
+    candidate = propose(root, catalog, export)
+    selected = read_contract(selected_contract)
+    selected_digest = selected["digest"]
+    expected = None if expected_digest is None else _required_string(expected_digest, "expected contract digest")
+    diff = differences(selected, candidate)
+    violations = list(candidate["integrity"]["violations"])
+    if expected is not None and expected != selected_digest:
+        violations.append(
+            f"external expected digest {expected} does not match selected contract {selected_digest}"
+        )
+    if not diff and selected_digest != candidate["digest"]:
+        diff.append("structured current contract digest changed")
+    return ContractCheck(
+        ok=not diff and not violations,
+        differences=diff,
+        violations=sorted(violations),
+        expected_digest=expected,
+        selected_digest=selected_digest,
+        expected_digest_used=expected is not None,
+    )
+
+
+def apply(path: Path, candidate: Mapping[str, Any]) -> None:
+    """Explicitly replace a selected contract.  Routine checks never call this."""
+    value = _json_copy(candidate, "contract replacement")
+    if value.get("schema") != CONTRACT_SCHEMA:
+        raise IntegrityError("replacement has an unsupported contract schema")
+    recorded = _required_string(value.get("digest"), "replacement digest")
+    core = dict(value)
+    del core["digest"]
+    if digest(core) != recorded:
+        raise IntegrityError("replacement digest does not match its content")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(canonical_json(value) + b"\n")
+    temporary.replace(path)
+
+
+def export_environment(
+    root: Path,
+    modules: Iterable[str],
+    *,
+    owned_prefixes: Iterable[str] = ("Zcash",),
+    lake: str = "lake",
+) -> dict[str, Any]:
+    """Run the pinned Lean environment exporter and decode its single JSON response."""
+    module_names = list(modules)
+    if not module_names:
+        raise IntegrityError("at least one Lean module is required for integrity export")
+    command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--"]
+    for module in module_names:
+        command.extend(("--module", _required_string(module, "Lean module")))
+    for prefix in owned_prefixes:
+        command.extend(("--owned-prefix", _required_string(prefix, "owned module prefix")))
+    result = subprocess.run(
+        command,
+        cwd=root / "lean",
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise IntegrityError(
+            "Lean integrity export failed: " + (result.stderr.strip() or result.stdout.strip())
+        )
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise IntegrityError(f"Lean integrity export did not emit JSON: {error}") from error
+    if not isinstance(value, dict):
+        raise IntegrityError("Lean integrity export must emit one object")
+    return value

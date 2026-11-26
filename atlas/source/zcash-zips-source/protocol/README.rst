@@ -1,0 +1,54 @@
+==============================
+ Zcash Protocol Specification
+==============================
+
+Build dependencies on Debian-based systems include, at least:
+
+.. code::
+
+   apt install python3-pip perl sed cmake \
+     texlive texlive-science texlive-fonts-extra texlive-bibtex-extra biber latexmk
+
+Prior to Bullseye you may also need the ``awk`` and ``texlive-generic-recommended``
+packages.
+
+For link checking, you will also need the following Python packages:
+
+.. code::
+
+   pip3 install 'docutils==0.21.2' 'rst2html5==2.0.1' certifi PyPDF2
+
+
+Building
+--------
+
+Use:
+
+* ``make nu7`` to make the specification for NU7 (``nu7.pdf``), which is
+  the default (``protocol.pdf`` is a link to it);
+* ``make nu7-dark`` to make its dark mode version (``nu7-dark.pdf``, linked
+  as ``protocol-dark.pdf``);
+* ``make nu6_3``, ``make nu6_2``, ``make nu6_1``, ``make nu6``, ``make nu5``,
+  ``make canopy``, ``make heartwood``, ``make blossom``, or ``make sapling`` to
+  make the specification for an earlier network upgrade (``nu6_3.pdf``, etc.);
+* ``make all-specs`` to make all of the above;
+* ``make linkcheck`` (in the root of the repo) to build everything and also
+  perform link checking. This will access the network.
+
+``make all`` makes each of these PDFs whose sources have changed. The builds
+use ``latexmk``.
+
+It is also possible to use the incremental (``-pvc``) mode of ``latexmk`` to
+automatically rebuild when changes in the source files are detected, by adding
+``EXTRAOPT=-pvc`` to the ``make`` command line. In this case the updated PDF
+files will be in the ``aux/`` directory. Manual intervention is still needed
+when there are LaTeX errors.
+
+
+Alternative TeX engines
+-----------------------
+
+There is experimental support for building the specification using LuaTeX
+or XeTeX; see the comments at the top of the `Makefile`. However, this will
+`currently produce poor output <https://github.com/zcash/zips/issues/249>`_.
+A warning is included below the Abstract to indicate this.

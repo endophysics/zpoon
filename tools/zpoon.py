@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Current ZPOON consensus workflow. All native runs use fresh output directories."""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+from urllib.parse import quote
+
+sys.dont_write_bytecode = True
+import catalog
+import integrity
+import offline_config
+import upgrade_identities
+from source_identity import ZEBRA_UPSTREAM, provision_vendor
+from qualification import CATALOG_TESTS
+from observations import identity, source_closure, fresh_pass
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = ROOT / "requirements/current-contract.json"
+DOC = ROOT / "docs/consensus-coverage.md"
+LAKE = os.environ.get("ZPOON_LAKE", "lake")
+
+
+def selected_modules() -> tuple[list[str], list[str]]:
+    package = ROOT / "lean"
+    modules = ["Zcash"]
+    applications = []
+    config = tomllib.loads((package / "lakefile.toml").read_text())
+    roots = {exe["root"] for exe in config.get("lean_exe", [])}
+    for path in sorted((package / "Zcash").rglob("*.lean")):
+        module = ".".join(path.relative_to(package).with_suffix("").parts)
+        if module.startswith("Zcash.Meta."):
+            continue  # The elaboration tool is not in the consensus trust boundary.
+        (applications if module in roots else modules).append(module)
+    return modules, applications
+
+
+def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
+    subprocess.run(argv, cwd=cwd, check=True)
+
+
+def current_model(plain: dict) -> tuple[dict, dict]:
+    modules, applications = selected_modules()
+    lock = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())
+    lean = lock["lean"]
+    reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
+    if lean["release"].removeprefix("v") not in reported or lean["source_commit"] not in reported:
+        raise ValueError(f"wrong Lean toolchain: {reported}")
+    run_checked([LAKE, "build", *modules, *applications, "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
+    upgrade_identities.verify_lean(ROOT, lake=LAKE)
+    model = {**plain, "import_policy": integrity.selected_import_policy(modules, applications),
+             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
+             "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
+    result = integrity.export_environment(ROOT, modules, lake=LAKE)
+    # Each Lake executable owns a different root `main`, so Lean cannot import
+    # two worker roots together. Audit each real executable environment, merge
+    # shared owned declarations once, and give those root symbols a module key.
+    declared = {row["name_text"]: row for row in result["declarations"]}
+    imported = {row["module"]: row for row in result["modules"]}
+    violations = {json.dumps(row, sort_keys=True) for row in result["integrity_violations"]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for module, env in zip(applications, pool.map(lambda child: integrity.export_environment(ROOT, [child], lake=LAKE), applications), strict=True):
+            for row in env["declarations"]:
+                name = row["name_text"]
+                if row["home_module"] == module and name == "main":
+                    name = module + "#main"
+                    row = {**row, "name_text": name}
+                declared.setdefault(name, row)
+            for row in env["modules"]:
+                imported.setdefault(row["module"], row)
+            for row in env["integrity_violations"]:
+                violations.add(json.dumps(row, sort_keys=True))
+    result["declarations"] = [declared[name] for name in sorted(declared)]
+    result["modules"] = [imported[name] for name in sorted(imported)]
+    result["integrity_violations"] = [json.loads(row) for row in sorted(violations)]
+    return model, result
+
+
+def check_rust_layers(root: Path) -> None:
+    workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"].get("dependencies", {})
+    packages = {manifest.parent.resolve(): tomllib.loads(manifest.read_text())
+                for manifest in (root / "crates").glob("*/Cargo.toml")}
+    harness = (root / "crates/validation-runner").resolve()
+    edges = {}
+    for package, manifest in packages.items():
+        dependencies = set()
+        for section in [manifest, *manifest.get("target", {}).values()]:
+            for role in ("dependencies", "build-dependencies", "dev-dependencies"):
+                for name, detail in section.get(role, {}).items():
+                    if not isinstance(detail, dict):
+                        continue
+                    base = package
+                    if detail.get("workspace"):
+                        detail, base = workspace.get(name, {}), root
+                    if isinstance(detail, dict) and "path" in detail:
+                        dependencies.add((base / detail["path"]).resolve())
+        edges[package] = dependencies
+    for provider, dependencies in edges.items():
+        if provider == harness:
+            continue
+        pending, seen = list(dependencies), {provider}
+        while pending:
+            dependency = pending.pop()
+            if dependency == harness:
+                raise ValueError(f"lower-layer Rust package imports the verification harness: {provider.relative_to(root)}")
+            if dependency not in seen:
+                seen.add(dependency)
+                pending.extend(edges.get(dependency, ()))
+
+
+def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = True) -> str:
+    check_rust_layers(ROOT)
+    current, exported = current_model(model)
+    result = integrity.check(ROOT, current, exported, CONTRACT, expected)
+    for line in result.differences + result.violations:
+        print(line, file=sys.stderr)
+    if not result.ok:
+        raise ValueError("selected integrity contract failed; use `contract diff` to inspect (checking never updates it)")
+    # Use a disposable Lake project that imports the actual public package.
+    with tempfile.TemporaryDirectory(prefix="zpoon-consumer-") as temporary:
+        consumer = Path(temporary)
+        original = ROOT / "examples/downstream"
+        config = (original / "lakefile.toml").read_text().replace('"../../lean"', json.dumps(str(ROOT / "lean")))
+        (consumer / "lakefile.toml").write_text(config)
+        for filename in ("lean-toolchain", "Consumer.lean", "HistoricalSpec.lean"):
+            (consumer / filename).write_bytes((original / filename).read_bytes())
+        run_checked([LAKE, "build"], consumer)
+    run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
+    if scripted_controls:
+        for test in CATALOG_TESTS:
+            run_checked([sys.executable, "-B", str(ROOT / "tests" / test)])
+    print(f"integrity contract {result.selected_digest} (external expectation {'checked' if result.expected_digest_used else 'not supplied'})")
+    return result.selected_digest
+
+
+def toolchain_identities(*, native: bool) -> dict:
+    versions = {"pin": identity(ROOT / "toolchains.lock.toml"),
+                "lean": subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()}
+    if native:
+        cargo = os.environ.get("ZPOON_CARGO", "cargo")
+        versions["cargo"] = subprocess.check_output([cargo, "-V"], cwd=ROOT, text=True).strip()
+        versions["clang"] = subprocess.check_output([os.environ.get("CC", "clang"), "--version"], cwd=ROOT, text=True).strip()
+        versions["rustc"] = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True).strip()
+        selection = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())["project"]
+        if selection["rust_commit"] not in versions["rustc"]:
+            raise ValueError(f"actual Rust revision is not {selection['rust']}")
+    return versions
+
+
+def _discrepancy_line(entry: dict) -> str:
+    label = f"`{entry['id']}`"
+    if target := entry.get("issue"):
+        if not catalog.is_external_issue(target):
+            target = quote(Path(os.path.relpath(ROOT / target, DOC.parent)).as_posix())
+        label = f"[{label}]({target})"
+    return f"- {label}: {entry['rationale']}"
+
+
+def render_docs(model: dict, report: Path | None) -> str:
+    statuses = {}
+    if report is not None:
+        rows = offline_config.strict_json(report.read_bytes(), report)["observations"]
+        for row in rows:
+            if row.get("scenario") in statuses:
+                raise ValueError("duplicate execution profile in observations")
+            statuses[row["scenario"]] = row
+        version = toolchain_identities(native=True)
+        source = source_closure(ROOT)
+        digest = integrity.read_contract(CONTRACT)["digest"]
+    lines = ["# Current consensus coverage", "", "Generated by `python3 tools/zpoon.py docs`. This is a requirements view, not a deployment guarantee.",
+             "", f"Source containers and indexed locations: **{len(model['sources'])}** "
+             f"(not a completeness denominator). Authored rules: **{len(model['rules'])}**. "
+             f"Indexed atomic obligations: **{len(model['obligations'])}**.",
+             "Use `query --source`, `query --obligation`, or `query --missing` for provision-level status.",
+             "", "| Domain | Rule | Upgrades | Scope |", "|---|---|---|---|"]
+    for rule in sorted(model["rules"], key=lambda rule: (rule["domain"], rule["id"])):
+        lines.append(f"| {rule['domain']} | `{rule['id']}` | {', '.join(rule['upgrades'])} | "
+                     f"{len(rule['operations'])} scoped operations; see `query --domain {rule['domain']}` |")
+    lines += ["", "## Required scenarios", "", "No observation is carried forward from a different input, source closure, or executable.",
+              "", "| Scenario | Execution profile or gate | Observation |", "|---|---|---|"]
+    for case in sorted(model["scenarios"], key=lambda row: row["id"]):
+        profile = case.get("selector") or case.get("gate")
+        observed = statuses.get(profile)
+        result = "not observed here" if profile else "unselected — " + case["mode"]
+        workload = "bounded-control" if case.get("gate") else "bounded-verification"
+        if observed is not None and observed.get("workload") == workload:
+            if not fresh_pass(observed, contract=digest, source=source, toolchains=version):
+                result = observed["status"] if observed["status"] != "passed" else "stale"
+            else:
+                counts = observed.get("scenarios", {}).get(case["id"], {})
+                if all(type(counts.get(name)) is int and counts[name] > 0 for name in case["required_families"]):
+                    result = "; ".join(f"{name}: {counts[name]}" for name in case["required_families"])
+        lines.append(f"| `{case['id']}` | {profile or 'not selected'} | {result} |")
+    replay = [row for row in statuses.values() if row.get("workload") == "historical-replay" and
+              fresh_pass(row, contract=digest, source=source, toolchains=version)]
+    if replay:
+        lines += ["", "## Observed historical replays", "",
+                  "| Profile | Accepted through, inclusive | Endpoint hash |", "|---|---:|---|"]
+        for row in replay:
+            details = row["detail"]
+            lines.append(f"| {row['scenario']} | {details['lastHeight']} | `{details['lastBlockHash']}` |")
+    unresolved = sorted(
+        (issue for issue in model["discrepancies"] if issue["status"] == "unresolved"),
+        key=lambda issue: issue["id"],
+    )
+    lines += ["", "## Open discrepancies", ""]
+    if unresolved:
+        lines.extend(map(_discrepancy_line, unresolved))
+    else:
+        lines.append("- None.")
+    resolved = sorted(
+        (issue for issue in model["discrepancies"] if issue["status"] == "resolved"),
+        key=lambda issue: issue["id"],
+    )
+    if resolved:
+        lines += ["", "## Resolved discrepancies", ""]
+        lines.extend(map(_discrepancy_line, resolved))
+    return "\n".join(lines) + "\n"
+
+
+def fresh_dir(path: Path | None) -> Path:
+    if path is not None:
+        return path.resolve()
+    parent = ROOT / "artifacts/verification"
+    parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(dir=parent, prefix="checks-")) / "run"
+
+
+def common_native(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--inputs", type=Path, help="provisioned adapter binaries, parameters, and bounded corpora")
+    parser.add_argument("--source-archives", type=Path, help="directory of original pinned source archives; default INPUTS/sources")
+    parser.add_argument("--run-dir", type=Path, help="fresh directory for the exact invocation and observations")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
+    vendor = sub.add_parser("vendor", help="provision exact vendored sources into a Gitless package")
+    vendor.add_argument("dependency", choices=("zebra",))
+    vendor.add_argument("--repository", default=ZEBRA_UPSTREAM,
+                        help="upstream Git repository URL or local checkout containing the pinned revision")
+    config = sub.add_parser("config", help="generate or check offline configuration and the source-bound upgrade projection")
+    config.add_argument("action", choices=("generate", "check"))
+    config.add_argument("--refresh-upgrades", action="store_true", help="regenerate the identity projection using Lean")
+    contract = sub.add_parser("contract", help="inspect or explicitly replace the selected integrity contract")
+    contract.add_argument("action", choices=("diff", "update"))
+    contract.add_argument("--apply", action="store_true")
+    docs = sub.add_parser("docs", help="generate or check the requirements coverage view")
+    docs.add_argument("--check", action="store_true")
+    docs.add_argument("--observations", type=Path, help="render a named runtime result to stdout, without changing documentation")
+    query = sub.add_parser("query", help="view requirements by owner, upgrade, source, provision, impact, or missing coverage")
+    for field in ("domain", "upgrade", "source", "obligation", "affected"):
+        query.add_argument("--" + field)
+    query.add_argument("--missing", action="store_true")
+    query.add_argument("--graph", action="store_true")
+    verify = sub.add_parser("verify", help="check the contract and run selected actual bounded native/oracle work")
+    verify.add_argument("--suite", required=True, choices=("bounded", "integration"))
+    verify.add_argument("--profile")
+    common_native(verify)
+    adversarial = sub.add_parser("adversarial", help="execute isolated historical semantic experiments")
+    adversarial.add_argument("--domain", choices=catalog.NEUTRAL_DOMAINS)
+    adversarial.add_argument("--mutant", help="select one exact curated mutation")
+    adversarial.add_argument("--case", help="execute one exact neutral case without mutations")
+    adversarial.add_argument("--tier", choices=("fast", "mandatory", "extended"), default="fast")
+    adversarial.add_argument("--reference", type=Path, help="pinned Zebra accounting component executable")
+    adversarial.add_argument("--nullifier-reference", type=Path,
+                             help="historical-canopy-reference built with pinned Zebra for V4 nullifier comparisons")
+    adversarial.add_argument("--nu6-observation", type=Path,
+                             help="fresh configured NU6 integration observations for the genuine native V4 mutant")
+    adversarial.add_argument("--nu62-observation", type=Path,
+                             help="fresh configured NU6.2 observations for the Orchard or Mainnet profile mutant")
+    adversarial.add_argument("--run-dir", type=Path, help="fresh directory for case and mutation receipts")
+    replay = sub.add_parser("replay", help="run an explicitly provisioned historical corpus, not the bounded qualification")
+    common_native(replay)
+    replay.add_argument("--profile", required=True)
+    replay.add_argument("--corpus", type=Path, required=True)
+    replay.add_argument("--retention", choices=("compact", "full"), required=True)
+    replay.add_argument("--stop-height", type=int, required=True)
+    for option in ("deadline-seconds", "disk-gib", "reserve-gib", "memory-gib"):
+        replay.add_argument("--" + option, required=True, type=int)
+    args = parser.parse_args()
+    try:
+        if args.command == "vendor":
+            print(json.dumps(provision_vendor(ROOT, args.repository), sort_keys=True))
+            return 0
+        if args.command == "config":
+            if args.action == "generate":
+                if args.refresh_upgrades:
+                    upgrade_identities.generate(ROOT, lake=LAKE)
+                offline_config.generate(ROOT)
+            else:
+                if args.refresh_upgrades:
+                    parser.error("--refresh-upgrades requires `config generate`")
+                offline_config.check(ROOT)
+            return 0
+        config_inputs = offline_config.check(ROOT)
+        model = {**catalog.load(ROOT), "configuration_inputs": config_inputs}
+        if args.command == "query":
+            result = catalog.graph(model) if args.graph else catalog.view(model, domain=args.domain, upgrade=args.upgrade,
+                                                                         source=args.source, obligation=args.obligation,
+                                                                         affected=args.affected, missing=args.missing)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
+        if args.command == "docs":
+            text = render_docs(model, args.observations)
+            if args.observations:
+                print(text, end="")
+            elif args.check:
+                if not DOC.is_file() or DOC.read_text() != text:
+                    raise ValueError(f"stale coverage view: {DOC.relative_to(ROOT)}; regenerate with `docs`")
+            else:
+                DOC.write_text(text)
+            return 0
+        if args.command == "contract":
+            if args.apply != (args.action == "update"):
+                parser.error("contract replacement requires exactly `contract update --apply`")
+            current, exported = current_model(model)
+            candidate = integrity.propose(ROOT, current, exported)
+            if CONTRACT.exists():
+                selected = integrity.read_contract(CONTRACT)
+                if args.expected_contract_digest and selected["digest"] != args.expected_contract_digest:
+                    raise ValueError("selected contract disagrees with the independent expected digest")
+                for item in integrity.differences(selected, candidate):
+                    print(item)
+            else:
+                if args.expected_contract_digest:
+                    raise ValueError("selected contract missing; cannot check the independent expectation")
+                print("No current contract selected")
+            print("proposed", candidate["digest"])
+            violations = candidate["integrity"]["violations"]
+            if violations:
+                raise ValueError("candidate violates integrity:\n- " + "\n- ".join(violations))
+            if args.apply:
+                integrity.apply(CONTRACT, candidate)
+            return 0
+        if args.command == "check":
+            pure_check(model, args.expected_contract_digest)
+            return 0
+        if args.command == "adversarial":
+            import historical_adversarial
+            selected = integrity.read_contract(CONTRACT)["digest"]
+            if args.expected_contract_digest is not None and selected != args.expected_contract_digest:
+                raise ValueError("selected contract disagrees with the independent expected digest")
+            report = historical_adversarial.command(ROOT, fresh_dir(args.run_dir), digest=selected,
+                                                    domain=args.domain, mutant=args.mutant, case_id=args.case,
+                                                    tier=args.tier, reference=args.reference,
+                                                    nu6_observation=args.nu6_observation,
+                                                    nu62_observation=args.nu62_observation,
+                                                    nullifier_reference=args.nullifier_reference)
+            return 0 if report["status"] == "passed" else 1
+        # Import the generated exchange only after stale or missing outputs
+        # have been rejected; generation itself does not need those outputs.
+        import execution
+
+        available = execution.profiles(ROOT)
+        scenarios = {}
+        control_scenarios = {}
+        for row in model["scenarios"]:
+            if row.get("selector"):
+                scenarios.setdefault(row["selector"], []).append(row)
+            elif row.get("gate"):
+                control_scenarios.setdefault(row["gate"], []).append(row)
+        if set(scenarios) - set(available):
+            raise ValueError("required scenarios reference unknown execution profiles")
+        if args.command == "verify":
+            if (args.suite == "integration") != (args.profile is not None):
+                parser.error("integration takes one --profile; bounded always selects every required execution profile")
+            if args.profile:
+                names = [args.profile]
+            else:
+                supported = {name for name, spec in available.items() if spec["mode"] != "unsupported"}
+                if set(scenarios) != supported:
+                    raise ValueError(f"bounded execution profiles without required scenarios or not supported: "
+                                     f"{sorted(supported ^ set(scenarios))}")
+                names = list(scenarios)
+            workload = None
+        else:
+            if args.run_dir is None:
+                parser.error("replay requires an explicit fresh --run-dir")
+            names = [args.profile]
+            if available.get(args.profile, {}).get("mode") != "historical":
+                raise ValueError(f"integrated historical replay unsupported for {args.profile}")
+            workload = execution.Replay(args.corpus.resolve(), args.stop_height, args.retention, args.deadline_seconds,
+                                        args.disk_gib, args.reserve_gib, args.memory_gib)
+        if any(name not in available for name in names):
+            raise ValueError(f"unknown execution profile: {args.profile}")
+        inputs = args.inputs.resolve() if args.inputs else None
+        archives = args.source_archives.resolve() if args.source_archives else (inputs / "sources" if inputs else None)
+        bounded = args.command == "verify" and args.suite == "bounded"
+        digest = pure_check(model, args.expected_contract_digest, scripted_controls=not bounded)
+        run_dir = fresh_dir(args.run_dir)
+        result = execution.run_suite(ROOT, run_dir, {name: available[name] for name in names},
+                                     scenarios=scenarios, native_inputs=inputs, archives=archives, replay=workload,
+                                     control_scenarios=control_scenarios if bounded else None,
+                                     contract=digest, source=source_closure(ROOT), toolchains=toolchain_identities(native=True))
+        print(f"{result['status']}: {run_dir / 'observations.json'}")
+        return 0 if result["status"] == "passed" else 1
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

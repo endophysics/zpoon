@@ -1,0 +1,59 @@
+name = "zcashLean"
+version = "0.1.0"
+defaultTargets = ["Zcash"]
+
+[[lean_lib]]
+name = "Zcash"
+roots = ["Zcash"]
+
+[[lean_lib]]
+name = "Tests"
+roots = ["Tests"]
+
+[[lean_exe]]
+name = "layout_worker"
+root = "Zcash.Runtime.Layout.Main"
+
+[[lean_exe]]
+name = "layout_control"
+root = "Tests.Workers.Layout"
+
+[[lean_exe]]
+name = "context_worker"
+root = "Zcash.Runtime.Context.Main"
+
+[[lean_exe]]
+name = "context_control"
+root = "Tests.Workers.Context"
+
+[[lean_exe]]
+name = "seeded_worker"
+root = "Zcash.Runtime.Transparent.Main"
+
+[[lean_exe]]
+name = "seeded_control"
+root = "Tests.Workers.Transparent"
+
+[[lean_exe]]
+name = "offline_worker"
+root = "Zcash.Runtime.Offline.Main"
+
+[[lean_exe]]
+name = "offline_context_probe"
+root = "Zcash.Runtime.Offline.ContextProbe"
+
+[[lean_exe]]
+name = "historical_worker"
+root = "Zcash.Runtime.Historical.Main"
+
+[[lean_exe]]
+name = "historical_policy_observer"
+root = "Zcash.Runtime.Historical.PolicyObserver"
+
+[[lean_exe]]
+name = "historical_pool_fold_probe"
+root = "Tests.HistoricalPoolFold"
+
+[[lean_exe]]
+name = "historical_adversarial_probe"
+root = "Tests.HistoricalAdversarial"

@@ -1,0 +1,6 @@
+[alias]
+xtask = "run --locked --offline --package xtask --"
+
+
+[resolver]
+incompatible-rust-versions = "fallback"

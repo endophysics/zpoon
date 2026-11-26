@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zcash-lean:private-maturity-variation:1",
+  "title": "Intentional private maturity variation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "status", "baseline_authority", "private_profile", "variation", "verification_scenario", "limitations"],
+  "properties": {
+    "$schema": {"const": "private-maturity.schema.json"},
+    "schema_version": {"const": 1},
+    "id": {"type": "string"},
+    "status": {"const": "intentional_private_variation"},
+    "baseline_authority": {"type": "object", "additionalProperties": false, "required": ["profile_id", "implementation_path", "implementation_sha256", "rule"], "properties": {"profile_id": {"type": "string"}, "implementation_path": {"type": "string"}, "implementation_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "rule": {"type": "string"}}},
+    "private_profile": {"type": "string"},
+    "variation": {"type": "object", "additionalProperties": false, "required": ["package", "activation_candidate_height", "before_activation", "at_or_after_activation", "source_status"], "properties": {"package": {"const": 1}, "activation_candidate_height": {"const": 200}, "before_activation": {"const": 100}, "at_or_after_activation": {"const": 101}, "source_status": {"const": "not_source_behavior"}}},
+    "verification_scenario": {"type": "string", "pattern": "^scenario:"},
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+  }
+}

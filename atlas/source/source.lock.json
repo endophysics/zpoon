@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/zcash/zips",
+  "commit": "1c3631b99d521c45e5fac7eb2c9acb8621d2b525",
+  "commit_date": "2026-11-18T23:06:02Z",
+  "protocol_version": "v2026.9.1 [NU6.3]",
+  "protocol_sha256": "a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8",
+  "numbered_zips": 130,
+  "unnumbered_drafts": 10,
+  "source_scope": "Full source union, not a compiled-edition semantic model.",
+  "generated_on": "2026-11-23"
+}

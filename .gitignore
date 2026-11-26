@@ -1,0 +1,14 @@
+/target/
+/artifacts/
+/coverage/evidence/
+/.tools/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/lean/.lake/
+/examples/downstream/.lake/
+/examples/downstream/lake-manifest.json
+/crates/*/target/
+__pycache__/
+.DS_Store
+._*

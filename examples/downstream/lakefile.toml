@@ -1,0 +1,12 @@
+name = "consensusDownstream"
+defaultTargets = ["Consumer", "HistoricalSpec"]
+
+[[require]]
+name = "zcashLean"
+path = "../../lean"
+
+[[lean_lib]]
+name = "Consumer"
+
+[[lean_lib]]
+name = "HistoricalSpec"

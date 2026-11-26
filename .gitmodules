@@ -1,0 +1,3 @@
+[submodule "vendor/zebra"]
+	path = vendor/zebra
+	url = https://github.com/ZcashFoundation/zebra.git

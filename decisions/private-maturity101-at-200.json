@@ -1,0 +1,26 @@
+{
+  "$schema": "private-maturity.schema.json",
+  "schema_version": 1,
+  "id": "decision:seeded-test-maturity101-at-200",
+  "status": "intentional_private_variation",
+  "baseline_authority": {
+    "profile_id": "zebra-7.1.0-seeded-regtest-v2",
+    "implementation_path": "vendor/zebra/zebra-state/src/service/check/utxo.rs",
+    "implementation_sha256": "d30e9793ac7daee369b9871e83b7037764a044edc7f0799d5a4c21c3e9363384",
+    "rule": "Public transparent coinbase maturity is 100 blocks. The seeded baseline preserves the pinned implementation's explicit source domain limitation near Height::MAX."
+  },
+  "private_profile": "zcash-seeded-test-maturity101-at-200-v2",
+  "variation": {
+    "package": 1,
+    "activation_candidate_height": 200,
+    "before_activation": 100,
+    "at_or_after_activation": 101,
+    "source_status": "not_source_behavior"
+  },
+  "verification_scenario": "scenario:coinbase-maturity",
+  "limitations": [
+    "The pinned source and public Zebra helper do not adjudicate package-one maturity 101.",
+    "This record is an intentional private candidate rule, not a claim of public consensus behavior, deployment, source-oracle agreement, or upstream intent.",
+    "The configured seeded qualification requires the 199/200/201 boundary and rollback scenarios. Current observed outcomes are reported separately."
+  ]
+}

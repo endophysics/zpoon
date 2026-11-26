@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "profileId": "zcash-historical-fixed-sprout-regtest-v1",
+  "profileSha256": "fdc2c7a4c93340ddddc08427f3b683fd06bfeda51f8e1b27e26fb544da0a9218",
+  "sourcePin": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+  "firstHeight": 0,
+  "lastHeight": 103,
+  "receivedAt": 1794911646,
+  "indexSha256": "c3869064be0385975830e940052d8d3d7230bf0405aa8310115cbb9f9878d498",
+  "controlsSha256": "7095b8a40189a7643b4226a2252cf220921a4d4c279d0e886edfb92db0353d78",
+  "selectedSnapshots": [
+    0,
+    1,
+    17,
+    99,
+    100,
+    101,
+    102,
+    103
+  ],
+  "generation": {
+    "originalSourceRevision": "0512e9eb00f97172346e0fac854625d59771e4f7",
+    "originalSourceArchiveSha256": "715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f",
+    "priorProfileSha256": "c4c5543538636fb75e80b679f0ad61ca82f34183b96407f3b366f443a07e41f0",
+    "profileRebinding": "Only the later Zebra reference pin changed; this Sprout corpus is generated and checked by the original zcashd source and the raw/index hashes are unchanged.",
+    "source": "Exact original configured Sprout regression bytes, replayed from genesis against the current historical oracle route."
+  },
+  "coverage": {
+    "scope": "fixed-sprout-configured-regtest",
+    "controls": [
+      "bad-joinsplit-signature",
+      "bad-transparent-ecdsa",
+      "duplicate-nullifier-at-103",
+      "early-maturity-at-100",
+      "high-hash",
+      "invalid-equihash",
+      "malformed-phgr",
+      "missing-founders-payout",
+      "overclaim",
+      "unknown-anchor"
+    ]
+  }
+}

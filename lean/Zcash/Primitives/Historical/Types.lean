@@ -1,0 +1,123 @@
+import Std
+import Zcash.Types
+import Zcash.Network.Historical
+import Zcash.Upgrades.Historical
+import Zcash.Commitments.Historical
+import Zcash.Transaction.Historical
+
+namespace Zcash.Primitives.Historical
+
+open Zcash.Types
+open Zcash.Network.Historical
+open Zcash.Upgrades.Historical
+open Zcash.Commitments.Historical
+
+/-- Projected candidate data shared by historical preparation and native
+primitive contexts. It carries no prepared state or acceptance result. -/
+structure Block where
+  rawSha256 : Hash32
+  hash : Hash32
+  parentHash : Hash32
+  version : Int
+  time : Nat
+  nBits : Nat
+  merkleRoot : Hash32
+  commitment : Hash32
+  rawSize : Nat
+  transactions : List Zcash.Validation.Historical.Transaction
+  deriving DecidableEq, BEq
+
+inductive JobKind where
+  | header
+  | scripts
+  | joinSplitSignature
+  | phgr
+  | sproutAppend
+  | sproutGroth16
+  | sapling
+  | saplingAppend
+  | sproutAnchorTrace
+  | historyAppend
+  | coinbaseRecovery
+  | orchardVerify
+  | orchardAppend
+  | historyAuthCommitment
+  | orchardCoinbaseRecovery
+  deriving DecidableEq, BEq
+
+structure SproutAnchorTree where
+  root : Hash32
+  frontier : ByteArray
+  deriving DecidableEq, BEq
+
+/-- One original-input-bound primitive request. Aggregate scheduling constructs
+these values; primitive definitions consume their exact coordinates. -/
+structure Job where
+  kind : JobKind
+  height : Nat
+  parentHash : Hash32
+  blockHash : Hash32
+  rawSha256 : Hash32
+  profileSha256 : String
+  txIndex : Nat
+  joinSplitIndex : Nat
+  previousOutputs : List Zcash.Validation.Historical.Output
+  sproutFrontier : ByteArray
+  saplingFrontier : ByteArray
+  sproutAnchorTrees : List SproutAnchorTree
+  history : Option History
+  orchardFrontier : ByteArray := ByteArray.empty
+  deriving DecidableEq, BEq
+
+structure AnchorTrace where
+  txIndex : Nat
+  joinSplitIndex : Nat
+  inputRoot : Hash32
+  inputFrontier : ByteArray
+  outputRoot : Hash32
+  outputFrontier : ByteArray
+  deriving DecidableEq, BEq
+
+inductive NativeCode where
+  | ok
+  | equihash
+  | proofOfWork
+  | merkle
+  | mutated
+  | script
+  | joinSplitSignature
+  | phgr
+  | sproutGroth16
+  | sapling
+  | coinbaseRecovery
+  | sproutAnchor
+  | historyRoot
+  | orchard
+  | orchardProofLength
+  deriving DecidableEq, BEq
+
+/-- Per-operation native response data. It is intentionally separate from
+aggregate completion and worker state. -/
+structure Receipt where
+  job : Job
+  ok : Bool
+  code : NativeCode
+  sigops : Nat
+  merkleRoot : Option Hash32
+  mutated : Bool
+  sproutRoot : Option Hash32
+  sproutFrontier : Option ByteArray
+  saplingRoot : Option Hash32
+  saplingFrontier : Option ByteArray
+  anchorTrace : List AnchorTrace
+  history : Option History
+  recoveredOutputs : List Zcash.Validation.Historical.RecoveredOutput
+  proofs : Nat
+  spendSignatures : Nat
+  bindingSignatures : Nat
+  orchardRoot : Option Hash32 := none
+  orchardFrontier : Option ByteArray := none
+  blockCommitment : Option Hash32 := none
+  deriving DecidableEq, BEq
+
+end Zcash.Primitives.Historical

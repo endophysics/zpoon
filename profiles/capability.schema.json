@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zcash-lean:operation-capability:1",
+  "title": "Oracle operation capability",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capability_id", "operation", "entry_point", "authority", "input_contract", "applicability", "qualification", "outcomes"],
+  "properties": {
+    "capability_id": {"type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]+$"},
+    "operation": {"enum": ["isolated_predicate", "wire_decoding", "checked_arithmetic", "activation_selection", "contextual_transaction_check", "full_block_validation", "node_admission"]},
+    "entry_point": {"type": "object", "additionalProperties": false, "required": ["symbol", "source_path", "source_sha256"], "properties": {"symbol": {"type": "string"}, "source_path": {"type": "string"}, "source_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}}},
+    "authority": {"type": "object", "additionalProperties": false, "required": ["input_fields", "raw_field_authority", "forbidden_reductions"], "properties": {"input_fields": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "raw_field_authority": {"const": true}, "forbidden_reductions": {"type": "array", "minItems": 1, "items": {"type": "string"}}}},
+    "input_contract": {"type": "string"},
+    "applicability": {"type": "object", "additionalProperties": false, "required": ["network", "era", "transaction_versions", "scope"], "properties": {"network": {"type": "string"}, "era": {"type": "string"}, "transaction_versions": {"type": "string"}, "scope": {"type": "string"}}},
+    "qualification": {"type": "object", "additionalProperties": false, "required": ["state", "evidence_ids"], "properties": {"state": {"enum": ["requires_evidence", "declared_not_qualified", "qualified"]}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}},
+    "outcomes": {"type": "object", "additionalProperties": false, "required": ["accept", "reject", "unsupported"], "properties": {"accept": {"const": "ValidatedAccept"}, "reject": {"const": "ValidatedReject"}, "incomplete_context": {"const": "IncompleteContext"}, "unsupported": {"const": "UnsupportedProfileOrEra"}}}
+  }
+}

@@ -1,0 +1,195 @@
+# Provision native checks
+
+Run these commands from the repository root. For release evidence and the
+bounded verification command, see [qualification and release inputs](qualification.md).
+
+For a source export without Git metadata and with `vendor/zebra` absent or
+empty, run `python3 tools/zpoon.py vendor zebra`. It stages the exact pinned
+revision, verifies its bytes, and installs it atomically. Nonempty mismatched
+trees and symbolic-link destinations are refused. Use `--repository /path/to/zebra`
+for an offline export from an existing Git copy.
+
+Use Linux x86-64 with the C/C++ and Rust toolchain from [Dockerfile](../Dockerfile).
+Initialize Zebra in Git checkouts; the complete release source archive already
+contains the pinned Zebra tree.
+Use a Git checkout for the full bounded suite: the context and seeded lanes
+verify the Zebra submodule's Git revision in addition to the source pin.
+Populate the locked Cargo cache once:
+
+```sh
+if [ -e .git ]; then git submodule update --init --recursive; fi
+export CARGO_TARGET_DIR="$PWD/target"
+cargo fetch --locked
+for crate in context-oracle seeded-provider offline-native; do
+  cargo fetch --locked --manifest-path "crates/$crate/Cargo.toml"
+done
+rustup toolchain install nightly-2026-10-06 --profile minimal
+cargo +1.91.0 install cargo-fuzz --version 0.13.1 --locked
+cargo fetch --locked --manifest-path fuzz/Cargo.toml
+```
+
+Historical inputs contain `bin/{historical-era-legacy,historical-era-modern}`,
+`parameters/`, `corpora/{fast,canopy,nu5,nu5-sprout,nu6,nu61,nu62,mainnet}/`, and `sources/`. The two zcashd
+adapters require their original configured SDKs and runtime libraries.
+`scripts/build-historical-eras-adapters.sh` builds them from provisioned SDKs.
+`verify` builds the current Zebra Canopy adapter, Lean workers, and native
+Rust providers offline. Pass `--source-archives DIR` if the original tarballs
+live separately. The original 104-block Sprout regression ships in the checkout.
+
+The optional `zpoon-bounded-corpora.tar.gz` release asset supplies the bounded
+`corpora/` tree. It does not contain adapter binaries, SDKs, source tarballs,
+or parameter files. The selected historical profiles list the exact source
+revisions, archive hashes, and parameter names, sizes, and hashes.
+
+Reuse provisioned corpora bound to the selected profiles. Generate them
+only when no matching corpus is available. To generate from the checkout,
+set `INPUTS` to the prepared directory and leave `corpora/{fast,canopy}` absent:
+
+```sh
+for lane in fast canopy; do
+  case "$lane" in
+    fast) profile=profiles/zcash-historical-eras-regtest-v3.json; height=126 ;;
+    canopy) profile=profiles/zcash-historical-canopy-pow-regtest-v4.json; height=31 ;;
+  esac
+  for adapter in legacy modern; do
+    "$INPUTS/bin/historical-era-$adapter" generate --profile "$profile" \
+      --params "$INPUTS/parameters" --output "$INPUTS/corpora/$lane" \
+      --height "$height" --seed 17717 || exit
+  done
+done
+```
+
+The legacy generator writes the pre-Sapling prefix; the modern generator
+extends it. Do not overwrite prior run inputs or regenerate Mainnet bytes.
+When only a later oracle pin or unsupported-upgrade cutoff changes, reuse
+originals in a new input root only after checking that all effective consensus
+parameters through the endpoint, every index digest, and every indexed raw
+hash are unchanged. Keep the previous manifests and record both sets of
+identities. Such a rebind is not a new validation result.
+
+Build and provision the bounded NU5 continuation on native Linux:
+
+```sh
+export ZPOON_NU5_INPUTS="$INPUTS"
+cargo build --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --features fixture-factory --bin historical-nu5-fixture
+"${CARGO_TARGET_DIR:-crates/offline-native/target}/release/historical-nu5-fixture" \
+  --profile profiles/configured-regtest-nu5.json \
+  --canopy-profile profiles/zcash-historical-canopy-pow-regtest-v4.json \
+  --canopy-corpus "$ZPOON_NU5_INPUTS/corpora/canopy" \
+  --output "$ZPOON_NU5_INPUTS/corpora/nu5" \
+  --state-dir "$ZPOON_NU5_INPUTS/nu5-fixture-state"
+python3 tools/zpoon.py verify --suite integration --profile configured-regtest-nu5 \
+  --inputs "$ZPOON_NU5_INPUTS"
+```
+
+The fixture producer checks the supplied Canopy bytes and uses genuine
+Equihash and historical Orchard proofs. Normal qualification starts from
+genesis and does not import the producer's writable state.
+
+Generate the separate funded-Sprout profile from its own effective schedule.
+Do not rebind the short corpus to this profile:
+
+```sh
+profile=profiles/configured-regtest-nu5-sprout.json
+prefix=$(mktemp -d)/prefix
+"$INPUTS/bin/historical-era-legacy" generate --profile "$profile" \
+  --params "$INPUTS/parameters" --output "$prefix" --height 3 --seed 17717
+"$INPUTS/bin/historical-era-modern" generate --profile "$profile" \
+  --params "$INPUTS/parameters" --output "$prefix" --height 107 --seed 17717 \
+  --funded-sprout-height 101
+"${CARGO_TARGET_DIR:-crates/offline-native/target}/release/historical-nu5-fixture" \
+  --profile "$profile" --canopy-profile "$profile" --canopy-corpus "$prefix" \
+  --output "$INPUTS/corpora/nu5-sprout" --state-dir "$INPUTS/nu5-sprout-fixture-state"
+python3 tools/zpoon.py verify --suite integration --profile configured-regtest-nu5-sprout \
+  --inputs "$INPUTS"
+```
+
+This profile uses 100-block coinbase maturity, closes Sprout deposits at
+Canopy (106), activates NU5 at 108, and ends at 111, before its NU6 activation.
+Qualification verifies the mature deposit at 101 and positive V4 withdrawal
+at 109 from original bytes and compared state, never producer state.
+
+For NU6 use the same profile for both generators. This keeps the mature Sprout
+note unspent until height 281. First compare the compiled policy observers at
+278–297. The Zebra observer uses only the real pre-Canopy checkpoint index of
+the funded NU5 corpus for parameter construction; the NU6 generators produce
+their own prefix and do not import that state.
+
+```sh
+profile=profiles/configured-regtest-nu6.json
+prefix=$(mktemp -d)/prefix
+target="${CARGO_TARGET_DIR:-crates/offline-native/target}/release"
+cargo build --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --features fixture-factory --bin historical-canopy-reference --bin historical-nu5-fixture
+(cd lean && lake build historical_policy_observer)
+heights=$(seq -s, 278 297)
+lean/.lake/build/bin/historical_policy_observer "$profile" --heights "$heights"
+"$target/historical-canopy-reference" --observe-policy "$profile" \
+  --prefix-index "$INPUTS/corpora/nu5-sprout/prefix.index.jsonl" --heights "$heights"
+"$INPUTS/bin/historical-era-legacy" generate --profile "$profile" \
+  --params "$INPUTS/parameters" --output "$prefix" --height 3 --seed 17717
+"$INPUTS/bin/historical-era-modern" generate --profile "$profile" \
+  --params "$INPUTS/parameters" --output "$prefix" --height 107 --seed 17717 \
+  --funded-sprout-height 101
+"$target/historical-nu5-fixture" --profile "$profile" --canopy-profile "$profile" \
+  --canopy-corpus "$prefix" --output "$INPUTS/corpora/nu6" \
+  --state-dir "$INPUTS/nu6-fixture-state"
+python3 -B tools/zpoon.py --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256" \
+  verify --suite integration --profile configured-regtest-nu6 --inputs "$INPUTS"
+```
+
+The configured history underclaims by one zatoshi at 279, activates NU6 at
+280, halves subsidy at 282, changes recipient at 288, and ends funding at 292.
+The NU6 lane compares full state through H295 and retains the H296
+false-height control. It does not treat NU6.1 as unsupported.
+
+Build the NU6.1 history from the same verified, source-generated `$prefix`
+through H107. The producer checks the retained NU6 prefix identities and
+effective pre-activation parameters, then generates a new continuation.
+
+```sh
+"$target/historical-nu5-fixture" --profile profiles/configured-regtest-nu61.json \
+  --canopy-profile "$profile" --canopy-corpus "$prefix" \
+  --output "$INPUTS/corpora/nu61" --state-dir "$INPUTS/nu61-fixture-state"
+python3 -B tools/zpoon.py --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256" \
+  verify --suite integration --profile configured-regtest-nu61 --inputs "$INPUTS"
+```
+
+The NU6.1 lane compares genesis-derived state through H411. It exercises
+ten activation payouts at H296, recipient rotation at H300, payout
+maturity at H395/H396, and the Orchard restriction starting at H408.
+The late restriction control covers H411; H412 is the first supported
+NU6.2 block, covered by its own lane. Public parameter checks are separate.
+
+Extend the regenerated NU6.1 corpus through the NU6.2 interval:
+
+```sh
+"$target/historical-nu5-fixture" --profile profiles/configured-regtest-nu62.json \
+  --canopy-profile profiles/configured-regtest-nu61.json --canopy-corpus "$INPUTS/corpora/nu61" \
+  --output "$INPUTS/corpora/nu62" --state-dir "$INPUTS/nu62-fixture-state"
+python3 -B tools/zpoon.py --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256" \
+  verify --suite integration --profile configured-regtest-nu62 --inputs "$INPUTS"
+```
+
+The producer checks the original H0–411 prefix under the extended profile
+and generates the H412 fixed-circuit Orchard coinbase and H413 spend against
+the retained H407 anchor. Qualification replays from genesis, compares full
+state through H419, and checks that both H420 candidates stop before jobs,
+regardless of their coinbase height claims. The producer requires fresh
+output and state directories; its writable state is not a replay input.
+
+The NU6.2 lane also runs compiled Mainnet profile checks and invokes the
+production primitive initializer on the selected and malformed funding profiles.
+Funding equivalence covers every supported height below NU6.3, including the
+Mainnet receiver rotations at H3,391,400 and H3,426,400. Well-formed changes
+affecting only heights at or after H3,428,143 remain permitted. These are
+profile checks, not a public chain replay.
+
+For native iteration use `verify --suite integration --profile configured-offline-nu7`
+or one named profile. The full bounded suite includes genuine proofs and PoW, but
+never runs the long Mainnet replay. Observations use a fresh directory beneath
+`artifacts/verification/` by default; use `--run-dir` to choose another location.
+Catalog queries, `config check`, and `docs --check` also work from a complete
+source-only extraction; the vendored Zebra byte inventory must match its pin.
+Query `NU6.2` or `NU6.3` for the supported interval and the capability boundary.

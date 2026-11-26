@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Run receipt-bearing mandatory qualification controls."""
+from __future__ import annotations
+
+import argparse
+from contextlib import nullcontext
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import subprocess
+import sys
+import time
+from typing import Any
+
+from observations import identity
+
+
+class QualificationError(ValueError):
+    pass
+
+
+class ProcessDeadline(QualificationError):
+    pass
+
+
+class ProcessResourceLimit(QualificationError):
+    pass
+
+
+CATALOG_TESTS = (
+    "catalog_requirements.py",
+    "catalog_views.py",
+    "contract_integrity_regressions.py",
+    "observation_controls.py",
+    "source_package_regressions.py",
+    "offline_config_regressions.py",
+    "adversarial_controls.py",
+)
+MUTATION_CONTROLS = {
+    "coupled checker and predicate change",
+    "extra acceptance premise",
+    "admitted proof",
+    "compiler substitution",
+    "executable import from registered specification",
+    "primitive-to-composed-validation through intermediate",
+    "offline effective-policy drift",
+    "modeled upgrade missing from projection",
+    "unmapped Lean upgrade identity",
+}
+
+MANDATORY_CASES = {
+    "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "adversarial_controls.py": {
+        "test_same_verdict_does_not_hide_changed_decoded_input",
+        "test_changed_operator_commitment_refuses_to_run",
+        "test_omitted_required_positive_blocks_fast_command_before_build",
+        "test_same_count_substitution_and_generated_shortfall_fail",
+        "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
+    },
+    "offline_config_regressions.py": {
+        "test_detects_authoring_drift_and_every_edited_output",
+        "test_invalid_authored_fields_do_not_regenerate_outputs",
+        "test_exchange_never_coerces_omits_or_accepts_duplicate_fields",
+        "test_generation_is_path_independent_without_native_or_lean_tools",
+    },
+    "measure_mainnet_stage_regressions.py": {
+        "test_missing_and_denied_children_interface_never_spawn",
+        "test_readable_empty_children_interface_allows_runner",
+        "test_children_enumeration_lost_during_stop_is_not_reaping",
+        "test_orphaned_separate_session_ignoring_term_is_reaped",
+        "test_stage_deadline_cleans_term_ignoring_runner",
+        "test_disk_budget_crossing_is_live_and_persisted",
+        "test_filesystem_reserve_stops_before_spawn",
+        "test_external_sigterm_persists_cancellation",
+        "test_completed_runner_error_is_not_reclassified",
+        "test_memory_guard_and_canopy_supervisor_receipt",
+    },
+    "mainnet_canopy_preflight_regressions.py": {
+        "test_ack_then_eof_allows_clean_database_exit",
+        "test_ack_is_not_success_when_exit_exceeds_the_bound",
+        "test_ack_is_not_success_after_unsolicited_output_or_nonzero_exit",
+    },
+}
+
+
+def require(condition: bool, detail: str) -> None:
+    if not condition:
+        raise QualificationError(detail)
+
+
+def parse_unittest_count(transcript: str, label: str) -> tuple[int, int]:
+    ran = re.search(r"^Ran (\d+) tests? in ", transcript, re.MULTILINE)
+    require(ran is not None, f"{label}: unittest did not report executed tests")
+    skipped = re.search(r"skipped=(\d+)", transcript)
+    total = int(ran.group(1))
+    skipped_count = int(skipped.group(1)) if skipped else 0
+    require(total > skipped_count, f"{label}: all unittest controls were skipped")
+    return total, skipped_count
+
+
+def run_process(root: Path, output: Path, label: str, argv: list[str], cases: list[dict[str, Any]], *,
+                timeout: float | None = None, check: bool = True, env: dict[str, str] | None = None,
+                resource_limit: tuple[int, int] | None = None, stdin: Path | None = None) -> tuple[str, str, int]:
+    stdout = output / f"{label}.stdout.log"
+    stderr = output / f"{label}.stderr.log"
+    input_identity = identity(stdin) if stdin is not None else None
+    expired = False
+    exceeded = None
+    rss_peak, process_peak = 0, 0
+    monitor = (runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/measure_mainnet_stage.py"))
+               if resource_limit is not None and sys.platform == "linux" else None)
+    if resource_limit is not None and timeout is None:
+        raise ValueError("resource-supervised controls require a wall-clock limit")
+    with (stdin.open("rb") if stdin is not None else nullcontext(subprocess.DEVNULL)) as source, \
+            stdout.open("xb") as out, stderr.open("xb") as err:
+        if timeout is None:
+            status = subprocess.run(argv, cwd=root, stdin=source, stdout=out, stderr=err, env=env).returncode
+        else:
+            with subprocess.Popen(argv, cwd=root, stdin=source, stdout=out, stderr=err,
+                                  start_new_session=True, env=env) as process:
+                try:
+                    if monitor is None:
+                        process.wait(timeout=timeout)
+                    else:
+                        deadline = time.monotonic() + timeout
+                        while process.poll() is None:
+                            children = monitor["descendant_processes"]()
+                            rss = sum(monitor["process_rss"](child) for child in children)
+                            rss_peak, process_peak = max(rss, rss_peak), max(len(children), process_peak)
+                            memory, processes = resource_limit
+                            if rss > memory or len(children) > processes:
+                                exceeded = f"sampled children: {len(children)} processes and {rss} resident bytes"
+                                break
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                expired = True
+                                break
+                            try:
+                                process.wait(timeout=min(0.25, remaining))
+                            except subprocess.TimeoutExpired:
+                                continue
+                except subprocess.TimeoutExpired:
+                    expired = True
+                finally:
+                    if process.returncode is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait()
+                status = process.returncode
+    transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
+    cases.append({"label": label, "command": argv, "exitCode": status,
+                  "stdout": identity(stdout), "stderr": identity(stderr)})
+    if input_identity is not None:
+        cases[-1]["stdin"] = input_identity
+        require(identity(stdin) == input_identity, f"{label}: standard input changed during execution")
+    if timeout is not None:
+        cases[-1].update(timeoutSeconds=timeout, timedOut=expired)
+    if resource_limit is not None:
+        cases[-1].update(resourceScope="sampled-Linux-child-tree" if monitor else "not-measured-on-this-platform",
+                         maxResidentBytes=resource_limit[0], maxProcesses=resource_limit[1],
+                         sampledResidentBytes=rss_peak if monitor else None, sampledProcesses=process_peak if monitor else None)
+    if exceeded is not None:
+        raise ProcessResourceLimit(f"{label}: {exceeded}; see {stderr}")
+    if expired:
+        raise ProcessDeadline(f"{label}: exceeded {timeout:g}s; see {stderr}")
+    if check:
+        require(status == 0, f"{label}: process exited {status}; see {stderr}")
+    return transcript, str(stdout), status
+
+
+def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[str, ...], family: str) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
+    cases: list[dict[str, Any]] = []
+    artifacts: list[dict[str, Any]] = []
+    executed = 0
+    for filename in tests:
+        script = root / "tests" / filename
+        require(script.is_file(), f"{gate}: required control script is missing: {script}")
+        transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script), "-v"], cases)
+        total, skipped = parse_unittest_count(transcript, script.stem)
+        require(skipped == 0, f"{script.stem}: mandatory unittest controls were skipped")
+        passed = set(re.findall(r"^(test_[a-zA-Z0-9_]+) \(.+\) \.\.\. ok$", transcript, re.MULTILINE))
+        missing = MANDATORY_CASES.get(filename, set()) - passed
+        require(not missing, f"{script.stem}: mandatory unittest controls did not execute successfully: {sorted(missing)}")
+        cases[-1].update(script=identity(script), testsRun=total, skipped=skipped, executions=total,
+                         passedCases=sorted(passed))
+        executed += total - skipped
+    require(executed > 0, f"{gate}: no control test executed")
+    return {family: executed}, cases, artifacts
+
+
+def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
+    cases: list[dict[str, Any]] = []
+    observed = set()
+    for filename in ("lean_integrity_mutations.py", "offline_policy_drift.py", "upgrade_identity_lean_controls.py"):
+        script = root / "tests" / filename
+        require(script.is_file(), f"lean-integrity: required control script is missing: {script}")
+        transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script)], cases)
+        cases_seen = re.findall(r"^rejected: (.+?) \(", transcript, re.MULTILINE)
+        require(len(cases_seen) == len(set(cases_seen)) and not observed.intersection(cases_seen),
+                f"lean-integrity: duplicate mutation receipt in {filename}")
+        cases[-1].update(script=identity(script), mutations=sorted(cases_seen), executions=len(cases_seen))
+        observed.update(cases_seen)
+    require(observed == MUTATION_CONTROLS,
+            f"lean-integrity: actual mutation controls differ: missing={sorted(MUTATION_CONTROLS - observed)}, extra={sorted(observed - MUTATION_CONTROLS)}")
+    return {"elaborated-mutations": len(observed)}, cases, [row[key] for row in cases for key in ("stdout", "stderr")]
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_bytes())
+    except (OSError, json.JSONDecodeError) as error:
+        raise QualificationError(f"invalid required receipt {path}: {error}") from error
+    require(isinstance(value, dict), f"required receipt is not an object: {path}")
+    return value
+
+
+def run_historical_retention(root: Path, output: Path, arguments: argparse.Namespace) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
+    script = root / "tests" / "historical_retention.py"
+    require(script.is_file(), f"historical-retention: required control script is missing: {script}")
+    result = output / "retention"
+    argv = [sys.executable, "-B", str(script), "--runner", str(arguments.runner), "--worker", str(arguments.worker),
+            "--source-archives", str(arguments.source_archives), "--inputs", str(arguments.inputs), "--output", str(result),
+            "--canopy-adapter", str(arguments.canopy_adapter)]
+    cases: list[dict[str, Any]] = []
+    run_process(root, output, script.stem, argv, cases)
+    receipt_path = result / "retention-verification.json"
+    receipt = load_json(receipt_path)
+    pairs = receipt.get("pairs")
+    require(receipt.get("status") == "passed" and isinstance(pairs, dict) and set(pairs) == {"fast", "canopy", "nu6"},
+            "historical-retention: missing configured parity receipts")
+    for profile in ("fast", "canopy", "nu6"):
+        pair = pairs[profile]
+        require(isinstance(pair, dict) and type(pair.get("originalBlocksIncludingGenesis")) is int
+                and pair["originalBlocksIncludingGenesis"] > 1 and type(pair.get("comparisonCount")) is int
+                and pair["comparisonCount"] > 0,
+                f"historical-retention: {profile} parity did not execute a positive original/comparison population")
+        for variant in ("full", "compact"):
+            invocation = pair.get(variant, {})
+            command = invocation.get("command") if isinstance(invocation, dict) else None
+            require(isinstance(command, list) and command[:1] == [str(arguments.runner)]
+                    and command[command.index("--worker") + 1] == str(arguments.worker)
+                    and command[command.index("--canopy-adapter") + 1] == str(arguments.canopy_adapter),
+                    f"historical-retention: {profile} {variant} did not use the just-built runner, worker, and Canopy reference")
+    require(receipt.get("runnerSha256") == identity(arguments.runner, executable=True)["sha256"],
+            "historical-retention: result receipt does not bind the just-built runner")
+    mismatch = receipt.get("mismatch")
+    require(isinstance(mismatch, dict) and mismatch.get("label") == "handoff_parent" and mismatch.get("scratchRemoved") is True
+            and type(mismatch.get("height")) is int and mismatch["height"] >= 0,
+            "historical-retention: real Canopy handoff mismatch was not rejected")
+    scope = receipt.get("scope")
+    require(isinstance(scope, str) and scope,
+            "historical-retention: receipt does not report its limited reproduction scope")
+    families = {f"{profile}-parity": 1 for profile in pairs} | {"handoff-mismatch": 1}
+    cases[-1].update(script=identity(script), receipt=identity(receipt_path), scope=scope,
+                     executions=sum(families.values()), outcomes=families)
+    diagnostic = Path(mismatch["diagnostic"])
+    require(diagnostic.is_file(), "historical-retention: mismatch diagnostic is absent")
+    return (families, cases,
+            [cases[-1]["stdout"], cases[-1]["stderr"], cases[-1]["receipt"], identity(diagnostic)])
+
+
+def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Namespace
+                               ) -> tuple[dict[str, int], list[dict], list[dict]]:
+    import catalog
+    from historical_adversarial import command, required_operators, settings
+    from historical_native_mutation import ORCHARD_FIXED, V4
+    from historical_cases import require_completed
+    from historical_evidence_controls import qualify, reject_boundary_omissions, reject_moving_reference
+    from historical_nullifier_reference import COMPARISON_CASES, SCOPE
+    from integrity import read_contract
+    from observations import source_closure
+    from zpoon import toolchain_identities
+
+    digest = read_contract(root / "requirements/current-contract.json")["digest"]
+    selected = catalog.load(root)["scenarios"]
+    requirements = [row for row in selected if row.get("selector") == "configured-regtest-nu6"]
+    observed = load_json(arguments.nu6_observation)
+    reference = identity(arguments.pool_reference, executable=True)
+    require(reference in observed["executables"], "the adversarial reference did not execute in the genuine NU6 run")
+    nullifier_reference = identity(arguments.canopy_adapter, executable=True)
+    require(nullifier_reference in observed["executables"],
+            "the nullifier reference did not execute in the genuine NU6 run")
+    source = source_closure(root)
+    evidence = qualify(arguments.nu6_observation, contract=digest, source=source,
+                       toolchains=toolchain_identities(native=True), required=requirements)
+    pool_candidate, = [item for item in observed["executables"] if Path(item["path"]).name == "historical_pool_fold_probe"]
+    evidence.append(reject_moving_reference(output, pool_candidate, reference))
+    campaign = output / "campaign"
+    result = command(root, campaign, digest=digest, tier="mandatory", reference=arguments.pool_reference,
+                     evidence=evidence, nu6_observation=arguments.nu6_observation,
+                     nu62_observation=arguments.nu62_observation,
+                     nullifier_reference=arguments.canopy_adapter)
+    require(result["sourceSha256"] == source and result["selection"] == "complete",
+            "campaign source changed or did not run the complete selection")
+    require(result["status"] == "passed", result.get("failure", {}).get("diagnostic", "historical adversarial failure"))
+    require(set(result["nativeScope"]) == {"paired-Zebra-pool-components", V4.scope, ORCHARD_FIXED.scope, SCOPE},
+            "campaign did not execute every required native evidence scope")
+    comparison = result["nullifierComparison"]
+    require(comparison["referenceExecutable"] == nullifier_reference
+            and [row["id"] for row in comparison["cases"]] == list(COMPARISON_CASES),
+            "Zebra nullifier comparison did not bind the required executable and V4 cases")
+    _, seed, generated = settings(root, "mandatory")
+    neutral, = [scenario["neutral_campaign"] for scenario in selected if scenario["id"] == catalog.ADVERSARIAL_SCENARIO]
+    require_completed(neutral, result["plannedCases"], result["cases"], seed=seed, generated=generated)
+    rows = result["experiments"]
+    expected_operators = required_operators()
+    require([row["id"] for row in rows] == list(expected_operators)
+            and all(row["outcome"] == expected_operators[row["id"]] for row in rows),
+            "mandatory semantic experiment identities or outcomes differ")
+    boundary_controls = reject_boundary_omissions(
+        arguments.nu62_observation, [row for row in selected if row.get("selector") == "configured-regtest-nu62"],
+        campaign / "adversarial.json", rows, expected_operators)
+    groups = {"implementation-only": "implementation-mutations", "coupled-source-execution": "coupled-mutations",
+              "native-boundary": "native-boundary-mutations", "evidence-consumer": "evidence-consumer-controls",
+              "oracle-expectation": "oracle-expectation-controls", "source-only": "source-domain-mutations",
+              "profile-validation": "profile-validation-mutations"}
+    families = {value: 0 for value in groups.values()}
+    families["independent-component-cases"] = len(result["cases"]["executed"])
+    cases = [{"id": row["id"], "domain": row["domain"], "obligation": row["obligation"],
+              "observationLevel": row["observationLevel"], "outcome": row["observed"]["outcome"],
+              "inputSha256": row["inputSha256"], "observedSha256": row["observedSha256"], "executions": 1}
+             for row in result["cases"]["executed"]]
+    artifacts = [identity(campaign / "adversarial.json")]
+    families["zebra-v4-nullifier-uniqueness"] = len(comparison["cases"])
+    cases.extend({"id": "zebra-" + row["id"], "domain": "transition", "obligation": row["obligation"],
+                  "observationLevel": "component", "scope": SCOPE, "executions": 1,
+                  "inputSha256": row["commonInputSha256"], "outcome": row["reference"]["observed"]["outcome"],
+                  "category": row["reference"]["observed"]["category"]} for row in comparison["cases"])
+    for row in [*rows, *result["evidenceControls"], *boundary_controls]:
+        families[groups[row["class"]]] += 1
+        cases.append({"id": row["id"], "class": row["class"], "outcome": row["outcome"],
+                      "observationLevel": row["observationLevel"], "executions": 1})
+        artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
+        if row["outcome"] == "integrity-detection":
+            artifacts.extend(binding["after"] for binding in row["bindings"].values())
+    artifacts.extend(item for item in result["frozen"] if Path(item["path"]).is_relative_to(output))
+    return families, cases, artifacts
+
+
+def command_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    subcommands = parser.add_subparsers(dest="gate", required=True)
+    subcommands.add_parser("catalog-integrity")
+    subcommands.add_parser("lean-integrity")
+    supervisor = subcommands.add_parser("linux-supervisor")
+    supervisor.set_defaults(test="measure_mainnet_stage_regressions.py", family="whole-job-supervision")
+    preflight = subcommands.add_parser("mainnet-preflight-fixtures")
+    preflight.set_defaults(test="mainnet_canopy_preflight_regressions.py", family="mainnet-adapter-close-fixtures")
+    retention = subcommands.add_parser("historical-retention")
+    retention.add_argument("--runner", type=Path, required=True)
+    retention.add_argument("--worker", type=Path, required=True)
+    retention.add_argument("--inputs", type=Path, required=True)
+    retention.add_argument("--source-archives", type=Path, required=True)
+    retention.add_argument("--canopy-adapter", type=Path, required=True)
+    adversarial = subcommands.add_parser("historical-adversarial")
+    adversarial.add_argument("--pool-reference", type=Path, required=True)
+    adversarial.add_argument("--canopy-adapter", type=Path, required=True)
+    adversarial.add_argument("--nu6-observation", type=Path, required=True)
+    adversarial.add_argument("--nu62-observation", type=Path, required=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    command_arguments(parser)
+    arguments = parser.parse_args()
+    root = arguments.root.resolve(strict=True)
+    output = arguments.output.resolve()
+    if output.exists():
+        raise QualificationError(f"qualification output must be fresh: {output}")
+    output.mkdir(parents=True)
+    cases: list[dict[str, Any]] = []
+    artifacts: list[dict[str, Any]] = []
+    families: dict[str, int] = {}
+    failure = None
+    try:
+        if arguments.gate == "catalog-integrity":
+            families, cases, artifacts = run_unittest_controls(root, output, gate=arguments.gate, tests=CATALOG_TESTS,
+                                                                family="catalog-structural")
+        elif arguments.gate == "lean-integrity":
+            families, cases, artifacts = run_lean_integrity(root, output)
+        elif arguments.gate == "historical-retention":
+            families, cases, artifacts = run_historical_retention(root, output, arguments)
+        elif arguments.gate == "historical-adversarial":
+            families, cases, artifacts = run_historical_adversarial(root, output, arguments)
+        else:
+            families, cases, artifacts = run_unittest_controls(root, output, gate=arguments.gate,
+                                                                tests=(arguments.test,), family=arguments.family)
+    except (OSError, QualificationError, ValueError, KeyError, IndexError, TypeError) as error:
+        failure = str(error)
+        if arguments.gate == "historical-adversarial":
+            for report in (output / "campaign/adversarial.json", output / "campaign/experiments/case-mismatch.json"):
+                if report.is_file():
+                    artifacts.append(identity(report))
+    for log in sorted(output.rglob("*.log")):
+        logged = identity(log)
+        if logged not in artifacts:
+            artifacts.append(logged)
+    receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
+               "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
+               "failure": failure}
+    with (output / "receipt.json").open("x", encoding="utf-8") as stream:
+        json.dump(receipt, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    if failure:
+        print(f"{arguments.gate}: {failure}", file=sys.stderr)
+        return 1
+    print(f"{arguments.gate}: {receipt['executions']} executed controls", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

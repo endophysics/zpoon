@@ -1,0 +1,42 @@
+[workspace]
+members = ["."]
+resolver = "2"
+
+[package]
+name = "zpoon-fuzz"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+validation-core = { path = "../crates/validation-core" }
+
+[[bin]]
+name = "request_codec"
+path = "fuzz_targets/request_codec.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "response_codec"
+path = "fuzz_targets/response_codec.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "seeded_request_codec"
+path = "fuzz_targets/seeded_request_codec.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "seeded_response_codec"
+path = "fuzz_targets/seeded_response_codec.rs"
+test = false
+doc = false

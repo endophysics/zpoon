@@ -1,0 +1,10 @@
+# Enforcement requires protected branches and required owner approval in GitHub.
+# This file declares ownership; it does not attest that repository settings exist.
+/.github/CODEOWNERS @endophysics
+/.github/workflows/ @endophysics
+/Dockerfile @endophysics
+/requirements/ @endophysics
+/tools/integrity.py @endophysics
+/lean/Zcash/Meta/ @endophysics
+/profiles/ @endophysics
+/toolchains.lock.toml @endophysics

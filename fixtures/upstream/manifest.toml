@@ -1,0 +1,82 @@
+format_version = 1
+upstream_repository = "https://github.com/ZcashFoundation/zebra"
+upstream_commit = "534549fe6b4c851b4785515fd03380cbea9e1a23"
+license = "MIT OR Apache-2.0"
+
+[[fixtures]]
+id = "mainnet-000000"
+path = "mainnet-000000.hex"
+source_path = "zebra-test/src/vectors/block-main-0-000-000.txt"
+sha256 = "91d9f78dea1598d6c30486a55ee6af0f9255e97f525a37f7c113cb9c472bb382"
+network = "mainnet"
+height = 0
+minimum_transactions = 1
+original_id = 9000
+original_expected = 0
+
+[[fixtures.mutations]]
+id = 9001
+kind = "remove_all_transactions"
+expected = 1
+
+[[fixtures.mutations]]
+id = 9002
+kind = "clear_first_transparent_inputs"
+expected = 2
+
+[[fixtures.mutations]]
+id = 9003
+kind = "append_original_coinbase"
+expected = 3
+
+[[fixtures]]
+id = "mainnet-419202"
+path = "mainnet-419202.hex"
+source_path = "zebra-test/src/vectors/block-main-0-419-202.txt"
+sha256 = "bbb445f421f8d8102efd66d6564a2ce3db8187d31bcbee8d7f959393cec5685d"
+network = "mainnet"
+height = 419202
+minimum_transactions = 1
+original_id = 9010
+original_expected = 0
+
+[[fixtures.mutations]]
+id = 9011
+kind = "remove_all_transactions"
+expected = 1
+
+[[fixtures.mutations]]
+id = 9012
+kind = "clear_first_transparent_inputs"
+expected = 2
+
+[[fixtures.mutations]]
+id = 9013
+kind = "append_original_coinbase"
+expected = 3
+
+[[fixtures]]
+id = "mainnet-1687108"
+path = "mainnet-1687108.hex"
+source_path = "zebra-test/src/vectors/block-main-1-687-108.txt"
+sha256 = "20ee43fc67c60c5d25f3a20350ae86e375d3c2313ef64cbd0a8f80c72fc89dce"
+network = "mainnet"
+height = 1687108
+minimum_transactions = 2
+original_id = 9020
+original_expected = 0
+
+[[fixtures.mutations]]
+id = 9021
+kind = "remove_all_transactions"
+expected = 1
+
+[[fixtures.mutations]]
+id = 9022
+kind = "clear_first_transparent_inputs"
+expected = 2
+
+[[fixtures.mutations]]
+id = 9023
+kind = "append_original_coinbase"
+expected = 3

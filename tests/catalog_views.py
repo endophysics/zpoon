@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""Derived graph and query controls for the current requirement catalog."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import catalog, upgrade_identities
+sys.path.insert(0, str(ROOT / "tools"))
+import zpoon
+
+
+
+class CatalogViews(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.catalog = catalog.load(ROOT)
+
+    def test_graph_exposes_obligation_and_scoped_operation_edges(self) -> None:
+        graph = catalog.graph(self.catalog)
+        kinds = {edge["kind"] for edge in graph["edges"]}
+        self.assertTrue({
+            "source_support", "semantic_dependency", "composition_dependency",
+            "executable_refinement", "proof_dependency", "primitive_assumption",
+            "test_coverage", "domain_ownership", "upgrade_applicability",
+            "contains_obligation", "obligation_ownership", "operation_ownership",
+            "operation_definition", "operation_executor", "operation_claim",
+            "scenario_applicability",
+        }.issubset(kinds))
+        node_kinds = {node["kind"] for node in graph["nodes"]}
+        self.assertIn("native_premise", node_kinds)
+        self.assertIn("operation", node_kinds)
+        self.assertIn("obligation", node_kinds)
+        self.assertIn("domain", node_kinds)
+        self.assertIn("upgrade", node_kinds)
+        self.assertIn("query", node_kinds)
+        self.assertTrue({"query_scope", "query_root"}.issubset(kinds))
+
+    def test_domain_upgrade_and_affected_queries_derive_from_one_model(self) -> None:
+        header = catalog.view(self.catalog, domain="header", missing=True)
+        self.assertTrue(header["rules"])
+        self.assertTrue(all(rule["domain"] == "header" for rule in header["rules"]))
+        overwinter = catalog.view(self.catalog, upgrade="Overwinter")
+        overwinter_ids = {rule["id"] for rule in overwinter["rules"]}
+        self.assertTrue({
+            "rule:header:compact-work",
+            "rule:header:contextual-validity",
+            "rule:transparent:state-transition",
+            "rule:validation:historical-composition",
+        }.issubset(overwinter_ids))
+        affected = catalog.view(self.catalog, affected="rule:types:hash-outpoint")
+        affected_ids = {rule["id"] for rule in affected["rules"]}
+        self.assertIn("rule:types:hash-outpoint", affected_ids)
+        self.assertIn("rule:encoding:canonical-bytes", affected_ids)
+
+    def test_missing_coverage_exposes_scoped_gaps_not_completeness(self) -> None:
+        missing = catalog.missing_coverage(self.catalog)
+        self.assertTrue(missing["source_classification"])
+        self.assertTrue(missing["obligation_gaps"])
+        self.assertTrue(missing["operation_gaps"])
+        self.assertTrue(any(row["kind"] == "unresolved_dependency" for row in missing["rule_links"]))
+        self.assertEqual(missing["source_coverage"], [])
+        offline = {operation["id"].rsplit(":", 1)[-1]: operation
+                   for operation in catalog.view(self.catalog, upgrade="NU7")["operations"]
+                   if operation["rule"] == "rule:validation:offline-composition"}
+        self.assertEqual(set(offline), {"offline-preparation", "offline-completion", "offline-completeness",
+                                       "offline-projection-fidelity"})
+        self.assertEqual(offline["offline-preparation"]["claims"], ["claim:validation:offline-prepare"])
+        self.assertEqual(offline["offline-completion"]["claims"], ["claim:validation:offline-receipts"])
+        self.assertEqual(offline["offline-completeness"]["support"], "unknown")
+        self.assertEqual(offline["offline-completeness"]["claims"], [])
+        self.assertTrue(all(operation["rule"] != "rule:validation:offline-composition"
+                            for operation in catalog.view(self.catalog, upgrade="NU5")["operations"]))
+        blossom = catalog.view(self.catalog, upgrade="Blossom")
+        self.assertIn("rule:commitments:merkle-and-history",
+                      {rule["id"] for rule in blossom["rules"]})
+        nu5 = catalog.view(self.catalog, upgrade="NU5")
+        nu5_obligations = {row["id"]: row for row in nu5["obligations"]}
+        self.assertEqual(nu5_obligations["obligation:nu5:deployment-schedule"]["support"], "partial")
+        self.assertEqual(nu5_obligations["obligation:nu5:v4-v5-pool-policy"]["support"], "partial")
+        self.assertTrue(nu5_obligations["obligation:nu5:v4-v5-pool-policy"]["unknown_gaps"])
+        continuous = next(row for row in nu5["operations"] if row["id"] == "operation:validation:nu5-continuous")
+        self.assertEqual(set(continuous["claims"]), {"claim:validation:historical-step", "claim:validation:historical-ancestry"})
+        self.assertNotIn("operation:validation:nu5-continuous",
+                         {row["id"] for row in catalog.view(self.catalog, upgrade="NU6")["operations"]})
+        nu5_scenarios = {row["id"]: row for row in nu5["scenarios"]}
+        self.assertEqual(nu5_scenarios["scenario:nu5-historical-composition"]["required_families"], [
+            "nu5-genesis-handoff", "nu5-mixed-formats", "nu5-orchard-spend",
+            "nu5-orchard-state", "nu5-negative-controls", "nu5-orchard-circuit",
+            "nu5-zip212-active", "nu5-zip216-canonical",
+        ])
+
+    def test_nu5_queries_require_the_repaired_historical_operations_and_source_edges(self) -> None:
+        nu5 = catalog.view(self.catalog, upgrade="NU5")
+        operations = {row["id"]: row for row in nu5["operations"]}
+        required_operations = {
+            "operation:validation:historical-raw-step": "historical-sprout-through-nu5",
+            "operation:header:historical-retarget": "historical-sprout-through-nu5",
+            "operation:upgrades:historical-candidate-policy": "historical-sprout-through-nu5",
+            "operation:validation:historical-ancestry": "historical-sprout-through-nu5",
+            "operation:validation:historical-projection-fidelity": "historical-sprout-through-nu5",
+            "operation:encoding:zip216-jubjub-rejection": "configured-historical-nu5",
+            "operation:sapling:historical-coinbase-plaintext": "historical-canopy-through-nu5",
+            "operation:orchard:historical-nu5-state": "historical-nu5",
+        }
+        self.assertEqual(
+            {operation_id: operations[operation_id]["revision"]
+             for operation_id in required_operations},
+            required_operations,
+        )
+        self.assertTrue(all(
+            "NU5" in operations[operation_id]["upgrades"]
+            for operation_id in required_operations
+        ))
+        encoding = operations["operation:encoding:zip216-jubjub-rejection"]
+        self.assertEqual(
+            {(e["path"], e["symbol"]) for e in encoding["executors"]},
+            {("crates/offline-native/src/historical/nu5_primitives.rs", symbol)
+             for symbol in ("fn project(", "fn sapling(", "fn sapling_coinbase_recovery(")},
+        )
+        self.assertIn("claim:validation:historical-step", encoding["claims"])
+        self.assertIn(
+            {
+                "kind": "native",
+                "path": "crates/offline-native/src/historical/nu5_primitives.rs",
+                "symbol": "VERIFYING_KEY_PRE_NU6_2",
+            },
+            operations["operation:orchard:historical-nu5-state"]["executors"],
+        )
+        historical = next(row for row in nu5["rules"]
+                          if row["id"] == "rule:validation:historical-composition")
+        dependencies = {row["rule"]: row for row in historical["depends_on"]}
+        self.assertEqual(dependencies["rule:pool:sprout-historical"]["status"], "unresolved")
+        self.assertIn("genesis", dependencies["rule:pool:sprout-historical"]["rationale"])
+        self.assertEqual(dependencies["rule:header:contextual-validity"]["status"], "unresolved")
+        self.assertIn("short-window", dependencies["rule:header:contextual-validity"]["rationale"])
+
+        scenarios = {row["id"]: row for row in nu5["scenarios"]}
+        self.assertEqual(scenarios["scenario:nu5-historical-composition"]["required_families"], [
+            "nu5-genesis-handoff", "nu5-mixed-formats", "nu5-orchard-spend",
+            "nu5-orchard-state", "nu5-negative-controls", "nu5-orchard-circuit",
+            "nu5-zip212-active", "nu5-zip216-canonical",
+        ])
+        self.assertIn(
+            {
+                "path": "crates/offline-native/tests/historical_nu5_circuit.rs",
+                "anchor": "original_mainnet_nu5_proof_rejects_the_later_circuit",
+            },
+            scenarios["scenario:nu5-historical-composition"]["anchors"],
+        )
+        self.assertEqual(scenarios["scenario:nu5-funded-sprout"]["required_families"], [
+            "nu5-funded-sprout", "nu5-groth16-classification", "nu5-accepted-height",
+        ])
+        zip212 = catalog.view(self.catalog, source="source:zip:zip-0212-rst")
+        self.assertTrue(
+            {"operation:sapling:historical-coinbase-plaintext", "operation:orchard:historical-nu5-state"}
+            <= {row["id"] for row in zip212["operations"]}
+        )
+        zip216 = catalog.view(self.catalog, source="source:zip:zip-0216-rst")
+        self.assertIn(
+            "operation:encoding:zip216-jubjub-rejection",
+            {row["id"] for row in zip216["operations"]},
+        )
+
+
+    def test_nu6_queries_preserve_the_old_lane_and_nu61_exposes_atomic_supported_operations(self) -> None:
+        nu6 = catalog.view(self.catalog, upgrade="NU6")
+        operations = {row["id"]: row for row in nu6["operations"]}
+        self.assertEqual(
+            {operation_id: operations[operation_id]["revision"] for operation_id in (
+                "operation:upgrades:nu6-deployment",
+                "operation:accounting:nu6-exact-claim",
+                "operation:accounting:nu6-direct-funding",
+                "operation:accounting:nu6-checked-amount-stages",
+                "operation:validation:nu6-continuous",
+            )},
+            {
+                "operation:upgrades:nu6-deployment": "historical-nu6",
+                "operation:accounting:nu6-exact-claim": "historical-nu6",
+                "operation:accounting:nu6-direct-funding": "historical-nu6",
+                "operation:accounting:nu6-checked-amount-stages": "historical-nu6",
+                "operation:validation:nu6-continuous": "historical-nu6",
+            },
+        )
+        self.assertEqual(set(operations["operation:accounting:nu6-exact-claim"]["claims"]), {
+            "claim:accounting:nu6-claim-correspondence", "claim:accounting:nu6-funding-derivation",
+        })
+        self.assertEqual(operations["operation:accounting:nu6-direct-funding"]["claims"],
+                         ["claim:funding:nu6-payment-matching"])
+        self.assertEqual(set(operations["operation:validation:nu6-continuous"]["claims"]), {
+            "claim:historical:nu6-tracked-ledger", "claim:historical:nu6-monetary-history",
+        })
+        self.assertNotIn("operation:validation:nu5-continuous", operations)
+
+        scenario = {row["id"]: row for row in nu6["scenarios"]}["scenario:nu6-historical-composition"]
+        self.assertEqual(scenario["selector"], "configured-regtest-nu6")
+        self.assertIn("nu6-public-parameters", scenario["required_families"])
+        self.assertIn("nu6-cutoff-false-height", scenario["required_families"])
+        self.assertNotIn("nu61-boundary", scenario["required_families"])
+        accounting = {row["id"]: row for row in nu6["scenarios"]}["scenario:historical-checked-block-pools"]
+        self.assertEqual(accounting["selector"], "configured-regtest-nu6")
+        self.assertEqual(accounting["required_families"], ["checked-pool-fold-differential", "checked-pool-fold-bypass"])
+        for operation in ("operation:accounting:historical-checked-pool-prefix",
+                          "operation:accounting:historical-checked-pool-install"):
+            self.assertEqual(operations[operation]["upgrades"], ["Canopy", "NU5", "NU6"])
+            self.assertEqual(operations[operation]["rule"], "rule:accounting:historical-checked-block-pools")
+
+        obligations = {row["id"] for row in nu6["obligations"]}
+        self.assertTrue({
+            "obligation:nu6:deployment-and-branch-context",
+            "obligation:nu6:exact-coinbase-claim",
+            "obligation:nu6:deferred-recipient-balance-and-no-payout",
+            "obligation:nu6:direct-funding-output-distinctness",
+            "obligation:nu6:funding-rates-periods-and-public-recipients",
+            "obligation:nu6:inherited-chain-value-pool-and-zip256-boundary",
+            "obligation:zebra:checked-block-pool-prefix",
+            "obligation:zebra:checked-block-pool-installation",
+        }.issubset(obligations))
+        inherited_rules = {row["id"] for row in nu6["rules"]}
+        self.assertTrue({
+            "rule:pool:sprout-historical",
+            "rule:pool:sapling",
+            "rule:pool:orchard",
+            "rule:commitments:merkle-and-history",
+        }.issubset(inherited_rules))
+
+        nu61 = catalog.view(self.catalog, upgrade="NU6.1")
+        nu61_operations = {row["id"]: row for row in nu61["operations"]}
+        self.assertTrue({
+            "operation:upgrades:nu61-deployment",
+            "operation:accounting:nu61-checked-net-deferred",
+            "operation:accounting:nu61-output-occurrences",
+            "operation:orchard:nu61-temporary-restriction",
+            "operation:encoding:zip256-production-decoder",
+            "operation:commitments:nu61-contextual-transition",
+            "operation:validation:nu61-continuous",
+        }.issubset(nu61_operations))
+        self.assertNotIn("operation:upgrades:nu61-boundary", nu61_operations)
+        self.assertNotIn("operation:validation:nu6-continuous", nu61_operations)
+        self.assertEqual(
+            set(nu61_operations["operation:accounting:nu61-checked-net-deferred"]["claims"]),
+            {
+                "claim:accounting:nu61-checked-net-deferred",
+                "claim:accounting:nu61-public-predecessor-reserve",
+                "claim:accounting:nu61-checked-claim-admission",
+                "claim:accounting:nu61-checked-claim-stages",
+                "claim:accounting:nu61-source-pre-debit",
+                "claim:accounting:nu61-public-debit",
+            },
+        )
+        self.assertEqual(
+            nu61_operations["operation:accounting:nu61-output-occurrences"]["claims"],
+            ["claim:funding:nu61-output-occurrences"],
+        )
+        self.assertEqual(
+            nu61_operations["operation:encoding:zip256-production-decoder"]["support"],
+            "unknown",
+        )
+
+        nu61_obligations = {row["id"] for row in nu61["obligations"]}
+        self.assertTrue({
+            "obligation:nu61:activation-and-branch",
+            "obligation:nu61:checked-net-deferred",
+            "obligation:nu61:exact-disbursement-occurrences",
+            "obligation:nu61:fixed-output-maturity",
+            "obligation:nu61:continued-funding-schedules",
+            "obligation:nu61:governance-provisions-excluded",
+            "obligation:nu61:orchard-restriction",
+            "obligation:zip256:production-decoder-and-accounting",
+            "obligation:nu61:contextual-commitment-transition",
+        }.issubset(nu61_obligations))
+        self.assertNotIn("obligation:nu61:unsupported-lockbox-boundary", nu61_obligations)
+        nu61_scenario = {
+            row["id"]: row for row in nu61["scenarios"]
+        }["scenario:nu61-historical-composition"]
+        self.assertEqual(nu61_scenario["selector"], "configured-regtest-nu61")
+        self.assertEqual(
+            nu61_scenario["required_families"],
+            [
+                "nu61-ancestry",
+                "nu61-exact-claim",
+                "nu61-deferred-net-change",
+                "nu61-lockbox-output-multiset",
+                "nu61-funding-period",
+                "nu61-lockbox-maturity",
+                "nu61-history-transition",
+                "nu61-orchard-restriction",
+                "nu61-orchard-proof-padding",
+                "zip256-production-decoder",
+                "nu61-context-controls",
+                "nu61-accounting-components",
+                "nu61-policy-selection",
+                "nu61-profile-validation",
+            ],
+        )
+
+        nu62 = catalog.view(self.catalog, upgrade="NU6.2")
+        operations = {row["id"]: row for row in nu62["operations"]}
+        self.assertTrue({
+            "operation:upgrades:nu62-deployment",
+            "operation:upgrades:nu63-capability",
+            "operation:orchard:nu62-circuit",
+            "operation:orchard:nu62-proof-length",
+            "operation:validation:nu62-continuous",
+        } <= operations.keys())
+        self.assertNotIn("operation:upgrades:nu62-capability", operations)
+        self.assertEqual(operations["operation:orchard:nu62-proof-length"]["claims"], [
+            "claim:orchard:nu62-proof-length-arithmetic", "claim:orchard:nu62-proof-length-admission",
+        ])
+        scenarios = {row["id"]: row for row in nu62["scenarios"]}
+        self.assertIn("nu62-receipt-bindings", scenarios["scenario:nu62-historical-composition"]["required_families"])
+        self.assertIn("nu62-nu63-boundary", scenarios["scenario:nu62-historical-composition"]["required_families"])
+
+    def test_discrepancy_rendering_keeps_statuses_and_usable_references(self) -> None:
+        rendered = zpoon.render_docs(self.catalog, None)
+        open_section, resolved_section = rendered.split("## Open discrepancies", 1)[1].split(
+            "## Resolved discrepancies", 1
+        )
+        self.assertNotIn("discrepancy:ironwood-coinbase-accounting", open_section)
+        self.assertIn("discrepancy:ironwood-coinbase-accounting", resolved_section)
+        self.assertIn(
+            "[`discrepancy:nu61-predecessor-debit-order`](https://github.com/zcash/zips/issues/1418)",
+            open_section,
+        )
+        targets = re.findall(r"\]\(([^)\n]+)\)", open_section + resolved_section)
+        self.assertCountEqual(targets, [
+            "../decisions/historical-short-window.json",
+            "https://github.com/zcash/zips/issues/1418",
+            "https://github.com/zcash/zips/issues/1418#issuecomment-6469247120",
+            "https://github.com/zcash/zips/issues/1456",
+        ])
+        relative, = [target for target in targets if target.startswith("../")]
+        decision = (zpoon.DOC.parent / relative).resolve()
+        self.assertEqual(decision, ROOT / "decisions/historical-short-window.json")
+        self.assertTrue(decision.is_file())
+        self.assertIn("- `discrepancy:nu6-direct-output-multiplicity`: ZIP 207 Revision 1", resolved_section)
+
+    def test_rendered_views_do_not_invent_observation_status(self) -> None:
+        rendered = catalog.rendered_views(self.catalog)
+        self.assertIn("header", rendered["domain_index"])
+        self.assertIn("NU7", rendered["upgrade_index"])
+        self.assertTrue(rendered["obligation_index"]["obligations"])
+        self.assertTrue(all(source["status"] in {"classified", "incomplete", "excluded"} for source in rendered["source_index"]))
+        self.assertTrue(all("observation" not in rule for domain in rendered["domain_index"].values() for rule in domain["rules"]))
+
+    def test_modeled_upgrade_projection_drives_queries_graph_and_indexes(self) -> None:
+        expected = {
+            "Genesis": ("genesis", "genesis"),
+            "Sprout": ("beforeOverwinter", "sprout"),
+            "NU6.1": ("nu6_1", "network-upgrade"),
+            "NU6.2": ("nu6_2", "network-upgrade"),
+        }
+        identities = {row["label"]: row for row in self.catalog["upgrade_identities"]}
+        for label, (constructor, phase) in expected.items():
+            self.assertEqual(
+                (identities[label]["constructor"], identities[label]["phase"]),
+                (constructor, phase),
+            )
+        for label in ("Overwinter", "NU6.1", "NU6.2"):
+            result = catalog.view(self.catalog, upgrade=label)
+            self.assertEqual(result["upgrade_identities"], [identities[label]])
+            self.assertTrue(result["rules"])
+            self.assertIn("rule:types:hash-outpoint", {row["id"] for row in result["rules"]})
+        nu61_rules = {row["id"] for row in catalog.view(self.catalog, upgrade="NU6.1")["rules"]}
+        self.assertTrue({
+            "rule:header:compact-work",
+            "rule:header:contextual-validity",
+            "rule:accounting:coinbase-conservation",
+            "rule:pool:sapling",
+            "rule:pool:orchard",
+        }.issubset(nu61_rules))
+        self.assertNotIn("rule:validation:offline-composition", nu61_rules)
+        nodes = {node["id"]: node for node in catalog.graph(self.catalog)["nodes"]}
+        self.assertEqual(nodes["upgrade:NU6.2"]["constructor"], "nu6_2")
+        self.assertEqual(nodes["upgrade:Sprout"]["phase"], "sprout")
+        index = catalog.rendered_views(self.catalog)["upgrade_index"]
+        self.assertEqual(index["NU6.1"]["upgrade_identities"], [identities["NU6.1"]])
+        self.assertEqual(index["NU6.2"]["upgrade_identities"], [identities["NU6.2"]])
+
+    def test_upgrade_queries_scope_scenarios_without_claiming_era_passes(self) -> None:
+        sprout = catalog.view(self.catalog, upgrade="Sprout")
+        sapling = catalog.view(self.catalog, upgrade="Sapling")
+        canopy = catalog.view(self.catalog, upgrade="Canopy")
+        sprout_ids = {scenario["id"] for scenario in sprout["scenarios"]}
+        self.assertIn("scenario:historical-sprout-prefix", sprout_ids)
+        self.assertNotIn("scenario:historical-sprout-prefix",
+                         {scenario["id"] for scenario in sapling["scenarios"]})
+        self.assertNotIn("scenario:historical-sprout-prefix",
+                         {scenario["id"] for scenario in canopy["scenarios"]})
+        self.assertIn("scenario:historical-fast-era", sprout_ids)
+        self.assertIn("scenario:historical-fast-era",
+                      {scenario["id"] for scenario in sapling["scenarios"]})
+        canonical = tuple(row["label"] for row in self.catalog["upgrade_identities"])
+        for upgrade in ("NU6.1", "NU6.2", "Overwinter"):
+            result = catalog.view(self.catalog, upgrade=upgrade)
+            scenario_ids = {scenario["id"] for scenario in result["scenarios"]}
+            self.assertTrue(all(
+                upgrade in catalog._effective_upgrades(scenario["upgrades"], canonical)
+                for scenario in result["scenarios"]
+            ))
+            self.assertTrue(all(set(rule["scenarios"]) <= scenario_ids for rule in result["rules"]))
+
+    def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
+            root = Path(directory)
+            source = root / "lean/Zcash/Network"
+            source.mkdir(parents=True)
+            requirements = root / "requirements"
+            requirements.mkdir()
+            shutil.copy2(ROOT / "lean/Zcash/Network/Public.lean", source / "Public.lean")
+            shutil.copy2(ROOT / "requirements/upgrade-identities.json",
+                         requirements / "upgrade-identities.json")
+            rows = upgrade_identities.load(root)
+            self.assertEqual(rows[0]["label"], "Genesis")
+            self.assertEqual(rows[1], {
+                "constructor": "beforeOverwinter",
+                "label": "Sprout",
+                "code": 1,
+                "phase": "sprout",
+            })
+            public = source / "Public.lean"
+            public.write_text(public.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(upgrade_identities.UpgradeIdentityError, "stale"):
+                upgrade_identities.load(root)
+    def test_projection_consistency_controls_compare_full_modeled_rows(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
+            root = Path(directory)
+            source = root / "lean/Zcash/Network"
+            source.mkdir(parents=True)
+            requirements = root / "requirements"
+            requirements.mkdir()
+            shutil.copy2(ROOT / "lean/Zcash/Network/Public.lean", source / "Public.lean")
+            projection = requirements / "upgrade-identities.json"
+            shutil.copy2(ROOT / "requirements/upgrade-identities.json", projection)
+            modeled = upgrade_identities.load(root)
+            original = projection.read_text(encoding="utf-8")
+
+            def verify_mutation(mutate, message: str) -> None:
+                document = json.loads(original)
+                mutate(document["rows"])
+                projection.write_text(json.dumps(document), encoding="utf-8")
+                with mock.patch.object(upgrade_identities, "_export_rows", return_value=modeled):
+                    with self.assertRaisesRegex(upgrade_identities.UpgradeIdentityError, message):
+                        upgrade_identities.verify_lean(root, lake="unneeded")
+                projection.write_text(original, encoding="utf-8")
+
+            def remove_horizon(rows) -> None:
+                self.assertEqual(rows[-1]["constructor"], "nu7")
+                rows.pop()
+
+            verify_mutation(remove_horizon, "does not match actual modeled Lean identities")
+            verify_mutation(lambda rows: rows.pop(0), "missing required synthetic identities")
+            verify_mutation(
+                lambda rows: rows.append({
+                    "constructor": "unmodeled",
+                    "label": "Unmodeled",
+                    "code": 13,
+                    "phase": "network-upgrade",
+                }),
+                "does not match actual modeled Lean identities",
+            )
+            verify_mutation(
+                lambda rows: rows.__setitem__(1, {
+                    **rows[1],
+                    "label": "ProtoSprout",
+                }),
+                "must map beforeOverwinter to Sprout/sprout",
+            )
+            verify_mutation(
+                lambda rows: rows.__setitem__(2, {
+                    **rows[2],
+                    "phase": "sprout",
+                }),
+                "may not use a synthetic selection phase",
+            )
+            verify_mutation(
+                lambda rows: rows.__setitem__(-1, {
+                    **rows[-1],
+                    "label": "NU6.2",
+                }),
+                "duplicates catalog label mapping",
+            )
+
+
+
+    def test_scenarios_use_profiles_or_explicit_control_gates_without_statuses(self) -> None:
+        execution = json.loads((ROOT / "profiles/execution.json").read_text(encoding="utf-8"))["profiles"]
+        selectors = {scenario["selector"] for scenario in self.catalog["scenarios"] if "selector" in scenario}
+        self.assertEqual(selectors, {selector for selector, profile in execution.items() if profile["mode"] != "unsupported"})
+        expected_gates = {
+            "catalog-integrity", "lean-integrity", "historical-retention",
+            "linux-supervisor", "mainnet-preflight-fixtures",
+            "historical-adversarial",
+        }
+        gates = set()
+        for scenario in self.catalog["scenarios"]:
+            self.assertTrue(scenario["required_families"])
+            self.assertFalse({"status", "observation", "observed", "passed", "results", "checks"} & scenario.keys())
+            self.assertTrue(scenario["anchors"])
+            if "selector" in scenario:
+                self.assertEqual(scenario["mode"], execution[scenario["selector"]]["mode"])
+                self.assertNotIn("gate", scenario)
+            elif scenario["mode"] == "control":
+                gates.add(scenario["gate"])
+            else:
+                self.assertIn(scenario["mode"], {"required", "investigative"})
+        self.assertEqual(gates, expected_gates)
+
+    def test_source_obligation_and_unknown_upgrade_queries_fail_closed(self) -> None:
+        query = catalog.obligation_view(self.catalog, source="source:zip:zip-0213-rst")
+        maturity = next(row for row in query["obligations"]
+                        if row["id"] == "obligation:transparent:coinbase-transparent-output-maturity")
+        self.assertTrue(maturity["owners"]["rules"])
+        self.assertTrue(maturity["owners"]["scenarios"])
+        with self.assertRaisesRegex(catalog.CatalogError, "unknown canonical upgrade"):
+            catalog.view(self.catalog, upgrade="typo-upgrade")
+        with self.assertRaisesRegex(catalog.CatalogError, "unknown source container"):
+            catalog.obligation_view(self.catalog, source="source:zip:not-present")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""Structural controls for the current requirement model."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import catalog
+
+
+class CatalogRequirements(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = catalog.load(ROOT)
+
+    def temporary_root(self):
+        directory = tempfile.TemporaryDirectory(prefix="zpoon-catalog-")
+        root = Path(directory.name)
+        (root / "requirements").mkdir()
+        for name in ("model.json", "inherited-bitcoin.json", "schema.json", "upgrade-identities.json", "vendor-zebra.json"):
+            shutil.copy2(ROOT / "requirements" / name, root / "requirements" / name)
+        for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean"):
+            os.symlink(ROOT / name, root / name, target_is_directory=True)
+        return directory, root
+
+    def mutated_model_rejects(self, mutate, message: str) -> None:
+        directory, root = self.temporary_root()
+        with directory:
+            model_path = root / "requirements/model.json"
+            model = json.loads(model_path.read_text(encoding="utf-8"))
+            mutate(model)
+            model_path.write_text(json.dumps(model), encoding="utf-8")
+            with self.assertRaisesRegex(catalog.CatalogError, message):
+                catalog.load(root)
+
+    def test_navigation_inventory_contains_pinned_protocol_zip_and_inherited_units(self) -> None:
+        sources = self.catalog["sources"]
+        protocol = sorted(
+            (source for source in sources if source["kind"].startswith("protocol_")),
+            key=lambda source: source["line_start"],
+        )
+        self.assertEqual(len(protocol), 131)
+        self.assertTrue(all(
+            left["line_end"] < right["line_start"]
+            for left, right in zip(protocol, protocol[1:])
+        ))
+        lock = json.loads((ROOT / "atlas/source/source.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(sum(source["kind"] == "zip_numbered" for source in sources), lock["numbered_zips"])
+        self.assertEqual(sum(source["kind"] == "zip_draft" for source in sources), lock["unnumbered_drafts"])
+        inherited = [source for source in sources if source["kind"] == "inherited_bitcoin_implementation_unit"]
+        inventory = json.loads((ROOT / "requirements/inherited-bitcoin.json").read_text(encoding="utf-8"))
+        self.assertCountEqual(
+            [source["locator"] for source in inherited],
+            [f"{location['path']}#{location['symbol']}"
+             for item in inventory["items"] for location in item["code_locations"]],
+        )
+        for source in sources:
+            self.assertTrue(source["id"])
+            self.assertEqual(len(source["digest"]), 64)
+            self.assertTrue(source["locator"])
+            self.assertTrue(source["rationale"])
+            if source["classification"] == "unresolved":
+                self.assertEqual(source["status"], "incomplete")
+        self.assertTrue(all(not source["locator"].startswith("coverage/") for source in inherited))
+        pin = json.loads((ROOT / "requirements/vendor-zebra.json").read_text(encoding="utf-8"))
+        self.assertEqual({(row["implementation_pin"], row["implementation_content_sha256"])
+                          for row in inherited}, {(pin["revision"], pin["contentSha256"])})
+
+    def test_all_inherited_rule_families_have_current_rule_owners(self) -> None:
+        families = {source["family"] for source in self.catalog["sources"] if source["kind"] == "inherited_bitcoin_implementation_unit"}
+        required = {
+            "IBR-TRANSPARENT-SCRIPT", "IBR-TRANSACTION-STRUCTURE-VALUE", "IBR-DUPLICATES",
+            "IBR-LOCKTIME-SEQUENCE", "IBR-COINBASE-MATURITY", "IBR-FEES-SUBSIDY-ACCOUNTING",
+            "IBR-CANONICAL-ENCODINGS", "IBR-BLOCK-MERKLE", "IBR-POW-DIFFICULTY-WORK",
+            "IBR-HISTORICAL-EXCEPTIONS", "IBR-RELAY-MEMPOOL-POLICY", "IBR-CONFIGURED-MODERN-FULL-BLOCK",
+            "IBR-CHECKED-BLOCK-POOLS",
+        }
+        self.assertEqual(families, required)
+        owners = {source for rule in self.catalog["rules"] for source in rule["source_refs"]}
+        self.assertTrue(all(source["id"] in owners for source in self.catalog["sources"] if source["kind"] == "inherited_bitcoin_implementation_unit"))
+
+    def test_discrepancy_inventory_keeps_source_oracle_boundaries_explicit(self) -> None:
+        discrepancies = {row["id"]: row for row in self.catalog["discrepancies"]}
+        self.assertEqual(discrepancies["discrepancy:ironwood-coinbase-accounting"]["status"], "resolved")
+        self.assertEqual(discrepancies["discrepancy:historical-short-history-difficulty"]["status"], "unresolved")
+        self.assertIn("1456", discrepancies["discrepancy:ironwood-coinbase-accounting"]["issue"])
+        self.assertIn("Canopy activation 10", discrepancies["discrepancy:historical-short-history-difficulty"]["scope"])
+        self.assertIn("distinct matching output", discrepancies["discrepancy:nu6-direct-output-multiplicity"]["rationale"])
+        self.assertIn("at-most-three-stream", discrepancies["discrepancy:nu6-direct-output-multiplicity"]["rationale"])
+        self.assertIn("individual arithmetic stages", discrepancies["discrepancy:nu6-checked-amount-staging"]["rationale"])
+        self.assertIn("does not misreport ZIP 256", discrepancies["discrepancy:nu6-checked-amount-staging"]["rationale"])
+        pool_scope = discrepancies["discrepancy:historical-zebra-checked-pools"]
+        self.assertEqual(pool_scope["status"], "resolved")
+        self.assertIn("excludes earlier zcashd and zcashd-only deployments", pool_scope["scope"])
+        self.assertIn("not ZIP 256 activation", pool_scope["rationale"])
+        self.assertIn("no deferred payout", discrepancies["discrepancy:nu6-no-deferred-payout"]["rationale"])
+        debit_order = discrepancies["discrepancy:nu61-predecessor-debit-order"]
+        self.assertEqual(debit_order["status"], "unresolved")
+        self.assertIn("D=9, L=10, C=1", debit_order["rationale"])
+        self.assertIn("not a public replay", debit_order["rationale"])
+
+    def test_discrepancy_issue_cannot_be_explanatory_text(self) -> None:
+        def prose_issue(model):
+            row = next(row for row in model["discrepancies"]
+                       if row["id"] == "discrepancy:nu61-predecessor-debit-order")
+            row["issue"] = "ZIP 271 requires a nonnegative intermediate balance"
+
+        self.mutated_model_rejects(prose_issue, r"discrepancy:nu61-predecessor-debit-order issue reference is missing")
+
+    def test_historical_scenarios_keep_the_prefix_fast_era_and_nu6_lanes_separate(self) -> None:
+        scenarios = {scenario["id"]: scenario for scenario in self.catalog["scenarios"]}
+        sprout = scenarios["scenario:historical-sprout-prefix"]
+        fast = scenarios["scenario:historical-fast-era"]
+        self.assertEqual(sprout["selector"], "configured-regtest-sprout")
+        self.assertEqual(sprout["anchors"][0]["anchor"], "0dac13f256c6688")
+        self.assertEqual(fast["selector"], "configured-regtest-fast")
+        self.assertEqual(fast["required_families"], [
+            "originals", "state-comparisons", "consensus-controls", "receipt-controls", "remined-controls",
+        ])
+
+        short = scenarios["scenario:nu5-historical-composition"]
+        self.assertEqual(short["selector"], "configured-regtest-nu5")
+        self.assertEqual(short["required_families"], [
+            "nu5-genesis-handoff", "nu5-mixed-formats", "nu5-orchard-spend",
+            "nu5-orchard-state", "nu5-negative-controls", "nu5-orchard-circuit",
+            "nu5-zip212-active", "nu5-zip216-canonical",
+        ])
+        funded = scenarios["scenario:nu5-funded-sprout"]
+        self.assertEqual(funded["selector"], "configured-regtest-nu5-sprout")
+        self.assertEqual(funded["required_families"], [
+            "nu5-funded-sprout", "nu5-groth16-classification", "nu5-accepted-height",
+        ])
+        self.assertNotIn("nu5-nu6-boundary", funded["required_families"])
+
+        nu6 = scenarios["scenario:nu6-historical-composition"]
+        self.assertEqual(nu6["selector"], "configured-regtest-nu6")
+        self.assertEqual(nu6["mode"], "historical")
+        self.assertEqual(nu6["upgrades"], ["NU6"])
+        self.assertEqual(nu6["required_families"], [
+            "nu6-ancestry", "nu6-exact-claim", "nu6-deferred", "nu6-halving", "nu6-rotation",
+            "nu6-expiry", "nu6-inherited", "nu6-context-controls", "nu6-cutoff-false-height",
+            "nu6-public-parameters",
+        ])
+
+        nu61 = scenarios["scenario:nu61-historical-composition"]
+        self.assertEqual(nu61["selector"], "configured-regtest-nu61")
+        self.assertEqual(nu61["upgrades"], ["NU6", "NU6.1"])
+        self.assertEqual(nu61["required_families"], [
+            "nu61-ancestry", "nu61-exact-claim", "nu61-deferred-net-change",
+            "nu61-lockbox-output-multiset", "nu61-funding-period", "nu61-lockbox-maturity",
+            "nu61-history-transition", "nu61-orchard-restriction", "nu61-orchard-proof-padding",
+            "zip256-production-decoder", "nu61-context-controls",
+            "nu61-accounting-components", "nu61-policy-selection", "nu61-profile-validation",
+        ])
+        self.assertEqual(
+            [(anchor["path"], anchor["anchor"]) for anchor in nu61["anchors"]],
+            [
+                ("tools/historical_nu61_evidence.py", "qualify_nu61_ledger"),
+                ("tools/historical_nu61_evidence.py", "validate_nu61_accounting_component"),
+                ("tools/historical_policy.py", "qualify_nu61_policy"),
+                ("tools/historical_policy.py", "qualify_nu61_profiles"),
+                ("tools/execution.py", "unit_gates"),
+            ],
+        )
+        nu62 = scenarios["scenario:nu62-historical-composition"]
+        self.assertEqual(nu62["selector"], "configured-regtest-nu62")
+        self.assertEqual(nu62["upgrades"], ["NU6.1", "NU6.2", "NU6.3"])
+        self.assertEqual(set(nu62["required_families"]), {
+            "nu62-ancestry", "nu62-prefix-provenance", "nu62-policy-selection",
+            "nu62-public-parameters", "nu62-restriction-continuity", "nu62-fixed-circuit",
+            "nu62-orchard-key-separation", "nu62-key-separation", "nu62-canonical-proof-length",
+            "nu62-orchard-length-guard", "nu62-retained-note-spend", "nu62-v4-v5-authorization",
+            "nu62-v6-disabled", "nu62-history-transition", "nu62-exact-coinbase-deferred",
+            "nu62-receipt-bindings", "nu62-nu63-boundary",
+            "nu62-mainnet-funding-profile", "nu62-mainnet-funding-initialization",
+        })
+        family_owners = {
+            family: {row["id"] for row in scenarios.values() if family in row["required_families"]}
+            for family in ("nu5-accepted-height", "nu5-nu6-boundary", "nu6-exact-claim",
+                           "nu6-cutoff-false-height", "nu61-deferred-net-change", "nu62-boundary",
+                           "nu62-nu63-boundary")
+        }
+        self.assertEqual(family_owners, {
+            "nu5-accepted-height": {"scenario:nu5-funded-sprout"},
+            "nu5-nu6-boundary": set(),
+            "nu6-exact-claim": {"scenario:nu6-historical-composition"},
+            "nu6-cutoff-false-height": {"scenario:nu6-historical-composition"},
+            "nu61-deferred-net-change": {"scenario:nu61-historical-composition"},
+            "nu62-boundary": set(),
+            "nu62-nu63-boundary": {"scenario:nu62-historical-composition"},
+        })
+        recent_curated = {
+            (group["domain"], group["obligation"], group["role"]): group["cases"]
+            for group in scenarios["scenario:historical-adversarial"]["neutral_campaign"]["curated"]
+            if group["obligation"] in {
+                "obligation:nu61:activation-and-branch",
+                "obligation:nu63:unsupported-capability",
+                "obligation:nu62:activation-and-branch",
+                "obligation:nu62:orchard-proof-length",
+                "obligation:nu62:contextual-commitment-transition",
+                "obligation:nu61:orchard-restriction",
+                "obligation:nu61:checked-net-deferred",
+                "obligation:nu61:exact-disbursement-occurrences",
+            }
+        }
+        self.assertEqual(recent_curated, {
+            ("upgrade", "obligation:nu61:activation-and-branch", "positive"): [
+                "upgrade-context-at-nu61",
+            ],
+            ("upgrade", "obligation:nu61:activation-and-branch", "negative"): [
+                "upgrade-nu61-rejects-embedded-previous-branch",
+            ],
+            ("upgrade", "obligation:nu63:unsupported-capability", "capability"): [
+                "upgrade-nu63-cutoff-no-native-dispatch", "upgrade-nu63-false-height-no-native-dispatch",
+            ],
+            ("upgrade", "obligation:nu62:activation-and-branch", "positive"): [
+                "upgrade-nu62-predecessor", "upgrade-context-at-nu62", "upgrade-context-after-nu62",
+                "upgrade-nu62-v4-without-wire-branch",
+            ],
+            ("upgrade", "obligation:nu62:activation-and-branch", "negative"): [
+                "upgrade-nu62-rejects-previous-v5-branch", "upgrade-nu62-rejects-v6",
+            ],
+            ("upgrade", "obligation:nu62:orchard-proof-length", "positive"): [
+                "orchard-proof-length-pre-nu62-padded", "orchard-proof-length-nu62-activation-exact",
+                "orchard-proof-length-nu62-coinbase-exact", "orchard-proof-length-nu62-two-spend-only-actions",
+                "orchard-proof-length-nu62-three-output-only-actions", "orchard-proof-length-nu62-absent-bundle",
+            ],
+            ("upgrade", "obligation:nu62:orchard-proof-length", "negative"): [
+                "orchard-proof-length-nu62-activation-short", "orchard-proof-length-nu62-activation-long",
+                "orchard-proof-length-nu62-coinbase-padded",
+            ],
+            ("transition", "obligation:nu62:contextual-commitment-transition", "positive"): [
+                "transition-nu62-parent-commit-before-reset",
+            ],
+            ("upgrade", "obligation:nu61:orchard-restriction", "positive"): [
+                "orchard-restriction-active-at-start",
+                "orchard-restriction-inactive-at-nu62-end",
+            ],
+            ("monetary", "obligation:nu61:checked-net-deferred", "positive"): [
+                "monetary-nu61-checked-net-deferred-order",
+                "monetary-nu61-zero-subsidy-fixed-payout",
+                "monetary-nu61-signed-installed-reserve",
+            ],
+            ("monetary", "obligation:nu61:checked-net-deferred", "negative"): [
+                "monetary-nu61-equal-claim-overflows-both-sums",
+            ],
+            ("funding", "obligation:nu61:checked-net-deferred", "positive"): [
+                "funding-nu61-signed-deferred-recurrence",
+            ],
+            ("funding", "obligation:nu61:exact-disbursement-occurrences", "positive"): [
+                "funding-nu61-exact-disbursement-occurrences",
+                "funding-nu61-extra-output-after-exact-obligations",
+                "funding-nu61-payout-scheduled-at-activation",
+                "funding-nu61-no-postactivation-extra-payout",
+            ],
+            ("funding", "obligation:nu61:exact-disbursement-occurrences", "negative"): [
+                "funding-nu61-missing-disbursement-occurrence",
+                "funding-nu61-compensating-disbursement-value",
+                "funding-nu61-wrong-disbursement-script",
+                "funding-nu61-direct-payment-disbursement-occurrence-collision",
+            ],
+        })
+
+    def test_nu6_through_nu62_keep_atomic_source_ranges_and_digests(self) -> None:
+        sources = {row["id"]: row for row in self.catalog["sources"]}
+        self.assertEqual(sources["source:zip:zip-0201-rst"]["classification"], "excluded_scope")
+        for source_id in (
+            "source:zip:zip-0200-rst", "source:zip:zip-0207-rst", "source:zip:zip-0214-rst",
+            "source:zip:zip-0236-rst", "source:zip:zip-0253-md", "source:zip:zip-0255-md",
+            "source:zip:zip-0256-md", "source:zip:zip-0257-md", "source:zip:zip-0271-md",
+            "source:zip:zip-1015-rst", "source:zip:zip-1016-md", "source:zip:zip-2001-rst",
+        ):
+            self.assertEqual(sources[source_id]["classification"], "consensus_obligation")
+
+        obligations = {row["id"]: row for row in self.catalog["obligations"]}
+        expected = {
+            "obligation:nu6:deployment-and-branch-context": [
+                ("atlas/source/zcash-zips-source/zips/zip-0253.md:45-58", "95725aac16b4d240e9e19118122597c63fc4fb67db441bf6a7253349c8679f3c"),
+                ("atlas/source/zcash-zips-source/zips/zip-0253.md:66-66", "72b66dd394ed986980bda1fef36e402c5f88bb2607beb88cd6ae0c03c27f0522"),
+                ("atlas/source/zcash-zips-source/zips/zip-0200.rst:119-146", "697911858147cde7755cc63d5d2ee038ee02168b38ba24e0a205c62b2c7a365b"),
+            ],
+            "obligation:nu6:exact-coinbase-claim": [
+                ("atlas/source/zcash-zips-source/zips/zip-0236.rst:95-96", "a9bba3cbe561c0753b6624fb53c66f8d24ac49e653cecd070c33b0d0c6182df8"),
+                ("atlas/source/zcash-zips-source/zips/zip-0236.rst:121-127", "2bc3288e59198fad23202a000ab8e1794a9d4b3414c356acdf6e8f230c721f36"),
+                ("atlas/source/zcash-zips-source/zips/zip-2001.rst:183-213", "d895ddd0493fa47123b7a1dc0adc8165d928001ec1a6cbe2cac05ae86f25078b"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14162-14178", "2b2c3473aca89a11e0beab4f2d93e4422329e45d43d05206f2e2fc57962a9dbc"),
+            ],
+            "obligation:nu6:direct-funding-output-distinctness": [
+                ("atlas/source/zcash-zips-source/zips/zip-2001.rst:123-143", "bc2caf2ec067decd908f07638490d9b7515a653028bcff891ea57f8536ec99cb"),
+                ("atlas/source/zcash-zips-source/zips/zip-0207.rst:361-378", "b340afb932cc37703200538ceaa8d2c039a7a86915c59e9261cb0d438f6756a3"),
+            ],
+            "obligation:zebra:checked-block-pool-prefix": [
+                ("vendor/zebra/zebra-chain/src/block.rs:326-354", "c5daeaefc1ded83f5c2dfdf1d14120254f410bc05402cd799913437adf1ced10"),
+                ("vendor/zebra/zebra-chain/src/transaction.rs:690-757", "e96c9f9829325046dde6f0da0d58de6cf4c3f6d3e61c80c477b904be657bedf9"),
+                ("vendor/zebra/zebra-chain/src/value_balance.rs:568-584", "1d2968068a53933d4b9c1fe513a07b1a9ff6014defe396afafd7c3eb7a54575d"),
+            ],
+            "obligation:zebra:checked-block-pool-installation": [
+                ("vendor/zebra/zebra-chain/src/value_balance.rs:358-383", "bb198b457fcf28a49d9ee533984cfc789f3a2609d7ae32c6a77d38ed94efffbd"),
+            ],
+            "obligation:nu61:activation-and-branch": [
+                ("atlas/source/zcash-zips-source/zips/zip-0255.md:35-63", "ea4f3e890e9716c9d5676c1d320d37e8b6ca77a7fd0314c403c8acbe0b62a230"),
+                ("atlas/source/zcash-zips-source/zips/zip-0200.rst:119-146", "697911858147cde7755cc63d5d2ee038ee02168b38ba24e0a205c62b2c7a365b"),
+            ],
+            "obligation:nu62:activation-and-branch": [
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:104-116", "bf24b8037070673f4731eadc289db224b2dab379c7ddf80b08843ee5ac0d0464"),
+                ("atlas/source/zcash-zips-source/zips/zip-0200.rst:119-146", "697911858147cde7755cc63d5d2ee038ee02168b38ba24e0a205c62b2c7a365b"),
+                ("atlas/source/zcash-zips-source/zips/zip-0225.rst:39-63", "7a83b4b57af8487dae2599b0a8627d6d9c182279aa6a036cddfc1b71f60570f5"),
+            ],
+            "obligation:nu63:unsupported-capability": [
+                ("atlas/source/zcash-zips-source/zips/zip-0258.md:64-70", "51f395aedad947263f9f0d58ffc373c94a8dffdd1d16da5671fd07dc79d92de9"),
+                ("atlas/source/zcash-zips-source/zips/zip-0258.md:85-104", "b6647fda12d8fdddf30b87e67c961b132fe17a27fc193f0d869c10856c60edc4"),
+            ],
+            "obligation:nu62:peer-metadata": [
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:114-120", "64a4ee0f61f77aa1551367022ae252c2040cafbea25364ab5e7a1006a2ca1940"),
+            ],
+            "obligation:nu61:checked-net-deferred": [
+                ("atlas/source/zcash-zips-source/zips/zip-0271.md:56-90", "f6d34120e06335726fed7a44e0d6d64796df7afaccff11b7715e461a97b27658"),
+                ("atlas/source/zcash-zips-source/zips/zip-0207.rst:289-319", "5ce4af108ed75259e2df977543c0211e7a649a9c0d264b3e1f89e1a78b91f303"),
+            ],
+            "obligation:nu61:exact-disbursement-occurrences": [
+                ("atlas/source/zcash-zips-source/zips/zip-0271.md:56-90", "f6d34120e06335726fed7a44e0d6d64796df7afaccff11b7715e461a97b27658"),
+                ("atlas/source/zcash-zips-source/zips/zip-0207.rst:361-378", "b340afb932cc37703200538ceaa8d2c039a7a86915c59e9261cb0d438f6756a3"),
+            ],
+            "obligation:nu61:fixed-output-maturity": [
+                ("atlas/source/zcash-zips-source/zips/zip-0271.md:101-123", "b9bccbb15b3db8cacab74b31e363765123e47b2fc04c0831c99b40a8b484c754"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14204-14208", "74da5984d924aeab1b06c111a57f52bc2571894997cfbe2ec607ded3aa2ed8e5"),
+            ],
+            "obligation:nu61:continued-funding-schedules": [
+                ("atlas/source/zcash-zips-source/zips/zip-0214.rst:143-178", "86aa2b4600c85b7aa7529f947e2dc6a14f918c7ed648028ccea8cf925de01196"),
+                ("atlas/source/zcash-zips-source/zips/zip-0214.rst:221-245", "129a2ee37cae74956a8e9e4b387279ab3470b9d5d82db65a555e30230485a9e6"),
+                ("atlas/source/zcash-zips-source/zips/zip-1016.md:80-107", "2d8497ee57a63513178a931faab569e73d85ac6ce0212ba2a3d40ce06aae0e11"),
+            ],
+            "obligation:nu61:governance-provisions-excluded": [
+                ("atlas/source/zcash-zips-source/zips/zip-1016.md:109-147", "9d8774a1548ffde55bfced7426a5d770923f4232b56a14edb9bfa168b089ca75"),
+            ],
+            "obligation:nu61:orchard-restriction": [
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:53-75", "76e949748c2badb46029d79748eda9fff51833fad40ebec9618a7658e689e6fa"),
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:93-96", "ef166a95978136e3588c2166cb604a3e190844c8e0e36c657f2d8893ac484045"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14106-14108", "7109b5540c5454cee4ee8b7737a1e28e3e79eea674bb8ac213f3b7d437815361"),
+            ],
+            "obligation:nu62:orchard-circuit": [
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:159-167", "45858d978beaa7cfac267f0c4a0addf47a6a3038a4e914dc3b8d4927faead369"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:6454-6467", "2b7de36f6fe5bc97644af505381b401836519190f2c907b3651aecbf6dfeca7a"),
+            ],
+            "obligation:nu62:orchard-proof-length": [
+                ("atlas/source/zcash-zips-source/zips/zip-0257.md:183-197", "5de8705708fed06de771c4f2a3ec27f069308c0b20ba171507c6046ffd7c9fec"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14600-14605", "6700fe790a3aa3752f9d8abafa7c0134d92f8474b34b517aa8dae06978916886"),
+            ],
+            "obligation:zip256:production-decoder-and-accounting": [
+                ("atlas/source/zcash-zips-source/zips/zip-0256.md:60-67", "9afc6c75d4986fff79dd294bb753a0dab9b23575aa077a520a9cf6d6b04bab6f"),
+                ("atlas/source/zcash-zips-source/zips/zip-0256.md:69-120", "aff58d944192912fc63deff489f63b46f713f696873ac9b6e49c672cae823762"),
+                ("atlas/source/zcash-zips-source/zips/zip-0256.md:167-199", "85e3817f20a254cfe9f6d16dc3142d152c1490a970e2d99d9658f844a39fc7db"),
+            ],
+            "obligation:nu61:contextual-commitment-transition": [
+                ("atlas/source/zcash-zips-source/zips/zip-0244.rst:652-800", "74ee57549a062aa104785be545af327d69e2dab73de81b614ce17fa1b71ac3dd"),
+                ("atlas/source/zcash-zips-source/zips/zip-0255.md:35-63", "ea4f3e890e9716c9d5676c1d320d37e8b6ca77a7fd0314c403c8acbe0b62a230"),
+            ],
+        }
+        for obligation_id, provisions in expected.items():
+            self.assertEqual(
+                [(row["locator"], row["digest"]) for row in obligations[obligation_id]["provisions"][:len(provisions)]],
+                provisions,
+            )
+        rules = {row["id"]: row for row in self.catalog["rules"]}
+        inherited_sources = {
+            "rule:accounting:nu6-funding-and-deferred": "source:zip:zip-0209-rst",
+            "rule:pool:sprout-historical": "source:zip:zip-0211-rst",
+            "rule:pool:sapling": "source:zip:zip-0243-rst",
+            "rule:encoding:canonical-bytes": "source:zip:zip-0216-rst",
+            "rule:commitments:merkle-and-history": "source:zip:zip-0244-rst",
+            "rule:pool:orchard": "source:zip:zip-0212-rst",
+        }
+        for rule_id, source_id in inherited_sources.items():
+            self.assertIn(source_id, rules[rule_id]["source_refs"])
+            self.assertIn("scenario:nu6-historical-composition", rules[rule_id]["scenarios"])
+
+    def test_historical_upgrade_graph_moves_the_cutoff_to_nu63_with_atomic_owners(self) -> None:
+        obligations = {row["id"] for row in self.catalog["obligations"]}
+        historical = {
+            "obligation:nu61:activation-and-branch",
+            "obligation:nu62:activation-and-branch",
+            "obligation:nu63:unsupported-capability",
+            "obligation:nu62:peer-metadata",
+            "obligation:nu61:checked-net-deferred",
+            "obligation:nu61:exact-disbursement-occurrences",
+            "obligation:nu61:fixed-output-maturity",
+            "obligation:nu61:continued-funding-schedules",
+            "obligation:nu61:governance-provisions-excluded",
+            "obligation:nu61:orchard-restriction",
+            "obligation:nu62:orchard-circuit",
+            "obligation:nu62:orchard-proof-length",
+            "obligation:nu62:contextual-commitment-transition",
+            "obligation:zip256:production-decoder-and-accounting",
+            "obligation:nu61:contextual-commitment-transition",
+        }
+        self.assertTrue(historical <= obligations)
+        self.assertNotIn("obligation:nu61:unsupported-lockbox-boundary", obligations)
+        self.assertNotIn("obligation:nu62:unsupported-capability", obligations)
+
+        rules = {row["id"]: row for row in self.catalog["rules"]}
+        self.assertEqual(rules["rule:upgrades:nu61-deployment"]["owner"], "Zcash.Upgrades")
+        self.assertEqual(rules["rule:upgrades:nu62-deployment"]["owner"], "Zcash.Upgrades")
+        self.assertEqual(rules["rule:upgrades:nu63-capability"]["owner"], "Zcash.Upgrades")
+        accounting = rules["rule:accounting:nu61-funding-and-deferred"]
+        self.assertEqual(accounting["owner"], "Zcash.Accounting")
+        self.assertTrue({
+            "Zcash.Validation.Historical.sourceScheduledLockboxDisbursements",
+            "Zcash.Validation.Historical.sourceDeferredDisbursement",
+            "Zcash.Validation.Historical.sourceDeferredNetChange",
+        } <= set(accounting["spec"]))
+        self.assertTrue({
+            "Zcash.Validation.Historical.scheduledLockboxDisbursements",
+            "Zcash.Validation.Historical.deferredContribution",
+            "Zcash.Validation.Historical.deferredDisbursement",
+            "Zcash.Validation.Historical.deferredNetChange",
+            "Zcash.Validation.Historical.checkedCoinbaseClaimAndDelta",
+            "Zcash.Validation.Historical.checkedCoinbaseClaim",
+        } <= set(accounting["exec"]))
+        self.assertIn("D < L <= D + C", accounting["native_premises"][1])
+        self.assertEqual(rules["rule:funding:nu61-output-obligations"]["owner"],
+                         "Zcash.Validation.Historical")
+        self.assertEqual(rules["rule:orchard:nu61-temporary-restriction"]["owner"],
+                         "Zcash.Pools.Orchard")
+        decoder = rules["rule:encoding:zip256-production-decoder"]
+        self.assertIn("deserialize_and_check", decoder["native_premises"][0])
+        self.assertIn("storage/cache", decoder["native_premises"][2])
+
+        operations = {row["id"]: row for row in self.catalog["operations"]}
+        decoder_operation = operations["operation:encoding:zip256-production-decoder"]
+        self.assertEqual(decoder_operation["support"], "unknown")
+        self.assertEqual(
+            {(executor["path"], executor["symbol"]) for executor in decoder_operation["executors"]},
+            {
+                ("vendor/zebra/zebra-chain/src/transaction.rs", "fn deserialize_and_check<"),
+                ("vendor/zebra/zebra-chain/src/orchard/action.rs",
+                 "Orchard action rk must not be the identity point"),
+                ("vendor/zebra/zebra-chain/src/orchard/keys.rs",
+                 "impl TryFrom<[u8; 32]> for EphemeralPublicKey"),
+                ("vendor/zebra/zebra-chain/src/value_balance.rs",
+                 "pub fn add_chain_value_pool_change("),
+            },
+        )
+        self.assertNotIn("operation:upgrades:nu61-boundary", operations)
+        self.assertEqual(
+            {operation_id: operations[operation_id]["revision"] for operation_id in (
+                "operation:upgrades:nu61-deployment",
+                "operation:upgrades:nu62-deployment",
+                "operation:upgrades:nu63-capability",
+                "operation:accounting:nu61-checked-net-deferred",
+                "operation:accounting:nu61-output-occurrences",
+                "operation:orchard:nu61-temporary-restriction",
+                "operation:validation:nu61-continuous",
+            )},
+            {
+                "operation:upgrades:nu61-deployment": "historical-nu61",
+                "operation:upgrades:nu62-deployment": "historical-nu62",
+                "operation:upgrades:nu63-capability": "historical-nu62",
+                "operation:accounting:nu61-checked-net-deferred": "historical-nu61",
+                "operation:accounting:nu61-output-occurrences": "historical-nu61",
+                "operation:orchard:nu61-temporary-restriction": "historical-nu62",
+                "operation:validation:nu61-continuous": "historical-nu61",
+            },
+        )
+
+    def test_zip212_and_zip216_provisions_keep_scoped_owners_and_native_limits(self) -> None:
+        sources = {row["id"]: row for row in self.catalog["sources"]}
+        self.assertEqual(sources["source:zip:zip-0212-rst"]["classification"], "consensus_obligation")
+        self.assertEqual(sources["source:zip:zip-0216-rst"]["classification"], "consensus_obligation")
+
+        zip212 = catalog.obligation_view(self.catalog, source="source:zip:zip-0212-rst")
+        self.assertEqual(
+            {row["id"] for row in zip212["obligations"]},
+            {
+                "obligation:zip212:sender-rseed-derivation",
+                "obligation:zip212:recipient-plaintext-grace-window",
+                "obligation:zip212:coinbase-plaintext-v2",
+                "obligation:zip212:orchard-note-plaintext-v2",
+            },
+        )
+        coinbase = next(row for row in zip212["obligations"]
+                        if row["id"] == "obligation:zip212:coinbase-plaintext-v2")
+        self.assertEqual(coinbase["support"], "partial")
+        self.assertEqual([rule["id"] for rule in coinbase["owners"]["rules"]], ["rule:pool:sapling"])
+        self.assertIn("scenario:nu5-historical-composition",
+                      {row["id"] for row in coinbase["owners"]["scenarios"]})
+        orchard = next(row for row in zip212["obligations"]
+                       if row["id"] == "obligation:zip212:orchard-note-plaintext-v2")
+        self.assertEqual(orchard["support"], "partial")
+        self.assertEqual([rule["id"] for rule in orchard["owners"]["rules"]], ["rule:pool:orchard"])
+        for row in zip212["obligations"]:
+            if row["id"] in ("obligation:zip212:sender-rseed-derivation",
+                             "obligation:zip212:recipient-plaintext-grace-window"):
+                self.assertEqual(row["support"], "unknown")
+
+        zip216 = catalog.obligation_view(self.catalog, source="source:zip:zip-0216-rst")
+        self.assertEqual(
+            {row["id"] for row in zip216["obligations"]},
+            {
+                "obligation:zip216:direct-sapling-jubjub-encodings",
+                "obligation:zip216:recovered-sapling-recipient",
+                "obligation:zip216:small-order-field-rejection",
+                "obligation:zip216:wallet-key-import-canonicality",
+                "obligation:zip216:public-retroactive-applicability",
+            },
+        )
+        direct = next(row for row in zip216["obligations"]
+                      if row["id"] == "obligation:zip216:direct-sapling-jubjub-encodings")
+        self.assertEqual(direct["support"], "partial")
+        self.assertEqual(
+            {rule["id"] for rule in direct["owners"]["rules"]},
+            {"rule:encoding:canonical-bytes", "rule:pool:sapling"},
+        )
+        recipient = next(row for row in zip216["obligations"]
+                         if row["id"] == "obligation:zip216:recovered-sapling-recipient")
+        self.assertEqual(recipient["support"], "partial")
+        self.assertEqual(
+            {rule["id"] for rule in recipient["owners"]["rules"]},
+            {"rule:encoding:canonical-bytes", "rule:pool:sapling"},
+        )
+        self.assertIn("scenario:nu5-historical-composition",
+                      {row["id"] for row in recipient["owners"]["scenarios"]})
+        retroactive = next(row for row in zip216["obligations"]
+                          if row["id"] == "obligation:zip216:public-retroactive-applicability")
+        self.assertEqual(retroactive["support"], "unknown")
+        self.assertIn("public Mainnet/Testnet", retroactive["scope"])
+
+    def test_zip212_consensus_source_cannot_lose_its_rule_owners(self) -> None:
+        def mutate(model):
+            for row in model["rules"]:
+                if row["id"] in ("rule:pool:sapling", "rule:pool:orchard"):
+                    row["source_refs"].remove("source:zip:zip-0212-rst")
+        self.mutated_model_rejects(
+            mutate,
+            "consensus source source:zip:zip-0212-rst has no owning rule",
+        )
+
+    def test_duplicate_source_configuration_is_rejected(self) -> None:
+        self.mutated_model_rejects(lambda model: model["sources"].append(dict(model["sources"][0])), "duplicate source configuration id")
+
+    def test_inherited_code_locators_require_real_anchors(self) -> None:
+        directory, root = self.temporary_root()
+        with directory:
+            inventory_path = root / "requirements/inherited-bitcoin.json"
+            inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+            inventory["items"][0]["code_locations"][0]["symbol"] = "removed-anchor"
+            inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
+            with self.assertRaisesRegex(catalog.CatalogError, "code anchor is missing"):
+                catalog.load(root)
+
+    def test_duplicate_rule_owner_is_rejected(self) -> None:
+        self.mutated_model_rejects(lambda model: model["rules"].append(dict(model["rules"][0])), "duplicate rule id")
+
+    def test_dangling_dependency_is_rejected(self) -> None:
+        def mutate(model):
+            model["rules"][0]["depends_on"] = [{"rule": "rule:missing", "kind": "semantic", "status": "resolved"}]
+        self.mutated_model_rejects(mutate, "dangling dependency")
+
+    def test_unresolved_dependency_requires_rationale(self) -> None:
+        def mutate(model):
+            dependency = model["rules"][1]["depends_on"][0]
+            dependency["status"] = "unresolved"
+            dependency.pop("rationale", None)
+        self.mutated_model_rejects(mutate, "unresolved dependency.*lacks rationale")
+
+    def test_unowned_consensus_unit_is_rejected(self) -> None:
+        def mutate(model):
+            compact = next(rule for rule in model["rules"] if rule["id"] == "rule:header:compact-work")
+            compact["source_refs"].remove("source:protocol:nbits")
+        self.mutated_model_rejects(mutate, "consensus source source:protocol:nbits has no owning rule")
+
+    def test_missing_scenario_anchor_is_rejected(self) -> None:
+        def mutate(model):
+            scenario = next(row for row in model["scenarios"] if row["id"] == "scenario:transparent-script")
+            scenario["anchors"][0]["path"] = "tests/missing-script-control.rs"
+        self.mutated_model_rejects(mutate, "scenario scenario:transparent-script anchor is missing")
+
+    def test_reviewed_obligation_cannot_be_removed_without_contract_update(self) -> None:
+        self.mutated_model_rejects(lambda model: model["obligations"].pop(),
+                                   "reviewed obligation inventory must exactly enumerate")
+
+    def test_pinned_obligation_provision_digest_is_checked(self) -> None:
+        def mutate(model):
+            obligation = next(row for row in model["obligations"]
+                              if row["id"] == "obligation:transparent:no-later-null-prevout")
+            obligation["provisions"][0]["digest"] = "0" * 64
+        self.mutated_model_rejects(mutate, "provision digest changed")
+
+    def test_handwritten_coverage_metadata_is_rejected(self) -> None:
+        def mutate(model):
+            model["rules"][0]["coverage"] = {"implemented": True}
+        self.mutated_model_rejects(mutate, "must use scoped operations")
+
+
+if __name__ == "__main__":
+    unittest.main()

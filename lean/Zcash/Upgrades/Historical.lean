@@ -1,0 +1,252 @@
+import Zcash.Header.Historical
+import Zcash.Accounting.Historical
+import Zcash.Commitments.Historical
+import Zcash.Network.Public
+import Zcash.Pools.Orchard.Historical
+
+namespace Zcash.Upgrades.Historical
+
+open Zcash.Network.Historical Zcash.Commitments.Historical
+
+/-- Named historical policy revisions. These are selected by candidate height;
+they are neither transaction versions nor provider capabilities. -/
+inductive Era where
+  | sprout
+  | overwinter
+  | sapling
+  | blossom
+  | heartwood
+  | canopy
+  | nu5
+  | nu6
+  | nu6_1
+  | nu6_2
+  | unsupportedNu6_3
+  deriving DecidableEq, BEq
+
+def Era.hasOrchard : Era → Bool
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 => true
+  | _ => false
+
+def Era.orchardCircuit : Era → Option Zcash.Pools.Orchard.Historical.CircuitRevision
+  | .nu5 | .nu6 | .nu6_1 => some .insecurePreNu62
+  | .nu6_2 => some .fixedPostNu62
+  | _ => none
+
+def branchId : Era → Nat
+  | .sprout => 0x00000000
+  | .overwinter => 0x5ba81b19
+  | .sapling => 0x76b809bb
+  | .blossom => 0x2bb40e60
+  | .heartwood => 0xf5b9230b
+  | .canopy => 0xe9ff75a6
+  | .nu5 => ((Zcash.Network.branchId .nu5).getD 0).toNat
+  | .nu6 => 0xc8e71055
+  | .nu6_1 => ((Zcash.Network.branchId .nu6_1).getD 0).toNat
+  | .nu6_2 => ((Zcash.Network.branchId .nu6_2).getD 0).toNat
+  | .unsupportedNu6_3 => ((Zcash.Network.branchId .nu6_3).getD 0).toNat
+
+/-- Deployment facts supplied to the selector. History reset is a candidate
+effect (applied after validation of the parent commitment). -/
+structure ParentContext where
+  height : Nat
+
+structure CandidateContext where
+  parent : ParentContext
+  height : Nat
+
+def historyRequired (consensus : Consensus) (height : Nat) : Bool :=
+  activeAt consensus.activations.heartwood height
+
+def historyResets (consensus : Consensus) (height : Nat) : Bool :=
+  consensus.activations.heartwood = some height || consensus.activations.canopy = some height ||
+    consensus.activations.nu5 = some height || consensus.activations.nu6 = some height ||
+    consensus.activations.nu6_1 = some height || consensus.activations.nu6_2 = some height
+
+/-- Complete historical policy for a supported candidate. Domain revisions
+and deployment parameters are separate from the name of the selected era. -/
+structure Policy where
+  era : Era
+  format : Zcash.Transaction.Historical.Format
+  sprout : Zcash.Pools.Sprout.HistoricalRules
+  sapling : Zcash.Pools.Sapling.HistoricalRules
+  orchard : Bool
+  orchardForbidden : Bool
+  orchardCircuit : Option Zcash.Pools.Orchard.Historical.CircuitRevision
+  orchardCanonicalProofs : Bool
+  spacing : Zcash.Header.Historical.Spacing
+  rewards : Zcash.Accounting.Historical.RewardRules
+  headerRoot : HeaderRoot
+  history : HistoryRule
+  deriving DecidableEq, BEq
+
+@[inline] def spacingAt (consensus : Consensus) (height : Nat) : Zcash.Header.Historical.Spacing :=
+  Zcash.Header.Historical.spacingAt consensus.pow (activeAt consensus.activations.blossom height)
+
+@[inline] def rewardsAt (consensus : Consensus) (height : Nat) : Zcash.Accounting.Historical.RewardRules :=
+  ⟨Zcash.Accounting.Historical.emissionAt (activeAt consensus.activations.blossom height)
+      consensus.activations.blossom, activeAt consensus.activations.canopy height,
+      activeAt consensus.activations.nu6 height⟩
+
+/-- The runner selects Zebra beginning at Canopy for Zebra-compatible deployments.
+Only supported transitions reach the accounting checks. -/
+@[inline] def checkedChainPoolsAt (profile : Profile) (height : Nat) : Bool :=
+  profile.zebraCompatible && activeAt profile.consensus.activations.canopy height
+
+@[inline] def plaintextVersionAt (consensus : Consensus) (height : Nat) : Nat :=
+  if activeAt consensus.activations.canopy height then 2 else 1
+
+@[simp] private def formatFor : Era → Zcash.Transaction.Historical.Format
+  | .sprout => .legacyV1V2
+  | .overwinter => .overwinteredV3
+  | .sapling | .blossom | .heartwood | .canopy => .overwinteredV4
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .unsupportedNu6_3 => .nu5
+
+@[simp] private def rootFor (heartwoodStart : Bool) : Era → HeaderRoot
+  | .sprout | .overwinter => .unchecked
+  | .sapling | .blossom => .sapling
+  | .heartwood => if heartwoodStart then .activationZero else .parentHistory
+  | .canopy => .parentHistory
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .unsupportedNu6_3 => .historyAndAuthorization
+
+/-- Compose the selected historical revisions and the height-dependent
+deployment policy. Only the selector decides which era applies. -/
+@[inline] def policy (consensus : Consensus) (height : Nat) (era : Era) : Policy :=
+  let sapling := !(era = .sprout || era = .overwinter)
+  { era
+    format := formatFor era
+    sprout := ⟨if sapling then .groth16 else .phgr,
+      if era = .canopy || era.hasOrchard then .forbidden else .permitted⟩
+    sapling := ⟨sapling, era = .heartwood || era = .canopy || era.hasOrchard,
+      plaintextVersionAt consensus height⟩
+    orchard := era.hasOrchard
+    orchardForbidden := orchardActionsDisabled consensus height
+    orchardCircuit := era.orchardCircuit
+    orchardCanonicalProofs := activeAt consensus.activations.nu6_2 height
+    spacing := spacingAt consensus height
+    rewards := rewardsAt consensus height
+    headerRoot := rootFor (consensus.activations.heartwood = some height) era
+    history := ⟨historyRequired consensus height, historyResets consensus height, branchId era⟩ }
+
+@[simp] theorem policy_era (consensus : Consensus) (height : Nat) (era : Era) :
+    (policy consensus height era).era = era := rfl
+
+inductive PolicySelection where
+  | selected (policy : Policy)
+  | invalidDeployment
+  | unresolvedCandidate
+  | unsupportedNu6_3
+  deriving DecidableEq, BEq
+
+private def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
+  if activeAt activations.nu6_2 height then .nu6_2
+  else if activeAt activations.nu6_1 height then .nu6_1
+  else if activeAt activations.nu6 height then .nu6
+  else if activeAt activations.nu5 height then .nu5
+  else if activeAt activations.canopy height then .canopy
+  else if activeAt activations.heartwood height then .heartwood
+  else if activeAt activations.blossom height then .blossom
+  else if activeAt activations.sapling height then .sapling
+  else if activeAt activations.overwinter height then .overwinter
+  else .sprout
+
+/-- Height query for the independent admission specification and stored snapshots. -/
+def eraAt (consensus : Consensus) (height : Nat) : Option Era :=
+  if !validActivations consensus.activations then none
+  else if activeAt consensus.activations.nu6_3 height then some .unsupportedNu6_3
+  else some (eraAtUnchecked consensus.activations height)
+
+/-- Resolve the rules and ordered transition for a candidate. The replay uses
+this on its genesis-checked deployment; callers with a raw profile use `selectPolicy`. -/
+def selectAt (consensus : Consensus) (candidate : CandidateContext) : PolicySelection :=
+  if candidate.height != candidate.parent.height + 1 then .unresolvedCandidate
+  else match eraAt consensus candidate.height with
+    | some .unsupportedNu6_3 => .unsupportedNu6_3
+    | some era => .selected (policy consensus candidate.height era)
+    | none => .invalidDeployment
+
+theorem selectAt_next (consensus : Consensus) (parent : Nat) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ =
+      match eraAt consensus (parent + 1) with
+      | some .unsupportedNu6_3 => .unsupportedNu6_3
+      | some era => .selected (policy consensus (parent + 1) era)
+      | none => .invalidDeployment := by
+  simp [selectAt]
+
+/-- The historical execution interval is selected by two bound deployment
+heights, not the provider version or the presence of newer upgrade names. -/
+theorem selectAt_nu5_interval (consensus : Consensus) (parent start stop : Nat)
+    (valid : validActivations consensus.activations = true)
+    (nu5 : consensus.activations.nu5 = some start)
+    (nu6 : consensus.activations.nu6 = some stop)
+    (lower : start ≤ parent + 1) (upper : parent + 1 < stop)
+    (beforeBoundary : activeAt consensus.activations.nu6_1 (parent + 1) = false) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu5) := by
+  have later : ¬ stop ≤ parent + 1 := by omega
+  have beforeNu62 := notActiveNu62_of_notActiveNu61 _ _ valid beforeBoundary
+  have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
+  simp [selectAt_next, eraAt, valid, beforeNu63, eraAtUnchecked, beforeNu62, beforeBoundary]
+  simp [activeAt, nu5, nu6, lower, later]
+
+theorem selectAt_nu6_interval (consensus : Consensus) (parent start stop : Nat)
+    (valid : validActivations consensus.activations = true)
+    (nu6 : consensus.activations.nu6 = some start)
+    (nu6_1 : consensus.activations.nu6_1 = some stop)
+    (lower : start ≤ parent + 1) (upper : parent + 1 < stop) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu6) := by
+  have later : ¬ stop ≤ parent + 1 := by omega
+  have inactive : activeAt consensus.activations.nu6_1 (parent + 1) = false := by
+    simp [activeAt, nu6_1, later]
+  have beforeNu62 := notActiveNu62_of_notActiveNu61 _ _ valid inactive
+  have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
+  simp [selectAt_next, eraAt, valid, beforeNu63, eraAtUnchecked, beforeNu62, inactive]
+  simp [activeAt, nu6, lower]
+
+theorem selectAt_nu6_1_interval (consensus : Consensus) (parent start stop : Nat)
+    (valid : validActivations consensus.activations = true)
+    (nu6_1 : consensus.activations.nu6_1 = some start)
+    (nu6_2 : consensus.activations.nu6_2 = some stop)
+    (lower : start ≤ parent + 1) (upper : parent + 1 < stop) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu6_1) := by
+  have later : ¬ stop ≤ parent + 1 := by omega
+  have beforeNu62 : activeAt consensus.activations.nu6_2 (parent + 1) = false := by
+    simp [activeAt, nu6_2, later]
+  have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
+  simp [selectAt_next, eraAt, valid, beforeNu63, eraAtUnchecked, beforeNu62]
+  simp [activeAt, nu6_1, lower]
+
+theorem selectAt_nu6_2_interval (consensus : Consensus) (parent start : Nat)
+    (valid : validActivations consensus.activations = true)
+    (nu6_2 : consensus.activations.nu6_2 = some start) (lower : start ≤ parent + 1)
+    (upper : ∀ stop, consensus.activations.nu6_3 = some stop → parent + 1 < stop) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu6_2) := by
+  have beforeNu63 : activeAt consensus.activations.nu6_3 (parent + 1) = false := by
+    cases cutoff : consensus.activations.nu6_3 with
+    | none => simp [activeAt]
+    | some stop => simp [activeAt, Nat.not_le.mpr (upper stop cutoff)]
+  simp [selectAt_next, eraAt, valid, beforeNu63, eraAtUnchecked]
+  simp [activeAt, nu6_2, lower]
+
+theorem selectAt_nu6_3_unsupported (consensus : Consensus) (parent stop : Nat)
+    (valid : validActivations consensus.activations = true)
+    (nu6_3 : consensus.activations.nu6_3 = some stop) (lower : stop ≤ parent + 1) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .unsupportedNu6_3 := by
+  simp [selectAt_next, eraAt, activeAt, valid, nu6_3, lower]
+
+theorem nu6_2_activation_policy (consensus : Consensus) (height : Nat)
+    (activation : consensus.activations.nu6_2 = some height) :
+    let selected := policy consensus height .nu6_2
+    selected.orchardCircuit = some .fixedPostNu62 ∧
+      selected.orchardCanonicalProofs = true ∧ selected.orchardForbidden = false ∧
+      selected.history.reset = true := by
+  simp [policy, Era.orchardCircuit, activeAt, orchardActionsDisabled, historyResets, activation]
+
+theorem nu5_carries_canopy_rewards (consensus : Consensus) (height : Nat) :
+    (policy consensus height .nu5).rewards = (policy consensus height .canopy).rewards := rfl
+
+def selectPolicy (deployment : Profile) (candidate : CandidateContext) : PolicySelection :=
+  match checkDeployment deployment with
+  | .error _ => .invalidDeployment
+  | .ok checked => selectAt checked.raw.consensus candidate
+
+end Zcash.Upgrades.Historical

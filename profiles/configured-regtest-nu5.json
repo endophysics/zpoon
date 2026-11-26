@@ -1,0 +1,1097 @@
+{
+  "schemaVersion": 2,
+  "profileId": "configured-regtest-nu5",
+  "network": {
+    "kind": "configured_regtest",
+    "addressNetwork": "testnet",
+    "name": "ConfiguredRegtestNu5",
+    "magic": "5a504534",
+    "zebraCompatible": true
+  },
+  "consensus": {
+    "genesis": {
+      "blockHash": "05a60a92d99d85997cce3b87616c089f6124d7342af37106edc76126334a2c38",
+      "rawSha256": "bfd4c0ec211b5c9d28f92ade509651528259dddd81b9edd96f868779edaba8f6",
+      "rawHex": "040000000000000000000000000000000000000000000000000000000000000000000000db4d7a85b768123f1dff1d4c4cece70083b2d27e117b4ac2e31d087988a5eac40000000000000000000000000000000000000000000000000000000000000000a11e1358ffff07200600000000000000000000000000000000000000000000000000000000000000fd400500a6a51259c3f6732481e2d035197218b7a69504461d04335503cd69759b2d02bd2b53a9653f42cb33c608511c953673fa9da76170958115fe92157ad3bb5720d927f18e09459bf5c6072973e143e20f9bdf0584058c96b7c2234c7565f100d5eea083ba5d3dbaff9f0681799a113e7beff4a611d2b49590563109962baa149b628aae869af791f2f70bb041bd7ebfa658570917f6654a142b05e7ec0289a4f46470be7be5f693b90173eaaa6e84907170f32602204f1f4e1c04b1830116ffd0c54f0b1caa9a5698357bd8aa1f5ac8fc93b405265d824ba0e49f69dab5446653927298e6b7bdc61ee86ff31c07bde86331b4e500d42e4e50417e285502684b7966184505b885b42819a88469d1e9cf55072d7f3510f85580db689302eab377e4e11b14a91fdd0df7627efc048934f0aff8e7eb77eb17b3a95de13678004f2512293891d8baf8dde0ef69be520a58bbd6038ce899c9594cf3e30b8c3d9c7ecc832d4c19a6212747b50724e6f70f6451f78fd27b58ce43ca33b1641304a916186cfbe7dbca224f55d08530ba851e4df22baf7ab7078e9cbea46c0798b35a750f54103b0cdd08c81a6505c4932f6bfbd492a9fced31d54e98b6370d4c96600552fcf5b37780ed18c8787d03200963600db297a8f05dfa551321d17b9917edadcda51e274830749d133ad226f8bb6b94f13b4f77e67b35b71f52112ce9ba5da706ad9573584a2570a4ff25d29ab9761a06bdcf2c33638bf9baf2054825037881c14adf3816ba0cbd0fca689aad3ce16f2fe362c98f48134a9221765d939f0b49677d1c2447e56b46859f1810e2cf23e82a53e0d44f34dae932581b3b7f49eaec59af872cf9de757a964f7b33d143a36c270189508fcafe19398e4d2966948164d40556b05b7ff532f66f5d1edc41334ef742f78221dfe0c7ae2275bb3f24c89ae35f00afeea4e6ed187b866b209dc6e83b660593fce7c40e143beb07ac86c56f39e895385924667efe3a3f031938753c7764a2dbeb0a643fd359c46e614873fd0424e435fa7fac083b9a41a9d6bf7e284eee537ea7c50dd239f359941a43dc982745184bf3ee31a8dc850316aa9c6b66d6985acee814373be3458550659e1a06287c3b3b76a185c5cb93e38c1eebcf34ff072894b6430aed8d34122dafd925c46a515cca79b0269c92b301890ca6b0dc8b679cdac0f23318c105de73d7a46d16d2dad988d49c22e9963c117960bdc70ef0db6b091cf09445a516176b7f6d58ec29539166cc8a38bbff387acefffab2ea5faad0e8bb70625716ef0edf61940733c25993ea3de9f0be23d36e7cb8da10505f9dc426cd0e6e5b173ab4fff8c37e1f1fb56d1ea372013d075e0934c6919393cfc21395eea20718fad03542a4162a9ded66c814ad8320b2d7c2da3ecaf206da34c502db2096d1c46699a91dd1c432f019ad434e2c1ce507f91104f66f491fed37b225b8e0b2888c37276cfa0468fc13b8d593fd9a2675f0f5b20b8a15f8fa7558176a530d6865738ddb25d3426dab905221681cf9da0e0200eea5b2eba3ad3a5237d2a391f9074bf1779a2005cee43eec2b058511532635e0fea61664f531ac2b356f40db5c5d275a4cf5c82d468976455af4e3362cc8f71aa95e71d394aff3ead6f7101279f95bcd8a0fedce1d21cb3c9f6dd3b182fce0db5d6712981b651f29178a24119968b14783cafa713bc5f2a65205a42e4ce9dc7ba462bdb1f3e4553afc15f5f39998fdb53e7e231e3e520a46943734a007c2daa1eda9f495791657eefcac5c32833936e568d06187857ed04d7b97167ae207c5c5ae54e528c36016a984235e9c5b2f0718d7b3aa93c7822ccc772580b6599671b3c02ece8a21399abd33cfd3028790133167d0a97e7de53dc8ff0101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff071f0104455a6361736830623963346565663862376363343137656535303031653335303039383462366665613335363833613763616331343161303433633432303634383335643334ffffffff010000000000000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000",
+      "emptySproutRoot": "59d2cde5e65c1414c32ba54f0fe4bdb3d67618125286e6a191317917c812c6d7",
+      "emptySproutFrontier": "000000",
+      "emptySaplingRoot": "3e49b5f954aa9d3545bc6c37744661eea48d7c34e3000d82b7f0010c30f4c2fb",
+      "emptySaplingFrontier": "000000"
+    },
+    "activations": {
+      "overwinter": 2,
+      "sapling": 4,
+      "blossom": 6,
+      "heartwood": 8,
+      "canopy": 30,
+      "nu5": 32,
+      "nu6": 36
+    },
+    "pow": {
+      "equihashN": 200,
+      "equihashK": 9,
+      "powLimit": "0f0f0f0000000000000000000000000000000000000000000000000000000000",
+      "averagingWindow": 17,
+      "maxAdjustUp": 16,
+      "maxAdjustDown": 32,
+      "preBlossomSpacing": 150,
+      "postBlossomSpacing": 75,
+      "noRetargeting": false,
+      "minDifficultyAfterParentHeight": 299187
+    },
+    "subsidy": {
+      "maxMoney": 2100000000000000,
+      "maxSubsidy": 1250000000,
+      "slowStartInterval": 0,
+      "preBlossomHalvingInterval": 144,
+      "postBlossomHalvingInterval": 288,
+      "coinbaseMaturity": 100,
+      "coinbaseMustBeShielded": false,
+      "founders": [
+        {
+          "address": "t2UNzUUx8mWBCRYPRezvA363EYXyEpHokyi",
+          "scriptPubKey": "a914ef775f1f997f122a062fff1a2d7443abd1f9c64287"
+        },
+        {
+          "address": "t2N9PH9Wk9xjqYg9iin1Ua3aekJqfAtE543",
+          "scriptPubKey": "a914ab13d4675630d69f9c9000c701a981938b0d585d87"
+        },
+        {
+          "address": "t2NGQjYMQhFndDHguvUw4wZdNdsssA6K7x2",
+          "scriptPubKey": "a914ac67f4c072668138d88a86ff21b27207b283212f87"
+        },
+        {
+          "address": "t2ENg7hHVqqs9JwU5cgjvSbxnT2a9USNfhy",
+          "scriptPubKey": "a91455d64928e69829d9376c776550b6cc710d42715387"
+        },
+        {
+          "address": "t2BkYdVCHzvTJJUTx4yZB8qeegD8QsPx8bo",
+          "scriptPubKey": "a9143910cf6f8fbba83df3701c545e98816c98da684d87"
+        },
+        {
+          "address": "t2J8q1xH1EuigJ52MfExyyjYtN3VgvshKDf",
+          "scriptPubKey": "a9147f18654885a5e34f2dc83762b7944835f0df3da287"
+        },
+        {
+          "address": "t2Crq9mydTm37kZokC68HzT6yez3t2FBnFj",
+          "scriptPubKey": "a9144539395266793b8b28b3b5a3e879359750370e6d87"
+        },
+        {
+          "address": "t2EaMPUiQ1kthqcP5UEkF42CAFKJqXCkXC9",
+          "scriptPubKey": "a914580ba4e260b644da67b6926e071ee5b98a73bfa387"
+        },
+        {
+          "address": "t2F9dtQc63JDDyrhnfpzvVYTJcr57MkqA12",
+          "scriptPubKey": "a9145e5724afa4842dc52f8b66cdbceafdff2dcffb1487"
+        },
+        {
+          "address": "t2LPirmnfYSZc481GgZBa6xUGcoovfytBnC",
+          "scriptPubKey": "a91497d9bef69a863d2c1a65058c45c56b5ff64722f787"
+        },
+        {
+          "address": "t26xfxoSw2UV9Pe5o3C8V4YybQD4SESfxtp",
+          "scriptPubKey": "a91404834b514448b1ff512e9a5b2ff8f0e34a4b1d5787"
+        },
+        {
+          "address": "t2D3k4fNdErd66YxtvXEdft9xuLoKD7CcVo",
+          "scriptPubKey": "a91447498d569e268944c3b6993376009d369140e39a87"
+        },
+        {
+          "address": "t2DWYBkxKNivdmsMiivNJzutaQGqmoRjRnL",
+          "scriptPubKey": "a9144c5ade3c465399986b230b7cddc877c72877a02e87"
+        },
+        {
+          "address": "t2C3kFF9iQRxfc4B9zgbWo4dQLLqzqjpuGQ",
+          "scriptPubKey": "a9143c519420be27734156bf9eef9524cacdef28f05a87"
+        },
+        {
+          "address": "t2MnT5tzu9HSKcppRyUNwoTp8MUueuSGNaB",
+          "scriptPubKey": "a914a71e4588c50c86f4669e0da43db37cbd7428a9f287"
+        },
+        {
+          "address": "t2AREsWdoW1F8EQYsScsjkgqobmgrkKeUkK",
+          "scriptPubKey": "a9142a71f51b268f74eb3ee5631090589bbf6239bc0c87"
+        },
+        {
+          "address": "t2Vf4wKcJ3ZFtLj4jezUUKkwYR92BLHn5UT",
+          "scriptPubKey": "a914fd79e0c84acac223142cf503dc6afde24acac50e87"
+        },
+        {
+          "address": "t2K3fdViH6R5tRuXLphKyoYXyZhyWGghDNY",
+          "scriptPubKey": "a91489169b066f07b60f31ca11628b7964313113687e87"
+        },
+        {
+          "address": "t2VEn3KiKyHSGyzd3nDw6ESWtaCQHwuv9WC",
+          "scriptPubKey": "a914f8e1ca5c1c77bfdf910cf6581ff96c8b08216b0487"
+        },
+        {
+          "address": "t2F8XouqdNMq6zzEvxQXHV1TjwZRHwRg8gC",
+          "scriptPubKey": "a9145e21a7724b9dd0dd3f4df9703c078dddbfc94d2687"
+        },
+        {
+          "address": "t2BS7Mrbaef3fA4xrmkvDisFVXVrRBnZ6Qj",
+          "scriptPubKey": "a91435943aa429273fe3f78d50a0f24c09e4f7184bde87"
+        },
+        {
+          "address": "t2FuSwoLCdBVPwdZuYoHrEzxAb9qy4qjbnL",
+          "scriptPubKey": "a91466a04fe5f6f1b5bb1149e6cd0079167f5708801487"
+        },
+        {
+          "address": "t2SX3U8NtrT6gz5Db1AtQCSGjrpptr8JC6h",
+          "scriptPubKey": "a914db0cf2662b172cf78ae5171f89bcfb4a6026d7a787"
+        },
+        {
+          "address": "t2V51gZNSoJ5kRL74bf9YTtbZuv8Fcqx2FH",
+          "scriptPubKey": "a914f70904c3a9d3f0e865b67ec2375c93a4eb66653987"
+        },
+        {
+          "address": "t2FyTsLjjdm4jeVwir4xzj7FAkUidbr1b4R",
+          "scriptPubKey": "a9146762bf1d3027f7dbc733b9dd29f8c9872fe0f6d787"
+        },
+        {
+          "address": "t2EYbGLekmpqHyn8UBF6kqpahrYm7D6N1Le",
+          "scriptPubKey": "a91457b665618ce43baa72ebf8b7e4198e6cfa52c76687"
+        },
+        {
+          "address": "t2NQTrStZHtJECNFT3dUBLYA9AErxPCmkka",
+          "scriptPubKey": "a914adede32e01a7fa314ab6e1f58e564ab0abf8e18487"
+        },
+        {
+          "address": "t2GSWZZJzoesYxfPTWXkFn5UaxjiYxGBU2a",
+          "scriptPubKey": "a9146c8039d08e06dffc70900236fa6873e310a989ff87"
+        },
+        {
+          "address": "t2RpffkzyLRevGM3w9aWdqMX6bd8uuAK3vn",
+          "scriptPubKey": "a914d36a1c72ea013ae3a6af5ce98636a86f25d72dea87"
+        },
+        {
+          "address": "t2JzjoQqnuXtTGSN7k7yk5keURBGvYofh1d",
+          "scriptPubKey": "a9148888d6e4cb24a06e5218aac068489fdb1667789987"
+        },
+        {
+          "address": "t2AEefc72ieTnsXKmgK2bZNckiwvZe3oPNL",
+          "scriptPubKey": "a91428713ea506d73d956ae5c0c88910abe1971a04b287"
+        },
+        {
+          "address": "t2NNs3ZGZFsNj2wvmVd8BSwSfvETgiLrD8J",
+          "scriptPubKey": "a914ada06a32434d37abb8ff7dff590544d3245cd1a187"
+        },
+        {
+          "address": "t2ECCQPVcxUCSSQopdNquguEPE14HsVfcUn",
+          "scriptPubKey": "a91453dafe420ac703a7ec9cc3f593778054b459a83187"
+        },
+        {
+          "address": "t2JabDUkG8TaqVKYfqDJ3rqkVdHKp6hwXvG",
+          "scriptPubKey": "a91483f7b09df15cf16c8a8c7d744326ed6ff258511f87"
+        },
+        {
+          "address": "t2FGzW5Zdc8Cy98ZKmRygsVGi6oKcmYir9n",
+          "scriptPubKey": "a9145fbb437b1bc73bc5df9d4a96a6612f8ff50133bd87"
+        },
+        {
+          "address": "t2DUD8a21FtEFn42oVLp5NGbogY13uyjy9t",
+          "scriptPubKey": "a9144bea2140905ae65f6c2567be046d46275580389287"
+        },
+        {
+          "address": "t2UjVSd3zheHPgAkuX8WQW2CiC9xHQ8EvWp",
+          "scriptPubKey": "a914f357df3c9399ce8a87f3dea934e3ac08d7cec5a687"
+        },
+        {
+          "address": "t2TBUAhELyHUn8i6SXYsXz5Lmy7kDzA1uT5",
+          "scriptPubKey": "a914e2515f17dd09a3450d84da64f5b0a9cb666deda187"
+        },
+        {
+          "address": "t2Tz3uCyhP6eizUWDc3bGH7XUC9GQsEyQNc",
+          "scriptPubKey": "a914eb20aa218dd18e13b5557f24e9451750c3a1c98887"
+        },
+        {
+          "address": "t2NysJSZtLwMLWEJ6MH3BsxRh6h27mNcsSy",
+          "scriptPubKey": "a914b43f300e15276a0fa1a4d732a1bfbe80390d07bb87"
+        },
+        {
+          "address": "t2KXJVVyyrjVxxSeazbY9ksGyft4qsXUNm9",
+          "scriptPubKey": "a9148e509b85a47ed7822b0b2fb8798b2b19a4b28e3187"
+        },
+        {
+          "address": "t2J9YYtH31cveiLZzjaE4AcuwVho6qjTNzp",
+          "scriptPubKey": "a9147f3b10dde08f118ff779037120fa11c8858ff9d087"
+        },
+        {
+          "address": "t2QgvW4sP9zaGpPMH1GRzy7cpydmuRfB4AZ",
+          "scriptPubKey": "a914c6fb0a1ea5887b25b8e1a7b71a1e13c736953a1c87"
+        },
+        {
+          "address": "t2NDTJP9MosKpyFPHJmfjc5pGCvAU58XGa4",
+          "scriptPubKey": "a914abd8d9b0e9550aba61adcd57c058c20e822c8d5987"
+        },
+        {
+          "address": "t29pHDBWq7qN4EjwSEHg8wEqYe9pkmVrtRP",
+          "scriptPubKey": "a91423d559f57879bbcc06e554024380e323af49bd2e87"
+        },
+        {
+          "address": "t2Ez9KM8VJLuArcxuEkNRAkhNvidKkzXcjJ",
+          "scriptPubKey": "a9145c8b8cf51ba3b5e10b63f77e8b8132e058724fd287"
+        },
+        {
+          "address": "t2D5y7J5fpXajLbGrMBQkFg2mFN8fo3n8cX",
+          "scriptPubKey": "a91447b54616066bb14adc2f756477a97b3876bafb2b87"
+        },
+        {
+          "address": "t2UV2wr1PTaUiybpkV3FdSdGxUJeZdZztyt",
+          "scriptPubKey": "a914f09bee4128dd1e1cb2f4da3dc8645ea19cd3872287"
+        }
+      ],
+      "fundingPeriodLength": 6,
+      "fundingStreams": [
+        {
+          "id": 0,
+          "startHeight": 30,
+          "endHeight": 318,
+          "numerator": 7,
+          "denominator": 100,
+          "recipients": [
+            {
+              "kind": "transparent",
+              "encoded": "t26ovBdKAJLtrvBsE2QGF4nqBkEuptuPFZz",
+              "scriptPubKey": "a91402db6bf7d524268b04edbb986ca4b3ba3528045f87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t26ovBdKAJLtrvBsE2QGF4nqBkEuptuPFZz",
+              "scriptPubKey": "a91402db6bf7d524268b04edbb986ca4b3ba3528045f87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t26ovBdKAJLtrvBsE2QGF4nqBkEuptuPFZz",
+              "scriptPubKey": "a91402db6bf7d524268b04edbb986ca4b3ba3528045f87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t26ovBdKAJLtrvBsE2QGF4nqBkEuptuPFZz",
+              "scriptPubKey": "a91402db6bf7d524268b04edbb986ca4b3ba3528045f87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2NNHrgPpE388atmWSF4DxAb3xAoW5Yp45M",
+              "scriptPubKey": "a914ad84b615b30f84099596262976e2800b47bf634a87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2VMN28itPyMeMHBEd9Z1hm6YLkQcGA1Wwe",
+              "scriptPubKey": "a914fa20a6a0b7edab06ab514cff36cb0bc52eaed04187"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2CHa1TtdfUV8UYhNm7oxbzRyfr8616BYh2",
+              "scriptPubKey": "a9143eeedb2e7ce2df310444924bcf01918e4f2a47e387"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2F77xtr28U96Z2bC53ZEdTnQSUAyDuoa67",
+              "scriptPubKey": "a9145ddd554de502ec31f9a342f0ef0b29ae8c4915a187"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2ARrzhbgcpoVBDPivUuj6PzXzDkTBPqfcT",
+              "scriptPubKey": "a9142a901cb9188a8d1758dea1c84b7d8f923da5329a87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t278aQ8XbvFR15mecRguiJDQQVRNnkU8kJw",
+              "scriptPubKey": "a9140662cf509103f7ae8e092857a3fb0019038fdab587"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Dp1BGnZsrTXZoEWLyjHmg3EPvmwBnPDGB",
+              "scriptPubKey": "a9144fa8788f0e20cbf1f674b61d08cb5bc2d372279f87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2KzeqXgf4ju33hiSqCuKDb8iHjPCjMq9iL",
+              "scriptPubKey": "a914937cd268622af1c23a0cb01aecdc2f101d8e5fe987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Nyxqv1BiWY1eUSiuxVw36oveawYuo18tr",
+              "scriptPubKey": "a914b443d08189612d442e388fffcf5341563b8d4eb987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2DKFk5JRsVoiuinK8Ti6eM4Yp7v8BbfTyH",
+              "scriptPubKey": "a9144a3891169715057e43637c7884ed87b55b5e1de487"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2CUaBca4k1x36SC4q8Nc8eBoqkMpF3CaLg",
+              "scriptPubKey": "a914410393ed05c960807a08101f2f4850638f5b998b87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t296SiKL7L5wvFmEdMxVLz1oYgd6fTfcbZj",
+              "scriptPubKey": "a9141bebd02a605b3393a9b490f4b84de21f4b39cf9c87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t29fBCFbhgsjL3XYEZ1yk1TUh7eTusB6dPg",
+              "scriptPubKey": "a914221c95f83bf073cfb76724ed23af737c1ee3bb4987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2FGofLJXa419A76Gpf5ncxQB4gQXiQMXjK",
+              "scriptPubKey": "a9145fb236e61aa7e9ec9adb47644cd4f552607791c187"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2ExfrnRVnRiXDvxerQ8nZbcUQvNvAJA6Qu",
+              "scriptPubKey": "a9145c4436c036abf9fe2931f38d584688acad2567f087"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t28JUffLp47eKPRHKvwSPzX27i9ow8LSXHx",
+              "scriptPubKey": "a914133a4f69db2e68509bbc4e7f5c3fe0829d16e17987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2JXWPtrtyL861rFWMZVtm3yfgxAf4H7uPA",
+              "scriptPubKey": "a91483626b0b62b6484e609ee3715a684722cf0be07b87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2QdgbJoWfYHgyvEDEZBjHmgkr9yNJff3Hi",
+              "scriptPubKey": "a914c65e2e32251fe51375f7ccf8d786a3ce73ce4aa587"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2QW43nkco8r32ZGRN6iw6eSzyDjkMwCV3n",
+              "scriptPubKey": "a914c4ecc389406f3e3df396d8f69c0402554cab3e5e87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2DgYDXMJTYLwNcxighQ9RCgPxMVATRcUdC",
+              "scriptPubKey": "a9144e3f0d9a33a2721604cbae2de8d9171e21f8fbe487"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Bop7dg33HGZx3wunnQzi2R2ntfpjuti3M",
+              "scriptPubKey": "a91439aefc11738ebc253beb6b6423fa39b5a6164ea887"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2HVeEwovcLq9RstAbYkqngXNEsCe2vjJh9",
+              "scriptPubKey": "a9147810027ba46897a97462c96839df9126376178a887"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2HxbP5keQSx7p592zWQ5bJ5GrMmGDsV2Xa",
+              "scriptPubKey": "a9147d28da7f38180a7699ea588ceaea02420b33f7a887"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2TJzUg2matao3mztBRJoWnJY6ekUau6tPD",
+              "scriptPubKey": "a914e3bd95ae8854282ca5b7e5e234b88033411b52d687"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t29pMzxmo6wod25YhswcjKv3AFRNiBZHuhj",
+              "scriptPubKey": "a91423d9596d1e09eefe5719b4bfc828385d99e48a7187"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2QBQMRiJKYjshJpE6RhbF7GLo51yE6d4wZ",
+              "scriptPubKey": "a914c165cf3e05eff286d33a44bc19c98e58b05f736a87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2F5RqnqguzZeiLtYHFx4yYfy6pDnut7tw5",
+              "scriptPubKey": "a9145d8b6cb94fb7d99363ae0e7114be5208f479245087"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2CHvyZANE7XCtg8AhZnrcHCC7Ys1jJhK13",
+              "scriptPubKey": "a9143f005bce6d56651cd3708f886a54d573d318a84087"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2BRzpMdrGWZJ2upsaNQv6fSbkbTy7EitLo",
+              "scriptPubKey": "a914358ec46536cdaa76463efa31d300d30e40701f7787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2BFixHGQMAWDY67LyTN514xRAB94iEjXp3",
+              "scriptPubKey": "a914339d5d900507930b53439b17b0ffed5e75aa4dfc87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Uvz1iVPzBEWfQBH1p7NZJsFhD74tKaG8V",
+              "scriptPubKey": "a914f5844c0ff6a9793eb1b8f01dc521dd9bb5198f1987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2CmFDj5q6rJSRZeHf1SdrowinyMNcj438n",
+              "scriptPubKey": "a914442ad1b624b7a7ce11d30840b42381f0c13aad7d87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2ErNvWEReTfPDBaNizjMPVssz66aVZh1hZ",
+              "scriptPubKey": "a9145b1394ad17e506376f057bd12b1ca5689cbfc3bc87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2GeJQ8wBUiHKDVzVM5ZtKfY5reCg7CnASs",
+              "scriptPubKey": "a9146ebb1090755c5222c165eacf3af9004a42d1bdb287"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2L2eFtkKv1G6j55kLytKXTGuir4raAy3yr",
+              "scriptPubKey": "a91493dd2b726c3fa1476a30cbc7a42c7c711f68c0e787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2EK2b87dpPazb7VvmEGc8iR6SJ289RywGL",
+              "scriptPubKey": "a9145525b63bacc5747c38b351c936c2e019e53c9da887"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2DJ7RKeZJxdA4nZn8hRGXE8NUyTzjujph9",
+              "scriptPubKey": "a9144a0133ecb1911e08d5640fcb2afdf2341ec8c24587"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2K1pXo4eByuWpKLkssyMLe8QKUbxnfFC3H",
+              "scriptPubKey": "a91488bd3454a085acaac8b1ea98071ae69c26f14c8187"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2TB4mbSpuAcCWkH94Leb27FnRxo16AEHDg",
+              "scriptPubKey": "a914e23dd6edb446bdbabc32939859d74c0c66d404dc87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Phx4gVL4YRnNsH3jM1M7jE4Fo329E66Na",
+              "scriptPubKey": "a914bc34a244b8127410cd189b8ea3a483d316a2b8b087"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2VQZGmeNomN8c3USefeLL9nmU6M8x8CVzC",
+              "scriptPubKey": "a914fabb4ab15192d0ac76c920d265c78f05a2fcd0e787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2RicCvTVTY5y9JkreSRv3Xs8q2K67YxHLi",
+              "scriptPubKey": "a914d244b98ee03ed399019ef9e2a3d2b096cb1b237987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2JrSLxTGc8wtPDe9hwbaeUjCrCfc4iZnDD",
+              "scriptPubKey": "a91486f6f0aa53c0e6ee938051a6785ab8291052ed1787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Uh9Au1PDDSw117sAbGivKREkmMxVC5tZo",
+              "scriptPubKey": "a914f2e61e5da3e899be0f276dd5bdbc9a94ff8fe86087"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2FDwoJKLeEBMTy3oP7RLQ1Fihhvz49a3Bv",
+              "scriptPubKey": "a9145f27c25fb9a4814b2f612786668c4170032ff71987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2FY18mrgtb7QLeHA8ShnxLXuW8cNQ2n1v8",
+              "scriptPubKey": "a914629207f95870bb1bd4ee1660b81fbfec6fc64f2987"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2L15TkDYum7dnQRBqfvWdRe8Yw3jVy9z7g",
+              "scriptPubKey": "a91493916098d2a161a91f3ddebab69dd5db9587b62487"
+            }
+          ]
+        },
+        {
+          "id": 1,
+          "startHeight": 30,
+          "endHeight": 318,
+          "numerator": 5,
+          "denominator": 100,
+          "recipients": [
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v",
+              "scriptPubKey": "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "startHeight": 30,
+          "endHeight": 318,
+          "numerator": 8,
+          "denominator": 100,
+          "recipients": [
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            },
+            {
+              "kind": "transparent",
+              "encoded": "t2Gvxv2uNM7hbbACjNox4H6DjByoKZ2Fa3P",
+              "scriptPubKey": "a91471e1df05024288a00802de81e08c437859586c8787"
+            }
+          ]
+        }
+      ]
+    },
+    "exceptions": {
+      "localFutureSeconds": 7200,
+      "mtpFutureSeconds": 5400,
+      "mtpFutureFirstHeight": 653606,
+      "zip209Enabled": true,
+      "sproutBalanceCheckpoint": null
+    }
+  },
+  "sources": [
+    {
+      "role": "phgr",
+      "revision": "0512e9eb00f97172346e0fac854625d59771e4f7",
+      "archiveSha256": "715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f"
+    },
+    {
+      "role": "historical",
+      "revision": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+      "archiveSha256": "f821bdd35612b030c977798cbd13038cc6972eca925d9a66b979f0eb6993ca54"
+    },
+    {
+      "role": "canopy",
+      "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+      "archiveSha256": "2735cb6ea8c1118cfb96ae29498aa22872f0a04f80bf8dfcc8abc403ec8b93a3"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "sprout-verifying.key",
+      "sha256": "4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82",
+      "bytes": 1449,
+      "role": "phgr_verification"
+    },
+    {
+      "name": "sprout-proving.key",
+      "sha256": "8bc20a7f013b2b58970cddd2e7ea028975c88ae7ceb9259a5344a16bc2c0eef7",
+      "bytes": 910173851,
+      "role": "phgr_generation"
+    },
+    {
+      "name": "sapling-spend.params",
+      "sha256": "8e48ffd23abb3a5fd9c5589204f32d9c31285a04b78096ba40a79b75677efc13",
+      "bytes": 47958396,
+      "role": "sapling_spend"
+    },
+    {
+      "name": "sapling-output.params",
+      "sha256": "2f0ebbcbb9bb0bcffe95a397e7eba89c29eb4dde6191c339db88570e3f3fb0e4",
+      "bytes": 3592860,
+      "role": "sapling_output"
+    },
+    {
+      "name": "sprout-groth16.params",
+      "sha256": "b685d700c60328498fbde589c8c7c484c722b788b265b72af448a5bf0ee55b50",
+      "bytes": 725523612,
+      "role": "sprout_groth16"
+    }
+  ]
+}

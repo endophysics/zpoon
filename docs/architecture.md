@@ -1,0 +1,219 @@
+# Consensus architecture and contributor workflow
+
+## Ownership and trust
+
+`Types` owns the 256-bit identity and 32-bit output index. Display hex is
+most-significant-byte first; uint256 wire encoding is little-endian. Invalid
+lengths and syntax are rejected before conversion. `Encoding` owns canonical
+field parsers; signed raw amounts can represent values that validation rejects.
+
+`Network` describes genesis, parameters and schedule; `Upgrades` picks
+policies and activation effects. Header, Transaction, Pools, Accounting, and
+Commitments own the constituent rules. Validation composes their preparation
+and completion; Chain owns reachability or an explicit imported parent
+contract. Runtime owns worker transport and process entry points. The
+elaborated import graph forbids transport in pure modules and executable
+validators under `Zcash.Spec`, conventional specifications, and the actual
+elaborated owner of every registered specification and operation definition.
+Independent admission, completion, invariants, and source ancestry are public;
+execution reachability and connecting theorems remain above that API.
+Per-operation contracts consume lower-level projected data, contexts, and
+receipt identities. Composed preparation, full scheduling, coverage, and worker
+state stay in validation or runtime; the import audit follows actual transitive
+module edges, including through intermediates.
+
+Historical, seeded, standalone layout, and offline paths use the same
+bounded `OutPoint`. Historical decoding checks the wire index and carries an
+erased bound on the output list; installation proves that each ordinal fits
+before converting it to `UInt32`. Unspendable outputs still advance the
+ordinal. No input or state key wraps.
+
+| Execution mode | Parent-state premise | Source comparison |
+|---|---|---|
+| Historical Sprout–NU6.1 | Configured genesis and actual accepted ancestry | zcashd 2.0.7 for PHGR/early behavior, zcashd 4.1.1 through Canopy, and pinned Zebra `534549fe6b4c` from Canopy on compatible deployments |
+| Seeded transparent | Explicit finite footprint; parent identity and generation | Pinned script backend, source rules, and an independent state model; no complete UTXO claim |
+| Configured NU7 offline | Declared trusted full parent seed, not authenticated history | Actual Zebra full-Commit and granular providers; some native libraries are shared |
+| Layout and supplied context | Exact projected layout or supplied rule context | Standalone pinned SDK behavior; not full-block consensus |
+
+Historical validation resolves one candidate policy: transaction encoding,
+size and expiry; Sprout proof and deposit rules; Sapling activation, coinbase
+and plaintext rules; DigiShield spacing; subsidy and recipient schedules; and
+the header-root choice with history growth, branch, and reset. State effects
+consume resolved rules, not upgrade names scattered in checkers. Seeded
+transparent takes a maturity policy selected by the seeded composition. The
+offline profile is a fixed supported deployment, not a free-form configuration.
+Before generating fixtures, its selected worker names and network parameters
+must agree with the instantiated Zebra network and the protected Lean probe.
+Edit `profiles/offline-deployment.json` for selected values and exchange fields,
+or `profiles/offline-provenance.json` for source/capability metadata. Worker
+executable names come from their Lake targets. Run
+`python3 tools/zpoon.py config generate` and review the resulting source,
+profile, and [interface reference](offline-configuration.md). Update independent
+boundary fixtures only after reviewing their expectations. The observers read
+actual runtime values; generated expected data is not runtime evidence.
+
+Canopy checks the candidate commitment against the previous history root
+before storing the reset epoch. The configured full-PoW test exercises both
+sides of the handoff. The earlier short-history configuration is unsupported.
+On Mainnet, Zebra checkpoint admission materializes the reference parent;
+the historical candidate and zcashd validate the bootstrap prefix independently.
+
+At Zebra-backed transitions, Lean checks the signed transparent, Sprout,
+Sapling, and Orchard deltas after each complete transaction contribution,
+including coinbase first. Zebra folds the opposite sign; the range is
+symmetric. Deferred funding is applied once at installation, where the
+five installed amounts and their total are checked. These are inherited
+pinned implementation checks, not ZIP 256 activation. The zcashd-only
+intervals keep their existing rules, including the ZIP-209 Sprout checkpoint
+exception. The synthetic accounting differential invokes both implementations'
+accounting code; it does not exercise shielded verification or accepted ancestry.
+
+NU5 keeps that same ancestry. The candidate adopts an empty Orchard tree at
+local genesis; NU5 through NU6.2 install Orchard effects unless restricted.
+The ZIP-244 header claim uses the accepted parent history and current
+authorizing-data root; activation resets only ZIP-221 append input. V4/V5
+jobs use their own digest format with the active branch. NU6.2 ends the
+Orchard restriction and, until NU6.3, requires the fixed Orchard circuit and
+`2720 + 2272 × actions` actual proof bytes for each present Orchard bundle,
+including coinbase. The action count includes disabled spends and outputs.
+The earlier circuit and historical proof encodings remain valid only under
+their earlier rules. The historical validator does not select the NU6.3 or
+configured NU7 circuit.
+
+Historical accounting derives subsidy, transaction fees, and active coinbase
+output obligations. The admission proof retains the checked `C - L` trace
+and the operand and result bounds for signed `Q + (C - L)` and nonnegative
+`B + F`. The claim permits historical underclaims before NU6 and requires
+equality thereafter; equality alone cannot discharge the amount checks.
+The checked delta is installed once. Fixed payout occurrences at NU6.1
+share one output multiset with direct funding. An accepted payout transfers
+previously accrued value; it does not issue value.
+The accepted-history proof composes signed deferred changes and subsidy less
+pre-NU6 underclaim loss. Tracked value includes unspendable transparent outputs.
+
+ZIP 271 requires the predecessor reserve to cover the payout before
+adding the block's contribution. Pinned Zebra instead checks the installed
+balance; the native component case `D=9, L=10, C=1` distinguishes the two.
+The source condition remains explicit. On an interpreted history over the
+published Mainnet or Testnet schedule, the reserve theorem derives
+`D = L = 7,875,000,000,000` zatoshi at activation, including retained accrual
+through the Testnet funding gap.
+
+Public parameter probes compare activation, halving, payout, restriction,
+and recipient selections and checked `miner_fees_are_valid` outcomes.
+Revision 2 and the pinned later funding tables agree in the supported
+interval; their different future endpoints are not execution claims.
+The public probes do not exercise accepted ancestry.
+
+Importing a snapshot never proves reachability. Completion links actual
+preparation of the same block and parent to exact jobs and receipt bindings.
+Per-operation native meanings are premises, not validity flags. The exact
+runtime I/O loops in the toolchain lock are audited separately.
+
+## Adding a rule or revision
+
+1. Pin its source. Add exact atomic source provisions and their rule owners
+   in `requirements/model.json`; record unresolved neighbors explicitly.
+   Protocol headings and ZIP documents are navigation containers, not the
+   completeness denominator. Use `query --source`, `--obligation`,
+   `--domain`, `--upgrade`, `--affected`, or `--missing`.
+2. Add the domain predicate, executable, and scoped claim. Keep transport
+   out of pure imports. Specify independent outcomes and required test families.
+3. Compose the rule in `Zcash.Upgrades`; check the deployment separately
+   from provider capability. Specify transition ordering and what state survives.
+4. Add any native projection or primitive contract. Exercise before/at/after,
+   rejected inputs, nonmutation, and the applicable reference implementation.
+5. Run `check` and the one relevant `verify --suite integration` profile for
+   iteration. Run `verify --suite bounded` for qualification. Inspect
+   `contract diff`; only intentional changes use `contract update --apply`.
+   Run `docs` to refresh the unobserved coverage view.
+
+Lean owns the public upgrade identities, labels, and order. `Genesis` is
+height zero only; `Sprout` denotes the positive pre-Overwinter interval, not
+a named network upgrade. NU6.2 selects its active branch; NU6.3 is the next
+unsupported capability, selected independently of the coinbase's height claim.
+Public profiles declare the real boundary; omitting it leaves NU6.3
+unscheduled for custom profiles. Minimum protocol version `170150` is
+metadata, not a P2P handshake.
+The same native cutoff bounds Mainnet funding profile equivalence; epochs,
+rates, receivers and recipient periods selected before it must match pinned
+Zebra. Source admission independently requires a supported era and an
+in-range parent-derived successor. Projected and raw transitions and
+genesis-derived histories inherit that requirement, independent of a
+worker's refusal and any height claim in the candidate.
+When changing the Lean identity source, use
+`python3 tools/zpoon.py config generate --refresh-upgrades` to refresh the
+checked-in projection from Lean. Normal verification compares it against the
+actual constructors and evaluated identities; source-only checking binds the
+projection to its source bytes.
+
+The test-only maturity policy accepts an age-100 spend before candidate height
+200 and requires age 101 starting at 200. A further fixture composes a
+102-confirmation revision at 201 without changing the transparent validator.
+Neither is a real network upgrade or a Zebra support claim.
+
+## Integrity and observations
+
+The selected contract binds source dispositions, atomic provision digests,
+scoped operations, execution obligations, configuration source and output
+identities, and elaborated claim types, premises, axioms, compiler trust,
+and definition dependencies. A changed predicate can invalidate a claim even
+when the theorem prints the same. The check detects drift, not which claim is
+stronger. `ZPOON_EXPECTED_CONTRACT_SHA256` lets a caller supply an independent
+expectation. A local editor who controls the verifier and baseline can change both.
+
+An observation binds the selected contract, sources, toolchains, profile,
+actual executable/input identities, and receipts. Failed, blocked, zero,
+stale, or unobserved work is not a pass. `docs --observations REPORT` checks
+current identities before rendering a local observation; `docs` itself never
+reads an archive or copies a pass flag. A historical result belongs only to
+the exact binary and inputs that ran.
+
+Configured test profiles, request hashes, offline seed IDs, and seeded
+database schemas have their own domain names and versions. Use historical
+corpora bound to the selected profiles and a fresh seeded database rather
+than reopening or rewriting an old one. These changes do not rebind any
+prior report or affect the sealed Mainnet run.
+
+Complete bounded qualification requires positive receipts from the supported
+profiles and separate control gates selected in [`profiles/execution.json`](../profiles/execution.json).
+The short historical NU5 lane requires raw mixed-format projections, bound Orchard and V4/V5 Sapling
+receipts, and the pinned original-proof wrong-Orchard-key test. The
+supplementary lane independently replays a real pre-Canopy mature Sprout
+deposit and positive NU5 V4 withdrawal with bound proof, authorization,
+anchor and state evidence. Wrong coinbase heights reject at contextual
+preparation. NU6 and NU6.1 are separate lanes, through H295 and H411
+respectively. NU6.1 binds genuine V4/V5 authorization and Orchard restriction
+controls to retained transitions. The NU6.2 lane extends the checked NU6.1
+prefix, accepts a fixed proof at H412 and spends a pre-restriction note in
+the new epoch. It compares full state, distinguishes raw-byte parser
+rejections from contextual checks, and refuses scheduled NU6.3 at H420,
+even when a non-Orchard candidate claims a supported height. Historical proof
+padding and inherited decoder guards are checked separately. Configured
+ancestry is not public ancestry. Digest-only evidence cannot qualify an
+integration lane. The retention gate compares full and compact output
+for fast, Canopy, and NU6, and injects a handoff mismatch.
+Mainnet in this suite is genesis only; its adapter fixture controls check close
+and EOF behavior, not real Mainnet checkpoint admission. Investigative and
+unselected cases remain visible without qualifying as passes.
+The pinned Mainnet NU5 test vectors can also exercise PoW, Merkle and historical
+Orchard verification without parent state. That primitive-only check does not
+establish Mainnet activation, reference state equality, or accepted ancestry.
+
+`requirements/vendor-zebra.json` pins actual Zebra source-file names and bytes
+(including link targets). Git metadata never participates in source closure.
+A usable Git checkout adds a revision check; an extraction with the same source
+bytes can query the catalog without Git. Changing relevant source bytes fails
+the pin even without a checkout.
+
+## Next integration boundaries
+
+1. Execute and qualify public NU6 through NU6.2 ancestry separately from parameter probes.
+2. NU6.3: V6, separate Ironwood state, Orchard exit restrictions, coinbase
+   rules, and new commitments.
+3. Public NU7: inherited monetary state plus difficulty/spacing, action
+   budgets, V4 removal, funding, and NSM accounting.
+4. Durable chain execution (parallel work): atomic persistence, exact restart,
+   undo/reorg, and work-based selection before another large campaign.
+5. Minimal validating node on the same Lean acceptance path, then a repeatable
+   upgrade delivery process that ships rules, proofs, interfaces, and tests.

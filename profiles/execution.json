@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "adversarial": {
+    "schemaVersion": 1,
+    "operatorSetSha256": "9551a25be66264843c19513c640da7988feadc770a34032573dae57391550f5b",
+    "mandatory": {"seed": 17717, "generatedCasesPerFamily": 16},
+    "extended": {"seed": 17717, "generatedCasesPerFamily": 256},
+    "limits": {"buildSeconds": 240, "caseSeconds": 30, "residentMiB": 4096}
+  },
+  "profiles": {
+    "configured-regtest-sprout": {
+      "deployment": "fixed-sprout-regtest",
+      "mode": "historical",
+      "document": "profiles/zcash-historical-fixed-sprout-regtest-v1.json",
+      "repoCorpus": "fixtures/historical/sprout",
+      "qualification": "sprout-prefix",
+      "canopyOracle": false
+    },
+    "configured-regtest-fast": {
+      "deployment": "configured-regtest-fast",
+      "mode": "historical",
+      "document": "profiles/zcash-historical-eras-regtest-v3.json",
+      "corpus": "fast",
+      "qualification": "full",
+      "canopyOracle": false
+    },
+    "configured-regtest-canopy": {
+      "deployment": "configured-regtest-canopy",
+      "mode": "historical",
+      "document": "profiles/zcash-historical-canopy-pow-regtest-v4.json",
+      "corpus": "canopy",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu5": {
+      "deployment": "configured-regtest-nu5",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu5.json",
+      "corpus": "nu5",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu5-sprout": {
+      "deployment": "configured-regtest-nu5-sprout",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu5-sprout.json",
+      "corpus": "nu5-sprout",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu6": {
+      "deployment": "configured-regtest-nu6",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu6.json",
+      "corpus": "nu6",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu61": {
+      "deployment": "configured-regtest-nu61",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu61.json",
+      "corpus": "nu61",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu62": {
+      "deployment": "configured-regtest-nu62",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu62.json",
+      "corpus": "nu62",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "mainnet": {
+      "deployment": "mainnet",
+      "mode": "historical",
+      "document": "profiles/zcash-historical-mainnet-v2.json",
+      "corpus": "mainnet",
+      "qualification": "genesis-only",
+      "canopyOracle": true
+    },
+    "public-testnet": {
+      "deployment": "testnet",
+      "mode": "unsupported",
+      "reason": "Modeled public schedules do not establish integrated public Testnet validation."
+    },
+    "configured-seeded-nu5": {
+      "deployment": "configured-regtest-nu5",
+      "mode": "seeded",
+      "document": "profiles/configured-seeded-nu5.json"
+    },
+    "configured-offline-nu7": {
+      "deployment": "configured-testnet-nu7",
+      "mode": "offline",
+      "document": "profiles/configured-offline-nu7.json"
+    },
+    "standalone-layout": {
+      "deployment": "source-projection",
+      "mode": "layout",
+      "document": "profiles/standalone-layout.json"
+    },
+    "standalone-context": {
+      "deployment": "supplied-mainnet-or-testnet-context",
+      "mode": "context",
+      "document": "profiles/standalone-context.json"
+    }
+  }
+}

@@ -1,0 +1,84 @@
+.. Title: Specifications and Zcash Improvement Proposals
+
+
+What are ZIPs?
+--------------
+
+Zcash Improvement Proposals (ZIPs) are the way to:
+
+* propose new features for the `Zcash cryptocurrency <https://z.cash/>`__ and their rationale,
+* specify the implementation details of the feature,
+* collect community input on the proposal, and
+* document design decisions.
+
+
+Contributing
+------------
+
+The authors of a ZIP are responsible for building consensus within the community
+and documenting / addressing dissenting opinions.
+
+Anyone can write a ZIP! We encourage community contributions and decentralization
+of work on the Zcash protocol. If you’d like to bounce ideas off people before formally
+writing a ZIP, we encourage it!
+Visit the `Zcash Community Forum <https://forum.zcashcommunity.com/c/community-collaboration/7>`__
+to talk about your idea.
+
+Participation in the Zcash project is subject to a `Code of
+Conduct <https://github.com/zcash/zcash/blob/master/code_of_conduct.md>`__.
+
+The Zcash protocol is documented in its
+`Protocol Specification <rendered/protocol/protocol.pdf>`__
+`(dark mode version) <rendered/protocol/protocol-dark.pdf>`__.
+
+To start contributing, first read `ZIP 0 <zips/zip-0000.rst>`__ which documents the ZIP process.
+Then clone `this repo <https://github.com/zcash/zips>`__ from GitHub, and start adding
+your draft ZIP, formatted either as reStructuredText or as Markdown, into the `zips/` directory.
+
+For example, if using reStructuredText, use a filename matching ``zips/draft-*.rst``.
+Use ``make`` to check that you are using correct
+`reStructuredText <https://docutils.sourceforge.io/rst.html>`__ or
+`Markdown <https://pandoc.org/MANUAL.html#pandocs-markdown>`__ syntax,
+and double-check the generated ``rendered/draft-*.html`` file before filing a Pull Request.
+See `here <protocol/README.rst>`__ for the project dependencies.
+
+
+Settled Mainnet Network Upgrade
+-------------------------------
+
+The most recent `settled <https://zips.z.cash/protocol/protocol.pdf#blockchain>`__ Network Upgrade on Mainnet is NU6.3,
+which activated at Mainnet block height 3428143.
+
+NU6.3 is described in `ZIP 258: Deployment of the NU6.3 Network Upgrade <zips/zip-0258.md>`__.
+
+NU7 ZIPs
+--------
+
+The following ZIPs are planned for deployment in NU7:
+
+- `ZIP 218: 25-second Block Target Spacing <zips/zip-0218.md>`__
+- `ZIP 235: Remove 60% of Transaction Fees From Circulation <zips/zip-0235.md>`__
+- `ZIP 237: Network Sustainability Mechanism: Halving-Preserving Issuance <zips/zip-0237.md>`__
+- `ZIP 2003: Disallow version 4 transactions <zips/zip-2003.rst>`__
+- `ZIP 2008: Update to FS_FPF_ZCG_H3 address list <zips/zip-2008.md>`__
+
+The following existing ZIPs have revisions planned for deployment in NU7:
+
+- `ZIP 207: Funding Streams <zips/zip-0207.rst>`__ (Revision 2)
+- `ZIP 214: Consensus rules for a Zcash Development Fund <zips/zip-0214.rst>`__ (Revision 3)
+
+`ZIP 259: Deployment of the NU7 Network Upgrade <zips/zip-0259.md>`__
+defines which ZIPs are included in NU7.
+
+The following non-consensus ZIP is Proposed, but is not part of NU7:
+
+- `ZIP 2009: Reduce Marginal Fee to 1000 Zatoshis and Raise the Weight Ratio Cap to 10 <zips/zip-2009.md>`__
+
+
+License
+-------
+
+Unless otherwise stated in this repository’s individual files, the
+contents of this repository are released under the terms of the MIT
+license. See `COPYING <COPYING.rst>`__ for more information or see
+https://opensource.org/licenses/MIT .
