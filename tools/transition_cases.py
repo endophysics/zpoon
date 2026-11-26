@@ -20,16 +20,18 @@ from typing import Any
 SCHEMA = "zpoon-neutral-transition-case-v1"
 MAX_GENERATED_CASES = 256
 
-PROFILE_ID = "configured-regtest-nu62"
+PROFILE_ID = "configured-regtest-nu63"
 NU5_BRANCH = "c2d6d0b4"
 NU6_BRANCH = "c8e71055"
 NU6_1_BRANCH = "4dec4df0"
 NU6_2_BRANCH = "5437f330"
+NU6_3_BRANCH = "37a5165b"
 CANOPY_BRANCH = "e9ff75a6"
 NU6_ACTIVATION = 280
 NU6_1_ACTIVATION = 296
 NU6_2_ACTIVATION = 412
 NU6_3_ACTIVATION = 420
+NU7_ACTIVATION = 480
 ORCHARD_RESTRICTION_START = 408
 Json = dict[str, Any]
 
@@ -143,6 +145,7 @@ def _decoded(record: Json) -> Json:
                 "nu6_1": NU6_1_ACTIVATION,
                 "nu6_2": NU6_2_ACTIVATION,
                 "nu6_3": NU6_3_ACTIVATION,
+                "nu7": NU7_ACTIVATION,
             },
             "claimedHeight": record["candidate"].get("claimedHeight"),
             "version": int(transaction["format"][1:]),
@@ -279,7 +282,7 @@ def _upgrade_input(
         "schema": SCHEMA,
         "op": "upgrade-policy-selection",
         "scope": _scope(
-            "the configured-regtest-nu62 profile is loaded by the component runner",
+            "the configured-regtest-nu63 profile is loaded by the component runner",
             "transaction layout and cryptographic authorization are supplied except for the serialized fields under test",
             excludes=["public deployment", "full history", "cryptographic signature verification"],
         ),
@@ -299,10 +302,12 @@ def _upgrade_cases() -> Iterator[Json]:
             "ZIP 253, NU6 deployment (branch 0xC8E71055)",
             "ZIP 255, NU6.1 deployment (branch 0x4DEC4DF0)",
             "ZIP 257, NU6.2 deployment (branch 0x5437F330)",
-            "profiles/configured-regtest-nu62.json activations 108/280/296/412/420",
+            "ZIP 258, NU6.3 deployment (branch 0x37A5165B)",
+            "ZIP 259, NU7 deployment",
+            "profiles/configured-regtest-nu63.json activations 108/280/296/412/420/480",
         ],
-        derivation="Select the policy from candidateHeight = parentHeight + 1. V5 supplies its branch and authorization digest; V4 must project both fields as absent. The production rejection category is transaction-version, which does not distinguish a malformed V4 projection from a V5 branch mismatch.",
-        scope="Policy selection and transaction-field projection only. Contextual V4 signature authorization belongs to the native JoinSplit/Sapling controls, not these component cases.",
+        derivation="Select the policy from candidateHeight = parentHeight + 1. V5 and V6 supply their selected branch; V5 also supplies its authorization digest. V4 must project both fields as absent. The production rejection category is transaction-version, which does not distinguish a malformed V4 projection from a V5 branch mismatch.",
+        scope="Policy selection and transaction-field projection only. Contextual V4 signature authorization and V5/V6 proof authorization belong to the native controls, not these component cases.",
     )
     yield _case(
         "upgrade-context-before-nu6",
@@ -467,20 +472,52 @@ def _upgrade_cases() -> Iterator[Json]:
                                "selectedBranchId": NU6_2_BRANCH, "state": "not-installed"}),
             origin,
         )
-    for label, claimed in (
-        ("upgrade-nu63-cutoff-no-native-dispatch", None),
-        ("upgrade-nu63-false-height-no-native-dispatch", NU6_2_ACTIVATION),
+    for label, height, era, branch, reset in (
+        ("upgrade-nu63-predecessor", 419, "nu6-2", NU6_2_BRANCH, False),
+        ("upgrade-context-at-nu63", 420, "nu6-3", NU6_3_BRANCH, True),
+        ("upgrade-context-after-nu63", 421, "nu6-3", NU6_3_BRANCH, False),
     ):
         yield _case(
-            label, "upgrade", "obligation:nu63:unsupported-capability",
-            _upgrade_input(parent_height=NU6_3_ACTIVATION - 1, candidate_height=NU6_3_ACTIVATION,
-                           branch=NU6_2_BRANCH, claimed_height=claimed),
-            {"stage": "prepare", "outcome": "unsupported", "reason": "nu6-3", "nativeJobs": [],
-             "state": "not-installed", "selectedHeight": NU6_3_ACTIVATION, "claimedHeight": claimed or NU6_3_ACTIVATION},
+            label, "upgrade", "obligation:nu63:activation-and-branch",
+            _upgrade_input(parent_height=height - 1, candidate_height=height, branch=branch),
+            {"stage": "policy-selection", "outcome": "accept",
+             "policy": {"era": era, "branchId": branch, "format": "v5", "historyReset": reset}},
+            origin,
+        )
+    yield _case(
+        "upgrade-nu63-rejects-v6-preactivation",
+        "upgrade",
+        "obligation:nu63:activation-and-branch",
+        _upgrade_input(parent_height=NU6_3_ACTIVATION - 2, candidate_height=NU6_3_ACTIVATION - 1,
+                       version="6", branch=NU6_3_BRANCH),
+        {"stage": "prepare", "outcome": "reject", "reason": "transaction-version",
+         "selectedBranchId": NU6_2_BRANCH, "state": "not-installed"},
+        origin,
+    )
+    yield _case(
+        "upgrade-nu63-v6-at-activation",
+        "upgrade",
+        "obligation:nu63:activation-and-branch",
+        _upgrade_input(parent_height=NU6_3_ACTIVATION - 1, candidate_height=NU6_3_ACTIVATION,
+                       version="6", branch=NU6_3_BRANCH),
+        {"stage": "policy-selection", "outcome": "accept",
+         "policy": {"era": "nu6-3", "branchId": NU6_3_BRANCH, "format": "v6", "historyReset": True}},
+        origin,
+    )
+    for label, claimed in (
+        ("upgrade-nu7-cutoff-no-native-dispatch", None),
+        ("upgrade-nu7-false-height-no-native-dispatch", NU7_ACTIVATION - 1),
+    ):
+        yield _case(
+            label, "upgrade", "obligation:nu7:unsupported-capability",
+            _upgrade_input(parent_height=NU7_ACTIVATION - 1, candidate_height=NU7_ACTIVATION,
+                           branch=NU6_3_BRANCH, claimed_height=claimed),
+            {"stage": "prepare", "outcome": "unsupported", "reason": "nu7", "nativeJobs": [],
+             "state": "not-installed", "selectedHeight": NU7_ACTIVATION, "claimedHeight": claimed or NU7_ACTIVATION},
             _origin(
                 pinned=["ZIP 200, half-open height-selected epochs", "ZIP 258, NU6.3 deployment",
-                        "profiles/configured-regtest-nu62.json NU6.3 activation H420"],
-                derivation="The accepted H419 parent's successor is H420 independently of the coinbase claim. A non-Orchard candidate cannot bypass the capability boundary.",
+                        "ZIP 259, NU7 deployment", "profiles/configured-regtest-nu63.json NU6.3 H420 and NU7 H480"],
+                derivation="The accepted H479 parent's successor is H480 independently of the coinbase claim. The candidate is an otherwise valid V5 projection with the selected NU6.3 branch and authorization digest, so the independent capability boundary is the first refusal.",
                 scope="Actual worker prepare classification and absence of dispatched native work, with a supplied parent state.",
             ),
         )
@@ -1259,25 +1296,27 @@ def _generated_transparent(seed: int, ordinal: int, value: int) -> Json:
 
 
 def _generated_upgrade(seed: int, ordinal: int, value: int) -> Json:
-    heights = (279, 280, 281, 295, 296, 297, 411, 412, 413, 419, 420)
+    heights = (279, 280, 281, 295, 296, 297, 411, 412, 413, 419, 420, 421, 479, 480)
     height = heights[value % len(heights)]
     parent = height - 1
-    if height == NU6_3_ACTIVATION:
-        branch = NU6_2_BRANCH
+    if height == NU7_ACTIVATION:
+        branch = NU6_3_BRANCH
         expected: Json = {
             "stage": "prepare",
             "outcome": "unsupported",
-            "reason": "nu6-3",
+            "reason": "nu7",
             "nativeJobs": [],
             "state": "not-installed",
-            "selectedHeight": NU6_3_ACTIVATION,
-            "claimedHeight": NU6_3_ACTIVATION,
+            "selectedHeight": NU7_ACTIVATION,
+            "claimedHeight": NU7_ACTIVATION,
         }
     else:
         era, correct = (
             ("nu5", NU5_BRANCH) if height < NU6_ACTIVATION else
             ("nu6", NU6_BRANCH) if height < NU6_1_ACTIVATION else
-            ("nu6-1", NU6_1_BRANCH) if height < NU6_2_ACTIVATION else ("nu6-2", NU6_2_BRANCH)
+            ("nu6-1", NU6_1_BRANCH) if height < NU6_2_ACTIVATION else
+            ("nu6-2", NU6_2_BRANCH) if height < NU6_3_ACTIVATION else
+            ("nu6-3", NU6_3_BRANCH)
         )
         branch = correct if (value >> 9) & 1 else (NU6_BRANCH if correct == NU5_BRANCH else NU5_BRANCH)
         if branch == correct:
@@ -1288,7 +1327,8 @@ def _generated_upgrade(seed: int, ordinal: int, value: int) -> Json:
                     "era": era,
                     "branchId": correct,
                     "format": "v5",
-                    "historyReset": height in (NU6_ACTIVATION, NU6_1_ACTIVATION, NU6_2_ACTIVATION),
+                    "historyReset": height in (NU6_ACTIVATION, NU6_1_ACTIVATION, NU6_2_ACTIVATION,
+                                                NU6_3_ACTIVATION),
                 },
             }
         else:
@@ -1308,7 +1348,8 @@ def _generated_upgrade(seed: int, ordinal: int, value: int) -> Json:
         input_record,
         expected,
         _origin(
-            pinned=["ZIP 200", "ZIP 253", "ZIP 255", "ZIP 257", "ZIP 258", "configured-regtest-nu62 activation table"],
+            pinned=["ZIP 200", "ZIP 253", "ZIP 255", "ZIP 257", "ZIP 258", "ZIP 259",
+                    "configured-regtest-nu63 activation table"],
             derivation="Choose before, activation, continuation, and unsupported-cutoff candidate heights first, then derive branch acceptance from the candidate context rather than any transaction claim.",
             scope="Generated policy and branch component; cryptographic authorization is supplied.",
         ),

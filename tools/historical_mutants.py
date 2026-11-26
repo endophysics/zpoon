@@ -428,11 +428,11 @@ CONTEXT = (
              {"stage": "policy-selection", "outcome": "accept", "policy": {"branchId": "c8e71055"}},
              Edit("Zcash/Transaction/Historical.lean", "def validBranch (", "transaction.consensusBranchId = some branch",
                   "transaction.consensusBranchId.isSome")),
-    _neutral("upgrade-dispatch-unsupported", "upgrade", "upgrade-nu63-false-height-no-native-dispatch",
+    _neutral("upgrade-dispatch-unsupported", "upgrade", "upgrade-nu7-false-height-no-native-dispatch",
              {"stage": "prepare", "outcome": "prepared", "nativeJobCount": 1},
              Edit(EXEC, "def workerPrepare (", "  | .error (.unsupported reason) => (worker, .unsupported reason)\n",
                   """  | .error (.unsupported reason) =>
-      if reason == .nu6_3 then
+      if reason == .nu7 then
         (worker, .prepared [baseJob state block .header 0 0 [] ByteArray.empty ByteArray.empty [] none])
       else (worker, .unsupported reason)
 """), experiment="native-boundary"),
@@ -454,16 +454,17 @@ CONTEXT = (
 
 SOURCE_DOMAIN = Operator(
     "source-admission-allow-unsupported-era", "upgrade", "source-only", "neutral",
-    "upgrade-nu63-false-height-no-native-dispatch",
+    "upgrade-nu7-false-height-no-native-dispatch",
     (Edit("Zcash/Validation/Historical/AdmissionSpec.lean", "def SourceSupportedNext (",
-          "  era ≠ .unsupportedNu6_3 ∧\n"
-          "    match consensus.activations.nu6_3 with\n"
+          "  era ≠ .unsupportedNu7 ∧\n"
+          "    match consensus.activations.nu7 with\n"
           "    | none => True\n"
           "    | some cutoff => parent + 1 < cutoff\n",
           "  True\n"),),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("configuredCutoffExcluded", "Tests/HistoricalSourceDomain.lean:47:",
-                                   "Tactic `decide` proved that the proposition", ("¬True ∧ ¬True", "is false")),
+    proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:50:",
+                                   "Tactic `decide` proved that the proposition",
+                                   ("¬ True ∧ ¬ True ∧ ¬ True", "is false")),
 )
 
 

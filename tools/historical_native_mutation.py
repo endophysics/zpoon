@@ -58,7 +58,7 @@ MAINNET_FUNDING_CAP = "native-mainnet-funding-old-cap"
 MAINNET_FUNDING_CAP_EDIT = Edit(
     "crates/offline-native/src/historical/profile.rs", "fn validate_rewards(",
     "        .then(|| FIRST_UNSUPPORTED_UPGRADE.activation_height(network))\n",
-    "        .then(|| NetworkUpgrade::Nu6_2.activation_height(network))\n",
+    "        .then(|| NetworkUpgrade::Nu6_3.activation_height(network))\n",
 )
 
 
@@ -241,12 +241,12 @@ def _build_candidate(candidate: Path, target: Path, output: Path, commands: list
 
 
 def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
-    """Restore only the comparison cap and replay the fresh stage's frozen initialization requests."""
+    """Restore only the stale NU6.3 funding-equivalence end and replay frozen initialization requests."""
     output.mkdir()
     row = {"id": MAINNET_FUNDING_CAP, "domain": "funding", "class": "profile-validation",
-           "obligation": "operation:upgrades:nu63-capability",
+           "obligation": "operation:upgrades:nu7-capability",
            "observationLevel": "production-profile-initialization", "commands": [],
-           "scope": "Mainnet primitive profile initialization; no raw block or cryptographic job"}
+           "scope": "Mainnet stale NU6.3 funding equivalence with frozen profile initialization requests; no raw block or cryptographic job"}
     started = time.monotonic()
     try:
         receipt, = [item for item in stage["evidence"] if Path(item["path"]).name == "mainnet-funding-initialization.json"]
@@ -291,8 +291,8 @@ def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
                     differences.append(case)
                 row["candidate"][case] = {"stdout": identity(stdout), "responses": responses}
             require(unchanged([row["mutantExecutable"], *frozen]), "profile mutation inputs changed during execution")
-        require(not differences or differences == ["shorten-at-nu62", "substitute-recipient-8"],
-                f"unexpected stale-cap outcomes: {differences}")
+        require(not differences or differences == ["shorten-at-nu63", "substitute-recipient-9"],
+                f"unexpected stale-NU6.3-cap outcomes: {differences}")
         row.update(outcome="behavioral-kill" if differences else "survived", incorrectlyAdmitted=differences)
     except (ValueError, KeyError, TypeError, OSError) as error:
         row.update(outcome=_disposition(error), diagnostic=str(error))

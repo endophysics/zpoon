@@ -10,7 +10,8 @@ use zebra_chain::{parameters::NetworkUpgrade, transaction::HashType};
 use zebra_consensus::halo2::{Item, VERIFYING_KEY_PRE_NU6_2};
 
 const ACTIVATION: u32 = 412;
-const CUTOFF: u32 = 420;
+const NU63_ACTIVATION: u32 = 420;
+const LAST_NU62_HEIGHT: u32 = NU63_ACTIVATION - 1;
 const RETAINED_NOTE_SEED: [u8; 32] = [0x32; 32];
 
 #[allow(clippy::too_many_arguments)]
@@ -30,8 +31,8 @@ pub(super) async fn extend(
             schedule.orchard_restriction_start,
             schedule.nu6_2,
             schedule.nu6_3,
-        ) == (280, Some(296), Some(408), Some(ACTIVATION), Some(CUTOFF)),
-        "unexpected configured NU6.2 fixture schedule",
+        ) == (280, Some(296), Some(408), Some(ACTIVATION), Some(NU63_ACTIVATION)),
+        "unexpected configured NU6.2 fixture handoff",
     )?;
     ensure(
         index.last().map(|entry| entry.height) == Some(ACTIVATION - 1),
@@ -191,7 +192,7 @@ pub(super) async fn extend(
 
     let template = next_template(engine, clock).await?;
     require_template_height(&template, ACTIVATION + 2)?;
-    let expiry = BlockHeight::from_u32(CUTOFF - 1);
+    let expiry = BlockHeight::from_u32(LAST_NU62_HEIGHT);
     let [v4, old_v4] = [BranchId::Nu6_2, BranchId::Nu6_1].map(|signing_branch| {
         transparent_spend_with_branch(
             TxVersion::V4, &retained_output, transparent_key, expiry, signing_branch, 0xd6,
@@ -310,7 +311,7 @@ pub(super) async fn extend(
     }
     append_accepted(engine, output, index, multi_raw, ACTIVATION + 3).await?;
 
-    for height in ACTIVATION + 4..CUTOFF {
+    for height in ACTIVATION + 4..=LAST_NU62_HEIGHT {
         let template = next_template(engine, clock).await?;
         require_template_height(&template, height)?;
         let coinbase = transparent_coinbase(engine.network(), &template, 0xdd, &transparent_key.address)?;
@@ -324,43 +325,19 @@ pub(super) async fn extend(
         .await?;
     }
 
+    ensure(
+        controls[first_new_control..]
+            .iter()
+            .all(|control| control.parent_height < LAST_NU62_HEIGHT),
+        "NU6.2 fixture emitted a candidate at the NU6.3 handoff",
+    )?;
+
     for control in &mut controls[first_new_control..] {
         control.witness_height = Some(control.parent_height + 1);
     }
 
-    let template = next_template(engine, clock).await?;
-    require_template_height(&template, CUTOFF)?;
-    let coinbase = transparent_coinbase(engine.network(), &template, 0xde, &transparent_key.address)?;
-    for (name, candidate) in [
-        (
-            "nu6_3-actual-boundary",
-            candidate(&template, vec![coinbase.clone()])?,
-        ),
-        (
-            "nu6_3-false-claimed-height",
-            candidate(
-                &template,
-                vec![coinbase_with_height_claim(&coinbase, CUTOFF - 1)?],
-            )?,
-        ),
-    ] {
-        let control = unsupported_control(
-            engine,
-            name,
-            &template,
-            serialize_block(&candidate)?,
-            "nu6_3_boundary",
-            "nu6_3",
-        )
-        .await?;
-        ensure(
-            control.witness_height == Some(CUTOFF),
-            "NU6.3 boundary control omitted its configured witness height",
-        )?;
-        controls.push(control);
-    }
     ensure(
-        index.last().map(|entry| entry.height) == Some(CUTOFF - 1),
+        index.last().map(|entry| entry.height) == Some(LAST_NU62_HEIGHT),
         "NU6.2 fixture did not stop at the final supported height",
     )?;
     Ok(())

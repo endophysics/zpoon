@@ -1,4 +1,4 @@
-"""Qualify the configured NU6.2 interval from original blocks and bound receipts."""
+"""Qualify the regenerated NU6.2 prefix from original blocks and bound receipts."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from observations import identity, sha256
 
 RESTRICTION_START = 408
 NU62_ACTIVATION = 412
-NU63_ACTIVATION = 420
+NU63_HANDOFF = 420
 NU61_BRANCH = 0x4DEC4DF0
 NU62_BRANCH = 0x5437F330
 FIXED_CIRCUIT = "FixedPostNu6_2"
@@ -33,8 +33,6 @@ NU62_CONTROLS = {
     "nu62-v6-disabled": (414, "transaction_version", "parse", "non_canonical_block", None),
     "nu62-multi-proof-short": (415, "orchard_proof_length", "parse", "non_canonical_block", None),
     "nu62-multi-proof-long": (415, "orchard_proof_length", "parse", "non_canonical_block", None),
-    "nu6_3-actual-boundary": (420, "nu6_3_boundary", "capability", "nu6_3", None),
-    "nu6_3-false-claimed-height": (420, "nu6_3_boundary", "capability", "nu6_3", None),
 }
 
 NU62_SOURCE_DETAILS = {
@@ -145,27 +143,23 @@ def _control_projection(name: str, event: dict, blocks: dict, comparisons: dict,
     raw = control["rawSha256"]
     parent = blocks[height - 1]["blockHash"]
     projection, attempted = projected.get(raw, {}), receipts.get(raw, [])
-    capability = target == "nu6_3_boundary"
-    source_stage, source_code = ("capability", "nu6_3") if capability else ("commit", "zebra_rejected")
     source_detail = control.get("sourceDetail")
     require(event.get("height") == height and control.get("target") == target
             and control.get("parentHeight") == height - 1 and control.get("witnessHeight") == height
             and control.get("parentHash") == parent and control.get("targetedNativeKind") == native_kind
-            and control.get("sourceStage") == source_stage and control.get("sourceCode") == source_code
-            and (source_detail is None if capability else isinstance(source_detail, str) and bool(source_detail))
+            and control.get("sourceStage") == "commit" and control.get("sourceCode") == "zebra_rejected"
+            and isinstance(source_detail, str) and bool(source_detail)
             and (name not in NU62_SOURCE_DETAILS or source_detail == NU62_SOURCE_DETAILS[name]),
             f"{name}: control changed its target, source provenance, witness height, or accepted parent")
     before, after = (compared(comparisons, height - 1, f"{name}-{when}", parent) for when in ("before", "after"))
     require(before["state"] == after["state"] and before["snapshots"] == after["snapshots"],
             f"{name}: rejected candidate changed either compared state")
     response, references = candidate["response"], event["references"]
-    expected_outcome = "unsupported" if capability else "rejected"
-    expected_event = "capability_control" if capability else "consensus_control"
-    require(event.get("lane") == "primary" and event.get("kind") == expected_event and len(references) == 1
-            and candidate.get("outcome") == response.get("outcome") == references[0].get("outcome") == expected_outcome
+    require(event.get("lane") == "primary" and event.get("kind") == "consensus_control" and len(references) == 1
+            and candidate.get("outcome") == response.get("outcome") == references[0].get("outcome") == "rejected"
             and response.get("stage") == stage and response.get("reasonCode") == code
             and candidate.get("failedNativeKind") == native_kind
-            and references[0].get("stage") == source_stage and references[0].get("reasonCode") == source_code
+            and references[0].get("stage") == "commit" and references[0].get("reasonCode") == "zebra_rejected"
             and references[0].get("reason") == source_detail,
             f"{name}: did not observe the expected candidate rule and bound Zebra reference rejection")
     reference = references[0]
@@ -196,20 +190,13 @@ def _control_projection(name: str, event: dict, blocks: dict, comparisons: dict,
                                        "after": after["snapshots"], "receipts": attempted}
     if name == "nu62-v6-disabled":
         require(response["reason"] == "parse error: v6 transaction must have a NU6.3 or later consensus branch ID",
-                "NU6.2 V6 control did not stop at parsing before semantic dispatch")
+                "NU6.2 preactivation V6 control did not stop at parsing before semantic dispatch")
         return projection, attempted, {"rawSha256": raw, "parentHash": parent, "candidate": response,
                                        "reference": references[0], "before": before["snapshots"],
                                        "after": after["snapshots"], "receipts": attempted}
     require(projection.get("parentHash") == parent, f"{name}: control projection changed its accepted parent")
     assert_bound_receipts(event, projection, attempted, profile)
-    if capability:
-        require(event.get("nextHeight") == reference.get("height") == NU63_ACTIVATION
-                and event.get("actualParentDerivedHeight") is True
-                and event.get("expectedReasonCode") == code and event.get("candidateJobsDispatched") == 0
-                and event.get("acceptedStateUnchanged") is True and event.get("consensusNegativeEvidence") is False
-                and not attempted and "jobs" not in response and "jobs" not in reference,
-                f"{name}: NU6.3 was not refused before job dispatch")
-    elif native_kind is not None:
+    if native_kind is not None:
         receipt_code = "orchard" if native_kind == 11 else "script"
         require(attempted and type(attempted[-1]["job"]["kind"]) is int
                 and attempted[-1]["job"]["kind"] == native_kind and attempted[-1]["ok"] is False
@@ -229,17 +216,15 @@ def _control_projection(name: str, event: dict, blocks: dict, comparisons: dict,
 def _policy(policy: dict, height: int, *, era: str, branch: int, restricted: bool,
             circuit: str | None, canonical: bool, reset: bool) -> dict:
     row = policy.get(height, {})
-    capability = row.get("adapterCapability", {})
     require(row.get("era") == era and row.get("branchId") == branch and row.get("exactCoinbase") is True
             and row.get("orchardRestricted") is restricted and row.get("orchardCircuit") == circuit
-            and row.get("orchardCanonicalProofs") is canonical and row.get("historyReset") is reset
-            and capability.get("historicalAdapterSupportsHeight") is True and capability.get("boundary") == "nu6_3",
+            and row.get("orchardCanonicalProofs") is canonical and row.get("historyReset") is reset,
             f"{height}: configured policy did not select the independently required NU6.2 rules")
     return row
 
 def _exact_claims(policy: dict, originals: dict, states: dict) -> dict:
     observations = {}
-    for height in range(NU62_ACTIVATION, NU63_ACTIVATION):
+    for height in range(NU62_ACTIVATION, NU63_HANDOFF):
         projection, native, _ = originals[height]
         rules = policy.get(height, {})
         payouts = rules.get("lockboxDisbursements")
@@ -295,7 +280,7 @@ def _validate_prefix_provenance(work: Path, inherited_profile: dict, inherited_c
             "NU6.2 accepted prefix changed its inherited control index")
     activations = generation.get("activations", {})
     require(activations.get("nu6") == 280 and activations.get("nu6_1") == 296
-            and activations.get("nu6_2") == NU62_ACTIVATION and activations.get("nu6_3") == NU63_ACTIVATION
+            and activations.get("nu6_2") == NU62_ACTIVATION and activations.get("nu6_3") == NU63_HANDOFF
             and generation.get("orchardRestrictionStart") == RESTRICTION_START,
             "NU6.2 corpus generation does not state its configured activation schedule")
     fixed = generation.get("fixedProofs")
@@ -330,7 +315,7 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
     require(set(NU62_CONTROLS) <= controls.keys(), "NU6.2 required positive or negative observation is missing")
 
     states, originals, order = {}, {}, []
-    for height in range(RESTRICTION_START - 1, NU63_ACTIVATION):
+    for height in range(RESTRICTION_START - 1, NU63_HANDOFF):
         event = blocks.get(height, {})
         projection, native, comparison = _require_original(event, height, blocks, projected, receipts, comparisons, profile)
         states[height] = comparison["state"]
@@ -346,17 +331,10 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
                 circuit=HISTORICAL_CIRCUIT, canonical=False, reset=False)
     _policy(policy, NU62_ACTIVATION, era="nu6_2", branch=NU62_BRANCH, restricted=False,
             circuit=FIXED_CIRCUIT, canonical=True, reset=True)
-    for height in range(NU62_ACTIVATION + 1, NU63_ACTIVATION):
+    for height in range(NU62_ACTIVATION + 1, NU63_HANDOFF):
         _policy(policy, height, era="nu6_2", branch=NU62_BRANCH, restricted=False,
                 circuit=FIXED_CIRCUIT, canonical=True, reset=False)
     exact_claims = _exact_claims(policy, originals, states)
-    cutoff = policy.get(NU63_ACTIVATION, {})
-    require(cutoff.get("era") == "nu6_3" and cutoff.get("branchId") != NU62_BRANCH
-            and cutoff.get("exactCoinbase") is True and cutoff.get("orchardRestricted") is False
-            and cutoff.get("orchardCircuit") is None and cutoff.get("orchardCanonicalProofs") is False
-            and cutoff.get("historyReset") is False
-            and cutoff.get("adapterCapability") == {"historicalAdapterSupportsHeight": False, "boundary": "nu6_3"},
-            "NU6.3 policy observation does not distinguish capability refusal from NU6.2 consensus")
 
     pre_projection, pre_receipts, _ = originals[RESTRICTION_START - 1]
     pre_bundles = [(index, _bundle(transaction, f"{RESTRICTION_START - 1}/{index}"))
@@ -480,9 +458,9 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
             and "proofLength" not in absent_transaction
             and not _orchard_receipts(absent_receipts, absent_record["transactionIndex"]),
             "NU6.2 absent-bundle witness invented a proof length or an Orchard primitive job")
-    final_state = states[NU63_ACTIVATION - 1]
+    final_state = states[NU63_HANDOFF - 1]
     require(final_state["history"]["branchId"] == NU62_BRANCH
-            and final_state["history"]["leafCount"] == NU63_ACTIVATION - NU62_ACTIVATION
+            and final_state["history"]["leafCount"] == NU63_HANDOFF - NU62_ACTIVATION
             and all(type(final_state[key]) is int and final_state[key] >= 0 for key in BALANCES),
             "NU6.2 final supported tip lacks the retained complete state")
 
@@ -499,13 +477,6 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
             require(any(transaction.get("consensusBranchId") not in (None, NU62_BRANCH)
                         for transaction in projection["transactions"]),
                     "NU6.2 wire-branch control did not alter its V5 branch")
-        if name == "nu6_3-actual-boundary":
-            _height_claim(projection["transactions"][0], NU63_ACTIVATION, name)
-        if name == "nu6_3-false-claimed-height":
-            _height_claim(projection["transactions"][0], NU63_ACTIVATION - 1, name)
-        if name.startswith("nu6_3-"):
-            require(len(projection["transactions"]) == 1 and projection["transactions"][0].get("orchard") is None,
-                    f"{name}: capability control is not a well-formed non-Orchard candidate")
 
     _authorization_only(control_projections["nu62-v4-wrong-signing-branch"], continuation, 4,
                         "nu62-v4-wrong-signing-branch")
@@ -518,14 +489,13 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
                 in accepted_effects for transaction in historical["transactions"] if transaction.get("orchard")),
             "historical-circuit negative is not otherwise contextualized as a NU6.2 candidate")
 
-    for name, (height, target, _, _, _) in NU62_CONTROLS.items():
-        if target != "nu6_3_boundary":
-            require(controls[name].get("_archiveOrder", -1) < blocks[height].get("_archiveOrder", -1),
-                    f"{name}: no healthy continuation followed the negative in the retained session")
+    for name, (height, _, _, _, _) in NU62_CONTROLS.items():
+        require(controls[name].get("_archiveOrder", -1) < blocks[height].get("_archiveOrder", -1),
+                f"{name}: no healthy continuation followed the negative in the retained session")
 
     families = {
-        "nu62-ancestry": NU63_ACTIVATION - RESTRICTION_START + 1,
-        "nu62-policy-selection": NU63_ACTIVATION - RESTRICTION_START + 1,
+        "nu62-ancestry": NU63_HANDOFF - RESTRICTION_START + 1,
+        "nu62-policy-selection": NU63_HANDOFF - RESTRICTION_START + 1,
         "nu62-exact-coinbase-deferred": len(exact_claims),
         "nu62-restriction-continuity": NU62_ACTIVATION - RESTRICTION_START,
         "nu62-fixed-circuit": len(fixed) + len(spends) + 1,
@@ -534,8 +504,7 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
         "nu62-history-transition": 2,
         "nu62-retained-note-spend": len(spends),
         "nu62-v4-v5-authorization": 3,
-        "nu62-v6-disabled": 1,
-        "nu62-nu63-boundary": 2,
+        "nu62-v6-preactivation": 1,
         "nu62-prefix-provenance": 1,
     }
     report = {
@@ -548,16 +517,6 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
         "orderedSpends": order,
     }
     return families, report
-
-
-def _height_claim(transaction: dict, expected: int, label: str) -> None:
-    try:
-        script = bytes.fromhex(transaction["inputs"][0]["scriptSig"])
-    except (IndexError, KeyError, TypeError, ValueError) as error:
-        raise ValueError(f"{label}: coinbase height claim is malformed") from error
-    require(script and script[0] < len(script)
-            and int.from_bytes(script[1:1 + script[0]], "little") == expected,
-            f"{label}: coinbase has the wrong claimed height")
 
 
 def qualify_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: dict, handoff: dict,
@@ -573,7 +532,7 @@ def qualify_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
              identity(work / "frames/primary-modern-primitives.jsonl"),
              identity(work / "inputs/corpus/prefix.index.jsonl"),
              identity(work / "inputs/corpus/manifest.json")]
-    bound += [bound_raw(work, index[height]) for height in range(RESTRICTION_START - 1, NU63_ACTIVATION)]
+    bound += [bound_raw(work, index[height]) for height in range(RESTRICTION_START - 1, NU63_HANDOFF)]
     bound += [bound_raw(work, controls[name]["control"]) for name in NU62_CONTROLS]
     for height in (407, 408, 411, 412, 413, 414, 415, 416, 419):
         event = comparisons[height, "accepted"]
@@ -589,8 +548,8 @@ def qualify_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
 
     omissions = {
         "no-fixed-proof": ({key: value for key, value in projected.items() if key != blocks[412]["rawSha256"]}, receipts),
-        "no-nu63-capability-control": (projected, receipts, {key: value for key, value in controls.items()
-                                                               if key != "nu6_3-actual-boundary"}),
+        "no-v6-preactivation-control": (projected, receipts, {key: value for key, value in controls.items()
+                                                                 if key != "nu62-v6-disabled"}),
         "stale-profile-receipt": (projected, {**receipts, blocks[412]["rawSha256"]: [
             {**receipt, "job": {**receipt["job"], "profileSha256": "0" * 64}}
             for receipt in receipts[blocks[412]["rawSha256"]]]}),
