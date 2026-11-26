@@ -35,7 +35,7 @@ const TESTNET_MTP_FUTURE_FIRST: u32 = 653_606;
 const MAINNET_MAGIC: &str = "24e92764";
 
 /// The first upgrade outside both historical validation and profile equivalence.
-pub(super) const FIRST_UNSUPPORTED_UPGRADE: NetworkUpgrade = NetworkUpgrade::Nu6_3;
+pub(super) const FIRST_UNSUPPORTED_UPGRADE: NetworkUpgrade = NetworkUpgrade::Nu7;
 
 #[derive(Debug)]
 pub struct UnsupportedProfile(pub String);
@@ -819,12 +819,18 @@ mod tests {
 
     const MAINNET_NU62: u32 = 3_364_600;
     const MAINNET_NU63: u32 = 3_428_143;
+    const MAINNET_NU63_INTERIOR: u32 = 3_461_400;
+    const MAINNET_NU7: u32 = 3_543_405;
     const FINAL_EPOCH: u32 = 3_146_400;
 
-    fn mainnet_profile() -> HistoricalProfile {
-        serde_json::from_str(include_str!("../../../../profiles/zcash-historical-mainnet-v2.json"))
-            .expect("checked-in Mainnet profile decodes")
+    fn profile(document: &str) -> HistoricalProfile {
+        serde_json::from_str(document).expect("checked-in profile decodes")
     }
+
+    fn mainnet_profile() -> HistoricalProfile {
+        profile(include_str!("../../../../profiles/zcash-historical-mainnet-v2.json"))
+    }
+
 
     fn shorten_final_epoch(profile: &mut HistoricalProfile, end: u32) {
         let mut changed = 0;
@@ -854,7 +860,7 @@ mod tests {
 
     #[test]
     fn mainnet_funding_rejects_shortened_supported_epochs() {
-        for end in [MAINNET_NU62, 3_400_000, MAINNET_NU63 - 1] {
+        for end in [MAINNET_NU62, MAINNET_NU63, MAINNET_NU63_INTERIOR, MAINNET_NU7 - 1] {
             let mut profile = mainnet_profile();
             shorten_final_epoch(&mut profile, end);
             profile.validate().expect("shortening preserves the generic profile shape");
@@ -864,9 +870,17 @@ mod tests {
     }
 
     #[test]
-    fn mainnet_funding_rejects_substituted_supported_recipients() {
-        for index in [7, 8] {
-            let mut profile = mainnet_profile();
+    fn mainnet_funding_rejects_each_newly_selected_recipient() {
+        let profile = mainnet_profile();
+        let selected = selected_funding_recipient_count(
+            Height(FINAL_EPOCH),
+            Height(MAINNET_NU7),
+            &Network::Mainnet,
+        ).expect("Mainnet selected recipient count is representable");
+        assert_eq!(selected, 12, "NU7 starts after Mainnet recipient index 11");
+
+        for index in 7..selected {
+            let mut profile = profile.clone();
             substitute_final_recipient(&mut profile, index);
             profile.validate().expect("substitution preserves the generic profile shape");
             let error = validate_mainnet(&profile).expect_err("must compare the selected recipient");
@@ -876,28 +890,55 @@ mod tests {
 
     #[test]
     fn mainnet_funding_accepts_future_only_differences() {
-        let mut profile = mainnet_profile();
+        let profile = mainnet_profile();
         profile.validate().expect("checked-in Mainnet profile validates");
         validate_mainnet(&profile).expect("checked-in profile agrees throughout the supported interval");
 
-        substitute_final_recipient(&mut profile, 9);
-        profile.validate().expect("future recipient is well-formed");
-        validate_mainnet(&profile).expect("recipient 9 first applies after NU6.3");
+        let mut future_recipient = profile.clone();
+        substitute_final_recipient(&mut future_recipient, 12);
+        future_recipient.validate().expect("future recipient is well-formed");
+        validate_mainnet(&future_recipient).expect("recipient 12 first applies at or after NU7");
 
-        shorten_final_epoch(&mut profile, MAINNET_NU63);
-        profile.validate().expect("cutoff-ending ranges are well-formed");
-        validate_mainnet(&profile).expect("ranges ending at NU6.3 retain the entire supported interval");
+        let mut future_end = profile;
+        shorten_final_epoch(&mut future_end, MAINNET_NU7);
+        future_end.validate().expect("NU7-ending ranges are well-formed");
+        validate_mainnet(&future_end).expect("ranges ending at NU7 retain the entire supported interval");
     }
 
     #[test]
-    fn historical_capability_ends_at_the_published_nu6_3_heights() {
+    fn configured_profiles_preserve_scheduled_and_unscheduled_nu7_boundaries() {
+        let unscheduled = profile(include_str!("../../../../profiles/configured-regtest-nu62.json"));
+        unscheduled.validate().expect("NU6.2 profile permits an unscheduled future boundary");
+        assert_eq!(unscheduled.consensus.activations.nu6_3, Some(420));
+        assert_eq!(unscheduled.consensus.activations.nu7, None);
+
+        let scheduled = profile(include_str!("../../../../profiles/configured-regtest-nu63.json"));
+        scheduled.validate().expect("NU6.3 profile schedules the configured NU7 boundary");
+        assert_eq!(scheduled.consensus.activations.nu6_3, Some(420));
+        assert_eq!(scheduled.consensus.activations.nu7, Some(480));
+
+        let testnet = Network::Testnet(Arc::new(Parameters::default()));
+        assert_eq!(NetworkUpgrade::current(&testnet, Height(4_465_025)), NetworkUpgrade::Nu6_3);
+        assert_eq!(NetworkUpgrade::current(&testnet, Height(4_465_026)), NetworkUpgrade::Nu7);
+    }
+
+    #[test]
+    fn mainnet_rejects_an_unscheduled_nu7_boundary() {
+        let mut profile = mainnet_profile();
+        profile.consensus.activations.nu7 = None;
+        let error = validate_mainnet(&profile).expect_err("Mainnet must retain its published NU7 schedule");
+        assert_eq!(error.0, "profile NU7 activation is not representable by Zebra");
+    }
+
+    #[test]
+    fn historical_capability_ends_at_the_published_nu7_heights() {
         let mainnet = FIRST_UNSUPPORTED_UPGRADE
             .activation_height(&Network::Mainnet)
             .map(|height| height.0);
         let testnet = FIRST_UNSUPPORTED_UPGRADE
             .activation_height(&Network::Testnet(Arc::new(Parameters::default())))
             .map(|height| height.0);
-        assert_eq!(mainnet, Some(MAINNET_NU63));
-        assert_eq!(testnet, Some(4_134_000));
+        assert_eq!(mainnet, Some(MAINNET_NU7));
+        assert_eq!(testnet, Some(4_465_026));
     }
 }

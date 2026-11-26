@@ -12,8 +12,10 @@ from observations import identity
 CONFIGURED_HEIGHTS = tuple(range(278, 298))
 NU61_CONFIGURED_HEIGHTS = tuple(range(278, 412))
 NU62_CONFIGURED_HEIGHTS = tuple(range(407, 421))
+NU63_CONFIGURED_HEIGHTS = (407, 408, 409, 411, 412, 413, 419, 420, 421, 450, 479, 480, 481)
 CAPABILITY_FIELDS = ("height", "era", "branchId", "exactCoinbase", "eraSelection", "adapterCapability",
-                     "orchardRestricted", "orchardCircuit", "orchardCanonicalProofs", "historyReset")
+                     "orchardRestricted", "orchardEnabled", "ironwoodEnabled", "orchardCircuit",
+                     "ironwoodCircuit", "orchardCanonicalProofs", "historyReset")
 MODEL_ORIGIN = "Zcash.Validation.Historical.coinbaseOutputValue -> checkedCoinbaseClaim"
 REFERENCE_ORIGIN = "zebra_chain::parameters::subsidy::miner_fees_are_valid"
 MAX_MONEY = 21_000_000 * 100_000_000  # protocol zatoshi limit for these deployments
@@ -45,12 +47,23 @@ PUBLIC_NU62 = {
     "mainnet": {"restriction": 3_363_426, "nu6_2": 3_364_600, "nu6_3": 3_428_143},
     "testnet": {"restriction": 4_048_500, "nu6_2": 4_052_000, "nu6_3": 4_134_000},
 }
-
+PUBLIC_NU63 = {
+    "mainnet": {**PUBLIC_NU62["mainnet"], "nu7": 3_543_405},
+    "testnet": {**PUBLIC_NU62["testnet"], "nu7": 4_465_026},
+}
+MAINNET_NU63_INTERIOR = 3_461_400
 MAINNET_PROFILE = "profiles/zcash-historical-mainnet-v2.json"
 MAINNET_FUNDING_INITIALIZATIONS = {
     "selected-mainnet": None,
     "shorten-at-nu62": "profile funding group has the wrong receiver multiplicity",
+    "shorten-interior-nu63": "profile funding group has the wrong receiver multiplicity",
+    "substitute-recipient-7": "profile funding address differs from Zebra's selected recipient",
     "substitute-recipient-8": "profile funding address differs from Zebra's selected recipient",
+    "substitute-recipient-9": "profile funding address differs from Zebra's selected recipient",
+    "substitute-recipient-10": "profile funding address differs from Zebra's selected recipient",
+    "substitute-recipient-11": "profile funding address differs from Zebra's selected recipient",
+    "future-recipient-12": None,
+    "future-end-at-nu7": None,
 }
 MAINNET_FUNDING_REQUESTS = (
     {"schemaVersion": 2, "command": "hello"},
@@ -67,12 +80,16 @@ def check_mainnet_funding_initialization(stdout: Path, profile: dict, reason: st
         require(hello == execute == failure,
                 f"malformed Mainnet profile did not fail before capabilities and jobs: {hello}, {execute}")
     else:
+        capabilities = hello.get("capabilities", {})
         require(hello.get("schemaVersion") == 2 and hello.get("outcome") == "ok"
                 and hello.get("profileSha256") == profile["sha256"]
                 and hello.get("profileId") == "zcash-historical-mainnet-v2"
-                and hello.get("capabilities", {}).get("granularPrimitives") is True
-                and hello["capabilities"].get("nu6_2") is True,
-                "expected successful Mainnet profile admission and NU6.2 capability")
+                and capabilities.get("granularPrimitives") is True
+                and all(capabilities.get(capability) is True for capability in ("nu6_2", "nu6_3", "v6"))
+                and capabilities.get("orchardCircuits") == [
+                    "InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3",
+                ],
+                "expected successful Mainnet profile admission and NU6.3 capability")
         require(execute == {"schemaVersion": 2, "outcome": "operational", "stage": "execute",
                             "code": "execute requires immediately preceding project"},
                 "profile initialization test dispatched a job or reached an unrelated failure")
@@ -87,21 +104,41 @@ def qualify_mainnet_funding_profiles(work: Path, zebra: Path, mainnet: Path) -> 
     final = [stream for stream in streams if stream["startHeight"] == 3_146_400]
     require({(stream["id"], stream["endHeight"]) for stream in final} == {(2, 4_406_400), (3, 4_406_400)}
             and len(final) == 2, "selected Mainnet profile does not have the expected final funding epoch")
-    short = deepcopy(document)
-    for stream in short["consensus"]["subsidy"]["fundingStreams"]:
-        if stream["startHeight"] == 3_146_400:
-            stream["endHeight"] = PUBLIC_NU62["mainnet"]["nu6_2"]
     replacement = next(stream for stream in streams if stream["id"] == 0)["recipients"][0]
     receiver = next(stream for stream in final if stream["id"] == 2)
-    wrong_recipient = deepcopy(document)
-    require(receiver["recipients"][8] != replacement, "selected Mainnet recipient substitution is not a change")
-    wrong_recipient["consensus"]["subsidy"]["fundingStreams"][streams.index(receiver)]["recipients"][8] = replacement
+    receiver_index = streams.index(receiver)
+
+    def shortened(end: int) -> dict:
+        candidate = deepcopy(document)
+        for stream in candidate["consensus"]["subsidy"]["fundingStreams"]:
+            if stream["startHeight"] == 3_146_400:
+                stream["endHeight"] = end
+        return candidate
+
+    generated = {
+        "shorten-at-nu62": shortened(PUBLIC_NU62["mainnet"]["nu6_2"]),
+        "shorten-interior-nu63": shortened(MAINNET_NU63_INTERIOR),
+        "future-end-at-nu7": shortened(PUBLIC_NU63["mainnet"]["nu7"]),
+    }
+    for index in range(7, 12):
+        candidate = deepcopy(document)
+        require(receiver["recipients"][index] != replacement,
+                f"selected Mainnet recipient {index} substitution is not a change")
+        candidate["consensus"]["subsidy"]["fundingStreams"][receiver_index]["recipients"][index] = replacement
+        generated[f"substitute-recipient-{index}"] = candidate
+    future_recipient = deepcopy(document)
+    require(receiver["recipients"][12] != replacement,
+            "future Mainnet recipient 12 substitution is not a change")
+    future_recipient["consensus"]["subsidy"]["fundingStreams"][receiver_index]["recipients"][12] = replacement
+    generated["future-recipient-12"] = future_recipient
+
     paths = {"selected-mainnet": mainnet}
-    for case, data in (("shorten-at-nu62", short), ("substitute-recipient-8", wrong_recipient)):
+    for case, data in generated.items():
         path = work / (case + ".json")
         path.write_text(json.dumps(data) + "\n")
         paths[case] = path
-    require(paths.keys() == MAINNET_FUNDING_INITIALIZATIONS.keys(), "missing required Mainnet profile initialization case")
+    require(set(paths) == set(MAINNET_FUNDING_INITIALIZATIONS),
+            "missing required Mainnet profile initialization case")
     wire = work / "requests.jsonl"
     wire.write_text("".join(json.dumps(row) + "\n" for row in MAINNET_FUNDING_REQUESTS))
     provider = identity(zebra, executable=True)
@@ -109,6 +146,8 @@ def qualify_mainnet_funding_profiles(work: Path, zebra: Path, mainnet: Path) -> 
     for case, expected in MAINNET_FUNDING_INITIALIZATIONS.items():
         profile = identity(paths[case])
         argv = [str(zebra), "--primitives", "--profile", profile["path"]]
+        require(argv == [str(zebra), "--primitives", "--profile", profile["path"]],
+                f"{case}: generated primitive initializer options differ")
         stdout, stderr = work / (case + ".stdout.jsonl"), work / (case + ".stderr")
         with wire.open("rb") as stdin, stdout.open("xb") as out, stderr.open("xb") as err:
             status = subprocess.run(argv, stdin=stdin, stdout=out, stderr=err, timeout=30)
@@ -143,13 +182,24 @@ def funding_period_boundary(consensus: dict, after: int) -> int:
     offset = (after + subsidy["postBlossomHalvingInterval"] - first_halving) % period
     return after if offset == 0 else after + period - offset
 
+def funding_rotation_boundaries(consensus: dict, start: int, end: int) -> tuple[int, ...]:
+    """List each pre-NU7 funding-recipient rotation in a supported interval."""
+    period = consensus["subsidy"]["fundingPeriodLength"]
+    rotation = funding_period_boundary(consensus, start + 1)
+    boundaries = []
+    while rotation < end:
+        boundaries.append(rotation)
+        rotation += period
+    return tuple(boundaries)
+
+
 
 def public_testnet_parameters(mainnet: dict, testnet_addresses: dict) -> dict:
     """Construct Revision 2 Testnet parameters; this is not a replay profile."""
     consensus = mainnet["consensus"].copy()
     consensus["activations"] = dict(overwinter=207500, sapling=280000, blossom=584000, heartwood=903800,
                                     canopy=1028500, nu5=1842420, nu6=2976000, nu6_1=3536500,
-                                    nu6_2=4052000, nu6_3=4134000)
+                                    nu6_2=4052000, nu6_3=4134000, nu7=4465026)
     consensus["orchardRestrictionStart"] = 4048500
     prior = testnet_addresses["consensus"]["subsidy"]["fundingStreams"]
     streams = [{**row, "startHeight": 1028500, "endHeight": 2796000} for row in prior]
@@ -287,7 +337,7 @@ def compare_policy_row(candidate: dict, reference: dict, name: str, *,
         "orchardOnly": (claimable - 19, 0, -19),
         "signedNegative": (0, 3, 2),
         "derivedOverflowThenCancel": (MAX_MONEY, -1, 1),
-    } if candidate["era"] in {"nu5", "nu6", "nu6_1", "nu6_2"} else {}
+    } if candidate["era"] in {"nu5", "nu6", "nu6_1", "nu6_2", "nu6_3"} else {}
     require(projections.keys() == expected_projections.keys(), f"{name} policy missing projected-claim cases at {height}")
     for case, (t, s, o) in expected_projections.items():
         projected = projections[case]
@@ -388,10 +438,12 @@ def compare_policy(lean: Path, zebra: Path, work: Path, name: str, document: Pat
         require(rows[cutoff - 1]["era"] == supported_era
                 and rows[cutoff - 1]["eraSelection"]["v4EligibleBySelectedEra"]
                 and rows[cutoff - 1]["eraSelection"]["v5EligibleBySelectedEra"]
+                and rows[cutoff - 1]["eraSelection"]["v6EligibleBySelectedEra"]
                 and rows[cutoff - 1]["adapterCapability"]["historicalAdapterSupportsHeight"]
                 and all(row["era"] == unsupported_era
                         and not row["eraSelection"]["v4EligibleBySelectedEra"]
                         and not row["eraSelection"]["v5EligibleBySelectedEra"]
+                        and not row["eraSelection"]["v6EligibleBySelectedEra"]
                         and not row["adapterCapability"]["historicalAdapterSupportsHeight"]
                         and row["adapterCapability"]["boundary"] == capability_boundary
                         and not row["orchardRestricted"]
@@ -408,7 +460,7 @@ def compare_policy(lean: Path, zebra: Path, work: Path, name: str, document: Pat
         source_claim = reference_row["claimCases"]
         expected_cases = {"zeroFees", "nonzeroFees", "underclaim", "overclaim", "maxCoinbase",
                           "maxFees", "negativeFee", "outOfRangeCoinbase"}
-        if row["era"] in {"nu5", "nu6", "nu6_1", "nu6_2"}:
+        if row["era"] in {"nu5", "nu6", "nu6_1", "nu6_2", "nu6_3"}:
             expected_cases.add("signedShielded")
         require(set(claim) == expected_cases, f"{name}: incomplete policy claim probes at {height}")
         require(claim["zeroFees"]["accepted"] and claim["nonzeroFees"]["accepted"]
@@ -485,31 +537,37 @@ def qualify_policy(root: Path, work: Path, lean: Path, zebra: Path, configured: 
     main_consensus, test_consensus = mainnet_document["consensus"], testnet_document["consensus"]
     main_period = funding_period_boundary(main_consensus, 3146401)
     test_period = funding_period_boundary(test_consensus, 3536501)
-    main_heights = public_heights((1046400, 1687104, 2726400, 3146400, main_period,
-                                   PUBLIC_NU62["mainnet"]["restriction"], PUBLIC_NU62["mainnet"]["nu6_2"],
-                                   PUBLIC_NU62["mainnet"]["nu6_3"]), 1046400, PUBLIC_NU62["mainnet"]["nu6_3"])
+    main_rotations = funding_rotation_boundaries(
+        main_consensus, PUBLIC_NU63["mainnet"]["nu6_3"], PUBLIC_NU63["mainnet"]["nu7"])
+    test_rotations = funding_rotation_boundaries(
+        test_consensus, PUBLIC_NU63["testnet"]["nu6_3"], PUBLIC_NU63["testnet"]["nu7"])
+    require(MAINNET_NU63_INTERIOR in main_rotations and test_rotations,
+            "public NU6.3 funding-rotation sample is incomplete")
+    main_heights = public_heights((1046400, 1687104, 2726400, 3146400, main_period, *main_rotations,
+                                   *PUBLIC_NU63["mainnet"].values()), 1046400, PUBLIC_NU63["mainnet"]["nu7"])
     test_heights = public_heights((1028500, 1116000, 1842420, 2796000, 2976000, 3396000, 3536500,
-                                   test_period, PUBLIC_NU62["testnet"]["restriction"],
-                                   PUBLIC_NU62["testnet"]["nu6_2"], PUBLIC_NU62["testnet"]["nu6_3"]),
-                                  1116000, PUBLIC_NU62["testnet"]["nu6_3"])
+                                   test_period, *test_rotations, *PUBLIC_NU63["testnet"].values()),
+                                  1116000, PUBLIC_NU63["testnet"]["nu7"])
     profiles = (
-        ("mainnet", mainnet, "mainnet", main_heights, PUBLIC_NU62["mainnet"]["nu6_3"], None,
-         PUBLIC_NU62["mainnet"]["nu6_3"],
-         {"nu61": 3146400, "cutoff": PUBLIC_NU62["mainnet"]["nu6_3"], "period_boundary": main_period}),
-        ("testnet", testnet, "testnet", test_heights, PUBLIC_NU62["testnet"]["nu6_3"], None,
-         PUBLIC_NU62["testnet"]["nu6_3"],
-         {"nu61": 3536500, "cutoff": PUBLIC_NU62["testnet"]["nu6_3"], "period_boundary": test_period}),
+        ("mainnet", mainnet, "mainnet", main_heights, PUBLIC_NU63["mainnet"]["nu7"], None,
+         PUBLIC_NU63["mainnet"]["nu7"],
+         {"nu61": 3146400, "cutoff": PUBLIC_NU63["mainnet"]["nu7"], "period_boundary": main_period}),
+        ("testnet", testnet, "testnet", test_heights, PUBLIC_NU63["testnet"]["nu7"], None,
+         PUBLIC_NU63["testnet"]["nu7"],
+         {"nu61": 3536500, "cutoff": PUBLIC_NU63["testnet"]["nu7"], "period_boundary": test_period}),
         ("configured", configured, str(configured), CONFIGURED_HEIGHTS, None, prefix, None, None),
     )
     reports, files = {}, []
     for name, doc, target, heights, cutoff, checkpoints, overlap, public_revision in profiles:
         reports[name], evidence = compare_policy(
             lean, zebra, work, name, doc, target, heights, cutoff, checkpoints,
-            funding_overlap_end=overlap, public_revision=public_revision, supported_era="nu6_2",
-            unsupported_era="nu6_3", capability_boundary="nu6_3",
+            funding_overlap_end=overlap, public_revision=public_revision, supported_era="nu6_3",
+            unsupported_era="nu7", capability_boundary="nu7",
         )
         files.extend(evidence)
     main, test, selected = (reports[name] for name in ("mainnet", "testnet", "configured"))
+    for name, rows in (("Mainnet", main), ("Testnet", test)):
+        _require_nu62_policy(rows, name, PUBLIC_NU63[name.lower()])
     require(main[2726399]["subsidy"] == 2 * main[2726400]["subsidy"]
             and main[2726400]["era"] == "nu6" and main[2726400]["deferred"] > 0,
             "Mainnet must combine NU6 with the second subsidy halving")
@@ -540,34 +598,83 @@ def _require_nu62_schedule(document: dict, name: str, expected: dict) -> None:
 
 
 def _require_nu62_policy(rows: dict[int, dict], name: str, schedule: dict) -> None:
-    restriction, activation, cutoff = (schedule[key] for key in ("restriction", "nu6_2", "nu6_3"))
-    before, during, selected, after, unsupported = (
-        rows[restriction - 1], rows[restriction], rows[activation], rows[activation + 1], rows[cutoff])
+    restriction, activation, nu63 = (schedule[key] for key in ("restriction", "nu6_2", "nu6_3"))
+    before, during, selected, after, activated = (
+        rows[restriction - 1], rows[restriction], rows[activation], rows[activation + 1], rows[nu63])
     require(before["era"] == during["era"] == "nu6_1"
-            and before["orchardRestricted"] is False and before["orchardCircuit"] == "InsecurePreNu6_2"
-            and before["orchardCanonicalProofs"] is False
+            and before["orchardRestricted"] is False and before["orchardEnabled"] is True
+            and before["ironwoodEnabled"] is False and before["orchardCircuit"] == "InsecurePreNu6_2"
+            and before["ironwoodCircuit"] is None and before["orchardCanonicalProofs"] is False
             and during["orchardRestricted"] is rows[activation - 1]["orchardRestricted"] is True
             and during["orchardCircuit"] == rows[activation - 1]["orchardCircuit"] == "InsecurePreNu6_2"
             and during["orchardCanonicalProofs"] is rows[activation - 1]["orchardCanonicalProofs"] is False
             and selected["era"] == after["era"] == "nu6_2"
             and selected["branchId"] == after["branchId"] == 0x5437f330
             and selected["orchardRestricted"] is after["orchardRestricted"] is False
+            and selected["orchardEnabled"] is after["orchardEnabled"] is True
+            and selected["ironwoodEnabled"] is after["ironwoodEnabled"] is False
             and selected["orchardCircuit"] == after["orchardCircuit"] == "FixedPostNu6_2"
+            and selected["ironwoodCircuit"] is after["ironwoodCircuit"] is None
             and selected["orchardCanonicalProofs"] is after["orchardCanonicalProofs"] is True
             and selected["historyReset"] is True and after["historyReset"] is False
             and selected["eraSelection"]["v4EligibleBySelectedEra"]
             and selected["eraSelection"]["v5EligibleBySelectedEra"]
-            and unsupported["era"] == "nu6_3" and unsupported["orchardCircuit"] is None
-            and unsupported["orchardCanonicalProofs"] is unsupported["historyReset"] is False
-            and unsupported["adapterCapability"] == {
-                "historicalAdapterSupportsHeight": False, "boundary": "nu6_3",
+            and not selected["eraSelection"]["v6EligibleBySelectedEra"]
+            and activated["era"] == "nu6_3" and activated["branchId"] == 0x37a5165b
+            and activated["orchardRestricted"] is False
+            and activated["orchardEnabled"] is activated["ironwoodEnabled"] is True
+            and activated["orchardCircuit"] == activated["ironwoodCircuit"] == "PostNu6_3"
+            and activated["orchardCanonicalProofs"] is activated["historyReset"] is True
+            and all(activated["eraSelection"][field] for field in (
+                "v4EligibleBySelectedEra", "v5EligibleBySelectedEra", "v6EligibleBySelectedEra"))
+            and activated["adapterCapability"] == {
+                "historicalAdapterSupportsHeight": True, "boundary": "nu7",
             },
-            f"{name}: NU6.2 restriction, circuit, or capability policy differs from the independent rule map")
+            f"{name}: NU6.2 or NU6.3 selection differs from the independent rule map")
+    if "nu7" in schedule:
+        cutoff = schedule["nu7"]
+        final, unsupported = rows[cutoff - 1], rows[cutoff]
+        require(final["era"] == "nu6_3" and final["orchardEnabled"] is final["ironwoodEnabled"] is True
+                and final["orchardCircuit"] == final["ironwoodCircuit"] == "PostNu6_3"
+                and final["historyReset"] is False
+                and unsupported["era"] == "nu7"
+                and unsupported["orchardEnabled"] is unsupported["ironwoodEnabled"] is False
+                and unsupported["orchardCircuit"] is unsupported["ironwoodCircuit"] is None
+                and unsupported["orchardCanonicalProofs"] is unsupported["historyReset"] is False
+                and not any(unsupported["eraSelection"][field] for field in (
+                    "v4EligibleBySelectedEra", "v5EligibleBySelectedEra", "v6EligibleBySelectedEra"))
+                and unsupported["adapterCapability"] == {
+                    "historicalAdapterSupportsHeight": False, "boundary": "nu7",
+                },
+                f"{name}: NU7 capability boundary differs from the independent rule map")
+
+
+def _require_nu63_schedule(document: dict, name: str, expected: dict) -> None:
+    _require_nu62_schedule(document, name, expected)
+    require(document.get("consensus", {}).get("activations", {}).get("nu7") == expected["nu7"],
+            f"{name}: independently pinned NU7 deployment constant differs")
+
+
+def _require_nu63_policy(rows: dict[int, dict], name: str, schedule: dict) -> None:
+    _require_nu62_policy(rows, name, schedule)
+    nu63, nu7 = schedule["nu6_3"], schedule["nu7"]
+    activation, interior, final, unsupported = rows[nu63], rows[450], rows[nu7 - 1], rows[nu7]
+    require(activation["historyReset"] is True
+            and all(row["era"] == "nu6_3"
+                    and row["orchardEnabled"] is row["ironwoodEnabled"] is True
+                    and row["orchardCircuit"] == row["ironwoodCircuit"] == "PostNu6_3"
+                    and all(row["eraSelection"][field] for field in (
+                        "v4EligibleBySelectedEra", "v5EligibleBySelectedEra", "v6EligibleBySelectedEra"))
+                    for row in (activation, interior, final))
+            and interior["historyReset"] is final["historyReset"] is False
+            and unsupported["era"] == "nu7"
+            and unsupported["adapterCapability"]["historicalAdapterSupportsHeight"] is False,
+            f"{name}: configured NU6.3 interval or NU7 refusal differs from the independent rule map")
 
 
 def qualify_nu62_policy(root: Path, work: Path, lean: Path, zebra: Path, configured: Path,
                         prefix: Path) -> tuple[dict, dict, list[dict], list[dict]]:
-    """Compare configured NU6.2 and public parameters without claiming public ancestry."""
+    """Retain NU6.2 policy distinctions while observing the now-supported NU6.3 era."""
     work.mkdir()
     mainnet = root / "profiles/zcash-historical-mainnet-v2.json"
     testnet_source = root / "profiles/configured-regtest-nu5-sprout.json"
@@ -575,19 +682,19 @@ def qualify_nu62_policy(root: Path, work: Path, lean: Path, zebra: Path, configu
     mainnet_document = json.loads(mainnet.read_bytes())
     testnet_document = public_testnet_parameters(mainnet_document, json.loads(testnet_source.read_bytes()))
     configured_document = json.loads(configured.read_bytes())
-    _require_nu62_schedule(mainnet_document, "Mainnet", PUBLIC_NU62["mainnet"])
+    _require_nu63_schedule(mainnet_document, "Mainnet", PUBLIC_NU63["mainnet"])
     require(testnet_document.get("scope") == "testnet-revision2-activation-and-monetary-parameters",
             "public Testnet probe is not explicitly parameter-only")
-    _require_nu62_schedule(testnet_document, "Testnet", PUBLIC_NU62["testnet"])
+    _require_nu63_schedule(testnet_document, "Testnet", PUBLIC_NU63["testnet"])
     _require_nu62_schedule(configured_document, "configured Regtest",
                            {"restriction": 408, "nu6_2": 412, "nu6_3": 420})
     testnet.write_text(json.dumps(testnet_document, indent=2) + "\n")
     profiles = (
-        ("mainnet-nu62", mainnet, "mainnet", _triplets(*PUBLIC_NU62["mainnet"].values()),
-         PUBLIC_NU62["mainnet"]["nu6_3"], None, PUBLIC_NU62["mainnet"]),
-        ("testnet-nu62", testnet, "testnet", _triplets(*PUBLIC_NU62["testnet"].values()),
-         PUBLIC_NU62["testnet"]["nu6_3"], None, PUBLIC_NU62["testnet"]),
-        ("configured-nu62", configured, str(configured), NU62_CONFIGURED_HEIGHTS, 420, prefix,
+        ("mainnet-nu62", mainnet, "mainnet", _triplets(*PUBLIC_NU63["mainnet"].values()),
+         PUBLIC_NU63["mainnet"]["nu7"], None, PUBLIC_NU63["mainnet"]),
+        ("testnet-nu62", testnet, "testnet", _triplets(*PUBLIC_NU63["testnet"].values()),
+         PUBLIC_NU63["testnet"]["nu7"], None, PUBLIC_NU63["testnet"]),
+        ("configured-nu62", configured, str(configured), NU62_CONFIGURED_HEIGHTS, None, prefix,
          {"restriction": 408, "nu6_2": 412, "nu6_3": 420}),
     )
     reports, files = {}, []
@@ -596,13 +703,29 @@ def qualify_nu62_policy(root: Path, work: Path, lean: Path, zebra: Path, configu
             lean, zebra, work, name, document, target, heights, cutoff, checkpoints,
             funding_overlap_end=cutoff if checkpoints is None else None,
             control_era="nu6_2", control_receipt=f"{name}-claim-verdict-mutation.json",
-            supported_era="nu6_2", unsupported_era="nu6_3", capability_boundary="nu6_3",
+            supported_era="nu6_3", unsupported_era="nu7", capability_boundary="nu7",
         )
         files.extend(evidence)
         _require_nu62_policy(reports[name], name, schedule)
     return reports["configured-nu62"], {name: len(rows) for name, rows in reports.items()}, files, [
         identity(mainnet), identity(testnet_source), identity(testnet), identity(configured),
     ]
+
+
+def qualify_nu63_policy(root: Path, work: Path, lean: Path, zebra: Path, configured: Path,
+                        prefix: Path) -> tuple[dict, dict, list[dict], list[dict]]:
+    """Compare the configured NU6.3 interval and its NU7 capability boundary."""
+    work.mkdir()
+    document = json.loads(configured.read_bytes())
+    schedule = {"restriction": 408, "nu6_2": 412, "nu6_3": 420, "nu7": 480}
+    _require_nu63_schedule(document, "configured Regtest", schedule)
+    rows, files = compare_policy(
+        lean, zebra, work, "configured-nu63", configured, str(configured), NU63_CONFIGURED_HEIGHTS, 480, prefix,
+        control_era="nu6_3", control_receipt="configured-nu63-claim-verdict-mutation.json",
+        supported_era="nu6_3", unsupported_era="nu7", capability_boundary="nu7",
+    )
+    _require_nu63_policy(rows, "configured Regtest", schedule)
+    return rows, {"configured-nu63": len(rows)}, files, [identity(configured)]
 
 
 def qualify_nu61_policy(root: Path, work: Path, lean: Path, zebra: Path, configured: Path,

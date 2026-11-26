@@ -345,15 +345,19 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
     let branch_id = upgrade.branch_id().map(u32::from).unwrap_or(0);
     let exact_coinbase = upgrade >= NetworkUpgrade::Nu6;
     let capability_supported = upgrade < profile::FIRST_UNSUPPORTED_UPGRADE;
+    let orchard_enabled = capability_supported && upgrade >= NetworkUpgrade::Nu5;
+    let ironwood_enabled = capability_supported && upgrade >= NetworkUpgrade::Nu6_3;
     let orchard_circuit = if capability_supported {
         match upgrade {
             NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 => Some("InsecurePreNu6_2"),
             NetworkUpgrade::Nu6_2 => Some("FixedPostNu6_2"),
+            NetworkUpgrade::Nu6_3 => Some("PostNu6_3"),
             _ => None,
         }
     } else {
         None
     };
+    let ironwood_circuit = ironwood_enabled.then_some("PostNu6_3");
     let orchard_canonical_proofs = capability_supported && upgrade >= NetworkUpgrade::Nu6_2;
     let history_reset = capability_supported
         && upgrade >= NetworkUpgrade::Heartwood
@@ -361,7 +365,7 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
     let era_selection = policy_era_selection(upgrade, exact_coinbase, capability_supported);
     let adapter_capability = json!({
         "historicalAdapterSupportsHeight": capability_supported,
-        "boundary": "nu6_3",
+        "boundary": "nu7",
     });
     if !capability_supported {
         return Ok(json!({
@@ -372,7 +376,10 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
             "eraSelection": era_selection,
             "adapterCapability": adapter_capability,
             "orchardRestricted": network.is_orchard_temporarily_disabled(height),
+            "orchardEnabled": orchard_enabled,
+            "ironwoodEnabled": ironwood_enabled,
             "orchardCircuit": orchard_circuit,
+            "ironwoodCircuit": ironwood_circuit,
             "orchardCanonicalProofs": orchard_canonical_proofs,
             "historyReset": history_reset,
         }));
@@ -492,7 +499,14 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
         "outOfRangeCoinbase".into(),
         observe_claim(0, over_max_coinbase, CoinbaseInput::TransparentOnly),
     );
-    if matches!(upgrade, NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 | NetworkUpgrade::Nu6_2) {
+    if matches!(
+        upgrade,
+        NetworkUpgrade::Nu5
+            | NetworkUpgrade::Nu6
+            | NetworkUpgrade::Nu6_1
+            | NetworkUpgrade::Nu6_2
+            | NetworkUpgrade::Nu6_3
+    ) {
         claim_cases.insert(
             "signedShielded".into(),
             observe_claim(0, claimable, CoinbaseInput::SignedShieldedComponents),
@@ -507,7 +521,10 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
         "eraSelection": era_selection,
         "adapterCapability": adapter_capability,
         "orchardRestricted": network.is_orchard_temporarily_disabled(height),
+        "orchardEnabled": orchard_enabled,
+        "ironwoodEnabled": ironwood_enabled,
         "orchardCircuit": orchard_circuit,
+        "ironwoodCircuit": ironwood_circuit,
         "orchardCanonicalProofs": orchard_canonical_proofs,
         "historyReset": history_reset,
         "halving": halving(height, network),
@@ -532,9 +549,17 @@ fn policy_era_selection(upgrade: NetworkUpgrade, exact_coinbase: bool, capabilit
                 | NetworkUpgrade::Nu6
                 | NetworkUpgrade::Nu6_1
                 | NetworkUpgrade::Nu6_2
+                | NetworkUpgrade::Nu6_3
         ),
-        "v5EligibleBySelectedEra": capability_supported &&
-            matches!(upgrade, NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 | NetworkUpgrade::Nu6_2),
+        "v5EligibleBySelectedEra": capability_supported && matches!(
+            upgrade,
+            NetworkUpgrade::Nu5
+                | NetworkUpgrade::Nu6
+                | NetworkUpgrade::Nu6_1
+                | NetworkUpgrade::Nu6_2
+                | NetworkUpgrade::Nu6_3
+        ),
+        "v6EligibleBySelectedEra": capability_supported && upgrade == NetworkUpgrade::Nu6_3,
         "exactCoinbaseBySelectedEra": exact_coinbase,
     })
 }
@@ -1091,9 +1116,11 @@ fn hello(engine: &Engine) -> Value {
             "nu6": true,
             "nu6_1": true,
             "nu6_2": true,
+            "nu6_3": true,
             "v4": true,
             "v5": true,
-            "orchardCircuits": ["InsecurePreNu6_2", "FixedPostNu6_2"],
+            "v6": true,
+            "orchardCircuits": ["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"],
             "preCanopyProvenance": "external_historical_validation_required; zebra_checkpoint_verified",
             "zip216EncodingDomain": "Canopy canonical/settled-compatible bytes only; not historical rejection-language equivalence",
         },
