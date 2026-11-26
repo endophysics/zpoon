@@ -1,7 +1,7 @@
 """Check the continuous NU6.3 originals, bound native jobs, and compared ledger."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import reduce
 from hashlib import blake2b, sha256
 from pathlib import Path
@@ -15,6 +15,8 @@ BRANCH = 0x37A5165B
 PREFIX_INDEX_SHA256 = "f92eed3586dc37b443615d985f2a84f944d52479512e3098e6e223a77ed77ce5"
 MAX_MONEY = 2_100_000_000_000_000
 HISTORY_PERSONALIZATION = b"ZcashHistory" + BRANCH.to_bytes(4, "little")
+# ZIP-224 empty depth-32 Sinsemilla root in history's little-endian order.
+EMPTY_IRONWOOD_ROOT = bytes.fromhex("2fd8e51a03d9bbe2dd809831b1497aeb68a6e37ddf707ced4aa2d8dff13529ae")[::-1]
 CAPABILITY_CONTROLS = {"nu7-actual-boundary", "nu7-false-claimed-height"}
 # Expected first candidate boundary, not a classification inferred from the
 # fixture manifest or from the reference's prose diagnostic.
@@ -120,16 +122,7 @@ def _history_digest(preimage: bytes) -> bytes:
     return blake2b(preimage, digest_size=32, person=HISTORY_PERSONALIZATION).digest()
 
 
-def _verify_history_v3(peaks: list, history: dict, state: dict, header: bytes, height: int,
-                       tip: str, sapling_txs: int, orchard_txs: int, ironwood_txs: int) -> None:
-    roots = tuple(bytes.fromhex(state[pool + "Root"])[::-1] for pool in ("sapling", "orchard", "ironwood"))
-    bits = int.from_bytes(header[4:], "little")
-    shift = 8 * ((bits >> 24) - 3)
-    mantissa = bits & 0x7fffff
-    target = mantissa << shift if shift >= 0 else mantissa >> -shift
-    block_work = (1 << 256) // (target + 1)
-    leaf = _HistoryNode(bytes.fromhex(tip)[::-1], height, height, header, header, roots, roots,
-                        block_work, (sapling_txs, orchard_txs, ironwood_txs))
+def _append_history_v3(peaks: list, leaf: _HistoryNode) -> tuple[list[dict], str]:
     index = peaks[-1][0] + 1 if peaks else 0
     size, kind, node = 1, b"\x01", leaf
     while peaks and peaks[-1][1] == size:
@@ -142,8 +135,37 @@ def _verify_history_v3(peaks: list, history: dict, state: dict, header: bytes, h
     expected = [{"index": i, "entry": (kind + node.preimage()).ljust(326, b"\x00").hex()}
                 for i, _, kind, node in peaks]
     root = reduce(_HistoryNode.merge, (node for _, _, _, node in peaks))
-    require(history["peaks"] == expected and history["root"] == _history_digest(root.preimage())[::-1].hex(),
+    return expected, _history_digest(root.preimage())[::-1].hex()
+
+
+def _verify_history_v3(peaks: list, history: dict, state: dict, header: bytes, height: int,
+                       tip: str, sapling_txs: int, orchard_txs: int, ironwood_txs: int,
+                       ironwood_actions: int) -> dict | None:
+    roots = tuple(bytes.fromhex(state[pool + "Root"])[::-1] for pool in ("sapling", "orchard", "ironwood"))
+    bits = int.from_bytes(header[4:], "little")
+    shift = 8 * ((bits >> 24) - 3)
+    mantissa = bits & 0x7fffff
+    target = mantissa << shift if shift >= 0 else mantissa >> -shift
+    block_work = (1 << 256) // (target + 1)
+    leaf = _HistoryNode(bytes.fromhex(tip)[::-1], height, height, header, header, roots, roots,
+                        block_work, (sapling_txs, orchard_txs, ironwood_txs))
+    fault = None
+    if height == ACTIVATION:
+        empty = (*roots[:2], EMPTY_IRONWOOD_ROOT)
+        fault = ("empty-ironwood-root", replace(leaf, first_roots=empty, last_roots=empty))
+    elif height == 428:
+        fault = ("ironwood-action-count-as-transaction-count",
+                 replace(leaf, tx_counts=(sapling_txs, orchard_txs, ironwood_actions)))
+    wrong_peaks, wrong_root = _append_history_v3(peaks.copy(), fault[1]) if fault else (None, None)
+    expected, root = _append_history_v3(peaks, leaf)
+    require(history["peaks"] == expected and history["root"] == root,
             f"H{height}: History V3 differs from independent ZIP metadata, padded entries, or root")
+    if fault:
+        require(history["peaks"] != wrong_peaks and history["root"] != wrong_root,
+                f"H{height}: native epoch does not distinguish {fault[0]}")
+        return {"fault": fault[0], "observationLevel": "independent-metadata",
+                "acceptedRoot": root, "counterfactualRoot": wrong_root}
+    return None
 
 
 def _require_controls(work: Path, controls: dict, blocks: dict, comparisons: dict, projections: dict,
@@ -295,12 +317,16 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
         with Path(retained_raw["path"]).open("rb") as stream:
             stream.seek(100)  # The raw header's time and nBits follow three 32-byte hashes.
             time_and_target = stream.read(8)
-        _verify_history_v3(history_peaks, history, state, time_and_target, height, tip,
-                           sum(bool(tx["saplingSpends"] or tx["saplingCommitments"]) for tx in projection["transactions"]),
-                           len(groups["orchard"]), len(groups["ironwood"]))
+        counterfactual = _verify_history_v3(
+            history_peaks, history, state, time_and_target, height, tip,
+            sum(bool(tx["saplingSpends"] or tx["saplingCommitments"]) for tx in projection["transactions"]),
+            len(groups["orchard"]), len(groups["ironwood"]), sum(len(bundle["actions"]) for _, bundle in groups["ironwood"]),
+        )
         report[height] = {"rawSha256": raw, "blockHash": tip, "fees": fees, "coinbase": claim, "subsidy": subsidy,
                           "poolDeltas": {key: state[key] - before.get(key, 0) for key in coordinates},
                           "ironwoodTransactions": len(groups["ironwood"]), "history": state["history"]}
+        if counterfactual:
+            report[height]["historyCounterfactual"] = counterfactual
 
     coinbase, activation_jobs = originals[420]
     recovered = _one(activation_jobs, 17)["recoveredOutputs"]
@@ -308,9 +334,14 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and recovered and all(item["plaintextVersion"] == 3 for item in recovered)
             and sum(item["value"] for item in recovered) == states[420]["ironwoodValueBalance"],
             "H420: Ironwood coinbase lacks bound consensus recovery")
+    entry = _one(activation_jobs, 9)["history"]["peaks"][0]["entry"]
+    commitment = _one(activation_jobs, 13)["blockCommitment"]
     expected_receipt_poisons = [
         ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", 3, 2, "coinbase"),
         ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", 1, 2, "history"),
+        ("nu63_wrong_v3_entry_width", 9, "/history/peaks/0/entry", entry, entry[:2 * 253], "history"),
+        ("nu63_wrong_auth_commitment", 13, "/blockCommitment", commitment,
+         "1" * 64 if commitment == "0" * 64 else "0" * 64, "commitment"),
     ]
     require(isinstance(activation_binding, dict)
             and activation_binding["acceptedStateUnchangedDuringPoisons"] is True
@@ -321,7 +352,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
                  "field": field, "before": before, "supplied": supplied,
                  "response": {"schemaVersion": 2, "outcome": "rejected", "stage": "finalize", "reasonCode": reason}}
                 for name, kind, field, before, supplied, reason in expected_receipt_poisons],
-            "activation receipt controls did not reject the old plaintext and malformed V3 count before repair")
+            "activation receipt controls missed the exact recovery, history format, or authorization rejection")
     for height in (421, 426):
         tx = originals[height][0][1]
         require(tx["version"] == 6 and tx["ironwood"]["enableSpends"] and tx["ironwood"]["enableCrossAddress"]
@@ -334,17 +365,18 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and report[424]["poolDeltas"]["orchardValueBalance"] < 0 < report[424]["poolDeltas"]["ironwoodValueBalance"]
             and report[424]["fees"] == [10_000], "H424: unequal-count Orchard-to-Ironwood transfer missing")
     sapling_tx = originals[425][0][1]
-    require(sapling_tx["version"] == 6 and sapling_tx["saplingCommitments"] and not sapling_tx["orchard"]
-            and not sapling_tx["ironwood"] and _one(originals[425][1], 6, 1)["proofs"] > 0, "H425: genuine V6 Sapling case missing")
+    require(sapling_tx["version"] == 6 and sapling_tx["saplingCommitments"] and not sapling_tx["saplingSpends"]
+            and not sapling_tx["orchard"] and not sapling_tx["ironwood"] and _one(originals[425][1], 6, 1)["proofs"] > 0,
+            "H425: genuine output-only V6 Sapling authorization is missing")
     require(report[427]["ironwoodTransactions"] == 0 and report[428]["ironwoodTransactions"] == 2
             and sum(len(tx["ironwood"]["actions"]) for tx in originals[428][0] if tx["ironwood"]) == 3,
             "missing Ironwood absence and a V3 transaction count distinct from the action count")
+    parent, child = (compared(comparisons, height, "accepted", blocks[height]["blockHash"]) for height in (423, 424))
     for pool in ("orchard", "ironwood"):
-        before = _component(work, comparisons, 423, pool + "Nullifiers", evidence)
-        after = _component(work, comparisons, 424, pool + "Nullifiers", evidence)
+        before = _component(work, parent, 423, pool + "Nullifiers", evidence)
+        after = _component(work, child, 424, pool + "Nullifiers", evidence)
         added = {action["nullifier"] for action in transfer[pool]["actions"]}
         require(not before & added and after == before | added, f"H424: wrong {pool} nullifier namespace")
-    _require_controls(work, controls, blocks, comparisons, projections, receipts, profile, evidence)
     require(isinstance(pool_binding, dict) and pool_binding["name"] == "nu63_action_proof_receipt_binding"
             and pool_binding["actualOriginalReceipts"] is True and pool_binding["acceptedStateUnchangedDuringPoison"] is True
             and pool_binding["consensusNegativeEvidence"] is False and pool_binding["txIndex"] == 1,
@@ -357,6 +389,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and pool_binding["repairResponse"]["height"] == 424
             and pool_binding["repairResponse"]["blockHash"] == blocks[424]["blockHash"],
             "mixed-pool receipt controls lost their raw, context, failed stage, or repair binding")
+    _require_controls(work, controls, blocks, comparisons, projections, receipts, profile, evidence)
     return {
         "nu63-profile-and-prefix-provenance": 1,
         "nu63-v6-format-and-conditional-fields": 7,

@@ -82,7 +82,37 @@ IRONWOOD_ANCHOR = Experiment(
 """),
 )
 
-NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR)
+IRONWOOD_FLAGS = Experiment(
+    "native-nu63-ironwood-reverses-cross-address-input", "configured-regtest-nu63",
+    "obligation:nu63:ironwood-separate-state-and-recovery-domain", 421, 15, 1, "ironwood",
+    "genuine-configured-nu63-ironwood-cross-address-input",
+    Edit(SOURCE, "    fn verify_action_bundle(",
+         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
+         """        let target = if matches!(pool, ActionPool::Ironwood) {
+            let revision = bundle.bundle_version();
+            let flags = orchard::bundle::Flags::from_byte(bundle.flag_byte() ^ 4, revision)
+                .ok_or("Ironwood cross-address input cannot be reversed")?;
+            orchard::Bundle::try_from_parts(
+                bundle.actions().clone(), flags, *bundle.value_balance(), *bundle.anchor(),
+                bundle.authorization().clone(), revision,
+            ).map_err(|error| format!("reversing Ironwood cross-address input: {error}"))?
+        } else {
+            bundle.clone()
+        };
+        let item = zebra_consensus::halo2::Item::new(target, sighash);
+"""),
+)
+
+IRONWOOD_RECOVERY = Experiment(
+    "native-nu63-ironwood-recovers-in-orchard-domain", "configured-regtest-nu63",
+    "obligation:nu63:coinbase-shape-and-ironwood-recovery", 420, 17, 0, "coinbase_recovery",
+    "genuine-configured-nu63-ironwood-coinbase-recovery",
+    Edit(SOURCE, "    fn ironwood_coinbase_recovery(",
+         "                &orchard::note_encryption::IronwoodDomain::for_action(action),\n",
+         "                &orchard::note_encryption::OrchardDomain::for_action(action),\n"),
+)
+
+NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY)
 
 MAINNET_FUNDING_CAP = "native-mainnet-funding-old-cap"
 MAINNET_FUNDING_CAP_EDIT = Edit(
@@ -259,6 +289,16 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
                 and len(orchard["actions"]) == 2 and len(ironwood["actions"]) == 1
                 and orchard["anchor"] != ironwood["anchor"],
                 "selected H424 job does not distinguish both raw anchors and action counts")
+    elif experiment in (IRONWOOD_FLAGS, IRONWOOD_RECOVERY):
+        ironwood = tx.get("ironwood")
+        require(tx.get("version") == 6 and tx.get("consensusBranchId") == 0x37A5165B
+                and tx.get("orchard") is None and isinstance(ironwood, dict)
+                and len(ironwood["actions"]) == 1 and ironwood["enableCrossAddress"] is True
+                and ironwood["enableSpends"] is (experiment == IRONWOOD_FLAGS),
+                "selected Ironwood job does not distinguish the raw coinbase/spend or cross-address input")
+        if experiment == IRONWOOD_RECOVERY:
+            require(len(expected["recoveredOutputs"]) == 1 and expected["recoveredOutputs"][0]["plaintextVersion"] == 3,
+                    "selected recovery job does not bind the valid Ironwood plaintext")
     receipts = responses[1].get("receipts")
     require(isinstance(receipts, list), "primitive execute response omitted receipts")
     matches = [(index, receipt) for index, receipt in enumerate(receipts)

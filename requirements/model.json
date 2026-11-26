@@ -2831,10 +2831,10 @@
       "owner": "Zcash.Validation.Historical",
       "mode": "control",
       "gate": "historical-adversarial",
-      "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard"],
+      "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard", "ironwood"],
       "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "required_families": ["independent-component-cases", "implementation-mutations", "coupled-mutations", "native-boundary-mutations", "source-domain-mutations", "profile-validation-mutations", "evidence-consumer-controls", "oracle-expectation-controls", "zebra-v4-nullifier-uniqueness"],
-      "expected": "The required curated inventory and every generated budget execute against independent expectations. Isolated named production mutants and coupled connecting claims are distinguished. Pinned Zebra spend_conflicts compares the same synthetic V4 nullifiers as the candidate. Genuine native authorization mutants exercise the H281 Sapling and H412 Orchard jobs with identical input bindings. A source-only cutoff weakening makes the independent transparent-V4 domain claim false; the runtime unsupported-dispatch mutant changes only a response, not preparation. Restoring the stale Mainnet funding cap is distinguished at production profile initialization, not by replay. Omission controls reject either added profile family or mutant.",
+      "expected": "The required curated inventory and generated budgets execute against independent expectations. Pinned Zebra spend_conflicts compares the same synthetic V4 nullifiers as the candidate. Baseline and isolated native mutants use identical original H281 Sapling, H412 and H422 Orchard, and H420/H421/H424 Ironwood requests; NU6.3 distinguishes the circuit key, cross-address input, pool anchor, and recovery domain separately. The source-only cutoff weakening falsifies the independent transparent-V4 domain claim. The coupled coinbase mutation must fail the independent exact claim. Stale Mainnet funding equivalence is rejected at profile initialization, not by replay. Omission and identity controls verify the evidence consumer.",
       "anchors": [
         {"path": "tools/historical_adversarial.py", "anchor": "run_mutations"},
         {"path": "tools/historical_cases.py", "anchor": "require_completed"},
@@ -2844,6 +2844,8 @@
         {"path": "tools/historical_native_mutation.py", "anchor": "MAINNET_FUNDING_CAP_EDIT"},
         {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_ANCHOR"},
         {"path": "tools/historical_native_mutation.py", "anchor": "ORCHARD_POST"},
+        {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_FLAGS"},
+        {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_RECOVERY"},
         {"path": "tools/historical_nullifier_reference.py", "anchor": "COMPARISON_CASES"}
       ],
       "neutral_campaign": {

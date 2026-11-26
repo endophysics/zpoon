@@ -99,7 +99,7 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
     from execution import InvalidObservation, scenario_receipts
     from historical_adversarial import _expect_results
     from historical_mutants import SOURCE_DOMAIN
-    from historical_native_mutation import IRONWOOD_ANCHOR, MAINNET_FUNDING_CAP, ORCHARD_POST
+    from historical_native_mutation import IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY, MAINNET_FUNDING_CAP, ORCHARD_POST
 
     scopes = json.loads(stage.read_bytes())["scenarios"]
     families = {family: count for counts in scopes.values() for family, count in counts.items()}
@@ -123,7 +123,8 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
             detected(family, stage, error)
         else:
             raise QualificationError(f"credited an absent {family} receipt")
-    for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP, ORCHARD_POST.id, IRONWOOD_ANCHOR.id):
+    for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP, ORCHARD_POST.id, IRONWOOD_ANCHOR.id,
+                     IRONWOOD_FLAGS.id, IRONWOOD_RECOVERY.id):
         try:
             _expect_results([row for row in experiments if row["id"] != operator], operators)
         except QualificationError as error:

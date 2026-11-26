@@ -443,24 +443,36 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
     corpus: &Corpus, row: &PrefixEntry, raw: &str, receipts: &mut [Value]) -> Result<()> {
     let path = archive.root.join("snapshots/receipt-controls");
     let before = snapshot(&mut candidate.lean, &path.join("nu63-activation-before"))?;
-    let mut checks = Vec::with_capacity(2);
-    for (name, kind, key, original, altered, reason) in [
-        ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", 3, 2, "coinbase"),
-        ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", 1, 2, "history"),
+    let mut checks = Vec::with_capacity(4);
+    for (name, kind, key, reason) in [
+        ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", "coinbase"),
+        ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", "history"),
+        ("nu63_wrong_v3_entry_width", 9, "/history/peaks/0/entry", "history"),
+        ("nu63_wrong_auth_commitment", 13, "/blockCommitment", "commitment"),
     ] {
         let index = receipts.iter().position(|receipt| receipt.pointer("/job/kind").and_then(Value::as_u64) == Some(kind))
             .with_context(|| format!("activation lacks successful job {kind}"))?;
         let job = job_provenance(&receipts[index]["job"])?;
         let field = receipts[index].pointer_mut(key).with_context(|| format!("activation receipt lacks {key}"))?;
-        ensure!(field.as_u64() == Some(original), "activation receipt has wrong original {key}");
-        *field = Value::from(altered);
+        let altered = match name {
+            "nu63_wrong_recovery_version" if field.as_u64() == Some(3) => json!(2),
+            "nu63_wrong_v3_node_count" if field.as_u64() == Some(1) => json!(2),
+            "nu63_wrong_v3_entry_width" => {
+                let entry = field.as_str().filter(|entry| entry.len() == 2 * 326).context("expected a V3 entry")?;
+                json!(&entry[..2 * 253])
+            }
+            "nu63_wrong_auth_commitment" if field.as_str().is_some_and(|hash| hash.len() == 64) =>
+                json!(if *field == json!("0".repeat(64)) {"1".repeat(64)} else {"0".repeat(64)}),
+            _ => bail!("activation receipt has wrong original {key}"),
+        };
+        let original = std::mem::replace(field, altered.clone());
         let response = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
         require_outcome(&response, "rejected")?;
         require_string(&response, "stage", "finalize")?;
         require_string(&response, "reasonCode", reason)?;
         let after = snapshot(&mut candidate.lean, &path.join(name))?;
         compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}.json")))?;
-        *receipts[index].pointer_mut(key).context("activation receipt field disappeared")? = Value::from(original);
+        *receipts[index].pointer_mut(key).context("activation receipt field disappeared")? = original.clone();
         let (prepared, restored) = candidate.prepare_execute(profile, row, raw, corpus.manifest.received_at)?;
         require_outcome(&prepared, "prepared")?;
         ensure!(restored.as_slice() == &*receipts, "activation repair changed a healthy native receipt");
