@@ -54,7 +54,7 @@
     },
     {
       "path": "crates/offline-native/Cargo.lock",
-      "sha256": "8e3694fb37f557403f0ab72e4dd8a0a13c0a254baa26759f9d9d2b30bb657e07",
+      "sha256": "2681b3dbbdcf386ddbd165485909e73dbe3ee6c34ebe5c42fa718ab724e3c54e",
       "scope": "isolated offline host, genuine cryptographic backends and reference adapter"
     },
     {
