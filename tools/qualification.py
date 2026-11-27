@@ -38,6 +38,7 @@ CATALOG_TESTS = (
     "source_package_regressions.py",
     "offline_config_regressions.py",
     "adversarial_controls.py",
+    "review_capsule_controls.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -59,6 +60,14 @@ MANDATORY_CASES = {
         "test_omitted_required_positive_blocks_fast_command_before_build",
         "test_same_count_substitution_and_generated_shortfall_fail",
         "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
+    },
+    "review_capsule_controls.py": {
+        "test_known_consistent_nu63_snapshot_passes",
+        "test_reference_ironwood_nullifier_digest_disagreement_fails",
+        "test_duplicate_component_cannot_hide_missing_ironwood_nullifiers",
+        "test_scalar_ironwood_balance_must_match_both_identities",
+        "test_multiplicity_count_and_whole_digest_controls_fail",
+        "test_original_selected_manifest_digest_rejects_byte_tampering",
     },
     "offline_config_regressions.py": {
         "test_detects_authoring_drift_and_every_edited_output",
@@ -338,6 +347,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
         cases.append({"id": row["id"], "class": row["class"], "outcome": row["outcome"],
                       "observationLevel": row["observationLevel"], "executions": 1})
         artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
+        artifacts.extend(side["script"] for side in row.get("genesis", {}).values())
         if row["outcome"] == "integrity-detection":
             artifacts.extend(binding["after"] for binding in row["bindings"].values())
     artifacts.extend(item for item in result["frozen"] if Path(item["path"]).is_relative_to(output))

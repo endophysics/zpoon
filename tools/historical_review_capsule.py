@@ -36,6 +36,23 @@ FILES = ({"profile.json", "observations.json", "mutation/patch.diff"}
              "block.raw", "native.stdin.jsonl", "native.stdout.jsonl", "native.frames.json",
              "worker.stdin.jsonl", "worker.stdout.jsonl", "worker.frames.json")})
 
+# Mirrors validation-runner/src/historical_io.rs.  The capsule only supports
+# the active NU6.3 receipt schema, whose component serialization is ordered.
+NU63_SNAPSHOT_SOURCES = ("candidate", "canopy-reference")
+NU63_SNAPSHOT_COMPONENTS = (
+    "headers", "utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors",
+    "saplingNullifiers", "historyPeaks", "prefix",
+    "orchardAnchors", "orchardNullifiers", "ironwoodAnchors", "ironwoodNullifiers",
+)
+NU63_IDENTITY_FIELDS = (
+    "height", "tip", "chainWork", "deferredValueBalance",
+    "ironwoodRoot", "ironwoodLeafCount", "ironwoodValueBalance",
+)
+SNAPSHOT_RECEIPT_FIELDS = {
+    "identity", "stateSha256", "completionSha256", "componentSha256", "counts", "bytes",
+}
+COMPARABLE_WHOLE_RECEIPTS = ("stateSha256", "completionSha256", "bytes")
+
 
 def _json(path: Path) -> dict:
     data, = records(path.read_bytes())
@@ -223,13 +240,85 @@ def _exchange(root: Path, role: str, mode: str) -> tuple[list, list]:
 
 
 def _verify_snapshot(row: dict, height: int, tip: str) -> None:
-    require(row["state"]["height"] == height and row["state"]["tip"] == tip
-            and {snap["source"] for snap in row["snapshots"]} == {"candidate", "canopy-reference"}, "wrong compared state")
-    for snap in row["snapshots"]:
-        bound = snap["snapshot"]
-        require(bound["identity"]["height"] == height and bound["identity"]["tip"] == tip
-                and len(bound["componentSha256"]) == 12 and bound["counts"][7] == height + 1,
-                "snapshot omits an active namespace or prefix")
+    require(isinstance(row, dict) and set(row) == {"eventOrder", "state", "snapshots"}
+            and type(row["eventOrder"]) is int and row["eventOrder"] >= 0,
+            "snapshot consistency: comparison receipt fields are not canonical")
+    state = row["state"]
+    require(isinstance(state, dict) and state.get("era") == "nu6_3",
+            "snapshot consistency: state is not an active NU6.3 snapshot")
+    require(all(field in state for field in NU63_IDENTITY_FIELDS),
+            "snapshot consistency: scalar state omits a canonical identity field")
+    require(type(state["height"]) is int and state["height"] == height and state["tip"] == tip,
+            "snapshot consistency: scalar state disagrees with the selected height or tip")
+    chain_work = state["chainWork"]
+    require(type(chain_work) is str and chain_work and len(chain_work) <= 128
+            and all(character in "0123456789" for character in chain_work)
+            and (chain_work == "0" or not chain_work.startswith("0")),
+            "snapshot consistency: scalar state has noncanonical chain work")
+    require(type(state["deferredValueBalance"]) is int and state["deferredValueBalance"] >= 0
+            and type(state["ironwoodLeafCount"]) is int and state["ironwoodLeafCount"] >= 0
+            and type(state["ironwoodValueBalance"]) is int and state["ironwoodValueBalance"] >= 0,
+            "snapshot consistency: scalar state has noncanonical monetary or Ironwood values")
+    ironwood_root = state["ironwoodRoot"]
+    require(type(ironwood_root) is str and len(ironwood_root) == 64
+            and all(character in "0123456789abcdefABCDEF" for character in ironwood_root),
+            "snapshot consistency: scalar state has a noncanonical Ironwood root")
+    snapshots = row["snapshots"]
+    require(isinstance(snapshots, list) and len(snapshots) == len(NU63_SNAPSHOT_SOURCES)
+            and [item.get("source") if isinstance(item, dict) else None for item in snapshots]
+            == list(NU63_SNAPSHOT_SOURCES),
+            "snapshot consistency: expected one ordered candidate and canopy reference")
+    receipts = {}
+    for source, item in zip(NU63_SNAPSHOT_SOURCES, snapshots, strict=True):
+        require(set(item) == {"source", "snapshot"} and isinstance(item["snapshot"], dict),
+                f"snapshot consistency: {source} receipt wrapper is not canonical")
+        receipt = item["snapshot"]
+        require(set(receipt) == SNAPSHOT_RECEIPT_FIELDS,
+                f"snapshot consistency: {source} receipt fields are not canonical")
+        identity_receipt = receipt["identity"]
+        require(isinstance(identity_receipt, dict) and set(identity_receipt) == set(NU63_IDENTITY_FIELDS),
+                f"snapshot consistency: {source} identity fields are not canonical")
+        require(all(type(identity_receipt[field]) is type(state[field])
+                    and identity_receipt[field] == state[field] for field in NU63_IDENTITY_FIELDS),
+                f"snapshot consistency: {source} identity disagrees with the scalar state")
+        components = receipt["componentSha256"]
+        require(isinstance(components, list) and len(components) == len(NU63_SNAPSHOT_COMPONENTS)
+                and all(isinstance(component, dict) and set(component) == {"component", "sha256"}
+                        for component in components)
+                and [component["component"] for component in components] == list(NU63_SNAPSHOT_COMPONENTS),
+                f"snapshot consistency: {source} components are not the canonical NU6.3 inventory and order")
+        require(all(type(component["sha256"]) is str and len(component["sha256"]) == 64
+                    and all(character in "0123456789abcdef" for character in component["sha256"])
+                    for component in components),
+                f"snapshot consistency: {source} component digest is not canonical")
+        counts = receipt["counts"]
+        require(isinstance(counts, list) and len(counts) == len(NU63_SNAPSHOT_COMPONENTS)
+                and all(type(count) is int and count >= 0 for count in counts),
+                f"snapshot consistency: {source} component counts do not match the canonical inventory")
+        require(counts[0] == min(height + 1, 28) and counts[7] == height + 1,
+                f"snapshot consistency: {source} header or prefix count disagrees with the height")
+        require(all(type(receipt[field]) is str and len(receipt[field]) == 64
+                    and all(character in "0123456789abcdef" for character in receipt[field])
+                    for field in ("stateSha256", "completionSha256"))
+                and type(receipt["bytes"]) is int and receipt["bytes"] > 0,
+                f"snapshot consistency: {source} whole receipt digest or byte count is not canonical")
+        receipts[source] = receipt
+    candidate, reference = (receipts[source] for source in NU63_SNAPSHOT_SOURCES)
+    require(candidate["identity"] == reference["identity"],
+            "snapshot consistency: candidate and canopy reference identities differ")
+    # The runner's ordered files and complete-state comparison make these
+    # captured receipt fields directly comparable.  Equality here does not
+    # recompute omitted state bytes or cryptographic verification.
+    for name, candidate_component, reference_component, candidate_count, reference_count in zip(
+            NU63_SNAPSHOT_COMPONENTS, candidate["componentSha256"], reference["componentSha256"],
+            candidate["counts"], reference["counts"], strict=True):
+        require(candidate_component["sha256"] == reference_component["sha256"],
+                f"snapshot consistency: {name} digest differs between candidate and canopy reference")
+        require(candidate_count == reference_count,
+                f"snapshot consistency: {name} count differs between candidate and canopy reference")
+    for field in COMPARABLE_WHOLE_RECEIPTS:
+        require(candidate[field] == reference[field],
+                f"snapshot consistency: {field} differs between candidate and canopy reference")
 
 
 def verify(root: Path, expected: str, *, provider: Path | None = None, mutant_provider: Path | None = None) -> None:

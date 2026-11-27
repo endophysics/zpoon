@@ -12,7 +12,9 @@ import time
 
 import historical_cases
 import historical_nullifier_reference as nullifier_comparison
-from historical_genesis_mutants import GENESIS_OPERATORS
+from historical_genesis_mutants import (
+    GENESIS_OMISSIONS, GENESIS_OPERATORS, KERNEL as GENESIS_KERNEL, compile_witnesses, require_genesis_comparison,
+)
 from historical_ironwood_monetary_mutants import IRONWOOD_MONETARY
 from historical_ironwood_nullifier_mutants import IRONWOOD_NULLIFIERS
 from historical_mutation import (
@@ -152,6 +154,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
            "observationLevel": "formal-claim" if operator.proof_only else "component", "case": operator.witness,
            "fileAndDeclaration": [(edit.path, edit.declaration) for edit in operator.edits], "commands": commands}
     started = time.monotonic()
+    genesis = operator.name in GENESIS_OMISSIONS
     try:
         if operator.probe == "source":
             require(operator.proof_only and operator.source_obligation and operator.proof and operator.proof_rejection,
@@ -173,6 +176,10 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                 obligation = "operation:accounting:historical-checked-pool-prefix"
         row.update(baseline=baseline_detail, expectedWrong=operator.wrong, obligation=obligation)
         require(unchanged(fixed), "frozen experiment inputs changed before mutation")
+        if genesis:
+            row["genesis"] = {"baseline": compile_witnesses(
+                root / "lean", directory, operator, commands, mutated=False,
+                seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
         with isolated_lean(root, directory, operator.edits, row) as candidate:
             if not operator.proof_only:
                 target = TARGETS[operator.probe]
@@ -191,18 +198,29 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                             or rejection.diagnostic not in diagnostics[0]
                             or not all(evidence in transcript for evidence in rejection.evidence)):
                         raise InvalidMutation(f"unchanged proof did not fail at its semantic claim: {rejection.claim}")
-                    row["formal"] = {"outcome": "proof-kill", "claim": rejection.claim,
+                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis else "proof-kill",
+                                     "claim": rejection.claim,
                                      "unchangedProofTarget": operator.proof, "diagnostic": diagnostics[0],
                                      "diagnosticEvidence": list(rejection.evidence)}
                 elif status != 0:
                     raise InvalidMutation(f"coupled connecting claims did not build: {operator.proof}")
                 else:
                     row["checkedChangedClaims"] = operator.proof
+            if genesis:
+                _, _, status = build_lean(candidate, directory, GENESIS_KERNEL, commands,
+                                          seconds=limits.build_seconds, memory_mib=limits.memory_mib, check=False)
+                if status != 0:
+                    raise InvalidMutation(f"genesis countermodel fixture and auditor did not build (exit {status})")
+                row["genesis"]["mutant"] = compile_witnesses(
+                    candidate, directory, operator, commands, mutated=True,
+                    seconds=limits.build_seconds, memory_mib=limits.memory_mib)
             if not operator.proof_only:
                 binary = directory / target
                 shutil.copy2(candidate / ".lake/build/bin" / target, binary)
         if operator.proof_only:
             require(row.get("formal") is not None, "proof-only operator did not establish its protection")
+            if genesis:
+                require_genesis_comparison(row)
             row["outcome"] = "proof-kill"
         else:
             row["mutantExecutable"] = identity(binary, executable=True)
@@ -314,6 +332,8 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         frozen.extend(Path(item["input"]["path"]) for item in capsules.values())
     fixed = frozen_paths(frozen)
     proof_targets = {op.proof for op in selected if op.proof_rejection is not None}
+    if GENESIS_OMISSIONS.keys() & {op.name for op in selected}:
+        proof_targets.add(GENESIS_KERNEL)
     if fast_checks:
         proof_targets.add("Zcash.Validation.Historical.CompletionProofs")
         for test in ("observation_controls.py", "adversarial_controls.py"):
@@ -450,6 +470,32 @@ def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
             f"semantic experiment inventory differs from its selection; missing={sorted(required.keys() - set(actual))}")
     failed = {row["id"]: row["outcome"] for row in rows if row["outcome"] != required[row["id"]]}
     require(not failed, f"semantic operators not distinguished: {failed}")
+    for row in rows:
+        if row["id"] in GENESIS_OMISSIONS:
+            require_genesis_comparison(row)
+
+
+def _reject_genesis_countermodel_omissions(rows: list[dict]) -> list[dict]:
+    controls = []
+    for row in rows:
+        if row["id"] not in GENESIS_OMISSIONS:
+            continue
+        comparison = row["genesis"]
+        mutant = comparison["mutant"]
+        for field in ("compilation", "target"):
+            altered = {key: value for key, value in mutant.items() if key != field}
+            trial = {**row, "genesis": {**comparison, "mutant": altered}}
+            try:
+                _expect_results([trial], {row["id"]: "proof-kill"})
+            except QualificationError as error:
+                require(str(error) == f"{row['id']}: missing compiled mutant genesis witness",
+                        f"genesis countermodel omission failed at an unrelated gate: {error}")
+                controls.append({"id": f"omit-{row['id']}-countermodel-{field}", "class": "evidence-consumer",
+                                 "outcome": "behavioral-kill", "observationLevel": "countermodel-consumer",
+                                 "input": mutant["compilation"]["stdout"], "diagnostic": str(error)})
+            else:
+                raise QualificationError(f"{row['id']}: credited a proof kill without countermodel {field}")
+    return controls
 
 
 def command(root: Path, work: Path, *, digest: str, domain: str | None = None, mutant: str | None = None,
@@ -565,6 +611,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
             row["stageObservation"] = sealed
             report["experiments"].append(row)
         _expect_results(report["experiments"], required)
+        report["evidenceControls"].extend(_reject_genesis_countermodel_omissions(report["experiments"]))
         require(source_closure(root) == source, "campaign changed baseline source")
         report["status"] = "passed"
     except (ValueError, KeyError, TypeError, OSError) as error:

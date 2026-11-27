@@ -185,7 +185,10 @@ H420 capability refusals belong to the original NU6.2-only source. The
 producer requires fresh output and state directories; its writable state
 is not a replay input.
 
-Extend the exact H0–419 corpus under the NU6.3 deployment:
+`historical-nu5-fixture` was originally the NU5 fixture producer. It now
+selects the continuation from `--profile`. Here, `--canopy-corpus` supplies
+the retained NU6.2 prefix (H0–419), and the producer adds NU6.3 blocks
+H420–479 without generating new NU5 blocks:
 
 ```sh
 "$target/historical-nu5-fixture" --profile profiles/configured-regtest-nu63.json \
@@ -225,6 +228,12 @@ separately delivered manifest digest:
 python3 -B tools/historical_review_capsule.py verify "$CAPSULE" \
   --expected-manifest-sha256 "$CAPSULE_MANIFEST_SHA256"
 ```
+
+The verifier requires one candidate and one Canopy reference snapshot per
+comparison. The two must agree on the ordered component digests and counts,
+canonical state and completion digests, and the identity fields shared with
+the captured scalar state. The verifier checks consistency of the captured
+evidence; it does not recompute omitted full state or cryptography.
 
 To repeat the frozen native request, add `--provider` and/or
 `--mutant-provider` with the exact recorded executable. To replay each parent

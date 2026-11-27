@@ -44,7 +44,7 @@ CONTROL_GATES = {
                                            "profile-validation-mutations"}},
 }
 CONTROL_SCRIPTS = {
-    "catalog-integrity": tuple(f"tests/{name}" for name in CATALOG_TESTS),
+    "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
     "lean-integrity": ("tests/lean_integrity_mutations.py", "tests/offline_policy_drift.py",
                        "tests/upgrade_identity_lean_controls.py"),
     "historical-retention": ("tests/historical_retention.py",),
@@ -55,6 +55,7 @@ CONTROL_SCRIPTS = {
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
                                "tools/historical_policy.py", "lean/Tests/HistoricalSourceDomain.lean",
                                "tools/historical_genesis_mutants.py", "lean/Tests/HistoricalGenesisMutationControls.lean",
+                               "lean/Tests/HistoricalGenesisFixtures.lean", "lean/Tests/HistoricalGenesisWitnessAudit.lean",
                                "tools/historical_ironwood_monetary_mutants.py", "tools/historical_ironwood_nullifier_mutants.py",
                                "tools/historical_capture.py",
                                "tools/transition_cases.py", "tools/nullifier_cases.py",
