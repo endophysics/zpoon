@@ -332,6 +332,10 @@ fn nu62_orchard_receipt_context_controls(options:&Options,archive:&mut Archive,p
             modern_started=true;
         }
         progress.attempted_height=Some(row.height);progress.raw_sha256=Some(row.raw_sha256.clone());
+        if nu63.and_then(|height| height.checked_add(2)) == Some(row.height) {
+            nu63_v5_restriction_controls(archive, &mut candidate, profile, corpus, &row, &raw_hex)?;
+            continue;
+        }
         let (prepared,mut receipts)=candidate.prepare_execute(profile,&row,&raw_hex,corpus.manifest.received_at)?;
         require_outcome(&prepared,"prepared")?;
         ensure!(!receipts.is_empty() && receipts.iter().all(|receipt|receipt.get("ok")==Some(&Value::Bool(true))),
@@ -484,6 +488,58 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
     require_string(&repaired, "blockHash", &row.block_hash)?;
     archive.record(&json!({"kind":"receipt_protocol_nu63_activation","controls":checks,"repairResponse":repaired,
         "acceptedStateUnchangedDuringPoisons":true,"consensusNegativeEvidence":false}))
+}
+
+fn nu63_v5_restriction_controls(archive: &mut Archive, candidate: &mut Candidate, profile: &LoadedProfile,
+    corpus: &Corpus, row: &PrefixEntry, raw: &str) -> Result<()> {
+    let reply = candidate.project(raw)?;
+    require_outcome(&reply, "ok")?;
+    let original = reply.get("block").context("V5 restriction probe lacks its original block projection")?;
+    require_string(original, "hash", &row.block_hash)?;
+    require_string(original, "rawSha256", &row.raw_sha256)?;
+    let transactions = array(original, "transactions")?;
+    ensure!(transactions.len() == 2 && number(&transactions[1], "version")? == 5,
+        "V5 restriction probe needs the actual H422 V5 Orchard spend");
+    let ordinary = &transactions[1];
+    let orchard = ordinary.get("orchard").filter(|bundle| bundle.is_object())
+        .context("V5 restriction probe lacks an Orchard bundle")?;
+    let path = archive.root.join("snapshots/receipt-controls/v5-restriction");
+    let before = snapshot(&mut candidate.lean, &path.join("before"))?;
+    require_u64(&before.state, "height", u64::from(row.height) - 1)?;
+    require_string(&before.state, "tip", string(original, "parentHash")?)?;
+
+    let mut checks = Vec::with_capacity(2);
+    for (name, reason) in [("v5-orchard-inflow", "orchard_restricted"), ("v5-orchard-coinbase", "coinbase")] {
+        let mut supplied = original.clone();
+        if name == "v5-orchard-inflow" {
+            supplied["transactions"][1]["orchard"]["valueBalance"] = json!(-1);
+        } else {
+            let coinbase = &mut supplied["transactions"][0];
+            for field in ["version", "versionGroupId", "consensusBranchId", "overwintered", "authDigest"] {
+                coinbase[field] = ordinary.get(field).with_context(|| format!("original V5 lacks {field}"))?.clone();
+            }
+            let mut bundle = orchard.clone();
+            bundle["enableSpends"] = json!(false);
+            bundle["enableOutputs"] = json!(true);
+            bundle["valueBalance"] = json!(0);
+            coinbase["orchard"] = bundle;
+        }
+        let response = candidate.lean.call(&json!({"schemaVersion":2,"command":"prepare",
+            "block":supplied,"receivedAt":corpus.manifest.received_at}))?;
+        require_outcome(&response, "rejected")?;
+        require_string(&response, "stage", "prepare")?;
+        require_string(&response, "reasonCode", reason)?;
+        let after = snapshot(&mut candidate.lean, &path.join(name))?;
+        compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}-nonmutation.json")))?;
+        checks.push(json!({"name":name,"response":response,"after":after.receipt()}));
+    }
+
+    let repair = candidate.decide(profile, row, raw, corpus.manifest.received_at)?;
+    require_outcome(&repair.response, "accepted")?;
+    require_string(&repair.response, "blockHash", &row.block_hash)?;
+    archive.record(&json!({"kind":"receipt_protocol_nu63_v5_restrictions","lane":"receipt-controls-nu62",
+        "scope":"supplied-projection","original":row,"profileSha256":profile.sha256,"before":before.receipt(),
+        "controls":checks,"repairResponse":repair.response,"consensusNegativeEvidence":false}))
 }
 
 fn job_provenance(job:&Value)->Result<Value> {

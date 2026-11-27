@@ -894,7 +894,8 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
         "joinsplit_signature" | "zip215_legacy_auth" => (Some(2), None),
         "phgr_proof" => (Some(3), None),
         "sprout_groth16" => (Some(5), None),
-        "sapling_proof" | "sapling_spend_auth" | "sapling_binding" | "sapling_output_proof" => (Some(6), None),
+        "sapling_proof" | "sapling_spend_auth" | "sapling_binding" | "sapling_output_proof"
+            | "sapling_anchor_proof_binding" => (Some(6), None),
         "unknown_anchor" => (Some(8), None),
         "zero_ovk" => (Some(10), None),
         "orchard_proof" | "orchard_spend_auth" | "orchard_binding" | "orchard_wrong_circuit" => (Some(11), None),
@@ -1090,11 +1091,28 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
         };
         let ironwood_proof_length_diagnostics = (control.target == "ironwood_proof_length")
             .then(|| proof_length_diagnostic(&candidate, &references, "ironwood_proof_length")).transpose()?;
-        archive.record(&json!({"kind":"consensus_control","lane":lane,"control":control,"height":row.height,
+        let mut event = json!({"kind":"consensus_control","lane":lane,"control":control,"height":row.height,
             "candidate":candidate,"references":references,"orchardProofLengthDiagnostics":orchard_proof_length_diagnostics,
             "ironwoodProofLengthDiagnostics":ironwood_proof_length_diagnostics,
             "expectedConsensusNegative":true,"observedConsensusNegative":candidate.outcome=="rejected"
-                && references.iter().any(|reference| reference.get("outcome").and_then(Value::as_str)==Some("rejected"))}))?;
+                && references.iter().any(|reference| reference.get("outcome").and_then(Value::as_str)==Some("rejected"))});
+        if matches!(control.name.as_str(), "nu63-v6-sapling-known-anchor-proof-binding" | "nu63-mixed-ironwood-proof-invalid") {
+            let projection = candidate.projection.as_ref().context("targeted native control lacks a raw projection")?;
+            let (failure, earlier) = candidate.receipts.split_last().context("targeted native control did not prepare")?;
+            let code = if control.target == "sapling_anchor_proof_binding" { "sapling" } else { "ironwood" };
+            require_string(failure, "code", code)?;
+            ensure!(failure.get("ok").and_then(Value::as_bool) == Some(false)
+                && number(&failure["job"], "txIndex")? == 1
+                && earlier.iter().all(|receipt| receipt.get("ok").and_then(Value::as_bool) == Some(true)),
+                "targeted native control did not reach its first failed authorization job");
+            if code == "ironwood" {
+                ensure!(earlier.iter().any(|receipt| receipt.pointer("/job/kind").and_then(Value::as_u64) == Some(11)
+                    && receipt.pointer("/job/txIndex").and_then(Value::as_u64) == Some(1)),
+                    "mixed negative did not verify the same transaction's Orchard bundle first");
+            }
+            event["primitiveBoundary"] = json!({"blockHash":string(projection, "hash")?, "receipts":candidate.receipts});
+        }
+        archive.record(&event)?;
         ensure!(candidate.outcome=="rejected","control{} was not a candidate consensus rejection",control.name);
         require_control_target(control, &candidate)?;
         ensure!(references.iter().any(|response| {

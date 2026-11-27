@@ -130,14 +130,33 @@ theorem buildJobs_matches_canonical_plan (state : State) (block : Block) (era : 
   | sprout | overwinter | sapling | blossom | canopy | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | unsupportedNu7 =>
       simp [semanticBaseJob, baseJob, semanticAnchorTreesFor, anchorTreesFor, policy] <;> rfl
 
+/-- The executable constructor refines the independently stated complete
+source state once its compact target has yielded a work value. -/
+private theorem genesisState_sourceGenesisState (profile : Profile) (block : Block) (work : Nat)
+    (validWork : workFor block.nBits = some work) :
+    SourceGenesisState profile block (genesisState profile block work) := by
+  unfold SourceGenesisState genesisState
+  refine ⟨work, validWork, ?_⟩
+  simp [emptyOrchardState]
+
+private theorem genesisState_origin (profile : Profile) (block : Block) (work : Nat)
+    (deployment : validDeployment profile = true)
+    (identity : block.hash = profile.consensus.genesis.blockHash ∧
+      block.rawSha256 = profile.consensus.genesis.rawSha256 ∧ block.parentHash = Hash32.zero)
+    (validWork : workFor block.nBits = some work) :
+    GenesisOrigin profile block (genesisState profile block work) :=
+  ⟨rfl, rfl, rfl, identity.1, identity.2.1, identity.2.2, deployment,
+    genesisState_sourceGenesisState profile block work validWork⟩
+
 /-- Initialization can only materialize the local profile-bound genesis state.
 The statement contains no imported-state premise. -/
 theorem initializeGenesis_success_origin (profile : Profile) (block : Block) (receipt : Receipt)
     (state : State) (accepted : initializeGenesis profile block receipt = .ok state) :
     GenesisOrigin profile block state := by
-  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at accepted
-  repeat (any_goals (split at accepted <;> simp_all [GenesisOrigin, genesisState]))
-  all_goals subst_vars <;> simp_all [GenesisOrigin, genesisState]
+  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure] at accepted
+  repeat (any_goals (split at accepted <;> simp_all))
+  all_goals subst_vars
+  exact genesisState_origin profile block _ (by assumption) (by assumption) (by assumption)
 
 
 /-- Successful initialization is the sole base case of accepted provenance. -/
@@ -151,11 +170,11 @@ from a snapshot or provider response. -/
 theorem initializeGenesis_deferred_zero (profile : Profile) (block : Block) (receipt : Receipt)
     (state : State) (accepted : initializeGenesis profile block receipt = .ok state) :
     state.deferredValueBalance = 0 := by
-  obtain ⟨_profile, _height, _tip, _hash, _raw, _parent, _utxos, _sproutRoot, _sproutFrontier,
-    _sproutLeaves, _sproutNullifiers, _saplingRoot, _saplingFrontier, _saplingLeaves,
-    _saplingNullifiers, _orchard, _history, deferred, _prefix⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, sourceState⟩ :=
     initializeGenesis_success_origin profile block receipt state accepted
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _⟩ := sourceState
   exact deferred
+
 /-- The preparation result retains the actual parent state, candidate block,
 era selection, and the complete canonical primitive plan. -/
 theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt : Nat)

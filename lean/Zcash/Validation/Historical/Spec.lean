@@ -550,22 +550,45 @@ def CanonicalNativePlan (state : State) (block : Block) (era : Era)
 def CanonicalPlan (prepared : Prepared) : Prop :=
   prepared.jobs = CanonicalNativePlan prepared.before prepared.block prepared.era prepared.scriptContexts
 
-/-- A successful initialization starts from profile-projected empty indexes; no
-state/snapshot argument exists in this specification. -/
+/-- The complete local state determined by a profile-bound genesis block.
+This is intentionally declarative: it does not call `genesisState` or
+`initializeGenesis`, so executable initialization remains a refinement of an
+independent source relation. -/
+def SourceGenesisState (profile : Profile) (block : Block) (state : State) : Prop :=
+  let sprout : TreeState := {
+    root := profile.consensus.genesis.emptySproutRoot
+    frontier := profile.consensus.genesis.emptySproutFrontier
+    leafCount := 0
+  }
+  let sapling : TreeState := {
+    root := profile.consensus.genesis.emptySaplingRoot
+    frontier := profile.consensus.genesis.emptySaplingFrontier
+    leafCount := 0
+  }
+  ∃ work, workFor block.nBits = some work ∧
+    state.chainWork = work ∧
+      state.headers = #[{ hash := block.hash, time := block.time, nBits := block.nBits, work }] ∧
+        state.utxos = ∅ ∧
+          state.sprout.current = sprout ∧
+            state.sprout.anchors = (∅ : Std.TreeMap Hash32 TreeState).insert sprout.root sprout ∧
+              state.sprout.nullifiers = ∅ ∧ state.sprout.valueBalance = 0 ∧
+                state.sapling.active = false ∧ state.sapling.current = sapling ∧
+                  state.sapling.anchors = (∅ : HashSet).insert sapling.root sapling.root ∧
+                    state.sapling.nullifiers = ∅ ∧ state.sapling.valueBalance = 0 ∧
+                      state.orchard = emptyOrchardState ∧ state.ironwood = emptyOrchardState ∧
+                        state.history = none ∧ state.transparentValueBalance = 0 ∧
+                          state.deferredValueBalance = 0 ∧
+                            state.prefix = (∅ : Std.TreeMap Nat PrefixEntry).insert 0
+                              { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 }
+
+/-- A complete independent source genesis. Its state fields, initial indexes,
+header/work record, and deployment condition are all fixed by the source
+profile and block rather than by an imported snapshot. -/
 def GenesisOrigin (profile : Profile) (block : Block) (state : State) : Prop :=
   state.profile = profile ∧ state.height = 0 ∧ state.tip = block.hash ∧
     block.hash = profile.consensus.genesis.blockHash ∧
       block.rawSha256 = profile.consensus.genesis.rawSha256 ∧ block.parentHash = Hash32.zero ∧
-        state.utxos = ∅ ∧ state.sprout.current.root = profile.consensus.genesis.emptySproutRoot ∧
-          state.sprout.current.frontier = profile.consensus.genesis.emptySproutFrontier ∧
-            state.sprout.current.leafCount = 0 ∧ state.sprout.nullifiers = ∅ ∧
-              state.sapling.current.root = profile.consensus.genesis.emptySaplingRoot ∧
-                state.sapling.current.frontier = profile.consensus.genesis.emptySaplingFrontier ∧
-                  state.sapling.current.leafCount = 0 ∧ state.sapling.nullifiers = ∅ ∧
-                    state.orchard = emptyOrchardState ∧ state.history = none ∧
-                      state.deferredValueBalance = 0 ∧ state.prefix = (∅ : Std.TreeMap Nat PrefixEntry).insert 0
-                        { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 } ∧
-                        state.ironwood = emptyOrchardState
+        validDeployment profile = true ∧ SourceGenesisState profile block state
 
 /-- An accepted state has exactly one appended raw identity, bound to the
 prepared candidate's parent. -/

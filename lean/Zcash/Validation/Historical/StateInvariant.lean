@@ -732,10 +732,9 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
     cases checked : validDeployment profile with
     | true => rfl
     | false => simp [initializeGenesis, require, checked, bind, Except.bind] at success
-  obtain ⟨sameProfile, _height, _tip, _hash, _raw, _parent, empty, _sproutRoot, _sproutFrontier,
-    _sproutLeaves, _sproutNullifiers, _saplingRoot, _saplingFrontier, _saplingLeaves,
-    _saplingNullifiers, _orchard, _history, deferredZero, _prefix, _ironwood⟩ :=
+  obtain ⟨sameProfile, _, _, _, _, _, _, sourceState⟩ :=
     initializeGenesis_success_origin profile block receipt state success
+  obtain ⟨_, _, _, _, empty, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredZero, _⟩ := sourceState
   have orchardEmpty := initializeGenesis_orchard_empty profile block receipt state success
   have ironwoodEmpty := initializeGenesis_ironwood_empty profile block receipt state success
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩

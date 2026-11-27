@@ -54,6 +54,9 @@ CONTROL_SCRIPTS = {
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
                                "tools/historical_policy.py", "lean/Tests/HistoricalSourceDomain.lean",
+                               "tools/historical_genesis_mutants.py", "lean/Tests/HistoricalGenesisMutationControls.lean",
+                               "tools/historical_ironwood_monetary_mutants.py", "tools/historical_ironwood_nullifier_mutants.py",
+                               "tools/historical_capture.py",
                                "tools/transition_cases.py", "tools/nullifier_cases.py",
                                "tools/historical_nullifier_reference.py",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
@@ -240,7 +243,7 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
     nu5_blocks, nu5_states, nu5_handoff, nu5_comparisons, nu5_controls_seen = {}, {}, {}, {}, {}
     nu6_handoff = {}
     capability_controls, nu62_receipt_poisons, nu62_receipt_context = set(), {}, None
-    nu63_pool_binding, nu63_activation_binding = None, None
+    nu63_pool_binding, nu63_activation_binding, nu63_v5_binding = None, None, None
     with (work / "events.jsonl").open("rb") as events:
         for archive_order, line in enumerate(events):
             event = json.loads(line)
@@ -299,6 +302,10 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
             if kind == "receipt_protocol_nu63_activation":
                 require(nu63_activation_binding is None, "duplicate NU6.3 activation receipt observation")
                 nu63_activation_binding = event
+                failure_controls.update(row["name"] for row in event["controls"])
+            if kind == "receipt_protocol_nu63_v5_restrictions":
+                require(nu63_v5_binding is None, "duplicate NU6.3 V5 supplied-projection worker observation")
+                nu63_v5_binding = event
                 failure_controls.update(row["name"] for row in event["controls"])
             if kind == "io_progress" and event["height"] == end:
                 compact_end = event["blockHash"]
@@ -421,12 +428,14 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
         details["nu62Ledger"], details["nu62BoundEvidence"] = ledger, bound
     if nu63_lane:
         require(nu63_policy is not None, "NU6.3 history lacks bound deployment observations")
-        families, ledger, bound = qualify_nu63_ledger(
+        families, ledger, bound, omissions = qualify_nu63_ledger(
             work, nu5_blocks, nu5_comparisons, nu5_controls_seen, nu63_policy,
-            corpus_manifest["profileSha256"], nu63_pool_binding, nu63_activation_binding)
+            corpus_manifest["profileSha256"], nu63_pool_binding, nu63_activation_binding, nu63_v5_binding)
         details.update(families)
         details["nu63Ledger"], details["nu63BoundEvidence"] = ledger, bound
         details["nu63ActivationReceiptControls"] = nu63_activation_binding
+        details["nu63V5WorkerProbes"] = nu63_v5_binding
+        details["nu63ReviewOmissionRejections"] = omissions
     return end + 1 + len(controls) + len(capability_controls) + len(fuzz) + len(failure_controls), details
 
 
@@ -880,6 +889,10 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             if spec.get("corpus") in ("nu6", "nu62", "nu63") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-modern-primitives.stdin.raw", "frames/primary-modern-primitives.jsonl"))
+            if spec.get("corpus") == "nu63" and full:
+                evidence.extend(identity(runtime / path) for path in (
+                    "inputs/corpus/controls.index.jsonl", "logs/primary-lean.stdin.raw",
+                    "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
             if spec.get("corpus") in ("nu5", "nu5-sprout") and full:
                 evidence.append(identity(runtime / "logs/primary-modern-primitives.stdout.raw"))
                 for component in ("orchardAnchors", "orchardNullifiers"):

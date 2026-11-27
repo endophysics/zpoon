@@ -1,7 +1,6 @@
 """Isolated native operators for original-job authorization and profile admission."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -10,6 +9,8 @@ import shutil
 import time
 from typing import Any
 
+from historical_capture import SessionCapture, records
+from historical_nu63_evidence import MIXED_PROOF_CONTROL
 from historical_policy import MAINNET_FUNDING_INITIALIZATIONS, MAINNET_PROFILE, check_mainnet_funding_initialization
 from historical_mutation import Edit, InvalidMutation, frozen_paths, isolated_rust, run_bounded, unchanged
 from observations import identity, sha256, source_closure
@@ -18,6 +19,8 @@ from source_identity import verify_vendor
 
 
 SOURCE = "crates/offline-native/src/historical/nu5_primitives.rs"
+ACCEPT_TO_REJECT = "baseline-acceptance-to-mutant-rejection"
+REJECT_TO_ACCEPT = "baseline-rejection-to-mutant-acceptance"
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,8 @@ class Experiment:
     failure_code: str
     scope: str
     edit: Edit
+    direction: str = ACCEPT_TO_REJECT
+    control: str | None = None
 
 
 V4 = Experiment(
@@ -113,7 +118,23 @@ IRONWOOD_RECOVERY = Experiment(
          "                &orchard::note_encryption::OrchardDomain::for_action(action),\n"),
 )
 
-NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY)
+IRONWOOD_WHOLE_BUNDLE = Experiment(
+    "native-nu63-ironwood-verifies-whole-orchard-bundle", "configured-regtest-nu63",
+    "obligation:nu63:ironwood-separate-state-and-recovery-domain", 424, 15, 1, "ironwood",
+    "genuine-configured-nu63-mixed-invalid-ironwood-after-valid-orchard",
+    Edit(SOURCE, "    fn verify_action_bundle(",
+         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
+         """        let verification_bundle = match (pool, transaction.orchard_bundle()) {
+            (ActionPool::Ironwood, Some(orchard)) => orchard,
+            _ => bundle,
+        };
+        let item = zebra_consensus::halo2::Item::new(verification_bundle.clone(), sighash);
+"""),
+    direction=REJECT_TO_ACCEPT, control=MIXED_PROOF_CONTROL,
+)
+
+NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY,
+                      IRONWOOD_WHOLE_BUNDLE)
 
 MAINNET_FUNDING_CAP = "native-mainnet-funding-old-cap"
 MAINNET_FUNDING_CAP_EDIT = Edit(
@@ -174,66 +195,62 @@ def _index(corpus: Path, experiment: Experiment) -> tuple[dict, dict, Path]:
     return row, parent, raw
 
 
-def _event_receipt(events: Path, row: dict, parent: dict, profile_sha256: str, experiment: Experiment) -> dict:
-    matches = []
-    for event in _json_lines(events):
-        if event.get("kind") != "block" or event.get("lane") != "primary" or event.get("height") != experiment.height:
-            continue
-        observation = event.get("acceptedLedgerObservation")
-        if not isinstance(observation, dict):
-            continue
-        for receipt in observation.get("primitiveReceipts", ()):
-            job = receipt.get("job") if isinstance(receipt, dict) else None
-            if isinstance(job, dict) and job.get("kind") == experiment.kind and job.get("txIndex") == experiment.tx_index:
-                matches.append(receipt)
-    require(len(matches) == 1, f"fresh events do not bind one accepted H{experiment.height} kind-{experiment.kind} job")
-    receipt = matches[0]
+def _control_input(corpus: Path, parent: dict, experiment: Experiment) -> tuple[dict, Path]:
+    controls = [row for row in _json_lines(corpus / "controls.index.jsonl") if row.get("name") == experiment.control]
+    require(len(controls) == 1, f"corpus lacks one {experiment.control} raw control")
+    control = controls[0]
+    require(control["parentHeight"] == experiment.height - 1 and control["parentHash"] == parent["blockHash"]
+            and control["target"] == "ironwood_proof" and control["targetedNativeKind"] == experiment.kind,
+            "mixed native control is not bound to the exact accepted parent and proof boundary")
+    source = corpus / control["path"]
+    raw = source.resolve(strict=True)
+    require(raw.is_relative_to(corpus.resolve(strict=True)) and raw.is_file() and not source.is_symlink()
+            and sha256(raw) == control["rawSha256"], "mixed native control does not bind its original raw bytes")
+    return control, raw
+
+
+def _event_receipts(events: list[dict], row: dict, parent: dict, profile_sha256: str,
+                    experiment: Experiment, *, control: dict | None = None) -> tuple[dict, list[dict]]:
+    matching = [event for event in events if event.get("lane") == "primary" and event.get("height") == experiment.height
+                and (event.get("kind") == "block" if control is None else
+                     event.get("kind") == "consensus_control" and event.get("control", {}).get("name") == control["name"])]
+    require(len(matching) == 1, f"fresh events do not bind one H{experiment.height} native candidate")
+    event = matching[0]
+    if control is None:
+        require(event["candidate"]["outcome"] == "accepted" and event["rawSha256"] == row["rawSha256"]
+                and event["blockHash"] == row["blockHash"], "fresh events selected a different accepted original")
+        receipts = event["acceptedLedgerObservation"]["primitiveReceipts"]
+        block = row["blockHash"]
+    else:
+        require(event["control"] == control and event["observedConsensusNegative"] is True
+                and event["candidate"]["failedNativeKind"] == experiment.kind
+                and event["candidate"]["response"] ==
+                    {"schemaVersion": 2, "outcome": "rejected", "stage": "finalize", "reasonCode": "native_invalid"}
+                and len(event["references"]) == 1 and event["references"][0]["outcome"] == "rejected",
+                "mixed raw candidate was not rejected at the frozen native boundary")
+        receipts = event["primitiveBoundary"]["receipts"]
+        block = event["primitiveBoundary"]["blockHash"]
+    selected = [receipt for receipt in receipts if
+                (receipt["job"]["kind"], receipt["job"]["txIndex"]) == (experiment.kind, experiment.tx_index)]
+    require(len(selected) == 1, f"fresh events do not bind one kind-{experiment.kind} job")
+    receipt = selected[0]
+    if control is None:
+        require(all(item["ok"] is True and item["code"] == "ok" for item in receipts),
+                "prerequisite native execution was not successful")
+    else:
+        require(receipt == receipts[-1] and receipt == _failure_receipt(receipt, experiment)
+                and all(item["ok"] is True and item["code"] == "ok" for item in receipts[:-1])
+                and any((item["job"]["kind"], item["job"]["txIndex"]) == (11, experiment.tx_index)
+                        and item["proofs"] == 1 and item["spendSignatures"] == 2 for item in receipts[:-1]),
+                "reverse experiment requires the first failure at Ironwood after successful Orchard authorization")
     job = receipt["job"]
-    require(receipt.get("ok") is True and receipt.get("code") == "ok", "prerequisite native job was not successful")
-    require(job.get("height") == experiment.height and job.get("kind") == experiment.kind
-            and job.get("txIndex") == experiment.tx_index and job.get("joinSplitIndex") == 0
-            and job.get("blockHash") == row["blockHash"]
-            and job.get("parentHash") == parent["blockHash"] and job.get("rawSha256") == row["rawSha256"]
-            and job.get("profileSha256") == profile_sha256 and job.get("previousOutputs") == []
-            and job.get("sproutFrontier") == "" and job.get("saplingFrontier") == "" and job.get("sproutAnchorTrees") == [],
+    require(job["height"] == experiment.height and job["joinSplitIndex"] == 0
+            and job["blockHash"] == block and job["parentHash"] == parent["blockHash"]
+            and job["rawSha256"] == (row if control is None else control)["rawSha256"]
+            and job["profileSha256"] == profile_sha256 and job["previousOutputs"] == []
+            and job["sproutFrontier"] == "" and job["saplingFrontier"] == "" and job["sproutAnchorTrees"] == [],
             "genuine job does not bind the exact accepted primitive context")
-    return receipt
-
-
-def _request_frames(wire: Path, frames: Path, raw: Path, expected: dict) -> tuple[bytes, bytes, bytes, dict]:
-    """Select byte-for-byte original project/execute/close requests and bind their capture frames."""
-    raw_hex = raw.read_bytes().hex()
-    lines = wire.read_bytes().splitlines(keepends=True)
-    parsed = []
-    offset = 0
-    for number, line in enumerate(lines, 1):
-        require(line.endswith(b"\n") and not line.endswith(b"\r\n"), f"wire has non-canonical line {number}")
-        value = json.loads(line[:-1])
-        require(isinstance(value, dict), f"wire line {number} is not an object")
-        parsed.append((offset, line, value))
-        offset += len(line)
-    project_execute = []
-    for index, (_, line, request) in enumerate(parsed[:-1]):
-        if request.get("command") != "project" or request.get("rawBlock") != raw_hex:
-            continue
-        _, execute_line, execute = parsed[index + 1]
-        jobs = execute.get("jobs") if execute.get("command") == "execute" else None
-        if isinstance(jobs, list) and jobs.count(expected["job"]) == 1:
-            project_execute.append((line, execute_line, jobs))
-    require(len(project_execute) == 1, "actual primitive wire lacks one adjacent project/execute exchange for the selected job")
-    closes = [line for _, line, request in parsed if request == {"schemaVersion": 2, "command": "close"}]
-    require(len(closes) == 1, "actual primitive wire lacks one canonical close frame")
-    project, execute, jobs = project_execute[0]
-
-    captured = _json_lines(frames)
-    requested = {(frame.get("offset"), frame.get("bytes"), frame.get("sha256"))
-                 for frame in captured if frame.get("direction") == "request"}
-    for offset, line, _ in parsed:
-        if line in (project, execute, closes[0]):
-            payload = line[:-1]
-            require((offset, len(payload), hashlib.sha256(payload).hexdigest()) in requested,
-                    "actual primitive frame capture does not bind selected wire bytes")
-    return project, execute, closes[0], {"requestCount": len(jobs), "targetIndex": jobs.index(expected["job"])}
+    return receipt, receipts
 
 
 def _provider_argv(program: Path, profile: Path, prefix: Path, fhs: Path | None) -> list[str]:
@@ -283,7 +300,7 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
         require(tx.get("version") == 5 and tx.get("consensusBranchId") == 0x37A5165B
                 and isinstance(orchard, dict) and orchard["enableSpends"] and not orchard["enableCrossAddress"],
                 "selected H422 job does not bind the restricted post-NU6.3 V5 bundle")
-    elif experiment == IRONWOOD_ANCHOR:
+    elif experiment in (IRONWOOD_ANCHOR, IRONWOOD_WHOLE_BUNDLE):
         orchard, ironwood = tx.get("orchard"), tx.get("ironwood")
         require(tx.get("version") == 6 and tx.get("consensusBranchId") == 0x37A5165B
                 and isinstance(orchard, dict) and isinstance(ironwood, dict)
@@ -307,6 +324,18 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
     require(len(matches) == 1, "primitive response did not reach exactly one target native receipt")
     target_index, target = matches[0]
     return responses[0], {"receipts": receipts, "targetIndex": target_index, "target": target}
+
+
+def _require_ordered_execution(execution: dict, jobs: list[dict]) -> None:
+    receipts = execution["receipts"]
+    require([receipt["job"] for receipt in receipts] == jobs[:len(receipts)]
+            and all(receipt["ok"] is True and receipt["code"] == "ok" for receipt in receipts[:-1]),
+            "native provider reordered jobs or did work after a failure")
+    if receipts[-1]["ok"] is True:
+        require(len(jobs) == len(receipts) and receipts[-1]["code"] == "ok",
+                "native provider reported success without the complete frozen plan")
+    else:
+        require(receipts[-1]["ok"] is False, "native provider did not report a boolean result")
 
 
 def _build_candidate(candidate: Path, target: Path, reference: Path, output: Path, commands: list[dict]) -> Path:
@@ -421,14 +450,19 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
     All paths are explicit because callers must derive and identity-bind them from the current stage; this
     function rejects absent evidence rather than reconstructing it from a historical artifact.
     """
+    reverse = experiment.direction == REJECT_TO_ACCEPT
+    require(experiment.direction in (ACCEPT_TO_REJECT, REJECT_TO_ACCEPT) and reverse == (experiment.control is not None),
+            "native mutation direction disagrees with the selected witness")
+    success = {"ok": True, "code": "ok", "kind": experiment.kind}
+    failure = {"ok": False, "code": experiment.failure_code, "kind": experiment.kind}
     row: dict[str, Any] = {
         "id": experiment.id,
         "domain": "transition",
         "class": "native-boundary",
         "obligation": experiment.obligation,
         "observationLevel": "genuine-native",
-        "expected": {"baseline": {"ok": True, "code": "ok", "kind": experiment.kind},
-                     "candidate": {"ok": False, "code": experiment.failure_code, "kind": experiment.kind}},
+        "direction": experiment.direction,
+        "expected": {"baseline": failure if reverse else success, "candidate": success if reverse else failure},
         "commands": [],
     }
     started = time.monotonic()
@@ -441,6 +475,7 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
         reference = reference.resolve(strict=True)
         wire = wire.resolve(strict=True)
         frames = frames.resolve(strict=True)
+        observed_stdout = wire.with_name(wire.name.removesuffix(".stdin.raw") + ".stdout.raw").resolve(strict=True)
         events = events.resolve(strict=True)
         if fhs is not None:
             fhs = fhs.resolve(strict=True)
@@ -464,24 +499,55 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
             "inputFiles": _stage_bound(stage, input_files, "evidence"),
             "reference": _stage_bound(stage, reference, "executables", executable=True),
             "wire": _stage_bound(stage, wire, "evidence"),
+            "stdout": _stage_bound(stage, observed_stdout, "evidence"),
             "frames": _stage_bound(stage, frames, "evidence"),
             "events": _stage_bound(stage, events, "evidence"),
         }
         pin = json.loads((root / "requirements/vendor-zebra.json").read_bytes())
         verify_vendor(root, pin["revision"])
-        prefix_row, parent, raw = _index(corpus, experiment)
+        prefix_row, parent, original = _index(corpus, experiment)
+        frozen = [profile, corpus_prefix, runtime_prefix, input_files, original, reference, wire, observed_stdout,
+                  frames, events, root / SOURCE, root / "rust-toolchain.toml", root / "requirements/vendor-zebra.json"]
+        raw, control = original, None
+        if reverse:
+            original_controls = corpus / "controls.index.jsonl"
+            runtime_controls = events.parent / "inputs/corpus/controls.index.jsonl"
+            bound["controlsIndex"] = _stage_bound(stage, original_controls, "inputs")
+            bound["runtimeControlsIndex"] = _stage_bound(stage, runtime_controls, "evidence")
+            require(bound["controlsIndex"]["sha256"] == bound["runtimeControlsIndex"]["sha256"],
+                    "runtime used a different control inventory")
+            control, raw = _control_input(corpus, parent, experiment)
+            frozen.extend((original_controls, runtime_controls, raw))
+        input_inventory = _json_lines(input_files)
+        raw_entries = [(original, prefix_row)] if control is None else [(original, prefix_row), (raw, control)]
+        for selected_path, entry in raw_entries:
+            selected = identity(selected_path)
+            require({"path": f"inputs/corpus/{entry['path']}", "bytes": selected["bytes"],
+                     "sha256": selected["sha256"]} in input_inventory,
+                    "fresh runtime input inventory does not bind the selected raw block")
         bound["rawBlock"] = identity(raw)
-        require(any(item == {"path": f"inputs/corpus/{prefix_row['path']}", "bytes": bound["rawBlock"]["bytes"],
-                            "sha256": bound["rawBlock"]["sha256"]} for item in _json_lines(input_files)),
-                "fresh runtime input inventory does not bind the selected raw block")
-        expected = _event_receipt(events, prefix_row, parent, profile_sha256, experiment)
-        project, execute, close, selection = _request_frames(wire, frames, raw, expected)
+        captured_events = _json_lines(events)
+        expected, observed_receipts = _event_receipts(captured_events, prefix_row, parent, profile_sha256, experiment,
+                                                      control=control)
+        if reverse:
+            repaired, _ = _event_receipts(captured_events, prefix_row, parent, profile_sha256, experiment)
+            require((repaired["proofs"], repaired["spendSignatures"], repaired["bindingSignatures"]) == (1, 1, 1),
+                    "healthy original does not distinguish Ironwood and Orchard receipt counts")
+            mutated_expected = {**repaired, "job": expected["job"]}
+            bound["healthyRawBlock"] = identity(original)
+        else:
+            mutated_expected = _failure_receipt(expected, experiment)
+        selected, selected_stdout, captured = SessionCapture(wire, observed_stdout, frames).native_exchange(
+            raw.read_bytes(), expected["job"])
+        request_plan = records(selected)[1]["jobs"]
         selected_wire = output / f"h{experiment.height}-{experiment.failure_code}-wire.jsonl"
-        selected_wire.write_bytes(project + execute + close)
+        selected_wire.write_bytes(selected)
         row.update(inputs=bound, sourceFile=identity(root / SOURCE), selectedWire=identity(selected_wire),
-                   selectedJob=expected["job"], expectedReceipt=expected, wireSelection=selection)
-        frozen = frozen_paths([profile, corpus_prefix, runtime_prefix, input_files, raw, reference, wire, frames, events,
-                               root / SOURCE, root / "rust-toolchain.toml", root / "requirements/vendor-zebra.json"])
+                   selectedJob=expected["job"], expectedReceipt=expected, expectedMutantReceipt=mutated_expected,
+                   wireSelection={"requestCount": len(request_plan), "targetIndex": request_plan.index(expected["job"]),
+                                  "frames": captured},
+                   acceptedParent=parent)
+        frozen = frozen_paths(frozen)
         require(unchanged(frozen), "native mutation inputs changed before build")
 
         baseline_argv = _provider_argv(reference, profile, prefix, fhs)
@@ -491,7 +557,10 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
         require(baseline_status == 0, f"baseline primitive provider exited {baseline_status}")
         baseline_responses = _responses(baseline_stdout, "baseline")
         baseline_projection, baseline_execution = _execute_responses(baseline_responses, expected, experiment)
-        require(baseline_execution["target"] == expected, "baseline did not reproduce the exact successful native receipt")
+        _require_ordered_execution(baseline_execution, request_plan)
+        require(baseline_responses == records(selected_stdout) and baseline_execution["target"] == expected
+                and baseline_execution["receipts"] == observed_receipts,
+                "baseline did not reproduce the exact captured authorization outcome")
         row["baseline"] = {"executable": bound["reference"], "stdout": identity(baseline_stdout),
                            "projection": baseline_projection, "execution": baseline_execution}
 
@@ -507,13 +576,16 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
             mutant_responses = _responses(mutant_stdout, "candidate")
             mutant_projection, mutant_execution = _execute_responses(mutant_responses, expected, experiment)
             require(mutant_projection == baseline_projection, "candidate changed projection before authorization")
+            _require_ordered_execution(mutant_execution, request_plan)
             target_index = mutant_execution["targetIndex"]
             target_receipt = mutant_execution["target"]
-            if target_receipt == _failure_receipt(expected, experiment):
-                require(target_index == len(mutant_execution["receipts"]) - 1,
-                        "candidate reached a later primitive after the expected authorization failure")
-                require(mutant_execution["receipts"][:target_index] == baseline_execution["receipts"][:target_index],
-                        "candidate failed before the selected native authorization primitive")
+            if target_receipt == mutated_expected:
+                require(target_index == baseline_execution["targetIndex"]
+                        and mutant_execution["receipts"][:target_index] == baseline_execution["receipts"][:target_index],
+                        "candidate changed earlier jobs instead of the selected authorization primitive")
+                if reverse:
+                    require(all(item["ok"] is True and item["code"] == "ok" for item in mutant_execution["receipts"]),
+                            "candidate did not complete the genuine mixed proof plan")
                 candidate_outcome = "behavioral-kill"
             elif target_receipt == expected:
                 require(mutant_responses == baseline_responses,

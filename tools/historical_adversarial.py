@@ -12,6 +12,9 @@ import time
 
 import historical_cases
 import historical_nullifier_reference as nullifier_comparison
+from historical_genesis_mutants import GENESIS_OPERATORS
+from historical_ironwood_monetary_mutants import IRONWOOD_MONETARY
+from historical_ironwood_nullifier_mutants import IRONWOOD_NULLIFIERS
 from historical_mutation import (
     InvalidMutation, build_lean, classify_error, frozen_paths, isolated_lean, run_bounded, unchanged,
 )
@@ -150,7 +153,13 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
            "fileAndDeclaration": [(edit.path, edit.declaration) for edit in operator.edits], "commands": commands}
     started = time.monotonic()
     try:
-        baseline_value, baseline_detail = _witness(baseline, operator, baseline=True, capsule=capsule)
+        if operator.probe == "source":
+            require(operator.proof_only and operator.source_obligation and operator.proof and operator.proof_rejection,
+                    "source-only mutation lacks an independent proof or obligation")
+            baseline_value, baseline_detail = None, {"scope": "source-only", "checkedProof": baseline,
+                                                      "obligation": operator.source_obligation}
+        else:
+            baseline_value, baseline_detail = _witness(baseline, operator, baseline=True, capsule=capsule)
         obligation = baseline_detail.get("obligation")
         if obligation is None:
             if operator.probe == "policy":
@@ -164,9 +173,9 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                 obligation = "operation:accounting:historical-checked-pool-prefix"
         row.update(baseline=baseline_detail, expectedWrong=operator.wrong, obligation=obligation)
         require(unchanged(fixed), "frozen experiment inputs changed before mutation")
-        target = TARGETS[operator.probe]
         with isolated_lean(root, directory, operator.edits, row) as candidate:
             if not operator.proof_only:
+                target = TARGETS[operator.probe]
                 _, _, status = build_lean(candidate, directory, target, commands, seconds=limits.build_seconds,
                                           memory_mib=limits.memory_mib, check=False)
                 if status != 0:
@@ -272,14 +281,16 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     commands: list[dict] = []
     programs, baselines, snapshot = {}, {}, {}
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
-    frozen.extend(root / "tools" / file for file in ("historical_adversarial.py", "historical_mutants.py",
-                                                       "historical_policy.py", "historical_pool_fold.py"))
+    frozen.extend(root / "tools" / file for file in (
+        "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
+        "historical_genesis_mutants.py", "historical_ironwood_monetary_mutants.py", "historical_ironwood_nullifier_mutants.py",
+    ))
     if reference is not None:
         frozen.append(reference)
     if nullifier_reference is not None:
         frozen.extend((nullifier_reference, Path(nullifier_comparison.__file__)))
     case_rows, model_only, capsules = {}, {}, {}
-    groups = {op.probe for op in selected}
+    groups = {op.probe for op in selected if op.probe != "source"}
     if cases is not None:
         historical_cases.validate_obligations(root, cases)
         groups.add("neutral")
@@ -308,8 +319,12 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         for test in ("observation_controls.py", "adversarial_controls.py"):
             run_bounded(root, work, test, [sys.executable, "-B", str(root / "tests" / test)], commands,
                         seconds=limits.case_seconds, memory_mib=limits.memory_mib)
+    checked_proofs = {}
     for proof in sorted(proof_targets):
-        build_lean(root / "lean", work, proof, commands, seconds=limits.build_seconds, memory_mib=limits.memory_mib)
+        _, stdout, _ = build_lean(root / "lean", work, proof, commands, seconds=limits.build_seconds,
+                                 memory_mib=limits.memory_mib)
+        checked_proofs[proof] = identity(stdout)
+        fixed.append(checked_proofs[proof])
     for group in sorted(groups):
         target = TARGETS[group]
         build_lean(root / "lean", work, target, commands, seconds=limits.build_seconds, memory_mib=limits.memory_mib)
@@ -362,7 +377,8 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         fixed.extend((input_file, stdout, comparison_source["pin"], *comparison_source["files"]))
     require(unchanged(fixed), "reference, input, or baseline identity changed during setup")
     results = [experiment(root, work, operator,
-                          witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe],
+                          (checked_proofs[operator.proof] if operator.probe == "source" else
+                           witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]),
                           fixed, limits, capsules.get(operator.witness) if operator.probe == "neutral" else None)
                for operator in selected]
     for group, binary in programs.items():
@@ -375,7 +391,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
 
 def operators() -> tuple[Operator, ...]:
     selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS
-                + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED))
+                + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED) + GENESIS_OPERATORS + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
     require(len({op.name for op in selected}) == len(selected), "duplicate semantic operator")
     return selected
 

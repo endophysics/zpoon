@@ -1,11 +1,13 @@
 """Check the continuous NU6.3 originals, bound native jobs, and compared ledger."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import reduce
 from hashlib import blake2b, sha256
 from pathlib import Path
 
+from historical_capture import SessionCapture, records
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import BALANCES, assert_bound_receipts, claim_value, compared
 from observations import identity
@@ -18,6 +20,10 @@ HISTORY_PERSONALIZATION = b"ZcashHistory" + BRANCH.to_bytes(4, "little")
 # ZIP-224 empty depth-32 Sinsemilla root in history's little-endian order.
 EMPTY_IRONWOOD_ROOT = bytes.fromhex("2fd8e51a03d9bbe2dd809831b1497aeb68a6e37ddf707ced4aa2d8dff13529ae")[::-1]
 CAPABILITY_CONTROLS = {"nu7-actual-boundary", "nu7-false-claimed-height"}
+SAPLING_SPEND_HEIGHT = 429
+SAPLING_ANCHOR_CONTROL = "nu63-v6-sapling-known-anchor-proof-binding"
+MIXED_PROOF_CONTROL = "nu63-mixed-ironwood-proof-invalid"
+V5_RESTRICTIONS = {"v5-orchard-inflow": "orchard_restricted", "v5-orchard-coinbase": "coinbase"}
 # Expected first candidate boundary, not a classification inferred from the
 # fixture manifest or from the reference's prose diagnostic.
 CONTROLS = {
@@ -31,6 +37,7 @@ CONTROLS = {
     "nu63-v5-wrong-wire-branch": (422, "nu6_3_branch_id", "prepare", "transaction_version", None),
     "nu63-stale-history-carry": (422, "history_carry", "finalize", "commitment", None),
     "nu63-orchard-proof-invalid": (424, "orchard_proof", "finalize", "native_invalid", 11),
+    MIXED_PROOF_CONTROL: (424, "ironwood_proof", "finalize", "native_invalid", 15),
     "nu63-orchard-proof-short": (424, "orchard_proof_length", "parse", "non_canonical_block", None),
     "nu63-orchard-proof-long": (424, "orchard_proof_length", "parse", "non_canonical_block", None),
     "nu63-mixed-ironwood-proof-short": (424, "ironwood_proof_length", "parse", "non_canonical_block", None),
@@ -40,6 +47,7 @@ CONTROLS = {
     "nu63-v6-invalid-version-group": (425, "nu63_version_group", "parse", "non_canonical_block", None),
     "nu63-v6-missing-ironwood-count": (425, "nu63_conditional_fields", "parse", "non_canonical_block", None),
     "nu63-ironwood-double-spend": (427, "duplicate_nullifier", "prepare", "duplicate_nullifier", None),
+    SAPLING_ANCHOR_CONTROL: (SAPLING_SPEND_HEIGHT, "sapling_anchor_proof_binding", "finalize", "native_invalid", 6),
     "nu63-v6-wrong-wire-branch": (424, "nu6_3_branch_id", "parse", "non_canonical_block", None),
 }
 
@@ -170,7 +178,8 @@ def _verify_history_v3(peaks: list, history: dict, state: dict, header: bytes, h
 
 def _require_controls(work: Path, controls: dict, blocks: dict, comparisons: dict, projections: dict,
                       receipts: dict, profile: str, evidence: list[dict]) -> None:
-    require(CONTROLS.keys() | CAPABILITY_CONTROLS <= controls.keys(), "missing mandatory NU6.3 control")
+    missing = (CONTROLS.keys() | CAPABILITY_CONTROLS) - controls.keys()
+    require(not missing, f"missing mandatory NU6.3 controls: {sorted(missing)}")
     for name in (*CONTROLS, *sorted(CAPABILITY_CONTROLS)):
         event = controls[name]
         control = event["control"]
@@ -217,6 +226,21 @@ def _require_controls(work: Path, controls: dict, blocks: dict, comparisons: dic
         if native is not None:
             require(jobs and jobs[-1]["job"]["kind"] == native and jobs[-1]["ok"] is False
                     and all(job["ok"] for job in jobs[:-1]), f"{name}: missed the targeted native job")
+        if name in (SAPLING_ANCHOR_CONTROL, MIXED_PROOF_CONTROL):
+            expected = "sapling" if name == SAPLING_ANCHOR_CONTROL else "ironwood"
+            require(projection is not None and event["primitiveBoundary"] == {"blockHash": projection["hash"], "receipts": jobs}
+                    and jobs[-1]["job"]["txIndex"] == 1 and jobs[-1]["code"] == expected,
+                    f"{name}: exact first native failure was not captured")
+            if name == MIXED_PROOF_CONTROL:
+                healthy = projections[blocks[height]["rawSha256"]]["transactions"][1]
+                altered = projection["transactions"][1]
+                require(healthy == {**altered, "authDigest": healthy["authDigest"]}
+                        and healthy["authDigest"] != altered["authDigest"]
+                        and altered["ironwood"]["proofLength"] == 2720 + 2272,
+                        f"{name}: expected only authorization to change and retain canonical Ironwood length")
+                orchard = _one(jobs[:-1], 11, 1)
+                require((orchard["proofs"], orchard["spendSignatures"], orchard["bindingSignatures"]) == (1, 2, 1),
+                        f"{name}: earlier Orchard authorization was not verified")
         if target.endswith("_proof_length"):
             label = "ironwood" if target.startswith("ironwood") else "orchard"
             diagnostic = event[label + "ProofLengthDiagnostics"]["nativeParseDiagnostic"]
@@ -226,9 +250,84 @@ def _require_controls(work: Path, controls: dict, blocks: dict, comparisons: dic
                     f"{name}: failure does not identify its serialized bundle's actual proof size")
 
 
+def _require_sapling_spend(originals: dict, controls: dict, projections: dict, states: dict) -> dict:
+    height = SAPLING_SPEND_HEIGHT
+    transactions, receipts = originals.get(height, ([], []))
+    require(len(transactions) == 2, "missing genuine H429 V6 Sapling spend")
+    tx = transactions[1]
+    require(tx["version"] == 6 and tx["consensusBranchId"] == BRANCH
+            and len(tx["saplingSpends"]) == 1 and len(tx["saplingCommitments"]) == 2
+            and tx["orchard"] is None and tx["ironwood"] is None,
+            "missing genuine H429 V6 Sapling spend")
+    job = _one(receipts, 6, 1)
+    require((job["proofs"], job["spendSignatures"], job["bindingSignatures"]) == (3, 1, 1)
+            and job["job"]["previousOutputs"] == (_one(receipts, 1, 1)["job"]["previousOutputs"] if tx["inputs"] else [])
+            and len(job["job"]["previousOutputs"]) == len(tx["inputs"]),
+            "H429: Sapling work omits real proof, signatures, or previous outputs")
+    original_anchor = states[height - 1]["saplingRoot"]
+    earlier_anchor = states[425]["saplingRoot"]
+    require(tx["saplingSpends"][0]["anchor"] == original_anchor and original_anchor != earlier_anchor
+            and states[426]["saplingRoot"] == original_anchor,
+            "H429: missing two distinct anchors from the accepted Sapling ancestry")
+    require(SAPLING_ANCHOR_CONTROL in controls, f"missing required {SAPLING_ANCHOR_CONTROL}")
+    negative = projections[controls[SAPLING_ANCHOR_CONTROL]["control"]["rawSha256"]]["transactions"][1]
+    spend = negative["saplingSpends"]
+    require(len(spend) == 1 and spend[0]["anchor"] == earlier_anchor
+            and {**negative, "saplingSpends": [{**spend[0], "anchor": original_anchor}], "authDigest": tx["authDigest"]} == tx
+            and negative["authDigest"] != tx["authDigest"],
+            "H429: alternate known-anchor negative changed the TXID/effects or did not change authorization")
+    return {"success": job, "txid": tx["hash"], "originalAnchor": original_anchor, "alternateAnchor": earlier_anchor,
+            "control": SAPLING_ANCHOR_CONTROL, "firstFailedKind": 6}
+
+
+def require_v5_restrictions(binding: dict | None, blocks: dict, comparisons: dict, rows: dict, profile: str) -> None:
+    require(isinstance(binding, dict), "missing mandatory V5 supplied-projection worker probes")
+    checks = {row["name"]: row for row in binding["controls"]}
+    require(len(checks) == len(binding["controls"]) and checks.keys() == V5_RESTRICTIONS.keys(),
+            f"V5 supplied-projection worker probe inventory differs; missing={sorted(V5_RESTRICTIONS.keys() - checks.keys())}")
+    prior = compared(comparisons, 421, "accepted", rows[421]["blockHash"])
+    before = next(row["snapshot"] for row in prior["snapshots"] if row["source"] == "candidate")
+    require(binding["lane"] == "receipt-controls-nu62" and binding["scope"] == "supplied-projection"
+            and binding["original"] == rows[422] and binding["profileSha256"] == profile
+            and binding["before"] == before and binding["consensusNegativeEvidence"] is False
+            and binding["repairResponse"] == blocks[422]["candidate"]["response"],
+            "V5 worker probes are not bound to the original H421 parent and its healthy H422 repair")
+    for name, reason in V5_RESTRICTIONS.items():
+        require(checks[name]["after"] == before and checks[name]["response"] ==
+                {"schemaVersion": 2, "outcome": "rejected", "stage": "prepare", "reasonCode": reason},
+                f"{name}: wrong worker preparation failure or accepted state changed")
+
+
+def _verify_v5_worker_exchange(work: Path, binding: dict, original: dict) -> list[dict]:
+    capture = SessionCapture.at(work, "receipt-controls-nu62-lean")
+    sequences = capture.select_requests(lambda row: row.get("command") == "prepare"
+                                        and row["block"]["rawSha256"] == original["rawSha256"])
+    require(len(sequences) == 3, "V5 worker capture lacks both probes and healthy preparation")
+    inflow, coinbase = deepcopy(original), deepcopy(original)
+    inflow["transactions"][1]["orchard"]["valueBalance"] = -1
+    ordinary = original["transactions"][1]
+    coinbase["transactions"][0].update({field: ordinary[field] for field in
+                                        ("version", "versionGroupId", "consensusBranchId", "overwintered", "authDigest")})
+    coinbase["transactions"][0]["orchard"] = {
+        **ordinary["orchard"], "enableSpends": False, "enableOutputs": True, "valueBalance": 0,
+    }
+    for name, projection, sequence in zip(V5_RESTRICTIONS, (inflow, coinbase), sequences[:2], strict=True):
+        sent, received, _ = capture.exchange(sequence)
+        [request], [response] = records(sent), records(received)
+        require(request["block"] == projection and response ==
+                next(row["response"] for row in binding["controls"] if row["name"] == name),
+                f"{name}: capture did not carry exactly the supplied projection and preparation rejection")
+    sent, received, _ = capture.exchange(sequences[2])
+    finalize, accepted, _ = capture.exchange(sequences[2] + 2)
+    require(records(sent)[0]["block"] == original and records(received)[0]["outcome"] == "prepared"
+            and records(finalize)[0]["command"] == "finalize" and records(accepted) == [binding["repairResponse"]],
+            "V5 worker capture lacks actual healthy repair")
+    return [identity(path) for path in (*capture.paths.values(), work / "frames/receipt-controls-nu62-lean.jsonl")]
+
+
 def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: dict,
                         policy: dict, profile: str, pool_binding: dict | None,
-                        activation_binding: dict | None) -> tuple[dict, dict, list[dict]]:
+                        activation_binding: dict | None, v5_binding: dict | None) -> tuple[dict, dict, list[dict], dict]:
     index = work / "inputs/corpus/prefix.index.jsonl"
     with index.open("rb") as stream:
         prefix = sha256()
@@ -365,9 +464,19 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and report[424]["poolDeltas"]["orchardValueBalance"] < 0 < report[424]["poolDeltas"]["ironwoodValueBalance"]
             and report[424]["fees"] == [10_000], "H424: unequal-count Orchard-to-Ironwood transfer missing")
     sapling_tx = originals[425][0][1]
-    require(sapling_tx["version"] == 6 and sapling_tx["saplingCommitments"] and not sapling_tx["saplingSpends"]
-            and not sapling_tx["orchard"] and not sapling_tx["ironwood"] and _one(originals[425][1], 6, 1)["proofs"] > 0,
+    require(sapling_tx["version"] == 6 and len(sapling_tx["saplingCommitments"]) == 2 and not sapling_tx["saplingSpends"]
+            and not sapling_tx["orchard"] and not sapling_tx["ironwood"]
+            and _one(originals[425][1], 6, 1)["proofs"] == 2,
             "H425: genuine output-only V6 Sapling authorization is missing")
+    require(_one(originals[425][1], 6, 1)["job"]["previousOutputs"] == [v5["outputs"][0]],
+            "H425: output-only Sapling authorization lost the actual H422 transparent previous output")
+    ancestor = originals[426][0][2]
+    require(ancestor["version"] == 6 and not ancestor["saplingSpends"] and len(ancestor["saplingCommitments"]) == 2
+            and _one(originals[426][1], 6, 2)["job"]["previousOutputs"] == [sapling_tx["outputs"][0]],
+            "H426: ancestry extension lost its actual H425 output or Sapling commitments")
+    report[SAPLING_SPEND_HEIGHT]["saplingSpend"] = _require_sapling_spend(originals, controls, projections, states)
+    require_v5_restrictions(v5_binding, blocks, comparisons, rows, profile)
+    evidence.extend(_verify_v5_worker_exchange(work, v5_binding, projections[blocks[422]["rawSha256"]]))
     require(report[427]["ironwoodTransactions"] == 0 and report[428]["ironwoodTransactions"] == 2
             and sum(len(tx["ironwood"]["actions"]) for tx in originals[428][0] if tx["ironwood"]) == 3,
             "missing Ironwood absence and a V3 transaction count distinct from the action count")
@@ -390,6 +499,26 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and pool_binding["repairResponse"]["blockHash"] == blocks[424]["blockHash"],
             "mixed-pool receipt controls lost their raw, context, failed stage, or repair binding")
     _require_controls(work, controls, blocks, comparisons, projections, receipts, profile, evidence)
+    omissions = {}
+
+    def reject(name, diagnostic, check, *args):
+        try:
+            check(*args)
+        except ValueError as error:
+            require(diagnostic in str(error), f"{name}: rejected at an unrelated evidence gate: {error}")
+            omissions[name] = str(error)
+        else:
+            raise ValueError(f"{name}: incomplete review evidence received credit")
+
+    reject("substitute-output-only-for-v6-sapling-spend", "missing genuine H429 V6 Sapling spend",
+           _require_sapling_spend, originals | {SAPLING_SPEND_HEIGHT: originals[425]}, controls, projections, states)
+    for name in (SAPLING_ANCHOR_CONTROL, MIXED_PROOF_CONTROL):
+        reject(f"omit-{name}", name, _require_controls, work, {key: value for key, value in controls.items() if key != name},
+               blocks, comparisons, projections, receipts, profile, [])
+    for name in V5_RESTRICTIONS:
+        reject(f"omit-{name}", name, require_v5_restrictions,
+               {**v5_binding, "controls": [row for row in v5_binding["controls"] if row["name"] != name]},
+               blocks, comparisons, rows, profile)
     return {
         "nu63-profile-and-prefix-provenance": 1,
         "nu63-v6-format-and-conditional-fields": 7,
@@ -400,8 +529,11 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
         "nu63-six-coordinate-accounting": len(report),
         "nu63-coinbase-shape-and-recovery": 4,
         "nu63-history-v3-transition": len(report),
+        "nu63-v6-sapling-spend-anchor-binding": 2,
+        "nu63-mixed-ironwood-proof-binding": 1,
+        "nu63-v5-supplied-projection-restrictions": len(V5_RESTRICTIONS),
         "nu63-genesis-continuous-replay": CUTOFF,
         "nu63-independent-primitive-oracle": len(report),
         "nu63-adversarial-rejection-continuation": len(CONTROLS),
         "nu63-nu7-capability": len(CAPABILITY_CONTROLS),
-    }, report, evidence
+    }, report, evidence, omissions

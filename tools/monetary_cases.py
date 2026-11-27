@@ -21,12 +21,13 @@ Json = dict[str, Any]
 
 MAX_MONEY = 2_100_000_000_000_000
 MAX_SUBSIDY = 1_250_000_000
-POOL_COORDINATES = ("transparent", "sprout", "sapling", "orchard")
+POOL_COORDINATES = ("transparent", "sprout", "sapling", "orchard", "ironwood")
 INSTALLED_COORDINATES = (*POOL_COORDINATES, "deferred")
 PROFILE_CANOPY_ACTIVATION = 106
 PROFILE_NU6_ACTIVATION = 280
 PROFILE_NU6_1_ACTIVATION = 296
 PROFILE_NU6_2_ACTIVATION = 412
+PROFILE_NU6_3_ACTIVATION = 420
 _POOL_ORIGIN = {
     "provision": (
         "Pinned Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 "
@@ -46,7 +47,7 @@ _INSTALL_ORIGIN = {
     ),
     "derivation": (
         "Add each supplied chain delta once to its installed coordinate, add the "
-        "deferred contribution once, range-check all five proposed coordinates, then "
+        "deferred contribution once, range-check all six proposed coordinates, then "
         "range-check their total."
     ),
 }
@@ -58,7 +59,7 @@ _CLAIM_ORIGIN = {
         "operation:accounting:nu6-exact-claim."
     ),
     "derivation": (
-        "First sum transparent outputs, then subtract signed Sapling and Orchard "
+        "First sum transparent outputs, then subtract signed Sapling, Orchard, and Ironwood "
         "balances with a signed range check after each subtraction; NU6 compares "
         "coinbase value plus deferred contribution exactly to subsidy plus actual fees."
     ),
@@ -161,6 +162,13 @@ def _coordinates(values: Mapping[str, int] | None = None) -> Json:
         raise ValueError(f"unknown pool coordinates: {sorted(unknown)}")
     return {coordinate: int(supplied.get(coordinate, 0)) for coordinate in POOL_COORDINATES}
 
+def _installed_coordinates(values: Mapping[str, int] | None = None) -> Json:
+    supplied = values or {}
+    unknown = set(supplied) - set(INSTALLED_COORDINATES)
+    if unknown:
+        raise ValueError(f"unknown pool coordinates: {sorted(unknown)}")
+    return {coordinate: int(supplied.get(coordinate, 0)) for coordinate in INSTALLED_COORDINATES}
+
 def _decoded_context(input_value: Mapping[str, Any]) -> Json:
     context = input_value["context"]
     height = int(context["effectiveHeight"])
@@ -241,11 +249,16 @@ def _funding_schedule_projection(input_value: Mapping[str, Any]) -> tuple[Json, 
 
 
 def _decoded_amounts(value: Mapping[str, Any]) -> Json:
+    unknown = set(value) - {"id", "transparentInputs", "transparentOutputs", "saplingBalance", "orchardBalance",
+                            "ironwoodBalance", "joinSplits"}
+    if unknown:
+        raise ValueError(f"unknown monetary transaction fields: {sorted(unknown)}")
     return {
         "transparentInputs": [int(amount) for amount in value.get("transparentInputs", [])],
         "transparentOutputs": [int(amount) for amount in value["transparentOutputs"]],
         "saplingBalance": int(value["saplingBalance"]),
         "orchardBalance": int(value["orchardBalance"]),
+        "ironwoodBalance": int(value.get("ironwoodBalance", 0)),
     }
 
 
@@ -290,9 +303,6 @@ def decoded_input(input_value: Mapping[str, Any]) -> Json:
     }
     if _context_applicability_observation(input_value) is not None:
         return result
-    if op in ("installed-pools", "deferred-recurrence"):
-        # These probes supply a Canopy-shaped Prepared value, independent of the loaded activation.
-        result["context"].update(canopyActive=True, profileCanopyActivation=0)
     if op == "pool-prefix":
         result["contributions"] = [
             {"id": str(value["id"]), "zebra": _coordinates(value["zebra"])}
@@ -350,9 +360,8 @@ def decoded_input(input_value: Mapping[str, Any]) -> Json:
         if "lockboxDisbursements" in input_value:
             result["lockboxDisbursements"] = _selected_lockbox(input_value)
     elif op == "installed-pools":
-        before = input_value["before"]
         result.update(
-            before={coordinate: int(before[coordinate]) for coordinate in INSTALLED_COORDINATES},
+            before=_installed_coordinates(input_value["before"]),
             chainDelta=_coordinates(input_value["chainDelta"]),
             deferredContribution=int(input_value["deferredContribution"]),
         )
@@ -490,7 +499,7 @@ def model_installed_pools(
     enabled: bool,
 ) -> Json:
     """Check proposed installed coordinates, including one signed deferred delta."""
-    before_values = {coordinate: int(before.get(coordinate, 0)) for coordinate in INSTALLED_COORDINATES}
+    before_values = _installed_coordinates(before)
     deltas = _coordinates(chain_delta)
     proposed = {
         coordinate: before_values[coordinate] + deltas[coordinate]
@@ -518,6 +527,7 @@ def model_coinbase_value(
     transparent_outputs: Iterable[int],
     sapling_balance: int,
     orchard_balance: int,
+    ironwood_balance: int,
     *,
     maximum: int,
 ) -> Json:
@@ -554,7 +564,21 @@ def model_coinbase_value(
             "saplingBalance": sapling_balance,
             "afterSapling": after_sapling,
             "orchardBalance": orchard_balance,
-            "coinbaseValue": after_orchard,
+            "afterOrchard": after_orchard,
+        }
+    after_ironwood = after_orchard - ironwood_balance
+    if not _range(ironwood_balance, maximum) or not _range(after_ironwood, maximum):
+        return {
+            "stage": "coinbase-ironwood-subtraction",
+            "outcome": "rejected",
+            "reason": "signed-range",
+            "transparentTotal": total,
+            "saplingBalance": sapling_balance,
+            "afterSapling": after_sapling,
+            "orchardBalance": orchard_balance,
+            "afterOrchard": after_orchard,
+            "ironwoodBalance": ironwood_balance,
+            "coinbaseValue": after_ironwood,
         }
     return {
         "stage": "coinbase-output-value",
@@ -563,7 +587,9 @@ def model_coinbase_value(
         "saplingBalance": sapling_balance,
         "afterSapling": after_sapling,
         "orchardBalance": orchard_balance,
-        "coinbaseValue": after_orchard,
+        "afterOrchard": after_orchard,
+        "ironwoodBalance": ironwood_balance,
+        "coinbaseValue": after_ironwood,
     }
 
 
@@ -582,14 +608,11 @@ def model_coinbase_claim(
         coinbase["transparentOutputs"],
         int(coinbase["saplingBalance"]),
         int(coinbase["orchardBalance"]),
+        int(coinbase.get("ironwoodBalance", 0)),
         maximum=maximum,
     )
     if value["outcome"] == "rejected":
-        return {
-            "stage": "coinbase-output-value",
-            "outcome": "rejected",
-            "reason": "amount",
-        }
+        return value
     deferred_net_change = deferred_contribution - deferred_disbursement
     claimed = value["coinbaseValue"] + deferred_net_change
     available = subsidy + fees
@@ -633,8 +656,9 @@ def model_transaction_amounts(transaction: Mapping[str, Any], *, maximum: int) -
     sprout_new = sum(item["vpubNew"] for item in transaction.get("joinSplits", []))
     sapling = int(transaction.get("saplingBalance", 0))
     orchard = int(transaction.get("orchardBalance", 0))
-    value_in = transparent_inputs + sprout_new + max(sapling, 0) + max(orchard, 0)
-    value_out = transparent_outputs + sprout_old + max(-sapling, 0) + max(-orchard, 0)
+    ironwood = int(transaction.get("ironwoodBalance", 0))
+    value_in = transparent_inputs + sprout_new + max(sapling, 0) + max(orchard, 0) + max(ironwood, 0)
+    value_out = transparent_outputs + sprout_old + max(-sapling, 0) + max(-orchard, 0) + max(-ironwood, 0)
     if value_out > maximum:
         return {
             "stage": "transaction-value-out",
@@ -668,12 +692,14 @@ def model_transaction_amounts(transaction: Mapping[str, Any], *, maximum: int) -
             "sprout": sprout_new - sprout_old,
             "sapling": sapling,
             "orchard": orchard,
+            "ironwood": ironwood,
         },
         "chainDelta": {
             "transparent": transparent_outputs - transparent_inputs,
             "sprout": sprout_old - sprout_new,
             "sapling": -sapling,
             "orchard": -orchard,
+            "ironwood": -ironwood,
         },
     }
 
@@ -836,11 +862,19 @@ def model_deferred_recurrence(
     return {"stage": "deferred-recurrence", "outcome": "accepted", "balances": balances}
 
 
-def _prefix_case(case_id: str, contributions: list[Json], *, maximum: int = MAX_MONEY, enabled: bool = True, note: str | None = None) -> Json:
+def _prefix_case(
+    case_id: str,
+    contributions: list[Json],
+    *,
+    height: int = PROFILE_NU6_ACTIVATION,
+    maximum: int = MAX_MONEY,
+    enabled: bool = True,
+    note: str | None = None,
+) -> Json:
     input_value: Json = {
         "schema": "zpoon.monetary-case-input.v1",
-        "effectiveHeight": 280,
-        "context": _context(280, maximum=maximum, zebra_compatible=enabled),
+        "effectiveHeight": height,
+        "context": _context(height, maximum=maximum, zebra_compatible=enabled),
         "op": "pool-prefix",
         "scope": "supplied accounting component; contributions are already resolved transaction effects",
         "contributions": contributions,
@@ -864,7 +898,7 @@ def _installed_case(
     deferred: int,
     *,
     disbursement: int = 0,
-    height: int = PROFILE_NU6_ACTIVATION,
+    height: int = PROFILE_NU6_3_ACTIVATION,
     maximum: int = MAX_MONEY,
     enabled: bool = True,
     obligation: str = "operation:accounting:historical-checked-pool-install",
@@ -975,6 +1009,16 @@ def _curated_pool_cases() -> Iterator[Json]:
         ],
     )
     yield _prefix_case(
+        "monetary-pool-ironwood-overshoot-then-cancel",
+        [
+            {"id": "coinbase", "zebra": {"ironwood": maximum}},
+            {"id": "ordinary-ironwood-overflow", "zebra": {"ironwood": 1}},
+            {"id": "ordinary-ironwood-cancel", "zebra": {"ironwood": -1}},
+        ],
+        height=PROFILE_NU6_3_ACTIVATION,
+        note="The second completed Ironwood prefix fails before the later cancellation.",
+    )
+    yield _prefix_case(
         "monetary-pool-balanced-staged-transaction",
         [
             {"id": "coinbase", "zebra": {"transparent": 0}},
@@ -1007,6 +1051,7 @@ def _curated_pool_cases() -> Iterator[Json]:
             yield _prefix_case(
                 f"monetary-pool-{coordinate}-{label}",
                 [{"id": f"ordinary-{coordinate}", "zebra": {coordinate: amount}}],
+                height=PROFILE_NU6_3_ACTIVATION if coordinate == "ironwood" else PROFILE_NU6_ACTIVATION,
                 note=(
                     "The positive Sprout chain direction is direct-guard-only at NU6 because "
                     "ordinary Sprout deposits are forbidden; other entries are supplied component effects."
@@ -1077,10 +1122,10 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
         _STAGE_ORIGIN,
     )
     signed_transfer = {
-        "transparentInputs": [17],
+        "transparentInputs": [14],
         "transparentOutputs": [10],
         "saplingBalance": 3,
-        "orchardBalance": -2,
+        "orchardBalance": 1,
         "joinSplits": [],
     }
     yield _case(
@@ -1104,8 +1149,8 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
         "operation:accounting:historical-checked-pool-prefix",
         {
             "schema": "zpoon.monetary-case-input.v1",
-            "effectiveHeight": 280,
-            "context": _context(280),
+            "effectiveHeight": PROFILE_NU6_ACTIVATION,
+            "context": _context(PROFILE_NU6_ACTIVATION),
             "op": "ordinary-fee-fold",
             "scope": "one production ordinary-fold transaction with anchored projected Sapling and Orchard components; no cryptographic proof validation is claimed",
             "transactions": [signed_transfer],
@@ -1114,9 +1159,41 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
             "stage": "ordinary-fee-fold",
             "outcome": "accepted",
             "feeTotal": 8,
+            "transparentDelta": -4,
+            "saplingDelta": -3,
+            "orchardDelta": -1,
+            "ironwoodDelta": 0,
+        },
+        _POOL_ORIGIN,
+    )
+    ironwood_transfer = {
+        "transparentInputs": [17],
+        "transparentOutputs": [10],
+        "saplingBalance": 3,
+        "orchardBalance": 2,
+        "ironwoodBalance": 4,
+        "joinSplits": [],
+    }
+    yield _case(
+        "monetary-ordinary-fold-ironwood-fee-and-delta",
+        "monetary",
+        "operation:accounting:historical-checked-pool-prefix",
+        {
+            "schema": "zpoon.monetary-case-input.v1",
+            "effectiveHeight": PROFILE_NU6_3_ACTIVATION + 1,
+            "context": _context(PROFILE_NU6_3_ACTIVATION + 1),
+            "op": "ordinary-fee-fold",
+            "scope": "one NU6.3 ordinary fold with independent nonzero Ironwood, Orchard, and Sapling deltas",
+            "transactions": [ironwood_transfer],
+        },
+        {
+            "stage": "ordinary-fee-fold",
+            "outcome": "accepted",
+            "feeTotal": 16,
             "transparentDelta": -7,
             "saplingDelta": -3,
-            "orchardDelta": 2,
+            "orchardDelta": -2,
+            "ironwoodDelta": -4,
         },
         _POOL_ORIGIN,
     )
@@ -1130,8 +1207,8 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
         "operation:accounting:nu6-exact-claim",
         {
             "schema": "zpoon.monetary-case-input.v1",
-            "effectiveHeight": 280,
-            "context": _context(280),
+            "effectiveHeight": PROFILE_NU6_ACTIVATION,
+            "context": _context(PROFILE_NU6_ACTIVATION),
             "op": "ordinary-fee-fold",
             "scope": "two ordered resolved ordinary transactions; each fee belongs to its own transaction",
             "transactions": fee_transactions,
@@ -1143,6 +1220,7 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
             "transparentDelta": -11,
             "saplingDelta": 0,
             "orchardDelta": 0,
+            "ironwoodDelta": 0,
         },
         _CLAIM_ORIGIN,
     )
@@ -1155,6 +1233,33 @@ def _curated_staging_and_claim_cases() -> Iterator[Json]:
         deferred=12,
         exact=True,
         height=280,
+    )
+    yield _claim_case(
+        "monetary-coinbase-ironwood-exact-claim",
+        {"transparentOutputs": [100], "saplingBalance": 5, "orchardBalance": -3, "ironwoodBalance": 4},
+        subsidy=100,
+        fees=7,
+        deferred=13,
+        exact=True,
+        height=PROFILE_NU6_3_ACTIVATION,
+    )
+    yield _claim_case(
+        "monetary-coinbase-ironwood-subtraction-overflow",
+        {"transparentOutputs": [MAX_MONEY], "saplingBalance": 0, "orchardBalance": 0, "ironwoodBalance": -1},
+        subsidy=MAX_MONEY,
+        fees=0,
+        deferred=0,
+        exact=True,
+        height=PROFILE_NU6_3_ACTIVATION,
+    )
+    yield _claim_case(
+        "monetary-coinbase-ironwood-balance-out-of-range",
+        {"transparentOutputs": [0], "saplingBalance": 0, "orchardBalance": 0, "ironwoodBalance": MAX_MONEY + 1},
+        subsidy=0,
+        fees=0,
+        deferred=0,
+        exact=True,
+        height=PROFILE_NU6_3_ACTIVATION,
     )
     yield _claim_case(
         "monetary-claim-nu6-underclaim-rejected",
@@ -1242,6 +1347,43 @@ def _curated_installation_cases() -> Iterator[Json]:
         {"transparent": MAX_MONEY - 1, "sprout": 0, "sapling": 0, "orchard": 0, "deferred": 0},
         _zero_coordinates(),
         1,
+    )
+    zero_installed = {coordinate: 0 for coordinate in INSTALLED_COORDINATES}
+    yield _installed_case(
+        "monetary-installed-ironwood-zero",
+        zero_installed,
+        _zero_coordinates(),
+        0,
+    )
+    yield _installed_case(
+        "monetary-installed-ironwood-exact-maximum",
+        zero_installed,
+        {**_zero_coordinates(), "ironwood": MAX_MONEY},
+        0,
+    )
+    yield _installed_case(
+        "monetary-installed-ironwood-negative",
+        zero_installed,
+        {**_zero_coordinates(), "ironwood": -1},
+        0,
+    )
+    yield _installed_case(
+        "monetary-installed-ironwood-above-maximum",
+        zero_installed,
+        {**_zero_coordinates(), "ironwood": MAX_MONEY + 1},
+        0,
+    )
+    yield _installed_case(
+        "monetary-installed-ironwood-nonzero-parent",
+        {**zero_installed, "ironwood": 7},
+        {**_zero_coordinates(), "ironwood": 1},
+        0,
+    )
+    yield _installed_case(
+        "monetary-installed-six-coordinate-total-ironwood",
+        {**zero_installed, "transparent": MAX_MONEY - 1},
+        {**_zero_coordinates(), "ironwood": 2},
+        0,
     )
     for coordinate in INSTALLED_COORDINATES:
         before = {name: 0 for name in INSTALLED_COORDINATES}
@@ -1729,23 +1871,45 @@ def _generated_cases(seed: int, generated: int) -> Iterator[Json]:
     rng = Random(seed)
     maximum = MAX_MONEY
     boundary_values = (-maximum - 1, -maximum, -maximum + 1, -1, 0, 1, maximum - 1, maximum, maximum + 1)
+    nonzero_boundary_values = tuple(value for value in boundary_values if value != 0)
     token = f"n{-seed}" if seed < 0 else str(seed)
     for index in range(generated):
         coordinate = POOL_COORDINATES[rng.randrange(len(POOL_COORDINATES))]
         first = boundary_values[rng.randrange(len(boundary_values))]
         second = boundary_values[rng.randrange(len(boundary_values))]
         third = -first - second if index % 2 else boundary_values[rng.randrange(len(boundary_values))]
+        ironwood_first = nonzero_boundary_values[rng.randrange(len(nonzero_boundary_values))]
+        ironwood_second = nonzero_boundary_values[rng.randrange(len(nonzero_boundary_values))]
+        ironwood_third = -ironwood_first - ironwood_second if index % 2 else nonzero_boundary_values[
+            rng.randrange(len(nonzero_boundary_values))
+        ]
+        if coordinate == "ironwood":
+            first = first or ironwood_first
+            second = second or ironwood_second
+            third = third or ironwood_third
+            effects = [{"ironwood": value} for value in (first, second, third)]
+        else:
+            effects = [
+                {coordinate: value, "ironwood": ironwood}
+                for value, ironwood in zip(
+                    (first, second, third),
+                    (ironwood_first, ironwood_second, ironwood_third),
+                    strict=True,
+                )
+            ]
         contributions = [
-            {"id": "coinbase", "zebra": {coordinate: first}},
-            {"id": "ordinary-0", "zebra": {coordinate: second}},
-            {"id": "ordinary-1", "zebra": {coordinate: third}},
+            {"id": "coinbase", "zebra": effects[0]},
+            {"id": "ordinary-0", "zebra": effects[1]},
+            {"id": "ordinary-1", "zebra": effects[2]},
         ]
         case = _prefix_case(
             f"monetary-generated-{token}-{index}",
             contributions,
+            height=PROFILE_NU6_3_ACTIVATION,
             note=(
-                "Deterministic coherent signed-prefix boundary sequence. The third contribution "
-                "cancels the first two on alternating cases, so a final-only implementation is exposed."
+                "Deterministic independent Ironwood and selected-coordinate signed-prefix boundaries. "
+                "The third contribution cancels both coordinates on alternating cases, so a final-only "
+                "implementation is exposed."
             ),
         )
         case["input"]["generator"] = {"name": "monetary_cases", "seed": seed, "index": index}
@@ -1795,7 +1959,14 @@ def shrink_generated(case: Json) -> Iterator[Json]:
         contributions = record["contributions"]
         for index in range(len(contributions) - 1, 0, -1):
             rows = contributions[:index] + contributions[index + 1:]
-            candidate = _prefix_case(next_id, rows, note=record.get("applicabilityNote"))
+            candidate = _prefix_case(
+                next_id,
+                rows,
+                height=int(record["effectiveHeight"]),
+                maximum=int(record["context"]["maxMoney"]),
+                enabled=bool(record["context"]["zebraCompatible"]),
+                note=record.get("applicabilityNote"),
+            )
             candidate["input"]["generator"] = record["generator"]
             yield candidate
     elif record["op"] == "funding-match":

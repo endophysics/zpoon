@@ -96,7 +96,9 @@ def require_inventory(requirements: dict, inventory: list[dict], *, seed: int, g
     fields = ("domain", "obligation", "level", "role")
     required = {name: tuple(group[field] for field in fields)
                 for group in requirements["curated"] for name in group["cases"]}
-    curated, seen, ordinals = {}, set(), {domain: set() for domain in requirements["generated_families"]}
+    curated, seen = {}, set()
+    ordinals = {(domain, family): set() for domain, families in requirements["generated_families"].items()
+                for family in families}
     for row in inventory:
         name, domain, generator = row["id"], row["domain"], row["generator"]
         require(name not in seen, f"duplicate neutral case in mandatory inventory: {name}")
@@ -104,21 +106,23 @@ def require_inventory(requirements: dict, inventory: list[dict], *, seed: int, g
         if generator is None:
             curated[name] = tuple(row[field] for field in fields)
             continue
-        require(isinstance(generator, dict) and domain in ordinals and row["level"] == "component"
-                and generator.get("name") == requirements["generated_families"][domain],
+        name_of_family = generator.get("name") if isinstance(generator, dict) else None
+        family = (domain, name_of_family)
+        require(isinstance(name_of_family, str) and family in ordinals and row["level"] == "component",
                 f"{name}: unregistered generated case family or level for {domain}")
         marker = generator.get("seed")
         ordinal = generator.get("ordinal", generator.get("index"))
         require((type(marker) is int and marker == seed or isinstance(marker, str) and marker == str(seed))
-                and type(ordinal) is int and ordinal >= 0 and ordinal not in ordinals[domain],
+                and type(ordinal) is int and ordinal >= 0 and ordinal not in ordinals[family],
                 f"{name}: wrong generated seed or repeated ordinal for {domain}")
-        ordinals[domain].add(ordinal)
+        ordinals[family].add(ordinal)
     missing, extra = required.keys() - curated.keys(), curated.keys() - required.keys()
     require(not missing and not extra,
             f"curated neutral case inventory differs: missing={sorted(missing)}, unexpected={sorted(extra)}")
     drift = sorted(name for name, metadata in curated.items() if metadata != required[name])
     require(not drift, f"curated neutral case role, level, or ownership changed: {drift}")
-    wrong_counts = {domain: len(items) for domain, items in ordinals.items() if len(items) != generated}
+    wrong_counts = {f"{domain}/{family}": len(items) for (domain, family), items in ordinals.items()
+                    if len(items) != generated}
     require(not wrong_counts, f"generated neutral family budget {generated} differs: {wrong_counts}")
 
 

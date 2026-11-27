@@ -748,7 +748,7 @@
       "spec": ["Zcash.Primitives.Historical.HistoricalPrimitives"],
       "exec": [],
       "claims": [],
-      "native_premises": ["Pinned Zebra computes original transaction and authorization digests. Independent BLAKE2b vectors characterize V6 anchor placement and empty/present pool domains, without replacing native cryptographic verification."],
+      "native_premises": ["Pinned Zebra computes original transaction and authorization digests. Independent BLAKE2b vectors characterize V6 anchor placement and empty/present pool domains. Separately, a real V6 Sapling spend verifies and the same-TXID proof reuse at a different accepted anchor fails after preparation."],
       "scenarios": ["scenario:nu63-historical-composition"],
       "incomplete_reason": "Digest characterizations are not a proof of native hash correctness or a substitute for proof verification."
     },
@@ -762,7 +762,7 @@
       "spec": ["Zcash.Primitives.Historical.SourceOrchardVerification", "Zcash.Validation.Historical.SourceCoinbaseBundles", "Zcash.Validation.Historical.SourceOrchardBundle"],
       "exec": ["Zcash.Validation.Historical.transactionChecks", "Zcash.Upgrades.Historical.Era.orchardCircuit"],
       "claims": [{"id": "claim:historical:nu63-orchard-nonincrease", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.orchard_nonincrease", "kind": "soundness", "subject": "a source-certified NU6.3 step never increases Orchard's installed value", "scope": "All-version balance and coinbase restrictions, ordered effects, and installation."}],
-      "native_premises": ["Native proofs bind the raw bundle, effective branch, verifying key, previous outputs, and restricted primary inputs. The wire cross-address bit is not an explicit primary input before NU6.3."],
+      "native_premises": ["Native proofs bind the raw bundle, effective branch, verifying key, previous outputs, and restricted primary inputs. The wire cross-address bit is not an explicit primary input before NU6.3. Supplied V5 projections exercise the Lean worker's Orchard inflow and coinbase guards without claiming a raw-block or cryptographic negative."],
       "scenarios": ["scenario:nu63-historical-composition"],
       "incomplete_reason": "Proof validity and cryptographic primary-input interpretation remain native premises."
     },
@@ -776,8 +776,8 @@
       "spec": ["Zcash.Validation.Historical.SourceIronwoodBundle", "Zcash.Primitives.Historical.SourceIronwoodVerification", "Zcash.Validation.Historical.SourceIronwoodEffects", "Zcash.Validation.Historical.SourceIronwoodTreeCapacity"],
       "exec": ["Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.acceptPrepared"],
       "claims": [{"id": "claim:historical:nu63-ironwood-installation", "declaration": "Zcash.Validation.Historical.acceptPrepared_success_ironwood", "kind": "soundness", "subject": "successful acceptance installs the pool-local tree, anchor, nullifiers and signed balance", "scope": "Successful completion of exact native jobs; no assumed monetary conclusion."}],
-      "native_premises": ["Verification, tree append and version-3 zero-OVK recovery are separate raw-bound jobs; full Zebra state is a separate operational comparison."],
-      "scenarios": ["scenario:nu63-historical-composition"],
+      "native_premises": ["Verification, tree append and version-3 zero-OVK recovery are separate raw-bound jobs; full Zebra state is a separate operational comparison. A mixed raw control verifies Orchard first, then rejects the valid-length Ironwood proof. Substituting the complete Orchard bundle after the Ironwood guards reverses the exact native verdict."],
+      "scenarios": ["scenario:nu63-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "Native curve operations, plaintext recovery, and interpretation of primitive results remain external premises."
     },
     {
@@ -791,7 +791,7 @@
       "exec": ["Zcash.Validation.Historical.coinbaseOutputValue", "Zcash.Validation.Historical.blockPoolPrefixInRange", "Zcash.Validation.Historical.acceptPrepared"],
       "claims": [{"id": "claim:historical:nu63-six-coordinate-ledger", "declaration": "Zcash.Chain.Historical.acceptedStep_ledger_sound", "kind": "soundness", "subject": "the installed ledger changes by the scheduled subsidy less any historical underclaim", "scope": "Ordered checked folds, actual coinbase claim and completion certificates, including Ironwood."}],
       "native_premises": ["Native projection and independent pinned Zebra balance observations bind the ledger to the raw candidate. Native monetary receipts do not supply the Lean fold."],
-      "scenarios": ["scenario:nu63-historical-composition"],
+      "scenarios": ["scenario:nu63-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "Configured histories do not establish public ancestry or general completeness; the deferred debit-order discrepancy retains its separate scope."
     },
     {
@@ -815,11 +815,16 @@
       "upgrades": ["NU6.3"],
       "source_refs": ["source:zip:zip-0200-rst", "source:zip:zip-0229-md", "source:zip:zip-0258-md", "source:zip:zip-2005-md", "source:zip:zip-2006-md", "source:protocol:blockchain", "source:protocol:txnconsensus"],
       "depends_on": [{"rule": "rule:validation:historical-nu62-composition", "kind": "composition", "status": "resolved"}, {"rule": "rule:transaction:nu63-v6-structure", "kind": "composition", "status": "resolved"}, {"rule": "rule:transaction:nu63-v6-digest-boundary", "kind": "composition", "status": "resolved"}, {"rule": "rule:orchard:nu63-restrictions-and-circuit", "kind": "composition", "status": "resolved"}, {"rule": "rule:pool:ironwood-historical", "kind": "composition", "status": "resolved"}, {"rule": "rule:accounting:nu63-six-coordinate", "kind": "composition", "status": "resolved"}, {"rule": "rule:commitments:nu63-history-v3", "kind": "composition", "status": "resolved"}, {"rule": "rule:upgrades:nu7-capability", "kind": "semantic", "status": "resolved"}],
-      "spec": ["Zcash.Validation.Historical.SourceBlockAdmission", "Zcash.Chain.Historical.SourceAcceptedHistory"],
+      "spec": ["Zcash.Validation.Historical.SourceBlockAdmission", "Zcash.Validation.Historical.SourceGenesisState", "Zcash.Validation.Historical.GenesisOrigin", "Zcash.Chain.Historical.SourceAcceptedHistory"],
       "exec": ["Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.finalizePrepared"],
-      "claims": [{"id": "claim:historical:nu63-interpreted-history", "declaration": "Zcash.Chain.Historical.interpretedExecutionHistory_monetary_sound", "kind": "soundness", "subject": "interpreted histories compose independent source transitions and exact tracked monetary deltas", "scope": "Genesis and all successive transitions are faithful to original bytes and exactly bound native interpretation."}],
+      "claims": [
+        {"id": "claim:historical:source-genesis-initialization", "declaration": "Zcash.Validation.Historical.initializeGenesis_success_origin", "kind": "soundness", "subject": "executable initialization refines complete source genesis", "scope": "Valid deployment, canonical genesis identities, block-derived work and header, exact initial indexes and zero tracked balances; no equality to the executable constructor in the source predicate."},
+        {"id": "claim:historical:source-genesis-zero-ledger", "declaration": "Zcash.Chain.Historical.GenesisOrigin.trackedLedgerValue_zero", "kind": "soundness", "subject": "the complete source genesis fixes the tracked ledger at zero", "scope": "Independent source genesis only; no executable initialization or native premise."},
+        {"id": "claim:historical:source-history-monetary", "declaration": "Zcash.Chain.Historical.SourceAcceptedHistory.monetary_sound", "kind": "soundness", "subject": "source history composes scheduled deferred effects and subsidy issuance less historical underclaims", "scope": "Complete independent genesis and ordered SourcePreparedStep certificates; faithful native interpretation stays in the source history premise."},
+        {"id": "claim:historical:nu63-interpreted-history", "declaration": "Zcash.Chain.Historical.interpretedExecutionHistory_monetary_sound", "kind": "soundness", "subject": "interpreted histories refine the source history and inherit its monetary theorem", "scope": "Genesis and all successive transitions are faithful to original bytes and exactly bound native interpretation."}
+      ],
       "native_premises": ["Continuous pinned Zebra commits and complete snapshots provide the operational comparison. The separate offline NU7/NSM route is not historical evidence."],
-      "scenarios": ["scenario:nu63-historical-composition"],
+      "scenarios": ["scenario:nu63-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "Bounded configured evidence does not claim public ancestry, wallet services, or historical NU7."
     },
     {
@@ -2780,7 +2785,7 @@
       "definition_scope": "Bind original bytes, selected profile, accepted parent, exact receipts, history roots and rejection nonmutation for configured NU6.3.",
       "definition": {"kind": "lean", "declaration": "Zcash.Chain.Historical.SourceAcceptedHistory"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.finalizePrepared"}, {"kind": "native", "path": "crates/validation-runner/src/historical_replay.rs", "symbol": "fn run_lane("}],
-      "claims": ["claim:historical:nu63-interpreted-history"],
+      "claims": ["claim:historical:source-genesis-initialization", "claim:historical:source-genesis-zero-ledger", "claim:historical:source-history-monetary", "claim:historical:nu63-interpreted-history"],
       "support": "partial",
       "unknown_gaps": ["The configured scope is not public ancestry, historical NU7, network service behavior or completeness."]
     },
@@ -2814,11 +2819,11 @@
       "id": "scenario:nu63-historical-composition",
       "owner": "Zcash.Validation.Historical",
       "mode": "historical", "selector": "configured-regtest-nu63",
-      "domains": ["historical", "validation", "transaction", "accounting", "orchard", "ironwood", "upgrades", "commitments", "encoding"],
+      "domains": ["historical", "validation", "transaction", "accounting", "sapling", "orchard", "ironwood", "upgrades", "commitments", "encoding"],
       "upgrades": ["NU6.3", "NU7"],
-      "required_families": ["nu63-profile-and-prefix-provenance", "nu63-deployment-boundaries", "nu63-v6-format-and-conditional-fields", "nu63-v6-digest-vectors", "nu63-postnu63-circuit-primary-input", "nu63-ironwood-state-anchor-nullifier", "nu63-ironwood-receipt-and-frontier-binding", "nu63-ironwood-proof-length-and-recovery", "nu63-six-coordinate-accounting", "nu63-coinbase-shape-and-recovery", "nu63-history-v3-transition", "nu63-genesis-continuous-replay", "nu63-independent-primitive-oracle", "nu63-adversarial-rejection-continuation", "nu63-nu7-capability", "nu63-mainnet-funding-profile", "nu63-mainnet-funding-initialization"],
-      "expected": "Retain the exact H0–419 prefix, exercise V4/V5/V6, both shielded pools and History V3 with fresh native work at H420–479, and refuse two distinct raw NU7 candidates at H480 without dispatch or mutation. Independent digest, native cryptography, full-block controls and public funding initialization remain distinct.",
-      "anchors": [{"path": "tools/historical_nu63_evidence.py", "anchor": "qualify_nu63_ledger"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_boundary"}, {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "anchor": "let ironwood_root ="}]
+      "required_families": ["nu63-profile-and-prefix-provenance", "nu63-deployment-boundaries", "nu63-v6-format-and-conditional-fields", "nu63-v6-digest-vectors", "nu63-v6-sapling-spend-anchor-binding", "nu63-mixed-ironwood-proof-binding", "nu63-v5-supplied-projection-restrictions", "nu63-postnu63-circuit-primary-input", "nu63-ironwood-state-anchor-nullifier", "nu63-ironwood-receipt-and-frontier-binding", "nu63-ironwood-proof-length-and-recovery", "nu63-six-coordinate-accounting", "nu63-coinbase-shape-and-recovery", "nu63-history-v3-transition", "nu63-genesis-continuous-replay", "nu63-independent-primitive-oracle", "nu63-adversarial-rejection-continuation", "nu63-nu7-capability", "nu63-mainnet-funding-profile", "nu63-mainnet-funding-initialization"],
+      "expected": "Retain the exact H0–419 prefix and exercise V4/V5/V6, both shielded Action pools and History V3 through H479. Require the genuine H429 Sapling spend and known-anchor binding negative, mixed proof rejection at Ironwood after Orchard, and two independent V5 supplied-projection worker probes. The two H480 NU7 candidates remain no-dispatch capability refusals, not consensus rejections or public ancestry.",
+      "anchors": [{"path": "tools/historical_nu63_evidence.py", "anchor": "qualify_nu63_ledger"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_boundary"}, {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "anchor": "let ironwood_root ="}, {"path": "crates/validation-runner/src/historical_fuzz.rs", "anchor": "nu63_v5_restriction_controls"}]
     },
     {"id": "scenario:historical-checked-block-pools", "owner": "Zcash.Validation.Historical", "selector": "configured-regtest-nu6", "mode": "historical", "domains": ["historical", "accounting"], "upgrades": ["Canopy", "NU5", "NU6"], "required_families": ["checked-pool-fold-differential", "checked-pool-fold-bypass"], "expected": "Actual Lean and pinned Zebra accounting components agree on ordered signed pool boundaries, cancellation, complete-transaction staging, the coinbase prefix, separate deferred installation and installed bounds. The recompiled ordinary-guard bypass must execute and produce the rejected wrong verdict. Synthetic cases are not counted as original-block executions.", "anchors": [{"path": "lean/Tests/HistoricalPoolFold.lean", "anchor": "overshoot-then-cancel"}, {"path": "crates/offline-native/src/historical/pool_fold_probe.rs", "anchor": "chain_value_pool_change"}, {"path": "tools/historical_pool_fold.py", "anchor": "qualify_pool_fold"}]},
     {"id": "scenario:catalog-integrity", "owner": "requirements", "mode": "control", "gate": "catalog-integrity", "domains": ["requirements"], "upgrades": ["all"], "required_families": ["catalog-structural"], "expected": "Catalog source inventory, obligation graph, scoped-operation metadata, and dangling-reference controls reject mutation.", "anchors": [{"path": "tests/catalog_requirements.py", "anchor": "CatalogRequirements"}]},
@@ -2834,7 +2839,7 @@
       "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard", "ironwood"],
       "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "required_families": ["independent-component-cases", "implementation-mutations", "coupled-mutations", "native-boundary-mutations", "source-domain-mutations", "profile-validation-mutations", "evidence-consumer-controls", "oracle-expectation-controls", "zebra-v4-nullifier-uniqueness"],
-      "expected": "The required curated inventory and generated budgets execute against independent expectations. Pinned Zebra spend_conflicts compares the same synthetic V4 nullifiers as the candidate. Baseline and isolated native mutants use identical original H281 Sapling, H412 and H422 Orchard, and H420/H421/H424 Ironwood requests; NU6.3 distinguishes the circuit key, cross-address input, pool anchor, and recovery domain separately. The source-only cutoff weakening falsifies the independent transparent-V4 domain claim. The coupled coinbase mutation must fail the independent exact claim. Stale Mainnet funding equivalence is rejected at profile initialization, not by replay. Omission and identity controls verify the evidence consumer.",
+      "expected": "Require curated and generated five-coordinate signed folds, six-coordinate installation, and independent four-namespace nullifier cases alongside the earlier checks. Pinned Zebra spend_conflicts compares only the identical synthetic V4 inputs. Isolated native mutants use the frozen original jobs; the mixed invalid-Ironwood raw uses the reverse direction after successful Orchard. Source-only genesis omissions falsify independent claims, the NU7 cutoff stays source-level, and the coupled coinbase mutation must fail the independent exact claim. Stale Mainnet funding equivalence is rejected at initialization, not by replay. Individually omitted cases, families and operators cannot receive credit.",
       "anchors": [
         {"path": "tools/historical_adversarial.py", "anchor": "run_mutations"},
         {"path": "tools/historical_cases.py", "anchor": "require_completed"},
@@ -2846,24 +2851,60 @@
         {"path": "tools/historical_native_mutation.py", "anchor": "ORCHARD_POST"},
         {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_FLAGS"},
         {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_RECOVERY"},
+        {"path": "tools/historical_native_mutation.py", "anchor": "IRONWOOD_WHOLE_BUNDLE"},
+        {"path": "tools/historical_genesis_mutants.py", "anchor": "GENESIS_OPERATORS"},
+        {"path": "tools/historical_ironwood_monetary_mutants.py", "anchor": "IRONWOOD_MONETARY"},
+        {"path": "tools/historical_ironwood_nullifier_mutants.py", "anchor": "IRONWOOD_NULLIFIERS"},
         {"path": "tools/historical_nullifier_reference.py", "anchor": "COMPARISON_CASES"}
       ],
       "neutral_campaign": {
         "generated_families": {
-          "monetary": "monetary_cases",
-          "funding": "funding-multiset-v1",
-          "upgrade": "transition-cases-lcg-v1",
-          "transparent": "transition-cases-lcg-v1",
-          "transition": "transition-cases-lcg-v1"
+          "monetary": ["monetary_cases"],
+          "funding": ["funding-multiset-v1"],
+          "upgrade": ["transition-cases-lcg-v1"],
+          "transparent": ["transition-cases-lcg-v1"],
+          "transition": ["transition-cases-lcg-v1", "nullifier-ironwood-lcg-v1"]
         },
         "fast_operators": [
           "pool-prefix-always-in-range", "funding-collapse-identical-requirements",
           "transparent-coupled-maturity-one-early", "nu6-underclaim-allowed",
           "receipt-ignore-rawsha256", "upgrade-select-previous-height",
           "nu62-drop-orchard-length", "nu62-history-retains-old-append-input",
-          "source-admission-allow-unsupported-era"
+          "source-admission-allow-unsupported-era", "source-genesis-omit-transparent-balance",
+          "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled"
         ],
         "curated": [
+          {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-prefix", "level": "component", "role": "negative", "cases": [
+            "monetary-pool-ironwood-min-minus-one", "monetary-pool-ironwood-max-plus-one", "monetary-pool-ironwood-overshoot-then-cancel"
+          ]},
+          {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-prefix", "level": "component", "role": "positive", "cases": [
+            "monetary-pool-ironwood-min", "monetary-pool-ironwood-max", "monetary-ordinary-fold-ironwood-fee-and-delta"
+          ]},
+          {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-install", "level": "component", "role": "negative", "cases": [
+            "monetary-installed-ironwood-negative", "monetary-installed-ironwood-above-maximum",
+            "monetary-installed-ironwood-coordinate-bound", "monetary-installed-six-coordinate-total-ironwood"
+          ]},
+          {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-install", "level": "component", "role": "positive", "cases": [
+            "monetary-installed-ironwood-zero", "monetary-installed-ironwood-exact-maximum", "monetary-installed-ironwood-nonzero-parent"
+          ]},
+          {"domain": "monetary", "obligation": "operation:accounting:nu6-exact-claim", "level": "component", "role": "negative", "cases": [
+            "monetary-coinbase-ironwood-subtraction-overflow", "monetary-coinbase-ironwood-balance-out-of-range"
+          ]},
+          {"domain": "monetary", "obligation": "operation:accounting:nu6-exact-claim", "level": "component", "role": "positive", "cases": [
+            "monetary-coinbase-ironwood-exact-claim"
+          ]},
+          {"domain": "transition", "obligation": "rule:pool:ironwood-historical", "level": "component", "role": "negative", "cases": [
+            "nullifier-ironwood-helper-disabled-intra-duplicate", "nullifier-ironwood-helper-disabled-prior-duplicate",
+            "nullifier-ironwood-disabled-ordinary-intra-bundle", "nullifier-ironwood-disabled-ordinary-duplicate-continuation",
+            "nullifier-ironwood-disabled-ordinary-prior-state", "nullifier-ironwood-unavailable-before-nu63"
+          ]},
+          {"domain": "transition", "obligation": "rule:pool:ironwood-historical", "level": "component", "role": "positive", "cases": [
+            "nullifier-ironwood-helper-disabled-distinct", "nullifier-ironwood-disabled-ordinary-distinct-positive",
+            "nullifier-ironwood-activation-independent-installation"
+          ]},
+          {"domain": "transition", "obligation": "operation:validation:historical-nullifier-uniqueness", "level": "component", "role": "positive", "cases": [
+            "nullifier-nu63-orchard-ironwood-same-value-separated"
+          ]},
           {"domain": "funding", "obligation": "operation:accounting:nu6-direct-funding", "level": "component", "role": "negative", "cases": [
             "funding-multiset-reduced-exhaustive-0-identical-outputs", "funding-multiset-reduced-exhaustive-1-identical-outputs",
             "funding-sapling-payment-not-transparent-substitute"

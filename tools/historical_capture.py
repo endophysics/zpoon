@@ -1,0 +1,84 @@
+"""Select exact exchanges from full historical protocol captures without copying the logs."""
+from __future__ import annotations
+
+from hashlib import sha256
+import json
+from pathlib import Path
+
+
+def require(condition: bool, detail: str) -> None:
+    if not condition:
+        raise ValueError(detail)
+
+
+def records(data: bytes) -> list[dict]:
+    def unique(pairs):
+        row = dict(pairs)
+        require(len(row) == len(pairs), "duplicate key in historical protocol frame")
+        return row
+
+    require(data.endswith(b"\n"), "historical protocol frame is not LF-terminated")
+    rows = []
+    for line in data[:-1].split(b"\n"):
+        require(not line.endswith(b"\r"), "historical protocol frame uses CRLF")
+        row = json.loads(line, object_pairs_hook=unique)
+        require(isinstance(row, dict), "historical protocol frame is not an object")
+        rows.append(row)
+    return rows
+
+
+class SessionCapture:
+    def __init__(self, stdin: Path, stdout: Path, index: Path):
+        self.paths = {"request": stdin, "response": stdout}
+        self.frames = records(index.read_bytes())
+        offsets = dict.fromkeys(self.paths, 0)
+        for number, frame in enumerate(self.frames, 1):
+            direction = frame["direction"]
+            require(direction in offsets and frame["sequence"] == number and frame["offset"] == offsets[direction]
+                    and type(frame["bytes"]) is int and 0 < frame["bytes"] < 64 * 1024**2,
+                    "historical capture has a non-contiguous frame")
+            offsets[direction] += frame["bytes"] + 1
+        require(all(path.stat().st_size == offsets[direction] for direction, path in self.paths.items()),
+                "historical capture does not cover both complete protocol streams")
+
+    @classmethod
+    def at(cls, runtime: Path, label: str) -> SessionCapture:
+        return cls(runtime / "logs" / f"{label}.stdin.raw", runtime / "logs" / f"{label}.stdout.raw",
+                   runtime / "frames" / f"{label}.jsonl")
+
+    def select_requests(self, predicate) -> list[int]:
+        with self.paths["request"].open("rb") as stream:
+            return [frame["sequence"] for frame in self.frames if frame["direction"] == "request"
+                    and predicate(records(self._read(stream, frame))[0])]
+
+    @staticmethod
+    def _read(stream, frame: dict) -> bytes:
+        stream.seek(frame["offset"])
+        line = stream.read(frame["bytes"] + 1)
+        require(len(line) == frame["bytes"] + 1 and line.endswith(b"\n") and
+                sha256(line[:-1]).hexdigest() == frame["sha256"], "captured historical frame bytes changed")
+        return line
+
+    def exchange(self, sequence: int) -> tuple[bytes, bytes, list[dict]]:
+        require(1 <= sequence < len(self.frames), "missing request/response pair")
+        request, response = self.frames[sequence - 1:sequence + 1]
+        require((request["direction"], response["direction"]) == ("request", "response"),
+                "selected request did not receive one adjacent response")
+        with self.paths["request"].open("rb") as stdin, self.paths["response"].open("rb") as stdout:
+            return self._read(stdin, request), self._read(stdout, response), [request, response]
+
+    def native_exchange(self, raw: bytes, job: dict) -> tuple[bytes, bytes, list[dict]]:
+        raw_hex = raw.hex()
+        selected = []
+        for number in self.select_requests(lambda row: row.get("command") == "project" and row.get("rawBlock") == raw_hex):
+            project = self.exchange(number)
+            execute = self.exchange(number + 2)
+            request, = records(execute[0])
+            if request.get("command") == "execute" and request.get("jobs", []).count(job) == 1:
+                selected.append((project, execute))
+        require(len(selected) == 1, "capture lacks one adjacent project/execute pair for the selected raw and job")
+        close = self.exchange(len(self.frames) - 1)
+        require(records(close[0]) == [{"schemaVersion": 2, "command": "close"}] and
+                records(close[1]) == [{"schemaVersion": 2, "outcome": "closed"}], "capture lacks the terminal close pair")
+        project, execute = selected[0]
+        return project[0] + execute[0] + close[0], project[1] + execute[1] + close[1], project[2] + execute[2] + close[2]

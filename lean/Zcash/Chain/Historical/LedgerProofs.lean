@@ -3,7 +3,7 @@ import Zcash.Chain.Historical.Domain
 
 namespace Zcash.Chain.Historical
 
-open Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Validation.Historical
+open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Validation.Historical
 open Zcash.Primitives.Historical
 open Zcash.Pools.Orchard.Historical (balance)
 
@@ -406,52 +406,107 @@ theorem workerFinalize_ledger_sound (before : State) (prepared : Prepared) (rece
   exact ⟨block, after, installed, acceptedStep_ledger_sound before block receivedAt prepared receipts after
     (workerReachable_ready_history before (some prepared) reachable) preparedOk finalized⟩
 
+/-- Independent source-genesis field consequences. They state the source
+claims directly, rather than inheriting an executable constructor. -/
+private theorem GenesisOrigin.fieldFacts {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) :
+    state.transparentValueBalance = 0 ∧ state.sprout.valueBalance = 0 ∧
+      state.sapling.valueBalance = 0 ∧ state.deferredValueBalance = 0 ∧
+        state.sprout.anchors = (∅ : Std.TreeMap Hash32 TreeState).insert
+          profile.consensus.genesis.emptySproutRoot {
+            root := profile.consensus.genesis.emptySproutRoot
+            frontier := profile.consensus.genesis.emptySproutFrontier
+            leafCount := 0
+          } ∧
+          state.sapling.anchors = (∅ : HashSet).insert profile.consensus.genesis.emptySaplingRoot
+            profile.consensus.genesis.emptySaplingRoot ∧
+            state.orchard = emptyOrchardState ∧ state.ironwood = emptyOrchardState := by
+  rcases origin with ⟨_, _, _, _, _, _, _, source⟩
+  dsimp only [SourceGenesisState] at source
+  rcases source with ⟨_, _, _, _, _, _, sproutAnchors, _, sproutBalance,
+    _, _, saplingAnchors, _, saplingBalance, orchard, ironwood, _, transparent, deferred, _⟩
+  exact ⟨transparent, sproutBalance, saplingBalance, deferred, sproutAnchors, saplingAnchors, orchard, ironwood⟩
+
+theorem GenesisOrigin.transparentValueBalance_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.transparentValueBalance = 0 :=
+  (GenesisOrigin.fieldFacts origin).1
+
+theorem GenesisOrigin.sproutValueBalance_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.sprout.valueBalance = 0 :=
+  (GenesisOrigin.fieldFacts origin).2.1
+
+theorem GenesisOrigin.saplingValueBalance_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.sapling.valueBalance = 0 :=
+  (GenesisOrigin.fieldFacts origin).2.2.1
+
+theorem GenesisOrigin.deferredValueBalance_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.deferredValueBalance = 0 :=
+  (GenesisOrigin.fieldFacts origin).2.2.2.1
+
+theorem GenesisOrigin.sproutAnchors {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) :
+    state.sprout.anchors = (∅ : Std.TreeMap Hash32 TreeState).insert
+      profile.consensus.genesis.emptySproutRoot {
+        root := profile.consensus.genesis.emptySproutRoot
+        frontier := profile.consensus.genesis.emptySproutFrontier
+        leafCount := 0
+      } :=
+  (GenesisOrigin.fieldFacts origin).2.2.2.2.1
+
+theorem GenesisOrigin.saplingAnchors {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) :
+    state.sapling.anchors = (∅ : HashSet).insert profile.consensus.genesis.emptySaplingRoot
+      profile.consensus.genesis.emptySaplingRoot :=
+  (GenesisOrigin.fieldFacts origin).2.2.2.2.2.1
+
+private theorem GenesisOrigin.orchard_empty {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.orchard = emptyOrchardState :=
+  (GenesisOrigin.fieldFacts origin).2.2.2.2.2.2.1
+
+private theorem GenesisOrigin.ironwood_empty {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.ironwood = emptyOrchardState :=
+  (GenesisOrigin.fieldFacts origin).2.2.2.2.2.2.2
+
+/-- The complete independent source genesis has no tracked ledger value. -/
+theorem GenesisOrigin.trackedLedgerValue_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : trackedLedgerValue state = 0 := by
+  have transparent := GenesisOrigin.transparentValueBalance_zero origin
+  have sprout := GenesisOrigin.sproutValueBalance_zero origin
+  have sapling := GenesisOrigin.saplingValueBalance_zero origin
+  have deferred := GenesisOrigin.deferredValueBalance_zero origin
+  have orchard := GenesisOrigin.orchard_empty origin
+  have ironwood := GenesisOrigin.ironwood_empty origin
+  simp [trackedLedgerValue, transparent, sprout, sapling, deferred, orchard, ironwood, emptyOrchardState]
+
 private theorem scheduledTotal_next (amountAt : Nat → Int) (height : Nat) :
     scheduledTotal amountAt (height + 1) = scheduledTotal amountAt height + amountAt (height + 1) := by
   simp [scheduledTotal, List.range_succ, List.map_append, List.sum_append]
 
-private theorem initializedLedgerZero {profile : Profile} {block : Block} {receipt : Receipt} {state : State}
-    (accepted : initializeGenesis profile block receipt = .ok state) : trackedLedgerValue state = 0 := by
-  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure] at accepted
-  repeat (any_goals (split at accepted <;> simp_all [trackedLedgerValue, genesisState, emptyOrchardState]))
-  all_goals subst_vars <;> rfl
-
-/-- Genesis and every accepted original step determine the tracked ledger.
-The loss witnesses are extracted from actual claims at each step; no
-scheduled total is written into state at NU6.1. Native projection and job
-premises remain exactly the ones in `InterpretedExecutionHistory`. -/
-theorem interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimitives) (state : State)
-    (observed : InterpretedExecutionHistory primitives state) :
-    SourceAcceptedHistory primitives state ∧
+/-- Every source history has a genesis-derived deferred balance and tracked
+ledger total. The loss witnesses come from independent `SourcePreparedStep`
+certificates, so no executable initialization or transition is used here. -/
+theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives) (state : State)
+    (history : SourceAcceptedHistory primitives state) :
     state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange state.profile.consensus) state.height ∧
     ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
       trackedLedgerValue state = scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum := by
-  induction observed with
-  | genesis raw profile block receipt state initialized projection provider =>
-      have origin := initializeGenesis_success_origin profile block receipt state initialized
-      have h := origin.2.1
-      have zero := initializedLedgerZero initialized
-      have deferred := initializeGenesis_deferred_zero profile block receipt state initialized
-      exact ⟨.genesis raw profile block receipt state origin projection provider,
-        by simp [h, deferred, scheduledTotal], [], by simp [h, scheduledTotal, zero]⟩
-  | step raw before block receivedAt prepared receipts after ancestor preparation finalization projection provider ih =>
-      obtain ⟨sourceHistory, earlierDeferred, losses, len, nonnegative, earlierTotal⟩ := ih
-      have reachable := (interpretedExecutionHistory_sound primitives before ancestor).1
-      have step := (acceptedStep_prepared_sound before block receivedAt prepared receipts after reachable
-        preparation finalization).1
-      obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, delta, _⟩ :=
-        step.ledgerDelta
-      obtain ⟨result, _, completed⟩ := step.completion
+  induction history with
+  | genesis raw profile block receipt state origin projection provider =>
+      have height := origin.2.1
+      have zero := GenesisOrigin.trackedLedgerValue_zero origin
+      have deferred := GenesisOrigin.deferredValueBalance_zero origin
+      exact ⟨by simp [height, deferred, scheduledTotal], [], by simp [height, scheduledTotal, zero]⟩
+  | step raw before block receivedAt receipts after ancestor transition ih =>
+      obtain ⟨earlierDeferred, losses, len, nonnegative, earlierTotal⟩ := ih
+      obtain ⟨_, prepared, step, _⟩ := transition
+      obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, delta, _⟩ := step.ledgerDelta
+      obtain ⟨_, _, completed⟩ := step.completion
       obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := completed
       simp only [SourceCompletionEffects, step.binding.1] at effects
-      have afterProfile := effects.1
-      have afterHeight := effects.2.1
-      have deferred := acceptedStep_deferred_recurrence before block receivedAt prepared receipts after preparation finalization
-      have rawStep := (acceptedStep_native_sound primitives raw before block receivedAt prepared receipts after
-        reachable preparation finalization projection provider).1
-      refine ⟨.step raw before block receivedAt receipts after sourceHistory rawStep, ?_,
-        losses ++ [loss], ?_, ?_, ?_⟩
-      · rw [afterProfile, afterHeight, scheduledTotal_next, deferred, step.admission.deferredNetChange_eq, earlierDeferred]
+      obtain ⟨afterProfile, afterHeight, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _⟩ := effects
+      refine ⟨?_, losses ++ [loss], ?_, ?_, ?_⟩
+      · rw [afterProfile, afterHeight, scheduledTotal_next, deferred, step.admission.deferredNetChange_eq,
+          earlierDeferred]
       · simp [afterHeight, len]
       · intro value member
         simp only [List.mem_append, List.mem_singleton] at member
@@ -461,5 +516,16 @@ theorem interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimi
       · rw [afterProfile, afterHeight, scheduledTotal_next, List.sum_append]
         simp only [List.sum_cons, List.sum_nil, Int.add_zero]
         omega
+
+/-- The executable history theorem is a refinement corollary of the source
+history theorem through the existing execution-to-source soundness bridge. -/
+theorem interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimitives) (state : State)
+    (observed : InterpretedExecutionHistory primitives state) :
+    SourceAcceptedHistory primitives state ∧
+    state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange state.profile.consensus) state.height ∧
+    ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
+      trackedLedgerValue state = scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum := by
+  have source := (interpretedExecutionHistory_sound primitives state observed).2.1
+  exact ⟨source, SourceAcceptedHistory.monetary_sound primitives state source⟩
 
 end Zcash.Chain.Historical

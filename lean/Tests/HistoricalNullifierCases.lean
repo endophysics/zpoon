@@ -7,8 +7,19 @@ open Lean
 open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical
 open Zcash.Validation.Historical Zcash.Primitives.Historical Zcash.Commitments.Historical
 
+private abbrev JObject := Std.TreeMap.Raw String Json compare
+
+private def object (value : Json) : Except String JObject :=
+  value.getObj?.mapError (fun _ => "object expected")
+
 private def field (value : Json) (name : String) : Except String Json :=
   value.getObjVal? name
+
+private def onlyFields (value : Json) (allowed : List String) : Except String Unit := do
+  let object ← object value
+  for (name, _) in object.toList do
+    unless allowed.contains name do
+      throw s!"unknown nullifier field: {name}"
 
 private def stringField (value : Json) (name : String) : Except String String :=
   value.getObjValAs? String name
@@ -40,26 +51,30 @@ private def setJson (set : HashSet) : Json :=
     | none => none
     | some (value, _) => some (hashJson value)).toArray
 
-private def poolSetsJson (sprout sapling orchard : HashSet) : Json := Json.mkObj [
-  ("sprout", setJson sprout), ("sapling", setJson sapling), ("orchard", setJson orchard)]
+private def poolSetsJson (sprout sapling orchard ironwood : HashSet) : Json := Json.mkObj [
+  ("sprout", setJson sprout), ("sapling", setJson sapling), ("orchard", setJson orchard),
+  ("ironwood", setJson ironwood)]
 
 private inductive Pool where
   | sprout
   | sapling
   | orchard
+  | ironwood
 
 private def Pool.name : Pool → String
   | .sprout => "sprout"
   | .sapling => "sapling"
   | .orchard => "orchard"
+  | .ironwood => "ironwood"
 
 private def poolOfText : String → Except String Pool
   | "sprout" => pure .sprout
   | "sapling" => pure .sapling
   | "orchard" => pure .orchard
+  | "ironwood" => pure .ironwood
   | name => throw s!"unknown nullifier pool: {name}"
 
-private structure OrchardInput where
+private structure ActionInput where
   enableSpends : Bool
   enableOutputs : Bool
   nullifiers : List Hash32
@@ -69,28 +84,33 @@ private structure Phase where
   role : String
   sprout : List (Hash32 × Hash32)
   sapling : List Hash32
-  orchard : Option OrchardInput
+  orchard : Option ActionInput
+  ironwood : Option ActionInput
 
 private def decodePair (value : Json) : Except String (Hash32 × Hash32) := do
   match ← array value with
   | [first, second] => pure (hashOfNat (← natural first), hashOfNat (← natural second))
   | _ => throw "Sprout nullifier pair expected"
 
-private def decodeOrchard (value : Json) : Except String (Option OrchardInput) := do
+private def decodeAction (value : Json) : Except String (Option ActionInput) := do
   match value with
   | .null => pure none
-  | _ => pure (some {
-      enableSpends := ← booleanField value "enableSpends"
-      enableOutputs := ← booleanField value "enableOutputs"
-      nullifiers := ← hashes (← field value "nullifiers") })
+  | _ =>
+      onlyFields value ["enableSpends", "enableOutputs", "nullifiers"]
+      pure (some {
+        enableSpends := ← booleanField value "enableSpends"
+        enableOutputs := ← booleanField value "enableOutputs"
+        nullifiers := ← hashes (← field value "nullifiers") })
 
 private def decodePhase (value : Json) : Except String Phase := do
+  onlyFields value ["id", "role", "sprout", "sapling", "orchard", "ironwood"]
   pure {
     id := ← stringField value "id"
     role := ← stringField value "role"
     sprout := ← (← array (← field value "sprout")).mapM decodePair
     sapling := ← hashes (← field value "sapling")
-    orchard := ← decodeOrchard (← field value "orchard") }
+    orchard := ← decodeAction (← field value "orchard")
+    ironwood := ← decodeAction (← field value "ironwood") }
 
 private def joinsplit (anchor : Hash32) (nullifiers : Hash32 × Hash32) : Zcash.Pools.Sprout.JoinSplit :=
   { vpubOld := 0, vpubNew := 0, anchor, nullifiers,
@@ -98,7 +118,7 @@ private def joinsplit (anchor : Hash32) (nullifiers : Hash32 × Hash32) : Zcash.
 
 private def spend (anchor nullifier : Hash32) : Zcash.Pools.Sapling.Spend := ⟨anchor, nullifier⟩
 
-private def bundle (anchor : Hash32) (value : OrchardInput) : Zcash.Pools.Orchard.Historical.Bundle :=
+private def bundle (anchor : Hash32) (value : ActionInput) : Zcash.Pools.Orchard.Historical.Bundle :=
   { enableSpends := value.enableSpends
     enableOutputs := value.enableOutputs
     valueBalance := 0
@@ -139,6 +159,7 @@ private def formatName : Zcash.Transaction.Historical.Format → String
 private def branchText (branch : Nat) : String :=
   if branch = branchId .nu6 then "c8e71055"
   else if branch = branchId .nu6_1 then "4dec4df0"
+  else if branch = branchId .nu6_2 then "5437f330"
   else if branch = branchId .nu6_3 then "37a5165b"
   else if branch = branchId .nu5 then "c2d6d0b4"
   else if branch = branchId .canopy then "e9ff75a6"
@@ -148,7 +169,8 @@ private def contextJson (profile : Profile) (policy : Policy) (parentHeight cand
   Json.mkObj [
     ("profile", toJson profile.profileId), ("parentHeight", toJson parentHeight),
     ("candidateHeight", toJson candidateHeight), ("era", eraName policy.era),
-    ("orchardApplicable", policy.orchard), ("transactionFormat", formatName policy.format)]
+    ("orchardApplicable", policy.orchard), ("ironwoodApplicable", policy.ironwood),
+    ("transactionFormat", formatName policy.format)]
 
 private def initialFold (before : State) : Fold := {
   utxos := ∅
@@ -160,33 +182,41 @@ private def initialFold (before : State) : Fold := {
   saplingValueDelta := 0
   transparentValueDelta := 0
   orchardNullifiers := before.orchard.nullifiers
-  orchardValueDelta := 0 }
+  orchardValueDelta := 0
+  ironwoodNullifiers := before.ironwood.nullifiers
+  ironwoodValueDelta := 0 }
 
 
 private def foldSetsJson (fold : Fold) : Json :=
-  poolSetsJson fold.sproutNullifiers fold.saplingNullifiers fold.orchardNullifiers
+  poolSetsJson fold.sproutNullifiers fold.saplingNullifiers fold.orchardNullifiers fold.ironwoodNullifiers
 
-private def stateFromInput (profile : Profile) (policy : Policy) (parentHeight : Nat) (input : Json) : Except String State := do
+private def stateFromInput (profile : Profile) (_policy : Policy) (parentHeight : Nat) (input : Json) : Except String State := do
   let state ← field input "stateBefore"
+  onlyFields state ["sprout", "sapling", "orchard", "ironwood"]
   let sprout ← hashSet <$> hashes (← field state "sprout")
   let sapling ← hashSet <$> hashes (← field state "sapling")
   let orchard ← hashSet <$> hashes (← field state "orchard")
+  let ironwood ← hashSet <$> hashes (← field state "ironwood")
   let initial := modelState profile parentHeight
   pure { initial with
     sprout := { initial.sprout with nullifiers := sprout }
     sapling := { initial.sapling with nullifiers := sapling }
-    orchard := { initial.orchard with active := policy.orchard, nullifiers := orchard } }
+    orchard := { initial.orchard with
+      active := activeAt profile.consensus.activations.nu5 parentHeight, nullifiers := orchard }
+    ironwood := { initial.ironwood with
+      active := activeAt profile.consensus.activations.nu6_3 parentHeight, nullifiers := ironwood } }
 
 private def transactionFor (before : State) (policy : Policy) (index : Nat) (phase : Phase) : Except String Transaction := do
-  if phase.orchard.isSome && !phase.sprout.isEmpty then
-    throw "a v5 Orchard transaction cannot carry a Sprout JoinSplit"
+  if (phase.orchard.isSome || phase.ironwood.isSome) && !phase.sprout.isEmpty then
+    throw "a v5 or v6 Action transaction cannot carry a Sprout JoinSplit"
   let orchard := phase.orchard.map (bundle before.orchard.current.root)
-  let version := if orchard.isSome then 5 else 4
+  let ironwood := phase.ironwood.map (bundle before.ironwood.current.root)
+  let version := if ironwood.isSome then 6 else if orchard.isSome then 5 else 4
   pure {
     hash := hashOfNat (1000 + index)
     version
     overwintered := true
-    versionGroupId := if version = 5 then 0x26a7270a else 0x892f2085
+    versionGroupId := if version = 6 then 0xd884b698 else if version = 5 then 0x26a7270a else 0x892f2085
     expiryHeight := 0
     rawSize := 100
     lockTime := 0
@@ -198,8 +228,9 @@ private def transactionFor (before : State) (policy : Policy) (index : Nat) (pha
     saplingSpends := phase.sapling.map (spend before.sapling.current.root)
     saplingCommitments := if phase.sapling.isEmpty then [] else [hashOfNat 42]
     orchard
-    consensusBranchId := if version = 5 then some (branchId policy.era) else none
-    authDigest := if version = 5 then some (hashOfNat 1) else none }
+    ironwood
+    consensusBranchId := if version = 5 || version = 6 then some (branchId policy.era) else none
+    authDigest := if version = 5 || version = 6 then some (hashOfNat 1) else none }
 
 private def pairJson (value : Hash32 × Hash32) : Json :=
   .arr #[hashJson value.1, hashJson value.2]
@@ -217,7 +248,7 @@ private def outputJson (output : Output) : Json := Json.mkObj [
   ("value", toJson output.value), ("scriptPubKey", toJson (output.scriptPubKey.data.map UInt8.toNat))]
 
 
-private def orchardJson (value : Option Zcash.Pools.Orchard.Historical.Bundle) : Json :=
+private def actionJson (value : Option Zcash.Pools.Orchard.Historical.Bundle) : Json :=
   match value with
   | none => .null
   | some bundle => Json.mkObj [
@@ -235,7 +266,7 @@ private def transactionJson (phase : Phase) (transaction : Transaction) : Json :
   ("sprout", .arr (transaction.joinSplits.toArray.map sproutJson)),
   ("sapling", .arr (transaction.saplingSpends.toArray.map saplingJson)),
   ("saplingCommitments", .arr (transaction.saplingCommitments.toArray.map hashJson)),
-  ("orchard", orchardJson transaction.orchard)]
+  ("orchard", actionJson transaction.orchard), ("ironwood", actionJson transaction.ironwood)]
 
 private def reasonName : RejectReason → String
   | .profile => "profile" | .blockShape => "block-shape" | .parent => "parent"
@@ -321,6 +352,7 @@ private def runHelper (input : Json) : Except String (Json × Json) := do
   let before ← hashSet <$> hashes (← field input "initialNullifiers")
   match pool with
   | .sprout =>
+      onlyFields input ["schema", "op", "pool", "initialNullifiers", "entries"]
       let values ← (← array (← field input "entries")).mapM decodePair
       let entries := values.map (joinsplit (hashOfNat 0))
       let decoded := Json.mkObj [
@@ -329,6 +361,7 @@ private def runHelper (input : Json) : Except String (Json × Json) := do
       pure (decoded, helperObservation pool before
         (addSproutNullifiers RejectReason.duplicateNullifier before entries))
   | .sapling =>
+      onlyFields input ["schema", "op", "pool", "initialNullifiers", "entries"]
       let values ← hashes (← field input "entries")
       let entries := values.map (spend (hashOfNat 0))
       let decoded := Json.mkObj [
@@ -336,17 +369,22 @@ private def runHelper (input : Json) : Except String (Json × Json) := do
         ("entries", Json.mkObj [("spends", .arr (entries.toArray.map saplingJson))])]
       pure (decoded, helperObservation pool before
         (addSaplingNullifiers RejectReason.duplicateNullifier before entries))
-  | .orchard =>
-      let flags := OrchardInput.mk (← booleanField (← field input "flags") "enableSpends")
-        (← booleanField (← field input "flags") "enableOutputs") (← hashes (← field input "entries"))
-      let value := bundle (hashOfNat 0) flags
+  | .orchard | .ironwood =>
+      onlyFields input ["schema", "op", "pool", "initialNullifiers", "entries", "flags"]
+      let flags ← field input "flags"
+      onlyFields flags ["enableSpends", "enableOutputs"]
+      let value := bundle (hashOfNat 0) {
+        enableSpends := ← booleanField flags "enableSpends"
+        enableOutputs := ← booleanField flags "enableOutputs"
+        nullifiers := ← hashes (← field input "entries") }
       let decoded := Json.mkObj [
         ("pool", pool.name), ("initialNullifiers", setJson before),
-        ("entries", Json.mkObj [("bundle", orchardJson (some value))])]
+        ("entries", Json.mkObj [("bundle", actionJson (some value))])]
       pure (decoded, helperObservation pool before
         (addOrchardNullifiers before (some value)))
 
 private def runSequence (profile : Profile) (input : Json) : Except String (Json × Json) := do
+  onlyFields input ["schema", "op", "pool", "parentHeight", "candidateHeight", "stateBefore", "phases", "generator"]
   let parentHeight ← natural (← field input "parentHeight")
   let candidateHeight ← natural (← field input "candidateHeight")
   let pool ← stringField input "pool"
@@ -357,7 +395,9 @@ private def runSequence (profile : Profile) (input : Json) : Except String (Json
   let fold := initialFold before
   let decoded := Json.mkObj [
     ("context", contextJson profile policy parentHeight candidateHeight),
-    ("stateBefore", Json.mkObj [("nullifiers", foldSetsJson fold), ("orchardActive", before.orchard.active)]),
+    ("stateBefore", Json.mkObj [
+      ("nullifiers", foldSetsJson fold), ("orchardActive", before.orchard.active),
+      ("ironwoodActive", before.ironwood.active)]),
     ("transactions", .arr (transactions.toArray.map fun (phase, transaction) => transactionJson phase transaction))]
   let ordered := match applyOrdinaries before policy candidateHeight 900 fold (transactions.map Prod.snd) with
     | .ok after => Json.mkObj [("stage", "ordered-fold"), ("outcome", "accept"),
@@ -372,7 +412,7 @@ private def runSequence (profile : Profile) (input : Json) : Except String (Json
     ("nativeCrypto", "not-executed-supplied-context")])
 
 private def stateSetsJson (state : State) : Json :=
-  poolSetsJson state.sprout.nullifiers state.sapling.nullifiers state.orchard.nullifiers
+  poolSetsJson state.sprout.nullifiers state.sapling.nullifiers state.orchard.nullifiers state.ironwood.nullifiers
 
 private def syntheticHistory (branch : Nat) (root : Hash32) (leafCount : Nat := 1) : History :=
   {
@@ -435,6 +475,13 @@ private def workerReceipt (before : State) (block : Block) (policy : Policy) (jo
           proofs := transaction.saplingSpends.length + transaction.saplingCommitments.length
           spendSignatures := transaction.saplingSpends.length
           bindingSignatures := 1 }
+  | .ironwoodVerify =>
+      match block.transactions[job.txIndex]? with
+      | none => plain
+      | some transaction => { plain with
+          proofs := 1
+          spendSignatures := Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood
+          bindingSignatures := 1 }
   | .sproutAppend => { plain with
       sproutRoot := some before.sprout.current.root
       sproutFrontier := some before.sprout.current.frontier }
@@ -444,6 +491,9 @@ private def workerReceipt (before : State) (block : Block) (policy : Policy) (jo
   | .orchardAppend => { plain with
       orchardRoot := some before.orchard.current.root
       orchardFrontier := some before.orchard.current.frontier }
+  | .ironwoodAppend => { plain with
+      ironwoodRoot := some before.ironwood.current.root
+      ironwoodFrontier := some before.ironwood.current.frontier }
   | .historyAuthCommitment => { plain with blockCommitment := some block.commitment }
   | .historyAppend => { plain with history := some (nextHistory before policy) }
   | _ => plain
@@ -453,6 +503,8 @@ private def workerFault (stage reason : String) : Json := Json.mkObj [
   ("nativeCrypto", "not-executed-supplied-context")]
 
 private def runWorkerSequence (profile : Profile) (input : Json) : Except String (Json × Json) := do
+  onlyFields input ["schema", "op", "parentHeight", "candidateHeight", "stateBefore",
+    "rejectedNullifier", "healthyNullifier"]
   let parentHeight ← natural (← field input "parentHeight")
   let candidateHeight ← natural (← field input "candidateHeight")
   let policy ← selected profile parentHeight candidateHeight
@@ -462,17 +514,20 @@ private def runWorkerSequence (profile : Profile) (input : Json) : Except String
   let rejectedNullifier ← hashOfNat <$> natural (← field input "rejectedNullifier")
   let healthyNullifier ← hashOfNat <$> natural (← field input "healthyNullifier")
   let rejectedPhase : Phase := {
-    id := "duplicate", role := "duplicate", sprout := [], sapling := [rejectedNullifier], orchard := none }
+    id := "duplicate", role := "duplicate", sprout := [], sapling := [rejectedNullifier],
+    orchard := none, ironwood := none }
   let healthyPhase : Phase := {
-    id := "healthy", role := "continuation", sprout := [], sapling := [healthyNullifier], orchard := none }
+    id := "healthy", role := "continuation", sprout := [], sapling := [healthyNullifier],
+    orchard := none, ironwood := none }
   let rejectedTransaction ← transactionFor before policy 0 rejectedPhase
   let healthyTransaction ← transactionFor before policy 1 healthyPhase
   let rejectedBlock ← workerBlock profile before candidateHeight policy rejectedTransaction (hashOfNat 2000)
   let healthyBlock ← workerBlock profile before candidateHeight policy healthyTransaction (hashOfNat 2001)
   let decoded := Json.mkObj [
     ("context", contextJson profile policy parentHeight candidateHeight),
-    ("stateBefore", Json.mkObj [("nullifiers", stateSetsJson before), ("orchardActive", before.orchard.active),
-      ("historyPrerequisite", Json.mkObj [
+    ("stateBefore", Json.mkObj [
+      ("nullifiers", stateSetsJson before), ("orchardActive", before.orchard.active),
+      ("ironwoodActive", before.ironwood.active), ("historyPrerequisite", Json.mkObj [
         ("branch", branchText history.branchId), ("leafCount", history.leafCount)])]),
     ("rejectedTransaction", transactionJson rejectedPhase rejectedTransaction),
     ("healthyTransaction", transactionJson healthyPhase healthyTransaction)]
@@ -481,7 +536,8 @@ private def runWorkerSequence (profile : Profile) (input : Json) : Except String
   | .ready rejected none, .rejected .prepare .duplicateNullifier =>
       if rejected.sprout.nullifiers != before.sprout.nullifiers ||
           rejected.sapling.nullifiers != before.sapling.nullifiers ||
-          rejected.orchard.nullifiers != before.orchard.nullifiers then
+          rejected.orchard.nullifiers != before.orchard.nullifiers ||
+          rejected.ironwood.nullifiers != before.ironwood.nullifiers then
         pure (decoded, workerFault "worker-duplicate-rejection" "rejection-changed-nullifier-state")
       else
         let (pending, prepared) := workerPrepare returned healthyBlock 900
@@ -511,6 +567,62 @@ private def runWorkerSequence (profile : Profile) (input : Json) : Except String
       pure (decoded, workerFault "worker-duplicate-rejection" s!"{stageName stage}-{reasonName reason}")
   | _, _ => pure (decoded, workerFault "worker-duplicate-rejection" "unexpected-prepare-response")
 
+private def runIronwoodActivationWorker (profile : Profile) (input : Json) : Except String (Json × Json) := do
+  onlyFields input ["schema", "op", "parentHeight", "candidateHeight", "stateBefore", "ironwoodNullifier"]
+  let parentHeight ← natural (← field input "parentHeight")
+  let candidateHeight ← natural (← field input "candidateHeight")
+  unless profile.profileId == "configured-regtest-nu63" && parentHeight = 419 && candidateHeight = 420 do
+    throw "Ironwood activation worker requires configured NU6.3 H419 to H420"
+  let policy ← selected profile parentHeight candidateHeight
+  let supplied ← stateFromInput profile policy parentHeight input
+  let history := syntheticHistory (branchId .nu6_2) 44
+  let before := { supplied with history := some history }
+  let ironwoodNullifier ← hashOfNat <$> natural (← field input "ironwoodNullifier")
+  let phase : Phase := {
+    id := "activation", role := "positive", sprout := [], sapling := [], orchard := none,
+    ironwood := some { enableSpends := true, enableOutputs := true, nullifiers := [ironwoodNullifier] } }
+  let transaction ← transactionFor before policy 0 phase
+  let block ← workerBlock profile before candidateHeight policy transaction (hashOfNat 2100)
+  let decoded := Json.mkObj [
+    ("context", contextJson profile policy parentHeight candidateHeight),
+    ("stateBefore", Json.mkObj [
+      ("nullifiers", stateSetsJson before), ("orchardActive", before.orchard.active),
+      ("ironwoodActive", before.ironwood.active), ("historyPrerequisite", Json.mkObj [
+        ("branch", branchText history.branchId), ("leafCount", history.leafCount)])]),
+    ("activationTransaction", transactionJson phase transaction)]
+  if before.ironwood.active || before.ironwood.nullifiers.size != 0 then
+    pure (decoded, workerFault "worker-ironwood-activation-parent" "parent-ironwood-not-inactive-empty")
+  else
+    let (pending, prepared) := workerPrepare (.ready before none) block 900
+    match pending, prepared with
+    | .ready _ (some _), .prepared jobs =>
+        let (completed, final) := workerFinalize pending (jobs.map (workerReceipt before block policy))
+        match completed, final with
+        | .ready accepted none, .accepted height tip =>
+            if height = candidateHeight && tip = block.hash && accepted.ironwood.active &&
+                accepted.ironwood.nullifiers.contains ironwoodNullifier && accepted.ironwood.nullifiers.size = 1 &&
+                accepted.ironwood.current.leafCount = before.ironwood.current.leafCount + 1 &&
+                accepted.sprout.nullifiers == before.sprout.nullifiers &&
+                accepted.sapling.nullifiers == before.sapling.nullifiers &&
+                accepted.orchard.nullifiers == before.orchard.nullifiers then
+              pure (decoded, Json.mkObj [
+                ("stage", "worker-ironwood-activation-installation"), ("outcome", "accept"),
+                ("prepared", Json.mkObj [
+                  ("stage", "prepare"), ("outcome", "accept"), ("pending", "present")]),
+                ("installed", Json.mkObj [
+                  ("stage", "finalize"), ("outcome", "accept"), ("height", height),
+                  ("ironwoodActive", accepted.ironwood.active),
+                  ("ironwoodLeafCount", accepted.ironwood.current.leafCount),
+                  ("nullifiers", stateSetsJson accepted)]),
+                ("nativeCrypto", "supplied-successful-receipts")])
+            else pure (decoded, workerFault "worker-ironwood-activation-finalize" "installed-state-mismatch")
+        | _, .rejected stage reason =>
+            pure (decoded, workerFault "worker-ironwood-activation-finalize" s!"{stageName stage}-{reasonName reason}")
+        | _, _ => pure (decoded, workerFault "worker-ironwood-activation-finalize" "unexpected-finalize-response")
+    | _, .rejected stage reason =>
+        pure (decoded, workerFault "worker-ironwood-activation-prepare" s!"{stageName stage}-{reasonName reason}")
+    | _, _ => pure (decoded, workerFault "worker-ironwood-activation-prepare" "unexpected-prepare-response")
+
 def run (profile : Profile) (input : Json) : Except String (Json × Json) := do
   let schema ← stringField input "schema"
   unless schema == "zpoon-neutral-nullifier-case-v1" do
@@ -519,6 +631,7 @@ def run (profile : Profile) (input : Json) : Except String (Json × Json) := do
   | "nullifier-helper" => runHelper input
   | "nullifier-ordered-sequence" => runSequence profile input
   | "nullifier-worker-sequence" => runWorkerSequence profile input
+  | "nullifier-ironwood-activation-worker-installation" => runIronwoodActivationWorker profile input
   | operation => throw s!"unsupported nullifier operation: {operation}"
 
 end Tests.HistoricalNullifierCases

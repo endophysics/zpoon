@@ -92,8 +92,17 @@ class AdversarialControls(unittest.TestCase):
         with self.assertRaisesRegex(QualificationError, "missing=.*upgrade-context-before-nu6.*unexpected=.*unrelated"):
             require_inventory(requirements, altered, seed=seed, generated=generated)
         index = next(index for index, row in enumerate(planned) if row["domain"] == "funding" and row["generator"])
-        with self.assertRaisesRegex(QualificationError, r"generated neutral family budget 2 differs: \{'funding': 1\}"):
+        with self.assertRaisesRegex(QualificationError, "funding/funding-multiset-v1"):
             require_inventory(requirements, planned[:index] + planned[index + 1:], seed=seed, generated=generated)
+        families = [row for row in planned if row["domain"] == "transition" and row["generator"]]
+        missing = next(row for row in families if row["generator"]["name"] == "nullifier-ironwood-lcg-v1")
+        substitute = next(row for row in families if row["generator"]["name"] == "transition-cases-lcg-v1")
+        replacement = {**substitute, "id": "unrelated-generated-case",
+                       "generator": {**substitute["generator"], "ordinal": 99}}
+        # A second family in the same domain cannot make up this first family's missing work.
+        with self.assertRaisesRegex(QualificationError, "transition/nullifier-ironwood-lcg-v1"):
+            require_inventory(requirements, [replacement if row is missing else row for row in planned],
+                              seed=seed, generated=generated)
 
 
 if __name__ == "__main__":

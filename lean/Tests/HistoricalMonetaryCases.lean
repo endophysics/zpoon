@@ -125,28 +125,38 @@ private structure PoolAmounts where
   sprout : Int
   sapling : Int
   orchard : Int
+  ironwood : Int
 
-private def zeroPools : PoolAmounts := ⟨0, 0, 0, 0⟩
+private def zeroPools : PoolAmounts := ⟨0, 0, 0, 0, 0⟩
 
 private def poolsJson (amounts : PoolAmounts) : Json := Json.mkObj [
   ("transparent", amounts.transparent), ("sprout", amounts.sprout),
-  ("sapling", amounts.sapling), ("orchard", amounts.orchard)]
+  ("sapling", amounts.sapling), ("orchard", amounts.orchard),
+  ("ironwood", amounts.ironwood)]
 
-private def decodePools (json : Json) : Except String PoolAmounts := do
+private def quotedCoordinates (coordinates : List String) : String :=
+  "[" ++ String.intercalate ", " (coordinates.map fun coordinate => "'" ++ coordinate ++ "'") ++ "]"
+
+private def decodePools (json : Json) (includeDeferred : Bool := false) : Except String PoolAmounts := do
   let value ← object json
+  let unknown := value.foldl (init := []) fun fields name _ =>
+    if name = "transparent" || name = "sprout" || name = "sapling" || name = "orchard" ||
+        name = "ironwood" || (includeDeferred && name = "deferred") then fields else fields ++ [name]
+  if !unknown.isEmpty then throw s!"unknown pool coordinates: {quotedCoordinates unknown}"
   pure {
     transparent := ← optional value "transparent" integer 0
     sprout := ← optional value "sprout" integer 0
     sapling := ← optional value "sapling" integer 0
     orchard := ← optional value "orchard" integer 0
+    ironwood := ← optional value "ironwood" integer 0
   }
 
 private def addPools (left right : PoolAmounts) : PoolAmounts :=
   ⟨left.transparent + right.transparent, left.sprout + right.sprout,
-    left.sapling + right.sapling, left.orchard + right.orchard⟩
+    left.sapling + right.sapling, left.orchard + right.orchard, left.ironwood + right.ironwood⟩
 
 private def negatePools (amounts : PoolAmounts) : PoolAmounts :=
-  ⟨-amounts.transparent, -amounts.sprout, -amounts.sapling, -amounts.orchard⟩
+  ⟨-amounts.transparent, -amounts.sprout, -amounts.sapling, -amounts.orchard, -amounts.ironwood⟩
 
 private structure Contribution where
   name : String
@@ -169,7 +179,7 @@ private def poolPrefixObservation (profile : Profile) (context : CaseContext)
       let total := addPools total contribution.zebra
       let chain := negatePools total
       let accepted := blockPoolPrefixInRange profile context.height
-        chain.transparent chain.sprout chain.sapling chain.orchard 0
+        chain.transparent chain.sprout chain.sapling chain.orchard chain.ironwood
       let observation := Json.mkObj [
         ("index", index), ("id", contribution.name), ("zebra", poolsJson contribution.zebra),
         ("zebraPrefix", poolsJson total), ("chainDelta", poolsJson chain), ("accepted", accepted)]
@@ -192,12 +202,17 @@ private structure TxAmounts where
   transparentOutputs : List Int
   saplingBalance : Int
   orchardBalance : Int
+  ironwoodBalance : Int
 
 private def decodeIntegers (json : Json) : Except String (List Int) := do
   (← array json).toList.mapM integer
 
 private def decodeTxAmounts (json : Json) : Except String TxAmounts := do
   let value ← object json
+  unless value.foldl (init := true) (fun known name _ => known &&
+      ["id", "transparentInputs", "transparentOutputs", "saplingBalance", "orchardBalance", "ironwoodBalance",
+        "joinSplits"].contains name) do
+    throw "unknown monetary transaction field"
   let joinsplits ← optional value "joinSplits" array #[]
   if !joinsplits.isEmpty then throw "component transaction adapter does not decode JoinSplits"
   pure {
@@ -205,12 +220,14 @@ private def decodeTxAmounts (json : Json) : Except String TxAmounts := do
     transparentOutputs := ← decodeIntegers (← field value "transparentOutputs")
     saplingBalance := ← integer (← field value "saplingBalance")
     orchardBalance := ← integer (← field value "orchardBalance")
+    ironwoodBalance := ← optional value "ironwoodBalance" integer 0
   }
 
 private def txAmountsJson (amounts : TxAmounts) : Json := Json.mkObj [
   ("transparentInputs", .arr (amounts.transparentInputs.toArray.map toJson)),
   ("transparentOutputs", .arr (amounts.transparentOutputs.toArray.map toJson)),
-  ("saplingBalance", amounts.saplingBalance), ("orchardBalance", amounts.orchardBalance)]
+  ("saplingBalance", amounts.saplingBalance), ("orchardBalance", amounts.orchardBalance),
+  ("ironwoodBalance", amounts.ironwoodBalance)]
 
 private def sumInt (values : List Int) : Int := values.foldl (· + ·) 0
 
@@ -254,22 +271,28 @@ private def rejectReasonText : RejectReason → String
   | .receipt => "receipt"
   | .nativeInvalid => "native-invalid"
 
-private def monetaryTransaction (height : Nat) (hash : Hash32) (inputs : List TxInput)
-    (amounts : TxAmounts) : Except String Transaction := do
+private def monetaryTransaction (consensus : Consensus) (height : Nat) (hash : Hash32)
+    (inputs : List TxInput) (amounts : TxAmounts) : Except String Transaction := do
   let outputs := amounts.transparentOutputs.map fun value => Output.mk value ByteArray.empty
-  let modern := amounts.orchardBalance != 0
+  let modern := amounts.orchardBalance != 0 || amounts.ironwoodBalance != 0
+  let ironwood := amounts.ironwoodBalance != 0
+  let branch := (eraAt consensus height).map branchId
   if bound : outputs.length ≤ UInt32.size then
     pure {
-      hash, version := if modern then 5 else 4, overwintered := true,
-      versionGroupId := if modern then 0x26a7270a else 0x892f2085,
+      hash, version := if ironwood then 6 else if modern then 5 else 4, overwintered := true,
+      versionGroupId := if ironwood then 0xd884b698 else if modern then 0x26a7270a else 0x892f2085,
       expiryHeight := height, rawSize := 100, lockTime := 0, inputs, outputs,
       outputsBounded := by simpa using bound,
       joinSplits := [], saplingBalance := amounts.saplingBalance, saplingSpends := [],
       saplingCommitments := if amounts.saplingBalance = 0 then [] else [0],
-      consensusBranchId := if modern then some (branchId .nu6) else none,
+      consensusBranchId := if modern then branch else none,
       authDigest := if modern then some 0 else none,
       orchard := if amounts.orchardBalance = 0 then none else
-        some ⟨false, true, amounts.orchardBalance, 0, [⟨0, 0⟩], 4992, false⟩
+        some ⟨false, true, amounts.orchardBalance, 0, [⟨0, 0⟩], 4992, false⟩,
+      ironwood := if amounts.ironwoodBalance = 0 then none else
+        some ⟨if 0 < amounts.ironwoodBalance then true else false,
+          if amounts.ironwoodBalance < 0 then true else false, amounts.ironwoodBalance,
+          0, [⟨0, 0⟩], 4992, false⟩
     }
   else throw "too many transparent outputs"
 
@@ -292,28 +315,30 @@ private def transactionObservation (consensus : Consensus) (transaction : Transa
         ("transparentOutputs", sumInt amounts.transparentOutputs), ("valueIn", valueIn), ("valueOut", out),
         ("fee", valueIn - out),
         ("zebraContribution", poolsJson ⟨sumInt amounts.transparentInputs - sumInt amounts.transparentOutputs,
-          0, amounts.saplingBalance, amounts.orchardBalance⟩),
+          0, amounts.saplingBalance, amounts.orchardBalance, amounts.ironwoodBalance⟩),
         ("chainDelta", poolsJson ⟨sumInt amounts.transparentOutputs - sumInt amounts.transparentInputs,
-          0, -amounts.saplingBalance, -amounts.orchardBalance⟩)]
+          0, -amounts.saplingBalance, -amounts.orchardBalance, -amounts.ironwoodBalance⟩)]
 
 private def runTransactionAmounts (profile : Profile) (context : CaseContext) (input : JObject) : Except String (Json × Json) := do
   let amounts ← decodeTxAmounts (← field input "transaction")
-  let transaction ← monetaryTransaction context.height 1 [] amounts
+  let transaction ← monetaryTransaction profile.consensus context.height 1 [] amounts
   pure (
     Json.mkObj [("op", "transaction-amounts"), ("effectiveHeight", context.height),
       ("context", contextJson (profileWithMoney profile context) context), ("transaction", txAmountsJson amounts)],
     transactionObservation (profileWithMoney profile context).consensus transaction amounts)
 
-private def ordinaryTransaction (height index : Nat) (amounts : TxAmounts) : Except String (Transaction × OutPoint) := do
+private def ordinaryTransaction (consensus : Consensus) (height index : Nat) (amounts : TxAmounts) :
+    Except String (Transaction × OutPoint) := do
   let [_] := amounts.transparentInputs | throw "ordinary fee fold requires exactly one transparent input"
   let point : OutPoint := ⟨index + 1, 0⟩
   let input : TxInput := ⟨point, 0xffffffff, ByteArray.empty⟩
-  let transaction ← monetaryTransaction height (index + 20) [input] amounts
+  let transaction ← monetaryTransaction consensus height (index + 20) [input] amounts
   pure (transaction, point)
 
 private def feeFoldObservation (profile : Profile) (selected : Policy) (context : CaseContext)
     (amounts : List TxAmounts) : Except String Json := do
-  let built ← (indexed amounts).mapM fun (index, amount) => ordinaryTransaction context.height index amount
+  let built ← (indexed amounts).mapM fun (index, amount) =>
+    ordinaryTransaction profile.consensus context.height index amount
   let table := (indexed amounts).foldl (init := (∅ : UtxoTable)) fun table (index, amount) =>
     let point : OutPoint := ⟨index + 1, 0⟩
     let value := amount.transparentInputs.head?.getD 0
@@ -322,7 +347,10 @@ private def feeFoldObservation (profile : Profile) (selected : Policy) (context 
   let start := genesisState profile header 1
   let orchardAnchors := start.orchard.anchors.insert 0 0
   let orchard := { start.orchard with active := true, anchors := orchardAnchors }
-  let state := { start with height := context.height - 1, utxos := table, orchard }
+  let ironwood := if activeAt profile.consensus.activations.nu6_3 (context.height - 1) then
+      { start.ironwood with active := true, anchors := start.ironwood.anchors.insert 0 0 }
+    else start.ironwood
+  let state := { start with height := context.height - 1, utxos := table, orchard, ironwood }
   let fold : Fold := {
     utxos := state.utxos, sproutNullifiers := ∅, saplingNullifiers := ∅, contextsRev := [[]], fees := 0,
     sproutValueDelta := 0, saplingValueDelta := 0, transparentValueDelta := 0 }
@@ -330,7 +358,8 @@ private def feeFoldObservation (profile : Profile) (selected : Policy) (context 
   | .ok result => pure <| Json.mkObj [
       ("stage", "ordinary-fee-fold"), ("outcome", "accepted"),
       ("feeTotal", result.fees), ("transparentDelta", result.transparentValueDelta),
-      ("saplingDelta", result.saplingValueDelta), ("orchardDelta", result.orchardValueDelta)]
+      ("saplingDelta", result.saplingValueDelta), ("orchardDelta", result.orchardValueDelta),
+      ("ironwoodDelta", result.ironwoodValueDelta)]
   | .error reason => pure <| Json.mkObj [
       ("stage", "ordinary-fee-fold"), ("outcome", "rejected"),
       ("reason", rejectReasonText reason)]
@@ -341,10 +370,10 @@ private def runFeeFold (profile : Profile) (context : CaseContext) (input : JObj
   let decoded := Json.mkObj [("op", "ordinary-fee-fold"), ("effectiveHeight", context.height),
     ("context", contextJson effective context), ("transactions", .arr (amounts.toArray.map txAmountsJson))]
   if let .selected selected := selectPolicy effective ⟨⟨context.height - 1⟩, context.height⟩ then
-    if selected.era == .nu6 then
+    if selected.era == .nu6_3 || (selected.era == .nu6 && amounts.all (·.ironwoodBalance == 0)) then
       return (decoded, ← feeFoldObservation effective selected context amounts)
   pure (decoded, Json.mkObj [("stage", "context-applicability"), ("outcome", "unsupported-input"),
-    ("componentInvoked", false), ("reason", "ordinary-fold-requires-nu6")])
+    ("componentInvoked", false), ("reason", "ordinary-fold-requires-appropriate-nu6-or-nu6-3-context")])
 
 private def decodeLockboxDisbursement (json : Json) : Except String LockboxDisbursement := do
   let value ← object json
@@ -375,8 +404,45 @@ private def claimConsensus (profile : Profile) (context : CaseContext) (subsidy 
       postBlossomHalvingInterval := context.height + 1,
       fundingPeriodLength := 1, fundingStreams := streams, lockboxDisbursements := lockboxes.toArray } }
 
-private def coinbaseTransaction (height : Nat) (amounts : TxAmounts) : Except String Transaction :=
-  monetaryTransaction height 0 [⟨⟨0, 0xffffffff⟩, 0xffffffff, ByteArray.empty⟩] amounts
+private def coinbaseTransaction (consensus : Consensus) (height : Nat) (amounts : TxAmounts) :
+    Except String Transaction :=
+  monetaryTransaction consensus height 0 [⟨⟨0, 0xffffffff⟩, 0xffffffff, ByteArray.empty⟩] amounts
+
+private def coinbaseValueObservation (consensus : Consensus) (transaction : Transaction)
+    (amounts : TxAmounts) : Json :=
+  match outputValue consensus transaction with
+  | none => Json.mkObj [
+      ("stage", "coinbase-transparent-output"), ("outcome", "rejected"), ("reason", "money-range")]
+  | some transparentTotal =>
+    let afterSapling := transparentTotal - amounts.saplingBalance
+    match checkedSignedSub consensus transparentTotal amounts.saplingBalance with
+    | none => Json.mkObj [
+        ("stage", "coinbase-sapling-subtraction"), ("outcome", "rejected"), ("reason", "signed-range"),
+        ("transparentTotal", transparentTotal), ("saplingBalance", amounts.saplingBalance),
+        ("afterSapling", afterSapling)]
+    | some _ =>
+      let afterOrchard := afterSapling - amounts.orchardBalance
+      match checkedSignedSub consensus afterSapling amounts.orchardBalance with
+      | none => Json.mkObj [
+          ("stage", "coinbase-orchard-subtraction"), ("outcome", "rejected"), ("reason", "signed-range"),
+          ("transparentTotal", transparentTotal), ("saplingBalance", amounts.saplingBalance),
+          ("afterSapling", afterSapling), ("orchardBalance", amounts.orchardBalance),
+          ("afterOrchard", afterOrchard)]
+      | some _ =>
+        let afterIronwood := afterOrchard - amounts.ironwoodBalance
+        match checkedSignedSub consensus afterOrchard amounts.ironwoodBalance with
+        | none => Json.mkObj [
+            ("stage", "coinbase-ironwood-subtraction"), ("outcome", "rejected"), ("reason", "signed-range"),
+            ("transparentTotal", transparentTotal), ("saplingBalance", amounts.saplingBalance),
+            ("afterSapling", afterSapling), ("orchardBalance", amounts.orchardBalance),
+            ("afterOrchard", afterOrchard), ("ironwoodBalance", amounts.ironwoodBalance),
+            ("coinbaseValue", afterIronwood)]
+        | some coinbaseValue => Json.mkObj [
+            ("stage", "coinbase-output-value"), ("outcome", "accepted"),
+            ("transparentTotal", transparentTotal), ("saplingBalance", amounts.saplingBalance),
+            ("afterSapling", afterSapling), ("orchardBalance", amounts.orchardBalance),
+            ("afterOrchard", afterOrchard), ("ironwoodBalance", amounts.ironwoodBalance),
+            ("coinbaseValue", coinbaseValue)]
 
 private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input : JObject) : Except String (Json × Json) := do
   let coinbase ← decodeTxAmounts (← field input "coinbase")
@@ -398,7 +464,11 @@ private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input 
     | some _ => some <$> natural (← field input "lockboxActivation")
   let consensus := claimConsensus profile context subsidy deferred lockboxActivation lockboxes
   let rules : RewardRules := ⟨emissionAt false none, deferred != 0, exact⟩
-  let transaction ← coinbaseTransaction context.height coinbase
+  let transaction ← coinbaseTransaction consensus context.height coinbase
+  let ironwoodEra := match selectPolicy (profileWithMoney profile context)
+      ⟨⟨context.height - 1⟩, context.height⟩ with
+    | .selected selected => selected.era == .nu6_3
+    | _ => false
   let actualSubsidy := blockSubsidy rules.emission consensus.subsidy context.height
   let actualDeferred := deferredContribution rules consensus context.height
   let actualDisbursement := deferredDisbursement rules consensus context.height
@@ -415,14 +485,16 @@ private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input 
     | some _ => [
       ("lockboxDisbursements", .arr (selectedLockboxes.toArray.map lockboxJson)),
       ("deferredDisbursement", toJson actualDisbursement)])
+  if coinbase.ironwoodBalance != 0 && !ironwoodEra then
+    return (decoded, Json.mkObj [("stage", "context-applicability"), ("outcome", "unsupported-input"),
+      ("componentInvoked", false), ("reason", "coinbase-requires-nu6-3")])
   if actualSubsidy != subsidy || actualDeferred != deferred then
     return (decoded, Json.mkObj [("stage", "claim-parameters"), ("outcome", "unsupported-input"),
       ("componentInvoked", false), ("reason", "unrepresentable-claim-amounts")])
   let derived := coinbaseOutputValue consensus transaction
   let checked := derived.bind fun value => checkedCoinbaseClaimAndDelta rules consensus context.height value fees
   let observation := match derived, checked with
-    | none, _ => Json.mkObj [
-      ("stage", "coinbase-output-value"), ("outcome", "rejected"), ("reason", "amount")]
+    | none, _ => coinbaseValueObservation consensus transaction coinbase
     | some value, none => Json.mkObj [
       ("stage", "coinbase-claim"), ("outcome", "constructor-rejected"),
       ("coinbaseValue", value), ("reason", "amount")]
@@ -630,14 +702,19 @@ private def runFundingMatch (profile : Profile) (context : CaseContext) (input :
     | some _ => [("lockboxDisbursements", .arr (selectedLockboxes.toArray.map lockboxJson))]),
     result)
 
+private def componentHistoryFor (branch leafCount : Nat) : History :=
+  let nodeCount := expectedNodes leafCount
+  let peaks := (List.range (popCount leafCount)).map fun index =>
+    ⟨index, (List.range (entryBytes branch)).foldl (fun bytes _ => bytes.push 0) ByteArray.empty⟩
+  ⟨branch, leafCount, nodeCount, 0, peaks.toArray⟩
+
 private def componentHistory : History :=
-  ⟨branchId .canopy, 1, 1, 0, #[⟨0, ⟨(List.replicate 180 0).toArray⟩⟩]⟩
+  componentHistoryFor (branchId .canopy) 1
 
 private def installProfile (profile : Profile) (context : CaseContext) : Profile :=
   let base := profileWithMoney profile context
   { base with
     consensus := { base.consensus with
-      activations := { base.consensus.activations with canopy := some 0, heartwood := none },
       subsidy := { base.consensus.subsidy with fundingStreams := #[], lockboxDisbursements := #[] } } }
 
 private def installBlock (height : Nat) (ordinaryCount : Nat := 0) : Block :=
@@ -652,30 +729,47 @@ private def installState (profile : Profile) (height : Nat) (before : PoolAmount
     sprout := { start.sprout with valueBalance := before.sprout },
     sapling := { start.sapling with active := true, valueBalance := before.sapling },
     orchard := { start.orchard with active := true, valueBalance := before.orchard },
+    ironwood := { start.ironwood with active := true, valueBalance := before.ironwood },
     deferredValueBalance := deferred }
 
-private def installPrepared (before : State) (delta : PoolAmounts) (deferredNetChange : Int)
+private def installationEra (profile : Profile) (context : CaseContext) : Except String Era :=
+  match selectPolicy (profileWithMoney profile context) ⟨⟨context.height - 1⟩, context.height⟩ with
+  | .selected selected => .ok selected.era
+  | _ => .error "installed pools require a supported candidate era"
+
+private def installPrepared (before : State) (era : Era) (delta : PoolAmounts) (deferredNetChange : Int)
     (ordinaryCount : Nat := 0) : Prepared :=
-  { block := installBlock (before.height + 1) ordinaryCount, before, era := .canopy,
+  { block := installBlock (before.height + 1) ordinaryCount, before, era,
     candidateUtxos := before.utxos, candidateSproutNullifiers := before.sprout.nullifiers,
     candidateSaplingNullifiers := before.sapling.nullifiers, scriptContexts := [[]], feeTotal := 0,
     deferredNetChange, sproutDelta := delta.sprout, saplingDelta := delta.sapling,
     transparentDelta := delta.transparent, sproutCommitments := 0, saplingCommitments := 0, jobs := [],
-    candidateOrchardNullifiers := before.orchard.nullifiers, orchardDelta := delta.orchard, orchardCommitments := 0 }
+    candidateOrchardNullifiers := before.orchard.nullifiers, orchardDelta := delta.orchard, orchardCommitments := 0,
+    candidateIronwoodNullifiers := before.ironwood.nullifiers, ironwoodDelta := delta.ironwood,
+    ironwoodCommitments := 0 }
 
-private def installCompletion (before : State) : Completion :=
-  { sigops := 0, sprout := before.sprout.current, sapling := before.sapling.current, trace := [], history := none,
-    recovered := [], orchard := before.orchard.current, blockCommitment := none }
+private def installedHistory (prepared : Prepared) : History :=
+  let leafCount := if prepared.effective.history.reset then 1 else
+    match prepared.before.history with
+    | none => 1
+    | some history => history.leafCount + 1
+  componentHistoryFor prepared.effective.history.branch leafCount
+
+private def installCompletion (prepared : Prepared) : Completion :=
+  { sigops := 0, sprout := prepared.before.sprout.current, sapling := prepared.before.sapling.current,
+    trace := [], history := some (installedHistory prepared), recovered := [],
+    orchard := prepared.before.orchard.current, ironwood := prepared.before.ironwood.current,
+    blockCommitment := some prepared.block.commitment }
 
 private def installedPoolsJson (state : State) : Json := Json.mkObj [
   ("transparent", state.transparentValueBalance), ("sprout", state.sprout.valueBalance),
   ("sapling", state.sapling.valueBalance), ("orchard", state.orchard.valueBalance),
-  ("deferred", state.deferredValueBalance)]
+  ("ironwood", state.ironwood.valueBalance), ("deferred", state.deferredValueBalance)]
 
 private def runInstalledPools (profile : Profile) (context : CaseContext) (input : JObject) : Except String (Json × Json) := do
   let beforeJson ← field input "before"
   let before ← object beforeJson
-  let beforePools ← decodePools beforeJson
+  let beforePools ← decodePools beforeJson true
   let beforeDeferred ← optional before "deferred" integer 0
   let delta ← decodePools (← field input "chainDelta")
   let contribution ← integer (← field input "deferredContribution")
@@ -687,7 +781,8 @@ private def runInstalledPools (profile : Profile) (context : CaseContext) (input
     ("op", toJson "installed-pools"), ("effectiveHeight", toJson context.height),
     ("context", contextJson (installProfile profile context) context),
     ("before", Json.mkObj [("transparent", beforePools.transparent), ("sprout", beforePools.sprout),
-      ("sapling", beforePools.sapling), ("orchard", beforePools.orchard), ("deferred", beforeDeferred)]),
+      ("sapling", beforePools.sapling), ("orchard", beforePools.orchard),
+      ("ironwood", beforePools.ironwood), ("deferred", beforeDeferred)]),
     ("chainDelta", poolsJson delta), ("deferredContribution", toJson contribution)]
   let semantic := Json.mkObj <| semanticBase ++
     (match suppliedDisbursement with
@@ -695,12 +790,15 @@ private def runInstalledPools (profile : Profile) (context : CaseContext) (input
     | some _ => [
       ("deferredDisbursement", toJson disbursement),
       ("deferredNetChange", toJson (contribution - disbursement))])
+  let era ← installationEra profile context
   let state := installState (installProfile profile context) context.height beforePools beforeDeferred
-  match acceptPrepared (installPrepared state delta (contribution - disbursement)) (installCompletion state) with
+  let prepared := installPrepared state era delta (contribution - disbursement)
+  match acceptPrepared prepared (installCompletion prepared) with
   | .ok after => pure (semantic,
       Json.mkObj [("stage", "installed-pools"), ("outcome", "accepted"),
         ("proposed", installedPoolsJson after), ("total", after.transparentValueBalance + after.sprout.valueBalance +
-          after.sapling.valueBalance + after.orchard.valueBalance + after.deferredValueBalance)])
+          after.sapling.valueBalance + after.orchard.valueBalance + after.ironwood.valueBalance +
+            after.deferredValueBalance)])
   | .error _ => pure (semantic,
       Json.mkObj [("stage", "installed-pools"), ("outcome", "rejected"),
         ("reason", "amount-or-prerequisite")])
@@ -732,9 +830,11 @@ private def runDeferredRecurrence (profile : Profile) (context : CaseContext) (i
     | _, [] => pure []
     | balance, (height, transactionCount, contribution, disbursement, supplied) :: rest => do
       let caseContext := { context with height }
+      let era ← installationEra profile caseContext
       let state := installState (installProfile profile caseContext) height zeroPools balance
-      let after ← acceptPrepared (installPrepared state zeroPools (contribution - disbursement) transactionCount)
-        (installCompletion state) |>.mapError (fun _ => "acceptPrepared deferred recurrence rejected")
+      let prepared := installPrepared state era zeroPools (contribution - disbursement) transactionCount
+      let after ← acceptPrepared prepared (installCompletion prepared)
+        |>.mapError (fun _ => "acceptPrepared deferred recurrence rejected")
       let observed := [
         ("height", toJson height),
         ("ordinaryTransactionCount", toJson transactionCount),

@@ -73,9 +73,15 @@ def reject_case_inventory_changes(requirements: dict, planned: list[dict], obser
     for name, case in (("omit-required-negative-observation", "upgrade-v5-rejects-previous-branch"),
                        ("omit-required-capability-observation", "upgrade-nu7-false-height-no-native-dispatch")):
         trials.append((name, case, None, {**observations, "executed": without(observations["executed"], case)}))
+    for name in ("monetary-installed-six-coordinate-total-ironwood", "nullifier-ironwood-activation-independent-installation"):
+        trials.append((f"omit-{name}", name, None, {**observations, "executed": without(observations["executed"], name)}))
     if generated:
         sample = next(row["id"] for row in observations["executed"] if row["domain"] == "funding" and row["generator"])
         trials.append(("omit-generated-family-observation", "generated neutral family budget", None,
+                       {**observations, "executed": without(observations["executed"], sample)}))
+        family = "nullifier-ironwood-lcg-v1"
+        sample = next(row["id"] for row in observations["executed"] if (row["generator"] or {}).get("name") == family)
+        trials.append(("omit-ironwood-generated-family-observation", f"transition/{family}", None,
                        {**observations, "executed": without(observations["executed"], sample)}))
     results = []
     bound = identity(evidence)
@@ -98,10 +104,15 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
                              experiments: list[dict], operators: dict) -> list[dict]:
     from execution import InvalidObservation, scenario_receipts
     from historical_adversarial import _expect_results
+    from historical_genesis_mutants import GENESIS_OPERATORS
     from historical_mutants import SOURCE_DOMAIN
-    from historical_native_mutation import IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY, MAINNET_FUNDING_CAP, ORCHARD_POST
+    from historical_native_mutation import (
+        IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY, IRONWOOD_WHOLE_BUNDLE, MAINNET_FUNDING_CAP, ORCHARD_POST,
+    )
+    from historical_nu63_evidence import MIXED_PROOF_CONTROL, SAPLING_ANCHOR_CONTROL, V5_RESTRICTIONS
 
-    scopes = json.loads(stage.read_bytes())["scenarios"]
+    observation = json.loads(stage.read_bytes())
+    scopes = observation["scenarios"]
     families = {family: count for counts in scopes.values() for family, count in counts.items()}
     require(scenario_receipts(required, families) == scopes, "NU6.3 stage lacks its required family inventory")
     _expect_results(experiments, operators)
@@ -114,7 +125,9 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
 
     for family in ("nu63-mainnet-funding-profile", "nu63-mainnet-funding-initialization",
                    "nu63-v6-digest-vectors", "nu63-nu7-capability", "nu63-ironwood-state-anchor-nullifier",
-                   "nu63-ironwood-receipt-and-frontier-binding", "nu63-history-v3-transition"):
+                   "nu63-ironwood-receipt-and-frontier-binding", "nu63-history-v3-transition",
+                   "nu63-v6-sapling-spend-anchor-binding", "nu63-mixed-ironwood-proof-binding",
+                   "nu63-v5-supplied-projection-restrictions"):
         try:
             scenario_receipts(required, {key: value for key, value in families.items() if key != family})
         except InvalidObservation as error:
@@ -124,7 +137,9 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
         else:
             raise QualificationError(f"credited an absent {family} receipt")
     for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP, ORCHARD_POST.id, IRONWOOD_ANCHOR.id,
-                     IRONWOOD_FLAGS.id, IRONWOOD_RECOVERY.id):
+                     IRONWOOD_FLAGS.id, IRONWOOD_RECOVERY.id, IRONWOOD_WHOLE_BUNDLE.id,
+                     *(item.name for item in GENESIS_OPERATORS), "ironwood-prefix-omit",
+                     "ironwood-installed-total-omit-coupled", "nullifier-ironwood-alias-orchard-coupled"):
         try:
             _expect_results([row for row in experiments if row["id"] != operator], operators)
         except QualificationError as error:
@@ -132,6 +147,14 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
             detected(operator, campaign, error)
         else:
             raise QualificationError(f"credited an absent {operator} result")
+    review = observation["detail"]["nu63ReviewOmissionRejections"]
+    names = {"substitute-output-only-for-v6-sapling-spend",
+             *(f"omit-{name}" for name in (SAPLING_ANCHOR_CONTROL, MIXED_PROOF_CONTROL, *V5_RESTRICTIONS))}
+    require(review.keys() == names and all(isinstance(error, str) and error for error in review.values()),
+            "NU6.3 stage did not challenge every targeted review witness")
+    controls.extend({"id": name, "class": "evidence-consumer", "outcome": "behavioral-kill",
+                     "observationLevel": "boundary-inventory-consumer", "input": identity(stage),
+                     "diagnostic": review[name]} for name in sorted(names))
     return controls
 
 

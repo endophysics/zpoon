@@ -201,6 +201,38 @@ a V6 mixed transfer with nonzero fees, and History V3 transaction counts
 distinct from action counts. At H480 it requires both NU7 raw refusals,
 with zero jobs and unchanged state even for a false coinbase height.
 
+H425 remains V6 Sapling output-only. H426 extends that note's accepted tree,
+and H429 spends the H425 note with genuine Sapling authorization (one spend
+proof and two padded output proofs). The known-anchor control reuses that
+spend proof at the accepted H425 anchor without changing the V6 TXID. It
+prepares, then fails kind 6. At H424, the distinct mixed-proof control keeps
+Orchard valid and the Ironwood proof length canonical; kind 11 succeeds and
+kind 15 fails. Both controls leave the compared parent unchanged, followed
+by acceptance of the healthy raw original. The whole-bundle native mutant
+reuses the identical H424 negative request, accepts the wrongly selected
+Orchard bundle at kind 15, and retains the original Ironwood receipt counts.
+The V5 inflow and coinbase controls are supplied projections against H421,
+not raw-block or cryptographic negatives.
+
+The review capsule is a derived, path-independent export from passing
+configured and mandatory observations. It contains the exact selected raw
+blocks and native/worker exchanges, prefix and control indexes, full-state
+comparison digests, and the isolated mutation's patch and responses. With
+the matching source checkout (including pinned Zebra), verify it using the
+separately delivered manifest digest:
+
+```sh
+python3 -B tools/historical_review_capsule.py verify "$CAPSULE" \
+  --expected-manifest-sha256 "$CAPSULE_MANIFEST_SHA256"
+```
+
+To repeat the frozen native request, add `--provider` and/or
+`--mutant-provider` with the exact recorded executable. To replay each parent
+from genesis, use `verify --suite integration --profile configured-regtest-nu63`
+with the sealed corpus under `$INPUTS/corpora/nu63` and the digest shown in
+the capsule. The capsule intentionally contains neither a complete corpus
+nor an entire runtime directory.
+
 The production Mainnet initializer compares funding below H3,543,405,
 including recipient rotations at H3,461,400, H3,496,400, and H3,531,400.
 Changes solely beyond the supported interval remain distinct from

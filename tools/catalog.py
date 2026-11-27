@@ -934,7 +934,8 @@ def _validate_neutral_campaign(scenario: dict, obligations: set[str], errors: li
         return
     generated = table["generated_families"]
     _require(isinstance(generated, dict) and set(generated) == set(NEUTRAL_DOMAINS)
-             and all(isinstance(name, str) and name for name in generated.values()),
+             and all(isinstance(names, list) and names and all(isinstance(name, str) and name for name in names)
+                     and len(set(names)) == len(names) for names in generated.values()),
              f"{ADVERSARIAL_SCENARIO} must declare each neutral generator domain", errors)
     fast = table["fast_operators"]
     _require(isinstance(fast, list) and fast and all(isinstance(name, str) and CASE_SLUG.fullmatch(name) for name in fast)

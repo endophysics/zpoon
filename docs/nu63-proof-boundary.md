@@ -56,6 +56,24 @@ SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receivedAt : Na
   (step : SourcePreparedStep before block receivedAt prepared receipts after) :
   SourceLedgerDelta before block prepared.feeTotal after
 
+SourceGenesisState (profile : Profile) (block : Block) (state : State) : Prop
+GenesisOrigin (profile : Profile) (block : Block) (state : State) : Prop
+
+initializeGenesis_success_origin (profile : Profile) (block : Block)
+  (receipt : Receipt) (state : State)
+  (accepted : initializeGenesis profile block receipt = Except.ok state) :
+  GenesisOrigin profile block state
+
+GenesisOrigin.trackedLedgerValue_zero {profile : Profile} {block : Block} {state : State}
+  (origin : GenesisOrigin profile block state) : trackedLedgerValue state = 0
+
+SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives) (state : State)
+  (history : SourceAcceptedHistory primitives state) :
+  state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange state.profile.consensus) state.height ∧
+    ∃ losses, losses.length = state.height ∧ (∀ (loss : Int), loss ∈ losses → 0 ≤ loss) ∧
+      trackedLedgerValue state =
+        scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum
+
 interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimitives) (state : State)
   (observed : InterpretedExecutionHistory primitives state) :
   SourceAcceptedHistory primitives state ∧
@@ -65,7 +83,11 @@ interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimitives) (
           scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum
 ```
 
-`#print axioms` reported `[propext, Classical.choice, Quot.sound]` for all ten statements. No `sorryAx` or native axioms. The integrity contract binds the production declarations to their elaborated dependencies. `beforeNu7` requires positivity for the separately initialized genesis case. The ledger-step result needs only the source certificate: its supported era, checked coinbase trace, ordered effects, pool installations, and deferred change are not independent assumptions. Orchard nonincrease uses the era carried by that certificate, no Orchard coinbase, and nonnegative Orchard transaction balances.
+`GenesisOrigin` fixes the profile, height zero, genesis identity and parent, and valid deployment. [`SourceGenesisState`](../lean/Zcash/Validation/Historical/Spec.lean) fixes the header record and compact-target work, UTXOs, trees and exact initial anchor maps, nullifier sets, active flags, history, all six balances, and the single genesis prefix entry without calling `genesisState` or `initializeGenesis`. The reviewed baseline allowed transparent value to be replaced by any integer; this was a source-history weakness, not a new executable verdict.
+
+The local zero theorem uses only source genesis. The source-history monetary result composes the step ledger theorem with the independently specified installation of deferred change; the interpreted execution theorem is its refinement corollary. The integrity contract binds the production declarations to their elaborated dependencies. The axiom audit permits only `propext`, `Classical.choice`, and `Quot.sound`, not `sorryAx` or native axioms. The independent genesis mutations remove individual balances or anchor constraints and falsify the corresponding concrete prohibition; a concrete valid source genesis also checks.
+
+`beforeNu7` requires positivity for the separately initialized genesis case. The ledger-step result needs only the source certificate: its supported era, checked coinbase trace, ordered effects, pool installations, and deferred change are not independent assumptions. Orchard nonincrease uses the era carried by that certificate, no Orchard coinbase, and nonnegative Orchard transaction balances.
 
 `SourceIronwoodEffects` installs only the bound Ironwood append result, inserts Ironwood nullifiers in their own namespace, and preserves inactive Ironwood. `trackedLedgerValue` contains transparent value (including unspendable outputs), Sprout, Sapling, Orchard, Ironwood, and deferred. The checked coinbase trace uses `Q = T - vS - vO - vI` before the signed deferred change; the exact claim is not a replacement for those arithmetic checks.
 

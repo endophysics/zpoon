@@ -2245,7 +2245,9 @@ fn write_indexes_and_manifest(
             "nu63-v5-orchard-post-nu63-circuit",
             "nu63-v4-continuation",
             "nu63-v6-orchard-to-ironwood-fee-transfer",
-            "nu63-v6-sapling-anchor-digest-format",
+            "nu63-v6-sapling-output-only-anchor-digest-format",
+            "nu63-v6-sapling-ancestor-output",
+            "nu63-v6-sapling-spend-from-h425",
             "nu63-absent-ironwood-continuation",
             "nu63-multiple-ironwood-transactions-and-history-carry",
             "nu63-final-supported-tip",
@@ -2386,12 +2388,54 @@ fn write_indexes_and_manifest(
                 "ironwood": {"actionCount": 1, "canonicalProofBytes": 4992},
                 "feeZat": 10000
             },
-            "v6Sapling": {
+            "v6SaplingOutputOnly": {
                 "height": 425,
                 "blockPath": "blocks/0000000425.raw",
                 "transactionIndex": 1,
+                "spendCount": 0,
+                "outputCount": 2,
+                "anchorPresent": false,
                 "orchardBundle": false,
                 "ironwoodBundle": false
+            },
+            "v6SaplingAncestorOutput": {
+                "height": 426,
+                "blockPath": "blocks/0000000426.raw",
+                "transactionIndex": 2,
+                "spendCount": 0,
+                "outputCount": 2,
+                "anchorPresent": false,
+                "transparentInputCount": 1,
+                "extendsH425SaplingAncestry": true
+            },
+            "v6SaplingSpend": {
+                "height": 429,
+                "blockPath": "blocks/0000000429.raw",
+                "transactionIndex": 1,
+                "spendCount": 1,
+                "outputCount": 2,
+                "anchorPresent": true,
+                "transparentInputCount": 0,
+                "noteOriginHeight": 425,
+                "notePosition": "reconstructed-from-accepted-H0-428-raw-ancestry",
+                "anchorIntroducedAtHeight": 426,
+                "alternateKnownAnchorHeight": 425
+            },
+            "mixedIronwoodProofNegative": {
+                "control": "nu63-mixed-ironwood-proof-invalid",
+                "height": 424,
+                "transactionIndex": 1,
+                "orchard": {"valid": true, "actionCount": 2},
+                "ironwood": {"proofBytes": 4992, "mutated": true, "targetedNativeKind": 15}
+            },
+            "v6SaplingKnownAnchorProofBinding": {
+                "control": "nu63-v6-sapling-known-anchor-proof-binding",
+                "height": 429,
+                "transactionIndex": 1,
+                "proofSourceAnchorHeight": 426,
+                "transactionAnchorHeight": 425,
+                "sameTxid": true,
+                "targetedNativeKind": 6
             },
             "absentIronwood": {
                 "height": 427,

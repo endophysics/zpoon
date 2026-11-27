@@ -1,6 +1,10 @@
 use super::*;
 
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ovk};
+use sapling_crypto::{
+    note_encryption::{try_sapling_note_decryption, Zip212Enforcement},
+    Node as SaplingNode,
+};
 use zcash_primitives::transaction::{
     builder::cached_orchard_proving_key,
     components::orchard::write_action_without_auth,
@@ -33,6 +37,23 @@ struct RetainedOrchard {
     owned: OwnedOrchard,
     origin_height: u32,
     position: usize,
+}
+
+#[derive(Clone)]
+struct OwnedSapling {
+    key: sapling_crypto::zip32::ExtendedSpendingKey,
+    note: sapling_crypto::Note,
+    anchor: sapling_crypto::Anchor,
+    path: sapling_crypto::MerklePath,
+    prior_anchor: sapling_crypto::Anchor,
+    prior_path: sapling_crypto::MerklePath,
+    value: Zatoshis,
+    position: usize,
+}
+
+struct V6SaplingOutput {
+    transaction: Arc<Transaction>,
+    transparent: SpendableTransparent,
 }
 struct FixedCircuitWitness {
     source_transaction: Arc<Transaction>,
@@ -374,6 +395,22 @@ pub(super) async fn extend(
         )
         .await?,
     );
+    controls.push(
+        rejected_control(
+            engine,
+            "nu63-mixed-ironwood-proof-invalid",
+            &template,
+            mutate_ironwood_field(
+                &v6_transfer_raw,
+                1,
+                OrchardField::Proof,
+                template.parent_history_root,
+            )?,
+            "ironwood_proof",
+            Some(15),
+        )
+        .await?,
+    );
     for (name, delta) in [
         ("nu63-orchard-proof-short", -1),
         ("nu63-orchard-proof-long", 1),
@@ -431,19 +468,25 @@ pub(super) async fn extend(
         0xea,
     )?;
     ensure(
-        v6_sapling.version() == 6
-            && v6_sapling.consensus_branch_id() == BranchId::Nu6_3
-            && v6_sapling.sapling_bundle().is_some()
-            && v6_sapling.orchard_bundle().is_none()
-            && v6_sapling.ironwood_bundle().is_none(),
-        "V6 Sapling witness did not preserve absent Orchard-family bundles",
+        v6_sapling.transaction.version() == 6
+            && v6_sapling.transaction.consensus_branch_id() == BranchId::Nu6_3
+            && v6_sapling
+                .transaction
+                .sapling_bundle()
+                .is_some_and(|bundle| {
+                    bundle.shielded_spends().is_empty() && bundle.shielded_outputs().len() == 2
+                })
+            && v6_sapling.transaction.orchard_bundle().is_none()
+            && v6_sapling.transaction.ironwood_bundle().is_none(),
+        "V6 Sapling output-only witness did not preserve its exact pool shape",
     )?;
     let coinbase = nu61_fixture::coinbase_with_miner_delta(
         transparent_coinbase(engine.network(), &template, 0xeb, &transparent_key.address)?.as_ref(),
         ACTIVATION + 5,
         TRANSPARENT_SPEND_FEE as i64,
     )?;
-    let sapling_raw = serialize_block(&candidate(&template, vec![coinbase, v6_sapling])?)?;
+    let sapling_raw =
+        serialize_block(&candidate(&template, vec![coinbase, v6_sapling.transaction.clone()])?)?;
     controls.push(parser_control(
         engine, "nu63-v6-invalid-version-group", &template,
         replace_v6_version_group(&sapling_raw, 1)?, "nu63_version_group",
@@ -473,14 +516,28 @@ pub(super) async fn extend(
         BundlePadding::UNPADDED,
         &ironwood_commitments,
     )?;
+    let sapling_ancestor = v6_sapling_from_transparent(
+        engine.network(),
+        &template,
+        &v6_sapling.transparent,
+        transparent_key,
+        0xf4,
+    )?;
     assert_bundle_shape(&transferred_spend, BundlePool::Ironwood, 1)?;
     verify_nu63_bundle(&transferred_spend, BundlePool::Ironwood)?;
-    let coinbase = transparent_coinbase(engine.network(), &template, 0xed, &transparent_key.address)?;
+    let coinbase = nu61_fixture::coinbase_with_miner_delta(
+        transparent_coinbase(engine.network(), &template, 0xed, &transparent_key.address)?.as_ref(),
+        ACTIVATION + 6,
+        TRANSPARENT_SPEND_FEE as i64,
+    )?;
     append_accepted(
         engine,
         output,
         index,
-        serialize_block(&candidate(&template, vec![coinbase, transferred_spend])?)?,
+        serialize_block(&candidate(
+            &template,
+            vec![coinbase, transferred_spend, sapling_ancestor.transaction],
+        )?)?,
         ACTIVATION + 6,
     )
     .await?;
@@ -567,7 +624,81 @@ pub(super) async fn extend(
     )
     .await?;
 
-    for height in ACTIVATION + 9..CUTOFF {
+    let template = next_template(engine, clock).await?;
+    require_template_height(&template, ACTIVATION + 9)?;
+    let retained_sapling = recover_h425_sapling_note(output, index)?;
+    ensure(
+        retained_sapling.position > 0 && retained_sapling.anchor != retained_sapling.prior_anchor,
+        "H425 Sapling note does not retain distinct accepted ancestry anchors",
+    )?;
+    let sapling_spend = v6_sapling_spend_to_transparent(
+        engine.network(),
+        &template,
+        &retained_sapling,
+        retained_sapling.anchor,
+        retained_sapling.path.clone(),
+        0xf5,
+    )?;
+    let reanchored_sapling = v6_sapling_spend_to_transparent(
+        engine.network(),
+        &template,
+        &retained_sapling,
+        retained_sapling.prior_anchor,
+        retained_sapling.prior_path.clone(),
+        0xf5,
+    )?;
+    verify_v6_sapling_bundle(&sapling_spend)?;
+    verify_v6_sapling_bundle(&reanchored_sapling)?;
+    ensure(
+        sapling_spend.hash() == reanchored_sapling.hash(),
+        "V6 Sapling reanchoring unexpectedly changed the TXID",
+    )?;
+    ensure(
+        sapling_spend.inputs().is_empty()
+            && sapling_spend
+                .sapling_bundle()
+                .is_some_and(|bundle| {
+                    bundle.shielded_spends().len() == 1 && bundle.shielded_outputs().len() == 2
+                })
+            && sapling_spend.orchard_bundle().is_none()
+            && sapling_spend.ironwood_bundle().is_none(),
+        "V6 Sapling spend did not preserve the required genuine-spend pool shape",
+    )?;
+    let coinbase = nu61_fixture::coinbase_with_miner_delta(
+        transparent_coinbase(engine.network(), &template, 0xf6, &transparent_key.address)?.as_ref(),
+        ACTIVATION + 9,
+        TRANSPARENT_SPEND_FEE as i64,
+    )?;
+    let sapling_spend_raw =
+        serialize_block(&candidate(&template, vec![coinbase.clone(), sapling_spend.clone()])?)?;
+    let reanchored_raw =
+        serialize_block(&candidate(&template, vec![coinbase, reanchored_sapling])?)?;
+    controls.push(
+        rejected_control(
+            engine,
+            "nu63-v6-sapling-known-anchor-proof-binding",
+            &template,
+            reuse_sapling_proof_at_known_anchor(
+                &reanchored_raw,
+                1,
+                &sapling_spend,
+                template.parent_history_root,
+            )?,
+            "sapling_anchor_proof_binding",
+            Some(6),
+        )
+        .await?,
+    );
+    append_accepted(
+        engine,
+        output,
+        index,
+        sapling_spend_raw,
+        ACTIVATION + 9,
+    )
+    .await?;
+
+    for height in ACTIVATION + 10..CUTOFF {
         let template = next_template(engine, clock).await?;
         require_template_height(&template, height)?;
         let coinbase = transparent_coinbase(engine.network(), &template, 0xf2, &transparent_key.address)?;
@@ -715,6 +846,89 @@ fn recover_retained_orchard_notes(
     let spent = retained_owned(spent_key, spent_note, spent_position, 407)?;
     let retained = retained_owned(retained_key, retained_note, retained_position, 413)?;
     Ok((commitments, spent, retained))
+}
+
+fn recover_h425_sapling_note(output: &Path, index: &[PrefixEntry]) -> Result<OwnedSapling> {
+    ensure(
+        index.last().map(|entry| entry.height) == Some(ACTIVATION + 8),
+        "V6 Sapling spend must reconstruct its witness from accepted H0-428 ancestry",
+    )?;
+    let key = sapling_crypto::zip32::ExtendedSpendingKey::master(&[0xea; 32])
+        .ok_or("invalid deterministic H425 Sapling spending key")?;
+    let dfvk = key.to_diversifiable_full_viewing_key();
+    let ivk = sapling_crypto::note_encryption::PreparedIncomingViewingKey::new(
+        &dfvk.fvk().vk.ivk(),
+    );
+    let mut tree = Some(CommitmentTree::<SaplingNode, 32>::empty());
+    let mut witness: Option<IncrementalWitness<SaplingNode, 32>> = None;
+    let mut retained = None;
+    let mut prior = None;
+
+    for entry in index {
+        let block = parse_block(&checked_raw(output, entry)?)?;
+        for transaction in &block.transactions {
+            for note_output in transaction.sapling_outputs() {
+                let node = SaplingNode::from_cmu(note_output.cmu());
+                if let Some(witness) = witness.as_mut() {
+                    witness
+                        .append(node)
+                        .map_err(|()| "Sapling witness append overflow".to_owned())?;
+                    continue;
+                }
+
+                let position = tree
+                    .as_ref()
+                    .ok_or("Sapling tree was consumed before finding the H425 note")?
+                    .size();
+                tree.as_mut()
+                    .ok_or("Sapling tree was consumed before appending the H425 note")?
+                    .append(node)
+                    .map_err(|()| "Sapling commitment tree overflow".to_owned())?;
+                if entry.height != ACTIVATION + 5 {
+                    continue;
+                }
+                let Some((note, _, _)) =
+                    try_sapling_note_decryption(&ivk, note_output, Zip212Enforcement::On)
+                else {
+                    continue;
+                };
+                ensure(
+                    retained.is_none(),
+                    "NU6.3 fixture found more than one retained H425 Sapling note",
+                )?;
+                let current_tree = tree
+                    .take()
+                    .ok_or("Sapling tree disappeared while retaining the H425 note")?;
+                let retained_witness =
+                    IncrementalWitness::from_tree(current_tree).ok_or("Sapling witness unavailable")?;
+                retained = Some((note, position));
+                witness = Some(retained_witness);
+            }
+        }
+        if entry.height == ACTIVATION + 5 {
+            let at_h425 = witness.as_ref().ok_or("NU6.3 fixture cannot locate its H425 Sapling note")?;
+            prior = Some((at_h425.root().into(), at_h425.path().ok_or("H425 Sapling witness path unavailable")?));
+        }
+    }
+
+    let (note, position) = retained.ok_or("NU6.3 fixture cannot locate its H425 Sapling note")?;
+    let (prior_anchor, prior_path) = prior.ok_or("NU6.3 fixture did not retain the accepted H425 anchor")?;
+    let witness = witness.ok_or("NU6.3 fixture lost its H425 Sapling witness")?;
+    let anchor = witness.root().into();
+    let path = witness
+        .path()
+        .ok_or("H425 Sapling witness path unavailable after accepted ancestry")?;
+    let value = Zatoshis::from_u64(note.value().inner()).map_err(display)?;
+    Ok(OwnedSapling {
+        key,
+        note,
+        anchor,
+        path,
+        prior_anchor,
+        prior_path,
+        value,
+        position,
+    })
 }
 
 async fn parser_control(
@@ -1114,7 +1328,7 @@ fn v6_sapling_from_transparent(
     previous: &SpendableTransparent,
     key: &TransparentKey,
     domain: u8,
-) -> Result<Arc<Transaction>> {
+) -> Result<V6SaplingOutput> {
     let mut signing = TransparentSigningSet::new();
     let public = signing.add_key(
         key.account
@@ -1122,7 +1336,7 @@ fn v6_sapling_from_transparent(
             .map_err(display)?,
     );
     let fee = Zatoshis::from_u64(TRANSPARENT_SPEND_FEE).map_err(display)?;
-    let sapling_value = Zatoshis::from_u64(1).map_err(display)?;
+    let sapling_value = Zatoshis::from_u64(50_000).map_err(display)?;
     let transparent_value = subtract_value(subtract_value(previous.value, sapling_value)?, fee)?;
     let sapling_key = sapling_crypto::zip32::ExtendedSpendingKey::master(&[domain; 32])
         .ok_or("invalid deterministic Sapling spending key")?;
@@ -1145,10 +1359,7 @@ fn v6_sapling_from_transparent(
         )
         .map_err(display)?;
     builder
-        .add_transparent_output(
-            &TransparentAddress::PublicKeyHash([domain; 20]),
-            transparent_value,
-        )
+        .add_transparent_output(&key.address, transparent_value)
         .map_err(display)?;
     builder
         .add_sapling_output::<Infallible>(
@@ -1169,7 +1380,67 @@ fn v6_sapling_from_transparent(
             &FeeRule::non_standard(fee),
         )
         .map_err(display)?;
-    parsed_transaction(built.transaction())
+    let transaction = parsed_transaction(built.transaction())?;
+    let output = TxOut::new(transparent_value, key.address.script().into());
+    Ok(V6SaplingOutput {
+        transaction: transaction.clone(),
+        transparent: SpendableTransparent {
+            transaction,
+            output,
+            output_index: 0,
+            value: transparent_value,
+        },
+    })
+}
+
+fn v6_sapling_spend_to_transparent(
+    network: &Network,
+    template: &CandidateTemplate,
+    owned: &OwnedSapling,
+    anchor: sapling_crypto::Anchor,
+    path: sapling_crypto::MerklePath,
+    domain: u8,
+) -> Result<Arc<Transaction>> {
+    let fee = Zatoshis::from_u64(TRANSPARENT_SPEND_FEE).map_err(display)?;
+    let transparent_value = subtract_value(owned.value, fee)?;
+    let dfvk = owned.key.to_diversifiable_full_viewing_key();
+    let mut builder = Builder::new(
+        network,
+        BlockHeight::from_u32(template.candidate_height.0),
+        BuildConfig::Standard {
+            sapling_anchor: Some(anchor),
+            orchard_anchor: None,
+            ironwood_anchor: None,
+            orchard_padding: BundlePadding::UNPADDED,
+            ironwood_padding: BundlePadding::UNPADDED,
+        },
+    );
+    builder
+        .add_sapling_spend::<Infallible>(dfvk.fvk().clone(), owned.note.clone(), path)
+        .map_err(display)?;
+    builder
+        .add_transparent_output(
+            &TransparentAddress::PublicKeyHash([domain; 20]),
+            transparent_value,
+        )
+        .map_err(display)?;
+    let built = builder
+        .build(
+            &TransparentSigningSet::new(),
+            std::slice::from_ref(&owned.key),
+            &[],
+            StdRng::from_seed([domain; 32]),
+            zebra_consensus::sapling_prover(),
+            zebra_consensus::sapling_prover(),
+            &FeeRule::non_standard(fee),
+        )
+        .map_err(display)?;
+    let transaction = parsed_transaction(built.transaction())?;
+    ensure(
+        transaction.version() == 6 && transaction.consensus_branch_id() == BranchId::Nu6_3,
+        "H429 genuine Sapling spend did not serialize as V6/NU6.3",
+    )?;
+    Ok(transaction)
 }
 
 fn fixed_circuit_v5_orchard_spend(
@@ -1362,6 +1633,31 @@ fn verify_nu63_bundle(transaction: &Transaction, pool: BundlePool) -> Result<()>
     )
 }
 
+fn verify_v6_sapling_bundle(transaction: &Transaction) -> Result<()> {
+    let sighash = transaction
+        .sighash(
+            NetworkUpgrade::Nu6_3,
+            HashType::ALL,
+            Arc::new(Vec::new()),
+            None,
+        )
+        .map_err(display)?;
+    let bundle = transaction
+        .sapling_bundle()
+        .cloned()
+        .ok_or("V6 Sapling witness omits its bundle")?;
+    let mut verifier = sapling_crypto::BatchValidator::new();
+    ensure(
+        verifier.check_bundle(bundle, sighash.0),
+        "V6 Sapling witness has invalid bundle authorization",
+    )?;
+    let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
+    ensure(
+        verifier.validate(&spend_key, &output_key, StdRng::from_seed([0xf5; 32])),
+        "V6 Sapling witness does not verify under the pinned Sapling keys",
+    )
+}
+
 fn verify_fixed_nu62_bundle(witness: &FixedCircuitWitness) -> Result<()> {
     let mut verifier = orchard::bundle::BatchValidator::new(&VERIFYING_KEY_NU6_2);
     verifier
@@ -1393,6 +1689,49 @@ fn mutate_ironwood_field(
         OrchardField::BindingSignature => <[u8; 64]>::from(bundle.authorization().binding_signature()).to_vec(),
     };
     mutate_transaction_field(raw, transaction_index, &bytes, parent_history_root)
+}
+
+fn reuse_sapling_proof_at_known_anchor(
+    raw: &[u8],
+    transaction_index: usize,
+    proof_source: &Transaction,
+    parent_history_root: ChainHistoryMmrRootHash,
+) -> Result<Vec<u8>> {
+    let block = parse_block(raw)?;
+    let transaction = block
+        .transactions
+        .get(transaction_index)
+        .ok_or("reanchored Sapling control transaction is absent")?;
+    let target_spend = transaction
+        .sapling_bundle()
+        .and_then(|bundle| bundle.shielded_spends().first())
+        .ok_or("reanchored Sapling control has no spend")?;
+    let source_spend = proof_source
+        .sapling_bundle()
+        .and_then(|bundle| bundle.shielded_spends().first())
+        .ok_or("Sapling proof source has no spend")?;
+    let target_proof = target_spend.zkproof().to_vec();
+    let source_proof = source_spend.zkproof().to_vec();
+    ensure(
+        transaction.hash() == proof_source.hash()
+            && target_spend.anchor().to_bytes() != source_spend.anchor().to_bytes()
+            && target_proof.len() == source_proof.len()
+            && target_proof != source_proof,
+        "Sapling proof-binding control does not retain two distinct same-TXID anchors",
+    )?;
+    let transaction_bytes = serialize_transaction(transaction)?;
+    let transaction_offset = unique_offset(raw, &transaction_bytes, "reanchored Sapling transaction")?;
+    let proof_offset = transaction_offset
+        + unique_offset(
+            &transaction_bytes,
+            &target_proof,
+            "reanchored Sapling spend proof",
+        )?;
+    let mut altered = raw.to_vec();
+    altered[proof_offset..proof_offset + source_proof.len()].copy_from_slice(&source_proof);
+    let mut altered_block = parse_block(&altered)?;
+    recommit_and_mine(&mut altered_block, parent_history_root)?;
+    serialize_block(&altered_block)
 }
 
 

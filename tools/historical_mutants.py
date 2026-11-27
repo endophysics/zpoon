@@ -28,6 +28,7 @@ class Operator:
     wrong: object = None
     proof_rejection: ProofRejection | None = None
     proof_only: bool = False
+    source_obligation: str | None = None
 
     @property
     def required_outcome(self) -> str:
