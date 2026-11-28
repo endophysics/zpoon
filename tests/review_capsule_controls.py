@@ -24,14 +24,19 @@ class ReviewCapsuleControls(unittest.TestCase):
 
     @classmethod
     def consistent_snapshot(cls, *, height: int | None = None, era: str = "nu6_3",
-                            nsm_value_balance: int = 17) -> dict:
+                            nsm_value_balance: int = 17, transparent_value_balance: int = 0,
+                            deferred_value_balance: int = 4_350_000_000) -> dict:
         height = cls.height if height is None else height
         state = {
             "era": era,
             "height": height,
             "tip": cls.tip,
             "chainWork": "50959",
-            "deferredValueBalance": 4_350_000_000,
+            "transparentValueBalance": transparent_value_balance,
+            "sproutValueBalance": 0,
+            "saplingValueBalance": 0,
+            "orchardValueBalance": 0,
+            "deferredValueBalance": deferred_value_balance,
             "nsmValueBalance": nsm_value_balance,
             "ironwoodRoot": "cd" * 32,
             "ironwoodLeafCount": 3,
@@ -76,17 +81,22 @@ class ReviewCapsuleControls(unittest.TestCase):
 
 
     @classmethod
-    def nu7_comparison(cls, *, height: int, tip: str, event_order: int) -> dict:
-        snapshot = cls.consistent_nu7_snapshot()
+    def nu7_comparison(cls, *, height: int, tip: str, event_order: int, era: str = "nu7",
+                       nsm_value_balance: int = 91, stored_nsm_value_balance: int | None = None,
+                       transparent_value_balance: int = 0, deferred_value_balance: int = 4_350_000_000) -> dict:
+        snapshot = cls.consistent_snapshot(
+            height=height, era=era, nsm_value_balance=nsm_value_balance,
+            transparent_value_balance=transparent_value_balance, deferred_value_balance=deferred_value_balance)
         snapshot["eventOrder"] = event_order
-        snapshot["state"].update(height=height, tip=tip)
+        snapshot["state"]["tip"] = tip
         for source in snapshot["snapshots"]:
             receipt = source["snapshot"]
             receipt["identity"]["height"] = height
             receipt["identity"]["tip"] = tip
             receipt["counts"][0] = min(height + 1, capsule.HISTORICAL_HEADER_CACHE_CAPACITY)
             receipt["counts"][7] = height + 1
-        snapshot["storedNsmValueBalances"] = {"candidate": 91, "canopy-reference": 91}
+        stored = nsm_value_balance if stored_nsm_value_balance is None else stored_nsm_value_balance
+        snapshot["storedNsmValueBalances"] = {"candidate": stored, "canopy-reference": stored}
         return snapshot
 
     @staticmethod
@@ -133,37 +143,94 @@ class ReviewCapsuleControls(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((capsule.ROOT / "profiles" / f"{profile_id}.json").read_bytes())
             profiles[profile_role] = {"profileId": profile_id, **capsule._file(path)}
+        primary_parent, funding_parent = f"{1001:064x}", f"{1002:064x}"
+        heights = {
+            "activation": (480, f"{1003:064x}"),
+            "fee": (482, primary_parent),
+            "primary-repair": (482, primary_parent),
+            "reissuance": (600, f"{1004:064x}"),
+            "reject": (482, primary_parent),
+            "funding": (498, funding_parent),
+            "funding-repair": (498, funding_parent),
+        }
+        accepted_roles = {"activation", "primary-repair", "reissuance", "funding-repair"}
+        kinds = {
+            "activation": "block",
+            "fee": "consensus_control",
+            "primary-repair": "nu7_control_repair",
+            "reissuance": "block",
+            "reject": "consensus_control",
+            "funding": "consensus_control",
+            "funding-repair": "nu7_control_repair",
+        }
+        def primary_transactions(coinbase_value: int) -> list[dict]:
+            return [
+                {"version": 6, "consensusBranchId": 0x77190AD9,
+                 "outputs": [{"scriptPubKey": "76a914" + "56" * 20 + "88ac", "value": coinbase_value}]},
+                {"version": 5, "consensusBranchId": 0x77190AD9, "inputs": [],
+                 "outputs": [{"scriptPubKey": "76a914" + "78" * 20 + "88ac", "value": 2_170_138}],
+                 "saplingBalance": 0, "orchard": {"valueBalance": 2_170_139}, "ironwood": None, "joinSplits": []},
+                {"version": 5, "consensusBranchId": 0x77190AD9, "inputs": [{"prevHash": "00" * 32, "index": 0}],
+                 "outputs": [{"scriptPubKey": "76a914" + "9a" * 20 + "88ac", "value": 4_340_276}],
+                 "saplingBalance": 0, "orchard": None, "ironwood": None, "joinSplits": []},
+            ]
         selection, case_data = {}, {}
+        case_orders = {
+            "activation": 11, "fee": 21, "reject": 31, "primary-repair": 41,
+            "funding": 61, "funding-repair": 71, "reissuance": 91,
+        }
+        parent_event_orders = {"activation": 10, "primary-repair": 15, "funding-repair": 55, "reissuance": 90}
         for index, role in enumerate(capsule.NU7_CASE_ROLES, 1):
             profile_role = capsule.NU7_CASE_PROFILES[role]
             profile = profiles[profile_role]
             raw = f"selected NU7 {role}".encode()
             raw_sha256 = hashlib.sha256(raw).hexdigest()
-            height = capsule.NU7_NATIVE_MUTATION.height if role == "reject" else 480 + index
-            parent = f"{1000 + index:064x}"
-            accepted = role in {"activation", "reissuance", "repair"}
+            height, parent = heights[role]
+            accepted = role in accepted_roles
             block_hash = f"{2000 + index:064x}" if accepted else None
-            block = {"rawSha256": raw_sha256, "parentHash": parent, "hash": block_hash or f"{3000 + index:064x}"}
-            funding_payment = None
-            if role == "repair":
-                funding_payment = {"height": height, "scriptPubKey": "76a914" + "12" * 20 + "88ac",
-                                   "value": 1, "recipientIndex": 32}
-                block["transactions"] = [{"outputs": [copy.deepcopy(funding_payment)]}]
+            block = {
+                "rawSha256": raw_sha256,
+                "parentHash": parent,
+                "hash": block_hash or f"{3000 + index:064x}",
+                "transactions": [],
+            }
             jobs, receipts = [], []
-            if role == "reject":
-                jobs = [{
-                    "height": height, "parentHash": parent, "rawSha256": raw_sha256,
-                    "profileSha256": profile["sha256"], "kind": 1, "txIndex": job_index,
-                } for job_index in (0, 1, 0, 1, 2)]
-                receipts = [{"job": job, "ok": True, "code": "ok"} for job in jobs[:4]]
-                receipts.append({"job": jobs[4], "ok": False, "code": "script"})
+            job = lambda kind, tx_index, previous_outputs=None: {
+                "height": height, "parentHash": parent, "blockHash": block["hash"], "rawSha256": raw_sha256,
+                "profileSha256": profile["sha256"], "kind": kind, "txIndex": tx_index,
+                "previousOutputs": previous_outputs or [],
+            }
+            if role == "fee":
+                block["transactions"] = primary_transactions(104_166_668)
+            elif role == "primary-repair":
+                prior = {"scriptPubKey": "76a914" + "34" * 20 + "88ac", "value": 4_340_277}
+                block["transactions"] = primary_transactions(104_166_667)
+                jobs = [job(0, 0), job(1, 0), job(1, 1), job(11, 1), job(1, 2, [prior])]
+                receipts = [{"job": current, "ok": True, "code": "ok"} for current in jobs]
+            elif role in {"activation", "reissuance"}:
+                value = 104_166_666 if role == "activation" else 104_166_687
+                block["transactions"] = [{
+                    "version": 6, "consensusBranchId": 0x77190AD9,
+                    "outputs": [{"scriptPubKey": "76a914" + "56" * 20 + "88ac", "value": value}],
+                }]
+                jobs = [job(0, 0)]
+                receipts = [{"job": jobs[0], "ok": True, "code": "ok"}]
+            elif role in {"funding", "funding-repair"}:
+                script = "76a914" + "7b" * 20 + "88ac" if accepted else "a914" + "73" * 20 + "87"
+                direct = {"scriptPubKey": script, "value": 8_333_334}
+                block["transactions"] = [{
+                    "version": 6, "consensusBranchId": 0x77190AD9,
+                    "outputs": [{"scriptPubKey": "76a914" + "56" * 20 + "88ac", "value": 83_333_351}, direct],
+                }]
+                jobs = [job(0, 0)]
+                receipts = [{"job": jobs[0], "ok": True, "code": "ok"}]
+            elif role == "reject":
                 block["transactions"] = [{}, {}, {
                     "version": 5, "consensusBranchId": 0x77190AD9, "inputs": [{}],
                 }]
-            elif role in capsule.NU7_NATIVE_ROLES:
-                jobs = [{"height": height, "parentHash": parent, "rawSha256": raw_sha256,
-                         "profileSha256": profile["sha256"], "kind": 0, "txIndex": 0}]
-                receipts = [{"job": jobs[0], "ok": True, "code": "ok"}]
+                jobs = [job(1, job_index) for job_index in (0, 1, 0, 1, 2)]
+                receipts = [{"job": current, "ok": True, "code": "ok"} for current in jobs[:4]]
+                receipts.append({"job": jobs[4], "ok": False, "code": "script"})
             response = {"outcome": "accepted" if accepted else "rejected"}
             if accepted:
                 response.update(height=height, blockHash=block_hash)
@@ -171,33 +238,83 @@ class ReviewCapsuleControls(unittest.TestCase):
                 stage, reason = {"fee": ("prepare", "subsidy"), "reject": ("finalize", "native_invalid"),
                                  "funding": ("finalize", "funding")}[role]
                 response.update(stage=stage, reasonCode=reason)
-            case_order = index * 10 + 1
+            case_order = case_orders[role]
             if accepted:
-                comparisons = [{"label": "accepted", "snapshot": cls.nu7_comparison(
-                    height=height, tip=block_hash, event_order=case_order + 1)}]
-            else:
+                parent_kwargs, child_kwargs = {}, {}
+                event_label = "nu7-mixed-shielded-budget-before" if role == "primary-repair" else "accepted"
+                if role == "activation":
+                    parent_kwargs = {
+                        "era": "nu6_3", "nsm_value_balance": 20_001, "stored_nsm_value_balance": 0,
+                        "transparent_value_balance": 1,
+                    }
+                    child_kwargs = {
+                        "nsm_value_balance": 20_001, "stored_nsm_value_balance": 20_001,
+                        "transparent_value_balance": 104_166_667,
+                    }
+                elif role == "primary-repair":
+                    parent_kwargs = {"nsm_value_balance": 20_001, "transparent_value_balance": 1}
+                    child_kwargs = {"nsm_value_balance": 20_002, "transparent_value_balance": 104_166_666}
+                elif role == "reissuance":
+                    parent_kwargs = {"nsm_value_balance": 26_002, "transparent_value_balance": 1}
+                    child_kwargs = {"nsm_value_balance": 25_981, "transparent_value_balance": 104_166_688}
+                elif role == "funding-repair":
+                    parent_kwargs = {
+                        "nsm_value_balance": 25_750, "transparent_value_balance": 1, "deferred_value_balance": 7,
+                    }
+                    child_kwargs = {
+                        "nsm_value_balance": 25_729, "transparent_value_balance": 91_666_686,
+                        "deferred_value_balance": 12_500_009,
+                    }
                 comparisons = [
-                    {"label": "before", "snapshot": cls.nu7_comparison(
-                        height=height - 1, tip=parent, event_order=case_order - 1)},
-                    {"label": "after", "snapshot": cls.nu7_comparison(
-                        height=height - 1, tip=parent, event_order=case_order + 1)},
+                    {"label": "parent", "eventLabel": "accepted", "snapshot": cls.nu7_comparison(
+                        height=height - 1, tip=parent, event_order=parent_event_orders[role], **parent_kwargs)},
+                    {"label": "accepted", "eventLabel": event_label, "snapshot": cls.nu7_comparison(
+                        height=height, tip=block_hash, event_order=case_order + 1, **child_kwargs)},
                 ]
-            kind = {
-                "activation": "block", "reissuance": "block", "fee": "consensus_control",
-                "reject": "consensus_control", "funding": "consensus_control", "repair": "nu7_control_repair",
-            }[role]
+            else:
+                control = capsule.NU7_ROLE_CONTROLS[role]
+                parent_kwargs = (
+                    {"nsm_value_balance": 25_750, "transparent_value_balance": 1, "deferred_value_balance": 7}
+                    if role == "funding" else {"nsm_value_balance": 20_001, "transparent_value_balance": 1})
+                comparisons = [
+                    {"label": "before", "eventLabel": f"{control}-before", "snapshot": cls.nu7_comparison(
+                        height=height - 1, tip=parent, event_order=case_order - 1, **parent_kwargs)},
+                    {"label": "after", "eventLabel": f"{control}-after", "snapshot": cls.nu7_comparison(
+                        height=height - 1, tip=parent, event_order=case_order + 1, **parent_kwargs)},
+                ]
+            original = {
+                "height": height, "parentHash": parent, "blockHash": block_hash,
+                "rawSha256": raw_sha256, "bytes": len(raw),
+            }
             case = {
                 "schemaVersion": capsule.NU7_SCHEMA_VERSION, "role": role,
                 "profile": {"profileId": profile["profileId"], "profileSha256": profile["sha256"]},
-                "eventOrder": case_order, "eventKind": kind, "referenceCommit": accepted,
-                "original": {"height": height, "parentHash": parent, "blockHash": block_hash,
-                             "rawSha256": raw_sha256, "bytes": len(raw)},
+                "eventOrder": case_order, "eventKind": kinds[role], "referenceCommit": accepted,
+                "original": original,
                 "candidate": {"response": response, "receipts": receipts},
                 "reference": {"source": capsule.NU7_SOURCE, "response": copy.deepcopy(response)},
                 "comparisons": comparisons,
             }
-            if funding_payment is not None:
-                case["fundingPayment"] = funding_payment
+            if role in capsule.NU7_REPAIR_ROLES:
+                negative = case_data[capsule.NU7_REPAIR_ROLES[role]]
+                case["repairOf"] = {
+                    "role": capsule.NU7_REPAIR_ROLES[role],
+                    "control": capsule.NU7_ROLE_CONTROLS[capsule.NU7_REPAIR_ROLES[role]],
+                    "height": negative["original"]["height"], "parentHash": negative["original"]["parentHash"],
+                    "rawSha256": negative["original"]["rawSha256"],
+                }
+            if role in capsule.NU7_ACCEPTED_ROLES:
+                profile_document = json.loads((root / "profiles" / f"{profile_role}.json").read_bytes())
+                case["accounting"] = capsule._nu7_accounting(
+                    profile_document, None, role, original, block, receipts, comparisons)
+            if role == "primary-repair":
+                case["acceptedLedgerObservation"] = {
+                    "rawBoundProjection": block,
+                    "primitiveReceipts": receipts,
+                    "ordinaryTransparentScriptReceiptIndexes": [4],
+                    "signedTransactionIndexes": [1],
+                    "nativeSuppliedMonetaryState": False,
+                }
             path = root / "cases" / f"{role}.raw"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
@@ -218,9 +335,9 @@ class ReviewCapsuleControls(unittest.TestCase):
             cls.write_exchange(root, role, "reference",
                                [{"schemaVersion": 2, "command": "validate", "rawBlock": raw.hex(), "commit": accepted}],
                                [copy.deepcopy(response)])
-            selection[role] = {"profile": profile_role, "eventOrder": case_order, "height": height,
-                               "parentHash": parent, "blockHash": block_hash, "rawSha256": raw_sha256}
-            case_data[role] = {"raw": raw, "block": block, "jobs": jobs, "receipts": receipts}
+            selection[role] = {"profile": profile_role, "eventOrder": case_order,
+                               **{key: original[key] for key in ("height", "parentHash", "blockHash", "rawSha256")}}
+            case_data[role] = {"raw": raw, "block": block, "jobs": jobs, "receipts": receipts, "original": original}
         reject = case_data["reject"]
         wire = [
             {"schemaVersion": 2, "command": "project", "rawBlock": reject["raw"].hex()},
@@ -251,6 +368,7 @@ class ReviewCapsuleControls(unittest.TestCase):
         (mutation / "patch.diff").write_text(patch)
         receipt = {
             "schemaVersion": capsule.NU7_SCHEMA_VERSION,
+            "scope": capsule.NU7_NATIVE_MUTATION_SCOPE,
             "id": capsule.NU7_NATIVE_MUTATION.id,
             "direction": capsule.REJECT_TO_ACCEPT,
             "profile": {"profileId": profiles["primary"]["profileId"], "profileSha256": profiles["primary"]["sha256"]},
@@ -298,7 +416,7 @@ class ReviewCapsuleControls(unittest.TestCase):
             "schemaVersion": capsule.NU7_SCHEMA_VERSION, "profiles": profiles,
             "sourceSha256": capsule.source_closure(capsule.ROOT),
             "contractSha256": capsule.read_contract(capsule.ROOT / "requirements/current-contract.json")["digest"],
-            "scope": "constructed selected NU7 capsule control",
+            "scope": capsule.NU7_CAPSULE_SCOPE,
             "origins": {
                 "boundedObservationSha256": "01" * 32,
                 "primaryEventsSha256": "02" * 32,
@@ -433,12 +551,122 @@ class ReviewCapsuleControls(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "original exchange changed its raw request"):
                 capsule.verify_nu7(root, digest)
 
+    def test_selected_nu7_capsule_rejects_missing_primary_positive_fee_repair(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            selection = capsule._json(root / "selection.json")
+            del selection["cases"]["primary-repair"]
+            self.write_json(root / "selection.json", selection)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "NU7 capsule selection is not canonical"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_primary_repair_substituted_by_fee_negative(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            selection = capsule._json(root / "selection.json")
+            selection["cases"]["primary-repair"] = copy.deepcopy(selection["cases"]["fee"])
+            self.write_json(root / "selection.json", selection)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: selected index differs"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_primary_repair_from_unrelated_parent(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/primary-repair.json")
+            case["repairOf"]["parentHash"] = "ff" * 32
+            self.write_json(root / "cases/primary-repair.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: repair is not paired"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_contradictory_primary_fee_accounting(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/primary-repair.json")
+            case["accounting"]["minerShare"] += 1
+            self.write_json(root / "cases/primary-repair.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: exported accounting is not derived"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_fee_parent_snapshot_substitution(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/fee.json")
+            for comparison in case["comparisons"]:
+                snapshot = comparison["snapshot"]
+                snapshot["state"]["nsmValueBalance"] = 20_000
+                snapshot["storedNsmValueBalances"] = {"candidate": 20_000, "canopy-reference": 20_000}
+                for source in snapshot["snapshots"]:
+                    source["snapshot"]["identity"]["nsmValueBalance"] = 20_000
+            self.write_json(root / "cases/fee.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: rejected control is not causally bound"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_fee_overclaim_substitution(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            requests, responses = capsule._nu7_exchange(root, "fee", "worker")
+            requests[0]["block"]["transactions"][0]["outputs"][0]["value"] -= 1
+            self.write_exchange(root, "fee", "worker", requests, responses)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: gross-fee rejection does not overclaim"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_primary_ledger_observation_substitution(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/primary-repair.json")
+            case["acceptedLedgerObservation"]["signedTransactionIndexes"] = [2]
+            self.write_json(root / "cases/primary-repair.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "primary-repair: accepted ledger observation indexes"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_reselected_activation_seed_parent(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/activation.json")
+            case["comparisons"][0]["snapshot"]["storedNsmValueBalances"] = {
+                "candidate": 20_001, "canopy-reference": 20_001,
+            }
+            self.write_json(root / "cases/activation.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "activation: stored predecessor and logical NU7 seed"):
+                capsule.verify_nu7(root, digest)
+
+    def test_selected_nu7_capsule_rejects_reselected_reissuance_parent_accounting(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
+            root = Path(directory)
+            self.selected_nu7_capsule(root)
+            case = capsule._json(root / "cases/reissuance.json")
+            parent = case["comparisons"][0]["snapshot"]
+            parent["state"]["nsmValueBalance"] = 26_001
+            parent["storedNsmValueBalances"] = {"candidate": 26_001, "canopy-reference": 26_001}
+            for source in parent["snapshots"]:
+                source["snapshot"]["identity"]["nsmValueBalance"] = 26_001
+            self.write_json(root / "cases/reissuance.json", case)
+            digest = self.seal_selected_nu7_capsule(root)
+            with self.assertRaisesRegex(ValueError, "reissuance: actual compared accounting state"):
+                capsule.verify_nu7(root, digest)
+
     def test_selected_nu7_manifest_digest_rejects_byte_tampering(self):
         with tempfile.TemporaryDirectory(prefix="zpoon-nu7-capsule-") as directory:
             root = Path(directory)
             digest = self.selected_nu7_capsule(root)
             manifest = root / "manifest.json"
-            manifest.write_bytes(manifest.read_bytes().replace(b"constructed", b"counterfeit"))
+            manifest.write_bytes(manifest.read_bytes().replace(b"configured", b"counterfeit"))
             with self.assertRaisesRegex(ValueError, "NU7 capsule manifest SHA-256 differs from the selected digest"):
                 capsule.verify_nu7(root, digest)
 

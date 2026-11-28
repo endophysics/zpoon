@@ -51,7 +51,7 @@ The registered declarations are:
 - `Zcash.Chain.Historical.SourceAcceptedHistory.monetary_sound` and
   `sourceScheduledSupplyBound`; and
 - `Zcash.Chain.Historical.acceptedStep_nsm_recurrence`,
-  `workerFinalize_protocol_nsm_nonmutation`, and
+  `workerFinalize_rejection_nsm_nonmutation`, and
   `Zcash.Validation.Historical.acceptPrepared_success_funding`.
 
 The accounting equality is over its validated parameter, amount, and signed
@@ -60,6 +60,19 @@ parent-reserve additional subsidy, and the child reserve; it neither clamps nor
 accepts a caller-selected reserve. The ledger theorems use the source logical
 parent reserve at activation. Zebra's stored `nsm_value_balance_before` is a
 representation premise for the handoff, not a competing monetary rule.
+
+For every `finalizePrepared` error the worker preserves its committed state,
+including the stored reserve. Malformed receipt vectors keep the pending
+certificate; all other finalization rejections clear it. The reserve theorem
+projects the two whole-state lemmas, independent of the certificate's contents.
+
+The ordinary integrity gate binds the registered specification owners to
+`Zcash.Spec` and checks their transitive elaborated import routes against
+executable and runtime layers. The compiled audit reports source definition
+bodies and actual type/value/proof-term dependencies for selected roots; it
+is not a second independence policy. The required `acceptPrepared` alias
+control exercises the same gate, not merely a compiled name search. See the
+[review handoff](nu7-review-handoff.md) for the audit and control receipts.
 
 Funding stream ranges, recipient period/index selection, exact occurrences,
 and direct P2PKH outputs are source specifications with native decoding and
@@ -88,10 +101,13 @@ completion component supplies a nonzero inherited Sprout balance and checks
 that it is still issued after the NU7 reset. It does not claim raw ancestry.
 
 The required families are recorded against the two selectors in the catalog.
-The adversarial gate requires the non-neutral proof-kills
-`source-nsm-fee-partition-rounding`, `source-nsm-current-fee-reissuance`, and
-`source-nsm-reserve-identity`. Missing a NU7 family, native witness, state
-comparison, source countermodel, or null-scope evidence fails closed.
+Paired supplied-context vectors check the public and configured coefficients
+at a reserve of $10^{10}$ and exercise aggregate fees 0–19 with nearby
+rejected claims. The adversarial gate compiles exact source countermodels
+for fee partition rounding, the wrong positive coefficient and public/configured
+coefficient mix-up, current-fee reissuance, and reserve identity. Missing a NU7
+family, native witness, state comparison, source countermodel, or null-scope
+evidence fails closed.
 
 ## Scope exclusions and reselection
 

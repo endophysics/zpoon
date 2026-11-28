@@ -56,6 +56,32 @@ private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus :
       ("origin", "Zcash.Validation.Historical.coinbaseOutputValue -> checkedCoinbaseClaim"),
       ("stage", stage), ("kind", kind)])]
 
+private def nsmVector (rules : Zcash.Accounting.Historical.RewardRules) (consensus : Consensus)
+    (height : Nat) (parentReserve scheduled deferred fees : Int) : Except String Json := do
+  let (totalSubsidy, change) ← match checkedNsmAccounting rules consensus height fees parentReserve with
+    | some result => pure result
+    | none => throw s!"invalid supplied NSM arithmetic context at {height} for aggregate fees {fees}"
+  let exactCoinbase := totalSubsidy - deferred + change.minerFees
+  let partition : List Int := if fees == 2 then [1, 1] else []
+  let separatelyRoundedContribution :=
+    if fees == 2 then Zcash.Accounting.Historical.nsmFeeContribution 1 +
+      Zcash.Accounting.Historical.nsmFeeContribution 1 else 0
+  return Json.mkObj [
+    ("id", s!"fee-{fees}"), ("aggregateFees", fees), ("feePartition", toJson partition),
+    ("separatelyRoundedContribution", separatelyRoundedContribution),
+    ("scheduledSubsidy", scheduled), ("additionalSubsidy", change.additionalSubsidy),
+    ("reissuancePayout", change.additionalSubsidy), ("totalSubsidy", totalSubsidy),
+    ("feeContribution", change.feeContribution),
+    ("minerEntitlement", change.minerFees),
+    ("logicalParentReserve", nsmLogicalParentReserve consensus height parentReserve),
+    ("nextReserve", change.childReserve),
+    ("exactCoinbase", exactCoinbase),
+    ("claims", Json.mkObj [
+      ("exact", claim rules consensus height parentReserve totalSubsidy deferred fees exactCoinbase 0 0),
+      ("under", claim rules consensus height parentReserve totalSubsidy deferred fees (exactCoinbase - 1) 0 0),
+      ("over", claim rules consensus height parentReserve totalSubsidy deferred fees (exactCoinbase + 1) 0 0)])]
+
+
 private def observation (consensus : Consensus) (storedReserve : Option Int) (height : Nat) : Except String Json := do
   let (era, selected) ← match selectAt consensus ⟨⟨height - 1⟩, height⟩ with
     | .selected policy => pure (policy.era, some policy)
@@ -94,6 +120,19 @@ private def observation (consensus : Consensus) (storedReserve : Option Int) (he
     Json.mkObj [("address", disbursement.address),
       ("scriptPubKey", Protocol.hexOfBytes disbursement.scriptPubKey), ("value", disbursement.value)]
   let claimable := subsidy - deferredNet
+  let nsmAccounting ← if era == .nu7 then
+    let vectors ← (List.range 20).mapM fun fee =>
+      nsmVector rules consensus height parentReserve scheduled deferredNet (Int.ofNat fee)
+    pure (some (Json.mkObj [
+      ("scope", "supplied_context_component"),
+      ("sourceRefinement", "Zcash.Accounting.Historical.checkedNsmTransition_iff_source"),
+      ("fractionNumerator", nsmFractionNumerator consensus),
+      ("reissuanceActive", nsmReissuanceActive rules consensus height),
+      ("logicalParentReserve", nsmLogicalParentReserve consensus height parentReserve),
+      ("vectors", toJson vectors)]))
+  else pure none
+  let nsmMetadata := nsmAccounting.toList.map fun accounting => ("nsmAccounting", accounting)
+
   let observeClaim := claim rules consensus height parentReserve subsidy deferredNet
   let baseClaims : List (String × Json) := [
     ("zeroFees", observeClaim 0 claimable 0 0),
@@ -128,7 +167,8 @@ private def observation (consensus : Consensus) (storedReserve : Option Int) (he
   return Json.mkObj (identity ++ [("halving", toJson (halving rules.emission consensus.subsidy height)),
     ("subsidy", scheduled), ("funding", toJson funding), ("deferred", deferred),
     ("lockboxDisbursements", toJson lockboxDisbursements), ("deferredNetChange", deferredNet),
-    ("claimCases", Json.mkObj claimCases), ("claimProjectionCases", Json.mkObj projections)] ++ reserveMetadata)
+    ("claimCases", Json.mkObj claimCases), ("claimProjectionCases", Json.mkObj projections)] ++
+      reserveMetadata ++ nsmMetadata)
 
 private def readReport (document heights : String) (storedReserve : Option Int) : Except String Json := do
   let consensus ← Protocol.decodeConsensus (← (← Json.parse document).getObjVal? "consensus")

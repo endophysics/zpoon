@@ -1184,22 +1184,15 @@ mod tests {
                 NetworkUpgrade::Nu7.activation_height(&network),
                 Some(activation)
             );
-            assert_eq!(
-                NetworkUpgrade::current(&network, Height(parameters.activation - 1)),
-                NetworkUpgrade::Nu6_3
-            );
-            assert_eq!(
-                NetworkUpgrade::current(&network, activation),
-                NetworkUpgrade::Nu7
-            );
-            assert_eq!(
-                u32::from(
-                    NetworkUpgrade::current(&network, activation)
-                        .branch_id()
-                        .expect("NU7 has a consensus branch"),
-                ),
-                0x7719_0ad9
-            );
+            let heights = [Height(parameters.activation - 1), activation, Height(parameters.activation + 1)];
+            let upgrades = heights.map(|height| NetworkUpgrade::current(&network, height));
+            assert_eq!(upgrades, [NetworkUpgrade::Nu6_3, NetworkUpgrade::Nu7, NetworkUpgrade::Nu7]);
+            let branches = upgrades.map(|upgrade| upgrade.branch_id().map(u32::from));
+            assert_eq!(branches[1..], [Some(0x7719_0ad9); 2]);
+            let spacing = upgrades.map(|upgrade| upgrade.target_spacing().num_seconds());
+            assert_eq!(spacing, [75, 25, 25]);
+            let windows = heights.map(|height| NetworkUpgrade::averaging_window_for_height(&network, height));
+            assert_eq!(windows, [17, 102, 102]);
             assert_eq!(
                 height_for_halving(3, &network),
                 Some(Height(parameters.adjusted_third_halving))
@@ -1212,17 +1205,12 @@ mod tests {
                 u64::from(network.initial_nsm_value_balance()),
                 parameters.seed
             );
-            assert_eq!(NetworkUpgrade::Nu7.target_spacing().num_seconds(), 25);
-            assert_eq!(NetworkUpgrade::averaging_window_for_height(&network, activation), 102);
             let earlier = chrono::DateTime::UNIX_EPOCH;
-            for gap in [449, 450, 451] {
-                assert_eq!(
-                    NetworkUpgrade::is_testnet_min_difficulty_block(
-                        &network, activation, earlier + chrono::Duration::seconds(gap), earlier,
-                    ),
-                    target == ParameterNetwork::Testnet && gap == 451,
-                );
-            }
+            let gaps = [449, 450, 451];
+            let minimum_difficulty = gaps.map(|gap| NetworkUpgrade::is_testnet_min_difficulty_block(
+                &network, activation, earlier + chrono::Duration::seconds(gap), earlier,
+            ));
+            assert_eq!(minimum_difficulty, [false, false, target == ParameterNetwork::Testnet]);
 
             assert_eq!(
                 independently_derived_reissuance(parameters),
@@ -1236,6 +1224,17 @@ mod tests {
                 parameters,
                 parameters.reissuance
             ));
+            println!("{}", serde_json::json!({
+                "scope": "public parameter and supplied timestamp-gap tests; no public ancestry",
+                "network": if target == ParameterNetwork::Mainnet { "mainnet" } else { "testnet" },
+                "heights": heights.map(|height| height.0),
+                "upgrades": upgrades.map(|upgrade| format!("{upgrade:?}")),
+                "branchIds": branches,
+                "spacingSeconds": spacing,
+                "averagingWindow": windows,
+                "activationGapsSeconds": gaps,
+                "testnetMinimumDifficulty": minimum_difficulty,
+            }));
         }
     }
 

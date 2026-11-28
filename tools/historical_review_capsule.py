@@ -18,6 +18,7 @@ from historical_native_mutation import (
     REJECT_TO_ACCEPT,
 )
 from historical_nu63_evidence import BRANCH, MIXED_PROOF_CONTROL, PREFIX_INDEX_SHA256, SAPLING_ANCHOR_CONTROL
+from historical_nu7_evidence import _fee_transactions, _funding_recipient, _issued, _scheduled
 from integrity import read_contract
 from observations import fresh_pass, identity, sha256, source_closure
 
@@ -61,9 +62,16 @@ SNAPSHOT_RECEIPT_FIELDS = {
 COMPARABLE_WHOLE_RECEIPTS = ("stateSha256", "completionSha256", "bytes")
 
 # A selected NU7 capsule is deliberately separate from the five fixed NU6.3
-# witnesses above.  It carries only the review-critical exchanges produced by
+# witnesses above. It carries only the review-critical exchanges produced by
 # both qualified NU7 lanes; it is not a replay corpus or a snapshot import.
-NU7_SCHEMA_VERSION = 2
+# Version 3 binds the accepted H482 fee recovery, all accepted causal
+# parent/child accounting, and the separate stored/logical NU7 seed.
+NU7_SCHEMA_VERSION = 3
+NU7_CAPSULE_SCOPE = (
+    "selected configured-NU7 historical exchanges, not public-chain replay or snapshot restoration; "
+    "native mutation is authorization-only and has no mutant worker-finalization or commit receipt"
+)
+NU7_NATIVE_MUTATION_SCOPE = "native authorization distinction only; no mutant worker-finalization or commit receipt"
 NU7_PROFILE_ROLES = {
     "primary": "configured-regtest-nu7",
     "funding": "configured-regtest-nu7-funding",
@@ -71,10 +79,11 @@ NU7_PROFILE_ROLES = {
 NU7_CASE_PROFILES = {
     "activation": "primary",
     "fee": "primary",
+    "primary-repair": "primary",
     "reissuance": "primary",
     "reject": "primary",
-    "repair": "funding",
     "funding": "funding",
+    "funding-repair": "funding",
 }
 NU7_CASE_ROLES = tuple(NU7_CASE_PROFILES)
 NU7_ROLE_CONTROLS = {
@@ -82,9 +91,14 @@ NU7_ROLE_CONTROLS = {
     "reject": "nu7-v5-old-branch-authorization",
     "funding": "nu7-funding-stale-recipient",
 }
+NU7_REPAIR_ROLES = {
+    "primary-repair": "fee",
+    "funding-repair": "funding",
+}
+NU7_ACCEPTED_ROLES = frozenset({"activation", "primary-repair", "reissuance", "funding-repair"})
 NU7_SOURCE = "canopy-reference"
 NU7_SNAPSHOT_SOURCES = ("candidate", NU7_SOURCE)
-NU7_NATIVE_ROLES = frozenset({"activation", "reissuance", "reject", "repair", "funding"})
+NU7_NATIVE_ROLES = frozenset({"activation", "primary-repair", "reissuance", "reject", "funding", "funding-repair"})
 NU7_CASE_STREAMS = ("native", "worker", "reference")
 NU7_ROLE_STREAMS = {
     role: tuple(stream for stream in NU7_CASE_STREAMS if stream != "native" or role in NU7_NATIVE_ROLES)
@@ -173,16 +187,15 @@ def _hex(value, label: str) -> str:
     return value
 
 
-def _nu7_snapshot(row: dict, height: int, tip: str) -> None:
+def _nu7_snapshot(row: dict, height: int, tip: str, *, era: str = "nu7") -> None:
     require(isinstance(row, dict) and set(row) == {"eventOrder", "state", "snapshots", "storedNsmValueBalances"},
             "NU7 snapshot comparison receipt fields are not canonical")
     _verify_snapshot({key: row[key] for key in ("eventOrder", "state", "snapshots")}, height, tip)
-    require(row["state"]["era"] == "nu7", "NU7 selected comparison did not retain a NU7 state")
+    require(row["state"]["era"] == era, f"NU7 selected comparison did not retain {era} state")
     stored = row["storedNsmValueBalances"]
     require(isinstance(stored, dict) and set(stored) == set(NU7_SNAPSHOT_SOURCES)
             and len(set(stored.values())) == 1 and all(type(value) is int and value >= 0 for value in stored.values()),
             "NU7 snapshot has no canonical per-source stored NSM diagnostics")
-
 
 def _rebased_frames(requests: bytes, replies: bytes, frames: list[dict], label: str) -> list[dict]:
     payloads = {"request": requests.splitlines(), "response": replies.splitlines()}
@@ -453,14 +466,36 @@ def _event_candidate(event: dict) -> dict:
             "selected NU7 event has no canonical candidate response and receipts")
     return {"response": response, "receipts": receipts}
 
+def _nu7_accepted_ledger_observation(events: list[dict], binding: dict, candidate_block: dict,
+                                     candidate_receipts: list) -> dict:
+    source = _one((event for event in events
+                   if event.get("kind") == "block" and event.get("lane") == "primary"
+                   and event.get("height") == binding["height"]
+                   and event.get("parentHash") == binding["parentHash"]
+                   and event.get("blockHash") == binding["blockHash"]
+                   and event.get("rawSha256") == binding["rawSha256"]),
+                  "primary-repair: accepted H482 ledger observation")
+    observation = source.get("acceptedLedgerObservation")
+    require(isinstance(observation, dict)
+            and observation.get("rawBoundProjection") == candidate_block
+            and observation.get("primitiveReceipts") == candidate_receipts
+            and observation.get("nativeSuppliedMonetaryState") is False,
+            "primary-repair: H482 accepted ledger observation does not bind the retained native exchange")
+    return observation
+
 
 def _nu7_binding(event: dict, role: str) -> dict:
     kinds = {
-        "activation": {"block"}, "reissuance": {"block"},
-        "fee": {"consensus_control"}, "reject": {"consensus_control"}, "funding": {"consensus_control"},
-        "repair": {"nu7_control_repair"},
+        "activation": {"block"},
+        "reissuance": {"block"},
+        "fee": {"consensus_control"},
+        "reject": {"consensus_control"},
+        "funding": {"consensus_control"},
+        "primary-repair": {"nu7_control_repair"},
+        "funding-repair": {"nu7_control_repair"},
     }
-    require(event.get("kind") in kinds[role] and event.get("reviewCapsuleRole") == role,
+    event_role = "repair" if role in NU7_REPAIR_ROLES else role
+    require(event.get("kind") in kinds[role] and event.get("reviewCapsuleRole") == event_role,
             f"{role}: selected event kind or role is not canonical")
     height = _event_value(event, "height")
     raw_sha256 = _hex(_event_value(event, "rawSha256"), f"{role}: raw SHA-256")
@@ -490,15 +525,28 @@ def _bind_nu7_ledger(ledger: dict, event: dict, role: str, binding: dict) -> Non
     require(isinstance(control, dict) and control.get("height") == binding["height"]
             and control.get("parentHash") == binding["parentHash"] and control.get("target") == target,
             f"{role}: selected event is not the qualified control binding")
-    if role == "repair":
+    if role in NU7_REPAIR_ROLES:
         repair = control.get("repair")
         require(isinstance(repair, dict) and repair.get("blockHash") == binding["blockHash"]
                 and repair.get("rawSha256") == binding["rawSha256"]
                 and repair.get("response") == _event_candidate(event)["response"],
-                "repair: selected healthy original is not the qualified control repair")
+                f"{role}: selected healthy original is not the qualified control repair")
     else:
         require(control.get("rawSha256") == binding["rawSha256"],
                 f"{role}: selected raw bytes are not the qualified control")
+
+
+def _nu7_repair_of(event: dict, role: str, binding: dict) -> dict:
+    negative_role = NU7_REPAIR_ROLES[role]
+    negative_raw = _hex(event.get("negativeRawSha256"), f"{role}: negative raw SHA-256")
+    parent_height = event.get("parentHeight")
+    negative_parent = event.get("negativeParentHash")
+    require(_control_name(event) == NU7_ROLE_CONTROLS[negative_role]
+            and event.get("target") in {"miner_fees", "funding_stream"}
+            and parent_height == binding["height"] - 1 and negative_parent == binding["parentHash"],
+            f"{role}: repair does not retain its selected rejected parent")
+    return {"role": negative_role, "control": NU7_ROLE_CONTROLS[negative_role], "height": binding["height"],
+            "parentHash": binding["parentHash"], "rawSha256": negative_raw}
 
 
 def _stage_raw(runtime: Path, stage: dict, raw_sha256: str, role: str) -> bytes:
@@ -518,6 +566,11 @@ def _nu7_snapshot_record(order: int, event: dict) -> dict:
             "storedNsmValueBalances": event["storedNsmValueBalances"]}
 
 
+def _nu7_comparison(label: str, found: tuple[int, dict]) -> dict:
+    order, event = found
+    return {"label": label, "eventLabel": event["label"], "snapshot": _nu7_snapshot_record(order, event)}
+
+
 def _nu7_comparisons(events: list[dict], order: int, event: dict, binding: dict, role: str) -> list[dict]:
     comparisons = [(position, row) for position, row in enumerate(events)
                    if row.get("kind") == "complete_state_equal" and row.get("lane") == "primary"]
@@ -527,17 +580,24 @@ def _nu7_comparisons(events: list[dict], order: int, event: dict, binding: dict,
         for label in ("before", "after"):
             found = _one(((position, row) for position, row in comparisons if row.get("height") == binding["height"] - 1
                           and row.get("label") == f"{name}-{label}"), f"{role}: {label} unchanged comparison")
-            selected.append({"label": label, "snapshot": _nu7_snapshot_record(*found)})
+            selected.append(_nu7_comparison(label, found))
         return selected
-    selected = _one(((position, row) for position, row in comparisons if row.get("height") == binding["height"]
-                     and row.get("label") == "accepted"), f"{role}: accepted comparison")
-    return [{"label": "accepted", "snapshot": _nu7_snapshot_record(*selected)}]
+    child_label = "nu7-mixed-shielded-budget-before" if role == "primary-repair" else "accepted"
+    parent = _one(((position, row) for position, row in comparisons
+                   if row.get("height") == binding["height"] - 1 and row.get("label") == "accepted"),
+                  f"{role}: accepted parent comparison")
+    child = _one(((position, row) for position, row in comparisons
+                  if row.get("height") == binding["height"] and row.get("label") == child_label),
+                 f"{role}: accepted child comparison")
+    require(parent[0] < order < child[0], f"{role}: comparisons do not causally surround the accepted original")
+    return [_nu7_comparison("parent", parent), _nu7_comparison("accepted", child)]
 
 
 def _nu7_case(event: dict, order: int, role: str, profile_role: str, profile_sha256: str, raw: bytes, comparisons: list[dict],
               candidate_block: dict | None, native_jobs: list | None, native_receipts: list | None,
               worker_block: dict, worker_jobs: list | None, worker_response: object, reference_response: dict,
-              reference_commit: bool, funding_payment: dict | None = None) -> dict:
+              reference_commit: bool, repair_of: dict | None = None, accounting: dict | None = None,
+              accepted_ledger_observation: dict | None = None) -> dict:
     binding = _nu7_binding(event, role)
     require(hash_bytes(raw).hexdigest() == binding["rawSha256"], f"{role}: selected raw bytes differ from their event")
     candidate = _event_candidate(event)
@@ -563,9 +623,188 @@ def _nu7_case(event: dict, order: int, role: str, profile_role: str, profile_sha
         "reference": {"source": NU7_SOURCE, "response": reference_response},
         "comparisons": comparisons,
     }
-    if funding_payment is not None:
-        case["fundingPayment"] = funding_payment
+    if repair_of is not None:
+        case["repairOf"] = repair_of
+    if accounting is not None:
+        case["accounting"] = accounting
+    if accepted_ledger_observation is not None:
+        case["acceptedLedgerObservation"] = accepted_ledger_observation
     return case
+
+def _nu7_funding(consensus: dict, height: int, total_subsidy: int, role: str) -> tuple[list[dict], int]:
+    streams = consensus.get("subsidy", {}).get("fundingStreams")
+    require(isinstance(streams, list), f"{role}: profile omits funding streams")
+    direct, deferred = [], 0
+    for stream in streams:
+        require(isinstance(stream, dict), f"{role}: funding stream is not canonical")
+        start, end, numerator, denominator = (stream.get(name) for name in (
+            "startHeight", "endHeight", "numerator", "denominator"))
+        if not (type(start) is int and type(end) is int and type(numerator) is int and type(denominator) is int
+                and 0 <= start <= height < end and denominator > 0):
+            continue
+        recipients = stream.get("recipients")
+        require(isinstance(recipients, list) and recipients and all(isinstance(row, dict) for row in recipients),
+                f"{role}: active funding stream has no recipients")
+        value = total_subsidy * numerator // denominator
+        selected = _funding_recipient(consensus, stream, height)
+        if selected is None:
+            require(recipients[0].get("kind") == "deferred" and len(recipients) == 1,
+                    f"{role}: active funding stream has no selected recipient")
+            deferred += value
+            continue
+        index, recipient = selected
+        require(isinstance(recipient.get("scriptPubKey"), str),
+                f"{role}: active funding recipient has no script")
+        direct.append({"recipientIndex": index, "scriptPubKey": recipient["scriptPubKey"], "value": value})
+    return direct, deferred
+
+
+def _nu7_accounting(profile: dict, ledger: dict | None, role: str, binding: dict, block: dict,
+                    receipts: list, comparisons: list[dict]) -> dict:
+    expected_role = {
+        "activation": ("configured-regtest-nu7", 480),
+        "primary-repair": ("configured-regtest-nu7", 482),
+        "reissuance": ("configured-regtest-nu7", 600),
+        "funding-repair": ("configured-regtest-nu7-funding", 498),
+    }[role]
+    require(profile.get("profileId") == expected_role[0] and binding["height"] == expected_role[1],
+            f"{role}: selected accounting case is not its required configured height")
+    consensus = profile.get("consensus")
+    require(isinstance(consensus, dict) and isinstance(consensus.get("nu7"), dict)
+            and isinstance(consensus.get("subsidy"), dict) and isinstance(consensus.get("activations"), dict),
+            f"{role}: profile omits NU7 monetary parameters")
+    transactions = block.get("transactions")
+    require(isinstance(transactions, list) and transactions and isinstance(transactions[0], dict),
+            f"{role}: raw-bound projection has no coinbase")
+    fee_transactions = list(_fee_transactions(transactions, receipts))
+    fees = sum(row["fee"] for row in fee_transactions)
+    coinbase = transactions[0]
+    outputs = coinbase.get("outputs")
+    require(isinstance(outputs, list) and all(isinstance(output, dict) and type(output.get("value")) is int
+            and output["value"] >= 0 and isinstance(output.get("scriptPubKey"), str) for output in outputs),
+            f"{role}: projected coinbase outputs are not canonical")
+    v5_transactions = [index for index, transaction in enumerate(transactions[1:], 1)
+                       if isinstance(transaction, dict) and transaction.get("version") == 5
+                       and transaction.get("consensusBranchId") == 0x7719_0ad9]
+    if role == "primary-repair":
+        require(v5_transactions == [1, 2] and [row["fee"] for row in fee_transactions] == [1, 1]
+                and any(receipt.get("ok") is True and receipt.get("code") == "ok"
+                        and receipt.get("job", {}).get("kind") == 11 and receipt["job"].get("txIndex") == 1
+                        for receipt in receipts),
+                "primary-repair: H482 does not retain genuine V5 authorization and two one-zatoshi fees")
+    else:
+        require(len(transactions) == 1 and not fee_transactions and not v5_transactions,
+                f"{role}: selected accepted transition is not coinbase-only")
+    contribution = 6 * fees // 10
+    miner_share = fees - contribution
+    nu7 = consensus["nu7"]
+    activation = consensus["activations"].get("nu7")
+    seed, reissuance = nu7.get("initialNsmValueBalance"), nu7.get("nsmReissuanceHeight")
+    post_interval = consensus["subsidy"].get("postBlossomHalvingInterval")
+    require(type(activation) is int and type(seed) is int and seed >= 0 and type(reissuance) is int
+            and type(post_interval) is int and post_interval > 0,
+            f"{role}: profile omits NSM seed or reissuance arithmetic")
+    expected_comparisons = {row.get("label"): row.get("snapshot") for row in comparisons}
+    parent, child = (expected_comparisons.get(label) for label in ("parent", "accepted"))
+    require(set(expected_comparisons) == {"parent", "accepted"} and isinstance(parent, dict) and isinstance(child, dict),
+            f"{role}: accounting lacks its causal parent and child comparisons")
+    _nu7_snapshot(parent, binding["height"] - 1, binding["parentHash"],
+                  era="nu6_3" if role == "activation" else "nu7")
+    _nu7_snapshot(child, binding["height"], binding["blockHash"])
+    parent_state, child_state = parent["state"], child["state"]
+    logical_parent, logical_next = parent_state["nsmValueBalance"], child_state["nsmValueBalance"]
+    stored_parent = parent["storedNsmValueBalances"]["candidate"]
+    stored_next = child["storedNsmValueBalances"]["candidate"]
+    require(all(type(value) is int and value >= 0
+                for value in (logical_parent, logical_next, stored_parent, stored_next)),
+            f"{role}: compared reserves are not canonical")
+    coefficient = 6_931_680_000 // (3 * post_interval)
+    additional = ((logical_parent * coefficient + 10_000_000_000 - 1) // 10_000_000_000
+                  if binding["height"] >= reissuance else 0)
+    if role == "activation":
+        require(binding["height"] == activation and logical_parent == seed and logical_next == seed
+                and stored_parent == 0 and stored_next == seed,
+                "activation: stored predecessor and logical NU7 seed are not distinguished")
+    else:
+        require(logical_parent == stored_parent and logical_next == stored_next,
+                f"{role}: stored reserve does not equal the actual logical reserve")
+    if role == "reissuance":
+        require(binding["height"] == reissuance and additional > 0,
+                "reissuance: first payout is not computed from its actual positive parent reserve")
+    scheduled = _scheduled(consensus, binding["height"])
+    total_subsidy = scheduled + additional
+    direct, deferred = _nu7_funding(consensus, binding["height"], total_subsidy, role)
+    direct_value = sum(payment["value"] for payment in direct)
+    for payment in direct:
+        require(sum(output["scriptPubKey"] == payment["scriptPubKey"] and output["value"] == payment["value"]
+                    for output in outputs) == 1,
+                f"{role}: raw-bound coinbase lacks its selected direct funding payment")
+    miner_value = sum(output["value"] for output in outputs) - direct_value
+    require(miner_value == total_subsidy + miner_share - direct_value - deferred,
+            f"{role}: raw-bound coinbase does not account for subsidy, fees, and funding")
+    issued_parent, issued = (_issued(state) for state in (parent_state, child_state))
+    issued_delta = issued - issued_parent
+    logical_delta, stored_delta = logical_next - logical_parent, stored_next - stored_parent
+    require(issued_delta == total_subsidy - contribution and logical_delta == contribution - additional
+            and logical_next == logical_parent - additional + contribution
+            and child_state["deferredValueBalance"] - parent_state["deferredValueBalance"] == deferred
+            and (stored_delta == seed if role == "activation" else stored_delta == logical_delta),
+            f"{role}: actual compared accounting state disagrees with projected monetary values")
+    if ledger is not None:
+        transition = ledger.get("accounting", {}).get("transitions", {}).get(str(binding["height"]))
+        require(transition == {"fees": fees, "contribution": contribution, "scheduled": scheduled,
+                               "additional": additional, "parentReserve": logical_parent, "reserve": logical_next},
+                f"{role}: qualified ledger does not agree with independently derived accounting")
+    return {
+        "feeTransactions": fee_transactions,
+        "fees": fees,
+        "minerShare": miner_share,
+        "reserveContribution": contribution,
+        "scheduledSubsidy": scheduled,
+        "additionalSubsidy": additional,
+        "totalSubsidy": total_subsidy,
+        "coinbase": {"outputs": outputs, "minerValue": miner_value},
+        "funding": {"direct": direct, "deferredValue": deferred},
+        "issued": {"parentValue": issued_parent, "nextValue": issued, "delta": issued_delta},
+        "reserve": {
+            "logicalSeedValue": seed if role == "activation" else None,
+            "logicalParentValue": logical_parent, "logicalNextValue": logical_next, "logicalDelta": logical_delta,
+            "storedParentValue": stored_parent, "storedNextValue": stored_next, "storedDelta": stored_delta,
+        },
+        "v5TransactionIndexes": v5_transactions,
+    }
+
+def _verify_nu7_accepted_ledger_observation(case: dict, block: dict) -> None:
+    observation = case["acceptedLedgerObservation"]
+    receipts = case["candidate"]["receipts"]
+    require(isinstance(observation, dict) and set(observation) == {
+                "rawBoundProjection", "primitiveReceipts", "ordinaryTransparentScriptReceiptIndexes",
+                "signedTransactionIndexes", "nativeSuppliedMonetaryState",
+            }
+            and observation["rawBoundProjection"] == block
+            and observation["primitiveReceipts"] == receipts
+            and observation["nativeSuppliedMonetaryState"] is False,
+            "primary-repair: accepted ledger observation does not retain the raw-bound exchange")
+    ordinary = [
+        index for index, receipt in enumerate(receipts)
+        if isinstance(receipt, dict) and isinstance(receipt.get("job"), dict)
+        and receipt["job"].get("kind") == 1 and type(receipt["job"].get("txIndex")) is int
+        and receipt["job"]["txIndex"] > 0 and isinstance(receipt["job"].get("previousOutputs"), list)
+        and receipt["job"]["previousOutputs"]
+    ]
+    transactions = block.get("transactions")
+    require(isinstance(transactions, list), "primary-repair: accepted ledger projection has no transactions")
+    signed = [
+        index for index, transaction in enumerate(transactions[1:], 1)
+        if isinstance(transaction, dict)
+        and ((isinstance(transaction.get("joinSplits"), list) and transaction["joinSplits"])
+             or (isinstance(transaction.get("saplingSpends"), list) and transaction["saplingSpends"])
+             or (isinstance(transaction.get("saplingCommitments"), list) and transaction["saplingCommitments"])
+             or transaction.get("orchard") is not None or transaction.get("ironwood") is not None)
+    ]
+    require(observation["ordinaryTransparentScriptReceiptIndexes"] == ordinary
+            and observation["signedTransactionIndexes"] == signed,
+            "primary-repair: accepted ledger observation indexes do not bind the retained V5 work")
 
 def _identity_path(row: dict, label: str, *, executable: bool = False) -> Path:
     require(isinstance(row, dict) and set(row) == {"path", "bytes", "sha256"}
@@ -685,6 +924,7 @@ def _export_nu7_native_mutation(output: Path, mutation: dict, primary_profile: P
     _put(output, "mutation/patch.diff", patch_path.read_bytes())
     receipt = {
         "schemaVersion": NU7_SCHEMA_VERSION,
+        "scope": NU7_NATIVE_MUTATION_SCOPE,
         "id": experiment.id,
         "direction": experiment.direction,
         "profile": {"profileId": NU7_PROFILE_ROLES["primary"], "profileSha256": sha256(primary_profile)},
@@ -732,17 +972,21 @@ def export_nu7(report_path: Path, output: Path) -> str:
                                       and (role not in NU7_ROLE_CONTROLS
                                            or _control_name(row) == NU7_ROLE_CONTROLS[role])),
                                      f"{role}: selected event")
-    funding_control = _control_name(selected_events["funding"][1])
-    selected_events["repair"] = _one(((position, row) for position, row in enumerate(events_by_role["funding"])
-                                      if row.get("reviewCapsuleRole") == "repair" and _control_name(row) == funding_control),
-                                     "repair: selected funding repair")
+    for repair_role, negative_role in NU7_REPAIR_ROLES.items():
+        profile_role = NU7_CASE_PROFILES[repair_role]
+        control = _control_name(selected_events[negative_role][1])
+        selected_events[repair_role] = _one(
+            ((position, row) for position, row in enumerate(events_by_role[profile_role])
+             if row.get("lane") == "primary" and row.get("reviewCapsuleRole") == "repair"
+             and _control_name(row) == control),
+            f"{repair_role}: selected repair")
     selected = {}
     for role, profile_role in NU7_CASE_PROFILES.items():
-        stage, runtime, profile, _ = stages[profile_role]
+        stage, runtime, profile, info = stages[profile_role]
         events = events_by_role[profile_role]
         order, event = selected_events[role]
         binding = _nu7_binding(event, role)
-        _bind_nu7_ledger(stages[profile_role][3]["ledger"], event, role, binding)
+        _bind_nu7_ledger(info["ledger"], event, role, binding)
         raw = _stage_raw(runtime, stage, binding["rawSha256"], role)
         worker = _capture(runtime, "primary-lean", stage)
         reference = _capture(runtime, "primary-canopy", stage)
@@ -757,14 +1001,17 @@ def export_nu7(report_path: Path, output: Path) -> str:
                 worker, binding["rawSha256"], role)
         reference_commit = event["kind"] in {"block", "nu7_control_repair"}
         reference_response, reference_exchange = _reference_exchange(reference, raw, reference_commit, role)
-        funding_payment = None
-        if role == "repair":
-            funding_payment = stages["funding"][3]["ledger"].get("fundingPayments", {}).get(str(binding["height"]))
-            require(isinstance(funding_payment, dict), "repair: qualified live funding payment is absent")
-        case = _nu7_case(event, order, role, profile_role, sha256(profile), raw,
-                         _nu7_comparisons(events, order, event, binding, role),
+        comparisons = _nu7_comparisons(events, order, event, binding, role)
+        repair_of = _nu7_repair_of(event, role, binding) if role in NU7_REPAIR_ROLES else None
+        accounting = (_nu7_accounting(json.loads(profile.read_bytes()), info["ledger"], role, binding,
+                                      candidate_block, native_receipts, comparisons)
+                      if role in NU7_ACCEPTED_ROLES else None)
+        accepted_ledger_observation = (
+            _nu7_accepted_ledger_observation(events, binding, candidate_block, native_receipts)
+            if role == "primary-repair" else None)
+        case = _nu7_case(event, order, role, profile_role, sha256(profile), raw, comparisons,
                          candidate_block, native_jobs, native_receipts, worker_block, worker_jobs, worker_response,
-                         reference_response, reference_commit, funding_payment)
+                         reference_response, reference_commit, repair_of, accounting, accepted_ledger_observation)
         _put(output, f"cases/{role}.raw", raw)
         _put(output, f"cases/{role}.json", case)
         if native_exchange is not None:
@@ -784,7 +1031,7 @@ def export_nu7(report_path: Path, output: Path) -> str:
             role: {"profileId": profile_id, **_file(output / f"profiles/{role}.json")}
             for role, profile_id in NU7_PROFILE_ROLES.items()},
         "sourceSha256": source, "contractSha256": contract,
-        "scope": "selected configured-NU7 historical exchanges, not public-chain replay or snapshot restoration",
+        "scope": NU7_CAPSULE_SCOPE,
         "origins": {"boundedObservationSha256": sha256(report_path),
                     "adversarialCampaignSha256": campaign_sha256,
                     "nativeMutationReportSha256": mutation["report"]["sha256"],
@@ -1070,14 +1317,30 @@ def _nu7_exchange(root: Path, role: str, mode: str) -> tuple[list, list]:
 def _verify_nu7_comparisons(role: str, case: dict) -> None:
     original = case["original"]
     comparisons = case["comparisons"]
-    accepted = role in {"activation", "reissuance", "repair"}
-    expected_labels = ["accepted"] if accepted else ["before", "after"]
-    require(isinstance(comparisons, list) and [row.get("label") if isinstance(row, dict) else None for row in comparisons]
-            == expected_labels and all(set(row) == {"label", "snapshot"} for row in comparisons),
+    accepted = role in NU7_ACCEPTED_ROLES
+    expected_labels = ["parent", "accepted"] if accepted else ["before", "after"]
+    expected_events = {
+        "activation": ["accepted", "accepted"],
+        "primary-repair": ["accepted", "nu7-mixed-shielded-budget-before"],
+        "reissuance": ["accepted", "accepted"],
+        "funding-repair": ["accepted", "accepted"],
+        "fee": [f"{NU7_ROLE_CONTROLS['fee']}-before", f"{NU7_ROLE_CONTROLS['fee']}-after"],
+        "reject": [f"{NU7_ROLE_CONTROLS['reject']}-before", f"{NU7_ROLE_CONTROLS['reject']}-after"],
+        "funding": [f"{NU7_ROLE_CONTROLS['funding']}-before", f"{NU7_ROLE_CONTROLS['funding']}-after"],
+    }[role]
+    require(isinstance(comparisons, list)
+            and [row.get("label") if isinstance(row, dict) else None for row in comparisons] == expected_labels
+            and [row.get("eventLabel") if isinstance(row, dict) else None for row in comparisons] == expected_events
+            and all(set(row) == {"label", "eventLabel", "snapshot"} for row in comparisons),
             f"{role}: selected state comparisons are not canonical")
     if accepted:
+        parent, child = (row["snapshot"] for row in comparisons)
         require(type(original["blockHash"]) is str, f"{role}: accepted selected block has no exact identity")
-        _nu7_snapshot(comparisons[0]["snapshot"], original["height"], original["blockHash"])
+        _nu7_snapshot(parent, original["height"] - 1, original["parentHash"],
+                      era="nu6_3" if role == "activation" else "nu7")
+        _nu7_snapshot(child, original["height"], original["blockHash"])
+        require(parent["eventOrder"] < case["eventOrder"] < child["eventOrder"],
+                f"{role}: accepted parent and child comparisons are not causal")
         return
     before, after = (row["snapshot"] for row in comparisons)
     _nu7_snapshot(before, original["height"] - 1, original["parentHash"])
@@ -1092,16 +1355,25 @@ def _verify_nu7_case(root: Path, role: str, profile: dict, selection: dict) -> N
     case = _json(root / f"cases/{role}.json")
     fields = {"schemaVersion", "role", "profile", "eventOrder", "eventKind", "referenceCommit",
               "original", "candidate", "reference", "comparisons"}
-    if role == "repair":
-        fields.add("fundingPayment")
+    if role in NU7_REPAIR_ROLES:
+        fields.add("repairOf")
+    if role in NU7_ACCEPTED_ROLES:
+        fields.add("accounting")
+    if role == "primary-repair":
+        fields.add("acceptedLedgerObservation")
     require(set(case) == fields and case["schemaVersion"] == NU7_SCHEMA_VERSION and case["role"] == role
             and case["profile"] == {"profileId": profile["profileId"], "profileSha256": profile["profileSha256"]}
             and type(case["eventOrder"]) is int and case["eventOrder"] >= 0
             and type(case["referenceCommit"]) is bool,
             f"{role}: selected case fields are not canonical")
     expected_kind = {
-        "activation": "block", "reissuance": "block", "fee": "consensus_control",
-        "reject": "consensus_control", "funding": "consensus_control", "repair": "nu7_control_repair",
+        "activation": "block",
+        "fee": "consensus_control",
+        "primary-repair": "nu7_control_repair",
+        "reissuance": "block",
+        "reject": "consensus_control",
+        "funding": "consensus_control",
+        "funding-repair": "nu7_control_repair",
     }[role]
     require(case["eventKind"] == expected_kind, f"{role}: selected event kind changed")
     original = case["original"]
@@ -1127,12 +1399,17 @@ def _verify_nu7_case(root: Path, role: str, profile: dict, selection: dict) -> N
             and isinstance(reference, dict) and set(reference) == {"source", "response"}
             and reference["source"] == NU7_SOURCE and isinstance(reference["response"], dict),
             f"{role}: candidate or Zebra source receipt is not canonical")
-    accepted = role in {"activation", "reissuance", "repair"}
+    accepted = role in NU7_ACCEPTED_ROLES
     outcome = "accepted" if accepted else "rejected"
     require(candidate["response"].get("outcome") == reference["response"].get("outcome") == outcome,
             f"{role}: candidate and Zebra outcomes do not prove the selected claim")
     require(case["referenceCommit"] is accepted, f"{role}: Zebra did not use the selected commit or proposal route")
-    if not accepted:
+    if accepted:
+        require(type(original["blockHash"]) is str
+                and all(response.get("height") == original["height"] and response.get("blockHash") == original["blockHash"]
+                        for response in (candidate["response"], reference["response"])),
+                f"{role}: accepted candidate and Zebra responses lost the selected block identity")
+    else:
         stage, reason = {"fee": ("prepare", "subsidy"), "reject": ("finalize", "native_invalid"),
                          "funding": ("finalize", "funding")}[role]
         require((candidate["response"].get("stage"), candidate["response"].get("reasonCode")) == (stage, reason),
@@ -1147,9 +1424,10 @@ def _verify_nu7_case(root: Path, role: str, profile: dict, selection: dict) -> N
                 and native_received[1].get("receipts") == candidate["receipts"],
                 f"{role}: native exchange does not reproduce the selected receipts")
         block, jobs = native_received[0]["block"], native_sent[1]["jobs"]
-        require(all(isinstance(job, dict) and (job.get("height"), job.get("parentHash"), job.get("rawSha256"),
-                                                job.get("profileSha256")) ==
-                    (original["height"], original["parentHash"], original["rawSha256"], profile["profileSha256"])
+        require(all(isinstance(job, dict) and (job.get("height"), job.get("parentHash"), job.get("blockHash"),
+                                                job.get("rawSha256"), job.get("profileSha256")) ==
+                    (original["height"], original["parentHash"], block.get("hash"), original["rawSha256"],
+                     profile["profileSha256"])
                     for job in jobs),
                 f"{role}: native jobs are not bound to the selected profile and raw context")
         receipts = candidate["receipts"]
@@ -1181,26 +1459,81 @@ def _verify_nu7_case(root: Path, role: str, profile: dict, selection: dict) -> N
     require(block.get("rawSha256") == original["rawSha256"] and block.get("parentHash") == original["parentHash"]
             and (original["blockHash"] is None or block.get("hash") == original["blockHash"]),
             f"{role}: raw projection changed its selected context")
-    if role == "repair":
-        payment = case["fundingPayment"]
-        allowed = {"height", "scriptPubKey", "value", "recipientIndex"}
-        require(isinstance(payment, dict) and set(payment) <= allowed
-                and {"height", "scriptPubKey", "value"} <= set(payment)
-                and payment["height"] == original["height"] and type(payment["value"]) is int and payment["value"] > 0
-                and type(payment["scriptPubKey"]) is str and len(payment["scriptPubKey"]) == 50
-                and payment["scriptPubKey"].startswith("76a914") and payment["scriptPubKey"].endswith("88ac")
-                and ("recipientIndex" not in payment or type(payment["recipientIndex"]) is int and payment["recipientIndex"] >= 0),
-                "repair: funding payment claim is not a canonical direct recipient")
-        outputs = block.get("transactions", [{}])[0].get("outputs") if isinstance(block.get("transactions"), list) else None
-        require(isinstance(outputs, list) and sum(output.get("scriptPubKey") == payment["scriptPubKey"]
-                and output.get("value") == payment["value"] for output in outputs if isinstance(output, dict)) == 1,
-                "repair: raw-bound healthy block lacks exactly one selected funding payment")
     reference_sent, reference_received = _nu7_exchange(root, role, "reference")
     require(reference_sent == [{"schemaVersion": 2, "command": "validate", "rawBlock": raw.hex(),
                                 "commit": case["referenceCommit"]}]
             and reference_received == [reference["response"]],
             f"{role}: Zebra exchange does not validate the selected original bytes")
+    if role == "primary-repair":
+        _verify_nu7_accepted_ledger_observation(case, block)
     _verify_nu7_comparisons(role, case)
+    if role in NU7_ACCEPTED_ROLES:
+        profile_document = json.loads((root / "profiles" / f"{NU7_CASE_PROFILES[role]}.json").read_bytes())
+        require(case["accounting"] == _nu7_accounting(profile_document, None, role, original, block,
+                                                       candidate["receipts"], case["comparisons"]),
+                f"{role}: exported accounting is not derived from the retained exchanges and states")
+
+
+def _nu7_case_snapshot(case: dict, label: str) -> dict:
+    return _one((row["snapshot"] for row in case["comparisons"] if row["label"] == label),
+                f"{case['role']}: {label} comparison")
+
+
+def _nu7_shared_parent(negative: dict, repair: dict) -> None:
+    before, after = (_nu7_case_snapshot(negative, label) for label in ("before", "after"))
+    parent = _nu7_case_snapshot(repair, "parent")
+    complete_parent = lambda snapshot: {key: value for key, value in snapshot.items() if key != "eventOrder"}
+    require(complete_parent(before) == complete_parent(after) == complete_parent(parent)
+            and parent["eventOrder"] < negative["eventOrder"] < repair["eventOrder"],
+            f"{repair['role']}: rejected control is not causally bound to the complete accepted parent")
+
+
+def _nu7_coinbase_value(block: dict, role: str) -> int:
+    transactions = block.get("transactions")
+    require(isinstance(transactions, list) and transactions and isinstance(transactions[0], dict)
+            and isinstance(transactions[0].get("outputs"), list),
+            f"{role}: projection has no canonical coinbase")
+    outputs = transactions[0]["outputs"]
+    require(all(isinstance(output, dict) and type(output.get("value")) is int and output["value"] >= 0
+                for output in outputs), f"{role}: coinbase outputs are not canonical")
+    return sum(output["value"] for output in outputs)
+
+
+def _verify_nu7_repair_relationships(root: Path) -> None:
+    cases = {role: _json(root / f"cases/{role}.json") for role in NU7_CASE_ROLES}
+    for repair_role, negative_role in NU7_REPAIR_ROLES.items():
+        repair, negative = cases[repair_role], cases[negative_role]
+        repair_of = repair["repairOf"]
+        original, rejected = repair["original"], negative["original"]
+        require(repair_of == {"role": negative_role, "control": NU7_ROLE_CONTROLS[negative_role],
+                              "height": rejected["height"], "parentHash": rejected["parentHash"],
+                              "rawSha256": rejected["rawSha256"]}
+                and repair["profile"] == negative["profile"]
+                and (original["height"], original["parentHash"]) == (rejected["height"], rejected["parentHash"])
+                and original["rawSha256"] != rejected["rawSha256"],
+                f"{repair_role}: repair is not paired with its selected rejected raw and parent")
+        _nu7_shared_parent(negative, repair)
+    primary, fee, reject = (cases[role] for role in ("primary-repair", "fee", "reject"))
+    require(primary["profile"] == fee["profile"] == reject["profile"]
+            and primary["profile"]["profileId"] == NU7_PROFILE_ROLES["primary"]
+            and all(case["original"]["height"] == 482 and case["original"]["parentHash"] == primary["original"]["parentHash"]
+                    for case in (primary, fee, reject)),
+            "primary-repair: H482 fee and old-branch controls do not share the accepted recovery parent")
+    _nu7_shared_parent(reject, primary)
+    fee_sent, _ = _nu7_exchange(root, "fee", "worker")
+    _, primary_received = _nu7_exchange(root, "primary-repair", "native")
+    fee_block, primary_block = fee_sent[0]["block"], primary_received[0]["block"]
+    fee_transactions, primary_transactions = fee_block.get("transactions"), primary_block.get("transactions")
+    contribution = primary["accounting"]["reserveContribution"]
+    require(isinstance(fee_transactions, list) and isinstance(primary_transactions, list)
+            and len(fee_transactions) == len(primary_transactions) and fee_transactions[1:] == primary_transactions[1:]
+            and type(contribution) is int and contribution > 0
+            and _nu7_coinbase_value(fee_block, "fee") == _nu7_coinbase_value(primary_block, "primary-repair") + contribution,
+            "primary-repair: gross-fee rejection does not overclaim exactly the retained reserve contribution")
+    funding_repair, funding = (cases[role] for role in ("funding-repair", "funding"))
+    require(funding_repair["profile"]["profileId"] == NU7_PROFILE_ROLES["funding"]
+            and funding_repair["original"]["height"] == funding["original"]["height"] == 498,
+            "funding-repair: separate funding recovery is not bound to H498")
 
 
 def _portable_file(row: object, label: str) -> None:
@@ -1213,10 +1546,11 @@ def _portable_file(row: object, label: str) -> None:
 def _verify_nu7_native_mutation(root: Path, profile: dict, selection: dict) -> None:
     experiment = NU7_NATIVE_MUTATION
     receipt = _json(root / "mutation/receipt.json")
-    fields = {"schemaVersion", "id", "direction", "profile", "sourceFile", "programs", "raw", "selectedJob",
+    fields = {"schemaVersion", "scope", "id", "direction", "profile", "sourceFile", "programs", "raw", "selectedJob",
               "targetIndex", "expectedReceipt", "expectedMutantReceipt", "patch", "changes",
               "baselineRustSha256", "mutantRustSha256"}
     require(set(receipt) == fields and receipt["schemaVersion"] == NU7_SCHEMA_VERSION
+            and receipt["scope"] == NU7_NATIVE_MUTATION_SCOPE
             and receipt["id"] == experiment.id and receipt["direction"] == REJECT_TO_ACCEPT
             and receipt["profile"] == {"profileId": profile["profileId"], "profileSha256": profile["profileSha256"]},
             "NU7 native mutation receipt is not canonical")
@@ -1305,7 +1639,7 @@ def verify_nu7(root: Path, expected: str) -> None:
             and manifest["files"] == {name: _file(root / name) for name in NU7_FILES}
             and manifest["sourceSha256"] == source_closure(ROOT)
             and manifest["contractSha256"] == read_contract(ROOT / "requirements/current-contract.json")["digest"]
-            and isinstance(manifest["scope"], str) and manifest["scope"]
+            and manifest["scope"] == NU7_CAPSULE_SCOPE
             and isinstance(manifest["origins"], dict) and set(manifest["origins"]) == {
                 "boundedObservationSha256", "primaryEventsSha256", "fundingEventsSha256",
                 "adversarialCampaignSha256", "nativeMutationReportSha256",
@@ -1331,6 +1665,7 @@ def verify_nu7(root: Path, expected: str) -> None:
             "NU7 capsule selection is not canonical")
     for role in NU7_CASE_ROLES:
         _verify_nu7_case(root, role, profiles[NU7_CASE_PROFILES[role]], selection["cases"][role])
+    _verify_nu7_repair_relationships(root)
     _verify_nu7_native_mutation(root, profiles["primary"], selection["nativeMutation"])
 
 

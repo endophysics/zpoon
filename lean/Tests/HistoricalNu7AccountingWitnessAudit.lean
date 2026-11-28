@@ -20,8 +20,9 @@ private def namesJson (names : Array Name) : Json :=
 
 private def accountingSourceDependencies : NameSet :=
   [``Zcash.Validation.Historical.sourceNsmFeeContribution,
+    ``Zcash.Validation.Historical.sourceAdditionalBlockSubsidy,
     ``Zcash.Validation.Historical.sourceNextNsmValueBalance].foldl
-      (fun dependencies name => dependencies.insert name) {}
+      (fun allowed name => allowed.insert name) ({} : NameSet)
 
 /-! Kernel-transitive closure covers declaration types, definitions, theorem
 proof terms, inductive constructors, and recursor dependencies. -/

@@ -1,6 +1,7 @@
 """Consume the bounded NU7 historical lanes from retained raw protocol evidence."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from copy import deepcopy
 import json
 from hashlib import sha256
@@ -32,6 +33,11 @@ FUNDING_PREFIX_SHA256 = "27902c80e9683ba9485400095f249049f75cab53f395d002cbd6b34
 HEADER_CAPACITY = 113
 NSM_DENOMINATOR = 10_000_000_000
 NU7_PUBLIC_PARAMETER_FAMILY = "nu7-public-and-extreme-parameters"
+NU7_ACCOUNTING_VECTOR_FAMILY = "nu7-discriminating-accounting-vectors"
+NSM_R3_PARENT_RESERVES = (0, 1, 7_272_727, 7_272_728, 10_000_000_000, 2_100_000_000_000_000)
+NSM_R3_SOURCE_REFINEMENT = "Zcash.Accounting.Historical.checkedNsmTransition_iff_source"
+NSM_R3_SCOPE = "supplied_context_component"
+NSM_R3_FEES = tuple(range(20))
 
 
 PRIMARY_REQUIRED_FAMILIES = frozenset({
@@ -45,6 +51,7 @@ PRIMARY_REQUIRED_FAMILIES = frozenset({
     "nu7-reject-repair-nonmutation",
     "nu7-cold-replay",
     NU7_PUBLIC_PARAMETER_FAMILY,
+    NU7_ACCOUNTING_VECTOR_FAMILY,
 })
 FUNDING_REQUIRED_FAMILIES = frozenset({
     "nu7-funding-profile-and-prefix-provenance",
@@ -179,18 +186,24 @@ def _receipt(receipts: list[dict], kind: int, tx_index: int) -> dict:
     return values[0]
 
 
-def _fees(transactions: list[dict], receipts: list[dict]) -> list[int]:
-    values = []
+def _fee_transactions(transactions: list[dict], receipts: list[dict]) -> Iterator[dict]:
+    """Derive transaction fees from their ordered, successful prior-output receipts."""
     for index, transaction in enumerate(transactions[1:], 1):
         previous = _receipt(receipts, 1, index)["job"]["previousOutputs"] if transaction["inputs"] else []
-        require(len(previous) == len(transaction["inputs"]),
+        require(isinstance(previous, list) and len(previous) == len(transaction["inputs"])
+                and all(isinstance(output, dict) and type(output.get("value")) is int and output["value"] >= 0
+                        for output in previous),
                 f"transaction {index}: previous-output receipt is incomplete")
-        fee = sum(output["value"] for output in previous) - claim_value(transaction)
+        claim = claim_value(transaction)
+        fee = sum(output["value"] for output in previous) - claim
         fee += (transaction.get("ironwood") or {}).get("valueBalance", 0)
         fee += sum(item["vpubNew"] - item["vpubOld"] for item in transaction["joinSplits"])
         require(type(fee) is int and fee >= 0, f"transaction {index}: invalid independently derived fee")
-        values.append(fee)
-    return values
+        yield {"txIndex": index, "previousOutputs": previous, "claimValue": claim, "fee": fee}
+
+
+def _fees(transactions: list[dict], receipts: list[dict]) -> list[int]:
+    return [row["fee"] for row in _fee_transactions(transactions, receipts)]
 
 
 def _authorized_versions(transactions: list[dict], receipts: list[dict], height: int) -> set[int]:
@@ -434,10 +447,54 @@ def _observe_policy(program: Path, args: list[str], work: Path, name: str, schem
             f"{name}: malformed NU7 policy observer report")
     return report, [identity(path) for path in (invocation, stdout, stderr)]
 
+def _nsm_claim_fields(claim: dict, name: str, height: int, vector: str, case: str) -> tuple:
+    fields = ("fees", "coinbaseValue", "claimedInRange", "availableInRange", "feeInRange", "input", "accepted")
+    require(isinstance(claim, dict) and all(field in claim for field in fields),
+            f"{name}: malformed NSM {vector}/{case} claim at H{height}")
+    return tuple(claim[field] for field in fields)
+
+
+def _compare_nsm_accounting(candidate: dict, reference: dict, name: str, height: int) -> None:
+    shared = ("scope", "sourceRefinement", "fractionNumerator", "reissuanceActive", "logicalParentReserve")
+    require(isinstance(candidate, dict) and isinstance(reference, dict)
+            and all(candidate.get(field) == reference.get(field) for field in shared)
+            and candidate.get("scope") == NSM_R3_SCOPE
+            and candidate.get("sourceRefinement") == NSM_R3_SOURCE_REFINEMENT,
+            f"{name}: Lean and Zebra NSM component context differs at H{height}")
+    candidate_vectors, reference_vectors = candidate.get("vectors"), reference.get("vectors")
+    require(isinstance(candidate_vectors, list) and isinstance(reference_vectors, list)
+            and [vector.get("id") for vector in candidate_vectors]
+            == [vector.get("id") for vector in reference_vectors] == [f"fee-{fee}" for fee in NSM_R3_FEES],
+            f"{name}: Lean and Zebra NSM component vectors differ at H{height}")
+    shared_vector = ("id", "aggregateFees", "feePartition", "separatelyRoundedContribution",
+                     "scheduledSubsidy", "additionalSubsidy", "reissuancePayout", "totalSubsidy",
+                     "feeContribution", "minerEntitlement", "logicalParentReserve", "nextReserve", "exactCoinbase")
+    for candidate_vector, reference_vector in zip(candidate_vectors, reference_vectors, strict=True):
+        vector = candidate_vector["id"]
+        differences = [field for field in shared_vector
+                       if candidate_vector.get(field) != reference_vector.get(field)]
+        require(not differences, f"{name}: Lean and Zebra NSM {vector} differ at H{height}: {differences}")
+        candidate_claims, reference_claims = candidate_vector.get("claims"), reference_vector.get("claims")
+        require(isinstance(candidate_claims, dict) and isinstance(reference_claims, dict)
+                and set(candidate_claims) == set(reference_claims) == {"exact", "under", "over"},
+                f"{name}: Lean and Zebra NSM {vector} omitted a claim control at H{height}")
+        for case in ("exact", "under", "over"):
+            model, source = candidate_claims[case], reference_claims[case]
+            require(_nsm_claim_fields(model, name, height, vector, case)
+                    == _nsm_claim_fields(source, name, height, vector, case),
+                    f"{name}: Lean and Zebra NSM {vector}/{case} inputs differ at H{height}")
+            require(model.get("modelVerdict", {}).get("origin")
+                    == "Zcash.Validation.Historical.coinbaseOutputValue -> checkedCoinbaseClaim"
+                    and source.get("referenceVerdict", {}).get("origin")
+                    == "zebra_chain::parameters::subsidy::miner_fees_are_valid"
+                    and source["referenceVerdict"].get("executed") is True,
+                    f"{name}: NSM {vector}/{case} was not run through both coinbase components at H{height}")
+
+
 
 def _policy_pair(lean: Path, zebra: Path, work: Path, name: str, document: Path, target: str,
                  heights: tuple[int, ...], stored_reserve: int | None,
-                 prefix_index: Path | None = None) -> tuple[dict[int, dict], list[dict]]:
+                 prefix_index: Path | None = None, *, require_nu7: bool = True) -> tuple[dict[int, dict], list[dict]]:
     option = [] if stored_reserve is None else ["--stored-nsm-reserve", str(stored_reserve)]
     height_option = ["--heights", ",".join(map(str, heights))]
     candidate, evidence = _observe_policy(lean, [str(document), *height_option, *option], work, name + "-lean", 4)
@@ -466,9 +523,13 @@ def _policy_pair(lean: Path, zebra: Path, work: Path, name: str, document: Path,
         differences = [field for field in fields if observed.get(field) != actual.get(field)]
         require(not differences,
                 f"{name}: Lean and Zebra NU7 policy values disagree at H{observed.get('height')}: {differences}")
-        require(observed.get("era") == "nu7" and observed.get("branchId") == NU7_BRANCH
-                and type(observed.get("subsidy")) is int and observed["subsidy"] > 0,
-                f"{name}: policy row is not a positive NU7 observation")
+        require(type(observed.get("subsidy")) is int and observed["subsidy"] > 0,
+                f"{name}: policy row has no positive subsidy")
+        if require_nu7:
+            require(observed.get("era") == "nu7" and observed.get("branchId") == NU7_BRANCH,
+                    f"{name}: policy row is not a NU7 observation")
+            _compare_nsm_accounting(observed.get("nsmAccounting"), actual.get("nsmAccounting"),
+                                    name, observed["height"])
         rows[observed["height"]] = observed
     return rows, evidence
 
@@ -507,6 +568,169 @@ def _require_public_reserve(rows: dict[int, dict], activation: int, reissuance: 
             and rows[halving - 1]["subsidy"] // 2 == rows[halving]["subsidy"]
             and expected_seed > 0,
             f"{name}: NU7 reissuance or halving arithmetic differs from Zebra's stored-reserve result")
+
+
+def _require_public_activation_policy(rows: dict[int, dict], activation: int, name: str) -> None:
+    predecessor, at, successor = (rows[height] for height in (activation - 1, activation, activation + 1))
+    require((predecessor["era"], at["era"], successor["era"]) == ("nu6_3", "nu7", "nu7")
+            and predecessor["branchId"] != NU7_BRANCH
+            and at["branchId"] == successor["branchId"] == NU7_BRANCH
+            and all(row["exactCoinbase"] for row in (predecessor, at, successor))
+            and at["nsmAccounting"]["scope"] == NSM_R3_SCOPE
+            and successor["nsmAccounting"]["scope"] == NSM_R3_SCOPE,
+            f"{name}: public activation predecessor/successor policy selection changed")
+
+
+def _nsm_coefficient(consensus: dict) -> int:
+    interval = 3 * consensus["subsidy"]["postBlossomHalvingInterval"]
+    require(interval > 0, "NU7 R3 selected a zero post-NU7 halving interval")
+    return 6_931_680_000 // interval
+
+
+def _r3_case_id(network: str, parent_reserve: int, height: int) -> str:
+    return f"nu7-r3-{network}-r{parent_reserve}-h{height}"
+
+
+def _r3_heights(parent_reserve: int, reissuance: int) -> tuple[int, ...]:
+    # Before reissuance, MAX_MONEY cannot also absorb a positive aggregate-fee contribution.
+    # The at/after MAX_MONEY vectors retain the upper-bound payout coverage.
+    return ((reissuance, reissuance + 1) if parent_reserve == NSM_R3_PARENT_RESERVES[-1]
+            else (reissuance - 1, reissuance, reissuance + 1))
+
+
+def _r3_inventory(records: list[dict], network: str, reissuance: int) -> dict[str, dict]:
+    expected = {_r3_case_id(network, reserve, height)
+                for reserve in NSM_R3_PARENT_RESERVES
+                for height in _r3_heights(reserve, reissuance)}
+    indexed = {record.get("id"): record for record in records}
+    require(len(indexed) == len(records) and set(indexed) == expected,
+            f"NU7 R3 arithmetic vector inventory omitted: {sorted(expected - set(indexed))}")
+    return indexed
+
+
+def _collect_r3_vectors(lean: Path, zebra: Path, work: Path, network: str, document: Path, target: str,
+                        reissuance: int, prefix_index: Path | None = None) -> tuple[list[dict], list[dict]]:
+    records, evidence = [], []
+    for reserve in NSM_R3_PARENT_RESERVES:
+        heights = _r3_heights(reserve, reissuance)
+        rows, bound = _policy_pair(
+            lean, zebra, work, f"{network}-nu7-r3-r{reserve}", document, target, heights, reserve, prefix_index)
+        evidence.extend(bound)
+        for height, row in rows.items():
+            records.append({
+                "id": _r3_case_id(network, reserve, height),
+                "outcome": "matched",
+                "scope": NSM_R3_SCOPE,
+                "network": network,
+                "parentReserve": reserve,
+                "height": height,
+                "scheduledSubsidy": row["subsidy"],
+                "deferredNetChange": row["deferredNetChange"],
+                "nsmAccounting": row["nsmAccounting"],
+            })
+    return records, evidence
+
+
+def _require_r3_claim(claim: dict, fees: int, coinbase: int, accepted: bool, case: str, record: dict) -> None:
+    require(isinstance(claim, dict)
+            and (claim.get("fees"), claim.get("coinbaseValue"), claim.get("accepted"))
+            == (fees, coinbase, accepted)
+            and claim.get("input", {}).get("kind") == "transparent_only",
+            f"{record['id']}: NSM {case} exact-coinbase control is not discriminating")
+
+
+def _validate_r3_vectors(records: list[dict], network: str, activation: int, reissuance: int, seed: int,
+                         coefficient: int) -> dict[str, dict]:
+    indexed = _r3_inventory(records, network, reissuance)
+    for reserve in NSM_R3_PARENT_RESERVES:
+        for height in _r3_heights(reserve, reissuance):
+            record = indexed[_r3_case_id(network, reserve, height)]
+            arithmetic = record.get("nsmAccounting")
+            require(isinstance(arithmetic, dict), f"{record['id']}: NSM accounting component is absent")
+            logical_parent = seed if height == activation else reserve
+            reissuing = height >= reissuance
+            require(record["scope"] == NSM_R3_SCOPE
+                    and arithmetic.get("scope") == NSM_R3_SCOPE
+                    and arithmetic.get("sourceRefinement") == NSM_R3_SOURCE_REFINEMENT
+                    and (arithmetic.get("fractionNumerator"), arithmetic.get("reissuanceActive"),
+                         arithmetic.get("logicalParentReserve")) == (coefficient, reissuing, logical_parent),
+                    f"{record['id']}: source refinement or supplied NSM context changed")
+            vectors = arithmetic.get("vectors")
+            require(isinstance(vectors, list)
+                    and [vector.get("id") for vector in vectors] == [f"fee-{fee}" for fee in NSM_R3_FEES],
+                    f"{record['id']}: aggregate-fee vector inventory is incomplete")
+            for fees, vector in zip(NSM_R3_FEES, vectors, strict=True):
+                additional = ((logical_parent * coefficient + NSM_DENOMINATOR - 1) // NSM_DENOMINATOR
+                              if reissuing else 0)
+                contribution, miner = 6 * fees // 10, fees - 6 * fees // 10
+                next_reserve = logical_parent - additional + contribution
+                total_subsidy = record["scheduledSubsidy"] + additional
+                exact_coinbase = total_subsidy - record["deferredNetChange"] + miner
+                expected = (f"fee-{fees}", fees, record["scheduledSubsidy"], additional, additional,
+                            total_subsidy, contribution, miner, logical_parent, next_reserve, exact_coinbase)
+                observed = (vector.get("id"), vector.get("aggregateFees"), vector.get("scheduledSubsidy"),
+                            vector.get("additionalSubsidy"), vector.get("reissuancePayout"),
+                            vector.get("totalSubsidy"), vector.get("feeContribution"),
+                            vector.get("minerEntitlement"), vector.get("logicalParentReserve"),
+                            vector.get("nextReserve"), vector.get("exactCoinbase"))
+                require(observed == expected,
+                        f"{record['id']}: independently derived NSM arithmetic differs for aggregate fees {fees}")
+                _require_r3_claim(vector.get("claims", {}).get("exact"), fees, exact_coinbase, True, "exact", record)
+                _require_r3_claim(vector.get("claims", {}).get("under"), fees, exact_coinbase - 1, False, "under", record)
+                _require_r3_claim(vector.get("claims", {}).get("over"), fees, exact_coinbase + 1, False, "over", record)
+                if fees == 2:
+                    require(vector.get("feePartition") == [1, 1]
+                            and vector.get("separatelyRoundedContribution") == 0
+                            and contribution == 1,
+                            f"{record['id']}: aggregate [1, 1] fee rounding was not observed")
+                else:
+                    require(vector.get("feePartition") == []
+                            and vector.get("separatelyRoundedContribution") == 0,
+                            f"{record['id']}: unrequested fee partition changed")
+    return indexed
+
+
+def _r3_discriminations(mainnet: dict[str, dict], configured: dict[str, dict],
+                        main_reissuance: int, configured_reissuance: int) -> list[dict]:
+    public_id = _r3_case_id("mainnet", 10_000_000_000, main_reissuance)
+    configured_id = _r3_case_id("configured-testnet", 10_000_000_000, configured_reissuance)
+    public = mainnet[public_id]["nsmAccounting"]["vectors"][0]
+    configured_vector = configured[configured_id]["nsmAccounting"]["vectors"][0]
+    wrong_coefficient = (10_000_000_000 * 1_376 + NSM_DENOMINATOR - 1) // NSM_DENOMINATOR
+    public_coefficient_in_configured_context = (
+        10_000_000_000 * 1_375 + NSM_DENOMINATOR - 1) // NSM_DENOMINATOR
+    partition = mainnet[public_id]["nsmAccounting"]["vectors"][2]
+    require(public["additionalSubsidy"] == 1_375 and public["additionalSubsidy"] != wrong_coefficient
+            and configured_vector["additionalSubsidy"] == 8_022_777
+            and configured_vector["additionalSubsidy"] != public_coefficient_in_configured_context
+            and partition["feeContribution"] == 1
+            and partition["separatelyRoundedContribution"] == 0,
+            "NU7 R3 arithmetic discrimination did not change its targeted observation")
+    return [
+        {"id": "nu7-r3-wrong-positive-coefficient-1376", "outcome": "numerically-distinguished",
+         "caseId": public_id, "observation": "additionalSubsidy", "observed": public["additionalSubsidy"],
+         "wrongValue": wrong_coefficient, "sourceOperator": "source-nsm-positive-coefficient-1376"},
+        {"id": "nu7-r3-public-configured-coefficient-mixup", "outcome": "numerically-distinguished",
+         "caseId": configured_id, "observation": "additionalSubsidy",
+         "observed": configured_vector["additionalSubsidy"], "wrongValue": public_coefficient_in_configured_context,
+         "sourceOperator": "source-nsm-public-configured-coefficient-mixup"},
+        {"id": "nu7-r3-aggregate-fee-rounding", "outcome": "numerically-distinguished",
+         "caseId": public_id, "observation": "feeContribution", "observed": partition["feeContribution"],
+         "wrongValue": partition["separatelyRoundedContribution"], "sourceOperator": "source-nsm-fee-partition-rounding"},
+    ]
+
+
+def _r3_omission_control(records: list[dict], network: str, reissuance: int) -> dict:
+    omitted = _r3_case_id(network, 10_000_000_000, reissuance)
+    try:
+        _r3_inventory([record for record in records if record["id"] != omitted], network, reissuance)
+    except ValueError as error:
+        diagnostic = str(error)
+        require(diagnostic == f"NU7 R3 arithmetic vector inventory omitted: ['{omitted}']",
+                f"{omitted}: R3 omission reached an unrelated gate: {diagnostic}")
+        return {"id": f"omit-{omitted}", "outcome": "behavioral-kill", "caseId": omitted,
+                "diagnostic": diagnostic}
+    raise ValueError("NU7 R3 qualification credited an omitted arithmetic vector")
 
 
 def qualify_nu7_public_parameters(root: Path, work: Path, lean: Path, zebra: Path, configured: Path,
@@ -561,6 +785,44 @@ def qualify_nu7_public_parameters(root: Path, work: Path, lean: Path, zebra: Pat
         (ACTIVATION + 1, PRIMARY_REISSUANCE - 1, PRIMARY_REISSUANCE, PRIMARY_REISSUANCE + 1,
          PRIMARY_HALVING - 1, PRIMARY_HALVING), 1, prefix_index)
     evidence.extend(bound)
+    main_activation_policy, bound = _policy_pair(
+        lean, zebra, work, "mainnet-nu7-activation-policy", mainnet, "mainnet",
+        (main_activation - 1, main_activation, main_activation + 1), 0, require_nu7=False)
+    evidence.extend(bound)
+    test_activation_policy, bound = _policy_pair(
+        lean, zebra, work, "testnet-nu7-activation-policy", testnet, "testnet",
+        (test_activation - 1, test_activation, test_activation + 1), 0, require_nu7=False)
+    evidence.extend(bound)
+
+    main_r3_vectors, bound = _collect_r3_vectors(
+        lean, zebra, work, "mainnet", mainnet, "mainnet", main_reissuance)
+    evidence.extend(bound)
+    test_r3_vectors, bound = _collect_r3_vectors(
+        lean, zebra, work, "testnet", testnet, "testnet", test_reissuance)
+    evidence.extend(bound)
+    configured_r3_vectors, bound = _collect_r3_vectors(
+        lean, zebra, work, "configured-testnet", configured, str(configured), PRIMARY_REISSUANCE, prefix_index)
+    evidence.extend(bound)
+    main_coefficient = _nsm_coefficient(main_consensus)
+    test_coefficient = _nsm_coefficient(testnet_consensus)
+    configured_coefficient = _nsm_coefficient(configured_document["consensus"])
+    require((main_coefficient, test_coefficient, configured_coefficient) == (1_375, 1_375, 8_022_777),
+            "NU7 R3 independent coefficient derivation selected the wrong public or configured deployment")
+    main_r3 = _validate_r3_vectors(
+        main_r3_vectors, "mainnet", main_activation, main_reissuance,
+        main_consensus["nu7"]["initialNsmValueBalance"], main_coefficient)
+    test_r3 = _validate_r3_vectors(
+        test_r3_vectors, "testnet", test_activation, test_reissuance,
+        testnet_consensus["nu7"]["initialNsmValueBalance"], test_coefficient)
+    configured_r3 = _validate_r3_vectors(
+        configured_r3_vectors, "configured-testnet", ACTIVATION, PRIMARY_REISSUANCE, SEED, configured_coefficient)
+    r3_controls = _r3_discriminations(main_r3, configured_r3, main_reissuance, PRIMARY_REISSUANCE)
+    r3_omissions = [
+        _r3_omission_control(main_r3_vectors, "mainnet", main_reissuance),
+        _r3_omission_control(test_r3_vectors, "testnet", test_reissuance),
+        _r3_omission_control(configured_r3_vectors, "configured-testnet", PRIMARY_REISSUANCE),
+    ]
+
     evidence = [identity(mainnet), identity(testnet_source), identity(testnet), identity(configured), identity(prefix_index), *evidence]
     main_rows = _merge_rows(main_activation_rows, main_stored_rows)
     test_rows = _merge_rows(test_activation_rows, test_stored_rows)
@@ -571,6 +833,8 @@ def qualify_nu7_public_parameters(root: Path, work: Path, lean: Path, zebra: Pat
                             testnet_consensus["nu7"]["initialNsmValueBalance"], "Testnet")
     _require_public_reserve(configured_rows, ACTIVATION, PRIMARY_REISSUANCE, PRIMARY_HALVING, SEED,
                             "configured Testnet")
+    _require_public_activation_policy(main_activation_policy, main_activation, "Mainnet")
+    _require_public_activation_policy(test_activation_policy, test_activation, "Testnet")
     before, rotation, after = (main_rows[height] for height in (3_612_389, 3_612_390, 3_612_391))
     recipient_before, recipient, recipient_after = (_public_direct(row, "Mainnet") for row in (before, rotation, after))
     require(recipient_before["index"] == 11 and recipient["index"] == recipient_after["index"] == 12
@@ -580,13 +844,22 @@ def qualify_nu7_public_parameters(root: Path, work: Path, lean: Path, zebra: Pat
             "NU7 public recipient rotation or exclusive funding end differs from Zebra")
     ledger = {
         "mainnet": {"activation": main_activation, "recipientRotation": 3_612_390, "halving": main_halving,
-                    "reissuance": main_reissuance, "rows": main_rows},
+                    "reissuance": main_reissuance, "rows": main_rows, "r3Vectors": main_r3_vectors,
+                    "activationPolicy": {"scope": "supplied_context_policy", "rows": main_activation_policy}},
         "testnet": {"activation": test_activation, "halving": test_halving, "reissuance": test_reissuance,
-                    "rows": test_rows},
+                    "rows": test_rows, "r3Vectors": test_r3_vectors,
+                    "activationPolicy": {"scope": "supplied_context_policy", "rows": test_activation_policy}},
         "configuredTestnet": {"activation": ACTIVATION, "halving": PRIMARY_HALVING,
-                              "reissuance": PRIMARY_REISSUANCE, "rows": configured_rows},
+                              "reissuance": PRIMARY_REISSUANCE, "rows": configured_rows,
+                              "r3Vectors": configured_r3_vectors},
+        "r3": {"scope": NSM_R3_SCOPE, "sourceRefinement": NSM_R3_SOURCE_REFINEMENT,
+               "coefficients": {"mainnet": main_coefficient, "testnet": test_coefficient,
+                                "configuredTestnet": configured_coefficient},
+               "operatorControls": r3_controls, "omissionControls": r3_omissions},
     }
-    return {NU7_PUBLIC_PARAMETER_FAMILY: 1}, ledger, evidence
+    vector_count = sum(len(row["nsmAccounting"]["vectors"])
+                       for rows in (main_r3, test_r3, configured_r3) for row in rows.values())
+    return {NU7_PUBLIC_PARAMETER_FAMILY: 1, NU7_ACCOUNTING_VECTOR_FAMILY: vector_count}, ledger, evidence
 
 
 def qualify_nu7_ledger(work: Path, profile_path: Path, public_families: dict | None = None) -> tuple[dict, dict, list[dict], dict]:
@@ -876,8 +1149,11 @@ def qualify_nu7_ledger(work: Path, profile_path: Path, public_families: dict | N
             "nu7-funding-cold-replay": len(cold),
         }
     else:
-        require(public_families == {NU7_PUBLIC_PARAMETER_FAMILY: 1},
-                "NU7 primary receipt lacks paired public/extreme parameter observations")
+        require(public_families is not None
+                and set(public_families) == {NU7_PUBLIC_PARAMETER_FAMILY, NU7_ACCOUNTING_VECTOR_FAMILY}
+                and public_families[NU7_PUBLIC_PARAMETER_FAMILY] == 1
+                and public_families[NU7_ACCOUNTING_VECTOR_FAMILY] > 0,
+                "NU7 primary receipt lacks paired policy observations or discriminating accounting vectors")
         families = {
             "nu7-profile-and-prefix-provenance": 1,
             "nu7-native-branch-and-crypto": len(crypto_versions),

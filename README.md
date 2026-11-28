@@ -37,7 +37,7 @@ the command front end needs Python 3.11 or later.
 | Command | Gate |
 |---|---|
 | `python3 tools/zpoon.py check` | Pure build, elaborated integrity, source-inventory controls, downstream and pure examples |
-| `python3 tools/zpoon.py verify --suite bounded --inputs DIR` | All required profiles, including configured NU7 regression, and mandatory integrity, retention, supervision and adversarial controls |
+| `python3 tools/zpoon.py verify --suite bounded --inputs DIR` | Required profiles, including both historical NU7 lanes and the separate offline NU7 regression, and mandatory control gates |
 | `python3 tools/zpoon.py verify --suite integration --profile NAME --inputs DIR` | One profile with its required check families; unsupported or missing work is not a pass |
 | `python3 tools/zpoon.py adversarial --tier fast` | PR/push gate: required curated cases, proofs, evidence controls, and the declared small semantic mutation set; no native corpus |
 | `python3 tools/zpoon.py adversarial --domain funding` | Fast provision-derived historical cases for one domain |
@@ -144,14 +144,14 @@ wall-clock limits without claiming a resident-memory measurement.
 
 ## Scope
 
-- Historical replay starts from genesis and implements configured validation
-  through NU6.3, including V4/V5/V6, separate Ironwood state, and History V3.
-  The configured NU6.3 interval is H420–479; scheduled NU7 is unsupported
-  from H480, before jobs. Pinned Zebra `534549fe6b4c` is the reference from
-  Canopy on compatible deployments; pinned zcashd adapters cover earlier
-  history. Zebra's checkpoint bootstrap does not semantically validate the
-  pre-Canopy prefix. Configured acceptance and public parameter probes do not
-  qualify public ancestry.
+- Historical replay starts from genesis. The NU6.3 profile covers H420–479;
+  its scheduled NU7 successor without explicit parameters is refused before
+  jobs. Separate NU7 opt-in profiles exercise activation, reserve and
+  reissuance, and live funding. Pinned Zebra `534549fe6b4c` is the reference
+  from Canopy on compatible deployments; pinned zcashd adapters cover
+  earlier history. Zebra's checkpoint bootstrap does not semantically
+  validate the pre-Canopy prefix. Neither configured acceptance nor public
+  parameter probes qualify public ancestry.
 - Seeded transparent and configured NU7 offline modes assume supplied
   parent provenance. Neither a trusted seed nor Testnet address encoding
   establishes public Testnet validation.
@@ -166,6 +166,8 @@ See the [architecture and contribution workflow](docs/architecture.md),
 [generated requirements view](docs/consensus-coverage.md),
 [fixed offline configuration](docs/offline-configuration.md), and
 [qualification summary](docs/qualification.md).
+See the [NU7 source review handoff](docs/nu7-review-handoff.md) for the
+reconstructible source, audit, and bounded evidence layout.
 
 ## License
 

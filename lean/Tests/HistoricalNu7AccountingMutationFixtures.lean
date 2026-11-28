@@ -62,6 +62,22 @@ def countermodelConsensus : Consensus := {
   nu7 := some { initialNsmValueBalance := 0, nsmReissuanceHeight := 13 } }
 
 def countermodelHeight : Nat := 13
+def coefficientCountermodelConsensus : Consensus := {
+  countermodelConsensus with
+  subsidy := {
+    countermodelConsensus.subsidy with
+    preBlossomHalvingInterval := 840_000
+    postBlossomHalvingInterval := 1_680_000
+    fundingPeriodLength := 35_000 } }
+def configuredCoefficientCountermodelConsensus : Consensus := {
+  countermodelConsensus with
+  subsidy := {
+    countermodelConsensus.subsidy with
+    preBlossomHalvingInterval := 144
+    postBlossomHalvingInterval := 288
+    fundingPeriodLength := 6 } }
+
+
 
 example : validNu7Parameters countermodelConsensus = true := by decide
 

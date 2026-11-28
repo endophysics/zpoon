@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and audit an isolated actual Lean environment, not mocked metadata."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -138,5 +139,100 @@ def check_isolated() -> None:
               "(elaborated module path and declaration owner)", flush=True)
 
 
+def check_actual_production_alias() -> None:
+    """Exercise the registered-source policy against an actual production entry."""
+    source_predicate = "Zcash.Chain.Historical.SourceAcceptedHistory"
+    production_entry = "Zcash.Validation.Historical.acceptPrepared"
+    model = json.loads((ROOT / "requirements/model.json").read_text(encoding="utf-8"))
+    registered_predicates = {
+        declaration for rule in model["rules"] for declaration in rule["spec"]
+    }
+    registered_executors = {
+        declaration for rule in model["rules"] for declaration in rule["exec"]
+    }
+    if source_predicate not in registered_predicates:
+        raise AssertionError(f"actual source predicate is no longer registered: {source_predicate}")
+    if production_entry not in registered_executors:
+        raise AssertionError(f"actual production entry is no longer registered: {production_entry}")
+
+    with tempfile.TemporaryDirectory(prefix="zpoon-production-alias-") as temporary:
+        workspace = Path(temporary)
+        package = workspace / "lean"
+        shutil.copytree(ROOT / "lean", package, ignore=shutil.ignore_patterns(".lake"))
+        source = package / "Zcash/IntegrityControlAlias.lean"
+        source.write_text(
+            """import Zcash.Chain.Historical.Spec
+import Zcash.Validation.Historical.Exec
+
+namespace Zcash.Chain.Historical
+
+open Zcash.Types Zcash.Network.Historical
+open Zcash.Validation.Historical
+open Zcash.Primitives.Historical
+
+def integrityControlAcceptPreparedAlias (prepared : Prepared) (completion : Completion) :
+    Except RejectReason State :=
+  acceptPrepared prepared completion
+
+def integrityControlSourceHistoryAlias (primitives : HistoricalPrimitives) (state : State)
+    (prepared : Prepared) (completion : Completion) : Prop :=
+  SourceAcceptedHistory primitives state ∧
+    integrityControlAcceptPreparedAlias prepared completion = .ok state
+
+end Zcash.Chain.Historical
+""",
+            encoding="utf-8",
+        )
+        build = subprocess.run(
+            ["lake", "build", "Zcash.IntegrityControlAlias"],
+            cwd=package,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        if build.returncode:
+            raise AssertionError("production alias control did not build:\n" + build.stdout)
+        exported = integrity.export_environment(workspace, ["Zcash.IntegrityControlAlias"])
+        declarations = {row["name_text"]: row for row in exported["declarations"]}
+        source_alias = "Zcash.Chain.Historical.integrityControlSourceHistoryAlias"
+        entry_alias = "Zcash.Chain.Historical.integrityControlAcceptPreparedAlias"
+        dependencies = declarations[source_alias]["dependencies"]["body"]
+        if source_predicate not in dependencies or entry_alias not in dependencies:
+            raise AssertionError("registered source alias did not compile both the source predicate and executable call")
+        if production_entry not in declarations[entry_alias]["dependencies"]["body"]:
+            raise AssertionError("entry alias did not compile the actual production acceptPrepared entry")
+
+        modules = [row["module"] for row in exported["modules"]]
+        control_catalog = {
+            **CATALOG,
+            "rules": [{
+                "id": "rule:actual-source-alias",
+                "domain": "historical",
+                "spec": [source_predicate, source_alias],
+                "exec": [production_entry, entry_alias],
+                "claims": [],
+                "scenarios": [],
+            }],
+        }
+        candidate = integrity.propose(
+            workspace,
+            {**control_catalog, "import_policy": integrity.selected_import_policy(modules, [])},
+            exported,
+        )
+        expected = (
+            "import policy spec:Zcash.IntegrityControlAlias->Zcash.Validation.Historical.Exec "
+            "forbids Zcash.IntegrityControlAlias -> Zcash.Validation.Historical.Exec"
+        )
+        if expected not in candidate["integrity"]["violations"]:
+            raise AssertionError(
+                "actual source-to-executable alias did not reach the authoritative policy diagnostic: "
+                f"{candidate['integrity']['violations']}"
+            )
+    print("rejected: registered source predicate alias through acceptPrepared "
+          f"({expected})", flush=True)
+
+
 if __name__ == "__main__":
     check_isolated()
+    check_actual_production_alias()

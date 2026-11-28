@@ -252,15 +252,19 @@ theorem workerFinalize_protocol_nsm_nonmutation (state : State) (prepared : Prep
     | _ => False := by
   rw [finalize_protocol_nonmutation state prepared receipts failed]
 
-/-- Any non-receipt finalization rejection likewise preserves the stored
-reserve while removing only the pending certificate. -/
+/-- Every finalization error preserves the committed reserve. Receipt-protocol
+errors keep the pending certificate; other rejections clear it. Neither branch
+uses the contents of the certificate to choose the returned committed state. -/
 theorem workerFinalize_rejection_nsm_nonmutation (state : State) (prepared : Prepared)
-    (receipts : List Receipt) (reason : RejectReason) (notReceipt : reason ≠ .receipt)
+    (receipts : List Receipt) (reason : RejectReason)
     (failed : finalizePrepared prepared receipts = .error reason) :
     match (workerFinalize (.ready state (some prepared)) receipts).1 with
     | .ready after _ => after.nsmValueBalance = state.nsmValueBalance
     | _ => False := by
-  rw [finalize_rejection_nonmutation state prepared receipts reason notReceipt failed]
+  by_cases receipt : reason = .receipt
+  · subst reason
+    exact workerFinalize_protocol_nsm_nonmutation state prepared receipts failed
+  · rw [finalize_rejection_nonmutation state prepared receipts reason receipt failed]
 
 /-- Preparation rejection also retains the complete reserve-bearing state. -/
 theorem workerPrepare_rejection_nsm_nonmutation (state : State) (block : Block) (receivedAt : Nat)

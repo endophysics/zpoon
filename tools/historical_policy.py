@@ -308,7 +308,8 @@ def compare_claim_case(candidate: dict, reference: dict, name: str, height: int,
 
 
 def comparable_fields(row: dict, funding_overlap_end: int | None) -> dict:
-    fields = {key: value for key, value in row.items() if key not in {"claimCases", "claimProjectionCases"}}
+    fields = {key: value for key, value in row.items()
+              if key not in {"claimCases", "claimProjectionCases", "nsmAccounting"}}
     if funding_overlap_end is not None and "funding" in fields:
         fields["funding"] = [{**stream, "endHeight": min(stream["endHeight"], funding_overlap_end)}
                              for stream in fields["funding"]]

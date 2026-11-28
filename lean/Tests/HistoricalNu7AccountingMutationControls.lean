@@ -17,6 +17,15 @@ theorem current_fee_reissuance_is_rejected :
       10_000_000_000 := by
   decide
 
+theorem positive_coefficient_is_rejected :
+    ¬ sourceAdditionalBlockSubsidy coefficientCountermodelConsensus countermodelHeight 10_000_000_000 = 1_376 := by
+  decide
+
+theorem public_configured_coefficient_mixup_is_rejected :
+    ¬ sourceAdditionalBlockSubsidy configuredCoefficientCountermodelConsensus countermodelHeight
+      10_000_000_000 = 1_375 := by
+  decide
+
 theorem reserve_identity_is_rejected :
     ¬ sourceNextNsmValueBalance countermodelConsensus countermodelHeight 1 0 = 1 := by
   decide

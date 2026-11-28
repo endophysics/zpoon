@@ -68,6 +68,42 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
         "rule:accounting:nu7-aggregate-fee-contribution",
     ),
     _source_operator(
+        "source-nsm-positive-coefficient-1376",
+        "positive_coefficient_is_rejected",
+        Countermodel(
+            "sourceAdditionalBlockSubsidy coefficientCountermodelConsensus countermodelHeight 10_000_000_000 = 1_376",
+            "sourceAdditionalBlockSubsidy",
+        ),
+        Edit(
+            SOURCE,
+            "def sourceAdditionalBlockSubsidy (",
+            "(nsmFractionNumerator consensus) (sourceNsmReissuanceActive consensus height)",
+            "(if consensus.subsidy.postBlossomHalvingInterval = 1_680_000 then\n"
+            "          nsmFractionNumerator consensus + 1 else nsmFractionNumerator consensus)\n"
+            "          (sourceNsmReissuanceActive consensus height)",
+        ),
+        22,
+        "rule:accounting:nu7-parent-reserve-reissuance",
+    ),
+    _source_operator(
+        "source-nsm-public-configured-coefficient-mixup",
+        "public_configured_coefficient_mixup_is_rejected",
+        Countermodel(
+            "sourceAdditionalBlockSubsidy configuredCoefficientCountermodelConsensus countermodelHeight "
+            "10_000_000_000 = 1_375",
+            "sourceAdditionalBlockSubsidy",
+        ),
+        Edit(
+            SOURCE,
+            "def sourceAdditionalBlockSubsidy (",
+            "(nsmFractionNumerator consensus) (sourceNsmReissuanceActive consensus height)",
+            "(if consensus.subsidy.postBlossomHalvingInterval = 288 then 1_375 "
+            "else nsmFractionNumerator consensus) (sourceNsmReissuanceActive consensus height)",
+        ),
+        27,
+        "rule:accounting:nu7-parent-reserve-reissuance",
+    ),
+    _source_operator(
         "source-nsm-current-fee-reissuance",
         "current_fee_reissuance_is_rejected",
         Countermodel(
@@ -100,7 +136,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "sourceNsmReserveDebit consensus height storedParentReserve +",
             "storedParentReserve +",
         ),
-        22,
+        31,
         "rule:accounting:nu7-reserve-conservation",
     ),
 )}

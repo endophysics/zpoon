@@ -218,14 +218,16 @@ profile=profiles/configured-regtest-nu7.json
 prefix="$INPUTS/corpora/nu63/prefix.index.jsonl"
 lean/.lake/build/bin/historical_policy_observer "$profile" --heights 480
 "$target/historical-canopy-reference" --observe-policy "$profile" --heights 480 --prefix-index "$prefix"
-lean/.lake/build/bin/historical_policy_observer "$profile" --heights 599,600,601,749,750 --stored-nsm-reserve 1
+lean/.lake/build/bin/historical_policy_observer "$profile" --heights 599,600,601,749,750 --stored-nsm-reserve 10000000000
 "$target/historical-canopy-reference" --observe-policy "$profile" --heights 599,600,601,749,750 \
-  --prefix-index "$prefix" --stored-nsm-reserve 1
+  --prefix-index "$prefix" --stored-nsm-reserve 10000000000
 ```
 
-The H480 query derives the activation seed from a stored zero. Later
-queries near reissuance supply a reserve explicitly; they do not prove
-that any public predecessor has that balance.
+The H480 query interprets the activation seed from a stored zero. The H600
+payout with a supplied reserve of \(10^{10}\) exposes the configured
+coefficient directly. The NU7 observers also retain exact, one-under, and
+one-over claims for fees 0–19. These are supplied-context component probes:
+they do not prove that a public predecessor has any supplied balance.
 
 Generate each corpus from its own checked predecessor with a fresh state
 directory. The primary retains H0–479; the live-funding lane retains H0–411
@@ -289,9 +291,11 @@ with the sealed corpus under `$INPUTS/corpora/nu63` and the digest shown in
 the capsule. The capsule intentionally contains neither a complete corpus
 nor an entire runtime directory.
 
-NU7 has a distinct export and verification format. It includes selected
-activation, fee, reissuance, funding, reject/repair, and isolated native
-mutation frames from the current bounded result:
+NU7 has a distinct export and verification format. It includes the accepted
+primary fee case and its related negative controls, the actual activation and
+first-reissuance parents, the separate funding repair, and native
+authorization mutation frames. The mutation does not report a worker commit.
+See the [source review handoff](nu7-review-handoff.md) for the complete package.
 
 ```sh
 python3 -B tools/historical_review_capsule.py export-nu7 "$RUN/observations.json" "$NU7_CAPSULE"

@@ -563,8 +563,8 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     results = []
     receipt = work / (test_target + ".tested.json")
     for name, family in tests.items():
-        outcome = subprocess.run([str(executables[0]), "--exact", name, "--test-threads=1"], cwd=root,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        outcome = subprocess.run([str(executables[0]), "--exact", name, "--test-threads=1", "--show-output"],
+                                 cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         require(outcome.returncode == 0 and f"test {name} ... ok" in outcome.stdout.splitlines()
                 and "1 passed; 0 failed; 0 ignored" in outcome.stdout, f"required regression did not pass: {name}\n{outcome.stdout}")
         statuses[family] = statuses.get(family, 0) + 1

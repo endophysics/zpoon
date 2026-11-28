@@ -1,5 +1,14 @@
 # Changelog
 
+## NU7
+
+- Qualify historical NU7 in separate configured primary and live-funding
+  histories, with source accounting and explicit native refinement premises.
+- Retain accepted fee and reissuance transitions with their actual parents,
+  discriminating public accounting vectors, and a reproducible source handoff.
+- Cover every finalization rejection in the committed reserve preservation
+  claim and audit the ordinary specification ownership boundary.
+
 ## NU6.3
 
 - Extend configured history through NU6.3 with V6 authorization, separate

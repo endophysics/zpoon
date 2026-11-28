@@ -32,16 +32,18 @@ use zebra_chain::{
     block::Height,
     parameters::{
         subsidy::{
-            block_subsidy_with_parent_nsm_value_balance, funding_stream_address,
-            funding_stream_address_period, funding_stream_values, halving, miner_fees_are_valid,
-            nsm_fee_contribution, nsm_reissuance_is_active, nsm_value_balance_before,
-            scheduled_block_subsidy, CoinbaseTransactionError, FundingStreamReceiver, SubsidyError,
+            block_subsidy_fraction_numerator, block_subsidy_with_parent_nsm_value_balance,
+            funding_stream_address, funding_stream_address_period, funding_stream_values, halving,
+            miner_fees_are_valid, nsm_fee_contribution, nsm_reissuance_is_active,
+            nsm_value_balance_before, nsm_value_balance_change, scheduled_block_subsidy,
+            CoinbaseTransactionError, FundingStreamReceiver, SubsidyError,
         },
         Network, NetworkUpgrade,
     },
     serialization::ZcashDeserialize,
     transaction::{LockTime, Transaction},
     transparent::{Input, Output, Script},
+    value_balance::ValueBalance,
 };
 
 const MAX_FRAME_BYTES: usize = 4_500_000;
@@ -606,10 +608,30 @@ fn observe_policy_height(
     });
     if upgrade == NetworkUpgrade::Nu7 {
         let logical_parent = nsm_value_balance_before(height, network, stored_nsm_reserve);
+        let vectors = (0_i64..20)
+            .map(|fees| policy_nsm_vector(
+                network,
+                height,
+                upgrade,
+                scheduled,
+                subsidy_amount,
+                delta,
+                stored_nsm_reserve,
+                fees,
+            ))
+            .collect::<Result<Vec<_>, _>>()?;
         observed["totalSubsidy"] = json!(subsidy);
         observed["parentStoredNsmValueBalance"] = json!(stored_nsm_reserve.zatoshis());
         observed["nextNsmValueBalanceWithoutFees"] =
             json!(logical_parent.zatoshis() - (subsidy - scheduled.zatoshis()));
+        observed["nsmAccounting"] = json!({
+            "scope": "supplied_context_component",
+            "sourceRefinement": "Zcash.Accounting.Historical.checkedNsmTransition_iff_source",
+            "fractionNumerator": block_subsidy_fraction_numerator(height, network),
+            "reissuanceActive": nsm_reissuance_is_active(height, network),
+            "logicalParentReserve": logical_parent.zatoshis(),
+            "vectors": vectors,
+        });
     }
     Ok(observed)
 }
@@ -664,6 +686,83 @@ const SIGNED_SAPLING_VALUE_BALANCE: i64 = -17;
 const SIGNED_ORCHARD_VALUE_BALANCE: i64 = -19;
 static SIGNED_COMPONENT_COINBASE: LazyLock<Result<Vec<u8>, String>> =
     LazyLock::new(build_signed_component_coinbase);
+
+fn policy_nsm_vector(
+    network: &Network,
+    height: Height,
+    upgrade: NetworkUpgrade,
+    scheduled: Amount<NonNegative>,
+    total_subsidy: Amount<NonNegative>,
+    deferred: i64,
+    stored_nsm_reserve: Amount<NonNegative>,
+    fees: i64,
+) -> Result<Value, String> {
+    let fees_amount = Amount::<NonNegative>::try_from(fees)
+        .map_err(|error| format!("constructing NSM fee vector at {}: {error}", height.0))?;
+    let fee_contribution = nsm_fee_contribution(height, network, fees_amount);
+    let miner_entitlement = (fees_amount - fee_contribution)
+        .map_err(|error| format!("calculating NSM miner entitlement at {}: {error}", height.0))?;
+    let additional_subsidy = (total_subsidy - scheduled)
+        .map_err(|error| format!("calculating NSM additional subsidy at {}: {error}", height.0))?;
+    let logical_parent = nsm_value_balance_before(height, network, stored_nsm_reserve);
+    let mut parent_pools = ValueBalance::<NonNegative>::zero();
+    parent_pools.set_nsm_amount(stored_nsm_reserve);
+    let nsm_change = nsm_value_balance_change(height, network, parent_pools, fees_amount)
+        .map_err(|error| format!("calculating Zebra NSM transition at {}: {error}", height.0))?;
+    let next_reserve = (stored_nsm_reserve
+        .constrain::<NegativeAllowed>()
+        .map_err(|error| format!("constraining NSM parent reserve at {}: {error}", height.0))?
+        + nsm_change)
+        .map_err(|error| format!("applying Zebra NSM transition at {}: {error}", height.0))?
+        .constrain::<NonNegative>()
+        .map_err(|error| format!("constraining Zebra NSM child reserve at {}: {error}", height.0))?;
+    let exact_coinbase = total_subsidy
+        .zatoshis()
+        .checked_sub(deferred)
+        .and_then(|value| value.checked_add(miner_entitlement.zatoshis()))
+        .ok_or_else(|| format!("calculating exact NSM coinbase claim at {} overflowed", height.0))?;
+    let under_coinbase = exact_coinbase
+        .checked_sub(1)
+        .ok_or_else(|| format!("calculating NSM underclaim at {} underflowed", height.0))?;
+    let over_coinbase = exact_coinbase
+        .checked_add(1)
+        .ok_or_else(|| format!("calculating NSM overclaim at {} overflowed", height.0))?;
+    let (fee_partition, separately_rounded_contribution) = if fees == 2 {
+        let single_fee = Amount::<NonNegative>::try_from(1_i64)
+            .map_err(|error| format!("constructing NSM partition fee at {}: {error}", height.0))?;
+        let separately_rounded = nsm_fee_contribution(height, network, single_fee)
+            .zatoshis()
+            .checked_add(nsm_fee_contribution(height, network, single_fee).zatoshis())
+            .ok_or_else(|| format!("calculating NSM partition contribution at {} overflowed", height.0))?;
+        (json!([1, 1]), separately_rounded)
+    } else {
+        (json!([]), 0)
+    };
+    Ok(json!({
+        "id": format!("fee-{fees}"),
+        "aggregateFees": fees,
+        "feePartition": fee_partition,
+        "separatelyRoundedContribution": separately_rounded_contribution,
+        "scheduledSubsidy": scheduled.zatoshis(),
+        "additionalSubsidy": additional_subsidy.zatoshis(),
+        "reissuancePayout": additional_subsidy.zatoshis(),
+        "totalSubsidy": total_subsidy.zatoshis(),
+        "feeContribution": fee_contribution.zatoshis(),
+        "minerEntitlement": miner_entitlement.zatoshis(),
+        "logicalParentReserve": logical_parent.zatoshis(),
+        "nextReserve": next_reserve.zatoshis(),
+        "exactCoinbase": exact_coinbase,
+        "claims": {
+            "exact": policy_claim_case(network, height, upgrade, total_subsidy.zatoshis(), deferred,
+                fees, exact_coinbase, CoinbaseInput::TransparentOnly),
+            "under": policy_claim_case(network, height, upgrade, total_subsidy.zatoshis(), deferred,
+                fees, under_coinbase, CoinbaseInput::TransparentOnly),
+            "over": policy_claim_case(network, height, upgrade, total_subsidy.zatoshis(), deferred,
+                fees, over_coinbase, CoinbaseInput::TransparentOnly),
+        },
+    }))
+}
+
 
 fn policy_claim_case(
     network: &Network,

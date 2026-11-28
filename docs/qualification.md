@@ -8,9 +8,10 @@ configured histories do not establish public-chain ancestry. Native parsing,
 cryptography, and other primitive meanings remain explicit premises of the
 Lean soundness results.
 
-See the [NU6.3 proof boundary](nu63-proof-boundary.md) for retained statements
-and the [NU7 proof boundary](nu7-proof-boundary.md) for the current opt-in
-scope, premises, and source/executable split.
+See the [NU6.3 proof boundary](nu63-proof-boundary.md) for retained statements,
+the [NU7 proof boundary](nu7-proof-boundary.md) for the current opt-in scope,
+and the [NU7 review handoff](nu7-review-handoff.md) for source and evidence
+selectors and the corresponding replay commands.
 
 ## Retained NU6.2 qualification
 
