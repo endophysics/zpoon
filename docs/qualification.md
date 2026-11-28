@@ -1,21 +1,143 @@
-# Qualification and release inputs
+# Network upgrade qualification
 
-ZPOON is a consensus library and verification harness. The current historical
-path validates the retained NU6.3 prefix and two explicit configured NU7
-opt-ins. A profile that schedules NU7 without its parameter object still
-refuses the successor before native verification. Public parameter checks and
-configured histories do not establish public-chain ancestry. Native parsing,
-cryptography, and other primitive meanings remain explicit premises of the
-Lean soundness results.
+Use this workflow for any network upgrade. The
+[requirements catalog](../requirements/model.json) owns the rules, proof
+claims, and required scenarios. The [coverage view](consensus-coverage.md)
+is generated from it; neither this guide nor a passing receipt changes what
+the catalog requires.
 
-See the [NU6.3 proof boundary](nu63-proof-boundary.md) for retained statements,
-the [NU7 proof boundary](nu7-proof-boundary.md) for the current opt-in scope,
-and the [NU7 review handoff](nu7-review-handoff.md) for source and evidence
-selectors and the corresponding replay commands.
+## 1. Define the boundary
 
-## Retained NU6.2 qualification
+Set `UPGRADE` to the catalog label being qualified, for example `NU7`.
 
-The retained Linux run used source closure `4ada32bce9585c6b3d56e3a86033c42abf724cf7183826b660212a163401a8d6`, contract `8baa775f8605d8f31b7ecb9dbd54b0f7556779b79264619101a0e9fa44bc6473`, and Zebra `534549fe6b4c851b4785515fd03380cbea9e1a23`. This is a summary of that source-bound run, **not** a new native qualification of the public snapshot. Raw receipts contain machine-specific paths and are not release assets.
+```sh
+python3 -B tools/zpoon.py query --upgrade "$UPGRADE"
+python3 -B tools/zpoon.py query --upgrade "$UPGRADE" --missing
+```
+
+Record the pinned authority, every affected provision, and any deliberate
+disagreement with the native reference. Identify the selected branch,
+activation parameters, applicable predecessor, and first unsupported
+successor. Keep three claims separate:
+
+- **Source and refinement:** Read the registered declarations and their
+  definitions. State what is derived by Lean and what requires faithful native
+  parsing, cryptography, commitments, and tree or history operations.
+- **Configured history:** Replay the indexed original prefix and compare
+  complete state across activation. Verify ordered native receipts and
+  rejection without committed state change, followed by successful repair.
+  Cover additional activation, payout, rotation, or expiry boundaries when
+  the selected rules require them.
+- **Supplied-context probes:** Compare independent expectations, Lean and the
+  pinned reference before, at, and after each relevant boundary. Use inputs
+  that change the expected result under a plausible wrong rule. Public
+  parameter agreement and supplied-parent tests do not establish public
+  ancestry or the reachability of the supplied state.
+
+## 2. Select the contract
+
+If the Lean upgrade identity source changed, run
+`python3 -B tools/zpoon.py config generate --refresh-upgrades`. Inspect
+`python3 -B tools/zpoon.py contract diff`; select intentional changes with
+`python3 -B tools/zpoon.py contract update --apply` and refresh the generated
+view with `python3 -B tools/zpoon.py docs`. Do not hand-edit either derived
+file or treat reselection as a qualification run.
+
+## 3. Run the registered checks
+
+Use the [native setup and fixture recipes](native-checks.md) to provision
+Linux, the pinned tools and Zebra, and `INPUTS`, the root of the corpora,
+adapters, parameters, and upstream source archives. Use the profile to
+select the corpus and pin its inputs. If generating a continuation, keep
+the checked predecessor bytes and indexes; the producer's writable state
+is not a replay input.
+
+Set `ZPOON_EXPECTED_CONTRACT_SHA256` to the independently selected digest.
+Run the focused command once per required integration `PROFILE` selector.
+Use one fresh `RUN` directory for the session; each command uses its own
+new child directory.
+
+```sh
+: "${ZPOON_EXPECTED_CONTRACT_SHA256:?set the selected contract digest}"
+export ZPOON_EXPECTED_CONTRACT_SHA256
+RUN=$(mktemp -d)
+python3 -B tools/zpoon.py config check
+python3 -B tools/zpoon.py docs --check
+python3 -B tools/zpoon.py check
+python3 -B tools/zpoon.py verify --suite integration --profile "$PROFILE" \
+  --inputs "$INPUTS" --run-dir "$RUN/$PROFILE"
+python3 -B tools/zpoon.py adversarial --tier fast --run-dir "$RUN/fast"
+python3 -B tools/zpoon.py verify --suite bounded --inputs "$INPUTS" --run-dir "$RUN/bounded"
+```
+
+Public CI runs the pure checks and fast cases. The full bounded suite runs
+on a provisioned Linux host and includes all required profiles and the
+mandatory adversarial campaign. It does not include a long Mainnet replay.
+
+## 4. Assemble the review handoff
+
+Supply an exact source archive or immutable checkout, including the selected
+contract, dependency pins, and the pinned Zebra tree. Bind observations to the
+source closure, contract, toolchains, profiles, corpus indexes, and executable
+identities of that run. Provide the indexed raw inputs or an exact recovery
+route, and map each requirement to its implementation, claim, ordinary check,
+and evidence selector.
+
+Keep per-case and per-operator outcomes, their distinguishing observations,
+and the omission controls that protect required inventories. A proof-failure
+mutation is not a compiled positive countermodel; retain the baseline and
+mutant witnesses and their compilation results where the gate requires them.
+For replay evidence, retain actual parent/child observations and the original
+bytes, native exchanges, reference decision, and state comparisons for each
+selected transition. Scope an isolated native mutation to the operation
+actually observed; it is not a worker commit.
+
+Keep raw observations with host paths private. Export portable receipts with
+hashes and lengths, a manifest, and regular-file checksums. Record the hashes
+of separately provisioned inputs even when binaries, SDKs, and proving
+parameters are not included. A newer checkout does not inherit an earlier
+run's source-closure identity.
+
+## Read a sealed handoff
+
+Verify the delivered archive hash and run `sha256sum --check --quiet SHA256SUMS`
+at its extracted top level on Linux. Read the commit, source closure, and
+contract from its verified `manifest.json`. Recompute the source closure with
+[`source_closure`](../tools/observations.py) (from `source/`, run
+`PYTHONPATH=tools python3 -B -c 'from pathlib import Path; from observations import source_closure; print(source_closure(Path.cwd()))'`).
+It includes the Zebra symlink targets as well as file contents.
+
+Pure checks work in the complete source extraction. The native context and
+seeded lanes also inspect Zebra's Git revision. In a Git checkout, initialize
+the pinned submodule. For a source archive, attach the pinned Git metadata
+without replacing the already verified vendor bytes (from `source/`):
+
+```sh
+zebra=$(python3 -c 'import json; print(json.load(open("requirements/vendor-zebra.json"))["revision"])')
+git -C vendor/zebra init --quiet
+git -C vendor/zebra fetch --depth=1 https://github.com/ZcashFoundation/zebra.git "$zebra"
+git -C vendor/zebra update-ref HEAD FETCH_HEAD
+git -C vendor/zebra read-tree HEAD
+```
+
+Run the same qualification workflow with the archive's contract digest and
+its `inputs/` root after provisioning the omitted inputs. If the capsule uses
+the NU6.3 format, run `tools/historical_review_capsule.py verify` under Python;
+use `verify-nu7` for the NU7 format. In either case pass the capsule directory
+and `--expected-manifest-sha256` from the verified handoff. The verifier
+checks consistency of retained records; it does not recompute omitted full
+state or verify the captured cryptography.
+
+## Retained evidence examples
+
+These records are scoped to their named source and contract, not to later
+checkouts. Use the catalog for current claims, not copies of old theorem types.
+
+### NU6.2 Linux run
+
+The retained Linux run used source closure `4ada32bce9585c6b3d56e3a86033c42abf724cf7183826b660212a163401a8d6`,
+contract `8baa775f8605d8f31b7ecb9dbd54b0f7556779b79264619101a0e9fa44bc6473`,
+and Zebra `534549fe6b4c851b4785515fd03380cbea9e1a23`.
 
 | Gate | Retained result |
 |---|---|
@@ -24,31 +146,62 @@ The retained Linux run used source closure `4ada32bce9585c6b3d56e3a86033c42abf72
 | Fast adversarial | 185 component cases, 7 behavioral distinctions, 2 proof distinctions |
 | Mandatory adversarial | 265 component cases, 97 mutations, 19 evidence controls, 4 pinned Zebra V4 comparisons |
 
-The configured NU6.2 tip was `001a6a8bb20b81b235589de8ddeefaefcda2feaf68c769c607bda40b9a0da7f5`. The run verified a fixed Orchard proof at H412 and spent a pre-restriction note after reactivation. Both H420 raw controls returned unsupported with no verification jobs and no state change, including one that claimed H419. Independently, source admission excludes the scheduled boundary and the unsupported era. Mainnet profile tests compared funding through H3,428,142 and rejected malformed supported-period profiles before primitive capabilities were advertised. Those profile tests and the public Testnet parameter probes did not replay public chain history; the bounded Mainnet corpus is genesis only.
+The configured tip was `001a6a8bb20b81b235589de8ddeefaefcda2feaf68c769c607bda40b9a0da7f5`.
+The H412 Orchard proof and the pre-restriction note spend verified after
+reactivation. Its two H420 raw controls refused without jobs or state
+change, including one that claimed H419. Mainnet funding comparisons
+through H3,428,142 were parameter checks; the bounded Mainnet corpus was
+genesis only.
 
-## Reproduce on a provisioned Linux host
+### NU6.3 legacy boundary
 
-Start with the [native check setup](native-checks.md) for toolchains and the input layout.
-The Gitless release archive includes pinned Zebra sources for the pure gates and builds.
-Run the full bounded suite from a **Git checkout with the pinned Zebra submodule
-initialized**; the context and seeded lanes inspect its Git revision.
+The configured profile replays through H479 and refuses both H480 candidates
+before producing jobs, even with a false coinbase height. In the source,
+`SourceAcceptedHistory.beforeNu7` requires a positive cutoff and applies
+only when the scheduled profile lacks the NU7 parameter object. That
+limitation does not apply to an explicit opt-in. Follow the registered
+`SourceGenesisState`, `GenesisOrigin`, and `SourcePreparedStep.ledgerDelta`
+into `SourceAcceptedHistory.monetary_sound` and its
+`interpretedExecutionHistory_monetary_sound` corollary. The native fixture
+guide retains the original/projection distinctions for the Ironwood and
+Sapling controls.
 
-The separate `zpoon-bounded-corpora.tar.gz` asset contains only the bounded
-predecessor inputs beneath `corpora/`. Generate the NU6.3 corpus using the checked
-H0–419 prefix and the [fixture producer](native-checks.md). Unpack older corpora
-into the inputs root as real directories.
-Provision the adapter binaries and their SDKs, proving and verifying
-parameters, and pinned upstream source archives separately. The
-[historical verification path](../tools/execution.py) checks the exact archive
-and parameter hashes from the chosen profile.
+### NU7 source review archive
+
+The qualified archive records its reviewed baseline separately in
+`manifest.json`. The primary selector `configured-regtest-nu7` retains the
+H0–479 prefix; `configured-regtest-nu7-funding` uses its own prefix and
+funding schedule. Selector names do not assert a public Regtest deployment.
+The early configured Testnet threshold in the source is `0x03040000`, not
+pinned Zebra's `0x0303e946`; the two required histories activate outside
+that discrepancy.
+
+| Requirement | Implementation or check | Selector under `evidence/` |
+|---|---|---|
+| Authority, activation, header context, V4 retirement, and budgets | `atlas/source/source.lock.json`; `Zcash.Upgrades.Historical`; `Zcash.Header.Historical`; public policy/header probes and configured replay | `public-headers.json`; `configured-regtest-nu7.json` → `nu7PublicParameterLedger`, `nu7Ledger.landmarks` and `controls` |
+| Prefix, seed, and scheduled bound | `tools/historical_nu7_evidence.py:qualify_nu7_ledger`; `SourceSeedToUnclaim`; `sourceScheduledSupplyBound` | `configured-regtest-nu7.json` → `nu7Ledger.prefix`, `landmarks.pre-activation`, and `accounting`, with the NU7 and NU6.3 raw indexes |
+| Fee split, reissuance, and ledger refinement | `Zcash.Accounting.Historical`; historical `LedgerProofs` and `AcceptanceProofs`; paired supplied-context checks | `policy-observers/`; `nu7PublicParameterLedger`; capsule primary transitions |
+| Inherited pools, native V5/V6, repair, and cold replay | `historical_replay.rs`; both configured selectors; `workerFinalize_rejection_nsm_nonmutation` for every finalization error | Both configured ledgers; `capsule/selection.json`; `lean-audit.json` |
+| Live funding and exclusive obligation end | Historical accounting source, executable, and proofs; configured funding lane | `configured-regtest-nu7-funding.json` → `nu7FundingLedger.fundingPayments` and `controls`; funding negative and repair exchanges |
+| Q1 capsule semantics | `tests/review_capsule_controls.py` and the ordinary capsule verifier | `controls/catalog-integrity.json`; `controls/review_capsule_controls.log` |
+| Q2 compiled genesis countermodels and required operators | `tools/historical_genesis_mutants.py`, `tools/historical_nu7_accounting_mutants.py`, and the mandatory gate | `compiled-witnesses/`; `campaign-mandatory.json` → `plannedCases`, `cases`, `selectedOperators`, `experiments`, and `evidenceControls` |
+| Source ownership and generic execution-to-source refinement | `tools/integrity.py`; `tests/lean_integrity_mutations.py` exercises the authoritative gate with an `acceptPrepared` alias | `lean-audit.json`; `controls/lean-integrity.json`; `controls/lean_integrity_mutations.log` |
+
+The configured seed calculation uses scheduled issuance at H1–479 minus
+the six issued coordinates at the actual accepted H479 snapshot:
+240,625,000,000 − 240,624,979,999 = 20,001 zatoshis. The parent stores zero.
+The public seed-to-underclaim relation remains an explicit premise. The
+capsule's old-branch mutation distinguishes native authorization, not worker
+acceptance. The public accounting vectors and configured histories do not
+authenticate public ancestry.
+
+After running the applicable checks above, reproduce the audit and export
+with the same source and ordinary tools:
 
 ```sh
-export ZPOON_EXPECTED_CONTRACT_SHA256='replace-with-the-selected-contract-digest'
-python3 -B tools/zpoon.py config check
-python3 -B tools/zpoon.py docs --check
-python3 -B tools/zpoon.py check
-python3 -B tools/zpoon.py adversarial --tier fast
-python3 -B tools/zpoon.py verify --suite bounded --inputs "$INPUTS"
+python3 -B tests/review_capsule_controls.py
+python3 -B tests/lean_integrity_mutations.py
+python3 -B tools/nu7_review_audit.py "$RUN/lean-audit.json"
+python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
+  "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
-
-Public CI runs the pure checks and fast cases on hosted runners. Run bounded verification on a separately provisioned host; keep its full observations private, and publish only summaries and artifact checksums. No long Mainnet replay is part of the bounded suite.

@@ -125,10 +125,8 @@ runtime I/O loops in the toolchain lock are audited separately.
    from provider capability. Specify transition ordering and what state survives.
 4. Add any native projection or primitive contract. Exercise before/at/after,
    rejected inputs, nonmutation, and the applicable reference implementation.
-5. Run `check` and the one relevant `verify --suite integration` profile for
-   iteration. Run `verify --suite bounded` for qualification. Inspect
-   `contract diff`; only intentional changes use `contract update --apply`.
-   Run `docs` to refresh the unobserved coverage view.
+5. Follow [network upgrade qualification](qualification.md) to select the
+   contract, run the scoped and bounded checks, and retain review evidence.
 
 Lean owns the public upgrade identities, labels, and order. `Genesis` is
 height zero only; `Sprout` denotes the positive pre-Overwinter interval, not

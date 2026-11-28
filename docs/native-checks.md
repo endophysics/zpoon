@@ -1,7 +1,7 @@
 # Provision native checks
 
-Run these commands from the repository root. For release evidence and the
-bounded verification command, see [qualification and release inputs](qualification.md).
+Run these commands from the repository root. For the common workflow and
+evidence handoff, see [network upgrade qualification](qualification.md).
 
 For a source export without Git metadata and with `vendor/zebra` absent or
 empty, run `python3 tools/zpoon.py vendor zebra`. It stages the exact pinned
@@ -204,6 +204,19 @@ a V6 mixed transfer with nonzero fees, and History V3 transaction counts
 distinct from action counts. At H480 it requires both NU7 raw refusals,
 with zero jobs and unchanged state even for a false coinbase height.
 
+H425 remains V6 Sapling output-only. H426 extends that note's accepted tree,
+and H429 spends the H425 note with genuine Sapling authorization (one spend
+proof and two padded output proofs). The known-anchor control reuses that
+spend proof at the accepted H425 anchor without changing the V6 TXID. It
+prepares, then fails kind 6. At H424, the distinct mixed-proof control keeps
+Orchard valid and the Ironwood proof length canonical; kind 11 succeeds and
+kind 15 fails. Both controls leave the compared parent unchanged, followed
+by acceptance of the healthy raw original. The whole-bundle native mutant
+reuses the identical H424 negative request, accepts the wrongly selected
+Orchard bundle at kind 15, and retains the original Ironwood receipt counts.
+The V5 inflow and coinbase controls are supplied projections against H421,
+not raw-block or cryptographic negatives.
+
 ### NU7 opt-in boundary
 
 The historical NU7 profiles are explicit opt-ins; the `configured-regtest-nu7`
@@ -253,55 +266,8 @@ The native boundary additionally has direct tests
 They establish parameter and recipient arithmetic only under their explicit
 premises; none authenticates public history.
 
-H425 remains V6 Sapling output-only. H426 extends that note's accepted tree,
-and H429 spends the H425 note with genuine Sapling authorization (one spend
-proof and two padded output proofs). The known-anchor control reuses that
-spend proof at the accepted H425 anchor without changing the V6 TXID. It
-prepares, then fails kind 6. At H424, the distinct mixed-proof control keeps
-Orchard valid and the Ironwood proof length canonical; kind 11 succeeds and
-kind 15 fails. Both controls leave the compared parent unchanged, followed
-by acceptance of the healthy raw original. The whole-bundle native mutant
-reuses the identical H424 negative request, accepts the wrongly selected
-Orchard bundle at kind 15, and retains the original Ironwood receipt counts.
-The V5 inflow and coinbase controls are supplied projections against H421,
-not raw-block or cryptographic negatives.
-
-The review capsule is a derived, path-independent export from passing
-configured and mandatory observations. It contains the exact selected raw
-blocks and native/worker exchanges, prefix and control indexes, full-state
-comparison digests, and the isolated mutation's patch and responses. With
-the matching source checkout (including pinned Zebra), verify it using the
-separately delivered manifest digest:
-
-```sh
-python3 -B tools/historical_review_capsule.py verify "$CAPSULE" \
-  --expected-manifest-sha256 "$CAPSULE_MANIFEST_SHA256"
-```
-
-The verifier requires one candidate and one Canopy reference snapshot per
-comparison. The two must agree on the ordered component digests and counts,
-canonical state and completion digests, and the identity fields shared with
-the captured scalar state. The verifier checks consistency of the captured
-evidence; it does not recompute omitted full state or cryptography.
-
-To repeat the frozen native request, add `--provider` and/or
-`--mutant-provider` with the exact recorded executable. To replay each parent
-from genesis, use `verify --suite integration --profile configured-regtest-nu63`
-with the sealed corpus under `$INPUTS/corpora/nu63` and the digest shown in
-the capsule. The capsule intentionally contains neither a complete corpus
-nor an entire runtime directory.
-
-NU7 has a distinct export and verification format. It includes the accepted
-primary fee case and its related negative controls, the actual activation and
-first-reissuance parents, the separate funding repair, and native
-authorization mutation frames. The mutation does not report a worker commit.
-See the [source review handoff](nu7-review-handoff.md) for the complete package.
-
-```sh
-python3 -B tools/historical_review_capsule.py export-nu7 "$RUN/observations.json" "$NU7_CAPSULE"
-python3 -B tools/historical_review_capsule.py verify-nu7 "$NU7_CAPSULE" \
-  --expected-manifest-sha256 "$NU7_CAPSULE_MANIFEST_SHA256"
-```
+For retained capsule verification and evidence export, see
+[Read a sealed handoff](qualification.md#read-a-sealed-handoff).
 
 The production Mainnet initializer compares funding below H3,543,405,
 including recipient rotations at H3,461,400, H3,496,400, and H3,531,400.

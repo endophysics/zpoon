@@ -8,6 +8,7 @@
   discriminating public accounting vectors, and a reproducible source handoff.
 - Cover every finalization rejection in the committed reserve preservation
   claim and audit the ordinary specification ownership boundary.
+- Use one qualification and evidence handoff guide for all network upgrades.
 
 ## NU6.3
 

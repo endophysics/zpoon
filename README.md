@@ -165,9 +165,7 @@ wall-clock limits without claiming a resident-memory measurement.
 See the [architecture and contribution workflow](docs/architecture.md),
 [generated requirements view](docs/consensus-coverage.md),
 [fixed offline configuration](docs/offline-configuration.md), and
-[qualification summary](docs/qualification.md).
-See the [NU7 source review handoff](docs/nu7-review-handoff.md) for the
-reconstructible source, audit, and bounded evidence layout.
+[qualification guide](docs/qualification.md).
 
 ## License
 
