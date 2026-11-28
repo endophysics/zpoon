@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Tests.HistoricalLegacyDifficulty
 import Tests.HistoricalNu7AccountingMutationFixtures
 import Zcash.Chain.Historical.Spec
 import Zcash.Header.Historical.Exec
@@ -15,6 +16,7 @@ open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Validation.Historical
 open Tests.HistoricalNu7AccountingMutationFixtures
+open Tests.HistoricalLegacyDifficulty (expectedLegacyBits)
 
 /-! Focused component observations for the existing adversarial campaign. They
 use constructed source-level values and are not raw-block or native claims. -/
@@ -84,7 +86,7 @@ private def usesNu7Window : Bool :=
   let parent := 11
   let candidateTime := 75 * (historicalHeaderCapacity - 1)
   expectedBitsAt headerConsensus parent headerRecords candidateTime !=
-    expectedBits headerConsensus.pow (targetSpacingAt headerConsensus (parent + 1)) parent headerRecords candidateTime
+    expectedLegacyBits headerConsensus.pow (targetSpacingAt headerConsensus (parent + 1)) parent headerRecords candidateTime
 
 private def emptyProjection : Transaction :=
   ⟨0, 5, true, 0x26a7270a, 0, 0, 0, [], [], by decide,

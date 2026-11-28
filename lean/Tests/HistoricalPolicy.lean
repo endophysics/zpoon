@@ -1,3 +1,4 @@
+import Tests.HistoricalLegacyDifficulty
 import Zcash.Validation.Historical.Exec
 import Zcash.Accounting.Historical.Spec
 
@@ -7,7 +8,7 @@ open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical
 open Zcash.Validation.Historical Zcash.Commitments.Historical
 open Zcash.Primitives.Historical (Block Job Receipt JobKind)
 open Zcash.Pools.Orchard.Historical (Bundle emptyRoot)
-open Zcash.Header.Historical (expectedBits)
+open Tests.HistoricalLegacyDifficulty (expectedLegacyBits)
 
 private def recipientScript : ByteArray := ⟨#[0x51]⟩
 
@@ -244,7 +245,7 @@ private def sampledBits (height : Nat) (freeze : Bool := false) : Option Nat := 
   let selected ← rulesAt height
   let pow := { deployment.consensus.pow with noRetargeting := freeze, powLimit := 262144 }
   let headers := (List.range 24).toArray.map fun i => HeaderRecord.mk 0 (50 * i + 1) 0x0300ffff 1
-  expectedBits pow selected.spacing (height - 1) headers (1151 + 600)
+  expectedLegacyBits pow selected.spacing (height - 1) headers (1151 + 600)
 
 -- A +600s delay crosses only the post-Blossom six-spacing exception.
 #guard (sampledBits 6).isSome && sampledBits 6 != some 0x03040000

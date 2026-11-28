@@ -380,6 +380,37 @@ def _claim_rows(
             )
     return sorted(claims, key=lambda row: row["id"])
 
+def _theorem_role_dependency_violations(
+    rows: Any, claims: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    """Require each declared role endpoint to occur in its elaborated statement."""
+    if not isinstance(rows, list):
+        raise IntegrityError("catalog.theorem_roles must be an array")
+    claim_dependencies = {
+        claim["id"]: set(claim["statement_dependencies"])
+        for claim in claims
+    }
+    violations: list[str] = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise IntegrityError(f"catalog.theorem_roles[{index}] must be an object")
+        claim_id = _required_string(row.get("claim"), f"catalog.theorem_roles[{index}].claim")
+        dependencies = claim_dependencies.get(claim_id)
+        if dependencies is None:
+            violations.append(f"theorem role {index} references unavailable claim {claim_id}")
+            continue
+        for field in ("source_predicates", "executable_predicates"):
+            endpoints = row.get(field)
+            if not isinstance(endpoints, list) or not all(isinstance(endpoint, str) for endpoint in endpoints):
+                raise IntegrityError(f"catalog.theorem_roles[{index}].{field} must be an array of names")
+            for endpoint in endpoints:
+                if endpoint not in dependencies:
+                    violations.append(
+                        f"theorem role {index} endpoint {endpoint} is absent from elaborated "
+                        f"statement for {claim_id}"
+                    )
+    return sorted(violations)
+
 
 def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
     policy = catalog.get("import_policy", {"forbidden": []})
@@ -599,9 +630,12 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     violations.extend(primitive_boundary_violations(export, declarations))
     configuration_inputs = _normalise_configuration_inputs(catalog)
     allowed_axioms = _normalise_allowed_axioms(catalog, declarations)
+    theorem_roles = catalog.get("theorem_roles", [])
+
     rules = _catalog_rule_rows(catalog, declarations, violations)
     operations = _operation_rows(catalog, declarations, violations)
     claims = _claim_rows(rules, declarations, allowed_axioms, violations)
+    violations.extend(_theorem_role_dependency_violations(theorem_roles, claims))
     policy = catalog.get("import_policy", {"forbidden": []})
     if "specification" in policy:
         policy = _registered_specification_policy(policy, rules, operations, declarations, export, violations)
@@ -654,6 +688,7 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
             "reviewed_obligations": reviewed,
             "operations": operations,
             "rules": rules,
+            "theorem_roles": _json_copy(theorem_roles, "catalog theorem roles"),
             "scenarios": scenarios,
             "discrepancies": discrepancies,
         },
@@ -719,6 +754,10 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         right = after.get("requirements", {}).get(label)
         if canonical_json(left) != canonical_json(right):
             result.append(f"{label.replace('_', ' ')} changed")
+    if canonical_json(before.get("requirements", {}).get("theorem_roles")) != canonical_json(
+        after.get("requirements", {}).get("theorem_roles")
+    ):
+        result.append("theorem role metadata changed")
 
     before_claims = _rows_by_id(before, ("claims",))
     after_claims = _rows_by_id(after, ("claims",))

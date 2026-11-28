@@ -213,6 +213,26 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertIn("claim claim.acceptance: elaborated statement changed", differences)
         self.assertIn("declaration Zcash.Proofs.acceptance: elaborated type changed", differences)
 
+    def test_role_cannot_relabel_an_endpoint_absent_from_the_elaborated_statement(self):
+        document = catalog()
+        environment = export(theorem_type=constant("Zcash.Spec.semanticGuard"))
+        environment["declarations"][-1]["dependencies"]["type"] = ["Zcash.Spec.semanticGuard"]
+        document["theorem_roles"] = [{
+            "operation": "operation.coinbase",
+            "claim": "claim.acceptance",
+            "role": "source_property",
+            "direction": "none",
+            "source_predicates": ["Zcash.Spec.semanticGuard"],
+            "executable_predicates": [],
+        }]
+        baseline = self.proposed(document, environment)
+        self.assertFalse(baseline["integrity"]["violations"])
+        document["theorem_roles"][0]["source_predicates"] = ["Zcash.Proofs.acceptance"]
+        changed = self.proposed(document, environment)
+        self.assertIn("theorem role metadata changed", integrity.differences(baseline, changed))
+        self.assertIn("theorem role 0 endpoint Zcash.Proofs.acceptance is absent from elaborated "
+                      "statement for claim.acceptance", changed["integrity"]["violations"])
+
     def test_optional_configuration_inputs_are_bound_and_reported(self):
         baseline_document = catalog()
         baseline_document["configuration_inputs"] = {

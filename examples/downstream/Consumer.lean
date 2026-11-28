@@ -20,6 +20,32 @@ theorem difficulty_round_trip (input : DifficultyInput) (consensus : Consensus) 
     input.calculate consensus = result ↔ SourceDifficulty consensus input.sourceContext result :=
   ⟨fun bits => bits ▸ input.calculate_sound consensus, input.calculate_complete consensus⟩
 
+/-- Provenance is sufficient to use the cached calculator as a theorem about
+the complete supplied chronology; it does not certify that chronology. -/
+theorem difficulty_full_history_round_trip (input : DifficultyInput) (consensus : Consensus)
+    (history : List Zcash.Validation.Historical.HeaderRecord) (result : Option Nat)
+    (provenance : input.sourceContext.DerivedFrom history)
+    (capacity :
+      sourceAveragingWindow consensus (input.parentHeight + 1) + medianTimeWindow ≤
+        historicalHeaderCapacity) :
+    input.calculate consensus = result ↔
+      SourceDifficulty consensus { input.sourceContext with ancestors := history } result :=
+  input.calculate_derivedFrom_iff consensus history result provenance capacity
+
+/-- A validated deployment supplies the legacy/NU7 capacity fact, leaving a
+consumer only the cache provenance rather than an executable or ancestry
+premise. -/
+theorem configured_difficulty_full_history_round_trip (input : DifficultyInput)
+    (profile : Zcash.Network.Historical.Profile)
+    (history : List Zcash.Validation.Historical.HeaderRecord) (result : Option Nat)
+    (provenance : input.sourceContext.DerivedFrom history)
+    (valid : Zcash.Network.Historical.validDeployment profile = true) :
+    input.calculate profile.consensus = result ↔
+      SourceDifficulty profile.consensus
+        { input.sourceContext with ancestors := history } result :=
+  difficulty_full_history_round_trip input profile.consensus history result provenance
+    (validDeployment_sourceAveragingWindow_fits_capacity profile (input.parentHeight + 1) valid)
+
 theorem unique_supplied_difficulty (consensus : Consensus) (context : DifficultyContext)
     (left right : Option Nat) (a : SourceDifficulty consensus context left)
     (b : SourceDifficulty consensus context right) : left = right :=

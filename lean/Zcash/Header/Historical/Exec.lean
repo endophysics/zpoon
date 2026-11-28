@@ -60,25 +60,6 @@ def testnetMinimumDifficultyDelayAt (consensus : Consensus) (height : Nat) : Opt
     let firstIndex := headers.size - window - 1
     adjustedTargetBits pow window spacing.seconds values.sum (medianTimePast headers) (medianAt headers firstIndex)
 
-/-- Compatibility entry point for callers that explicitly select one legacy
-spacing and one configured window. Candidate-height NU7 callers use
-`expectedBitsAt` below. -/
-def expectedBits (pow : Pow) (spacing : Spacing)
-    (parentHeight : Nat) (headers : Array HeaderRecord) (candidateTime : Nat) : Option Nat :=
-  let limit := Zcash.Header.Compact.encodeCompact pow.powLimit
-  if pow.noRetargeting then
-    match headers[headers.size - 1]? with
-    | none => limit
-    | some last => some last.nBits
-  else match headers[headers.size - 1]? with
-    | none => limit
-    | some last =>
-      if match pow.minDifficultyAfterParentHeight with
-        | some start => start ≤ parentHeight && candidateTime > last.time + spacing.seconds * 6
-        | none => false then limit
-      else if headers.size ≤ pow.averagingWindow then limit
-      else retargetBits pow pow.averagingWindow spacing headers
-
 /-- Candidate-height execution of ZIP 218/259 difficulty selection. The
 candidate's NU7 policy selects the 25-second spacing, 102-header window, and
 strict Testnet 450-second exception together. -/

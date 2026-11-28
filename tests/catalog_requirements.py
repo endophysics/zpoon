@@ -41,6 +41,13 @@ class CatalogRequirements(unittest.TestCase):
             with self.assertRaisesRegex(catalog.CatalogError, message):
                 catalog.load(root)
 
+    def test_nu7_qualification_cannot_drop_the_exact_difficulty_inventory(self) -> None:
+        def omit_pin(model):
+            scenario = next(row for row in model["scenarios"] if row["id"] == "scenario:nu7-historical-composition")
+            scenario.pop("difficulty_vectors_sha256")
+
+        self.mutated_model_rejects(omit_pin, "requires a sealed exact difficulty vector inventory")
+
     def test_backlog_cannot_precede_a_prerequisite(self) -> None:
         self.mutated_model_rejects(lambda model: model["semantics_backlog"].reverse(), "out-of-order depends_on")
 
@@ -610,6 +617,52 @@ class CatalogRequirements(unittest.TestCase):
         def mutate(model):
             model["rules"][0]["coverage"] = {"implemented": True}
         self.mutated_model_rejects(mutate, "must use scoped operations")
+
+
+    def test_registered_theorem_role_metadata_cannot_be_missing_or_malformed(self) -> None:
+        def missing(model):
+            model["theorem_roles"] = [
+                row for row in model["theorem_roles"]
+                if not (row["operation"] == "operation:transparent:coinbase-layout"
+                        and row["claim"] == "claim:transaction:coinbase-layout-acceptance")
+            ]
+
+        self.mutated_model_rejects(missing, "must register exactly")
+
+        def missing_endpoint(model):
+            row = next(row for row in model["theorem_roles"]
+                       if row["operation"] == "operation:transparent:coinbase-layout"
+                       and row["claim"] == "claim:transaction:coinbase-layout-acceptance"
+                       and row["direction"] == "forward")
+            row["source_predicates"] = []
+
+        self.mutated_model_rejects(missing_endpoint, "executable/source role requires both predicate sides")
+
+    def test_exact_provision_links_and_exclusions_cannot_be_weakened(self) -> None:
+        def missing_locator(model):
+            operation = next(row for row in model["operations"]
+                             if row["id"] == "operation:transparent:coinbase-layout")
+            operation["provisions"][0]["locator"] = "atlas/source/zcash-zips-source/protocol/protocol.tex:1-1"
+
+        self.mutated_model_rejects(missing_locator, "does not bind an existing pinned provision")
+
+        def removed_exclusion(model):
+            obligation = next(row for row in model["obligations"]
+                              if row["id"] == "obligation:zip216:wallet-key-import-canonicality")
+            obligation.pop("exclusion")
+
+        self.mutated_model_rejects(removed_exclusion, "requires an exclusion")
+
+        def linked_exclusion(model):
+            obligation = next(row for row in model["obligations"]
+                              if row["id"] == "obligation:zip216:wallet-key-import-canonicality")
+            operation = next(row for row in model["operations"]
+                             if row["id"] == "operation:encoding:zip216-jubjub-rejection")
+            operation["provisions"].append({
+                "obligation": obligation["id"], "locator": obligation["provisions"][0]["locator"],
+            })
+
+        self.mutated_model_rejects(linked_exclusion, "cannot represent an excluded obligation")
 
 
 if __name__ == "__main__":

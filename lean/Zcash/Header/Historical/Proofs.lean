@@ -195,6 +195,171 @@ private theorem sourceRetarget_unique {consensus : Consensus} {context : Difficu
     subst earlierB
     exact sourceAdjustedTarget_unique adjustedA adjustedB
 
+private theorem sourceDifficultyLimit_recent_iff (consensus : Consensus) (context : DifficultyContext)
+    (fits :
+      sourceAveragingWindow consensus (context.parentHeight + 1) + medianTimeWindow ≤
+        historicalHeaderCapacity) :
+    SourceDifficultyLimit consensus
+      { context with ancestors := recent context.ancestors historicalHeaderCapacity } ↔
+      SourceDifficultyLimit consensus context := by
+  have medianPositive : 0 < medianTimeWindow := by decide
+  have windowBounded :
+      sourceAveragingWindow consensus (context.parentHeight + 1) < historicalHeaderCapacity := by
+    omega
+  have capacityPositive : 0 < historicalHeaderCapacity := by omega
+  unfold SourceDifficultyLimit SourceMinimumDifficultyGap
+  rw [recent_length_le_iff context.ancestors
+    (sourceAveragingWindow consensus (context.parentHeight + 1)) historicalHeaderCapacity
+    windowBounded]
+  rw [recent_getLast?_eq context.ancestors historicalHeaderCapacity capacityPositive]
+
+private theorem sourceRetarget_recent_iff (consensus : Consensus) (context : DifficultyContext)
+    (result : Option Nat)
+    (fits :
+      sourceAveragingWindow consensus (context.parentHeight + 1) + medianTimeWindow ≤
+        historicalHeaderCapacity) :
+    SourceRetarget consensus
+      { context with ancestors := recent context.ancestors historicalHeaderCapacity } result ↔
+      SourceRetarget consensus context result := by
+  let height := context.parentHeight + 1
+  let window := sourceAveragingWindow consensus height
+  have windowFits : window + medianTimeWindow ≤ historicalHeaderCapacity := by
+    simpa [window, height] using fits
+  have windowBounded : window ≤ historicalHeaderCapacity := by omega
+  have medianBounded : medianTimeWindow ≤ historicalHeaderCapacity := by omega
+  have olderMedianBounded : medianTimeWindow ≤ historicalHeaderCapacity - window := by omega
+  have medianPositive : 0 < medianTimeWindow := by decide
+  unfold SourceRetarget
+  constructor
+  · rintro ⟨cachedOlder, sample, cachedAncestors, outcomes⟩
+    rcases cachedAncestors with ⟨cachedSplit, cachedOlderNonempty, sampleLength⟩
+    change recent context.ancestors historicalHeaderCapacity = cachedOlder ++ sample at cachedSplit
+    change sample.length = window at sampleLength
+    have sampleFromCached :
+        sample = recent (recent context.ancestors historicalHeaderCapacity) window := by
+      calc
+        sample = recent (cachedOlder ++ sample) window := by
+          simpa [sampleLength] using (recent_append cachedOlder sample).symm
+        _ = recent (recent context.ancestors historicalHeaderCapacity) window := by
+          rw [← cachedSplit]
+    have sampleFromHistory : sample = recent context.ancestors window :=
+      sampleFromCached.trans
+        (recent_recent context.ancestors window historicalHeaderCapacity windowBounded)
+    let fullOlder := context.ancestors.take (context.ancestors.length - window)
+    have fullSplit : context.ancestors = fullOlder ++ sample := by
+      calc
+        context.ancestors =
+            context.ancestors.take (context.ancestors.length - window) ++
+              context.ancestors.drop (context.ancestors.length - window) :=
+          (List.take_append_drop _ _).symm
+        _ = fullOlder ++ recent context.ancestors window := by rfl
+        _ = fullOlder ++ sample := by rw [← sampleFromHistory]
+    have cachedLong : window < (recent context.ancestors historicalHeaderCapacity).length := by
+      rw [cachedSplit, List.length_append, sampleLength]
+      have cachedOlderPositive : 0 < cachedOlder.length :=
+        List.length_pos_iff.mpr cachedOlderNonempty
+      omega
+    have cacheLengthLe : (recent context.ancestors historicalHeaderCapacity).length ≤
+        context.ancestors.length := by
+      rw [recent_length]
+      exact Nat.min_le_left _ _
+    have fullLong : window < context.ancestors.length :=
+      Nat.lt_of_lt_of_le cachedLong cacheLengthLe
+    have fullOlderNonempty : fullOlder ≠ [] := by
+      intro empty
+      have fullOlderLength : fullOlder.length = context.ancestors.length - window := by
+        dsimp [fullOlder]
+        rw [List.length_take, Nat.min_eq_left (Nat.sub_le _ _)]
+      simp only [empty, List.length_nil] at fullOlderLength
+      omega
+    have cacheFromFull :
+        recent context.ancestors historicalHeaderCapacity =
+          recent fullOlder (historicalHeaderCapacity - window) ++ sample := by
+      calc
+        recent context.ancestors historicalHeaderCapacity =
+            recent (fullOlder ++ sample) historicalHeaderCapacity := by rw [fullSplit]
+        _ = recent fullOlder (historicalHeaderCapacity - window) ++ sample :=
+          recent_append_window fullOlder sample window historicalHeaderCapacity sampleLength
+            windowBounded
+    have cachedOlderEq :
+        cachedOlder = recent fullOlder (historicalHeaderCapacity - window) := by
+      apply (List.append_left_inj sample).mp
+      calc
+        cachedOlder ++ sample =
+            recent context.ancestors historicalHeaderCapacity := cachedSplit.symm
+        _ = recent fullOlder (historicalHeaderCapacity - window) ++ sample := cacheFromFull
+    refine ⟨fullOlder, sample, ⟨fullSplit, fullOlderNonempty, sampleLength⟩, ?_⟩
+    rcases outcomes with ⟨invalid, absent⟩ |
+      ⟨total, parentMedian, olderMedian, targets, parentMedianProof, olderMedianProof, adjusted⟩
+    · exact Or.inl ⟨invalid, absent⟩
+    · refine Or.inr ⟨total, parentMedian, olderMedian, targets, ?_, ?_, adjusted⟩
+      · unfold SourceMedianTime at parentMedianProof ⊢
+        rw [recent_recent context.ancestors medianTimeWindow historicalHeaderCapacity
+          medianBounded] at parentMedianProof
+        exact parentMedianProof
+      · unfold SourceMedianTime at olderMedianProof ⊢
+        rw [cachedOlderEq] at olderMedianProof
+        rw [recent_recent fullOlder medianTimeWindow
+          (historicalHeaderCapacity - window) olderMedianBounded] at olderMedianProof
+        exact olderMedianProof
+  · rintro ⟨fullOlder, sample, fullAncestors, outcomes⟩
+    rcases fullAncestors with ⟨fullSplit, fullOlderNonempty, sampleLength⟩
+    let cachedOlder := recent fullOlder (historicalHeaderCapacity - window)
+    have cachedSplit :
+        recent context.ancestors historicalHeaderCapacity = cachedOlder ++ sample := by
+      calc
+        recent context.ancestors historicalHeaderCapacity =
+            recent (fullOlder ++ sample) historicalHeaderCapacity := by rw [fullSplit]
+        _ = recent fullOlder (historicalHeaderCapacity - window) ++ sample :=
+          recent_append_window fullOlder sample window historicalHeaderCapacity sampleLength
+            windowBounded
+        _ = cachedOlder ++ sample := by rfl
+    have olderCapacityPositive : 0 < historicalHeaderCapacity - window := by omega
+    have cachedOlderNonempty : cachedOlder ≠ [] :=
+      recent_ne_nil fullOlder (historicalHeaderCapacity - window) fullOlderNonempty
+        olderCapacityPositive
+    refine ⟨cachedOlder, sample, ⟨cachedSplit, cachedOlderNonempty, sampleLength⟩, ?_⟩
+    rcases outcomes with ⟨invalid, absent⟩ |
+      ⟨total, parentMedian, olderMedian, targets, parentMedianProof, olderMedianProof, adjusted⟩
+    · exact Or.inl ⟨invalid, absent⟩
+    · refine Or.inr ⟨total, parentMedian, olderMedian, targets, ?_, ?_, adjusted⟩
+      · unfold SourceMedianTime at parentMedianProof ⊢
+        rw [recent_recent context.ancestors medianTimeWindow historicalHeaderCapacity
+          medianBounded]
+        exact parentMedianProof
+      · unfold SourceMedianTime at olderMedianProof ⊢
+        rw [recent_recent fullOlder medianTimeWindow
+          (historicalHeaderCapacity - window) olderMedianBounded]
+        exact olderMedianProof
+
+/-- Retaining the chronological cache preserves every outcome of the source
+difficulty relation, including its limit and failure cases. -/
+theorem sourceDifficulty_recent_iff (consensus : Consensus) (context : DifficultyContext)
+    (result : Option Nat)
+    (fits :
+      sourceAveragingWindow consensus (context.parentHeight + 1) + medianTimeWindow ≤
+        historicalHeaderCapacity) :
+    SourceDifficulty consensus
+      { context with ancestors := recent context.ancestors historicalHeaderCapacity } result ↔
+      SourceDifficulty consensus context result := by
+  constructor
+  · intro cached
+    cases cached with
+    | limit cachedLimit =>
+        exact .limit ((sourceDifficultyLimit_recent_iff consensus context fits).mp cachedLimit)
+    | retarget cachedOrdinary cachedRetarget =>
+        refine .retarget ?_ ((sourceRetarget_recent_iff consensus context result fits).mp cachedRetarget)
+        intro fullLimit
+        exact cachedOrdinary ((sourceDifficultyLimit_recent_iff consensus context fits).mpr fullLimit)
+  · intro full
+    cases full with
+    | limit fullLimit =>
+        exact .limit ((sourceDifficultyLimit_recent_iff consensus context fits).mpr fullLimit)
+    | retarget fullOrdinary fullRetarget =>
+        refine .retarget ?_ ((sourceRetarget_recent_iff consensus context result fits).mpr fullRetarget)
+        intro cachedLimit
+        exact fullOrdinary ((sourceDifficultyLimit_recent_iff consensus context fits).mp cachedLimit)
+
 /-- Uniqueness follows from chronology, the rank property and the signed
 quotient, without calling the executable retarget. -/
 theorem sourceDifficulty_deterministic {consensus : Consensus} {context : DifficultyContext}
@@ -226,6 +391,56 @@ theorem DifficultyInput.calculate_complete (input : DifficultyInput) (consensus 
     {result : Option Nat} (source : SourceDifficulty consensus input.sourceContext result) :
     input.calculate consensus = result :=
   expectedBitsAt_complete consensus input.parentHeight input.headers input.candidateTime source
+
+/-- Every supported legacy configuration and the fixed NU7 window fit the
+retained chronology together with the independent older median. -/
+theorem sourceAveragingWindow_fits_capacity (consensus : Consensus) (height : Nat)
+    (legacyWindow : consensus.pow.averagingWindow = 17) :
+    sourceAveragingWindow consensus height + medianTimeWindow ≤ historicalHeaderCapacity := by
+  unfold sourceAveragingWindow
+  split
+  · decide
+  · rw [legacyWindow]
+    decide
+
+/-- Profile validation fixes the inherited difficulty window, so its
+candidate-selected legacy and NU7 windows both satisfy cache capacity. -/
+theorem validDeployment_sourceAveragingWindow_fits_capacity (profile : Profile) (height : Nat)
+    (valid : validDeployment profile = true) :
+    sourceAveragingWindow profile.consensus height + medianTimeWindow ≤
+      historicalHeaderCapacity := by
+  apply sourceAveragingWindow_fits_capacity
+  simp only [validDeployment, Bool.and_eq_true, decide_eq_true_eq] at valid
+  omega
+
+/-- Cache provenance lets a caller relate the public calculator to the
+complete supplied chronology. The provenance is not an ancestry claim. -/
+theorem DifficultyInput.calculate_derivedFrom_iff (input : DifficultyInput) (consensus : Consensus)
+    (history : List HeaderRecord) (result : Option Nat)
+    (derived : input.sourceContext.DerivedFrom history)
+    (fits :
+      sourceAveragingWindow consensus (input.parentHeight + 1) + medianTimeWindow ≤
+        historicalHeaderCapacity) :
+    input.calculate consensus = result ↔
+      SourceDifficulty consensus { input.sourceContext with ancestors := history } result := by
+  have cachedContext :
+      { input.sourceContext with ancestors := recent history historicalHeaderCapacity } =
+        input.sourceContext := by
+    exact congrArg (fun ancestors => DifficultyContext.mk input.parentHeight ancestors input.candidateTime)
+      derived.2.symm
+  have cacheIff :=
+    sourceDifficulty_recent_iff consensus
+      { input.sourceContext with ancestors := history } result fits
+  change
+    SourceDifficulty consensus
+      { input.sourceContext with ancestors := recent history historicalHeaderCapacity } result ↔
+        SourceDifficulty consensus { input.sourceContext with ancestors := history } result at cacheIff
+  rw [cachedContext] at cacheIff
+  constructor
+  · intro calculated
+    exact cacheIff.mp (calculated ▸ input.calculate_sound consensus)
+  · intro source
+    exact input.calculate_complete consensus (cacheIff.mpr source)
 
 /-- Under the cache bound, the source threshold refers to candidate height,
 not the cache's capacity. Outside this representation invariant difficulty

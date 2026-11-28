@@ -181,7 +181,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
     commands: list[dict] = []
     row = {"id": operator.name, "domain": operator.domain, "class": operator.experiment,
            "observationLevel": "formal-claim" if operator.proof_only else "component", "case": operator.witness,
-           "fileAndDeclaration": [(edit.path, edit.declaration) for edit in operator.edits], "commands": commands}
+           "fileAndDeclaration": [[edit.path, edit.declaration] for edit in operator.edits], "commands": commands}
     started = time.monotonic()
     genesis = operator.name in GENESIS_OMISSIONS
     nu7_accounting = operator.name in NU7_ACCOUNTING_OMISSIONS
@@ -369,9 +369,12 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     ))
     frozen.extend(root / "lean" / "Tests" / file for file in (
         "HistoricalNu7MutationDriver.lean", "HistoricalNu7AccountingMutationFixtures.lean",
+        "HistoricalLegacyDifficulty.lean",
         "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
         "HistoricalDifficultyMutationFixtures.lean", "HistoricalDifficultyMutationControls.lean",
         "HistoricalDifficultyMutationWitnessAudit.lean",
+        "HistoricalDifficultyMutationWitnesses.lean", "HistoricalDifficultyMedianMutationControls.lean",
+        "HistoricalDifficultyMeanCarryMutationControls.lean",
     ))
     if reference is not None:
         frozen.append(reference)

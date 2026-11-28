@@ -1,3 +1,4 @@
+import Tests.HistoricalLegacyDifficulty
 import Zcash.Header.Historical.Proofs
 
 namespace Tests.HistoricalNu7Difficulty
@@ -5,6 +6,7 @@ namespace Tests.HistoricalNu7Difficulty
 open Zcash.Network.Historical
 open Zcash.Header.Historical
 open Zcash.Validation.Historical
+open Tests.HistoricalLegacyDifficulty (expectedLegacyBits)
 
 private def activation : Nat := 1_000
 
@@ -114,8 +116,8 @@ private def preActivationBits : Option Nat := some 0x0301fc02
 private def activationBits : Option Nat := some 0x0301a4c0
 
 #guard expectedBitsAt testnet (activation - 2) headers lastTime == preActivationBits
-#guard expectedBits testnet.pow ⟨25⟩ (activation - 1) headers lastTime == some 0x0302a2f4
-#guard expectedBits testnet.pow ⟨75⟩ (activation - 1) headers lastTime == preActivationBits
+#guard expectedLegacyBits testnet.pow ⟨25⟩ (activation - 1) headers lastTime == some 0x0302a2f4
+#guard expectedLegacyBits testnet.pow ⟨75⟩ (activation - 1) headers lastTime == preActivationBits
 #guard expectedBitsAt scheduledUnsupported (activation - 1) headers lastTime == preActivationBits
 #guard expectedBitsAt testnet (activation - 1) headers lastTime == activationBits
 #guard expectedBitsAt testnet activation headers lastTime == activationBits

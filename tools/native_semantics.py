@@ -219,6 +219,9 @@ def _validate_inventory(root: Path, inventory: dict[str, Any]) -> None:
                 _fail(f"duplicate provider route id: {route_id}")
             routes[route_id] = route
             _string(route.get("entry_point"), f"providers[{provider_id}].routes[{route_id}].entry_point")
+            for field in ("selection", "shared_dependency_note"):
+                if field in route:
+                    _string(route[field], f"providers[{provider_id}].routes[{route_id}].{field}")
             route_fields = _strings(route.get("field_refs"), f"providers[{provider_id}].routes[{route_id}].field_refs")
             route_jobs = _strings(route.get("job_refs"), f"providers[{provider_id}].routes[{route_id}].job_refs")
             if not route_fields:

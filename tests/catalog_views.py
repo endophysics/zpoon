@@ -14,14 +14,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import catalog, upgrade_identities
 sys.path.insert(0, str(ROOT / "tools"))
+import integrity
 import zpoon
-
 
 
 class CatalogViews(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.catalog = catalog.load(ROOT)
+        cls.selected_claims = {
+            claim["id"]: claim
+            for claim in integrity.read_contract(ROOT / "requirements/current-contract.json")["claims"]
+        }
 
     def test_graph_exposes_obligation_and_scoped_operation_edges(self) -> None:
         graph = catalog.graph(self.catalog)
@@ -159,14 +163,19 @@ class CatalogViews(unittest.TestCase):
             "nu5-funded-sprout", "nu5-groth16-classification", "nu5-accepted-height",
         ])
         zip212 = catalog.view(self.catalog, source="source:zip:zip-0212-rst")
+        self.assertFalse(zip212["operations"])
         self.assertTrue(
             {"operation:sapling:historical-coinbase-plaintext", "operation:orchard:historical-nu5-state"}
-            <= {row["id"] for row in zip212["operations"]}
+            <= {row["id"] for row in zip212["owner_operations"]}
         )
         zip216 = catalog.view(self.catalog, source="source:zip:zip-0216-rst")
+        self.assertEqual(
+            [row["id"] for row in zip216["operations"]],
+            ["operation:encoding:zip216-jubjub-rejection"],
+        )
         self.assertIn(
             "operation:encoding:zip216-jubjub-rejection",
-            {row["id"] for row in zip216["operations"]},
+            {row["id"] for row in zip216["owner_operations"]},
         )
 
 
@@ -354,7 +363,11 @@ class CatalogViews(unittest.TestCase):
         self.assertTrue(all("observation" not in rule for domain in rendered["domain_index"].values() for rule in domain["rules"]))
 
     def test_semantics_view_does_not_infer_full_header_or_native_completeness(self) -> None:
-        selected = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, upgrade="NU7", missing=True))
+        selected = catalog.semantic_inventory.view(
+            self.catalog,
+            catalog.view(self.catalog, upgrade="NU7", missing=True),
+            selected_claims=self.selected_claims,
+        )
         operations = {row["id"]: row for row in selected["operations"]}
         difficulty = operations["operation:header:nu7-spacing-and-difficulty"]
         self.assertEqual(difficulty["semantics"]["declaration"], "Zcash.Header.Historical.SourceDifficulty")
@@ -363,7 +376,7 @@ class CatalogViews(unittest.TestCase):
              if claim["kind"] == "completeness"],
             ["Zcash.Header.Historical.expectedBitsAt_complete"],
         )
-        self.assertTrue(difficulty["external_premises"])
+        self.assertFalse(difficulty["premises"]["primitive"])
         self.assertTrue(difficulty["remaining_work"])
         deployments = {row["selector"]: row for row in difficulty["applicability"]["registered_evidence_deployments"]}
         self.assertEqual(deployments["configured-regtest-nu7"]["scheduled_nu7_parameters"], "present")
@@ -378,6 +391,185 @@ class CatalogViews(unittest.TestCase):
         self.assertTrue(codec["execution"]["native"])
         self.assertFalse(codec["refinement"]["converse"]["claims"])
         self.assertTrue(selected["missing"]["source_classification"])
+
+    def test_semantics_inventory_uses_registered_scoped_roles_and_exact_provisions(self) -> None:
+        selected = catalog.semantic_inventory.view(
+            self.catalog,
+            catalog.view(self.catalog, missing=True),
+            selected_claims=self.selected_claims,
+        )
+        operations = {row["id"]: row for row in selected["operations"]}
+
+        coinbase = operations["operation:transparent:coinbase-layout"]
+        self.assertEqual(
+            [claim["declaration"] for claim in coinbase["refinement"]["forward"]["claims"]],
+            ["Zcash.Transaction.checkCoinbaseLayout_accept_iff"],
+        )
+        self.assertEqual(
+            [claim["declaration"] for claim in coinbase["refinement"]["converse"]["claims"]],
+            ["Zcash.Transaction.checkCoinbaseLayout_accept_iff"],
+        )
+
+        orchard = operations["operation:orchard:historical-nu5-state"]
+        self.assertIn(
+            "Zcash.Pools.Orchard.Historical.validBundle_iff",
+            [claim["declaration"] for claim in orchard["refinement"]["forward"]["claims"]],
+        )
+        self.assertIn(
+            "Zcash.Pools.Orchard.Historical.validBundle_iff",
+            [claim["declaration"] for claim in orchard["refinement"]["converse"]["claims"]],
+        )
+
+        accepted_step = operations["operation:validation:historical-raw-step"]
+        self.assertEqual(
+            [claim["declaration"] for claim in accepted_step["refinement"]["forward"]["claims"]],
+            ["Zcash.Chain.Historical.acceptedStep_native_sound"],
+        )
+        self.assertFalse(accepted_step["refinement"]["converse"]["claims"])
+
+        legacy = operations["operation:upgrades:nu7-capability"]
+        source_properties = {
+            row["declaration"] for row in legacy["properties"]
+            if row["role"]["role"] == "source_property"
+        }
+        self.assertIn("Zcash.Validation.Historical.SourceBlockAdmission.beforeNu7", source_properties)
+        self.assertNotIn(
+            "Zcash.Validation.Historical.SourceBlockAdmission.beforeNu7",
+            [claim["declaration"] for claim in legacy["refinement"]["forward"]["claims"]],
+        )
+
+        ancestry = operations["operation:validation:historical-ancestry"]
+        self.assertFalse(ancestry["refinement"]["forward"]["claims"])
+        self.assertFalse(ancestry["refinement"]["converse"]["claims"])
+        self.assertFalse(ancestry["premises"]["primitive"])
+
+        nu62 = operations["operation:validation:nu62-continuous"]
+        self.assertIn(
+            "Zcash.Chain.Historical.SourcePreparedStep.ledgerDelta",
+            {row["declaration"] for row in nu62["properties"]},
+        )
+        self.assertEqual(operations["operation:encoding:zip216-jubjub-rejection"]["semantics"]["kind"],
+                         "abstract-contract")
+
+        difficulty = operations["operation:header:nu7-spacing-and-difficulty"]
+        logical = difficulty["premises"]["logical"]
+        self.assertTrue(logical)
+        selected_logical = [
+            row for row in logical
+            if row["claim"] in {
+                "claim:header:difficulty-soundness",
+                "claim:header:difficulty-completeness",
+            }
+        ]
+        self.assertEqual({row["claim"] for row in selected_logical}, {
+            "claim:header:difficulty-soundness",
+            "claim:header:difficulty-completeness",
+        })
+        self.assertTrue(all(row["selected_statement"]["status"] == "selected" for row in selected_logical))
+        self.assertFalse(any(
+            dependency.startswith("Zcash.Primitives.") or "SourceAcceptedHistory" in dependency
+            for row in selected_logical
+            for dependency in row["selected_statement"]["statement_dependencies"]
+        ))
+        unselected_logical = [
+            row for row in logical if row["selected_statement"]["status"] == "not_present"
+        ]
+        self.assertTrue(all(
+            row["selected_statement"]["pointer"] == "requirements/current-contract.json#claims"
+            for row in unselected_logical
+        ))
+        self.assertFalse(difficulty["premises"]["primitive"])
+        self.assertIn("candidate-successor", difficulty["premises"]["application"])
+        self.assertIn("authenticated chronological parent ancestry", difficulty["premises"]["application"])
+        self.assertFalse(difficulty["premises"]["application_assumption_refs"])
+        self.assertIn(
+            "Raw header projection",
+            difficulty["premises"]["evidence_limits"]["operation"][0],
+        )
+
+        obligations = {row["id"]: row for row in selected["obligations"]}
+        wallet = obligations["obligation:zip216:wallet-key-import-canonicality"]
+        self.assertEqual(wallet["support"], "excluded")
+        self.assertIn("outside the selected validator", wallet["exclusion"])
+        self.assertTrue(coinbase["premises"]["authored_assumptions"])
+        self.assertEqual(wallet["definition_status"]["kind"], "excluded")
+        self.assertFalse(wallet["operations"])
+        self.assertIn("operation:encoding:zip216-jubjub-rejection", wallet["owner_operations"])
+        self.assertIsNotNone(wallet["definition_gap"])
+        retroactive = obligations["obligation:zip216:public-retroactive-applicability"]
+        self.assertFalse(retroactive["operations"])
+        self.assertEqual(retroactive["definition_status"]["kind"], "missing")
+        self.assertIsNotNone(retroactive["definition_gap"])
+        direct = obligations["obligation:zip216:direct-sapling-jubjub-encodings"]
+        self.assertEqual(direct["operations"], ["operation:encoding:zip216-jubjub-rejection"])
+        self.assertEqual(direct["definition_status"]["kind"], "abstract-contract")
+        self.assertIsNotNone(direct["definition_gap"])
+        zip208 = obligations["obligation:zip208:target-spacing-by-height"]
+        self.assertEqual(zip208["definition_status"]["kind"], "defined")
+        self.assertEqual(zip208["operations"], ["operation:header:historical-retarget"])
+
+        header = obligations["obligation:nu7:spacing-difficulty-and-testnet-threshold"]
+        self.assertEqual(header["definition_status"]["kind"], "incomplete")
+        self.assertEqual(len(header["unlinked_provision_locators"]), len(header["provisions"]) - 1)
+        self.assertEqual(header["operations"], ["operation:header:nu7-spacing-and-difficulty"])
+        # Looking up another source container under the same obligation cannot
+        # substitute the registered ZIP 259 locator for its ZIP 218 provisions.
+        other_anchor = catalog.view(self.catalog, obligation=header["id"], source="source:zip:zip-0218-md")
+        self.assertFalse(other_anchor["operations"])
+
+
+        scoped = catalog.semantic_inventory.view(
+            self.catalog,
+            catalog.view(self.catalog, obligation="obligation:zip216:wallet-key-import-canonicality", missing=True),
+            selected_claims=self.selected_claims,
+        )
+        self.assertFalse(scoped["operations"])
+        self.assertEqual(
+            scoped["obligations"][0]["id"],
+            "obligation:zip216:wallet-key-import-canonicality",
+        )
+
+    def test_semantics_view_marks_unavailable_selected_statement_metadata(self) -> None:
+        inventory = catalog.semantic_inventory.view(
+            self.catalog,
+            catalog.view(self.catalog, upgrade="NU7"),
+        )
+        difficulty = next(
+            row for row in inventory["operations"]
+            if row["id"] == "operation:header:nu7-spacing-and-difficulty"
+        )
+        logical = difficulty["premises"]["logical"]
+        self.assertTrue(logical)
+        self.assertTrue(all(
+            row["selected_statement"]["status"] == "not_supplied"
+            and row["selected_statement"]["pointer"] == "requirements/current-contract.json#claims"
+            for row in logical
+        ))
+
+    def test_semantics_view_rejects_reused_selected_claim_id(self) -> None:
+        selected_claims = dict(self.selected_claims)
+        claim_id = "claim:header:difficulty-soundness"
+        selected_claims[claim_id] = {
+            **selected_claims[claim_id],
+            "declaration": "Zcash.Header.Historical.retargetBits",
+        }
+        inventory = catalog.semantic_inventory.view(
+            self.catalog,
+            catalog.view(self.catalog, upgrade="NU7"),
+            selected_claims=selected_claims,
+        )
+        difficulty = next(
+            row for row in inventory["operations"]
+            if row["id"] == "operation:header:nu7-spacing-and-difficulty"
+        )
+        statement = next(
+            row["selected_statement"]
+            for row in difficulty["premises"]["logical"]
+            if row["claim"] == claim_id
+        )
+        self.assertEqual(statement["status"], "not_selected")
+        self.assertEqual(statement["pointer"], "requirements/current-contract.json#claims")
+        self.assertIn("does not match authored declaration", statement["reason"])
 
     def test_modeled_upgrade_projection_drives_queries_graph_and_indexes(self) -> None:
         expected = {

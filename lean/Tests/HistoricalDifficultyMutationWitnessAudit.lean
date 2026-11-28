@@ -67,6 +67,7 @@ private def audit (kind : String) (declarationName : Name) (expected : Expr) (so
     ("proposition", .str proposition),
     ("axioms", namesJson axioms),
     ("transitiveModules", namesJson modules),
+    ("sourceClosure", namesJson modules),
     ("sourceIndependent", toJson sourceOnly)
   ]
   IO.println s!"difficulty-witness: {record.compress}"

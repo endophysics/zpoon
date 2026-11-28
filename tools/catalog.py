@@ -38,7 +38,14 @@ DEPENDENCY_KINDS = {"semantic", "composition", "refinement", "primitive"}
 DEPENDENCY_STATUSES = {"resolved", "unresolved"}
 CLAIM_KINDS = {"soundness", "completeness", "equivalence", "projection-fidelity",
                "executable-refinement", "schedule-refinement", "property"}
-OBLIGATION_SUPPORT = {"implemented", "partial", "unknown"}
+THEOREM_ROLE_DIRECTIONS = {
+    "executable_to_source": "forward",
+    "source_to_executable": "converse",
+    "source_property": "none",
+    "representation_property": "none",
+    "schedule_selection_property": "none",
+}
+OBLIGATION_SUPPORT = {"implemented", "partial", "unknown", "excluded"}
 OPERATION_SUPPORT = {"implemented", "partial", "unknown"}
 DISCREPANCY_STATUSES = {"unresolved", "resolved"}
 EXECUTOR_KINDS = {"lean", "native"}
@@ -55,13 +62,13 @@ ASSURANCE_EVIDENCE_KINDS = {
     "accepted_history", "public_parameters",
 }
 ASSURANCE_FIELDS = {
-    "critical", "owner", "provisions", "applicability", "formal_surface",
+    "critical", "owner", "applicability", "formal_surface",
     "operational_comparison", "expected_result_origin", "common_dependencies", "evidence",
     "acceptance_witnesses", "remaining_assumptions", "mutation_coverage", "selector_audit",
 }
 OPERATION_FIELDS = {
-    "id", "rule", "subject", "revision", "upgrades", "definition_scope", "definition",
-    "executors", "claims", "support", "unknown_gaps", "assurance", "transaction_formats",
+    "id", "rule", "subject", "revision", "upgrades", "definition_scope", "application_conditions", "definition",
+    "executors", "claims", "support", "unknown_gaps", "provisions", "assurance", "transaction_formats",
     "exclusion",
 }
 PROTOCOL_HEADING = re.compile(
@@ -131,7 +138,8 @@ def _unique_ids(rows: Iterable[dict[str, Any]], kind: str, errors: list[str]) ->
 
 def _validate_fact_shape(model: dict[str, Any], errors: list[str]) -> None:
     _require(model.get("schema_version") == 1, "requirements model schema_version must be 1", errors)
-    for field in ("sources", "rules", "obligations", "reviewed_obligations", "operations", "scenarios", "discrepancies"):
+    for field in ("sources", "rules", "obligations", "reviewed_obligations", "operations", "scenarios",
+                  "discrepancies", "theorem_roles"):
         _require(isinstance(model.get(field), list), f"requirements model {field} must be an array", errors)
     for field in ("sources", "rules", "obligations", "operations", "scenarios", "discrepancies"):
         if isinstance(model.get(field), list):
@@ -521,6 +529,12 @@ def _validate_obligations(
                  f"obligation {obligation_id} lacks subject", errors)
         _require(obligation.get("support") in OBLIGATION_SUPPORT,
                  f"obligation {obligation_id} has invalid support state", errors)
+        exclusion = obligation.get("exclusion")
+        if obligation.get("support") == "excluded":
+            _require(isinstance(exclusion, str) and exclusion,
+                     f"excluded obligation {obligation_id} requires an exclusion", errors)
+        elif exclusion is not None:
+            _require(False, f"non-excluded obligation {obligation_id} cannot declare an exclusion", errors)
         _require(isinstance(obligation.get("scope"), str) and obligation["scope"],
                  f"obligation {obligation_id} lacks scope", errors)
         _require(isinstance(obligation.get("unknown_gaps"), list),
@@ -606,31 +620,17 @@ def _validate_assurance_anchor(root: Path, value: Any, label: str, errors: list[
                  f"{label} anchor is missing: {path_value}#{anchor}", errors)
 
 
-def _validate_assurance(
-    root: Path,
+def _validate_operation_provisions(
     operation_id: str,
     operation: dict[str, Any],
     rule: dict[str, Any],
     obligations: dict[str, dict[str, Any]],
     errors: list[str],
 ) -> None:
-    assurance = operation.get("assurance")
-    if assurance is None:
+    if "provisions" not in operation and "assurance" not in operation:
         return
-    prefix = f"operation {operation_id} assurance"
-    _require(isinstance(assurance, dict), f"{prefix} must be an object", errors)
-    if not isinstance(assurance, dict):
-        return
-    required = ASSURANCE_FIELDS - {"selector_audit"}
-    _require(required <= assurance.keys() <= ASSURANCE_FIELDS, f"{prefix} has unknown or missing fields", errors)
-    _require(assurance.get("critical") is True, f"{prefix} must mark its operation critical", errors)
-    owner = assurance.get("owner")
-    _require(isinstance(owner, str) and owner == rule.get("owner"),
-             f"{prefix} owner must match rule owner", errors)
-    _require(isinstance(assurance.get("applicability"), str) and assurance["applicability"],
-             f"{prefix} lacks applicability", errors)
-
-    bindings = assurance.get("provisions")
+    prefix = f"operation {operation_id}"
+    bindings = operation.get("provisions")
     _require(isinstance(bindings, list) and bindings, f"{prefix} has no provision binding", errors)
     seen_bindings: set[tuple[str, str]] = set()
     source_rules = {rule["id"]}
@@ -652,15 +652,40 @@ def _validate_assurance(
                      f"{binding_label} lacks a pinned provision locator", errors)
             if isinstance(obligation_id, str) and isinstance(locator, str):
                 _require((obligation_id, locator) not in seen_bindings,
-                         f"{binding_label} repeats an assurance provision binding", errors)
+                         f"{binding_label} repeats an operation provision binding", errors)
                 seen_bindings.add((obligation_id, locator))
                 obligation = obligations.get(obligation_id)
                 if obligation is not None:
+                    _require("exclusion" not in obligation,
+                             f"{binding_label} cannot represent an excluded obligation", errors)
                     _require(not source_rules.isdisjoint(obligation.get("rules", [])),
                              f"{binding_label} is not owned by {rule['id']} or a declared dependency", errors)
                     _require(any(provision.get("locator") == locator
                                  for provision in obligation.get("provisions", [])),
                              f"{binding_label} does not bind an existing pinned provision", errors)
+
+def _validate_assurance(
+    root: Path,
+    operation_id: str,
+    operation: dict[str, Any],
+    rule: dict[str, Any],
+    errors: list[str],
+) -> None:
+    assurance = operation.get("assurance")
+    if assurance is None:
+        return
+    prefix = f"operation {operation_id} assurance"
+    _require(isinstance(assurance, dict), f"{prefix} must be an object", errors)
+    if not isinstance(assurance, dict):
+        return
+    required = ASSURANCE_FIELDS - {"selector_audit"}
+    _require(required <= assurance.keys() <= ASSURANCE_FIELDS, f"{prefix} has unknown or missing fields", errors)
+    _require(assurance.get("critical") is True, f"{prefix} must mark its operation critical", errors)
+    owner = assurance.get("owner")
+    _require(isinstance(owner, str) and owner == rule.get("owner"),
+             f"{prefix} owner must match rule owner", errors)
+    _require(isinstance(assurance.get("applicability"), str) and assurance["applicability"],
+             f"{prefix} lacks applicability", errors)
 
     formal = assurance.get("formal_surface")
     _require(isinstance(formal, dict), f"{prefix} formal_surface must be an object", errors)
@@ -868,6 +893,9 @@ def _validate_operations(
                  f"operation {operation_id} lacks subject", errors)
         _require(isinstance(operation.get("definition_scope"), str) and operation["definition_scope"],
                  f"operation {operation_id} lacks definition_scope", errors)
+        if "application_conditions" in operation:
+            _require(isinstance(operation["application_conditions"], str) and operation["application_conditions"],
+                     f"operation {operation_id} has malformed application_conditions", errors)
         _require(isinstance(operation.get("revision"), str) and operation["revision"],
                  f"operation {operation_id} lacks a rule revision", errors)
         upgrades = operation.get("upgrades")
@@ -930,10 +958,67 @@ def _validate_operations(
             for claim_id in claims:
                 _require(claim_id in claim_ids, f"operation {operation_id} points to missing claim {claim_id}", errors)
         if rule_id in rules:
-            _validate_assurance(root, operation_id, operation, rules[rule_id], obligations, errors)
-        if rule_id in rules:
+            _validate_operation_provisions(operation_id, operation, rules[rule_id], obligations, errors)
+            _validate_assurance(root, operation_id, operation, rules[rule_id], errors)
             by_rule[rule_id].append(operation)
     return by_rule
+def _validate_theorem_roles(
+    rows: Any,
+    rules: dict[str, dict[str, Any]],
+    operations: list[dict[str, Any]],
+    errors: list[str],
+) -> None:
+    """Require explicit, operation-scoped theorem direction and predicate roles."""
+    if not isinstance(rows, list):
+        return
+    operation_by_id = {operation["id"]: operation for operation in operations
+                       if isinstance(operation.get("id"), str)}
+    expected = {
+        (operation["id"], claim)
+        for operation in operations
+        if isinstance(operation.get("id"), str) and isinstance(operation.get("claims"), list)
+        for claim in operation["claims"] if isinstance(claim, str)
+    }
+    pairs: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
+    for index, row in enumerate(rows):
+        label = f"theorem role {index}"
+        _require(isinstance(row, dict), f"{label} must be an object", errors)
+        if not isinstance(row, dict):
+            continue
+        _require(set(row) == {"operation", "claim", "role", "direction", "source_predicates",
+                              "executable_predicates"}, f"{label} has unknown or missing fields", errors)
+        operation_id = row.get("operation")
+        claim_id = row.get("claim")
+        role = row.get("role")
+        direction = row.get("direction")
+        _require(isinstance(operation_id, str) and operation_id in operation_by_id,
+                 f"{label} has an unknown operation", errors)
+        _require(isinstance(claim_id, str) and (operation_id, claim_id) in expected,
+                 f"{label} has a claim not registered by its operation", errors)
+        _require(role in THEOREM_ROLE_DIRECTIONS, f"{label} has an unknown role", errors)
+        _require(direction == THEOREM_ROLE_DIRECTIONS.get(role),
+                 f"{label} direction does not match its role", errors)
+        if isinstance(operation_id, str) and isinstance(claim_id, str):
+            pairs.add((operation_id, claim_id))
+            key = (operation_id, claim_id, str(direction))
+            _require(key not in seen, f"{label} repeats an operation claim direction", errors)
+            seen.add(key)
+        source_predicates = row.get("source_predicates")
+        executable_predicates = row.get("executable_predicates")
+        for field, predicates in (("source", source_predicates), ("executable", executable_predicates)):
+            _require(isinstance(predicates, list) and all(isinstance(value, str) and value.startswith("Zcash.")
+                     for value in predicates) and len(predicates) == len(set(predicates)),
+                     f"{label} has malformed {field} predicates", errors)
+        if role in {"executable_to_source", "source_to_executable"}:
+            _require(bool(source_predicates) and bool(executable_predicates),
+                     f"{label} executable/source role requires both predicate sides", errors)
+        elif role in {"source_property", "representation_property"}:
+            _require(not executable_predicates,
+                     f"{label} source-only role cannot name an executable predicate", errors)
+    _require(pairs == expected, "theorem roles must register exactly every operation claim", errors)
+
+
 
 
 def _validate_neutral_campaign(scenario: dict, obligations: set[str], errors: list[str]) -> None:
@@ -989,6 +1074,7 @@ def _validate_model_links(
     obligations: list[dict[str, Any]],
     reviewed_obligations: list[str],
     operations: list[dict[str, Any]],
+    theorem_roles: list[dict[str, Any]],
     scenarios: list[dict[str, Any]],
     discrepancies: list[dict[str, Any]],
     execution_profiles: dict[str, dict[str, Any]],
@@ -1105,6 +1191,7 @@ def _validate_model_links(
     _validate_reviewed_obligations(reviewed_obligations, obligation_by_id, errors)
     operations_by_rule = _validate_operations(root, rule_by_id, obligation_by_id, claim_ids, operations,
                                               canonical_upgrades, errors)
+    _validate_theorem_roles(theorem_roles, rule_by_id, operations, errors)
     case_obligations = set(rule_by_id) | set(obligation_by_id) | {op["id"] for op in operations if "id" in op}
     for rule in rules:
         rule["operations"] = operations_by_rule.get(rule["id"], [])
@@ -1138,6 +1225,15 @@ def _validate_model_links(
         if isinstance(families, list):
             _require(all(isinstance(family, str) and family for family in families), f"scenario {scenario_id} has malformed required family", errors)
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
+        if scenario_id == "scenario:nu7-historical-composition":
+            pin = scenario.get("difficulty_vectors_sha256")
+            _require(selector == "configured-regtest-nu7" and isinstance(families, list)
+                     and "semantics-exact-difficulty-vectors" in families and isinstance(pin, str)
+                     and bool(re.fullmatch(r"[0-9a-f]{64}", pin)),
+                     f"scenario {scenario_id} requires a sealed exact difficulty vector inventory", errors)
+        else:
+            _require("difficulty_vectors_sha256" not in scenario,
+                     f"scenario {scenario_id} cannot claim the configured NU7 difficulty vector inventory", errors)
         _require(not any(field in scenario for field in ("status", "observation", "observed", "passed", "results")), f"scenario {scenario_id} must not manufacture execution status", errors)
         _require(isinstance(scenario.get("domains"), list) and scenario["domains"], f"scenario {scenario_id} has no domains", errors)
         _validate_upgrades(scenario.get("upgrades"), f"scenario {scenario_id}", upgrade_order, errors)
@@ -1199,17 +1295,18 @@ def load(root: Path) -> dict[str, Any]:
     if not isinstance(model, dict):
         raise CatalogError("requirements model must be an object")
     _validate_fact_shape(model, errors)
+    profiles = _execution_profiles(root, errors)
     source_configs = model.get("sources") if isinstance(model.get("sources"), list) else []
     sources = _enumerate_sources(root, source_configs, errors)
     rules = model.get("rules") if isinstance(model.get("rules"), list) else []
     obligations = model.get("obligations") if isinstance(model.get("obligations"), list) else []
     reviewed_obligations = model.get("reviewed_obligations") if isinstance(model.get("reviewed_obligations"), list) else []
     operations = model.get("operations") if isinstance(model.get("operations"), list) else []
+    theorem_roles = model.get("theorem_roles") if isinstance(model.get("theorem_roles"), list) else []
     scenarios = model.get("scenarios") if isinstance(model.get("scenarios"), list) else []
     discrepancies = model.get("discrepancies") if isinstance(model.get("discrepancies"), list) else []
-    profiles = _execution_profiles(root, errors)
-    _validate_model_links(root, sources, rules, obligations, reviewed_obligations, operations, scenarios,
-                          discrepancies, profiles, canonical_upgrades, errors)
+    _validate_model_links(root, sources, rules, obligations, reviewed_obligations, operations, theorem_roles,
+                          scenarios, discrepancies, profiles, canonical_upgrades, errors)
     deployments = _semantics_deployments(root, profiles, errors)
     _require(model.get("historical_primitives") == native_semantics.INVENTORY_PATH.as_posix(),
              "requirements model must select the historical primitive inventory", errors)
@@ -1229,6 +1326,7 @@ def load(root: Path) -> dict[str, Any]:
         "operations": operations,
         "scenarios": scenarios,
         "discrepancies": discrepancies,
+        "theorem_roles": theorem_roles,
         "historical_primitives": historical_primitives,
         "semantics_backlog": backlog,
         "semantics_deployments": deployments,
@@ -1460,15 +1558,14 @@ def graph(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                 edge(executor_id, operation["id"], "operation_executor")
             for claim_id in operation["claims"]:
                 edge(claim_id, operation["id"], "operation_claim")
+            for binding in operation.get("provisions", []):
+                edge(binding["obligation"], operation["id"], "operation_provision", locator=binding["locator"])
             assurance = operation.get("assurance")
             if isinstance(assurance, dict):
                 assurance_id = f"assurance:{operation['id']}"
                 node(assurance_id, "assurance", critical=assurance["critical"], owner=assurance["owner"],
                      applicability=assurance["applicability"])
                 edge(assurance_id, operation["id"], "assures_operation")
-                for binding in assurance["provisions"]:
-                    edge(binding["obligation"], assurance_id, "assurance_provision",
-                         locator=binding["locator"])
                 for declaration in assurance["formal_surface"]["predicates"]:
                     declaration_id = f"declaration:{declaration}"
                     node(declaration_id, "lean_declaration", declaration=declaration)
@@ -1564,9 +1661,25 @@ def view(
                     selected.add(child)
                     queue.append(child)
         rules = [rule for rule in rules if rule["id"] in selected]
+    owner_ids = None
+    exact_operation_ids = None
     if source is not None or obligation is not None:
-        owned = {rule["id"] for row in selected_obligations for rule in row["owners"]["rules"]}
-        rules = [rule for rule in rules if rule["id"] in owned]
+        owner_ids = {rule["id"] for row in selected_obligations for rule in row["owners"]["rules"]}
+        selected_bindings = {
+            (row["id"], provision["locator"])
+            for row in selected_obligations
+            for provision in row["provisions"]
+            if source is None or provision["container"] == source
+        }
+        exact_operations = [
+            operation for rule in rules for operation in rule["operations"]
+            if (upgrade is None or upgrade in _effective_upgrades(operation["upgrades"], canonical_upgrades))
+            and any((binding["obligation"], binding["locator"]) in selected_bindings
+                    for binding in operation.get("provisions", []))
+        ]
+        exact_operation_ids = {operation["id"] for operation in exact_operations}
+        included = owner_ids | {operation["rule"] for operation in exact_operations}
+        rules = [rule for rule in rules if rule["id"] in included]
     rule_ids = {rule["id"] for rule in rules}
     obligations = [
         row for row in selected_obligations
@@ -1587,8 +1700,14 @@ def view(
     )
     if source is not None:
         source_ids.add(source)
-    operations = [operation for rule in rules for operation in rule["operations"]
-                  if upgrade is None or upgrade in _effective_upgrades(operation["upgrades"], canonical_upgrades)]
+    operations = [
+        operation for rule in rules for operation in rule["operations"]
+        if upgrade is None or upgrade in _effective_upgrades(operation["upgrades"], canonical_upgrades)
+    ]
+    owner_operations = [operation for operation in operations
+                        if owner_ids is None or operation["rule"] in owner_ids]
+    if exact_operation_ids is not None:
+        operations = [operation for operation in operations if operation["id"] in exact_operation_ids]
     if upgrade is not None:
         by_rule = defaultdict(list)
         for operation in operations:
@@ -1604,6 +1723,7 @@ def view(
         "upgrade_identities": [identity_by_label[upgrade]] if upgrade is not None else [],
         "rules": rules,
         "operations": operations,
+        "owner_operations": owner_operations,
         "sources": sources,
         "obligations": obligations,
         "scenarios": scenarios,

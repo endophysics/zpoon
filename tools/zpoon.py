@@ -320,7 +320,13 @@ def main() -> int:
                                                                          source=args.source, obligation=args.obligation,
                                                                          affected=args.affected, missing=args.missing)
             if args.semantics:
-                result = semantic_inventory.view(model, result)
+                selected = integrity.read_contract(CONTRACT) if CONTRACT.is_file() else None
+                digest = selected["digest"] if selected is not None else None
+                if args.expected_contract_digest not in (None, digest):
+                    raise ValueError("selected contract disagrees with the independent expected digest")
+                claims = {row["id"]: row for row in selected["claims"]} if selected is not None else None
+                result = semantic_inventory.view(model, result, selected_claims=claims)
+                result["selected_contract_sha256"] = digest
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         if args.command == "docs":

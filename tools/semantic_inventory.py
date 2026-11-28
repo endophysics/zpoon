@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 
-FORWARD = frozenset({"soundness", "equivalence", "projection-fidelity", "executable-refinement", "schedule-refinement"})
-CONVERSE = frozenset({"completeness", "equivalence"})
 
 
 def backlog(rows: Any, rule_ids: set[str]) -> list[dict]:
@@ -30,9 +28,10 @@ def backlog(rows: Any, rule_ids: set[str]) -> list[dict]:
     return rows
 
 
-def _claims(rows: Iterable[dict], kinds: frozenset[str], direction: str) -> dict:
-    selected = [claim for claim in rows if claim["kind"] in kinds]
-    return {"claims": selected, "gap": None if selected else f"No selected {direction} theorem for this operation."}
+def _claims(rows: Iterable[dict], direction: str) -> dict:
+    selected = [claim for claim in rows if claim["role"]["direction"] == direction]
+    label = "forward refinement" if direction == "forward" else "converse refinement"
+    return {"claims": selected, "gap": None if selected else f"No selected {label} theorem for this operation."}
 
 
 def _definition(operation: dict) -> dict:
@@ -59,13 +58,79 @@ def _evidence(scenarios: list[dict], assurance: dict) -> dict:
         registered[evidence["kind"]].append(evidence)
     return dict(registered)
 
+SELECTED_CLAIMS_POINTER = "requirements/current-contract.json#claims"
 
-def view(model: dict, selected: dict | None = None) -> dict:
-    """Resolve claims only at their registered operation scope, not owner-wide.
 
-    Provision and operation associations are navigation, not coverage proofs.
-    Applicability from execution profiles describes registered evidence deployments;
-    it is not a theorem that they or any other network have accepted ancestry.
+def _selected_statement(claim: Mapping[str, Any], selected_claims: Mapping[str, dict] | None) -> dict:
+    """Expose only statement data from the selected, already-elaborated contract."""
+    claim_id = claim["id"]
+    if selected_claims is None:
+        return {
+            "status": "not_supplied",
+            "pointer": SELECTED_CLAIMS_POINTER,
+            "reason": "No selected contract claim map was supplied to this projection.",
+        }
+    selected = selected_claims.get(claim_id)
+    if not isinstance(selected, Mapping):
+        return {
+            "status": "not_present",
+            "pointer": SELECTED_CLAIMS_POINTER,
+            "reason": "This authored claim is not present in the selected contract.",
+        }
+    if selected.get("declaration") != claim["declaration"]:
+        return {
+            "status": "not_selected",
+            "pointer": SELECTED_CLAIMS_POINTER,
+            "reason": (
+                f"Selected declaration {selected.get('declaration')!r} does not match "
+                f"authored declaration {claim['declaration']!r}."
+            ),
+        }
+    premises = selected.get("premises")
+    dependencies = selected.get("statement_dependencies")
+    if not isinstance(premises, list) or not isinstance(dependencies, list):
+        return {
+            "status": "malformed",
+            "pointer": SELECTED_CLAIMS_POINTER,
+            "reason": "The selected claim lacks elaborated premise or dependency metadata.",
+        }
+    return {
+        "status": "selected",
+        "pointer": SELECTED_CLAIMS_POINTER,
+        "premises": premises,
+        "statement_dependencies": dependencies,
+    }
+
+
+def _logical_premises(projected_claims: Iterable[dict]) -> list[dict]:
+    """Keep theorem binders distinct from application and primitive assumptions."""
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for claim in projected_claims:
+        claim_id = claim["id"]
+        if claim_id in seen:
+            continue
+        seen.add(claim_id)
+        rows.append({
+            "claim": claim_id,
+            "declaration": claim["declaration"],
+            "authored_scope": claim["scope"],
+            "selected_statement": claim["selected_statement"],
+        })
+    return rows
+
+
+def view(
+    model: dict,
+    selected: dict | None = None,
+    *,
+    selected_claims: Mapping[str, dict] | None = None,
+) -> dict:
+    """Resolve only authored operation scopes, theorem roles, and provision links.
+
+    Rule ownership is navigation: it neither associates a provision with every
+    operation nor supplies a theorem premise.  The role registry, rather than
+    theorem names or legacy claim kinds, determines every refinement direction.
     """
     scope = model if selected is None else selected
     rules = {row["id"]: row for row in scope["rules"]}
@@ -74,34 +139,59 @@ def view(model: dict, selected: dict | None = None) -> dict:
     sources = {row["id"]: row for row in model["sources"]}
     labels = [row["label"] for row in model["upgrade_identities"]]
     deployment_index = model["semantics_deployments"]
-    obligation_ids = defaultdict(list)
-    provision_index = {row["id"]: row["provisions"] for row in scope["obligations"]}
-    by_rule = defaultdict(list)
+    primitive_assumptions = {
+        assumption["kind"]: assumption["id"]
+        for assumption in model["historical_primitives"]["shared"]["assumptions"]
+    }
+
+    roles_by_operation = defaultdict(list)
+    for role in model["theorem_roles"]:
+        roles_by_operation[role["operation"]].append(role)
+
+    owner_obligations = defaultdict(list)
     for row in scope["obligations"]:
         for owner in row["rules"]:
-            obligation_ids[owner].append(row["id"])
+            owner_obligations[owner].append(row["id"])
+    by_rule = defaultdict(list)
+    exact_links = defaultdict(list)
     operations = []
     for operation in scope["operations"]:
         rule = rules[operation["rule"]]
         assurance = operation.get("assurance", {})
+        application_conditions = assurance.get(
+            "applicability",
+            operation.get("application_conditions", operation["definition_scope"]),
+        )
+        formats = operation.get("transaction_formats")
         applicable = labels if operation["upgrades"] == ["all"] else operation["upgrades"]
         linked = [scenarios[name] for name in rule["scenarios"] if name in scenarios and
                   ("all" in scenarios[name]["upgrades"] or not set(applicable).isdisjoint(scenarios[name]["upgrades"]))]
         evidenced_deployments = [deployment_index[name] for name in dict.fromkeys(s.get("selector") for s in linked)
                                  if name in deployment_index]
-        selected_claims = [claims[claim] for claim in operation["claims"]]
+        projected_claims = [
+            {
+                **claims[role["claim"]],
+                "role": role,
+                "selected_statement": _selected_statement(claims[role["claim"]], selected_claims),
+            }
+            for role in roles_by_operation[operation["id"]]
+        ]
         lean = [row["declaration"] for row in operation["executors"] if row["kind"] == "lean"]
         native = [row for row in operation["executors"] if row["kind"] == "native"]
         definition = _definition(operation)
-        formats = operation.get("transaction_formats")
+        bindings = operation.get("provisions", [])
         by_rule[rule["id"]].append(operation["id"])
+        for binding in bindings:
+            exact_links[binding["obligation"]].append({
+                "operation": operation["id"],
+                "locator": binding["locator"],
+                "definition": definition,
+            })
         operations.append({
             "id": operation["id"], "rule": rule["id"], "subject": operation["subject"],
-            "obligations": obligation_ids[rule["id"]],
-            "provisions": assurance.get("provisions") or [
-                {"obligation": identifier, "locator": provision["locator"]}
-                for identifier in obligation_ids[rule["id"]] for provision in provision_index[identifier]
-            ],
+            "obligations": list(dict.fromkeys(binding["obligation"] for binding in bindings)),
+            "owner_obligations": owner_obligations[rule["id"]],
+            "provisions": bindings,
             "pin_locators": [sources[name]["locator"] for name in rule["source_refs"]],
             "applicability": {"revision": operation["revision"], "era_labels": applicable,
                               "transaction_formats": {
@@ -109,28 +199,83 @@ def view(model: dict, selected: dict | None = None) -> dict:
                                   "listed" if formats else "not-format-specific",
                                   "versions": formats,
                               },
-                              "conditions": assurance.get("applicability", operation["definition_scope"]),
+                              "conditions": application_conditions,
                               "registered_evidence_deployments": evidenced_deployments},
             "semantics": definition,
             "execution": {"lean": lean, "native": native,
                           "gap": None if lean or native else "No selected implementation for this operation."},
-            "refinement": {"forward": _claims(selected_claims, FORWARD, "forward refinement"),
-                           "converse": _claims(selected_claims, CONVERSE, "converse refinement")},
-            "properties": [c for c in selected_claims if c.get("properties") or c["kind"] == "property"],
-            "external_premises": list(dict.fromkeys([*rule["native_premises"], *assurance.get("remaining_assumptions", [])])),
+            "refinement": {"forward": _claims(projected_claims, "forward"),
+                           "converse": _claims(projected_claims, "converse")},
+            "properties": [claim for claim in projected_claims if claim["role"]["direction"] == "none"],
+            "premises": {
+                "logical": _logical_premises(projected_claims),
+                "application": application_conditions,
+                "application_assumption_refs": (
+                    [primitive_assumptions["projection"]] if native else []
+                ),
+                "primitive": (
+                    {
+                        "correctness": [primitive_assumptions["native-truth"]],
+                        "realizability": [primitive_assumptions["completeness"]],
+                    } if native else {}
+                ),
+                "authored_assumptions": assurance.get("remaining_assumptions", []),
+                "owner_navigation": rule["native_premises"],
+                "evidence_limits": {
+                    "operation": operation["unknown_gaps"],
+                    "primitive": [
+                        primitive_assumptions[kind]
+                        for kind in ("availability", "independence")
+                    ] if native else [],
+                },
+            },
             "shared_dependencies": assurance.get("common_dependencies", []),
             "evidence": _evidence(linked, assurance),
             "remaining_work": operation["unknown_gaps"],
             "discrepancies": rule.get("discrepancies", []),
         })
-    obligations = [{
-        "id": row["id"], "subject": row["subject"], "provisions": row["provisions"],
-        "normative_scope": row["scope"], "rules": row["rules"],
-        "operations": [name for owner in row["rules"] for name in by_rule.get(owner, ())],
-        "definition_gap": None if any(owner in by_rule for owner in row["rules"])
-        else "No scoped operation is registered for this provision in the selected view.",
-        "remaining_work": row["unknown_gaps"],
-    } for row in scope["obligations"]]
+
+    obligations = []
+    for row in scope["obligations"]:
+        links = exact_links[row["id"]]
+        linked_locators = {link["locator"] for link in links}
+        missing_locators = [provision["locator"] for provision in row["provisions"]
+                            if provision["locator"] not in linked_locators]
+        definitions = [link["definition"] for link in links]
+        if "exclusion" in row:
+            definition_status = {"kind": "excluded", "scope": row["exclusion"]}
+            definition_gap = f"Excluded from this catalog scope: {row['exclusion']}"
+        elif not links:
+            definition_status = {"kind": "missing", "scope": row["scope"]}
+            definition_gap = (
+                "No exact operation-to-provision link is registered for this obligation; "
+                "rule-owner navigation is reported separately and does not credit it."
+            )
+        elif missing_locators:
+            definition_status = {"kind": "incomplete", "scope": row["scope"],
+                                 "missing_locators": missing_locators}
+            definition_gap = "No exact operation link is registered for every pinned provision."
+        elif any(definition["kind"] == "missing" for definition in definitions):
+            definition_status = {"kind": "missing", "scope": row["scope"]}
+            definition_gap = "A linked operation has no selected definition."
+        elif any(definition["kind"] == "abstract-contract" for definition in definitions):
+            definition_status = {"kind": "abstract-contract", "scope": row["scope"]}
+            definition_gap = "Linked operations use an abstract contract rather than a concrete definition."
+        else:
+            definition_status = {"kind": "defined", "scope": row["scope"]}
+            definition_gap = None
+        obligations.append({
+            "id": row["id"], "subject": row["subject"], "support": row["support"],
+            "exclusion": row.get("exclusion"), "provisions": row["provisions"],
+            "normative_scope": row["scope"], "rules": row["rules"],
+            "operations": list(dict.fromkeys(link["operation"] for link in links)),
+            "owner_operations": [name for owner in row["rules"] for name in by_rule.get(owner, ())],
+            "provision_links": links,
+            "unlinked_provision_locators": missing_locators,
+            "definition_status": definition_status,
+            "definition_gap": definition_gap,
+            "remaining_work": row["unknown_gaps"],
+        })
     result = {
         "operations": operations, "obligations": obligations,
         "rules": [{"id": rule["id"], "applicable_eras": labels if rule["upgrades"] == ["all"] else rule["upgrades"],
@@ -152,18 +297,23 @@ def _cell(text: str) -> str:
 
 
 def _theorems(claims: list[dict]) -> str:
-    return "; ".join(f"`{claim['declaration']}` ({_cell(claim['scope'])})" for claim in claims) or "—"
+    return "; ".join(
+        f"`{claim['declaration']}` ({claim['role']['role'].replace('_', ' ')}; "
+        f"authored scope: {_cell(claim['scope'])})"
+        for claim in claims
+    ) or "—"
 
 
 def render(model: dict) -> list[str]:
     inventory = view(model)
     lines = ["", "## Semantics and refinement", "",
              "Use `query --semantics` with the usual filters for exact provisions, evidence deployments, "
-             "operation applicability, declared external premises, and proof scopes. Era labels are not ancestry claims. "
-             "A missing format annotation does not mean all formats are covered.", "",
-             "Forward and converse columns describe only the named theorem's scope. A scoped equivalence can "
-             "appear in both without establishing completeness of a larger transition. A dash means no selected theorem. "
-             "Required evidence is a plan, not a passing observation.", "",
+             "operation applicability, selected-contract theorem binders, separately named application/primitive/evidence "
+             "limits, and authored proof scopes. Era labels are not ancestry claims. A missing format annotation does "
+             "not mean all formats are covered.", "",
+             "Forward and converse columns come only from the operation-scoped role registry. A scoped equivalence can "
+             "appear in both without establishing completeness of a larger transition. Source, representation, and "
+             "schedule properties remain in the final column. Required evidence is a plan, not a passing observation.", "",
              "| Operation | Source and execution | Forward | Converse | Properties |", "|---|---|---|---|---|"]
     for row in inventory["operations"]:
         definition = row["semantics"]
@@ -173,7 +323,9 @@ def render(model: dict) -> list[str]:
         execution = " / ".join(kind.title() for kind in implementations) or "absent"
         forward, converse = row["refinement"]["forward"]["claims"], row["refinement"]["converse"]["claims"]
         properties = "; ".join(
-            f"`{prop}`" for prop in sorted({prop for claim in row["properties"] for prop in claim.get("properties", [])})
+            f"`{claim['declaration']}` ({claim['role']['role'].replace('_', ' ')}; "
+            f"authored scope: {_cell(claim['scope'])})"
+            for claim in row["properties"]
         ) or "—"
         lines.append(f"| `{row['id']}` | {source}; execution: {execution} | "
                      f"{_theorems(forward)} | {_theorems(converse)} | {properties} |")

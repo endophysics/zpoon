@@ -8,6 +8,125 @@
     {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
+  "theorem_roles": [
+    {"operation":"operation:transparent:coinbase-layout","claim":"claim:transaction:coinbase-layout-acceptance","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.CoinbaseLayoutSpec"],"executable_predicates":["Zcash.Transaction.checkCoinbaseLayout"]},
+    {"operation":"operation:transparent:coinbase-layout","claim":"claim:transaction:coinbase-layout-acceptance","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.CoinbaseLayoutSpec"],"executable_predicates":["Zcash.Transaction.checkCoinbaseLayout"]},
+    {"operation":"operation:transparent:seeded-preparation","claim":"claim:transparent:seeded-prepare","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Seeded.SelectedPreparedPlan"],"executable_predicates":["Zcash.Validation.Seeded.prepare"]},
+    {"operation":"operation:transparent:seeded-preparation","claim":"claim:transparent:seeded-prepare","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Seeded.SelectedPreparedPlan"],"executable_predicates":["Zcash.Validation.Seeded.prepare"]},
+    {"operation":"operation:encoding:zip216-jubjub-rejection","claim":"claim:validation:historical-step","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":[]},
+    {"operation":"operation:sapling:historical-coinbase-plaintext","claim":"claim:validation:historical-step","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":["Zcash.Validation.Historical.finalizePrepared"]},
+    {"operation":"operation:validation:historical-nullifier-uniqueness","claim":"claim:validation:historical-nullifier-uniqueness","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceNullifierDomain"],"executable_predicates":["Zcash.Validation.Historical.uniqueNullifiers"]},
+    {"operation":"operation:validation:historical-nullifier-uniqueness","claim":"claim:validation:historical-nullifier-uniqueness","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceNullifierDomain"],"executable_predicates":["Zcash.Validation.Historical.uniqueNullifiers"]},
+    {"operation":"operation:validation:historical-raw-step","claim":"claim:validation:historical-step","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:offline-preparation","claim":"claim:validation:offline-prepare","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Offline.Preparation"],"executable_predicates":["Zcash.Validation.Offline.prepare"]},
+    {"operation":"operation:validation:offline-preparation","claim":"claim:validation:offline-prepare","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Offline.Preparation"],"executable_predicates":["Zcash.Validation.Offline.prepare"]},
+    {"operation":"operation:upgrades:effective-selection","claim":"claim:upgrades:select-upgrade-spec","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Network.UpgradeInterval"],"executable_predicates":["Zcash.Network.selectUpgrade"]},
+    {"operation":"operation:transparent:seeded-completion","claim":"claim:transparent:seeded-finalize","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Seeded.SelectedAcceptedTransitionSpec"],"executable_predicates":["Zcash.Validation.Seeded.finalize"]},
+    {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:commit-cas","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Seeded.CommitSpec"],"executable_predicates":["Zcash.Chain.Seeded.checkCommit"]},
+    {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:commit-cas","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Chain.Seeded.CommitSpec"],"executable_predicates":["Zcash.Chain.Seeded.checkCommit"]},
+    {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:undo-parent","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Seeded.UndoSpec"],"executable_predicates":[]},
+    {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:undo-generation","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Seeded.UndoSpec"],"executable_predicates":[]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-soundness","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-completeness","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-determinism","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":[]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-invalid-target","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":[]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:median-order-statistic","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceMedian"],"executable_predicates":["Zcash.Validation.Historical.median"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:signed-truncation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceTruncQuotient"],"executable_predicates":["Zcash.Header.Historical.truncDiv"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-cache-semantics","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.recent"],"executable_predicates":[]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-full-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-full-history","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
+    {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-cache-capacity","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceAveragingWindow","Zcash.Header.Historical.historicalHeaderCapacity"],"executable_predicates":[]},
+    {"operation":"operation:validation:historical-ancestry","claim":"claim:validation:historical-ancestry","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:validation:offline-completion","claim":"claim:validation:offline-receipts","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Offline.ReceiptsFrom"],"executable_predicates":["Zcash.Validation.Offline.finalize"]},
+    {"operation":"operation:orchard:historical-nu5-state","claim":"claim:orchard:historical-bundle","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Orchard.Historical.SourceBundle"],"executable_predicates":["Zcash.Pools.Orchard.Historical.validBundle"]},
+    {"operation":"operation:orchard:historical-nu5-state","claim":"claim:orchard:historical-bundle","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Orchard.Historical.SourceBundle"],"executable_predicates":["Zcash.Pools.Orchard.Historical.validBundle"]},
+    {"operation":"operation:orchard:historical-nu5-state","claim":"claim:orchard:historical-installed-effects","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceOrchardEffects"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
+    {"operation":"operation:commitments:nu5-prior-root","claim":"claim:commitments:nu5-parent-before-reset","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceOrchardEpochCommitmentBeforeReset"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
+    {"operation":"operation:validation:nu5-continuous","claim":"claim:validation:historical-step","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu5-continuous","claim":"claim:validation:historical-ancestry","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu6-deployment","claim":"claim:upgrades:historical-nu6-interval","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.PolicySelection"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:accounting:nu6-exact-claim","claim":"claim:accounting:nu6-claim-correspondence","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedCoinbaseClaim"],"executable_predicates":["Zcash.Validation.Historical.checkedCoinbaseClaim"]},
+    {"operation":"operation:accounting:nu6-exact-claim","claim":"claim:accounting:nu6-funding-derivation","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.sourceActiveFundingObligations"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu6-direct-funding","claim":"claim:funding:nu6-payment-matching","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceFundingSatisfied"],"executable_predicates":["Zcash.Validation.Historical.fundingSatisfied"]},
+    {"operation":"operation:accounting:historical-checked-pool-prefix","claim":"claim:accounting:historical-pool-fold","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourcePreparedFold"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:accounting:historical-checked-pool-prefix","claim":"claim:accounting:historical-pool-prefix","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceBlockPoolPrefix"],"executable_predicates":[]},
+    {"operation":"operation:accounting:historical-checked-pool-install","claim":"claim:accounting:historical-pool-install","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceInstalledPoolAmounts"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
+    {"operation":"operation:validation:nu6-continuous","claim":"claim:historical:nu6-tracked-ledger","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu6-continuous","claim":"claim:historical:nu6-monetary-history","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu61-deployment","claim":"claim:upgrades:historical-nu61-interval","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.PolicySelection"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:upgrades:nu62-deployment","claim":"claim:upgrades:historical-nu62-interval","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.PolicySelection"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:upgrades:nu62-deployment","claim":"claim:upgrades:historical-nu62-activation-policy","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.Policy"],"executable_predicates":["Zcash.Upgrades.Historical.policy"]},
+    {"operation":"operation:upgrades:nu7-deployment","claim":"claim:upgrades:nu7-selected-deployment","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Network.Historical.validNu7Parameters"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:upgrades:nu7-deployment","claim":"claim:upgrades:nu7-source-era-selection","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.sourceEraAt"],"executable_predicates":["Zcash.Upgrades.Historical.eraAt"]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:nu7-active-at-source","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceNu7ActiveAt"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:nu7-spacing-source","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceTargetSpacing"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:nu7-window-source","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceAveragingWindow"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:nu7-testnet-delay-source","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceTestnetMinimumDifficultyDelay"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-soundness","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-completeness","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-determinism","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-invalid-target","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-cache-semantics","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.recent"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-full-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-full-history","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
+    {"operation":"operation:header:nu7-spacing-and-difficulty","claim":"claim:header:difficulty-cache-capacity","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceAveragingWindow","Zcash.Header.Historical.historicalHeaderCapacity"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-retained-context","claim":"claim:header:nu7-header-retention","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Historical.retainHeaders"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-retained-context","claim":"claim:header:nu7-retention-content","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Historical.retainHeaders"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-retained-context","claim":"claim:header:nu7-context-selection","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.RetargetAncestors"],"executable_predicates":[]},
+    {"operation":"operation:header:nu7-retained-context","claim":"claim:header:nu7-short-threshold-height","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.DifficultyContext.WellSized"],"executable_predicates":[]},
+    {"operation":"operation:transaction:nu7-v4-retirement-and-budgets","claim":"claim:transaction:nu7-shielded-budget-refinement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Upgrades.Historical.SourceNu7ShieldedBudget"],"executable_predicates":["Zcash.Upgrades.Historical.checkNu7ShieldedBudget"]},
+    {"operation":"operation:transaction:nu7-v4-retirement-and-budgets","claim":"claim:transaction:nu7-modern-no-joinsplits","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.validBranch"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-aggregate-fee-contribution","claim":"claim:accounting:nu7-fee-split","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.sourceNsmChange"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-parent-reserve-reissuance","claim":"claim:accounting:nu7-additional-parent-reserve","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.sourceNsmChange"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-parent-reserve-reissuance","claim":"claim:accounting:nu7-nsm-payout-domain","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.nsmAdditionalSubsidy"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-parent-reserve-reissuance","claim":"claim:accounting:nu7-nsm-seed-handoff","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.nsmLogicalReserve"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-nsm-refinement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Accounting.Historical.SourceNsmTransition"],"executable_predicates":["Zcash.Accounting.Historical.checkedNsmTransition"]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-reserve-delta","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.sourceNsmChange"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-reserve-conservation","role":"source_property","direction":"none","source_predicates":["Zcash.Accounting.Historical.sourceNsmChange"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-nsm-installation","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-stored-reserve-recurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-logical-reserve-recurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-source-step-conservation","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-source-ledger-conservation","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-executable-reserve-installation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.Prepared"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:accounting:nu7-reserve-conservation","claim":"claim:accounting:nu7-rejected-reserve-nonmutation","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.Worker"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:historical-nu7-unsupported","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.PolicySelection"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:source-admission-supported-era","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:source-admission-before-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:no-source-admission-at-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:no-source-transition-at-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceBlockTransition"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:no-source-raw-transition-at-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:source-history-before-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-net-deferred","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedDeferredNetChange"],"executable_predicates":["Zcash.Validation.Historical.checkedDeferredNetChange"]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-claim-stages","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedCoinbaseClaim"],"executable_predicates":["Zcash.Validation.Historical.checkedCoinbaseClaimAndDelta"]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-claim-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-source-pre-debit","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceDeferredPreDebit"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-public-predecessor-reserve","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PublicNu61ReserveSchedule"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-public-debit","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.publicNu61Activation"],"executable_predicates":[]},
+    {"operation":"operation:accounting:nu61-output-occurrences","claim":"claim:funding:nu61-output-occurrences","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceFundingSatisfied"],"executable_predicates":["Zcash.Validation.Historical.fundingSatisfied"]},
+    {"operation":"operation:orchard:nu61-temporary-restriction","claim":"claim:orchard:nu61-temporary-restriction","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Network.Historical.SourceOrchardRestriction"],"executable_predicates":["Zcash.Network.Historical.orchardActionsDisabled"]},
+    {"operation":"operation:orchard:nu61-temporary-restriction","claim":"claim:orchard:nu61-temporary-restriction","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Network.Historical.SourceOrchardRestriction"],"executable_predicates":["Zcash.Network.Historical.orchardActionsDisabled"]},
+    {"operation":"operation:orchard:nu61-temporary-restriction","claim":"claim:orchard:nu62-restriction-end","role":"source_property","direction":"none","source_predicates":["Zcash.Network.Historical.orchardActionsDisabled"],"executable_predicates":[]},
+    {"operation":"operation:orchard:nu62-proof-length","claim":"claim:orchard:nu62-proof-length-arithmetic","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Orchard.Historical.SourceCanonicalProofLength"],"executable_predicates":["Zcash.Pools.Orchard.Historical.canonicalProofLengthValid"]},
+    {"operation":"operation:orchard:nu62-proof-length","claim":"claim:orchard:nu62-proof-length-arithmetic","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Orchard.Historical.SourceCanonicalProofLength"],"executable_predicates":["Zcash.Pools.Orchard.Historical.canonicalProofLengthValid"]},
+    {"operation":"operation:orchard:nu62-proof-length","claim":"claim:orchard:nu62-proof-length-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:commitments:nu61-contextual-transition","claim":"claim:commitments:nu5-parent-before-reset","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceOrchardEpochCommitmentBeforeReset"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
+    {"operation":"operation:validation:nu61-continuous","claim":"claim:historical:nu61-tracked-ledger","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu61-continuous","claim":"claim:historical:nu61-monetary-history","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:validation:nu62-continuous","claim":"claim:historical:nu62-accepted-transaction-context","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceTransactionContext"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu62-continuous","claim":"claim:historical:nu62-accepted-checked-claim","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedCoinbaseClaim"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu62-continuous","claim":"claim:historical:source-prepared-ledger","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:validation:nu62-continuous","claim":"claim:historical:nu62-interpreted-history","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu63-deployment","claim":"claim:upgrades:historical-nu63-interval","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.PolicySelection"],"executable_predicates":["Zcash.Upgrades.Historical.selectAt"]},
+    {"operation":"operation:transaction:nu63-v6-structure","claim":"claim:historical:nu63-accepted-transaction-format","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceTransaction"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:orchard:nu63-restrictions-and-circuit","claim":"claim:historical:nu63-orchard-nonincrease","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
+    {"operation":"operation:pool:ironwood-historical","claim":"claim:historical:nu63-ironwood-installation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceIronwoodEffects"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
+    {"operation":"operation:accounting:nu63-six-coordinate","claim":"claim:historical:nu63-six-coordinate-ledger","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-initialization","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.GenesisOrigin"],"executable_predicates":[]},
+    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-zero-ledger","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.trackedLedgerValue"],"executable_predicates":[]},
+    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-history-monetary","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:nu63-interpreted-history","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]}
+  ],
   "sources": [
     {
       "id": "source-config:protocol-sections",
@@ -178,7 +297,10 @@
         {"id": "claim:header:difficulty-determinism", "declaration": "Zcash.Header.Historical.sourceDifficulty_deterministic", "kind": "property", "properties": ["determinism"], "subject": "two source outcomes coincide by unique context, order statistics and signed quotients", "scope": "Source relation on any supplied chronology; does not call the calculator."},
         {"id": "claim:header:difficulty-invalid-target", "declaration": "Zcash.Header.Historical.sourceDifficulty_invalid_target", "kind": "property", "properties": ["failure-domain"], "subject": "an invalid compact target in a selected normal retarget window yields no result", "scope": "Normal retarget only; fixed, Testnet-gap, and early thresholds have a separate limit rule."},
         {"id": "claim:header:median-order-statistic", "declaration": "Zcash.Header.Historical.median_source", "kind": "soundness", "subject": "insertion-sort median implements the upper order statistic", "scope": "Any finite list of timestamps, with zero for empty; no monotonic timestamps premise."},
-        {"id": "claim:header:signed-truncation", "declaration": "Zcash.Header.Historical.truncDiv_source", "kind": "soundness", "subject": "signed executable division satisfies the source quotient/remainder condition", "scope": "Positive divisor and any signed numerator, including negative damping differences."}
+        {"id": "claim:header:signed-truncation", "declaration": "Zcash.Header.Historical.truncDiv_source", "kind": "soundness", "subject": "signed executable division satisfies the source quotient/remainder condition", "scope": "Positive divisor and any signed numerator, including negative damping differences."},
+        {"id": "claim:header:difficulty-cache-semantics", "declaration": "Zcash.Header.Historical.sourceDifficulty_recent_iff", "kind": "property", "properties": ["cache-preservation"], "subject": "the last 113 ancestors preserve every source difficulty outcome on the full supplied chronology", "scope": "The candidate's averaging window plus the eleven-record median window fits capacity. Preserves the last parent, strict gap, short threshold, target sample and both median samples, including absent results and non-monotonic timestamps."},
+        {"id": "claim:header:difficulty-full-history", "declaration": "Zcash.Header.Historical.DifficultyInput.calculate_derivedFrom_iff", "kind": "equivalence", "subject": "the retained calculator equals a result exactly when full-history source difficulty allows that result", "scope": "Supplied complete chronology with DerivedFrom cache provenance and room for the selected target and older median windows; includes some and none. No premise of accepted ancestry, native correctness, or successful calculation."},
+        {"id": "claim:header:difficulty-cache-capacity", "declaration": "Zcash.Header.Historical.validDeployment_sourceAveragingWindow_fits_capacity", "kind": "property", "properties": ["representation-capacity"], "subject": "validated deployments have room for the selected averaging window and eleven older timestamps", "scope": "Any candidate height in a profile satisfying validDeployment; the required inherited window is 17, the NU7 window is 102, and the cache has room for either plus eleven."}
       ],
       "native_premises": ["Accepted original-header chronology and projection are separate premises. Equihash and native target conformance are not derived from the pure calculator."],
       "discrepancies": ["discrepancy:historical-short-history-difficulty", "discrepancy:nu7-short-window-threshold"],
@@ -892,7 +1014,7 @@
       "owner": "Zcash.Validation.Historical", "domain": "validation", "upgrades": ["NU6.2"],
       "source_refs": ["source:zip:zip-0200-rst", "source:zip:zip-0221-rst", "source:zip:zip-0225-rst", "source:zip:zip-0244-rst", "source:zip:zip-0257-md", "source:protocol:blockchain", "source:protocol:txnconsensus"],
       "depends_on": [{"rule": "rule:validation:historical-nu61-composition", "kind": "composition", "status": "resolved"}, {"rule": "rule:orchard:nu62-proof-length", "kind": "composition", "status": "resolved"}, {"rule": "rule:orchard:nu62-circuit", "kind": "composition", "status": "resolved"}, {"rule": "rule:commitments:merkle-and-history", "kind": "composition", "status": "resolved"}, {"rule": "rule:encoding:zip256-production-decoder", "kind": "composition", "status": "resolved"}],
-      "spec": ["Zcash.Validation.Historical.SourceBlockAdmission", "Zcash.Validation.Historical.SourceReceiptCompletion", "Zcash.Chain.Historical.SourceLedgerDelta", "Zcash.Chain.Historical.SourceAcceptedHistory"],
+      "spec": ["Zcash.Validation.Historical.SourceBlockAdmission", "Zcash.Validation.Historical.SourceReceiptCompletion", "Zcash.Chain.Historical.SourceLedgerDelta", "Zcash.Chain.Historical.SourcePreparedStep", "Zcash.Chain.Historical.SourceAcceptedHistory"],
       "exec": ["Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.finalizePrepared"],
       "claims": [
         {"id": "claim:historical:nu62-accepted-transaction-context", "declaration": "Zcash.Chain.Historical.acceptedStep_transaction_context", "kind": "soundness", "subject": "every included transaction retains the height-selected source Orchard length rule on acceptance", "scope": "Accepted steps from the retained parent, including coinbase; it introduces no new premise on proof length or amounts."},
@@ -1266,7 +1388,8 @@
       "id": "obligation:zip216:wallet-key-import-canonicality",
       "subject": "Imported Sapling payment addresses and full viewing keys must reject non-canonical, non-prime-order, and specified zero-point encodings",
       "scope": "Wallet key and address import is outside the selected validator and has no executable qualification lane.",
-      "support": "unknown",
+      "support": "excluded",
+      "exclusion": "Wallet key and address import is outside the selected validator; transaction-byte rejection is navigation only and cannot provide this provision.",
       "unknown_gaps": ["No wallet key/address import implementation or test is selected; this provision is explicitly not represented by transaction-byte rejection."],
       "provisions": [{"container": "source:zip:zip-0216-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0216.rst", "line_start": 164, "line_end": 184, "locator": "atlas/source/zcash-zips-source/zips/zip-0216.rst:164-184", "digest": "fe53bca721563bcc3e24bf56566be917f4af5b3d3e5aae8ef327c2a66ee61762"}],
       "rules": ["rule:encoding:canonical-bytes"]
@@ -1941,14 +2064,14 @@
       "unknown_gaps": [],
       "revision": "projected-null-prevout-layout",
       "upgrades": ["all"],
+      "provisions": [
+        {"obligation": "obligation:transparent:coinbase-null-prevout-shape", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4479-4479"},
+        {"obligation": "obligation:transparent:coinbase-first-transaction", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4480-4480"},
+        {"obligation": "obligation:transparent:no-later-null-prevout", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14201"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Pools.Transparent",
-        "provisions": [
-          {"obligation": "obligation:transparent:coinbase-null-prevout-shape", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4479-4479"},
-          {"obligation": "obligation:transparent:coinbase-first-transaction", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4480-4480"},
-          {"obligation": "obligation:transparent:no-later-null-prevout", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14201"}
-        ],
         "applicability": "Every modeled block view. This is layout only, before contextual UTXO, maturity, amount, or script rules.",
         "formal_surface": {
           "predicates": ["Zcash.Transaction.CoinbaseLayoutSpec"],
@@ -1992,12 +2115,12 @@
       "unknown_gaps": ["Preparation equivalence is not whole-block acceptance completeness."],
       "revision": "configured-seeded-nu5",
       "upgrades": ["NU5"],
+      "provisions": [
+        {"obligation": "obligation:transparent:non-null-prevout-unique-prior-utxo", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14202-14203"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Pools.Transparent",
-        "provisions": [
-          {"obligation": "obligation:transparent:non-null-prevout-unique-prior-utxo", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14202-14203"}
-        ],
         "applicability": "Configured NU5 seeded footprints only, with supplied parent state and ordered candidate transactions.",
         "formal_surface": {
           "predicates": ["Zcash.Pools.Transparent.PreparationEnvelope"],
@@ -2042,12 +2165,12 @@
       "unknown_gaps": ["The selected policy does not establish the source-wide maturity rule."],
       "revision": "configured-seeded-nu5",
       "upgrades": ["NU5"],
+      "provisions": [
+        {"obligation": "obligation:transparent:coinbase-transparent-output-maturity", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14204-14208"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Pools.Transparent",
-        "provisions": [
-          {"obligation": "obligation:transparent:coinbase-transparent-output-maturity", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14204-14208"}
-        ],
         "applicability": "The configured NU5 seeded policy over a supplied coinbase UTXO; it excludes public-network and whole-history maturity claims.",
         "formal_surface": {
           "predicates": ["Zcash.Pools.Transparent.MaturityPolicy"],
@@ -2088,6 +2211,12 @@
       "executors": [{"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn project("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn sapling("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn sapling_coinbase_recovery("}],
       "claims": ["claim:validation:historical-step"],
       "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:zip216:direct-sapling-jubjub-encodings", "locator": "atlas/source/zcash-zips-source/zips/zip-0216.rst:103-114"},
+        {"obligation": "obligation:zip216:recovered-sapling-recipient", "locator": "atlas/source/zcash-zips-source/zips/zip-0216.rst:116-128"},
+        {"obligation": "obligation:zip216:recovered-sapling-recipient", "locator": "atlas/source/zcash-zips-source/zips/zip-0216.rst:240-259"},
+        {"obligation": "obligation:zip216:small-order-field-rejection", "locator": "atlas/source/zcash-zips-source/zips/zip-0216.rst:141-162"}
+      ],
       "unknown_gaps": ["Canonical point decoding, RedJubjub validity, and ciphertext decryption are native premises; the controls do not justify ZIP 216's public-history retroactive MAY."],
       "revision": "configured-historical-nu5",
       "upgrades": ["NU5"]
@@ -2117,14 +2246,14 @@
       "claims": ["claim:validation:historical-nullifier-uniqueness"],
       "support": "partial",
       "unknown_gaps": ["Synthetic V4 comparisons establish uniqueness-component behavior only, not original-byte decoding or full transaction validity."],
+      "provisions": [
+        {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4440-4452"},
+        {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "vendor/zebra/zebra-consensus/src/transaction/check.rs:382-415"},
+        {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "vendor/zebra/zebra-consensus/src/transaction.rs:900-920"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Validation.Historical",
-        "provisions": [
-          {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:4440-4452"},
-          {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "vendor/zebra/zebra-consensus/src/transaction/check.rs:382-415"},
-          {"obligation": "obligation:validation:historical-nullifier-namespaces", "locator": "vendor/zebra/zebra-consensus/src/transaction.rs:900-920"}
-        ],
         "applicability": "Sprout and Sapling are disjoint wherever Sapling is applicable, including Sapling through Canopy. Orchard is separately applicable from NU5, including actions with disabled spends.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceNullifierDomain"],
@@ -2244,11 +2373,15 @@
       "revision": "historical-before-nu7",
       "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [],
-      "definition_scope": "Candidate-height spacing and expected compact difficulty on chronological retained parent records, including empty/short histories, Testnet's strict gap, and fixed Regtest.",
+      "definition_scope": "Candidate-height spacing and expected compact difficulty on supplied chronological parent records, including empty/short histories, Testnet's strict gap, and fixed Regtest. Full-history refinement assumes cache provenance and the checked capacity bound.",
+      "application_conditions": "Using this pure selected-history relation for a real block additionally requires faithful header projection and authenticated chronological parent ancestry; supplied records and cache provenance are not thereby authenticated.",
       "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.SourceDifficulty"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}],
-      "claims": ["claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target", "claim:header:median-order-statistic", "claim:header:signed-truncation"],
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}, {"kind": "lean", "declaration": "Zcash.Header.Historical.DifficultyInput.calculate"}],
+      "claims": ["claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target", "claim:header:median-order-statistic", "claim:header:signed-truncation", "claim:header:difficulty-cache-semantics", "claim:header:difficulty-full-history", "claim:header:difficulty-cache-capacity"],
       "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:zip208:target-spacing-by-height", "locator": "atlas/source/zcash-zips-source/zips/zip-0208.rst:98-114"}
+      ],
       "unknown_gaps": ["Supplied-record authenticity, native target agreement outside checked cases, and Equihash verification remain separate."]
     },
     {
@@ -2393,12 +2526,12 @@
       "claims": ["claim:commitments:nu5-parent-before-reset"],
       "support": "partial",
       "unknown_gaps": ["ZIP-244 and ZIP-221 digest calculations remain external."],
+      "provisions": [
+        {"obligation": "obligation:nu5:parent-history-before-reset", "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-193"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Commitments",
-        "provisions": [
-          {"obligation": "obligation:nu5:parent-history-before-reset", "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-193"}
-        ],
         "applicability": "NU5 and NU6 activation candidates with a supplied accepted parent history; the candidate commits before the new epoch is installed.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceOrchardEpochCommitmentBeforeReset"],
@@ -2447,13 +2580,13 @@
       "claims": ["claim:upgrades:historical-nu6-interval"],
       "support": "partial",
       "unknown_gaps": ["Selection does not establish a public deployment, P2P compatibility, or full NU6 validation."],
+      "provisions": [
+        {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:45-58"},
+        {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:66-66"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Upgrades",
-        "provisions": [
-          {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:45-58"},
-          {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:66-66"}
-        ],
         "applicability": "An ordered next-height NU6 candidate in the bounded profile or a scoped public-parameter query; it is not peer-protocol validation.",
         "formal_surface": {
           "predicates": ["Zcash.Network.UpgradeInterval"],
@@ -2503,14 +2636,14 @@
       "claims": ["claim:accounting:nu6-claim-correspondence", "claim:accounting:nu6-funding-derivation"],
       "support": "partial",
       "unknown_gaps": ["This does not attest that every supplied transaction or parent state came from public chain history."],
+      "provisions": [
+        {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-0236.rst:95-96"},
+        {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:183-213"},
+        {"obligation": "obligation:nu6:deferred-recipient-balance-and-no-payout", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:153-181"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Accounting",
-        "provisions": [
-          {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-0236.rst:95-96"},
-          {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:183-213"},
-          {"obligation": "obligation:nu6:deferred-recipient-balance-and-no-payout", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:153-181"}
-        ],
         "applicability": "NU6 through the configured pre-NU6.1 cutoff, after deriving fee total, subsidy, and deferred contribution from candidate and context.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceCoinbaseClaim"],
@@ -2561,13 +2694,13 @@
       "claims": ["claim:funding:nu6-payment-matching"],
       "support": "partial",
       "unknown_gaps": ["Output projection fidelity remains a native premise; extra coinbase outputs are permitted."],
+      "provisions": [
+        {"obligation": "obligation:nu6:direct-funding-output-distinctness", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:361-378"},
+        {"obligation": "obligation:nu6:funding-rates-periods-and-public-recipients", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:131-203"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Validation.Historical",
-        "provisions": [
-          {"obligation": "obligation:nu6:direct-funding-output-distinctness", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:361-378"},
-          {"obligation": "obligation:nu6:funding-rates-periods-and-public-recipients", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:131-203"}
-        ],
         "applicability": "NU6 Revision 1 active direct streams only. Deferred recipients create balance contributions and must not be matched as direct outputs.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceFundingSatisfied"],
@@ -2616,13 +2749,13 @@
       "claims": [],
       "support": "partial",
       "unknown_gaps": ["No all-era chain-pool proof or ZIP 256 verification result is claimed."],
+      "provisions": [
+        {"obligation": "obligation:nu6:inherited-chain-value-pool-and-zip256-boundary", "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:69-120"},
+        {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14162-14178"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Accounting",
-        "provisions": [
-          {"obligation": "obligation:nu6:inherited-chain-value-pool-and-zip256-boundary", "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:69-120"},
-          {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14162-14178"}
-        ],
         "applicability": "NU6 coinbase-value derivation and claim intermediates only; later ZIP 256 deployment clauses remain out of scope.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.sourceCoinbaseOutputValue"],
@@ -2669,13 +2802,13 @@
       "claims": ["claim:accounting:historical-pool-fold", "claim:accounting:historical-pool-prefix"],
       "support": "partial",
       "unknown_gaps": ["The paired amount-component probes do not verify cryptographic bundles or exhibit public ancestry."],
+      "provisions": [
+        {"obligation": "obligation:zebra:checked-block-pool-prefix", "locator": "vendor/zebra/zebra-chain/src/block.rs:326-354"},
+        {"obligation": "obligation:zebra:checked-block-pool-prefix", "locator": "vendor/zebra/zebra-chain/src/transaction.rs:690-757"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Validation.Historical",
-        "provisions": [
-          {"obligation": "obligation:zebra:checked-block-pool-prefix", "locator": "vendor/zebra/zebra-chain/src/block.rs:326-354"},
-          {"obligation": "obligation:zebra:checked-block-pool-prefix", "locator": "vendor/zebra/zebra-chain/src/transaction.rs:690-757"}
-        ],
         "applicability": "Only Zebra-compatible deployments at Canopy or later through NU6. Earlier and zcashd-only intervals intentionally retain their separate rules.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceBlockPoolPrefix"],
@@ -2734,13 +2867,13 @@
       "claims": ["claim:accounting:historical-pool-install"],
       "support": "partial",
       "unknown_gaps": ["No bound on global supply or on all supported and unsupported historical intervals is inferred."],
+      "provisions": [
+        {"obligation": "obligation:zebra:checked-block-pool-installation", "locator": "vendor/zebra/zebra-chain/src/value_balance.rs:358-383"},
+        {"obligation": "obligation:zebra:checked-block-pool-installation", "locator": "vendor/zebra/zebra-state/src/service/non_finalized_state/chain.rs:2439-2453"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Validation.Historical",
-        "provisions": [
-          {"obligation": "obligation:zebra:checked-block-pool-installation", "locator": "vendor/zebra/zebra-chain/src/value_balance.rs:358-383"},
-          {"obligation": "obligation:zebra:checked-block-pool-installation", "locator": "vendor/zebra/zebra-state/src/service/non_finalized_state/chain.rs:2439-2453"}
-        ],
         "applicability": "The same Zebra-compatible Canopy-through-NU6 deployment interval, after the signed fold and exactly one deferred contribution.",
         "formal_surface": {
           "predicates": ["Zcash.Validation.Historical.SourceInstalledPoolAmounts"],
@@ -2797,14 +2930,14 @@
       "claims": ["claim:historical:nu6-tracked-ledger", "claim:historical:nu6-monetary-history"],
       "support": "partial",
       "unknown_gaps": ["No public ancestry, complete cryptographic proof, fork choice, or full-node validity claim."],
+      "provisions": [
+        {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:45-58"},
+        {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-0236.rst:95-96"},
+        {"obligation": "obligation:nu6:direct-funding-output-distinctness", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:123-143"}
+      ],
       "assurance": {
         "critical": true,
         "owner": "Zcash.Validation.Historical",
-        "provisions": [
-          {"obligation": "obligation:nu6:deployment-and-branch-context", "locator": "atlas/source/zcash-zips-source/zips/zip-0253.md:45-58"},
-          {"obligation": "obligation:nu6:exact-coinbase-claim", "locator": "atlas/source/zcash-zips-source/zips/zip-0236.rst:95-96"},
-          {"obligation": "obligation:nu6:direct-funding-output-distinctness", "locator": "atlas/source/zcash-zips-source/zips/zip-2001.rst:123-143"}
-        ],
         "applicability": "The bounded configured genesis-derived lane through supported NU6 candidates, conditioned on exact source-bound receipts and named primitive premises.",
         "formal_surface": {
           "predicates": ["Zcash.Chain.Historical.SourceLedgerDelta"],
@@ -2891,11 +3024,15 @@
       "upgrades": ["NU7"],
       "transaction_formats": [],
       "definition_scope": "Use the candidate successor, never cache capacity or a candidate-supplied claimed height, to choose the 25-second/102-header rules and the Testnet-only strict 450-second exception. The relational and executable outcomes include malformed inputs without admitting unsupported deployments.",
+      "application_conditions": "Using this pure candidate-successor calculation for a real block additionally requires faithful header projection and authenticated chronological parent ancestry; the candidate successor, never cache capacity or a claimed height, selects the 25-second/102-header and Testnet-only strict 450-second rules.",
       "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.SourceDifficulty"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}],
-      "claims": ["claim:header:nu7-active-at-source", "claim:header:nu7-spacing-source", "claim:header:nu7-window-source", "claim:header:nu7-testnet-delay-source", "claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target"],
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}, {"kind": "lean", "declaration": "Zcash.Header.Historical.DifficultyInput.calculate"}],
+      "claims": ["claim:header:nu7-active-at-source", "claim:header:nu7-spacing-source", "claim:header:nu7-window-source", "claim:header:nu7-testnet-delay-source", "claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target", "claim:header:difficulty-cache-semantics", "claim:header:difficulty-full-history", "claim:header:difficulty-cache-capacity"],
       "support": "partial",
-      "unknown_gaps": ["Raw header projection, accepted ancestry, Equihash and native target conformance are separate from the pure bidirectional result. The early configured Testnet discrepancy is retained."]
+      "provisions": [
+        {"obligation": "obligation:nu7:spacing-difficulty-and-testnet-threshold", "locator": "atlas/source/zcash-zips-source/zips/zip-0259.md:87-91"}
+      ],
+      "unknown_gaps": ["Raw header projection, accepted ancestry, Equihash and native target conformance are separate from the pure bidirectional result. Configured probes and reference comparisons do not establish public-network behavior; the early configured Testnet discrepancy is retained."]
     },
     {
       "id": "operation:header:nu7-retained-context",
@@ -2905,6 +3042,7 @@
       "upgrades": ["NU7"],
       "transaction_formats": [],
       "definition_scope": "Retain the full 113-header bound even before activation. The normal retarget needs the selected newest targets plus an older median context; the history order is height, not timestamp.",
+      "application_conditions": "Applying the retained context to real headers additionally requires faithful header projection and authenticated chronological ancestry; the cache content and order are supplied rather than an ancestry proof.",
       "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.RetargetAncestors"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.retainHeaders"}, {"kind": "lean", "declaration": "Zcash.Header.Historical.retargetBits"}],
       "claims": ["claim:header:nu7-header-retention", "claim:header:nu7-retention-content", "claim:header:nu7-context-selection", "claim:header:nu7-short-threshold-height"],
@@ -3258,7 +3396,8 @@
       "domains": ["historical", "validation", "transaction", "accounting", "header", "funding", "upgrades", "commitments", "sprout", "sapling", "orchard", "ironwood"],
       "upgrades": ["NU6.3", "NU7"],
       "required_families": ["nu7-profile-and-prefix-provenance", "nu7-native-branch-and-crypto", "nu7-seed-storage-interpretation", "nu7-fee-reserve-accounting", "nu7-reissuance-and-halving", "nu7-header-context-capacity", "nu7-inherited-pools-and-history-reset", "nu7-reject-repair-nonmutation", "nu7-cold-replay", "nu7-public-and-extreme-parameters", "nu7-discriminating-accounting-vectors", "semantics-exact-difficulty-vectors"],
-      "expected": "The opt-in configured deployment retains the H0–479 raw prefix, then accepts genuine branch-bound V5/V6 work across activation, delayed reissuance, and the configured halving. It compares complete interpreted state and retained header context, demonstrates rejection/repair and cold replay, and keeps the seed as one logical reserve. Public and extreme results are supplied-parameter/context probes, not public ancestry. Exact difficulty vectors compare the pure calculator and actual pinned native component, including the scoped H102 disagreement and H103 agreement.",
+      "difficulty_vectors_sha256": "4cf8ca3d9cd3736861393e5f41d3cbb99286adf4124b867d96ad08d4f40e5935",
+      "expected": "The opt-in configured deployment retains the H0–479 raw prefix, then accepts genuine branch-bound V5/V6 work across activation, delayed reissuance, and the configured halving. It compares complete interpreted state and retained header context, demonstrates rejection/repair and cold replay, and keeps the seed as one logical reserve. Public and extreme results are supplied-parameter/context probes, not public ancestry. The sealed exact difficulty inventory binds both observer requests and independently distinguishing median, mean, cap, and compact-representation alternatives, including the scoped H102 disagreement and H103 agreement.",
       "anchors": [{"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_landmarks"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_block_role"}, {"path": "tools/historical_difficulty_vectors.py", "anchor": "verify_fixture"}, {"path": "crates/offline-native/src/historical/difficulty_observer.rs", "anchor": "expected_difficulty_threshold"}]
     },
     {

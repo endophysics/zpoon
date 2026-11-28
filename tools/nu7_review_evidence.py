@@ -12,7 +12,7 @@ from execution import CONTROL_GATES, load_json
 from historical_adversarial import _expect_results, required_operators, settings
 from historical_review_capsule import export_nu7
 from integrity import read_contract
-from observations import fresh_pass, identity, sha256, source_closure
+from observations import canonical_hash, fresh_pass, identity, sha256, source_closure
 from qualification import require
 from zpoon import ROOT, toolchain_identities
 
@@ -165,6 +165,14 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
     expected = {"lean-vectors.json", "native-vectors.json", "lean.json", "zebra.json", "lean.stderr",
                 "zebra.stderr", "lean.argv.json", "zebra.argv.json", "difficulty-comparison.json"}
     require(difficulty.keys() == expected, "incomplete exact difficulty evidence")
+    selection = _one((row for row in model["scenarios"] if row.get("selector") == primary["scenario"]),
+                     "exact difficulty scenario")
+    comparison = load_json(Path(difficulty["difficulty-comparison.json"]["path"]))
+    inventory = comparison["fixtureInventory"]
+    require(comparison["inventorySha256"] == canonical_hash(inventory) == selection["difficulty_vectors_sha256"]
+            and inventory["leanFixtureSha256"] == difficulty["lean-vectors.json"]["sha256"]
+            and inventory["nativeRequestSha256"] == difficulty["native-vectors.json"]["sha256"],
+            "portable difficulty evidence differs from the selected fixture inventory")
     for name, item in sorted(difficulty.items()):
         if not name.endswith(".argv.json") and name != "difficulty-comparison.json":
             _copy(output, f"difficulty/{name}", item, aliases)

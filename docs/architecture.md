@@ -216,13 +216,9 @@ A usable Git checkout adds a revision check; an extraction with the same source
 bytes can query the catalog without Git. Changing relevant source bytes fails
 the pin even without a checkout.
 
-## Next integration boundaries
+## Next semantics boundaries
 
-1. Execute and qualify public NU6 through NU6.3 ancestry separately from parameter probes.
-2. Historical NU7: retain the configured transition evidence and source/executable
-   refinement boundaries for inherited monetary state, difficulty/spacing,
-   action budgets, V4 removal, funding, and NSM accounting.
-3. Durable chain execution (parallel work): atomic persistence, exact restart,
-   undo/reorg, and work-based selection before another large campaign.
-4. Minimal validating node on the same Lean acceptance path, then a repeatable
-   upgrade delivery process that ships rules, proofs, interfaces, and tests.
+Follow the catalog's [dependency-ordered semantic backlog](consensus-coverage.md#remaining-semantic-work-dependency-order)
+or query it with `python3 -B tools/zpoon.py query --semantics --missing`.
+Persistence and networking are host concerns, not prerequisites for the
+remaining pure consensus semantics.

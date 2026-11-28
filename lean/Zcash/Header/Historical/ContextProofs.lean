@@ -22,6 +22,79 @@ theorem reverse_take_recent (history : List α) (width : Nat) :
     history.reverse.take width = (recent history width).reverse := by
   simp [recent, List.reverse_drop, Nat.sub_sub_eq_min, Nat.min_comm]
 
+/-- Taking a narrower chronological suffix after a wider one is the same as
+taking that narrower suffix directly. -/
+theorem recent_recent (history : List α) (inner outer : Nat) (bounded : inner ≤ outer) :
+    recent (recent history outer) inner = recent history inner := by
+  unfold recent
+  rw [List.length_drop, List.drop_drop]
+  congr 1
+  omega
+
+private theorem getLast?_drop_eq {α} (history : List α) (count : Nat)
+    (within : count < history.length) :
+    (history.drop count).getLast? = history.getLast? := by
+  induction history generalizing count with
+  | nil =>
+      simp at within
+  | cons first rest ih =>
+      cases count with
+      | zero => simp
+      | succ count =>
+          cases rest with
+          | nil => simp at within
+          | cons second rest =>
+              simp only [List.length_cons, Nat.succ_lt_succ_iff] at within
+              simpa [List.drop, List.getLast?] using ih count within
+
+/-- A nonempty chronological suffix has the same parent as its source
+history. -/
+theorem recent_getLast?_eq (history : List α) (width : Nat) (positive : 0 < width) :
+    (recent history width).getLast? = history.getLast? := by
+  unfold recent
+  by_cases bounded : history.length ≤ width
+  · rw [Nat.sub_eq_zero_of_le bounded, List.drop_zero]
+  · apply getLast?_drop_eq
+    omega
+
+/-- A suffix bounded beyond the target window is short exactly when its source
+history is short. -/
+theorem recent_length_le_iff (history : List α) (window capacity : Nat)
+    (bounded : window < capacity) :
+    (recent history capacity).length ≤ window ↔ history.length ≤ window := by
+  constructor
+  · intro short
+    rw [recent_length] at short
+    by_cases historyFits : history.length ≤ capacity
+    · simpa [Nat.min_eq_left historyFits] using short
+    · have capacityFits : capacity ≤ history.length := Nat.le_of_not_ge historyFits
+      rw [Nat.min_eq_right capacityFits] at short
+      omega
+  · intro short
+    rw [recent_length]
+    exact Nat.le_trans (Nat.min_le_left _ _) short
+
+/-- Retaining a bounded chronological suffix preserves a following exact
+target window while shortening only its older prefix. -/
+theorem recent_append_window (older sample : List α) (window capacity : Nat)
+    (sampleLength : sample.length = window) (bounded : window ≤ capacity) :
+    recent (older ++ sample) capacity =
+      recent older (capacity - window) ++ sample := by
+  unfold recent
+  simp only [List.length_append, sampleLength]
+  have index : older.length + window - capacity = older.length - (capacity - window) := by
+    omega
+  rw [index, List.drop_append_of_le_length (Nat.sub_le _ _)]
+
+/-- A positive suffix bound cannot erase a nonempty chronology. -/
+theorem recent_ne_nil (history : List α) (width : Nat) (historyNonempty : history ≠ [])
+    (positive : 0 < width) : recent history width ≠ [] := by
+  intro empty
+  have zero : (recent history width).length = 0 := by simp [empty]
+  rw [recent_length] at zero
+  have historyPositive : 0 < history.length := List.length_pos_iff.mpr historyNonempty
+  omega
+
 /-- Array parent lookup agrees with the final member of its chronological list. -/
 theorem array_parent_matches (headers : Array HeaderRecord) :
     headers[headers.size - 1]? = headers.toList.getLast? := by

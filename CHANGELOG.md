@@ -8,6 +8,11 @@
 - Correct the historical selector boundary and expose scoped semantics,
   proof directions, native assumptions, and remaining dependencies from
   the ordinary requirements catalog.
+- Prove full-history difficulty from retained-cache provenance, strengthen exact
+  median and arithmetic probes, and distinguish scoped provision coverage from
+  rule ownership and native/application assumptions.
+- Keep the legacy difficulty calculator in test support and expose the shared
+  Rust/C++ Script interpreter route in the native inventory.
 
 ## NU7
 

@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Tests.HistoricalLegacyDifficulty
 import Zcash.Validation.Historical.Exec
 
 namespace Tests.HistoricalTransitionCases
@@ -266,7 +267,7 @@ private def transitionState (profile : Profile) (parentHeight : Nat) : State :=
 private def transitionBlock (profile : Profile) (before : State) (height : Nat) (policy : Policy) :
     Except String Block := do
   let coinbase ← transitionCoinbase profile height policy
-  let nBits := (Zcash.Header.Historical.expectedBits profile.consensus.pow policy.spacing
+  let nBits := (Tests.HistoricalLegacyDifficulty.expectedLegacyBits profile.consensus.pow policy.spacing
     before.height before.headers fixedBlock.time).getD fixedBlock.nBits
   pure { fixedBlock with
     hash := hashOfLabel "healthy-281"

@@ -9,12 +9,13 @@ from typing import Any, Callable
 
 from historical_difficulty_vectors import (
     canonical_lean_fixture,
+    fixture_inventory_payload,
     lean_vectors,
     observer_command,
     validate_observations,
     write_request,
 )
-from observations import identity
+from observations import canonical_hash, identity
 
 
 FAMILY = "semantics-exact-difficulty-vectors"
@@ -121,6 +122,46 @@ def _row_controls(report: dict[str, Any], bits_field: str, validate: Callable[[d
             raise ValueError(f"difficulty qualification credited a {name} {observer} observation")
     return controls
 
+def _native_context_controls(report: dict[str, Any],
+                             validate: Callable[[dict[str, Any]], object]) -> list[dict[str, str]]:
+    """Prove the ordinary native consumer rejects copied context relabelling."""
+    observations = report.get("observations")
+    require(isinstance(observations, list) and observations and type(observations[0]) is dict,
+            "Zebra difficulty observer has no first row to control")
+    first = observations[0]
+    relabelled = {
+        **first,
+        "selector": {"kind": "public", "network": "regtest"},
+        "selectorType": "public-regtest",
+        "network": "Regtest",
+        "networkSemantics": "regtest",
+    }
+    without_implementation = dict(report)
+    del without_implementation["implementation"]
+    candidates = {
+        "wrong-candidate-height": {
+            **report, "observations": [{**first, "candidateHeight": 1}, *observations[1:]]},
+        "relabeled-network": {
+            **report, "observations": [relabelled, *observations[1:]]},
+        "omitted-implementation": without_implementation,
+        "wrong-bits-rendering": {
+            **report, "observations": [{**first, "bitsHex": "0x00000000"}, *observations[1:]]},
+        "boolean-candidate-height": {
+            **report, "observations": [{**first, "candidateHeight": True}, *observations[1:]]},
+        "float-candidate-time": {
+            **report, "observations": [{**first, "candidateTime": float(first["candidateTime"])},
+                                       *observations[1:]]},
+    }
+    controls = []
+    for name, candidate in candidates.items():
+        try:
+            validate(candidate)
+        except (KeyError, TypeError, ValueError) as error:
+            controls.append({"id": name, "outcome": "behavioral-kill", "diagnostic": str(error)})
+        else:
+            raise ValueError(f"difficulty qualification credited a {name} Zebra observation")
+    return controls
+
 
 def qualify_difficulty_vectors(work: Path, lean: Path, zebra: Path) -> tuple[dict[str, int], dict[str, Any], list[dict], list[dict], list[dict]]:
     """Run the same independently constructed rows through Lean and pinned Zebra."""
@@ -133,6 +174,7 @@ def qualify_difficulty_vectors(work: Path, lean: Path, zebra: Path) -> tuple[dic
     lean_fixture = work / "lean-vectors.json"
     with lean_fixture.open("xb") as stream:
         stream.write(canonical_lean_fixture())
+    lean_input = identity(lean_fixture)
     native_request = work / "native-vectors.json"
     request_sha256 = write_request(native_request)
     native_input = identity(native_request)
@@ -143,15 +185,20 @@ def qualify_difficulty_vectors(work: Path, lean: Path, zebra: Path) -> tuple[dic
     validate_observations(native_report)
     rows = _validate_lean(lean_report, vectors)
     lean_controls = _row_controls(lean_report, "expectedBits", lambda report: _validate_lean(report, vectors), "Lean")
-    native_controls = _row_controls(native_report, "bits", validate_observations, "Zebra")
+    native_controls = [
+        *_row_controls(native_report, "bits", validate_observations, "Zebra"),
+        *_native_context_controls(native_report, validate_observations),
+    ]
     _validate_disagreement(rows)
 
+    inventory = fixture_inventory_payload(lean_input["sha256"], native_input["sha256"])
     receipt = work / "difficulty-comparison.json"
     _write_json(receipt, {
         "schemaVersion": 1,
-        "scope": "provided difficulty contexts; no ancestry claim",
+        "inventorySha256": canonical_hash(inventory),
+        "fixtureInventory": inventory,
         "family": FAMILY,
-        "leanFixture": identity(lean_fixture),
+        "leanFixture": lean_input,
         "nativeRequest": native_input,
         "nativeRequestSha256": request_sha256,
         "lean": {"report": lean_report, "rows": rows},
@@ -162,7 +209,7 @@ def qualify_difficulty_vectors(work: Path, lean: Path, zebra: Path) -> tuple[dic
         "nativeControls": native_controls,
     })
     inputs = [identity(Path(__file__)), identity(Path(__file__).with_name("historical_difficulty_vectors.py")),
-              identity(lean_fixture), native_input]
+              lean_input, native_input]
     evidence = [*lean_evidence, *native_evidence, identity(receipt)]
     binaries = [identity(lean, executable=True), identity(zebra, executable=True)]
     return {FAMILY: len(rows)}, _load(receipt), evidence, inputs, binaries

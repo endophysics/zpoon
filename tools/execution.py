@@ -20,7 +20,9 @@ from historical_nu61_evidence import observe_nu61_accounting_component, qualify_
 from historical_nu62_evidence import NU62_ACTIVATION, qualify_nu62_ledger
 from historical_nu63_evidence import CAPABILITY_CONTROLS, qualify_nu63_ledger
 from historical_nu7_evidence import FUNDING_PROFILE, PRIMARY_PROFILE, qualify_nu7_ledger, qualify_nu7_public_parameters
-from historical_difficulty_qualification import DRIVER as DIFFICULTY_DRIVER, qualify_difficulty_vectors
+from historical_difficulty_qualification import (
+    DRIVER as DIFFICULTY_DRIVER, FAMILY as DIFFICULTY_FAMILY, qualify_difficulty_vectors,
+)
 from historical_policy import (
     MAINNET_PROFILE, qualify_mainnet_funding_profiles, qualify_nu61_policy, qualify_nu61_profiles,
     qualify_nu62_policy, qualify_nu63_policy, qualify_policy,
@@ -59,7 +61,11 @@ CONTROL_SCRIPTS = {
                                "tools/historical_genesis_mutants.py", "lean/Tests/HistoricalGenesisMutationControls.lean",
                                "lean/Tests/HistoricalGenesisFixtures.lean", "lean/Tests/HistoricalGenesisWitnessAudit.lean",
                                "tools/historical_difficulty_mutants.py", "lean/Tests/HistoricalDifficultyMutationControls.lean",
+                               "lean/Tests/HistoricalLegacyDifficulty.lean",
                                "lean/Tests/HistoricalDifficultyMutationFixtures.lean", "lean/Tests/HistoricalDifficultyMutationWitnessAudit.lean",
+                               "lean/Tests/HistoricalDifficultyMutationWitnesses.lean",
+                               "lean/Tests/HistoricalDifficultyMedianMutationControls.lean",
+                               "lean/Tests/HistoricalDifficultyMeanCarryMutationControls.lean",
                                "tools/historical_ironwood_monetary_mutants.py", "tools/historical_ironwood_nullifier_mutants.py",
                                "tools/historical_nu7_accounting_mutants.py", "tools/historical_capture.py",
                                "tools/transition_cases.py", "tools/nullifier_cases.py",
@@ -926,6 +932,10 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                         work / "nu7-difficulty-vectors", worker_dir / DIFFICULTY_DRIVER, canopy))
                 require(all(bound in binaries for bound in difficulty_binaries),
                         "NU7 difficulty observers differ from the bounded executable identities")
+                inventories = [row["difficulty_vectors_sha256"] for row in required
+                               if DIFFICULTY_FAMILY in row["required_families"]]
+                require(len(inventories) == 1 and nu7_difficulty_report.get("inventorySha256") == inventories[0],
+                        "exact difficulty fixture inventory differs from the selected contract")
                 nu7_public.update(difficulty_families)
                 inputs.extend(difficulty_inputs)
                 evidence.extend(difficulty_evidence)

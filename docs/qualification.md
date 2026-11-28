@@ -38,12 +38,15 @@ successor. Keep three claims separate:
 For difficulty, `Zcash.Spec` exposes the chronological `DifficultyContext`
 and relational `SourceDifficulty`; `Zcash.Exec` supplies
 `DifficultyInput.calculate` on the retained array; `Zcash.Proofs` supplies
-soundness, completeness and uniqueness. See the pure
-[downstream examples](../examples/downstream). Height selects the profile's
-spacing and averaging window; the cache stores the last 113 ancestors by
-height, not by timestamp. `WellSized` is a representation condition and
-`DerivedFrom` binds a supplied complete chronology. Neither proves that the
-headers belong to an accepted chain. Deployment admission remains separate.
+soundness, completeness, uniqueness, and the full-history bridge. See the
+pure [downstream examples](../examples/downstream). Height selects the
+profile's spacing and averaging window. `WellSized` describes cache shape;
+`DerivedFrom` binds that cache to a supplied complete chronology. Retaining
+the last 113 headers preserves the exact target window and both medians
+whenever the chosen window plus the eleven-record median window fits. This
+works in height order regardless of timestamp order, including absence
+outcomes. Neither cache provenance nor the pure theorems establish accepted
+ancestry, original-byte fidelity, or deployment admission.
 
 Use the exact difficulty vectors to compare the published source rule with
 pinned Zebra on supplied histories. They retain the configured Testnet H102
@@ -51,6 +54,11 @@ disagreement (source `0x03040000`, Zebra `0x0303e946`) and H103 agreement
 (`0x0303ebaa`). The required H480 histories and public activation heights
 are outside that discrepancy. The component proves no native implementation
 or proof-of-work result.
+The sealed fixture inventory checks that each designated wrong computation
+changes the final compact bits, not just an intermediate. Compiled
+source witnesses construct the chronological retarget directly. Their
+countermodels complement the actual Lean/Zebra observations and are not
+proofs of native implementation correctness.
 
 ## 2. Select the contract
 
@@ -204,7 +212,7 @@ that discrepancy.
 | Q1 capsule semantics | `tests/review_capsule_controls.py` and the ordinary capsule verifier | `controls/catalog-integrity.json`; `controls/review_capsule_controls.log` |
 | Q2 compiled genesis countermodels and required operators | `tools/historical_genesis_mutants.py`, `tools/historical_nu7_accounting_mutants.py`, and the mandatory gate | `compiled-witnesses/`; `campaign-mandatory.json` → `plannedCases`, `cases`, `selectedOperators`, `experiments`, and `evidenceControls` |
 | Source ownership and generic execution-to-source refinement | `tools/integrity.py`; `tests/lean_integrity_mutations.py` exercises the authoritative gate with an `acceptPrepared` alias | `lean-audit.json`; `controls/lean-integrity.json`; `controls/lean_integrity_mutations.log` |
-| Independent difficulty semantics and exact native targets | `SourceDifficulty`, `expectedBitsAt_sound`, `expectedBitsAt_complete`, and the retained-context lemmas; seeded integer vectors and compiled division-order mutations | `difficulty/difficulty-comparison.json`; `compiled-witnesses/difficulty-*/`; `lean-audit.json` |
+| Independent difficulty semantics and exact native targets | `SourceDifficulty`, calculator refinement and the full-history bridge; exact median, rounding and cap probes, and compiled semantic countermodels | `difficulty/difficulty-comparison.json`; `compiled-witnesses/difficulty-*/`; `lean-audit.json` |
 | Historical selector scope and remaining semantic work | `requirements/model.json`; `query --semantics`, `config check`, and `docs --check` | `source/docs/consensus-coverage.md`; independent source/contract identities in the handoff manifest |
 
 The configured seed calculation uses scheduled issuance at H1–479 minus
