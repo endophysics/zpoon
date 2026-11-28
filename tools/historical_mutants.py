@@ -29,6 +29,8 @@ class Operator:
     proof_rejection: ProofRejection | None = None
     proof_only: bool = False
     source_obligation: str | None = None
+    baseline: object = None
+    obligation: str | None = None
 
     @property
     def required_outcome(self) -> str:
@@ -73,11 +75,11 @@ def signed_operators() -> tuple[Operator, ...]:
 SIGNED = signed_operators()
 CLAIMS = (
     Operator("nu6-underclaim-allowed", "monetary", "implementation-only", "policy", "underclaim", (
-        Edit(REWARD, CLAIM, "coinbaseValue + deferredNetChange rules consensus height =\n",
-             "coinbaseValue + deferredNetChange rules consensus height ≤\n"),), height=280, wrong=True),
+        Edit(REWARD, CLAIM, "coinbaseValue + deferredNetChange rules consensus height totalSubsidy =\n",
+             "coinbaseValue + deferredNetChange rules consensus height totalSubsidy ≤\n"),), height=280, wrong=True),
     Operator("pre-nu6-exact-claim", "monetary", "implementation-only", "policy", "underclaim", (
-        Edit(REWARD, CLAIM, "else coinbaseValue ≤ blockSubsidy rules.emission consensus.subsidy height + fees",
-             "else coinbaseValue = blockSubsidy rules.emission consensus.subsidy height + fees"),), height=279, wrong=False),
+        Edit(REWARD, CLAIM, "else coinbaseValue ≤ totalSubsidy + minerFees",
+             "else coinbaseValue = totalSubsidy + minerFees"),), height=279, wrong=False),
     Operator("coinbase-use-precomputed-claim", "monetary", "oracle-expectation", "policy", "signedNegative", (
         Edit("Zcash/Runtime/Historical/PolicyObserver.lean", "private def claim (",
              "  let derived := if inputInRange then coinbaseOutputValue consensus coinbase else none\n",
@@ -133,7 +135,7 @@ POOL = (
         Edit(EXEC, "def blockPoolPrefixInRange (", POOL_SCOPE, POOL_SCOPE.rstrip("\n") + " || true\n"),),
         proof="Zcash.Validation.Historical.StateInvariant", wrong=True,
         proof_rejection=ProofRejection("blockPoolPrefixInRange_source",
-                                       "Zcash/Validation/Historical/StateInvariant.lean:353:", "Type mismatch")),
+                                       "Zcash/Validation/Historical/StateInvariant.lean:355:", "Type mismatch")),
     Operator("pool-prefix-always-in-range", "monetary", "coupled-source-execution", "pool", "overshoot-then-cancel", (
         Edit(EXEC, "def blockPoolPrefixInRange (", POOL_SCOPE, POOL_SCOPE.rstrip("\n") + " || true\n"),
         Edit(STATE_SPEC, "def SourceBlockPoolPrefix (", """  SourceZebraPoolScope profile height →
@@ -159,7 +161,6 @@ _COLLAPSED_PAYMENTS = (
     "        if payments.any (fun prior => prior.recipient == recipient && prior.value == obligation.value) then payments\n"
     "        else { streamId := obligation.streamId, recipient, value := obligation.value } :: payments\n"
 )
-_AT_HEIGHT_SUBSIDY = "    let subsidy := blockSubsidy rules.emission consensus.subsidy height\n"
 _FUNDING_PERIOD = "  | _ => stream.recipients[fundingPeriodIndex consensus stream height]?\n"
 _STREAM_RANGE = "  stream.startHeight ≤ height && height < stream.endHeight\n"
 _MATURE_CHECK = "utxo.originHeight + consensus.subsidy.coinbaseMaturity > height then"
@@ -198,6 +199,121 @@ MONEY = (
            )),
 )
 
+NU7 = (
+    Operator(
+        "nu7-current-fee-reissuance", "monetary", "implementation-only", "nu7",
+        "nu7-current-fee-reissuance",
+        (Edit(
+            AMOUNTS,
+            "def checkedNsmAccounting (",
+            "          checkedNsmResult consensus scheduled fees parentReserve\n",
+            "          checkedNsmResult consensus scheduled fees (parentReserve + nsmFeeContribution fees)\n",
+        ),),
+        wrong={"stage": "nsm-parent-reserve", "outcome": "accepted",
+               "additionalIndependentOfCurrentFees": False},
+        baseline={"stage": "nsm-parent-reserve", "outcome": "accepted",
+                  "additionalIndependentOfCurrentFees": True},
+        obligation="rule:accounting:nu7-parent-reserve-reissuance",
+    ),
+    Operator(
+        "nu7-gross-fee-coinbase", "monetary", "implementation-only", "nu7",
+        "nu7-gross-fee-coinbase",
+        (Edit(
+            AMOUNTS,
+            "def checkedCoinbaseClaimAndDelta (",
+            "    claim := coinbaseClaim rules consensus height totalSubsidy coinbaseValue nsm.minerFees\n",
+            "    claim := coinbaseClaim rules consensus height totalSubsidy coinbaseValue fees\n",
+        ),),
+        wrong={"stage": "nu7-coinbase-entitlement", "outcome": "rejected", "minerFeeEntitled": False},
+        baseline={"stage": "nu7-coinbase-entitlement", "outcome": "accepted", "minerFeeEntitled": True},
+        obligation="rule:accounting:nu7-coinbase-miner-fee-entitlement",
+    ),
+    Operator(
+        "nu7-seed-double-credit", "monetary", "implementation-only", "nu7",
+        "nu7-seed-double-credit",
+        (Edit(
+            AMOUNTS,
+            "def nsmLogicalParentReserve (",
+            "      if height = activation then parameters.initialNsmValueBalance else storedParentReserve\n",
+            "      if height = activation then\n"
+            "        parameters.initialNsmValueBalance + parameters.initialNsmValueBalance\n"
+            "      else storedParentReserve\n",
+        ),),
+        wrong={"stage": "nsm-seed-interpretation", "outcome": "accepted", "seedInstalledExactlyOnce": False},
+        baseline={"stage": "nsm-seed-interpretation", "outcome": "accepted", "seedInstalledExactlyOnce": True},
+        obligation="rule:accounting:nu7-seed-storage-interpretation",
+    ),
+    Operator(
+        "nu7-header-old-window", "header", "implementation-only", "nu7",
+        "nu7-header-window-selection",
+        (Edit(
+            "Zcash/Header/Historical/Exec.lean",
+            "def expectedBitsAt (",
+            "  let window := averagingWindowAt consensus height\n",
+            "  let window := consensus.pow.averagingWindow\n",
+        ),),
+        wrong={"stage": "header-difficulty", "outcome": "accepted", "usesNu7Window": False},
+        baseline={"stage": "header-difficulty", "outcome": "accepted", "usesNu7Window": True},
+        obligation="rule:header:nu7-candidate-window-selection",
+    ),
+    Operator(
+        "nu7-shared-shielded-budget-bypass", "transaction", "coupled-source-execution", "nu7",
+        "nu7-shared-shielded-budget",
+        (
+            Edit(
+                "Zcash/Upgrades/HistoricalShieldedLimits.lean",
+                "def SourceNu7ShieldedBudget (",
+                "        counts.joinSplits = 0 ∧ counts.sharedActions ≤ 330\n",
+                "        counts.joinSplits = 0 ∧ True\n",
+            ),
+            Edit(
+                "Zcash/Upgrades/HistoricalShieldedLimits.lean",
+                "def checkNu7ShieldedBudget (",
+                "      decide (counts.joinSplits = 0) && decide (counts.sharedActions ≤ 330)\n",
+                "      decide (counts.joinSplits = 0) && true\n",
+            ),
+            # Without the shared bound, these same per-pool conclusions follow
+            # from the still-required individual checks, not from redundancy.
+            Edit(
+                "Zcash/Upgrades/HistoricalShieldedLimits.lean",
+                "theorem sourceNu7ShieldedBudget_global_implies_orchardBound (",
+                "  nu7SharedBudget_implies_orchardBound _ accepted.2.2.2.2\n",
+                "  accepted.1\n",
+            ),
+            Edit(
+                "Zcash/Upgrades/HistoricalShieldedLimits.lean",
+                "theorem sourceNu7ShieldedBudget_global_implies_ironwoodBound (",
+                "  nu7SharedBudget_implies_ironwoodBound _ accepted.2.2.2.2\n",
+                "  accepted.2.1\n",
+            ),
+        ),
+        wrong={"stage": "shielded-budget", "outcome": "accepted", "accepted": True},
+        baseline={"stage": "shielded-budget", "outcome": "rejected", "accepted": False},
+        obligation="rule:transactions:nu7-shared-shielded-budget",
+    ),
+    Operator(
+        "nu7-history-reset-omitted", "history", "implementation-only", "nu7",
+        "nu7-history-reset-selection",
+        (Edit(
+            UPGRADE,
+            "def historyResets (",
+            "    (consensus.nu7.isSome && consensus.activations.nu7 = some height)\n",
+            "    false\n",
+        ),),
+        wrong={"stage": "history-reset", "outcome": "accepted", "resetsAtNu7": False},
+        baseline={"stage": "history-reset", "outcome": "accepted", "resetsAtNu7": True},
+        obligation="rule:history:nu7-reset-selection",
+    ),
+    Operator(
+        "nu7-sprout-balance-erasure", "monetary", "implementation-only", "nu7", "nu7-inherited-sprout",
+        (Edit(EXEC, ACCEPT, "      valueBalance := nextSproutBalance\n",
+              "      valueBalance := if prepared.era = .nu7 then 0 else nextSproutBalance\n"),),
+        wrong={"stage": "installed-pools", "outcome": "accepted", "sprout": 0, "issued": 0},
+        baseline={"stage": "installed-pools", "outcome": "accepted", "sprout": 202, "issued": 202},
+        obligation="rule:transaction:nu7-v4-retirement-and-budgets",
+    ),
+)
+
 
 _PREVIOUS_RECIPIENT = "a9140c0bcca02f3cba01a5d7423ac3903d40586399eb87"
 _ROTATED_RECIPIENT = "a91471e1df05024288a00802de81e08c437859586c8787"
@@ -207,25 +323,21 @@ def _direct(stream: int, value: int, script: str) -> dict:
     return {"streamId": stream, "value": value, "recipient": {"kind": "transparent", "scriptPubKey": script}}
 
 
-_SHARE_ASSIGNMENT = "      { streamId := stream.id, recipient, value := fundingShare subsidy stream }\n"
-_ROUNDED_TOGETHER = """      let grouped := consensus.subsidy.fundingStreams.toList.filter fun item =>
-        item.denominator == stream.denominator && fundingStreamActive item height
-      let rate := grouped.foldl (init := (0 : Int)) (fun total item => total + Int.ofNat item.numerator)
-      let sumFloors := (grouped.map (fundingShare subsidy)).sum
-      let residual : Int := if (grouped.head?.map (·.id)) == some stream.id then
-        (subsidy * rate) / stream.denominator - sumFloors else 0
-      { streamId := stream.id, recipient, value := fundingShare subsidy stream + residual }
+_SHARE_ASSIGNMENT = "    { streamId := stream.id, recipient, value := fundingShare totalSubsidy stream }\n"
+_ROUNDED_TOGETHER = """    let grouped := consensus.subsidy.fundingStreams.toList.filter fun item =>
+      item.denominator == stream.denominator && fundingStreamActive item height
+    let rate := grouped.foldl (init := (0 : Int)) (fun total item => total + Int.ofNat item.numerator)
+    let sumFloors := (grouped.map (fundingShare totalSubsidy)).sum
+    let residual : Int := if (grouped.head?.map (·.id)) == some stream.id then
+      (totalSubsidy * rate) / stream.denominator - sumFloors else 0
+    { streamId := stream.id, recipient, value := fundingShare totalSubsidy stream + residual }
 """
 _CHECK_FUNDING = (
-    "  require (fundingSatisfied prepared.effective.rewards before.profile.consensus height coinbase completion.recovered) .funding\n"
+    "  require (fundingSatisfied prepared.effective.rewards before.profile.consensus height prepared.totalSubsidy\n"
+    "    coinbase completion.recovered) .funding\n"
 )
-_FEE_INCLUSIVE_FUNDING = """  let consensus := before.profile.consensus
-  let emission := prepared.effective.rewards.emission
-  let scale : Int := (if emission.blossom then 2 else 1) * 2 ^ halving emission consensus.subsidy height
-  let basis := { consensus with subsidy := { consensus.subsidy with
-    maxSubsidy := consensus.subsidy.maxSubsidy + scale * prepared.feeTotal } }
-  require (fundingSatisfied prepared.effective.rewards basis height coinbase completion.recovered) .funding
-"""
+_FEE_INCLUSIVE_FUNDING = _CHECK_FUNDING.replace("height prepared.totalSubsidy",
+    "height (prepared.totalSubsidy + prepared.feeTotal)")
 
 
 FUNDING = (
@@ -247,8 +359,9 @@ FUNDING = (
              {"stage": "funding-subsidy-basis", "outcome": "accepted", "shares": [
                  {"height": 281, "streamId": 2, "value": 50_000_000}, {"height": 281, "streamId": 3, "value": 75_000_000},
                  {"height": 282, "streamId": 2, "value": 50_000_000}, {"height": 282, "streamId": 3, "value": 75_000_000}]},
-             Edit(REWARD, "def activeFundingObligation (", _AT_HEIGHT_SUBSIDY,
-                  _AT_HEIGHT_SUBSIDY.rstrip("\n").removesuffix("height") + "(height - 1)\n")),
+             Edit(REWARD, "def activeFundingObligation (", _SHARE_ASSIGNMENT,
+                  _SHARE_ASSIGNMENT.replace("fundingShare totalSubsidy",
+                      "fundingShare (blockSubsidy rules.emission consensus.subsidy (height - 1))"))),
     _neutral("funding-late-activation", "funding", "funding-half-open-start",
              {"stage": "funding-selection", "outcome": "accepted", "obligations": []},
              Edit(PROFILE, "def fundingStreamActive (", _STREAM_RANGE, _STREAM_RANGE.replace("≤ height", "< height"))),
@@ -264,8 +377,8 @@ FUNDING = (
              Edit(PROFILE, "def fundingRecipientAt (", _FUNDING_PERIOD, "  | _ => stream.recipients[0]?\n")),
     _neutral("funding-decrement-direct-rate", "funding", "funding-round-each-stream-not-aggregate",
              {"stage": "funding-selection", "outcome": "accepted", "directPayments": [_direct(10, 7, "aa"), _direct(11, 12, "bb")]},
-             Edit(REWARD, "def fundingShare (", "  (subsidy * stream.numerator) / stream.denominator\n",
-                  "  (subsidy * (if stream.id = 10 then stream.numerator - 1 else stream.numerator)) / stream.denominator\n")),
+             Edit(REWARD, "def fundingShare (", "  (totalSubsidy * stream.numerator) / stream.denominator\n",
+                  "  (totalSubsidy * (if stream.id = 10 then stream.numerator - 1 else stream.numerator)) / stream.denominator\n")),
     _neutral("funding-round-aggregate-before-splitting", "funding", "funding-round-each-stream-not-aggregate",
              {"stage": "funding-selection", "outcome": "accepted", "directPayments": [_direct(10, 9, "aa"), _direct(11, 12, "bb")]},
              Edit(REWARD, "def activeFundingObligation (", _SHARE_ASSIGNMENT, _ROUNDED_TOGETHER)),
@@ -280,11 +393,11 @@ _LOCKBOX_SCHEDULE = (
     "  if consensus.activations.nu6_1 = some height then consensus.subsidy.lockboxDisbursements.toList else []\n"
 )
 _OUTPUT_OBLIGATIONS = (
-    "  (activeFundingPayments rules consensus height).map .funding ++\n"
+    "  (activeFundingPayments rules consensus height totalSubsidy).map .funding ++\n"
     "    (if rules.exactCoinbase then (scheduledLockboxDisbursements consensus height).map .lockbox else [])\n"
 )
 _SOURCE_OUTPUT_OBLIGATIONS = (
-    "  (sourceActiveFundingPayments consensus height).map .funding ++\n"
+    "  (sourceActiveFundingPayments consensus height totalSubsidy).map .funding ++\n"
     "    (if sourceActiveAt consensus.activations.nu6 height then\n"
     "      (sourceScheduledLockboxDisbursements consensus height).map .lockbox else [])\n"
 )
@@ -309,7 +422,7 @@ NU61 = (
     _neutral("nu61-checked-claim-order", "monetary", "monetary-nu61-checked-net-deferred-order",
              {"stage": "coinbase-claim", "outcome": "constructor-rejected"},
              Edit(AMOUNTS, "def checkedCoinbaseClaimAndDelta (", _CHECKED_DELTA_ADD,
-                  "  let _ ← checkedSignedAdd consensus coinbaseValue (deferredContribution rules consensus height)\n")),
+                  "  let _ ← checkedSignedAdd consensus coinbaseValue (deferredContribution rules consensus height totalSubsidy)\n")),
     _neutral("nu61-double-installed-withdrawal", "funding", "funding-nu61-signed-deferred-recurrence",
              {"stage": "deferred-recurrence", "outcome": "accepted", "balances": [0, 3]},
              Edit(EXEC, ACCEPT, _DEFERRED,
@@ -325,9 +438,9 @@ NU61 = (
     _neutral("nu61-coupled-drop-lockbox-output-obligations", "funding",
              "funding-nu61-direct-payment-disbursement-occurrence-collision", _OK_FUNDING,
              Edit(REWARD, "def activeCoinbaseOutputObligations (", _OUTPUT_OBLIGATIONS,
-                  "  (activeFundingPayments rules consensus height).map .funding\n"),
+                  "  (activeFundingPayments rules consensus height totalSubsidy).map .funding\n"),
              Edit(REWARD_SPEC, "def sourceActiveCoinbaseOutputObligations (", _SOURCE_OUTPUT_OBLIGATIONS,
-                  "  (sourceActiveFundingPayments consensus height).map .funding\n"),
+                  "  (sourceActiveFundingPayments consensus height totalSubsidy).map .funding\n"),
              experiment="coupled-source-execution", proof="Zcash.Chain.Historical.LedgerProofs"),
     _neutral("nu61-orchard-restriction-start", "upgrade", "orchard-restriction-active-at-start",
              {"stage": "orchard-restriction", "outcome": "accepted", "disabled": False},
@@ -424,7 +537,7 @@ CONTEXT = (
         Edit(UPGRADE, "def selectAt (", "  else match eraAt consensus candidate.height with\n",
              "  else match eraAt consensus candidate.parent.height with\n"),),
         proof="Zcash.Upgrades.Historical", proof_only=True,
-        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:193:", "unsolved goals",
+        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:228:", "unsolved goals",
                                        ("⊢ (match eraAt consensus parent", "match eraAt consensus (parent + 1)"))),
     _neutral("upgrade-ignore-v5-branch", "upgrade", "upgrade-v5-rejects-previous-branch",
              {"stage": "policy-selection", "outcome": "accept", "policy": {"branchId": "c8e71055"}},
@@ -459,9 +572,9 @@ SOURCE_DOMAIN = Operator(
     "upgrade-nu7-false-height-no-native-dispatch",
     (Edit("Zcash/Validation/Historical/AdmissionSpec.lean", "def SourceSupportedNext (",
           "  era ≠ .unsupportedNu7 ∧\n"
-          "    match consensus.activations.nu7 with\n"
-          "    | none => True\n"
-          "    | some cutoff => parent + 1 < cutoff\n",
+          "    match consensus.activations.nu7, consensus.nu7 with\n"
+          "    | some cutoff, none => parent + 1 < cutoff\n"
+          "    | _, _ => True\n",
           "  True\n"),),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
     proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:54:",
@@ -480,7 +593,7 @@ NU63_COINBASE_COUPLED = Operator(
           "    (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)\n",
           "  pure orchard\n")),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:295:",
+    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:313:",
                                    "Tactic `decide` proved that the proposition",
                                    ("sourceCoinbaseOutputValue configured exactIronwoodClaim", "is false")),
 )

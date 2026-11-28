@@ -357,8 +357,11 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
         snapshot = compared(comparisons, height, "accepted", tip)
         state = states[height] = snapshot["state"]
         originals[height] = projection["transactions"], jobs
+        require(state.get("nsmValueBalance") == 0
+                and snapshot.get("storedNsmValueBalances") == {"candidate": 0, "canopy-reference": 0},
+                f"H{height}: the legacy NU6.3 lane exposes an active or unbound NSM reserve")
         if height < ACTIVATION:
-            require(state["inactiveComponents"] == ["ironwood", "nsm"] and state["orchardLeafCount"] > 0,
+            require(state["inactiveComponents"] == ["ironwood"] and state["orchardLeafCount"] > 0,
                     "pre-activation state did not retain Orchard separately from inactive Ironwood")
             continue
         before = states[height - 1]
@@ -390,7 +393,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
                 require(state[pool + "Root"] == before[pool + "Root"] and
                         state[pool + "Frontier"] == before[pool + "Frontier"], f"H{height}: changed absent {pool}")
         coordinates = (*BALANCES, "ironwoodValueBalance")
-        require(state["inactiveComponents"] == ["nsm"] and all(0 <= state[key] <= MAX_MONEY for key in coordinates),
+        require(state["inactiveComponents"] == [] and all(0 <= state[key] <= MAX_MONEY for key in coordinates),
                 f"H{height}: incomplete six-coordinate state")
         total = sum(state[key] for key in coordinates)
         subsidy = total - sum(before.get(key, 0) for key in coordinates)

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/zcash/zips",
-  "commit": "1c3631b99d521c45e5fac7eb2c9acb8621d2b525",
+  "commit": "d8c8008515e3b2755072a2678f8bcabf3e4e84db",
   "files": [
     {
       "path": ".github/actions/render/action.yml",
@@ -59,13 +59,13 @@
     },
     {
       "path": "README.rst",
-      "bytes": 51064,
-      "sha256": "b3305111d3fde850a813cb57296629bbf455cae77ccf04f844edaa36f50e48b3"
+      "bytes": 51118,
+      "sha256": "a55d2c55e429ff87027c914d661fa02a8789febc03068ca23725c9ad9610524c"
     },
     {
       "path": "README.template",
-      "bytes": 3444,
-      "sha256": "f586f9ec96fb85bdc40bc7a8cfd2a74d5e0568b3fa39f6307af938b6288c826e"
+      "bytes": 2670,
+      "sha256": "f33395dc9ebbcba7ec79925c969f1f4206437ffa56dab31b0b8a1f3edc33a69c"
     },
     {
       "path": "flake.lock",
@@ -599,8 +599,8 @@
     },
     {
       "path": "zips/zip-0207.rst",
-      "bytes": 26055,
-      "sha256": "ba3d1e31dc46fbd4986eeefec77174a28942dc6c1db5ca25f9f2113a81073bce"
+      "bytes": 26034,
+      "sha256": "81eddb21b06aa8762c2031ffdfaace4d9880ac98ab044c280dedd41e30b8a20d"
     },
     {
       "path": "zips/zip-0208.rst",
@@ -634,8 +634,8 @@
     },
     {
       "path": "zips/zip-0214.rst",
-      "bytes": 26590,
-      "sha256": "9b0d2f2166e7931ee9c5751e86f92bc8fb76421eceecbdeca92e92d464c3af81"
+      "bytes": 26558,
+      "sha256": "a79637fc1a534a672d972a21c3758c3b1c37922e60de3dd897650e5af0428343"
     },
     {
       "path": "zips/zip-0215.rst",
@@ -654,8 +654,8 @@
     },
     {
       "path": "zips/zip-0218.md",
-      "bytes": 53781,
-      "sha256": "7eca7fef2568b3102939663a084be3573d658faa0c260b2f43423b146ca7ed38"
+      "bytes": 53745,
+      "sha256": "1dfa0d259290a18d29cecf667943e10043bbdc67947425c4ff9d944011f3fc34"
     },
     {
       "path": "zips/zip-0219.rst",
@@ -676,6 +676,11 @@
       "path": "zips/zip-0222.rst",
       "bytes": 16356,
       "sha256": "ca04fd46134c18ed3b6fcb2cd9fc2c8e7bad79cad5b1e61f70553d726beeeac7"
+    },
+    {
+      "path": "zips/zip-0223.md",
+      "bytes": 21725,
+      "sha256": "dba10a9462dd8e240c02a20ac01896ee61eeae92ec3b7e49a51ca31377e54897"
     },
     {
       "path": "zips/zip-0224.rst",
@@ -744,8 +749,8 @@
     },
     {
       "path": "zips/zip-0235.md",
-      "bytes": 14935,
-      "sha256": "fa98e1cf0bb2fbdb64105bcaf7bdd7e079853239589af09f664e3b193870043a"
+      "bytes": 14918,
+      "sha256": "02ce57d0f3877a8224e84fa353a403c39e54ff39d93ec0ddd071deff2e55591a"
     },
     {
       "path": "zips/zip-0236.rst",
@@ -754,8 +759,8 @@
     },
     {
       "path": "zips/zip-0237.md",
-      "bytes": 27888,
-      "sha256": "69f7a78245664172d726c4c42517578322bd2a693fe275d313009ebbcba19a3f"
+      "bytes": 27859,
+      "sha256": "fae0e26ebcc595d36b4f3bedc0636248eb068e7b27ba6b93ceb8b4f538f5143f"
     },
     {
       "path": "zips/zip-0239.rst",
@@ -839,8 +844,8 @@
     },
     {
       "path": "zips/zip-0259.md",
-      "bytes": 10156,
-      "sha256": "03afae16e93bca7cda3638a29afff1e02af40fdd6868995fd56fa1ef0df438b5"
+      "bytes": 10159,
+      "sha256": "09dfc4820bd015bf18697152587d0a465d8790005f874674ca90e2adf1957966"
     },
     {
       "path": "zips/zip-0260.md",
@@ -854,8 +859,8 @@
     },
     {
       "path": "zips/zip-0271.md",
-      "bytes": 26978,
-      "sha256": "88141f0743e669475ee68edb74283566f81480632b29f83273323df3e8f2f733"
+      "bytes": 26975,
+      "sha256": "6e863a387d567726e8e502e027406f9d5aade1906a9ae9acb4c074edf1ad7e24"
     },
     {
       "path": "zips/zip-0300.rst",
@@ -1119,13 +1124,13 @@
     },
     {
       "path": "zips/zip-1015.rst",
-      "bytes": 19973,
-      "sha256": "f1dc763612be7e8e8f4f0609decf3b8d2d250fb2e41ca85e73529ddba7b23df6"
+      "bytes": 19982,
+      "sha256": "e6d0958362e46932a4022ad6cbad21e6b8c86a50457997b0fa57f2d30073a062"
     },
     {
       "path": "zips/zip-1016.md",
-      "bytes": 13260,
-      "sha256": "53b2db6f394ee2850c212e564b464127bd1b52ea39bdecfe5ba5000d3358a27a"
+      "bytes": 13256,
+      "sha256": "6e6b6b43829d8ab7539047a5100e73c05e5f303270a70f8404f1afa7af115a86"
     },
     {
       "path": "zips/zip-2001.rst",
@@ -1139,8 +1144,8 @@
     },
     {
       "path": "zips/zip-2003.rst",
-      "bytes": 7985,
-      "sha256": "85cb55c8ea35bbc3c2468f8ce0b47ee73af4f5faefc631b7c454334bc4332635"
+      "bytes": 7968,
+      "sha256": "50c8d888b665ba25e64dd828c548de370f7691bd290e3c38980e24d286d532bc"
     },
     {
       "path": "zips/zip-2004.rst",
@@ -1164,8 +1169,8 @@
     },
     {
       "path": "zips/zip-2008.md",
-      "bytes": 6657,
-      "sha256": "ae847ff3cea74b68ef06bc7a2ffa3e9dc579054f761f5a8aa76991d0142966e9"
+      "bytes": 6640,
+      "sha256": "83ab4d1cd9f0c8b9eec389bf5d7374c372d7e42de05a652a645e77ee8c0362de"
     },
     {
       "path": "zips/zip-2009.md",

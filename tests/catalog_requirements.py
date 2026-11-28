@@ -25,7 +25,8 @@ class CatalogRequirements(unittest.TestCase):
         (root / "requirements").mkdir()
         for name in ("model.json", "inherited-bitcoin.json", "schema.json", "upgrade-identities.json", "vendor-zebra.json"):
             shutil.copy2(ROOT / "requirements" / name, root / "requirements" / name)
-        for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean"):
+        os.symlink(ROOT / "requirements/current-contract.json", root / "requirements/current-contract.json")
+        for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean", "tools"):
             os.symlink(ROOT / name, root / name, target_is_directory=True)
         return directory, root
 
@@ -313,7 +314,7 @@ class CatalogRequirements(unittest.TestCase):
                 ("atlas/source/zcash-zips-source/zips/zip-0225.rst:39-63", "7a83b4b57af8487dae2599b0a8627d6d9c182279aa6a036cddfc1b71f60570f5"),
             ],
             "obligation:nu7:unsupported-capability": [
-                ("atlas/source/zcash-zips-source/zips/zip-0259.md:102-113", "75b35bbdfcf0ab45d28d2cbfa8bf33105e9d4b71bb1eddcbb6fc7e036894f821"),
+                ("atlas/source/zcash-zips-source/zips/zip-0259.md:102-131", "98b480bf5aad4d3d0df62fa44bd64f1b255b8cd46ce4ec0f2654c34840e9c9fe"),
             ],
             "obligation:nu62:peer-metadata": [
                 ("atlas/source/zcash-zips-source/zips/zip-0257.md:114-120", "64a4ee0f61f77aa1551367022ae252c2040cafbea25364ab5e7a1006a2ca1940"),

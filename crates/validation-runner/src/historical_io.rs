@@ -1,6 +1,7 @@
 //! Streaming protocol supervision and raw or measured evidence for long historical runs.
 
 use validation_core::lifecycle::{BoundedChild, CaptureLimits, LifecycleError};
+use validation_core::historical::HISTORICAL_HEADER_CAPACITY;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{de::{MapAccess, SeqAccess, Visitor}, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -23,34 +24,60 @@ pub(crate) const COMPONENTS: [&str; 12] = [
 fn snapshot_components(state: &Value) -> Result<&'static [&'static str]> {
     let era = state.get("era").and_then(Value::as_str).context("snapshot era missing")?;
     let components = match era {
-        "nu6_3" => &COMPONENTS[..],
+        "nu6_3" | "nu7" => &COMPONENTS[..],
         "nu5" | "nu6" | "nu6_1" | "nu6_2" => &COMPONENTS[..10],
         _ => &COMPONENTS[..8],
     };
-    if era == "nu6_3" {
-        let root = state.get("ironwoodRoot").and_then(Value::as_str)
-            .context("NU6.3 snapshot omits Ironwood root")?;
+    let expected_inactive: &[&str] = match era {
+        "nu6_3" | "nu7" => &[],
+        "nu5" | "nu6" | "nu6_1" | "nu6_2" => &["ironwood"],
+        _ => &["orchard", "ironwood"],
+    };
+    ensure!(
+        state.get("inactiveComponents").and_then(Value::as_array).is_some_and(|actual| {
+            actual.len() == expected_inactive.len()
+                && actual.iter().zip(expected_inactive).all(|(actual, expected)| actual.as_str() == Some(*expected))
+        }),
+        "{era} snapshot has noncanonical inactive components"
+    );
+    if matches!(era, "nu6_3" | "nu7") {
+        let root = state.get("saplingRoot").and_then(Value::as_str)
+            .context("NU6.3/NU7 snapshot omits Sapling root")?;
         ensure!(root.len() == 64 && root.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "NU6.3 snapshot has a noncanonical Ironwood root");
-        let frontier = state.get("ironwoodFrontier").and_then(Value::as_str)
-            .context("NU6.3 snapshot omits Ironwood frontier")?;
+            "NU6.3/NU7 snapshot has a noncanonical Sapling root");
+        let frontier = state.get("saplingFrontier").and_then(Value::as_str)
+            .context("NU6.3/NU7 snapshot omits Sapling frontier")?;
         ensure!(frontier.len() % 2 == 0 && frontier.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "NU6.3 snapshot has a noncanonical Ironwood frontier");
+            "NU6.3/NU7 snapshot has a noncanonical Sapling frontier");
+        state.get("saplingLeafCount").and_then(Value::as_u64)
+            .context("NU6.3/NU7 snapshot omits Sapling leaf count")?;
+        state.get("saplingValueBalance").and_then(Value::as_u64)
+            .context("NU6.3/NU7 snapshot omits Sapling value balance")?;
+        let root = state.get("ironwoodRoot").and_then(Value::as_str)
+            .context("NU6.3/NU7 snapshot omits Ironwood root")?;
+        ensure!(root.len() == 64 && root.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "NU6.3/NU7 snapshot has a noncanonical Ironwood root");
+        let frontier = state.get("ironwoodFrontier").and_then(Value::as_str)
+            .context("NU6.3/NU7 snapshot omits Ironwood frontier")?;
+        ensure!(frontier.len() % 2 == 0 && frontier.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "NU6.3/NU7 snapshot has a noncanonical Ironwood frontier");
         state.get("ironwoodLeafCount").and_then(Value::as_u64)
-            .context("NU6.3 snapshot omits Ironwood leaf count")?;
+            .context("NU6.3/NU7 snapshot omits Ironwood leaf count")?;
         state.get("ironwoodValueBalance").and_then(Value::as_u64)
-            .context("NU6.3 snapshot omits Ironwood value balance")?;
+            .context("NU6.3/NU7 snapshot omits Ironwood value balance")?;
         let history = state.get("history").and_then(Value::as_object)
-            .context("NU6.3 snapshot omits history metadata")?;
+            .context("NU6.3/NU7 snapshot omits history metadata")?;
         history.get("branchId").and_then(Value::as_u64)
-            .context("NU6.3 history omits branch ID")?;
+            .context("NU6.3/NU7 history omits branch ID")?;
         let history_root = history.get("root").and_then(Value::as_str)
-            .context("NU6.3 history omits root")?;
+            .context("NU6.3/NU7 history omits root")?;
         ensure!(history_root.len() == 64 && history_root.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "NU6.3 history has a noncanonical root");
-        ensure!(state.get("inactiveComponents") == Some(&json!(["nsm"])),
-            "NU6.3 snapshot must expose Ironwood as active");
+            "NU6.3/NU7 history has a noncanonical root");
     }
+    ensure!(
+        state.get("nsmValueBalance").and_then(Value::as_i64).is_some_and(|value| value >= 0),
+        "snapshot lacks a nonnegative logical NSM value balance"
+    );
     Ok(components)
 }
 
@@ -225,7 +252,7 @@ fn summarize_json(value: &Value) -> Result<Value> {
     Ok(writer.finish())
 }
 
-fn summarize_line(line: &Option<Vec<u8>>) -> Result<Value> {
+fn summarize_line(line: Option<&[u8]>) -> Result<Value> {
     match line {
         Some(line) => {
             let mut writer = DiagnosticWriter::new();
@@ -434,6 +461,7 @@ fn lifecycle(error: LifecycleError) -> anyhow::Error { anyhow!(error.detail()) }
 #[serde(rename_all="camelCase")]
 pub(crate) struct Snapshot {
     pub(crate) state: Value,
+    pub(crate) stored_nsm_value_balance: Option<i64>,
     pub(crate) counts: Vec<u64>,
     pub(crate) directory: PathBuf,
     pub(crate) state_sha256: String,
@@ -446,8 +474,13 @@ impl Snapshot {
     pub(crate) fn receipt(&self) -> Value {
         let components = COMPONENTS.iter().zip(&self.component_sha256).map(|(component, sha256)|
             json!({"component":component,"sha256":sha256})).collect::<Vec<_>>();
+        let nsm_value_balance = self
+            .state
+            .get("nsmValueBalance")
+            .expect("snapshot parser requires a logical NSM value balance");
         let mut identity = json!({"height":self.state.get("height"),"tip":self.state.get("tip"),
-            "chainWork":self.state.get("chainWork"),"deferredValueBalance":self.state.get("deferredValueBalance")});
+            "chainWork":self.state.get("chainWork"),"deferredValueBalance":self.state.get("deferredValueBalance"),
+            "nsmValueBalance":nsm_value_balance});
         for field in ["ironwoodRoot", "ironwoodLeafCount", "ironwoodValueBalance"] {
             if let Some(value) = self.state.get(field) {
                 identity[field] = value.clone();
@@ -463,12 +496,25 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
     fs::create_dir_all(directory)?;
     let mut begin = session.call(&json!({"schemaVersion":2,"command":"snapshot"}))?;
     ensure!(begin.get("outcome").and_then(Value::as_str) == Some("snapshot_begin"), "snapshot did not begin");
+    let stored_nsm_value_balance = begin
+        .get("storedNsmValueBalance")
+        .map(|value| {
+            value
+                .as_i64()
+                .filter(|value| *value >= 0)
+                .context("stored NSM diagnostic is not a nonnegative signed integer")
+        })
+        .transpose()?;
     let state = begin.get_mut("state").context("snapshot metadata missing")?.take();
+    ensure!(
+        state.get("storedNsmValueBalance").is_none(),
+        "stored NSM diagnostic must be outside canonical snapshot state"
+    );
     let era = state.get("era").and_then(Value::as_str).context("snapshot era missing")?;
     let components = snapshot_components(&state)?;
     let deferred = state.get("deferredValueBalance").and_then(Value::as_i64)
         .filter(|value| *value >= 0).context("snapshot lacks a nonnegative deferred value balance")?;
-    ensure!(matches!(era, "nu6" | "nu6_1" | "nu6_2" | "nu6_3") || deferred == 0,
+    ensure!(matches!(era, "nu6" | "nu6_1" | "nu6_2" | "nu6_3" | "nu7") || deferred == 0,
         "pre-NU6 snapshot has deferred value");
     let tip=state.get("tip").and_then(Value::as_str).context("snapshot tip missing")?;
     ensure!(tip.len()==64 && tip.bytes().all(|byte|byte.is_ascii_hexdigit()), "noncanonical snapshot tip");
@@ -511,7 +557,13 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
                 }
                 let height = state.get("height").and_then(Value::as_u64).context("snapshot height missing")?;
                 ensure!(counts[7] == height.checked_add(1).context("snapshot height overflow")?, "snapshot provenance omits original ancestry");
-                ensure!(counts[0] == (height + 1).min(28), "snapshot omitted contextual headers");
+                let header_capacity = u64::try_from(HISTORICAL_HEADER_CAPACITY)
+                    .context("historical header capacity exceeds the snapshot count domain")?;
+                let contextual_header_count = height
+                    .checked_add(1)
+                    .context("snapshot height overflow")?
+                    .min(header_capacity);
+                ensure!(counts[0] == contextual_header_count, "snapshot omitted contextual headers");
                 let mut completion_file = HashingWriter::new(BufWriter::new(fresh_file(&directory.join("completion.json"))?));
                 serde_json::to_writer_pretty(&mut completion_file, &response)?;
                 completion_file.write_all(b"\n")?;
@@ -524,8 +576,16 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
                     component_sha256.push(sha256);
                     bytes = bytes.checked_add(component_bytes).context("snapshot byte count overflow")?;
                 }
-                return Ok(Snapshot { state, counts: counts[..components.len()].to_vec(), directory: directory.to_path_buf(), state_sha256,
-                    completion_sha256, component_sha256, bytes });
+                return Ok(Snapshot {
+                    state,
+                    stored_nsm_value_balance,
+                    counts: counts[..components.len()].to_vec(),
+                    directory: directory.to_path_buf(),
+                    state_sha256,
+                    completion_sha256,
+                    component_sha256,
+                    bytes,
+                });
             }
             _ => bail!("snapshot stream ended operationally or emitted an unexpected response"),
         }
@@ -535,6 +595,7 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
 pub(crate) fn compare_snapshots(left: &Snapshot, right: &Snapshot, diagnostic: &Path) -> Result<()> {
     if left.state != right.state || left.counts != right.counts {
         write_json(diagnostic, &json!({"kind":"snapshot_metadata_mismatch","left":left.receipt(),"right":right.receipt(),
+            "leftStoredNsmValueBalance":left.stored_nsm_value_balance,"rightStoredNsmValueBalance":right.stored_nsm_value_balance,
             "leftState":summarize_json(&left.state)?,"rightState":summarize_json(&right.state)?}))?;
         bail!("complete historical snapshot metadata differs; see {}", diagnostic.display());
     }
@@ -547,18 +608,22 @@ pub(crate) fn compare_snapshots(left: &Snapshot, right: &Snapshot, diagnostic: &
             let right_line = read_line(&mut right_file, FRAME_LIMIT)?;
             match (&left_line, &right_line) {
                 (None, None) => break,
-                (Some(left), Some(right)) => {
-                    let left: Value = serde_json::from_slice(left)?;
-                    let right: Value = serde_json::from_slice(right)?;
-                    if left != right {
+                (Some(left_line), Some(right_line)) => {
+                    let left_entry: Value = serde_json::from_slice(left_line)?;
+                    let right_entry: Value = serde_json::from_slice(right_line)?;
+                    if left_entry != right_entry {
                         write_json(diagnostic, &json!({"kind":"snapshot_entry_mismatch","component":component,"index":index,
-                            "left":summarize_line(&left_line)?,"right":summarize_line(&right_line)?}))?;
+                            "leftStoredNsmValueBalance":left.stored_nsm_value_balance,
+                            "rightStoredNsmValueBalance":right.stored_nsm_value_balance,
+                            "left":summarize_line(Some(left_line))?,"right":summarize_line(Some(right_line))?}))?;
                         bail!("historical {component} state differs at entry {index}; see {}", diagnostic.display());
                     }
                 }
                 _ => {
                     write_json(diagnostic, &json!({"kind":"snapshot_length_mismatch","component":component,"index":index,
-                        "left":summarize_line(&left_line)?,"right":summarize_line(&right_line)?}))?;
+                        "leftStoredNsmValueBalance":left.stored_nsm_value_balance,
+                        "rightStoredNsmValueBalance":right.stored_nsm_value_balance,
+                        "left":summarize_line(left_line.as_deref())?,"right":summarize_line(right_line.as_deref())?}))?;
                     bail!("historical {component} snapshot length differs at entry {index}; see {}", diagnostic.display());
                 }
             }
@@ -593,22 +658,39 @@ mod strict_protocol_tests {
     }
 
     #[test]
-    fn nu63_snapshot_requires_ironwood_coordinates() {
-        let mut state = json!({"era":"nu6_3"});
+    fn nu63_and_nu7_snapshots_require_canonical_inventory() {
+        let mut state = json!({
+            "era":"nu6_3",
+            "saplingRoot":"0000000000000000000000000000000000000000000000000000000000000000",
+            "saplingFrontier":"",
+            "saplingLeafCount":0,
+            "saplingValueBalance":0,
+            "inactiveComponents":[],
+        });
         let error = snapshot_components(&state).expect_err("missing Ironwood root must fail");
         assert!(error.to_string().contains("Ironwood root"));
 
         state = json!({
             "era":"nu6_3",
+            "saplingRoot":"0000000000000000000000000000000000000000000000000000000000000000",
+            "saplingFrontier":"",
+            "saplingLeafCount":0,
+            "saplingValueBalance":0,
             "ironwoodRoot":"0000000000000000000000000000000000000000000000000000000000000000",
             "ironwoodFrontier":"",
             "ironwoodLeafCount":0,
             "ironwoodValueBalance":0,
             "history":{"branchId":933566043,"root":"0000000000000000000000000000000000000000000000000000000000000000"},
-            "inactiveComponents":["nsm"],
+            "nsmValueBalance":0,
+            "inactiveComponents":[],
         });
         assert_eq!(
             snapshot_components(&state).expect("complete NU6.3 snapshot"),
+            &COMPONENTS[..],
+        );
+        state["era"] = json!("nu7");
+        assert_eq!(
+            snapshot_components(&state).expect("complete NU7 snapshot"),
             &COMPONENTS[..],
         );
     }

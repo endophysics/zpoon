@@ -33,6 +33,10 @@ def SourceTransactionFormat (era : Era) (transaction : Transaction) : Prop :=
         ((transaction.version = 4 ∧ transaction.versionGroupId = 0x892f2085) ∨
           (transaction.version = 5 ∧ transaction.versionGroupId = 0x26a7270a) ∨
           (transaction.version = 6 ∧ transaction.versionGroupId = 0xd884b698))
+  | .nu7 =>
+      transaction.overwintered = true ∧
+        ((transaction.version = 5 ∧ transaction.versionGroupId = 0x26a7270a) ∨
+          (transaction.version = 6 ∧ transaction.versionGroupId = 0xd884b698))
 
 /-- V5 and V6 carry the active branch and authorization digest. Only V6 has
 an Ironwood component. Earlier versions carry neither modern digest field. -/
@@ -577,7 +581,7 @@ def SourceGenesisState (profile : Profile) (block : Block) (state : State) : Pro
                     state.sapling.nullifiers = ∅ ∧ state.sapling.valueBalance = 0 ∧
                       state.orchard = emptyOrchardState ∧ state.ironwood = emptyOrchardState ∧
                         state.history = none ∧ state.transparentValueBalance = 0 ∧
-                          state.deferredValueBalance = 0 ∧
+                          state.deferredValueBalance = 0 ∧ state.nsmValueBalance = 0 ∧
                             state.prefix = (∅ : Std.TreeMap Nat PrefixEntry).insert 0
                               { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 }
 
@@ -629,7 +633,7 @@ private def sourcePopCount (value : Nat) : Nat := sourcePopCountAux 64 value
 /-- The independent source representation checks the padded native V1/V2/V3
 cache separately from variable-length ZIP-221 protocol nodes. -/
 private def sourceHistoryEntryBytes (branch : Nat) : Nat :=
-  if branchId .nu6_3 = branch then 326
+  if branchId .nu6_3 = branch || branchId .nu7 = branch then 326
   else if branchId .nu5 = branch || branchId .nu6 = branch || branchId .nu6_1 = branch ||
       branchId .nu6_2 = branch then 253 else 180
 
@@ -662,13 +666,15 @@ private theorem source_history_entry_bytes (branch : Nat) :
   have nu61Specified : (Zcash.Network.branchId .nu6_1).map UInt32.toNat = some 0x4dec4df0 := rfl
   have nu62Specified : (Zcash.Network.branchId .nu6_2).map UInt32.toNat = some 0x5437f330 := rfl
   have nu63Specified : (Zcash.Network.branchId .nu6_3).map UInt32.toNat = some 0x37a5165b := rfl
+  have nu7Specified : (Zcash.Network.branchId .nu7).map UInt32.toNat = some 0x77190ad9 := rfl
   have nu5Branch : branchId .nu5 = 0xc2d6d0b4 := rfl
   have nu6Branch : branchId .nu6 = 0xc8e71055 := rfl
   have nu61Branch : branchId .nu6_1 = 0x4dec4df0 := rfl
   have nu62Branch : branchId .nu6_2 = 0x5437f330 := rfl
   have nu63Branch : branchId .nu6_3 = 0x37a5165b := rfl
-  simp only [nu5Specified, nu6Specified, nu61Specified, nu62Specified, nu63Specified,
-    nu5Branch, nu6Branch, nu61Branch, nu62Branch, nu63Branch, Option.some.injEq]
+  have nu7Branch : branchId .nu7 = 0x77190ad9 := rfl
+  simp only [nu5Specified, nu6Specified, nu61Specified, nu62Specified, nu63Specified, nu7Specified,
+    nu5Branch, nu6Branch, nu61Branch, nu62Branch, nu63Branch, nu7Branch, Option.some.injEq]
 
 private theorem source_orderedPeaks (previous : Option Nat) (peaks : List HistoryPeak) :
     orderedPeaks previous peaks = true ↔ sourceOrderedPeaks previous peaks := by
@@ -714,7 +720,7 @@ def SourceHeaderCommitment (prepared : Prepared) (saplingRoot : Hash32)
       if consensus.activations.heartwood = some height then prepared.block.commitment = Hash32.zero
       else ∃ history, prepared.before.history = some history ∧ prepared.block.commitment = history.root
   | .canopy => ∃ history, prepared.before.history = some history ∧ prepared.block.commitment = history.root
-  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .unsupportedNu7 => ∃ parent, prepared.before.history = some parent ∧
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .nu7 | .unsupportedNu7 => ∃ parent, prepared.before.history = some parent ∧
     combined = some prepared.block.commitment
 
 def CanopyOldRootBeforeReset (prepared : Prepared) (after : State) : Prop :=

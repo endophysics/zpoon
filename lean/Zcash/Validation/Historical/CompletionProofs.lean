@@ -10,7 +10,7 @@ open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
-open Zcash.Header.Historical (retainHeaders)
+open Zcash.Header.Historical (retainHeaders historicalHeaderCapacity)
 open Zcash.Primitives.Historical
 
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError
@@ -255,9 +255,9 @@ theorem acceptPrepared_success_completion_effects (prepared : Prepared) (complet
     SourceCompletionEffects prepared completion after := by
   simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, _, equal⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, _, _, equal⟩
   subst after
-  by_cases retain : prepared.before.headers.size < 28 <;>
+  by_cases retain : prepared.before.headers.size < historicalHeaderCapacity <;>
     simp [SourceCompletionEffects, retainHeaders, retain, Prepared.effective, policy]
 /-- The actual successful preparation supplies the independently spelled,
 ordered native plan consumed by `SourceReceiptCompletion`. -/
@@ -297,7 +297,7 @@ private theorem expected_commitment_source (prepared : Prepared) (saplingRoot : 
       | none => simp [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, prior] at accepted
       | some history =>
           simpa [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, prior] using accepted
-  | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | unsupportedNu7 =>
+  | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | nu7 | unsupportedNu7 =>
       cases prior : prepared.before.history <;>
         simp_all [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era]
 
@@ -383,7 +383,8 @@ theorem acceptPrepared_success_history_handoff (prepared : Prepared) (completion
     SourceHistoryHandoff prepared after := by
   simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, historyReturned, coinbase, _, _, _, _, _, _, _, _, _, _, equal⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, historyReturned, coinbase,
+    _, _, _, _, _, _, _, _, _, _, _, equal⟩
   subst after
   simpa [SourceHistoryHandoff] using
     completed_history_source prepared completion history historyReturned
@@ -478,15 +479,15 @@ theorem acceptPrepared_success_funding (prepared : Prepared) (completion : Compl
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     ∃ coinbase, prepared.block.transactions.head? = some coinbase ∧
       SourceFundingSatisfied prepared.before.profile.consensus (prepared.before.height + 1)
-        coinbase completion.recovered := by
+        prepared.totalSubsidy coinbase completion.recovered := by
   simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, coinbaseKnown, _, _, _, funding, _, _, _, _, _, _⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, coinbaseKnown, _, _, _, funding, _⟩
   refine ⟨coinbase, ?_, ?_⟩
   · cases picked : prepared.block.transactions.head? <;> simp [completionCoinbase, picked] at coinbaseKnown
     simpa using coinbaseKnown
   · exact fundingSatisfied_source prepared.before.profile.consensus
-      (prepared.before.height + 1) coinbase completion.recovered
+      (prepared.before.height + 1) prepared.totalSubsidy coinbase completion.recovered
       ((completion_require_success _ _).mp funding)
 
 private theorem acceptPrepared_success_sigops (prepared : Prepared) (completion : Completion)
@@ -547,7 +548,7 @@ private theorem acceptPrepared_success_deferred_balance (prepared : Prepared) (c
       (prepared.before.deferredValueBalance + prepared.deferredNetChange) := by
   simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, deferred, _, _⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, deferred, _⟩
   simpa [SourceMoney, moneyRange] using (completion_require_success _ _).mp deferred
 
 theorem acceptPrepared_success_installed_pool_amounts (prepared : Prepared) (completion : Completion)
@@ -560,7 +561,7 @@ theorem acceptPrepared_success_installed_pool_amounts (prepared : Prepared) (com
   have enabled := (checkedChainPoolsAt_source _ _).mpr inScope
   simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, pools, _⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, _, pools, _⟩
   have amounts := (completion_require_success _ _).mp pools
   simp only [enabled, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, and_assoc] at amounts
   exact ⟨by simpa [SourceMoney, moneyRange] using amounts.1,
@@ -573,11 +574,9 @@ theorem acceptPrepared_success_deferred_recurrence (prepared : Prepared) (comple
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     after.deferredValueBalance =
       prepared.before.deferredValueBalance + prepared.deferredNetChange := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
-    completion_except_pure_success, completion_exists_unit] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, built⟩
-  subst after
-  rfl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _⟩ :=
+    acceptPrepared_success_completion_effects prepared completion after accepted
+  exact deferred
 
 theorem acceptPrepared_success_orchard_epoch_commitment_before_reset (prepared : Prepared)
     (completion : Completion) (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
@@ -617,7 +616,8 @@ theorem acceptPrepared_success_completion_rules (prepared : Prepared) (completio
     deferred, acceptPrepared_success_installed_pool_amounts prepared completion after accepted,
     acceptPrepared_success_orchard_recovery prepared completion after accepted,
     acceptPrepared_success_orchard_epoch_commitment_before_reset prepared completion after accepted,
-    ironwood.1, ironwood.2, acceptPrepared_success_ironwood_recovery prepared completion after accepted⟩
+    ironwood.1, ironwood.2, acceptPrepared_success_ironwood_recovery prepared completion after accepted,
+    (acceptPrepared_success_nsm prepared completion after accepted).2⟩
 
 /-- A real successful finalization produces one receipt-derived completion and
 that same completion satisfies the independent completion-side transition

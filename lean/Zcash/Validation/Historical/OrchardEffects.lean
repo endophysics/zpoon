@@ -23,7 +23,7 @@ theorem acceptPrepared_success_orchard (prepared : Prepared) (completion : Compl
         prepared.before.orchard.valueBalance + prepared.orchardDelta ≤ prepared.before.profile.consensus.subsidy.maxMoney) := by
   simp only [acceptPrepared, bind_success, exists_unit, pure, Except.pure,
     Except.ok.injEq, require_success] at accepted
-  rcases accepted with ⟨_, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, _, built⟩
+  rcases accepted with ⟨_, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, _, _, built⟩
   subst after
   refine ⟨⟨of_decide_eq_true count, ?_, ?_⟩, ?_⟩
   · intro unchanged
@@ -41,7 +41,7 @@ theorem acceptPrepared_success_ironwood (prepared : Prepared) (completion : Comp
         prepared.before.ironwood.valueBalance + prepared.ironwoodDelta ≤ prepared.before.profile.consensus.subsidy.maxMoney) := by
   simp only [acceptPrepared, bind_success, exists_unit, pure, Except.pure,
     Except.ok.injEq, require_success] at accepted
-  rcases accepted with ⟨_, _, _, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, built⟩
+  rcases accepted with ⟨_, _, _, _, _, empty, count, _, _, _, _, _, _, _, _, _, _, _, funds, _, _, _, built⟩
   subst after
   refine ⟨⟨of_decide_eq_true count, ?_, ?_⟩, ?_⟩
   · intro unchanged

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "adversarial": {
     "schemaVersion": 1,
-    "operatorSetSha256": "59758ca8a0a0e750d8adcc4c7a9495d5efeab2aaa2e29b99a0baec277a471e2c",
+    "operatorSetSha256": "a7c7835d68d948c82b8174d26a9332f966e8cde9cdd250a9d3935f35b66f492b",
     "mandatory": {"seed": 17717, "generatedCasesPerFamily": 16},
     "extended": {"seed": 17717, "generatedCasesPerFamily": 256},
     "limits": {"buildSeconds": 240, "caseSeconds": 30, "residentMiB": 4096}
@@ -77,6 +77,22 @@
       "mode": "historical",
       "document": "profiles/configured-regtest-nu63.json",
       "corpus": "nu63",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu7": {
+      "deployment": "configured-regtest-nu7",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu7.json",
+      "corpus": "nu7",
+      "qualification": "full",
+      "canopyOracle": true
+    },
+    "configured-regtest-nu7-funding": {
+      "deployment": "configured-regtest-nu7-funding",
+      "mode": "historical",
+      "document": "profiles/configured-regtest-nu7-funding.json",
+      "corpus": "nu7-funding",
       "qualification": "full",
       "canopyOracle": true
     },

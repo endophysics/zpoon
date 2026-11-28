@@ -1,4 +1,4 @@
-//! Granular historical NU5/NU6 primitive provider.
+//! Granular historical NU5–NU7 primitive provider.
 //!
 //! This is deliberately a byte-bound primitive service: it parses one original
 //! candidate block, projects it, then evaluates only the requested primitive jobs.
@@ -38,6 +38,7 @@ const NU6_BRANCH: u32 = 0xc8e7_1055;
 const NU6_1_BRANCH: u32 = 0x4dec_4df0;
 const NU6_2_BRANCH: u32 = 0x5437_f330;
 const NU6_3_BRANCH: u32 = 0x37a5_165b;
+const NU7_BRANCH: u32 = 0x7719_0ad9;
 
 /// The in-memory session behind `historical-canopy-reference --primitives`.
 pub(super) struct Session {
@@ -82,6 +83,10 @@ impl ActionPool {
     }
 }
 
+fn is_ironwood_onward(upgrade: NetworkUpgrade) -> bool {
+    matches!(upgrade, NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7)
+}
+
 impl Session {
     pub(super) fn initialize(profile_path: &Path, prefix_index: Option<&Path>) -> Result<Self, String> {
         let loaded = validation_core::historical::LoadedProfile::load(profile_path)
@@ -98,6 +103,7 @@ impl Session {
         let orchard = zebra_chain::orchard::tree::NoteCommitmentTree::default();
         let orchard_root = display_hash(<[u8; 32]>::from(&orchard.root()));
         let orchard_frontier = orchard_frontier_bytes(&orchard).expect("empty Orchard frontier is canonical");
+        let nu7 = profile::supports_upgrade(&self.loaded.document, NetworkUpgrade::Nu7);
         json!({
             "schemaVersion": 2,
             "outcome": "ok",
@@ -111,6 +117,7 @@ impl Session {
                 "nu6_1": true,
                 "nu6_2": true,
                 "nu6_3": true,
+                "nu7": nu7,
                 "v4": true,
                 "v5": true,
                 "v6": true,
@@ -120,6 +127,12 @@ impl Session {
                 "ironwoodFrontier": "write_frontier_v1",
                 "historyV2EntryBytes": HISTORY_V2_ENTRY_BYTES,
                 "historyV3EntryBytes": HISTORY_V3_ENTRY_BYTES,
+                "nu7BranchId": NU7_BRANCH,
+                "nu7HistoryVersion": "V3",
+                "nu7ActionCircuit": "PostNu6_3",
+                "nu7V4Eligible": false,
+                "nu7V5Eligible": nu7,
+                "nu7V6Eligible": nu7,
             },
             "emptyOrchardRoot": orchard_root,
             "emptyOrchardFrontier": hex::encode(orchard_frontier),
@@ -167,7 +180,7 @@ impl Session {
         let mut receipts = Vec::with_capacity(jobs.len());
         for job in jobs {
             let bound = BoundJob::parse(job, candidate, &self.loaded.sha256)?;
-            let upgrade = supported_upgrade(&self.network, Height(bound.height))?;
+            let upgrade = supported_upgrade(&self.loaded.document, &self.network, Height(bound.height))?;
             let receipt = self.execute_one(candidate, &bound, upgrade).await?;
             let ok = receipt
                 .get("ok")
@@ -202,10 +215,10 @@ impl Session {
             11 => self.orchard(candidate, job, upgrade),
             12 => self.orchard_append(candidate, job),
             13 => self.history_auth_commitment(candidate, job, upgrade),
-            14 => self.orchard_coinbase_recovery(candidate, job),
+            14 => self.orchard_coinbase_recovery(candidate, job, upgrade),
             15 => self.ironwood(candidate, job, upgrade),
             16 => self.ironwood_append(candidate, job),
-            17 => self.ironwood_coinbase_recovery(candidate, job),
+            17 => self.ironwood_coinbase_recovery(candidate, job, upgrade),
             _ => Err("unknown primitive job kind".into()),
         }
     }
@@ -493,14 +506,14 @@ impl Session {
     ) -> Result<Value, String> {
         job.require_history_context()?;
         if job.orchard_frontier.is_empty() || job.sapling_frontier.is_empty() {
-            return Err("NU5/NU6 history append requires both note frontiers".into());
+            return Err("NU5–NU7 history append requires both note frontiers".into());
         }
-        match upgrade {
-            NetworkUpgrade::Nu6_3 if job.ironwood_frontier.is_empty() => {
-                return Err("NU6.3 history append requires the Ironwood frontier".into());
+        if is_ironwood_onward(upgrade) {
+            if job.ironwood_frontier.is_empty() {
+                return Err("NU6.3/NU7 history append requires the Ironwood frontier".into());
             }
-            NetworkUpgrade::Nu6_3 => {}
-            _ => job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?,
+        } else {
+            job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
         }
         let history = history_append(candidate, &self.network, job, upgrade)?;
         let mut result = receipt(job, true, "ok");
@@ -577,8 +590,8 @@ impl Session {
                 pool.name()
             ));
         }
-        if transaction.tx_version() == TxVersion::V6 && upgrade != NetworkUpgrade::Nu6_3 {
-            return Err("V6 Action bundle is outside its NU6.3 branch".into());
+        if transaction.tx_version() == TxVersion::V6 && !is_ironwood_onward(upgrade) {
+            return Err("V6 Action bundle is outside its post-NU6.3 branch".into());
         }
         let bundle = match pool {
             ActionPool::Orchard => transaction.orchard_bundle(),
@@ -592,7 +605,10 @@ impl Session {
         }
         // The length rule starts at NU6.2; older parsed bundles deliberately retain
         // their byte-exact, lenient historical representation.
-        if matches!(upgrade, NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3)
+        if matches!(
+            upgrade,
+            NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7
+        )
             && bundle.authorization().proof().as_ref().len()
                 != orchard::Proof::expected_proof_size(bundle.actions().len())
         {
@@ -625,7 +641,7 @@ impl Session {
                 item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2)
             }
             NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2),
-            NetworkUpgrade::Nu6_3 => {
+            NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => {
                 item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)
             }
             _ => return Err("Action primitive has no selected verifying key".into()),
@@ -688,8 +704,8 @@ impl Session {
         job.require_empty_hex("saplingFrontier", &job.sapling_frontier)?;
         job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
         job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
-        // This deliberately verifies the predecessor epoch. At NU6.3 the candidate
-        // still commits to the accepted V2 parent before the V3 history epoch is reset.
+        // This deliberately verifies the predecessor epoch. At NU6.3 and NU7 the candidate
+        // still commits to the accepted parent before the V3 history epoch is reset.
         parent_history_branch(&self.network, job)?;
         let history = job.history.as_ref().ok_or_else(|| "ZIP-244 commitment requires parent history".to_owned())?;
         let root = parse_display_hash(history.required_string("root")?)?;
@@ -701,7 +717,12 @@ impl Session {
         Ok(result)
     }
 
-    fn orchard_coinbase_recovery(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+    fn orchard_coinbase_recovery(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
         job.require_coinbase_context()?;
         let transaction = job.transaction(candidate)?;
         if !transaction.is_coinbase() {
@@ -712,6 +733,15 @@ impl Session {
             result["recoveredOutputs"] = Value::Array(Vec::new());
             return Ok(result);
         };
+        if !matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
+            return Err("Orchard coinbase recovery requires a V5 or V6 transaction".into());
+        }
+        if transaction.network_upgrade() != Some(upgrade) {
+            return Err("Orchard coinbase recovery branch does not match the bound job upgrade".into());
+        }
+        if bundle.bundle_version() != action_bundle_version(ActionPool::Orchard, upgrade)? {
+            return Err("Orchard coinbase recovery bundle version does not match the bound job upgrade".into());
+        }
         let ovk = orchard::keys::OutgoingViewingKey::from([0; 32]);
         let mut recovered = Vec::new();
         for index in 0..bundle.actions().len() {
@@ -730,7 +760,12 @@ impl Session {
         Ok(result)
     }
 
-    fn ironwood_coinbase_recovery(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+    fn ironwood_coinbase_recovery(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
         job.require_coinbase_context()?;
         let transaction = job.transaction(candidate)?;
         if !transaction.is_coinbase() {
@@ -744,6 +779,12 @@ impl Session {
             result["recoveredOutputs"] = Value::Array(Vec::new());
             return Ok(result);
         };
+        if transaction.network_upgrade() != Some(upgrade) {
+            return Err("Ironwood coinbase recovery branch does not match the bound job upgrade".into());
+        }
+        if bundle.bundle_version() != action_bundle_version(ActionPool::Ironwood, upgrade)? {
+            return Err("Ironwood coinbase recovery bundle version does not match the bound job upgrade".into());
+        }
         if bundle.flags().spends_enabled() {
             return Ok(receipt(job, false, "coinbase_recovery"));
         }
@@ -785,12 +826,12 @@ fn action_bundle_version(
                 Ok(orchard::bundle::BundleVersion::orchard_insecure_v1())
             }
             NetworkUpgrade::Nu6_2 => Ok(orchard::bundle::BundleVersion::orchard_v2()),
-            NetworkUpgrade::Nu6_3 => Ok(orchard::bundle::BundleVersion::orchard_v3()),
+            NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => Ok(orchard::bundle::BundleVersion::orchard_v3()),
             _ => Err("Orchard bundle has no supported circuit revision".into()),
         },
         ActionPool::Ironwood => match upgrade {
-            NetworkUpgrade::Nu6_3 => Ok(orchard::bundle::BundleVersion::ironwood_v3()),
-            _ => Err("Ironwood bundle is outside the NU6.3 era".into()),
+            NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => Ok(orchard::bundle::BundleVersion::ironwood_v3()),
+            _ => Err("Ironwood bundle is outside the post-NU6.3 era".into()),
         },
     }
 }
@@ -1065,6 +1106,7 @@ fn history_append(
         NetworkUpgrade::Nu6_1 => Some(NU6_1_BRANCH),
         NetworkUpgrade::Nu6_2 => Some(NU6_2_BRANCH),
         NetworkUpgrade::Nu6_3 => Some(NU6_3_BRANCH),
+        NetworkUpgrade::Nu7 => Some(NU7_BRANCH),
         _ => None,
     };
     if let Some(expected) = expected_branch {
@@ -1077,7 +1119,7 @@ fn history_append(
     }
     let mut sapling = parse_sapling_frontier(&job.sapling_frontier)?;
     let mut orchard = parse_orchard_frontier_hex(&job.orchard_frontier)?;
-    let mut ironwood = if upgrade == NetworkUpgrade::Nu6_3 {
+    let mut ironwood = if is_ironwood_onward(upgrade) {
         parse_ironwood_frontier_hex(&job.ironwood_frontier)?
     } else {
         job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
@@ -1093,7 +1135,7 @@ fn history_append(
             return Err("Orchard tree is full while constructing history leaf".into());
         }
     }
-    if upgrade == NetworkUpgrade::Nu6_3 {
+    if is_ironwood_onward(upgrade) {
         for commitment in candidate.block.ironwood_note_commitments() {
             if !ironwood.append(zebra_chain::orchard::tree::Node::from(commitment)) {
                 return Err("Ironwood tree is full while constructing history leaf".into());
@@ -1112,7 +1154,7 @@ fn history_append(
         ironwood: &ironwood_root,
     };
 
-    if upgrade == NetworkUpgrade::Nu6_3 {
+    if is_ironwood_onward(upgrade) {
         history_append_version::<V3>(candidate, network, job, upgrade, branch, roots, HISTORY_V3_ENTRY_BYTES, "V3")
     } else {
         history_append_version::<V2>(candidate, network, job, upgrade, branch, roots, HISTORY_V2_ENTRY_BYTES, "V2")
@@ -1233,12 +1275,16 @@ fn history_append_version<V: zebra_chain::primitives::zcash_history::Version>(
     }
 }
 
-fn supported_upgrade(network: &Network, height: Height) -> Result<NetworkUpgrade, String> {
+fn supported_upgrade(
+    profile: &validation_core::historical::HistoricalProfile,
+    network: &Network,
+    height: Height,
+) -> Result<NetworkUpgrade, String> {
     let upgrade = NetworkUpgrade::current(network, height);
-    if (NetworkUpgrade::Nu5..profile::FIRST_UNSUPPORTED_UPGRADE).contains(&upgrade) {
+    if upgrade >= NetworkUpgrade::Nu5 && profile::supports_upgrade(profile, upgrade) {
         Ok(upgrade)
     } else {
-        Err("bound job is outside the historical NU5–NU6.2 primitive domain".into())
+        Err("bound job is outside the profile's supported historical primitive domain".into())
     }
 }
 

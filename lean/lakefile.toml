@@ -57,3 +57,7 @@ root = "Tests.HistoricalPoolFold"
 [[lean_exe]]
 name = "historical_adversarial_probe"
 root = "Tests.HistoricalAdversarial"
+
+[[lean_exe]]
+name = "historical_nu7_mutation_probe"
+root = "Tests.HistoricalNu7MutationDriver"

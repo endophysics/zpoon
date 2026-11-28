@@ -41,6 +41,9 @@ structure StateInvariant (state : State) : Prop where
   orchardMoney : SourceMoney state.profile.consensus state.orchard.valueBalance
   ironwoodMoney : SourceMoney state.profile.consensus state.ironwood.valueBalance
   deferredMoney : SourceMoney state.profile.consensus state.deferredValueBalance
+  nsmMoney : SourceMoney state.profile.consensus state.nsmValueBalance
+  headersComplete : state.headers.size =
+    min (state.height + 1) Zcash.Header.Historical.historicalHeaderCapacity
   orchardInactive : state.orchard.active = false → state.orchard = emptyOrchardState
   ironwoodInactive : state.ironwood.active = false → state.ironwood = emptyOrchardState
 

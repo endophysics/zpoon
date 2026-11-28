@@ -7,7 +7,7 @@ use std::{
 use serde_json::{json, Value};
 use tokio::time::timeout;
 use tower::ServiceExt;
-use validation_core::historical::{HistoricalProfile, PrefixEntry};
+use validation_core::historical::{HistoricalProfile, PrefixEntry, HISTORICAL_HEADER_CAPACITY};
 use zebra_chain::{
     block::{Block, Hash, Height},
     history_tree::NonEmptyHistoryTree,
@@ -34,6 +34,7 @@ pub struct CommittedBlock {
 
 pub struct Snapshot<'a> {
     metadata: Value,
+    stored_nsm_value_balance: i64,
     headers: &'a VecDeque<HeaderEntry>,
     utxos: &'a BTreeMap<(String, u32), TrackedUtxo>,
     sprout_anchors: &'a BTreeMap<String, Value>,
@@ -51,6 +52,11 @@ pub struct Snapshot<'a> {
 impl Snapshot<'_> {
     pub fn metadata(&self) -> &Value {
         &self.metadata
+    }
+
+    /// The amount persisted by the reference state, before the NU7 seed interpretation.
+    pub fn stored_nsm_value_balance(&self) -> i64 {
+        self.stored_nsm_value_balance
     }
 
     pub fn counts(&self) -> Value {
@@ -189,6 +195,32 @@ pub async fn capture<'a>(
     let history_peaks = collector.history_peaks()?;
 
     let pools = chain_info.chain_value_pools;
+    // Zebra installs the reserve in block A; the logical state has the configured seed at A - 1.
+    let stored_nsm_value_balance = i64::try_from(u64::from(pools.nsm_amount()))
+        .map_err(|_| "Zebra NSM value balance exceeds the historical signed domain".to_owned())?;
+    let nu7_predecessor = profile
+        .consensus
+        .activations
+        .nu7
+        .map(|activation| {
+            activation
+                .checked_sub(1)
+                .ok_or_else(|| "NU7 activation at genesis has no logical reserve predecessor".to_owned())
+        })
+        .transpose()?;
+    let nsm_value_balance = if Some(tip.height) == nu7_predecessor {
+        profile
+            .consensus
+            .nu7
+            .as_ref()
+            .map(|nu7| nu7.initial_nsm_value_balance)
+            .unwrap_or(stored_nsm_value_balance)
+    } else {
+        stored_nsm_value_balance
+    };
+    if nsm_value_balance < 0 {
+        return Err("historical logical NSM value balance is negative".into());
+    }
     let mut metadata = json!({
         "profileId": profile.profile_id,
         "profileSha256": profile_sha256,
@@ -206,8 +238,9 @@ pub async fn capture<'a>(
         "saplingValueBalance": u64::from(pools.sapling_amount()),
         "transparentValueBalance": u64::from(pools.transparent_amount()),
         "deferredValueBalance": u64::from(pools.deferred_amount()),
+        "nsmValueBalance": nsm_value_balance,
         "history": history,
-        "inactiveComponents": ["orchard", "ironwood", "nsm"],
+        "inactiveComponents": ["orchard", "ironwood"],
     });
     let orchard = if profile.consensus.activations.nu5.is_some_and(|activation| tip.height >= activation) {
         let ReadResponse::OrchardTree(Some(actual)) =
@@ -222,7 +255,7 @@ pub async fn capture<'a>(
         metadata["orchardFrontier"] = json!(hex::encode(super::nu5_primitives::orchard_frontier_bytes(&actual)?));
         metadata["orchardLeafCount"] = json!(actual.count());
         metadata["orchardValueBalance"] = json!(u64::from(pools.orchard_amount()));
-        metadata["inactiveComponents"] = json!(["ironwood", "nsm"]);
+        metadata["inactiveComponents"] = json!(["ironwood"]);
         Some((&collector.orchard_anchors, &collector.orchard_nullifiers))
     } else {
         None
@@ -240,13 +273,14 @@ pub async fn capture<'a>(
         metadata["ironwoodFrontier"] = json!(hex::encode(super::nu5_primitives::orchard_frontier_bytes(&actual)?));
         metadata["ironwoodLeafCount"] = json!(actual.count());
         metadata["ironwoodValueBalance"] = json!(u64::from(pools.ironwood_amount()));
-        metadata["inactiveComponents"] = json!(["nsm"]);
+        metadata["inactiveComponents"] = json!([]);
         Some((&collector.ironwood_anchors, &collector.ironwood_nullifiers))
     } else {
         None
     };
     Ok(Snapshot {
         metadata,
+        stored_nsm_value_balance,
         headers: &collector.headers,
         utxos: &collector.utxos,
         sprout_anchors: &collector.sprout_anchors,
@@ -383,7 +417,7 @@ impl Collector {
             network: network.clone(),
             tip: None,
             chain_work: 0,
-            headers: VecDeque::with_capacity(28),
+            headers: VecDeque::with_capacity(HISTORICAL_HEADER_CAPACITY),
             utxos: BTreeMap::new(),
             sprout: Default::default(),
             sprout_anchors: BTreeMap::new(),
@@ -444,7 +478,7 @@ impl Collector {
             time: u32::try_from(block.header.time.timestamp()).map_err(|_| "accepted block timestamp is outside uint32")?,
             n_bits: u32::from_be_bytes(block.header.difficulty_threshold.bytes_in_display_order()),
         });
-        if self.headers.len() > 28 {
+        if self.headers.len() > HISTORICAL_HEADER_CAPACITY {
             self.headers.pop_front();
         }
 

@@ -13,6 +13,8 @@ inductive Format where
   | overwinteredV4
   | nu5
   | nu6_3
+  /-- NU7 retires V4 while retaining the existing V5 and V6 encodings. -/
+  | nu7
   deriving DecidableEq, BEq
 
 def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool)
@@ -25,10 +27,12 @@ def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool
       (version = 5 && group = 0x26a7270a))
   | .nu6_3 => overwintered && ((version = 4 && group = 0x892f2085) ||
       (version = 5 && group = 0x26a7270a) || (version = 6 && group = 0xd884b698))
+  | .nu7 => overwintered && ((version = 5 && group = 0x26a7270a) ||
+      (version = 6 && group = 0xd884b698))
 
 def Format.maxBytes : Format → Nat
   | .legacyV1V2 | .overwinteredV3 => Zcash.Types.maxTransactionBytes
-  | .overwinteredV4 | .nu5 | .nu6_3 => Zcash.Types.maxBlockBytes
+  | .overwinteredV4 | .nu5 | .nu6_3 | .nu7 => Zcash.Types.maxBlockBytes
 
 def Format.enforcesExpiry : Format → Bool
   | .legacyV1V2 => false

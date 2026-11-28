@@ -19,8 +19,12 @@ pub const ZEBRA_PIN: &str = "534549fe6b4c851b4785515fd03380cbea9e1a23";
 pub const HISTORICAL_PROFILE_SCHEMA_VERSION: u32 = 2;
 pub const MAX_PROFILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_BLOCK_BYTES: usize = 2_000_000;
+/// Enough retained headers for the largest NU7 difficulty window and MTP context.
+pub const HISTORICAL_HEADER_CAPACITY: usize = 102 + 11;
 pub const MAINNET_NU6_3_HEIGHT: u32 = 3_428_143;
 pub const MAINNET_NU7_HEIGHT: u32 = 3_543_405;
+pub const MAINNET_INITIAL_NSM_VALUE_BALANCE: i64 = 36_858_445_520;
+pub const MAINNET_NSM_REISSUANCE_HEIGHT: u32 = 8_939_664;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -165,6 +169,13 @@ pub struct PowParameters {
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Nu7Parameters {
+    pub initial_nsm_value_balance: i64,
+    pub nsm_reissuance_height: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Founder {
     pub address: String,
     pub script_pub_key: String,
@@ -250,6 +261,8 @@ pub struct Consensus {
     pub exceptions: HistoricalExceptions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchard_restriction_start: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nu7: Option<Nu7Parameters>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -373,6 +386,36 @@ impl HistoricalProfile {
         let subsidy = &self.consensus.subsidy;
         ensure!(subsidy.max_money == 2_100_000_000_000_000 && subsidy.max_subsidy == 1_250_000_000,
             "unsupported source monetary constants");
+        if let Some(parameters) = &self.consensus.nu7 {
+            let activation = self
+                .consensus
+                .activations
+                .nu7
+                .context("NU7 NSM parameters require a scheduled activation")?;
+            ensure!(activation > 1 && activation % 3 == 0, "NU7 activation height is outside the supported domain");
+            ensure!(
+                self.consensus.activations.blossom.is_some_and(|blossom| blossom < activation),
+                "NU7 activation must follow Blossom"
+            );
+            ensure!(
+                (0..=subsidy.max_money).contains(&parameters.initial_nsm_value_balance),
+                "NU7 initial NSM value balance is outside the monetary domain"
+            );
+            ensure!(
+                parameters.nsm_reissuance_height >= activation
+                    && parameters.nsm_reissuance_height < 500_000_000,
+                "NU7 NSM reissuance height is outside the supported domain"
+            );
+            let post_nu7_halving_interval = i64::from(subsidy.post_blossom_halving_interval)
+                .checked_mul(3)
+                .context("NU7 post-Blossom halving interval overflows")?;
+            ensure!(post_nu7_halving_interval > 0, "zero NU7 post-Blossom halving interval");
+            let fraction_numerator = 6_931_680_000i64 / post_nu7_halving_interval;
+            ensure!(
+                (1..=10_000_000_000).contains(&fraction_numerator),
+                "NU7 NSM fraction numerator is outside the positive bounded domain"
+            );
+        }
         ensure!(subsidy.lockbox_disbursements.is_empty() || self.consensus.activations.nu6_1.is_some(),
             "lockbox disbursements require a scheduled NU6.1 activation");
         let lockbox_total = subsidy.lockbox_disbursements.iter().try_fold(0i64, |total, disbursement| {
@@ -411,15 +454,30 @@ impl HistoricalProfile {
             + i64::from(subsidy.slow_start_interval / 2);
         let blossom_height = i64::from(self.consensus.activations.blossom
             .expect("ordered Canopy activation requires Blossom"));
-        let first_halving = if unscaled_first_halving > blossom_height {
+        let first_halving_before_nu7 = if unscaled_first_halving > blossom_height {
             (unscaled_first_halving - blossom_height) * 2 + blossom_height
         } else {
             unscaled_first_halving
         };
+        let nu7_activation = self.consensus.activations.nu7;
+        let first_halving = match nu7_activation.filter(|nu7| first_halving_before_nu7 > i64::from(*nu7)) {
+            Some(nu7) => {
+                let nu7 = i64::from(nu7);
+                (first_halving_before_nu7 - nu7) * 3 + nu7
+            }
+            None => first_halving_before_nu7,
+        };
         let funding_address_period = |height: u32| {
-            (i64::from(height) - first_halving
-                + i64::from(subsidy.post_blossom_halving_interval))
-                .div_euclid(i64::from(subsidy.funding_period_length))
+            let height = i64::from(height);
+            let post_blossom_interval = i64::from(subsidy.post_blossom_halving_interval);
+            let period_length = i64::from(subsidy.funding_period_length);
+            if let Some(nu7) = nu7_activation.filter(|nu7| height >= i64::from(*nu7)) {
+                let nu7 = i64::from(nu7);
+                (3 * (nu7 - first_halving + post_blossom_interval) + height - nu7)
+                    .div_euclid(3 * period_length)
+            } else {
+                (height - first_halving + post_blossom_interval).div_euclid(period_length)
+            }
         };
         let nu6 = self.consensus.activations.nu6;
         let nu6_1 = self.consensus.activations.nu6_1;
@@ -486,6 +544,13 @@ impl HistoricalProfile {
             ensure!(self.network.address_network == AddressNetwork::Mainnet && self.network.zebra_compatible,
                 "Mainnet identity must retain Mainnet address and full-PoW reference routing");
             ensure!((pow.equihash_n, pow.equihash_k) == (200, 9), "Mainnet Equihash parameters changed");
+            if let Some(nu7) = self.consensus.nu7.as_ref() {
+                ensure!(
+                    nu7.initial_nsm_value_balance == MAINNET_INITIAL_NSM_VALUE_BALANCE
+                        && nu7.nsm_reissuance_height == MAINNET_NSM_REISSUANCE_HEIGHT,
+                    "Mainnet NU7 NSM parameters differ from Zebra"
+                );
+            }
         }
         let mut roles = std::collections::BTreeSet::new();
         for source in &self.sources {
@@ -561,6 +626,10 @@ mod deployment_tests {
             serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-v2.json"))
                 .expect("checked-in Mainnet deployment");
         profile.validate().expect("ordered Mainnet deployment");
+        assert!(
+            profile.consensus.nu7.is_none(),
+            "the original Mainnet profile deliberately ends at its scheduled NU7 boundary"
+        );
 
         let original = profile.consensus.activations.sapling;
         profile.consensus.activations.sapling = profile.consensus.activations.overwinter;
@@ -602,6 +671,7 @@ mod deployment_tests {
         profile.network.kind = NetworkKind::ConfiguredRegtest;
         profile.consensus.activations.nu6_3 = None;
         profile.consensus.activations.nu7 = None;
+        profile.consensus.nu7 = None;
         profile.validate().expect("custom omitted NU6.3 and NU7 are unscheduled");
         let mut encoded = serde_json::to_value(&profile).expect("configured profile encodes");
         encoded["consensus"]["activations"]["nu6_3"] = serde_json::Value::Null;
@@ -616,5 +686,27 @@ mod deployment_tests {
         profile.consensus.activations.nu7 = Some(MAINNET_NU6_3_HEIGHT);
         let error = profile.validate().expect_err("NU7 cannot precede or equal NU6.3");
         assert!(error.to_string().contains("nu7 activation is out of order"));
+
+        let mut profile: HistoricalProfile =
+            serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-nu7.json"))
+                .expect("checked-in Mainnet deployment");
+        profile.consensus.nu7.as_mut().expect("Mainnet NU7 parameters").initial_nsm_value_balance = -1;
+        let error = profile.validate().expect_err("negative NU7 reserve");
+        assert!(error.to_string().contains("NSM value balance"));
+
+        let mut profile: HistoricalProfile =
+            serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-nu7.json"))
+                .expect("checked-in Mainnet deployment");
+        let activation = profile.consensus.activations.nu7.expect("Mainnet NU7 activation");
+        profile.consensus.nu7.as_mut().expect("Mainnet NU7 parameters").nsm_reissuance_height = activation - 1;
+        let error = profile.validate().expect_err("early NU7 reissuance");
+        assert!(error.to_string().contains("reissuance"));
+
+        let mut profile: HistoricalProfile =
+            serde_json::from_str(include_str!("../../../profiles/zcash-historical-mainnet-nu7.json"))
+                .expect("checked-in Mainnet deployment");
+        profile.consensus.subsidy.post_blossom_halving_interval = 3_000_000_000;
+        let error = profile.validate().expect_err("zero NU7 fraction numerator");
+        assert!(error.to_string().contains("fraction numerator"));
     }
 }

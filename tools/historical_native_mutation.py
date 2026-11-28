@@ -36,6 +36,8 @@ class Experiment:
     edit: Edit
     direction: str = ACCEPT_TO_REJECT
     control: str | None = None
+    control_target: str | None = None
+    control_receipt_index: int | None = None
 
 
 V4 = Experiment(
@@ -50,6 +52,39 @@ V4 = Experiment(
          "                },\n"
          "                HashType::ALL, previous, None,\n"
          "            )\n"),
+)
+
+NU7_OLD_BRANCH_SCRIPT = Experiment(
+    "native-nu7-v5-old-branch-script-authorization",
+    "configured-regtest-nu7",
+    "rule:transaction:nu7-v4-retirement-and-budgets",
+    482,
+    1,
+    2,
+    "script",
+    "genuine-configured-nu7-v5-wrong-branch-script",
+    Edit(
+        SOURCE,
+        "    fn scripts(",
+        "        let cached = CachedFfiTransaction::new(Arc::clone(transaction), previous, upgrade)\n",
+        "        let (signature_tx, signature_upgrade) = if upgrade == NetworkUpgrade::Nu7\n"
+        "            && transaction.tx_version() == TxVersion::V5 {\n"
+        "            // Only the signature preimage uses the previous V5 branch. The requested\n"
+        "            // raw block, projected transaction, and receipt bindings remain unchanged.\n"
+        "            let mut bytes = transaction.zcash_serialize_to_vec().map_err(|err| err.to_string())?;\n"
+        "            bytes[8..12].copy_from_slice(&NU6_3_BRANCH.to_le_bytes());\n"
+        "            let rebound = Transaction::zcash_deserialize(Cursor::new(bytes))\n"
+        "                .map_err(|err| err.to_string())?;\n"
+        "            (Arc::new(rebound), NetworkUpgrade::Nu6_3)\n"
+        "        } else {\n"
+        "            (Arc::clone(transaction), upgrade)\n"
+        "        };\n"
+        "        let cached = CachedFfiTransaction::new(signature_tx, previous, signature_upgrade)\n",
+    ),
+    direction=REJECT_TO_ACCEPT,
+    control="nu7-v5-old-branch-authorization",
+    control_target="transparent_ecdsa",
+    control_receipt_index=4,
 )
 
 ORCHARD_FIXED = Experiment(
@@ -133,13 +168,21 @@ IRONWOOD_WHOLE_BUNDLE = Experiment(
     direction=REJECT_TO_ACCEPT, control=MIXED_PROOF_CONTROL,
 )
 
-NATIVE_EXPERIMENTS = (V4, ORCHARD_FIXED, ORCHARD_POST, IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY,
-                      IRONWOOD_WHOLE_BUNDLE)
+NATIVE_EXPERIMENTS = (
+    V4,
+    NU7_OLD_BRANCH_SCRIPT,
+    ORCHARD_FIXED,
+    ORCHARD_POST,
+    IRONWOOD_ANCHOR,
+    IRONWOOD_FLAGS,
+    IRONWOOD_RECOVERY,
+    IRONWOOD_WHOLE_BUNDLE,
+)
 
 MAINNET_FUNDING_CAP = "native-mainnet-funding-old-cap"
 MAINNET_FUNDING_CAP_EDIT = Edit(
     "crates/offline-native/src/historical/profile.rs", "fn validate_rewards(",
-    "        .then(|| FIRST_UNSUPPORTED_UPGRADE.activation_height(network))\n",
+    "        .then(|| NetworkUpgrade::Nu7.activation_height(network))\n",
     "        .then(|| NetworkUpgrade::Nu6_3.activation_height(network))\n",
 )
 
@@ -199,9 +242,10 @@ def _control_input(corpus: Path, parent: dict, experiment: Experiment) -> tuple[
     controls = [row for row in _json_lines(corpus / "controls.index.jsonl") if row.get("name") == experiment.control]
     require(len(controls) == 1, f"corpus lacks one {experiment.control} raw control")
     control = controls[0]
+    target = experiment.control_target or "ironwood_proof"
     require(control["parentHeight"] == experiment.height - 1 and control["parentHash"] == parent["blockHash"]
-            and control["target"] == "ironwood_proof" and control["targetedNativeKind"] == experiment.kind,
-            "mixed native control is not bound to the exact accepted parent and proof boundary")
+            and control["target"] == target and control["targetedNativeKind"] == experiment.kind,
+            "reverse native control is not bound to the exact accepted parent and primitive boundary")
     source = corpus / control["path"]
     raw = source.resolve(strict=True)
     require(raw.is_relative_to(corpus.resolve(strict=True)) and raw.is_file() and not source.is_symlink()
@@ -239,17 +283,23 @@ def _event_receipts(events: list[dict], row: dict, parent: dict, profile_sha256:
                 "prerequisite native execution was not successful")
     else:
         require(receipt == receipts[-1] and receipt == _failure_receipt(receipt, experiment)
-                and all(item["ok"] is True and item["code"] == "ok" for item in receipts[:-1])
-                and any((item["job"]["kind"], item["job"]["txIndex"]) == (11, experiment.tx_index)
+                and all(item["ok"] is True and item["code"] == "ok" for item in receipts[:-1]),
+                "reverse experiment did not stop at the first bound primitive failure")
+        if experiment.control_receipt_index is not None:
+            require(receipts.index(receipt) == experiment.control_receipt_index,
+                    "reverse experiment reached the selected primitive at a different receipt ordinal")
+        if experiment == IRONWOOD_WHOLE_BUNDLE:
+            require(any((item["job"]["kind"], item["job"]["txIndex"]) == (11, experiment.tx_index)
                         and item["proofs"] == 1 and item["spendSignatures"] == 2 for item in receipts[:-1]),
-                "reverse experiment requires the first failure at Ironwood after successful Orchard authorization")
+                    "reverse Ironwood experiment did not reach its post-Orchard boundary")
     job = receipt["job"]
     require(job["height"] == experiment.height and job["joinSplitIndex"] == 0
             and job["blockHash"] == block and job["parentHash"] == parent["blockHash"]
             and job["rawSha256"] == (row if control is None else control)["rawSha256"]
-            and job["profileSha256"] == profile_sha256 and job["previousOutputs"] == []
+            and job["profileSha256"] == profile_sha256
+            and len(job["previousOutputs"]) == int(experiment == NU7_OLD_BRANCH_SCRIPT)
             and job["sproutFrontier"] == "" and job["saplingFrontier"] == "" and job["sproutAnchorTrees"] == [],
-            "genuine job does not bind the exact accepted primitive context")
+            "genuine job does not bind the exact primitive context")
     return receipt, receipts
 
 
@@ -317,6 +367,10 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
         if experiment == IRONWOOD_RECOVERY:
             require(len(expected["recoveredOutputs"]) == 1 and expected["recoveredOutputs"][0]["plaintextVersion"] == 3,
                     "selected recovery job does not bind the valid Ironwood plaintext")
+    elif experiment == NU7_OLD_BRANCH_SCRIPT:
+        require(tx.get("version") == 5 and tx.get("consensusBranchId") == 0x77190AD9
+                and isinstance(tx.get("inputs"), list) and len(tx["inputs"]) == 1,
+                "selected NU7 primitive is not the branch-rewritten V5 transparent signature witness")
     receipts = responses[1].get("receipts")
     require(isinstance(receipts, list), "primitive execute response omitted receipts")
     matches = [(index, receipt) for index, receipt in enumerate(receipts)
@@ -517,6 +571,7 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
             require(bound["controlsIndex"]["sha256"] == bound["runtimeControlsIndex"]["sha256"],
                     "runtime used a different control inventory")
             control, raw = _control_input(corpus, parent, experiment)
+            bound["control"] = control
             frozen.extend((original_controls, runtime_controls, raw))
         input_inventory = _json_lines(input_files)
         raw_entries = [(original, prefix_row)] if control is None else [(original, prefix_row), (raw, control)]
@@ -531,8 +586,12 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
                                                       control=control)
         if reverse:
             repaired, _ = _event_receipts(captured_events, prefix_row, parent, profile_sha256, experiment)
-            require((repaired["proofs"], repaired["spendSignatures"], repaired["bindingSignatures"]) == (1, 1, 1),
-                    "healthy original does not distinguish Ironwood and Orchard receipt counts")
+            if experiment == IRONWOOD_WHOLE_BUNDLE:
+                require((repaired["proofs"], repaired["spendSignatures"], repaired["bindingSignatures"]) == (1, 1, 1),
+                        "healthy original does not distinguish Ironwood and Orchard receipt counts")
+            if experiment == NU7_OLD_BRANCH_SCRIPT:
+                require(expected["job"]["previousOutputs"] == repaired["job"]["previousOutputs"],
+                        "NU7 script rejection and healthy repair did not bind the same spent output")
             mutated_expected = {**repaired, "job": expected["job"]}
             bound["healthyRawBlock"] = identity(original)
         else:
@@ -585,7 +644,7 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
                         "candidate changed earlier jobs instead of the selected authorization primitive")
                 if reverse:
                     require(all(item["ok"] is True and item["code"] == "ok" for item in mutant_execution["receipts"]),
-                            "candidate did not complete the genuine mixed proof plan")
+                            "candidate did not complete the genuine selected primitive plan")
                 candidate_outcome = "behavioral-kill"
             elif target_receipt == expected:
                 require(mutant_responses == baseline_responses,

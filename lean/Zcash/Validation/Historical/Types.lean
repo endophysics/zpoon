@@ -5,6 +5,7 @@ import Zcash.Upgrades.Historical
 import Zcash.Commitments.Historical
 import Zcash.Pools.Transparent.Historical
 import Zcash.Primitives.Historical.Types
+import Zcash.Accounting.Historical.Nsm
 
 namespace Zcash.Validation.Historical
 
@@ -58,7 +59,7 @@ structure State where
   height : Nat
   tip : Hash32
   chainWork : Nat
-  /-- Last 28 headers, oldest first. -/
+  /-- Retained difficulty context, oldest first, sized for the largest supported window. -/
   headers : Array HeaderRecord
   utxos : UtxoTable
   sprout : SproutState
@@ -70,8 +71,19 @@ structure State where
   transparentValueBalance : Int
   /-- Value accumulated by deferred NU6 funding obligations. -/
   deferredValueBalance : Int
+  /-- Stored NSM reserve, separate from all six issued-value pools. -/
+  nsmValueBalance : Int := 0
   /-- Persistent provenance shares unchanged ancestry across rejection-safe states. -/
   «prefix» : Std.TreeMap Nat PrefixEntry
+
+/-- ZIP 237's seed is already logical at the activation predecessor; it is
+installed in storage only on acceptance of the activation block. -/
+def State.logicalNsmValueBalance (state : State) : Int :=
+  match state.profile.consensus.nu7, state.profile.consensus.activations.nu7 with
+  | some parameters, some activation =>
+      Zcash.Accounting.Historical.nsmLogicalReserve activation parameters.initialNsmValueBalance
+        state.nsmValueBalance state.height
+  | _, _ => state.nsmValueBalance
 
 
 
@@ -98,6 +110,7 @@ inductive RejectReason where
   | missingUtxo
   | immatureCoinbase
   | bip30
+  | shieldedBudget
   | unknownAnchor
   | duplicateNullifier
   | conservation
@@ -149,6 +162,9 @@ structure Prepared where
   candidateIronwoodNullifiers : HashSet := ∅
   ironwoodDelta : Int := 0
   ironwoodCommitments : Nat := 0
+  /-- The checked reward context is fixed at preparation, before native work. -/
+  totalSubsidy : Int := 0
+  nextNsmValueBalance : Int := 0
 
 
 @[inline] def Prepared.effective (prepared : Prepared) : Policy :=

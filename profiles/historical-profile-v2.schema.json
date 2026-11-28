@@ -243,6 +243,15 @@
         "sproutBalanceCheckpoint": {"anyOf": [{"$ref": "#/$defs/sproutBalanceCheckpoint"}, {"type": "null"}]}
       }
     },
+    "nu7Parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["initialNsmValueBalance", "nsmReissuanceHeight"],
+      "properties": {
+        "initialNsmValueBalance": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+        "nsmReissuanceHeight": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+      }
+    },
     "consensus": {
       "type": "object",
       "additionalProperties": false,
@@ -253,7 +262,8 @@
         "pow": {"$ref": "#/$defs/pow"},
         "subsidy": {"$ref": "#/$defs/subsidy"},
         "exceptions": {"$ref": "#/$defs/exceptions"},
-        "orchardRestrictionStart": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+        "orchardRestrictionStart": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "nu7": {"anyOf": [{"$ref": "#/$defs/nu7Parameters"}, {"type": "null"}]}
       }
     },
     "source": {

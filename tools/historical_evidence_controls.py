@@ -105,9 +105,11 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
     from execution import InvalidObservation, scenario_receipts
     from historical_adversarial import _expect_results
     from historical_genesis_mutants import GENESIS_OPERATORS
-    from historical_mutants import SOURCE_DOMAIN
+    from historical_nu7_accounting_mutants import NU7_ACCOUNTING_OMISSIONS
+    from historical_mutants import NU7, SOURCE_DOMAIN
     from historical_native_mutation import (
         IRONWOOD_ANCHOR, IRONWOOD_FLAGS, IRONWOOD_RECOVERY, IRONWOOD_WHOLE_BUNDLE, MAINNET_FUNDING_CAP, ORCHARD_POST,
+        NU7_OLD_BRANCH_SCRIPT,
     )
     from historical_nu63_evidence import MIXED_PROOF_CONTROL, SAPLING_ANCHOR_CONTROL, V5_RESTRICTIONS
 
@@ -139,7 +141,8 @@ def reject_boundary_omissions(stage: Path, required: list[dict], campaign: Path,
     for operator in (SOURCE_DOMAIN.name, MAINNET_FUNDING_CAP, ORCHARD_POST.id, IRONWOOD_ANCHOR.id,
                      IRONWOOD_FLAGS.id, IRONWOOD_RECOVERY.id, IRONWOOD_WHOLE_BUNDLE.id,
                      *(item.name for item in GENESIS_OPERATORS), "ironwood-prefix-omit",
-                     "ironwood-installed-total-omit-coupled", "nullifier-ironwood-alias-orchard-coupled"):
+                     "ironwood-installed-total-omit-coupled", "nullifier-ironwood-alias-orchard-coupled",
+                     *(item.name for item in NU7), *NU7_ACCOUNTING_OMISSIONS, NU7_OLD_BRANCH_SCRIPT.id):
         try:
             _expect_results([row for row in experiments if row["id"] != operator], operators)
         except QualificationError as error:

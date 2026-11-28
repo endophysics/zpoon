@@ -75,6 +75,7 @@ private def reasonName : RejectReason → String
   | .ironwoodProofLength => "ironwood-proof-length"
   | .duplicateInput => "duplicate-input-use" | .missingUtxo => "forward-or-missing-utxo"
   | .immatureCoinbase => "immature-coinbase" | .bip30 => "applicable-output-overwrite"
+  | .shieldedBudget => "shielded-budget"
   | .unknownAnchor => "unknown-anchor" | .duplicateNullifier => "duplicate-nullifier"
   | .conservation => "conservation" | .subsidy => "subsidy" | .sigops => "sigops"
   | .commitment => "commitment" | .history => "history" | .receipt => "receipt-invalid"
@@ -84,7 +85,7 @@ private def eraName : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling"
   | .blossom => "blossom" | .heartwood => "heartwood" | .canopy => "canopy"
   | .nu5 => "nu5" | .nu6 => "nu6" | .nu6_1 => "nu6-1" | .nu6_2 => "nu6-2"
-  | .nu6_3 => "nu6-3" | .unsupportedNu7 => "nu7"
+  | .nu6_3 => "nu6-3" | .nu7 | .unsupportedNu7 => "nu7"
 
 private def branchText : Era → String
   | .nu5 => "c2d6d0b4"
@@ -92,6 +93,7 @@ private def branchText : Era → String
   | .nu6_1 => "4dec4df0"
   | .nu6_2 => "5437f330"
   | .nu6_3 => "37a5165b"
+  | .nu7 => "77190ad9"
   | .canopy => "e9ff75a6"
   | era => toString (branchId era)
 
@@ -101,6 +103,7 @@ private def historyBranchText (branch : Nat) : String :=
   else if branch = branchId .nu6_1 then "4dec4df0"
   else if branch = branchId .nu6_2 then "5437f330"
   else if branch = branchId .nu6_3 then "37a5165b"
+  else if branch = branchId .nu7 then "77190ad9"
   else if branch = branchId .canopy then "e9ff75a6"
   else toString branch
 
@@ -229,15 +232,16 @@ private def preparedFor (_profile : Profile) (before : State) (block : Block) (p
     candidateSproutNullifiers := before.sprout.nullifiers,
     candidateSaplingNullifiers := before.sapling.nullifiers, scriptContexts := [], feeTotal := 0,
     deferredNetChange := 0, sproutDelta := 0, saplingDelta := 0, transparentDelta := 0,
+    totalSubsidy := blockSubsidy policy.rewards.emission before.profile.consensus.subsidy (before.height + 1)
     sproutCommitments := 0, saplingCommitments := 0, jobs,
     candidateOrchardNullifiers := before.orchard.nullifiers, orchardDelta := 0, orchardCommitments := 0 }
 
 private def transitionCoinbase (profile : Profile) (height : Nat) (policy : Policy) :
     Except String Transaction := do
-  let funding : List Output := (activeFundingPayments policy.rewards profile.consensus height).map fun payment =>
+  let subsidy := blockSubsidy policy.rewards.emission profile.consensus.subsidy height
+  let funding : List Output := (activeFundingPayments policy.rewards profile.consensus height subsidy).map fun payment =>
     { value := payment.value, scriptPubKey := payment.recipient.scriptPubKey }
-  let claim := blockSubsidy policy.rewards.emission profile.consensus.subsidy height -
-    deferredNetChange policy.rewards profile.consensus height
+  let claim := subsidy - deferredNetChange policy.rewards profile.consensus height subsidy
   let miner := claim - funding.foldl (init := 0) fun total output => total + output.value
   let outputs := { value := miner, scriptPubKey := ⟨#[0x51]⟩ } :: funding
   if bound : outputs.length ≤ UInt32.size then

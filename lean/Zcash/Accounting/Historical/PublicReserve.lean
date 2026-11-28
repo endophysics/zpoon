@@ -22,6 +22,17 @@ def publicNu61Revision2End : Zcash.Network.Network → Nat
   | .mainnet => 4406400
   | .testnet => 4476000
 
+def publicNu7Activation (network : Zcash.Network.Network) : Nat :=
+  (Zcash.Network.activationHeight network .nu7).toNat
+
+private def publicNu7FundingEnd : Zcash.Network.Network → Nat
+  | .mainnet => 6_132_390
+  | .testnet => 4_497_948
+
+theorem publicNu61Activation_beforeNu7 (network : Zcash.Network.Network) :
+    publicNu61Activation network < publicNu7Activation network := by
+  cases network <;> decide
+
 private def deferredStream (start stop : Nat) : FundingStream :=
   ⟨3, start, stop, 12, 100, #[.deferred]⟩
 
@@ -45,12 +56,14 @@ structure PublicNu61ReserveSchedule (network : Zcash.Network.Network) (consensus
   canopy : consensus.activations.canopy = some (Zcash.Network.activationHeight network .canopy).toNat
   nu6 : consensus.activations.nu6 = some (publicNu61AccrualStart network)
   nu6_1 : consensus.activations.nu6_1 = some (publicNu61Activation network)
+  nu7 : consensus.activations.nu7 = some (publicNu7Activation network)
   slowStart : consensus.subsidy.slowStartInterval = 20000
   postBlossomHalving : consensus.subsidy.postBlossomHalvingInterval = 1680000
   maxSubsidy : consensus.subsidy.maxSubsidy = 1250000000
   streams : consensus.subsidy.fundingStreams.toList.filter mayDefer =
     [deferredStream (publicNu61AccrualStart network) (publicNu61AccrualEnd network),
-      deferredStream (publicNu61Activation network) (publicNu61Revision2End network)]
+      deferredStream (publicNu61Activation network)
+        (if consensus.nu7.isSome then publicNu7FundingEnd network else publicNu61Revision2End network)]
   payoutAmounts : consensus.subsidy.lockboxDisbursements.toList.map (·.value) =
     List.replicate 10 787500000000
 
@@ -58,12 +71,13 @@ private def obligationDeferredValue (obligation : FundingObligation) : Int :=
   if obligation.recipient.isDeferred then obligation.value else 0
 
 private def selectedDeferredValue (consensus : Consensus) (height : Nat) (stream : FundingStream) : Int :=
-  ((sourceFundingObligation consensus height stream).map obligationDeferredValue).getD 0
+  ((sourceFundingObligation consensus height (sourceBlockSubsidy consensus height) stream).map
+    obligationDeferredValue).getD 0
 
 private theorem foldDeferredObligations (consensus : Consensus) (height : Nat)
     (streams : List FundingStream) (initial : List FundingObligation) (amount : Int) :
     (streams.foldl (fun obligations stream =>
-      match sourceFundingObligation consensus height stream with
+      match sourceFundingObligation consensus height (sourceBlockSubsidy consensus height) stream with
       | none => obligations
       | some obligation => obligation :: obligations) initial).foldl
       (fun total obligation => match obligation.recipient with
@@ -77,7 +91,7 @@ private theorem foldDeferredObligations (consensus : Consensus) (height : Nat)
   | nil => simp
   | cons stream rest ih =>
     simp only [List.foldl_cons, List.map_cons, List.sum_cons]
-    cases selected : sourceFundingObligation consensus height stream with
+    cases selected : sourceFundingObligation consensus height (sourceBlockSubsidy consensus height) stream with
     | none => simp [selectedDeferredValue, selected, ih]
     | some obligation =>
       rw [ih]
@@ -93,28 +107,25 @@ private theorem noDeferredRecipient (consensus : Consensus) (height : Nat) (stre
   unfold selectedDeferredValue sourceFundingObligation
   split
   · rfl
-  · dsimp only
-    split
-    · rfl
-    · unfold sourceFundingRecipientAt
-      cases first : stream.recipients[0]? with
-      | some receiver =>
-        cases receiver with
-        | deferred => exact False.elim (missing 0 first)
-        | direct _ =>
-          cases next : stream.recipients[sourceFundingPeriodIndex consensus stream height]? with
-          | none => rfl
-          | some receiver =>
-            cases receiver with
-            | deferred => exact False.elim (missing _ next)
-            | direct _ => rfl
-      | none =>
+  · unfold sourceFundingRecipientAt
+    cases first : stream.recipients[0]? with
+    | some receiver =>
+      cases receiver with
+      | deferred => exact False.elim (missing 0 first)
+      | direct _ =>
         cases next : stream.recipients[sourceFundingPeriodIndex consensus stream height]? with
         | none => rfl
         | some receiver =>
           cases receiver with
           | deferred => exact False.elim (missing _ next)
           | direct _ => rfl
+    | none =>
+      cases next : stream.recipients[sourceFundingPeriodIndex consensus stream height]? with
+      | none => rfl
+      | some receiver =>
+        cases receiver with
+        | deferred => exact False.elim (missing _ next)
+        | direct _ => rfl
 
 private theorem filterDeferredValues (consensus : Consensus) (height : Nat) (streams : List FundingStream) :
     ((streams.filter mayDefer).map (selectedDeferredValue consensus height)).sum =
@@ -143,25 +154,33 @@ private theorem windowSubsidy {network : Zcash.Network.Network} {consensus : Con
     (start : publicNu61AccrualStart network ≤ height) (stop : height < publicNu61AccrualEnd network) :
     sourceBlockSubsidy consensus height = 156250000 := by
   obtain ⟨blossom, _, afterSlowStart⟩ := publicNu61AccrualLowerBounds network height start
+  have endBeforeActivation : publicNu61AccrualEnd network ≤ publicNu61Activation network := by
+    cases network <;> decide
+  have beforeNu7 : ¬ publicNu7Activation network ≤ height := by
+    have := publicNu61Activation_beforeNu7 network
+    omega
   have post : sourceActiveAt consensus.activations.blossom height = true := by
     simp [schedule.blossom, sourceActiveAt, blossom]
   have halving : sourceHalving consensus height = 2 := by
     unfold sourceHalving
     dsimp only
     rw [post]
-    simp only [ite_true, schedule.slowStart, schedule.blossom, Option.getD_some, schedule.postBlossomHalving]
-    cases network <;>
-      simp [Zcash.Network.activationHeight, publicNu61AccrualStart, publicNu61AccrualEnd,
+    cases parameters : consensus.nu7 <;>
+      cases network <;>
+      simp [schedule.slowStart, schedule.blossom, schedule.postBlossomHalving, schedule.nu7,
+        beforeNu7, Zcash.Network.activationHeight, publicNu61AccrualStart, publicNu61AccrualEnd,
         UInt32.toNat_ofNat] at start stop ⊢ <;> omega
-  simp [sourceBlockSubsidy, schedule.slowStart, schedule.maxSubsidy, post, halving,
-    Nat.not_lt.mpr afterSlowStart, show ¬ height < 20000 / 2 by omega]
+  cases parameters : consensus.nu7 <;>
+    simp [sourceBlockSubsidy, schedule.slowStart, schedule.maxSubsidy, post, halving,
+      schedule.nu7, parameters, beforeNu7, Nat.not_lt.mpr afterSlowStart,
+      show ¬ height < 20000 / 2 by omega]
 
 /-- All pre-activation positive heights contribute exactly the independently
 selected 12% share in the first window, and nothing during the Testnet gap. -/
 theorem publicNu61PreActivationContribution {network : Zcash.Network.Network} {consensus : Consensus}
     (schedule : PublicNu61ReserveSchedule network consensus) (height : Nat)
     (before : height < publicNu61Activation network) :
-    sourceDeferredContribution consensus height =
+    sourceDeferredContribution consensus height (sourceBlockSubsidy consensus height) =
       if publicNu61AccrualStart network ≤ height ∧ height < publicNu61AccrualEnd network then 18750000 else 0 := by
   by_cases start : publicNu61AccrualStart network ≤ height
   · have nu6 : sourceActiveAt consensus.activations.nu6 height = true := by

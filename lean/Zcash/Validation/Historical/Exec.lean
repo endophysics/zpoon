@@ -3,6 +3,7 @@ import Zcash.Header.Historical.Exec
 import Zcash.Accounting.Historical.Exec
 import Zcash.Pools.Sapling.HistoricalExec
 import Zcash.Pools.Transparent.Historical.Exec
+import Zcash.Upgrades.HistoricalShieldedLimits
 
 namespace Zcash.Validation.Historical
 
@@ -10,7 +11,7 @@ open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
-open Zcash.Header.Historical (expectedBits medianTimePast retainHeaders)
+open Zcash.Header.Historical (expectedBitsAt medianTimePast retainHeaders)
 open Zcash.Transaction.Historical (expiryHeightInRange expired)
 open Zcash.Primitives.Historical
 
@@ -138,20 +139,20 @@ def applyOrdinaries (state : State) (selected : Policy) (height time : Nat) : Fo
       let fold ← applyOrdinary state selected height time fold transaction
       applyOrdinaries state selected height time fold transactions
 
-def headerChecks (state : State) (spacing : Zcash.Header.Historical.Spacing)
-    (block : Block) (receivedAt : Nat) : Except RejectReason Unit := do
+def headerChecks (state : State) (block : Block) (receivedAt : Nat) : Except RejectReason Unit := do
   let consensus := state.profile.consensus
   let height := state.height + 1
+  let median := medianTimePast state.headers
   require (block.parentHash = state.tip) .parent
   require (block.version ≥ 4) .headerVersion
-  require (block.time < 2 ^ 32 && medianTimePast state.headers < block.time) .headerTime
+  require (block.time < 2 ^ 32 && median < block.time) .headerTime
   let mtpFuture := match consensus.exceptions.mtpFutureFirstHeight with
     | none => true
-    | some first => height < first || block.time ≤ medianTimePast state.headers + consensus.exceptions.mtpFutureSeconds
+    | some first => height < first || block.time ≤ median + consensus.exceptions.mtpFutureSeconds
   require mtpFuture .headerTime
   require (block.time ≤ receivedAt + consensus.exceptions.localFutureSeconds) .headerTime
   require (Zcash.Header.Compact.canonicalBits block.nBits) .difficulty
-  require (expectedBits consensus.pow spacing state.height state.headers block.time = some block.nBits) .difficulty
+  require (expectedBitsAt consensus state.height state.headers block.time = some block.nBits) .difficulty
 
 def anchorTreesFor (state : State) (joinsplits : List Zcash.Pools.Sprout.JoinSplit) : List SproutAnchorTree :=
   joinsplits.foldl (init := []) fun trees joinSplit =>
@@ -268,7 +269,9 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
     require (block.rawSize ≤ Zcash.Types.maxBlockBytes && !block.transactions.isEmpty &&
       block.transactions.length ≤ Zcash.Types.maxBlockBytes && noDuplicates (block.transactions.map Transaction.hash))
       (.rejected .prepare .blockShape)
-    let _ ← (headerChecks state selected.spacing block receivedAt).mapError (RuleError.rejected .prepare)
+    require (selected.era != .nu7 || checkNu7ShieldedBudget block.transactions)
+      (.rejected .prepare .shieldedBudget)
+    let _ ← (headerChecks state block receivedAt).mapError (RuleError.rejected .prepare)
     require (noBip30Overwrite state.utxos block.transactions) (.rejected .prepare .bip30)
     match block.transactions with
     | [] => .error (.rejected .prepare .blockShape)
@@ -311,18 +314,17 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
           | none => .error (.rejected .prepare .amount)
           | some value => .ok value
         let checked ← match checkedCoinbaseClaimAndDelta selected.rewards state.profile.consensus height
-            coinbaseValue folded.fees with
+            coinbaseValue folded.fees state.nsmValueBalance with
           | none => .error (.rejected .prepare .amount)
           | some result => .ok result
-        let claim := checked.1
-        let deferredNetChange := checked.2
-        require claim (.rejected .prepare .subsidy)
+        require checked.claim (.rejected .prepare .subsidy)
         let orchardCommitments := block.transactions.foldl (init := 0) fun count tx => count + actionCount tx.orchard
         require (!selected.orchard || state.orchard.current.leafCount + orchardCommitments ≤ 2^32)
           (.rejected .prepare .amount)
         let ironwoodCommitments := block.transactions.foldl (init := 0) fun count tx => count + actionCount tx.ironwood
         require (!selected.ironwood || state.ironwood.current.leafCount + ironwoodCommitments ≤ 2^32)
           (.rejected .prepare .amount)
+        let contexts := folded.contextsRev.reverse
         pure {
           block
           before := state
@@ -330,15 +332,17 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
           candidateUtxos := folded.utxos
           candidateSproutNullifiers := folded.sproutNullifiers
           candidateSaplingNullifiers := folded.saplingNullifiers
-          scriptContexts := folded.contextsRev.reverse
+          scriptContexts := contexts
           feeTotal := folded.fees
-          deferredNetChange
+          deferredNetChange := checked.deferredNetChange
+          totalSubsidy := checked.totalSubsidy
+          nextNsmValueBalance := checked.nextNsmValueBalance
           sproutDelta := folded.sproutValueDelta
           saplingDelta := folded.saplingValueDelta
           transparentDelta := folded.transparentValueDelta
           sproutCommitments := (allJoinSplits block.transactions).length * 2
           saplingCommitments := block.transactions.foldl (init := 0) fun total transaction => total + transaction.saplingCommitments.length
-          jobs := buildJobs state block selected folded.contextsRev.reverse
+          jobs := buildJobs state block selected contexts
           candidateOrchardNullifiers := folded.orchardNullifiers
           orchardDelta := folded.orchardValueDelta
           orchardCommitments
@@ -627,7 +631,8 @@ def acceptPrepared (prepared : Prepared) (completion : Completion) : Except Reje
   require (recoveredOutputsWellFormed before.profile.consensus prepared.effective.sapling.plaintextVersion completion.recovered) .coinbase
   require (recoveredOutputsWellFormed before.profile.consensus 2 completion.orchardRecovered) .coinbase
   require (recoveredOutputsWellFormed before.profile.consensus 3 completion.ironwoodRecovered) .coinbase
-  require (fundingSatisfied prepared.effective.rewards before.profile.consensus height coinbase completion.recovered) .funding
+  require (fundingSatisfied prepared.effective.rewards before.profile.consensus height prepared.totalSubsidy
+    coinbase completion.recovered) .funding
   let nextSproutBalance := before.sprout.valueBalance + prepared.sproutDelta
   let nextSaplingBalance := before.sapling.valueBalance + prepared.saplingDelta
   turnstileChecks prepared nextSproutBalance nextSaplingBalance
@@ -637,6 +642,7 @@ def acceptPrepared (prepared : Prepared) (completion : Completion) : Except Reje
   require (moneyRange before.profile.consensus nextIronwoodBalance) .amount
   let nextDeferredBalance := before.deferredValueBalance + prepared.deferredNetChange
   require (moneyRange before.profile.consensus nextDeferredBalance) .amount
+  require (moneyRange before.profile.consensus prepared.nextNsmValueBalance) .amount
   let nextTransparentBalance := before.transparentValueBalance + prepared.transparentDelta
   -- Zebra checks nonnegative installed coordinates before summing. Deferred
   -- funding is installed once and does not participate in the transaction fold.
@@ -688,6 +694,7 @@ def acceptPrepared (prepared : Prepared) (completion : Completion) : Except Reje
     history
     transparentValueBalance := nextTransparentBalance
     deferredValueBalance := nextDeferredBalance
+    nsmValueBalance := prepared.nextNsmValueBalance
     «prefix» := before.prefix.insert height { height, blockHash := prepared.block.hash, rawSha256 := prepared.block.rawSha256 }
   }
 
@@ -736,6 +743,7 @@ def genesisState (profile : Profile) (block : Block) (work : Nat) : State :=
     history := none
     transparentValueBalance := 0
     deferredValueBalance := 0
+    nsmValueBalance := 0
     «prefix» := (∅ : Std.TreeMap Nat PrefixEntry).insert 0 { height := 0, blockHash := block.hash, rawSha256 := block.rawSha256 } }
 
 /-- Genesis construction accepts only the profile-bound raw identity and begins

@@ -190,7 +190,8 @@ def SourceCompletionEffects (prepared : Prepared) (completion : Completion) (aft
   }
   after.profile = before.profile ∧ after.height = height ∧ after.tip = prepared.block.hash ∧
     after.chainWork = before.chainWork + work ∧
-      (if before.headers.size < 28 then after.headers = before.headers.push header
+      (if before.headers.size < Zcash.Header.Historical.historicalHeaderCapacity then
+          after.headers = before.headers.push header
         else after.headers = (before.headers.extract 1 before.headers.size).push header) ∧
         after.utxos = prepared.candidateUtxos ∧
           after.sprout.current = completion.sprout ∧
@@ -211,7 +212,7 @@ def SourceCompletionEffects (prepared : Prepared) (completion : Completion) (aft
                                   height
                                   blockHash := prepared.block.hash
                                   rawSha256 := prepared.block.rawSha256
-                                }
+                                } ∧ after.nsmValueBalance = prepared.nextNsmValueBalance
 
 /-- Canopy's old-root-before-reset rule is applicable only when the history
 epoch is both required and reset at this height. Reachable Canopy preparation
@@ -250,7 +251,7 @@ def SourceIronwoodEffects (prepared : Prepared) (completion : Completion) (after
     else after.ironwood = before
 
 /-- An Orchard epoch reset commits the parent history before its first
-history leaf is installed. This applies separately to NU5, NU6, and NU6.2. -/
+history leaf is installed. This also applies at NU7 with History V3. -/
 def SourceOrchardEpochCommitmentBeforeReset (prepared : Prepared) (completion : Completion) (after : State) : Prop :=
   prepared.era.hasOrchard →
     historyRequired prepared.before.profile.consensus (prepared.before.height + 1) = true →
@@ -276,7 +277,7 @@ def SourceCompletionRules (prepared : Prepared) (completion : Completion) (after
                   (prepared.before.height + 1) output) ∧
                 (∃ coinbase, prepared.block.transactions.head? = some coinbase ∧
                   SourceFundingSatisfied prepared.before.profile.consensus
-                    (prepared.before.height + 1) coinbase completion.recovered) ∧
+                    (prepared.before.height + 1) prepared.totalSubsidy coinbase completion.recovered) ∧
                   SourceTurnstile prepared ∧ SourceCompletionEffects prepared completion after ∧
                     SourceOrchardEffects prepared completion after ∧
                       SourceMoney prepared.before.profile.consensus (prepared.before.orchard.valueBalance + prepared.orchardDelta) ∧
@@ -291,6 +292,7 @@ def SourceCompletionRules (prepared : Prepared) (completion : Completion) (after
                                 (prepared.before.ironwood.valueBalance + prepared.ironwoodDelta) ∧
                               (∀ output ∈ completion.ironwoodRecovered,
                                 SourceMoney prepared.before.profile.consensus output.value ∧
-                                  output.plaintextVersion = 3)
+                                  output.plaintextVersion = 3) ∧
+                                SourceMoney prepared.before.profile.consensus prepared.nextNsmValueBalance
 
 end Zcash.Validation.Historical

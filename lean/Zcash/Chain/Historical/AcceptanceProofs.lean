@@ -53,7 +53,8 @@ theorem acceptedStep_checked_coinbase_claim (before : State) (block : Block) (re
     (finalization : finalizePrepared prepared receipts = .ok after) :
     ∃ coinbase ordinary, block.transactions = coinbase :: ordinary ∧
       ∃ claimed, sourceCoinbaseOutputValue before.profile.consensus coinbase = some claimed ∧
-        SourceCheckedCoinbaseClaim before.profile.consensus (before.height + 1) claimed prepared.feeTotal := by
+        SourceCheckedCoinbaseClaim before.profile.consensus (before.height + 1) claimed prepared.feeTotal
+          before.nsmValueBalance := by
   have source :=
     (acceptedStep_prepared_sound before block receivedAt prepared receipts after reachable preparation finalization).1
   obtain ⟨coinbase, ordinary, transactions, _, _, _, _, claimed, value, claim⟩ := source.admission.coinbase
@@ -84,6 +85,16 @@ theorem acceptedStep_deferred_recurrence (before : State) (block : Block) (recei
   have installed := acceptPrepared_success_deferred_recurrence prepared completion after accepted
   simpa [(prepareBlock_success_binding before block receivedAt prepared preparation).1] using installed
 
+/-- Accepted finalization installs exactly the checked prepared reserve. -/
+theorem acceptedStep_nsm_recurrence (before : State) (block : Block) (receivedAt : Nat)
+    (prepared : Prepared) (receipts : List Receipt) (after : State)
+    (preparation : prepareBlock before block receivedAt = .ok prepared)
+    (finalization : finalizePrepared prepared receipts = .ok after) :
+    after.nsmValueBalance = prepared.nextNsmValueBalance := by
+  obtain ⟨completion, _, accepted⟩ :=
+    finalizePrepared_success_receipt_completion prepared receipts after finalization
+  exact (acceptPrepared_success_nsm prepared completion after accepted).1
+
 /-- Deferred changes are absent before NU6 even if older funding streams are
 active, so the accepted state cannot accumulate them early. -/
 theorem prepareBlock_success_deferred_zero_before_nu6 (before : State) (block : Block) (receivedAt : Nat)
@@ -91,8 +102,9 @@ theorem prepareBlock_success_deferred_zero_before_nu6 (before : State) (block : 
     (beforeNu6 : activeAt before.profile.consensus.activations.nu6 (before.height + 1) = false) :
     prepared.deferredNetChange = 0 := by
   rw [(prepareBlock_success_admission before block receivedAt prepared preparation).deferredNetChange_eq,
-    ← source_deferred_net_change_matches]
-  exact deferredNetChange_zero_before_nu6 before.profile.consensus (before.height + 1) beforeNu6
+    ← source_deferred_net_change_matches before.profile.consensus (before.height + 1) prepared.totalSubsidy]
+  exact deferredNetChange_zero_before_nu6 before.profile.consensus (before.height + 1)
+    prepared.totalSubsidy beforeNu6
 
 /-- A zero signed deferred change is stable across an accepted step. -/
 theorem acceptedStep_deferred_stable (before : State) (block : Block) (receivedAt : Nat)
@@ -123,7 +135,7 @@ theorem acceptedStep_deferred_monotone_without_disbursement (before : State) (bl
     (preparation : prepareBlock before block receivedAt = .ok prepared)
     (finalization : finalizePrepared prepared receipts = .ok after)
     (contributionNonnegative : 0 ≤
-      sourceDeferredContribution before.profile.consensus (before.height + 1))
+      sourceDeferredContribution before.profile.consensus (before.height + 1) prepared.totalSubsidy)
     (disbursementInactive : sourceDeferredDisbursement before.profile.consensus
       (before.height + 1) = 0) :
     before.deferredValueBalance ≤ after.deferredValueBalance := by
@@ -216,5 +228,47 @@ theorem workerFinalize_accepted_deferred_recurrence (before : State) (prepared :
     workerFinalize_accepted_sound before prepared receipts next height tip reachable accepted
   exact ⟨after, installed,
     acceptedStep_deferred_recurrence before block receivedAt prepared receipts after preparation finalization⟩
+
+/-- The accepted worker response exposes the same single installed reserve as
+direct finalization; rejection paths never return this success projection. -/
+theorem workerFinalize_accepted_nsm_recurrence (before : State) (prepared : Prepared)
+    (receipts : List Receipt) (next : Worker) (height : Nat) (tip : Hash32)
+    (reachable : WorkerReachable (.ready before (some prepared)))
+    (accepted : workerFinalize (.ready before (some prepared)) receipts = (next, .accepted height tip)) :
+    ∃ after, next = .ready after none ∧ after.nsmValueBalance = prepared.nextNsmValueBalance := by
+  obtain ⟨block, receivedAt, after, preparation, finalization, installed, returnedHeight, returnedTip,
+    transition, invariant⟩ :=
+    workerFinalize_accepted_sound before prepared receipts next height tip reachable accepted
+  exact ⟨after, installed,
+    acceptedStep_nsm_recurrence before block receivedAt prepared receipts after preparation finalization⟩
+
+/-- A receipt-protocol rejection leaves the stored reserve in the same worker
+state. This is the reserve projection of the existing whole-state
+nonmutation theorem. -/
+theorem workerFinalize_protocol_nsm_nonmutation (state : State) (prepared : Prepared)
+    (receipts : List Receipt) (failed : finalizePrepared prepared receipts = .error .receipt) :
+    match (workerFinalize (.ready state (some prepared)) receipts).1 with
+    | .ready after _ => after.nsmValueBalance = state.nsmValueBalance
+    | _ => False := by
+  rw [finalize_protocol_nonmutation state prepared receipts failed]
+
+/-- Any non-receipt finalization rejection likewise preserves the stored
+reserve while removing only the pending certificate. -/
+theorem workerFinalize_rejection_nsm_nonmutation (state : State) (prepared : Prepared)
+    (receipts : List Receipt) (reason : RejectReason) (notReceipt : reason ≠ .receipt)
+    (failed : finalizePrepared prepared receipts = .error reason) :
+    match (workerFinalize (.ready state (some prepared)) receipts).1 with
+    | .ready after _ => after.nsmValueBalance = state.nsmValueBalance
+    | _ => False := by
+  rw [finalize_rejection_nonmutation state prepared receipts reason notReceipt failed]
+
+/-- Preparation rejection also retains the complete reserve-bearing state. -/
+theorem workerPrepare_rejection_nsm_nonmutation (state : State) (block : Block) (receivedAt : Nat)
+    (stage : Stage) (reason : RejectReason)
+    (failed : prepareBlock state block receivedAt = .error (.rejected stage reason)) :
+    match (workerPrepare (.ready state none) block receivedAt).1 with
+    | .ready after _ => after.nsmValueBalance = state.nsmValueBalance
+    | _ => False := by
+  rw [prepare_rejection_nonmutation state block receivedAt stage reason failed]
 
 end Zcash.Chain.Historical

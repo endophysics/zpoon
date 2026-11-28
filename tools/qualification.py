@@ -62,12 +62,21 @@ MANDATORY_CASES = {
         "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
     },
     "review_capsule_controls.py": {
-        "test_known_consistent_nu63_snapshot_passes",
-        "test_reference_ironwood_nullifier_digest_disagreement_fails",
+        "test_known_consistent_nu63_activation_predecessor_passes",
+        "test_nu7_shape_passes_with_full_retained_header_context",
+        "test_peer_component_digest_disagreement_fails",
         "test_duplicate_component_cannot_hide_missing_ironwood_nullifiers",
-        "test_scalar_ironwood_balance_must_match_both_identities",
+        "test_reserve_scalar_must_match_both_identities",
+        "test_missing_logical_reserve_fails",
+        "test_legacy_28_header_cache_fails",
         "test_multiplicity_count_and_whole_digest_controls_fail",
         "test_original_selected_manifest_digest_rejects_byte_tampering",
+        "test_selected_nu7_capsule_rejects_reselected_peer_component_digest",
+        "test_selected_nu7_capsule_rejects_reselected_duplicate_namespace",
+        "test_selected_nu7_capsule_rejects_reselected_contradictory_scalar",
+        "test_selected_nu7_capsule_rejects_reselected_duplicate_source",
+        "test_selected_nu7_manifest_digest_rejects_byte_tampering",
+        "test_selected_nu7_capsule_rejects_reselected_native_mutation_raw",
     },
     "offline_config_regressions.py": {
         "test_detects_authoring_drift_and_every_edited_output",
@@ -304,6 +313,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
                      evidence=evidence, nu6_observation=arguments.nu6_observation,
                      nu62_observation=arguments.nu62_observation,
                      nu63_observation=arguments.nu63_observation,
+                     nu7_observation=arguments.nu7_observation,
                      nullifier_reference=arguments.canopy_adapter)
     require(result["sourceSha256"] == source and result["selection"] == "complete",
             "campaign source changed or did not run the complete selection")
@@ -348,6 +358,8 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
                       "observationLevel": row["observationLevel"], "executions": 1})
         artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
         artifacts.extend(side["script"] for side in row.get("genesis", {}).values())
+        for side in row.get("accountingCountermodel", {}).values():
+            artifacts.extend((side["script"], side["compilation"]["stdout"], side["compilation"]["stderr"]))
         if row["outcome"] == "integrity-detection":
             artifacts.extend(binding["after"] for binding in row["bindings"].values())
     artifacts.extend(item for item in result["frozen"] if Path(item["path"]).is_relative_to(output))
@@ -376,6 +388,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     adversarial.add_argument("--nu6-observation", type=Path, required=True)
     adversarial.add_argument("--nu62-observation", type=Path, required=True)
     adversarial.add_argument("--nu63-observation", type=Path, required=True)
+    adversarial.add_argument("--nu7-observation", type=Path, required=True)
 
 
 def main() -> int:

@@ -18,7 +18,7 @@ use rand::{rngs::StdRng, SeedableRng};
 use engine::{Arguments, CandidateResult, Engine, InitError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use validation_core::historical::LoadedProfile;
+use validation_core::historical::{HistoricalProfile, LoadedProfile};
 use zcash_primitives::{
     transaction::{
         builder::{BuildConfig, Builder},
@@ -32,9 +32,10 @@ use zebra_chain::{
     block::Height,
     parameters::{
         subsidy::{
-            block_subsidy, funding_stream_address, funding_stream_address_period,
-            funding_stream_values, halving, miner_fees_are_valid, CoinbaseTransactionError,
-            FundingStreamReceiver, SubsidyError,
+            block_subsidy_with_parent_nsm_value_balance, funding_stream_address,
+            funding_stream_address_period, funding_stream_values, halving, miner_fees_are_valid,
+            nsm_fee_contribution, nsm_reissuance_is_active, nsm_value_balance_before,
+            scheduled_block_subsidy, CoinbaseTransactionError, FundingStreamReceiver, SubsidyError,
         },
         Network, NetworkUpgrade,
     },
@@ -258,10 +259,12 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
 
 fn observe_policy(arguments: Vec<OsString>) -> Result<(), String> {
     let Some((target, options)) = arguments.split_first() else {
-        return Err("--observe-policy requires mainnet|testnet|PROFILE --heights H,H,...".into());
+        return Err("--observe-policy requires mainnet|testnet|regtest|PROFILE --heights H,H,...".into());
     };
     let mut heights = None;
     let mut prefix_index = None;
+    let mut pre_nu7_scope = false;
+    let mut stored_nsm_reserve: Option<Amount<NonNegative>> = None;
     let mut option_index = 0;
     while option_index < options.len() {
         let flag = options[option_index]
@@ -288,6 +291,12 @@ fn observe_policy(arguments: Vec<OsString>) -> Result<(), String> {
             "--prefix-index" if prefix_index.is_none() => {
                 prefix_index = Some(PathBuf::from(value.as_os_str()));
             }
+            "--scope" if !pre_nu7_scope && value == "through-nu6.3" => pre_nu7_scope = true,
+            "--stored-nsm-reserve" if stored_nsm_reserve.is_none() => {
+                let amount = value.to_str().and_then(|text| text.parse::<i64>().ok())
+                    .ok_or_else(|| "invalid stored NSM reserve".to_owned())?;
+                stored_nsm_reserve = Some(Amount::try_from(amount).map_err(|error| error.to_string())?);
+            }
             _ => return Err(format!("unknown or duplicate policy observation option {flag}")),
         }
         option_index += 2;
@@ -300,26 +309,46 @@ fn observe_policy(arguments: Vec<OsString>) -> Result<(), String> {
         .to_str()
         .ok_or_else(|| "policy observation target is not UTF-8".to_owned())?;
 
-    let (network, profile_id) = match target {
-        "mainnet" => (Network::Mainnet, None),
-        "testnet" => (Network::new_default_testnet(), None),
+    let (network, profile_id, capability_profile) = match target {
+        "mainnet" => (
+            profile::parameter_observation_network(profile::ParameterNetwork::Mainnet)
+                .map_err(|error| error.to_string())?,
+            None,
+            None,
+        ),
+        "testnet" => (
+            profile::parameter_observation_network(profile::ParameterNetwork::Testnet)
+                .map_err(|error| error.to_string())?,
+            None,
+            None,
+        ),
+        "regtest" => (
+            profile::parameter_observation_network(profile::ParameterNetwork::Regtest)
+                .map_err(|error| error.to_string())?,
+            None,
+            None,
+        ),
         path => {
             let loaded = LoadedProfile::load(Path::new(path))
                 .map_err(|error| format!("loading policy observation profile: {error:#}"))?;
             let profile_id = loaded.document.profile_id.clone();
             let network = profile::observer_network(&loaded, prefix_index.as_deref())
                 .map_err(|error| error.to_string())?;
-            (network, Some(profile_id))
+            (network, Some(profile_id), Some(loaded.document))
         }
     };
     let observations = heights
         .into_iter()
-        .map(|height| observe_policy_height(&network, Height(height)))
+        .map(|height| observe_policy_height(
+            &network, capability_profile.as_ref(), Height(height), pre_nu7_scope, stored_nsm_reserve,
+        ))
         .collect::<Result<Vec<_>, _>>()?;
     let mut reply = json!({
         "schemaVersion": 3,
         "outcome": "ok",
         "network": network.to_string(),
+        "networkSemantics": if network.is_regtest() { "regtest" }
+            else if network.is_a_test_network() { "testnet" } else { "mainnet" },
         "observations": observations,
     });
     if let Some(profile_id) = profile_id {
@@ -340,18 +369,47 @@ fn observe_spend_conflicts(arguments: &[OsString]) -> Result<(), String> {
     write_frame(&mut stdout.lock(), reply)
 }
 
-fn observe_policy_height(network: &Network, height: Height) -> Result<Value, String> {
+fn native_upgrade_is_implemented(upgrade: NetworkUpgrade) -> bool {
+    matches!(
+        upgrade,
+        NetworkUpgrade::Genesis
+            | NetworkUpgrade::BeforeOverwinter
+            | NetworkUpgrade::Overwinter
+            | NetworkUpgrade::Sapling
+            | NetworkUpgrade::Blossom
+            | NetworkUpgrade::Heartwood
+            | NetworkUpgrade::Canopy
+            | NetworkUpgrade::Nu5
+            | NetworkUpgrade::Nu6
+            | NetworkUpgrade::Nu6_1
+            | NetworkUpgrade::Nu6_2
+            | NetworkUpgrade::Nu6_3
+            | NetworkUpgrade::Nu7
+    )
+}
+
+fn observe_policy_height(
+    network: &Network,
+    capability_profile: Option<&HistoricalProfile>,
+    height: Height,
+    pre_nu7_scope: bool,
+    stored_nsm_reserve: Option<Amount<NonNegative>>,
+) -> Result<Value, String> {
     let upgrade = NetworkUpgrade::current(network, height);
     let branch_id = upgrade.branch_id().map(u32::from).unwrap_or(0);
     let exact_coinbase = upgrade >= NetworkUpgrade::Nu6;
-    let capability_supported = upgrade < profile::FIRST_UNSUPPORTED_UPGRADE;
+    let capability_supported = (!pre_nu7_scope || upgrade < NetworkUpgrade::Nu7)
+        && capability_profile.map_or_else(
+            || native_upgrade_is_implemented(upgrade),
+            |profile| profile::supports_upgrade(profile, upgrade),
+        );
     let orchard_enabled = capability_supported && upgrade >= NetworkUpgrade::Nu5;
     let ironwood_enabled = capability_supported && upgrade >= NetworkUpgrade::Nu6_3;
     let orchard_circuit = if capability_supported {
         match upgrade {
             NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 => Some("InsecurePreNu6_2"),
             NetworkUpgrade::Nu6_2 => Some("FixedPostNu6_2"),
-            NetworkUpgrade::Nu6_3 => Some("PostNu6_3"),
+            NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => Some("PostNu6_3"),
             _ => None,
         }
     } else {
@@ -384,8 +442,18 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
             "historyReset": history_reset,
         }));
     }
-    let subsidy_amount = block_subsidy(height, network)
-        .map_err(|error| format!("calculating Zebra block subsidy at {}: {error}", height.0))?;
+    let activation = NetworkUpgrade::Nu7.activation_height(network);
+    if nsm_reissuance_is_active(height, network) && stored_nsm_reserve.is_none() {
+        return Err(format!("height {} requires --stored-nsm-reserve", height.0));
+    }
+    let stored_nsm_reserve = stored_nsm_reserve.unwrap_or_else(Amount::zero);
+    if activation.is_none_or(|start| height <= start) && !stored_nsm_reserve.is_zero() {
+        return Err(format!("nonzero stored NSM reserve before activation at height {}", height.0));
+    }
+    let scheduled = scheduled_block_subsidy(height, network)
+        .map_err(|error| format!("calculating Zebra scheduled subsidy at {}: {error}", height.0))?;
+    let subsidy_amount = block_subsidy_with_parent_nsm_value_balance(height, network, stored_nsm_reserve)
+        .map_err(|error| format!("calculating Zebra total subsidy at {}: {error}", height.0))?;
     let values = funding_stream_values(height, network, subsidy_amount)
         .map_err(|error| format!("calculating Zebra funding values at {}: {error}", height.0))?;
     let rounded_values = funding_stream_values(
@@ -506,6 +574,7 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
             | NetworkUpgrade::Nu6_1
             | NetworkUpgrade::Nu6_2
             | NetworkUpgrade::Nu6_3
+            | NetworkUpgrade::Nu7
     ) {
         claim_cases.insert(
             "signedShielded".into(),
@@ -513,7 +582,7 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
         );
     }
 
-    Ok(json!({
+    let mut observed = json!({
         "height": height.0,
         "era": policy_era(upgrade),
         "branchId": branch_id,
@@ -528,13 +597,21 @@ fn observe_policy_height(network: &Network, height: Height) -> Result<Value, Str
         "orchardCanonicalProofs": orchard_canonical_proofs,
         "historyReset": history_reset,
         "halving": halving(height, network),
-        "subsidy": subsidy,
+        "subsidy": scheduled.zatoshis(),
         "funding": funding,
         "deferred": deferred,
         "lockboxDisbursements": disbursements,
         "deferredNetChange": delta,
         "claimCases": claim_cases,
-    }))
+    });
+    if upgrade == NetworkUpgrade::Nu7 {
+        let logical_parent = nsm_value_balance_before(height, network, stored_nsm_reserve);
+        observed["totalSubsidy"] = json!(subsidy);
+        observed["parentStoredNsmValueBalance"] = json!(stored_nsm_reserve.zatoshis());
+        observed["nextNsmValueBalanceWithoutFees"] =
+            json!(logical_parent.zatoshis() - (subsidy - scheduled.zatoshis()));
+    }
+    Ok(observed)
 }
 
 fn policy_era_selection(upgrade: NetworkUpgrade, exact_coinbase: bool, capability_supported: bool) -> Value {
@@ -558,8 +635,10 @@ fn policy_era_selection(upgrade: NetworkUpgrade, exact_coinbase: bool, capabilit
                 | NetworkUpgrade::Nu6_1
                 | NetworkUpgrade::Nu6_2
                 | NetworkUpgrade::Nu6_3
+                | NetworkUpgrade::Nu7
         ),
-        "v6EligibleBySelectedEra": capability_supported && upgrade == NetworkUpgrade::Nu6_3,
+        "v6EligibleBySelectedEra": capability_supported
+            && matches!(upgrade, NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7),
         "exactCoinbaseBySelectedEra": exact_coinbase,
     })
 }
@@ -618,7 +697,9 @@ fn policy_claim_case(
         Amount::<NonNegative>::try_from(subsidy),
         Amount::<NonNegative>::try_from(fees),
     ) {
-        (Ok(value), Ok(block_fees)) => (value + block_fees).is_ok(),
+        (Ok(value), Ok(block_fees)) =>
+            (block_fees - nsm_fee_contribution(height, network, block_fees))
+                .is_ok_and(|miner_fees| (value + miner_fees).is_ok()),
         _ => false,
     };
     let fee_in_range = Amount::<NonNegative>::try_from(fees).is_ok();
@@ -797,14 +878,13 @@ fn policy_coinbase_input(
                 height,
             )),
             NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1
-            | NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 => Ok(Transaction::test_v5(
+            | NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => Ok(Transaction::test_v5(
                 upgrade,
                 inputs,
                 outputs,
                 LockTime::unlocked(),
                 height,
             )),
-            unsupported => Err(format!("unsupported policy coinbase transaction era: {unsupported:?}")),
         },
         CoinbaseInput::SignedShieldedComponents => {
             let source = SIGNED_COMPONENT_COINBASE.as_ref().map_err(Clone::clone)?;
@@ -1093,6 +1173,7 @@ fn decode_raw(raw: &str) -> Result<Vec<u8>, String> {
 }
 
 fn hello(engine: &Engine) -> Value {
+    let nu7 = profile::supports_upgrade(engine.profile(), NetworkUpgrade::Nu7);
     json!({
         "schemaVersion": 2,
         "outcome": "ok",
@@ -1118,10 +1199,17 @@ fn hello(engine: &Engine) -> Value {
             "nu6_1": true,
             "nu6_2": true,
             "nu6_3": true,
+            "nu7": nu7,
             "v4": true,
             "v5": true,
             "v6": true,
             "orchardCircuits": ["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"],
+            "nu7BranchId": 0x7719_0ad9u32,
+            "nu7HistoryVersion": "V3",
+            "nu7ActionCircuit": "PostNu6_3",
+            "nu7V4Eligible": false,
+            "nu7V5Eligible": nu7,
+            "nu7V6Eligible": nu7,
             "preCanopyProvenance": "external_historical_validation_required; zebra_checkpoint_verified",
             "zip216EncodingDomain": "Canopy canonical/settled-compatible bytes only; not historical rejection-language equivalence",
         },
@@ -1165,6 +1253,7 @@ async fn write_snapshot(
         "schemaVersion": 2,
         "outcome": "snapshot_begin",
         "state": snapshot.metadata(),
+        "storedNsmValueBalance": snapshot.stored_nsm_value_balance(),
     }))?;
     snapshot
         .visit_pages(|component, ordinal, entries| {

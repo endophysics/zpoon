@@ -82,6 +82,13 @@ impl Index {
     }
 }
 
+/// NU7 is available only when its deployment and NSM parameters are both explicit.
+/// A scheduled activation without the parameters remains the preserved legacy cutoff.
+pub(crate) fn supports_nu7(profile: &LoadedProfile) -> bool {
+    profile.document.consensus.activations.nu7.is_some()
+        && profile.document.consensus.nu7.is_some()
+}
+
 impl Corpus {
     pub(crate) fn open(root: &Path, profile: &LoadedProfile) -> Result<Self> {
         let root = root.canonicalize().context("opening historical corpus")?;
@@ -145,6 +152,9 @@ impl Corpus {
             ensure!(row.witness_height.is_none_or(|height| height == next_height),
                 "historical control witness height is not the actual next height");
             if row.target == "nu7_boundary" {
+                if supports_nu7(profile) {
+                    bail!("NU7-capable corpus must not retain a legacy NU7 refusal control");
+                }
                 ensure!(profile.document.consensus.activations.nu7 == Some(next_height)
                     && row.witness_height == Some(next_height)
                     && row.targeted_native_kind.is_none() && row.source_stage == "capability"
@@ -185,13 +195,19 @@ impl Corpus {
             "original historical manifest changed during retention");
         Ok(())
     }
-    /// Configured lanes end immediately before their next scheduled upgrade.
-    /// Only the NU6.3 lane exercises the current parent-derived capability refusal.
+    /// Configured legacy lanes end immediately before their next scheduled upgrade.
+    /// NU7-capable lanes instead require an admitted post-activation original.
     fn require_configured_endpoint(&self, profile: &LoadedProfile) -> Result<()> {
         if profile.document.network.kind != validation_core::historical::NetworkKind::ConfiguredRegtest {
             return Ok(());
         }
         let activations = &profile.document.consensus.activations;
+        if supports_nu7(profile) {
+            let activation = activations.nu7.context("NU7-capable profile omits its activation")?;
+            ensure!(self.manifest.last_height > activation,
+                "NU7-capable corpus has no admitted post-activation original");
+            return Ok(());
+        }
         if !activations.nu6.is_some_and(|height| height <= self.manifest.last_height) {
             return Ok(());
         }
@@ -213,8 +229,11 @@ impl Corpus {
 
     pub(crate) fn require_full_era_inventory(&self, profile: &LoadedProfile) -> Result<()> {
         ensure!(!self.controls.is_empty(), "qualification has no consensus controls");
+        let activations = &profile.document.consensus.activations;
+        let nu7_supported = supports_nu7(profile);
         if profile.document.network.kind == validation_core::historical::NetworkKind::ConfiguredRegtest
-            && profile.document.consensus.activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height)
+            && activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height)
+            && !nu7_supported
         {
             let mut boundary = self.controls.values().flatten().filter(|control| control.target == "nu7_boundary");
             let (Some(first), Some(second), None) = (boundary.next(), boundary.next(), boundary.next())
@@ -223,10 +242,20 @@ impl Corpus {
                 && second.parent_height == self.manifest.last_height && first.raw_sha256 != second.raw_sha256,
                 "NU7 controls require distinct raw candidates at the final supported parent");
         }
-        let activations = &profile.document.consensus.activations;
-        ensure!(activations.nu7.is_none_or(|height| self.manifest.last_height < height),
-            "historical qualification extends into unsupported NU7");
-        let supported_eras = if activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height) {
+        if let Some(activation) = activations.nu7 {
+            if nu7_supported
+                && profile.document.network.kind == validation_core::historical::NetworkKind::ConfiguredRegtest
+            {
+                ensure!(self.manifest.last_height > activation,
+                    "NU7 qualification must include an admitted post-activation original");
+            } else if !nu7_supported {
+                ensure!(self.manifest.last_height < activation,
+                    "historical qualification extends into unsupported NU7");
+            }
+        }
+        let supported_eras = if nu7_supported && activations.nu7.is_some_and(|height| height <= self.manifest.last_height) {
+            11
+        } else if activations.nu6_3.is_some_and(|height| height <= self.manifest.last_height) {
             10
         } else if activations.nu6_2.is_some_and(|height| height <= self.manifest.last_height) {
             9
@@ -248,7 +277,62 @@ impl Corpus {
             ensure!(self.manifest.selected_snapshots.binary_search(&height).is_ok(),
                 "qualification omits complete state at boundary height{height}");
         }
+        if nu7_supported
+            && profile.document.network.kind == validation_core::historical::NetworkKind::ConfiguredRegtest
+            && activations.nu7.is_some_and(|height| height <= self.manifest.last_height)
+        {
+            let expected: &[u32] = match profile.document.profile_id.as_str() {
+                "configured-regtest-nu7" => &[479, 480, 481, 592, 593, 599, 600, 601, 749, 750, 751, 780],
+                "configured-regtest-nu7-funding" => &[479, 480, 481, 485, 486, 487, 497, 498, 499, 505, 506, 507],
+                profile => bail!("unregistered configured NU7 qualification profile {profile}"),
+            };
+            ensure!(expected.iter().all(|height| self.manifest.selected_snapshots.binary_search(height).is_ok()),
+                "NU7 qualification omits required state boundaries");
+            let nu7 = profile.document.consensus.nu7.as_ref().context("NU7 profile lost its parameters")?;
+            match profile.document.profile_id.as_str() {
+                "configured-regtest-nu7" => ensure!(activations.nu7 == Some(480)
+                    && nu7.initial_nsm_value_balance == 20_001 && nu7.nsm_reissuance_height == 600
+                    && self.manifest.last_height == 780, "configured NU7 primary profile landmarks differ"),
+                "configured-regtest-nu7-funding" => ensure!(activations.nu7 == Some(480)
+                    && nu7.initial_nsm_value_balance == 20_001 && nu7.nsm_reissuance_height == 486
+                    && self.manifest.last_height == 507, "configured NU7 funding profile landmarks differ"),
+                _ => {}
+            }
+            let expected_controls: &[(&str, u32, &str, &str, Option<u32>)] = match profile.document.profile_id.as_str() {
+                "configured-regtest-nu7" => &[
+                    ("nu7-activation-claim", 479, "subsidy", "commit", None),
+                    ("nu7-gross-miner-fees", 481, "miner_fees", "commit", None),
+                    ("nu7-double-deducted-fees", 481, "miner_fees", "commit", None),
+                    ("nu7-v5-old-branch-authorization", 481, "transparent_ecdsa", "commit", Some(1)),
+                    ("nu7-v4-post-activation", 481, "transaction_version", "commit", None),
+                    ("nu7-v6-wrong-wire-branch", 482, "nu7_branch_id", "commit", None),
+                    ("nu7-mixed-shielded-budget", 482, "shielded_action_limit", "commit", None),
+                ],
+                "configured-regtest-nu7-funding" => &[
+                    ("nu7-activation-claim", 479, "subsidy", "commit", None),
+                    ("nu7-funding-stale-recipient", 497, "funding_stream", "commit", None),
+                    ("nu7-funding-noncanonical-push", 497, "funding_stream", "commit", None),
+                    ("nu7-funding-wrong-amount", 497, "funding_stream", "commit", None),
+                    ("nu7-funding-post-end-payment", 505, "subsidy", "commit", None),
+                ],
+                profile => bail!("unregistered configured NU7 control profile {profile}"),
+            };
+            let actual_nu7_controls = self.controls.values().flatten()
+                .filter(|control| control.name.starts_with("nu7-")).collect::<Vec<_>>();
+            ensure!(actual_nu7_controls.len() == expected_controls.len(),
+                "NU7 qualification has an unexpected control inventory");
+            for (name, parent_height, target, source_stage, targeted_native_kind) in expected_controls {
+                let matches = actual_nu7_controls.iter().filter(|control| {
+                    control.name == *name && control.parent_height == *parent_height && control.target == *target
+                        && control.source_stage == *source_stage && control.source_code == "zebra_rejected"
+                        && control.source_detail.is_some() && control.targeted_native_kind == *targeted_native_kind
+                        && control.witness_height == parent_height.checked_add(1)
+                }).count();
+                ensure!(matches == 1, "NU7 control {name} has the wrong genuine source binding");
+            }
+        }
         if profile.document.network.kind == validation_core::historical::NetworkKind::ConfiguredRegtest
+            && !nu7_supported
             && activations.nu6.is_some_and(|height| height <= self.manifest.last_height)
         {
             let nu6 = activations.nu6.context("configured NU6 qualification has no NU6 activation")?;

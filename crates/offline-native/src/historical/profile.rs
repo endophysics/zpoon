@@ -7,7 +7,10 @@ use zebra_chain::{
     amount::{Amount, NonNegative},
     block::{Hash, Height},
     parameters::{
-        subsidy::{funding_stream_address_period, FundingStreamReceiver, ParameterSubsidy},
+        subsidy::{
+            block_subsidy_fraction_numerator, funding_stream_address_period,
+            FundingStreamReceiver, ParameterSubsidy,
+        },
         testnet::{
             ConfiguredActivationHeights, ConfiguredCheckpoints, ConfiguredFundingStreamRecipient,
             ConfiguredFundingStreams, ConfiguredLockboxDisbursement, Parameters,
@@ -34,8 +37,55 @@ const TESTNET_MIN_DIFFICULTY_AFTER: u32 = 299_187;
 const TESTNET_MTP_FUTURE_FIRST: u32 = 653_606;
 const MAINNET_MAGIC: &str = "24e92764";
 
-/// The first upgrade outside both historical validation and profile equivalence.
-pub(super) const FIRST_UNSUPPORTED_UPGRADE: NetworkUpgrade = NetworkUpgrade::Nu7;
+const MAINNET_INITIAL_NSM_VALUE_BALANCE: i64 = 36_858_445_520;
+const MAINNET_NSM_REISSUANCE_HEIGHT: u32 = 8_939_664;
+const TESTNET_INITIAL_NSM_VALUE_BALANCE: u64 = 55_768_414_957;
+const TESTNET_NSM_REISSUANCE_HEIGHT: u32 = 7_305_222;
+
+/// Selects an actual Zebra parameter set for parameter-only observation.
+///
+/// This makes no claim about public-chain ancestry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ParameterNetwork {
+    Mainnet,
+    Testnet,
+    Regtest,
+}
+
+pub(super) fn parameter_observation_network(
+    target: ParameterNetwork,
+) -> Result<Network, UnsupportedProfile> {
+    let network = match target {
+        ParameterNetwork::Mainnet => Network::Mainnet,
+        ParameterNetwork::Testnet => Network::new_default_testnet(),
+        ParameterNetwork::Regtest => Network::new_regtest(Default::default()),
+    };
+    validate_public_nu7_parameters(target, &network)?;
+    Ok(network)
+}
+
+/// Returns whether the historical adapter implements an upgrade under this profile.
+///
+/// A scheduled NU7 without parameters is an intentional legacy cutoff. Parameters without a
+/// schedule are rejected while loading the profile.
+pub(super) fn supports_upgrade(profile: &HistoricalProfile, upgrade: NetworkUpgrade) -> bool {
+    match upgrade {
+        NetworkUpgrade::Genesis | NetworkUpgrade::BeforeOverwinter => true,
+        NetworkUpgrade::Overwinter => profile.consensus.activations.overwinter.is_some(),
+        NetworkUpgrade::Sapling => profile.consensus.activations.sapling.is_some(),
+        NetworkUpgrade::Blossom => profile.consensus.activations.blossom.is_some(),
+        NetworkUpgrade::Heartwood => profile.consensus.activations.heartwood.is_some(),
+        NetworkUpgrade::Canopy => profile.consensus.activations.canopy.is_some(),
+        NetworkUpgrade::Nu5 => profile.consensus.activations.nu5.is_some(),
+        NetworkUpgrade::Nu6 => profile.consensus.activations.nu6.is_some(),
+        NetworkUpgrade::Nu6_1 => profile.consensus.activations.nu6_1.is_some(),
+        NetworkUpgrade::Nu6_2 => profile.consensus.activations.nu6_2.is_some(),
+        NetworkUpgrade::Nu6_3 => profile.consensus.activations.nu6_3.is_some(),
+        NetworkUpgrade::Nu7 => {
+            profile.consensus.activations.nu7.is_some() && profile.consensus.nu7.is_some()
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct UnsupportedProfile(pub String);
@@ -141,6 +191,7 @@ fn validate_mainnet(profile: &HistoricalProfile) -> Result<(), UnsupportedProfil
     validate_fixed_consensus(profile, MAINNET_POW_LIMIT, None, Some(2))?;
     validate_genesis_state(profile)?;
     validate_activations(profile, &Network::Mainnet)?;
+    validate_nu7_parameters(profile, &Network::Mainnet)?;
     validate_orchard_restriction(profile, &Network::Mainnet)?;
     validate_rewards(profile, &Network::Mainnet, lockbox_total)?;
     Ok(())
@@ -178,6 +229,7 @@ fn build_configured_testnet(
         .to_expanded()
         .ok_or_else(|| UnsupportedProfile("configured 200,9 target has no expanded form".into()))?;
     let funding_streams = configured_funding_streams(profile)?;
+    let nu7_parameters = configured_nu7_parameters(profile)?;
     let mut lockbox_disbursements =
         Vec::with_capacity(profile.consensus.subsidy.lockbox_disbursements.len());
     let lockbox_total = validate_lockbox_disbursements(
@@ -222,6 +274,13 @@ fn build_configured_testnet(
         .with_lockbox_disbursements(lockbox_disbursements)
         .with_checkpoints(ConfiguredCheckpoints::HeightsAndHashes(checkpoints.to_vec()))
         .map_err(parameter_error)?;
+    let builder = if let Some((initial_nsm_value_balance, nsm_reissuance_height)) = nu7_parameters {
+        builder
+            .with_initial_nsm_value_balance(initial_nsm_value_balance)
+            .with_nsm_reissuance_height(nsm_reissuance_height)
+    } else {
+        builder
+    };
     let builder = match orchard_restriction_start {
         Some(height) => builder.with_temporary_orchard_disabling_soft_fork_height(height),
         None => builder.disable_temporary_orchard_disabling_soft_fork(),
@@ -230,9 +289,145 @@ fn build_configured_testnet(
 
     require(!network.disable_pow(), "configured network unexpectedly disables proof of work")?;
     validate_activations(profile, &network)?;
+    validate_nu7_parameters(profile, &network)?;
     validate_orchard_restriction(profile, &network)?;
     validate_rewards(profile, &network, lockbox_total)?;
     Ok(network)
+}
+
+fn configured_nu7_parameters(
+    profile: &HistoricalProfile,
+) -> Result<Option<(Amount<NonNegative>, Height)>, UnsupportedProfile> {
+    validated_nu7_parameters(profile)
+        .map(|parameters| parameters.map(|(_, reissuance_height, initial_value_balance)| {
+            (initial_value_balance, reissuance_height)
+        }))
+}
+
+fn validated_nu7_parameters(
+    profile: &HistoricalProfile,
+) -> Result<Option<(Height, Height, Amount<NonNegative>)>, UnsupportedProfile> {
+    let Some(parameters) = profile.consensus.nu7.as_ref() else {
+        return Ok(None);
+    };
+    let activation = profile
+        .consensus
+        .activations
+        .nu7
+        .ok_or_else(|| UnsupportedProfile("NU7 NSM parameters require a scheduled activation".into()))?;
+    require(
+        activation > 1 && activation % 3 == 0,
+        "NU7 activation height is outside the supported domain",
+    )?;
+    require(
+        profile
+            .consensus
+            .activations
+            .blossom
+            .is_some_and(|blossom| blossom < activation),
+        "NU7 activation must follow Blossom",
+    )?;
+    let initial_value_balance = Amount::<NonNegative>::try_from(parameters.initial_nsm_value_balance)
+        .map_err(|error| UnsupportedProfile(format!("NU7 initial NSM value balance is invalid: {error}")))?;
+    let reissuance_height = Height(parameters.nsm_reissuance_height);
+    require(
+        reissuance_height >= Height(activation) && reissuance_height.0 < 500_000_000,
+        "NU7 NSM reissuance height is outside the supported domain",
+    )?;
+    let post_nu7_halving_interval = u64::from(profile.consensus.subsidy.post_blossom_halving_interval)
+        .checked_mul(3)
+        .ok_or_else(|| UnsupportedProfile("NU7 post-Blossom halving interval overflows".into()))?;
+    require(
+        post_nu7_halving_interval > 0,
+        "zero NU7 post-Blossom halving interval",
+    )?;
+    let fraction_numerator = 6_931_680_000u64 / post_nu7_halving_interval;
+    require(
+        (1..=10_000_000_000).contains(&fraction_numerator),
+        "NU7 NSM fraction numerator is outside the positive bounded domain",
+    )?;
+    Ok(Some((
+        Height(activation),
+        reissuance_height,
+        initial_value_balance,
+    )))
+}
+
+fn validate_nu7_parameters(
+    profile: &HistoricalProfile,
+    network: &Network,
+) -> Result<(), UnsupportedProfile> {
+    let Some((activation, reissuance_height, initial_value_balance)) =
+        validated_nu7_parameters(profile)?
+    else {
+        return Ok(());
+    };
+    require(
+        NetworkUpgrade::Nu7.activation_height(network) == Some(activation),
+        "NU7 activation differs from the effective Zebra network",
+    )?;
+    require(
+        network.initial_nsm_value_balance() == initial_value_balance,
+        "NU7 initial NSM value balance differs from the effective Zebra network",
+    )?;
+    require(
+        network.nsm_reissuance_height() == Some(reissuance_height),
+        "NU7 NSM reissuance height differs from the effective Zebra network",
+    )?;
+    let post_nu7_halving_interval = u64::try_from(network.post_blossom_halving_interval())
+        .ok()
+        .and_then(|interval| interval.checked_mul(3))
+        .ok_or_else(|| UnsupportedProfile("effective NU7 post-Blossom halving interval is invalid".into()))?;
+    let expected_numerator = 6_931_680_000u64 / post_nu7_halving_interval;
+    require(
+        (1..=10_000_000_000).contains(&expected_numerator)
+            && block_subsidy_fraction_numerator(activation, network) == expected_numerator,
+        "NU7 NSM fraction numerator differs from the effective Zebra network",
+    )?;
+    if profile.network.kind == NetworkKind::Mainnet {
+        require(
+            u64::from(initial_value_balance) == MAINNET_INITIAL_NSM_VALUE_BALANCE as u64
+                && reissuance_height.0 == MAINNET_NSM_REISSUANCE_HEIGHT,
+            "Mainnet NU7 parameters differ from the independent public constants",
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_public_nu7_parameters(
+    target: ParameterNetwork,
+    network: &Network,
+) -> Result<(), UnsupportedProfile> {
+    let (activation, initial_value_balance, reissuance_height, regtest) = match target {
+        ParameterNetwork::Mainnet => (
+            3_543_405,
+            MAINNET_INITIAL_NSM_VALUE_BALANCE as u64,
+            Some(MAINNET_NSM_REISSUANCE_HEIGHT),
+            false,
+        ),
+        ParameterNetwork::Testnet => (
+            4_465_026,
+            TESTNET_INITIAL_NSM_VALUE_BALANCE,
+            Some(TESTNET_NSM_REISSUANCE_HEIGHT),
+            false,
+        ),
+        ParameterNetwork::Regtest => (0, 0, None, true),
+    };
+    require(
+        network.is_regtest() == regtest,
+        "parameter observation selected the wrong Zebra network semantics",
+    )?;
+    require(
+        NetworkUpgrade::Nu7.activation_height(network).map(|height| height.0)
+            == (!regtest).then_some(activation),
+        "public NU7 activation differs from Zebra",
+    )?;
+    require(
+        u64::from(network.initial_nsm_value_balance()) == initial_value_balance
+            && network.nsm_reissuance_height().map(|height| height.0) == reissuance_height,
+        "public NU7 NSM parameters differ from Zebra",
+    )?;
+    Ok(())
 }
 
 fn validate_fixed_consensus(
@@ -570,9 +765,9 @@ fn validate_rewards(
         require_address_script(&founder.address, &founder.script_pub_key, network.t_addr_kind())?;
     }
 
-    // Public schedules can differ beyond the adapter's supported heights.
-    let capability_end = (profile.network.kind == NetworkKind::Mainnet)
-        .then(|| FIRST_UNSUPPORTED_UPGRADE.activation_height(network))
+    // A scheduled NU7 without explicit parameters deliberately retains the legacy cutoff.
+    let capability_end = (!supports_upgrade(profile, NetworkUpgrade::Nu7))
+        .then(|| NetworkUpgrade::Nu7.activation_height(network))
         .flatten();
     let expected_groups = network
         .all_funding_streams()
@@ -815,12 +1010,14 @@ fn parameter_error(error: impl fmt::Display) -> UnsupportedProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use zebra_chain::parameters::subsidy::{funding_stream_address, height_for_halving};
+
 
     const MAINNET_NU62: u32 = 3_364_600;
     const MAINNET_NU63: u32 = 3_428_143;
     const MAINNET_NU63_INTERIOR: u32 = 3_461_400;
     const MAINNET_NU7: u32 = 3_543_405;
+    const MAINNET_ADJUSTED_THIRD_HALVING: u32 = 6_132_390;
     const FINAL_EPOCH: u32 = 3_146_400;
 
     fn profile(document: &str) -> HistoricalProfile {
@@ -829,6 +1026,343 @@ mod tests {
 
     fn mainnet_profile() -> HistoricalProfile {
         profile(include_str!("../../../../profiles/zcash-historical-mainnet-v2.json"))
+    }
+
+    fn mainnet_nu7_profile() -> HistoricalProfile {
+        profile(include_str!(
+            "../../../../profiles/zcash-historical-mainnet-nu7.json"
+        ))
+    }
+    #[derive(Clone, Copy)]
+    struct PublicNu7Parameters {
+        activation: u32,
+        blossom: u32,
+        first_halving: u32,
+        second_halving: u32,
+        adjusted_third_halving: u32,
+        reissuance: u32,
+        seed: u64,
+    }
+
+    const MAINNET_NU7_PARAMETERS: PublicNu7Parameters = PublicNu7Parameters {
+        activation: 3_543_405,
+        blossom: 653_600,
+        first_halving: 1_046_400,
+        second_halving: 2_726_400,
+        adjusted_third_halving: 6_132_390,
+        reissuance: 8_939_664,
+        seed: 36_858_445_520,
+    };
+
+    const TESTNET_NU7_PARAMETERS: PublicNu7Parameters = PublicNu7Parameters {
+        activation: 4_465_026,
+        blossom: 584_000,
+        first_halving: 1_116_000,
+        second_halving: 2_796_000,
+        adjusted_third_halving: 4_497_948,
+        reissuance: 7_305_222,
+        seed: 55_768_414_957,
+    };
+
+    fn independently_derived_reissuance(parameters: PublicNu7Parameters) -> u32 {
+        const MAX_MONEY: u128 = 2_100_000_000_000_000;
+        const MAX_SUBSIDY: u128 = 1_250_000_000;
+        const SLOW_START_INTERVAL: u128 = 20_000;
+        const SLOW_START_SHIFT: u128 = SLOW_START_INTERVAL / 2;
+        const POST_NU7_SUBSIDY: u128 = MAX_SUBSIDY / 2 / 3;
+        const THIRD_HALVING_SUBSIDY: u128 = POST_NU7_SUBSIDY / 8;
+        const BLOCK_SUBSIDY_FRACTION_DENOMINATOR: u128 = 10_000_000_000;
+        const LN2_SCALED: u128 = 6_931_680_000;
+        const POST_BLOSSOM_HALVING_INTERVAL: u128 = 1_680_000;
+
+        let fraction_numerator = LN2_SCALED / (POST_BLOSSOM_HALVING_INTERVAL * 3);
+        assert_eq!(fraction_numerator, 1_375);
+
+        let slow_start_total = (MAX_SUBSIDY / SLOW_START_INTERVAL)
+            * ((SLOW_START_INTERVAL - 1) * SLOW_START_INTERVAL / 2
+                + SLOW_START_INTERVAL
+                - SLOW_START_SHIFT);
+        let issued_before_third = slow_start_total
+            + u128::from(parameters.blossom - SLOW_START_INTERVAL as u32) * MAX_SUBSIDY
+            + u128::from(parameters.first_halving - parameters.blossom) * (MAX_SUBSIDY / 2)
+            + u128::from(parameters.second_halving - parameters.first_halving)
+                * (MAX_SUBSIDY / 4)
+            + u128::from(parameters.activation - parameters.second_halving)
+                * (MAX_SUBSIDY / 8)
+            + u128::from(parameters.adjusted_third_halving - parameters.activation)
+                * (MAX_SUBSIDY / 2 / 3 / 4);
+        let reserve_before_third = MAX_MONEY - issued_before_third;
+        let strict_upper_bound =
+            (THIRD_HALVING_SUBSIDY - 1) * BLOCK_SUBSIDY_FRACTION_DENOMINATOR;
+        let weighted_reserve = reserve_before_third * fraction_numerator;
+        let per_block_decrease = THIRD_HALVING_SUBSIDY * fraction_numerator;
+        let blocks_after_third =
+            (weighted_reserve - strict_upper_bound).div_ceil(per_block_decrease);
+
+        u32::try_from(u128::from(parameters.adjusted_third_halving) + blocks_after_third)
+            .expect("public reissuance height fits the block-height domain")
+    }
+
+    fn independently_crosses_reissuance_at(
+        parameters: PublicNu7Parameters,
+        height: u32,
+    ) -> bool {
+        const MAX_MONEY: u128 = 2_100_000_000_000_000;
+        const MAX_SUBSIDY: u128 = 1_250_000_000;
+        const SLOW_START_INTERVAL: u128 = 20_000;
+        const SLOW_START_SHIFT: u128 = SLOW_START_INTERVAL / 2;
+        const BLOCK_SUBSIDY_FRACTION_DENOMINATOR: u128 = 10_000_000_000;
+        const FRACTION_NUMERATOR: u128 = 1_375;
+        const THIRD_HALVING_SUBSIDY: u128 = MAX_SUBSIDY / 2 / 3 / 8;
+
+        assert!(height > parameters.adjusted_third_halving);
+        let slow_start_total = (MAX_SUBSIDY / SLOW_START_INTERVAL)
+            * ((SLOW_START_INTERVAL - 1) * SLOW_START_INTERVAL / 2
+                + SLOW_START_INTERVAL
+                - SLOW_START_SHIFT);
+        let issued_before_third = slow_start_total
+            + u128::from(parameters.blossom - SLOW_START_INTERVAL as u32) * MAX_SUBSIDY
+            + u128::from(parameters.first_halving - parameters.blossom) * (MAX_SUBSIDY / 2)
+            + u128::from(parameters.second_halving - parameters.first_halving)
+                * (MAX_SUBSIDY / 4)
+            + u128::from(parameters.activation - parameters.second_halving)
+                * (MAX_SUBSIDY / 8)
+            + u128::from(parameters.adjusted_third_halving - parameters.activation)
+                * (MAX_SUBSIDY / 2 / 3 / 4);
+        let reserve = MAX_MONEY
+            - issued_before_third
+            - u128::from(height - parameters.adjusted_third_halving) * THIRD_HALVING_SUBSIDY;
+        let reference = (reserve * FRACTION_NUMERATOR)
+            .div_ceil(BLOCK_SUBSIDY_FRACTION_DENOMINATOR);
+
+        reference < THIRD_HALVING_SUBSIDY
+    }
+
+    fn configured_nu7_checkpoints(profile: &HistoricalProfile) -> Vec<(Height, Hash)> {
+        let canopy = profile
+            .consensus
+            .activations
+            .canopy
+            .expect("configured profile schedules Canopy");
+        let genesis = profile
+            .consensus
+            .genesis
+            .block_hash
+            .parse::<Hash>()
+            .expect("configured genesis hash parses");
+
+        (0..canopy)
+            .map(|height| {
+                let hash = if height == 0 {
+                    genesis
+                } else {
+                    let mut bytes = [0; 32];
+                    bytes[..4].copy_from_slice(&height.to_le_bytes());
+                    Hash(bytes)
+                };
+                (Height(height), hash)
+            })
+            .collect()
+    }
+
+    fn configured_nu7_network(profile: &HistoricalProfile) -> Network {
+        let checkpoints = configured_nu7_checkpoints(profile);
+        build_configured_testnet(profile, &checkpoints)
+            .expect("configured NU7 parameters construct a Zebra Testnet")
+    }
+    #[test]
+    fn public_nu7_parameters_match_zebra_and_independent_integer_crossovers() {
+        for (target, parameters) in [
+            (ParameterNetwork::Mainnet, MAINNET_NU7_PARAMETERS),
+            (ParameterNetwork::Testnet, TESTNET_NU7_PARAMETERS),
+        ] {
+            let network =
+                parameter_observation_network(target).expect("public Zebra parameters are valid");
+            let activation = Height(parameters.activation);
+
+            assert_eq!(
+                NetworkUpgrade::Nu7.activation_height(&network),
+                Some(activation)
+            );
+            assert_eq!(
+                NetworkUpgrade::current(&network, Height(parameters.activation - 1)),
+                NetworkUpgrade::Nu6_3
+            );
+            assert_eq!(
+                NetworkUpgrade::current(&network, activation),
+                NetworkUpgrade::Nu7
+            );
+            assert_eq!(
+                u32::from(
+                    NetworkUpgrade::current(&network, activation)
+                        .branch_id()
+                        .expect("NU7 has a consensus branch"),
+                ),
+                0x7719_0ad9
+            );
+            assert_eq!(
+                height_for_halving(3, &network),
+                Some(Height(parameters.adjusted_third_halving))
+            );
+            assert_eq!(
+                network.nsm_reissuance_height(),
+                Some(Height(parameters.reissuance))
+            );
+            assert_eq!(
+                u64::from(network.initial_nsm_value_balance()),
+                parameters.seed
+            );
+            assert_eq!(NetworkUpgrade::Nu7.target_spacing().num_seconds(), 25);
+            assert_eq!(NetworkUpgrade::averaging_window_for_height(&network, activation), 102);
+            let earlier = chrono::DateTime::UNIX_EPOCH;
+            for gap in [449, 450, 451] {
+                assert_eq!(
+                    NetworkUpgrade::is_testnet_min_difficulty_block(
+                        &network, activation, earlier + chrono::Duration::seconds(gap), earlier,
+                    ),
+                    target == ParameterNetwork::Testnet && gap == 451,
+                );
+            }
+
+            assert_eq!(
+                independently_derived_reissuance(parameters),
+                parameters.reissuance
+            );
+            assert!(!independently_crosses_reissuance_at(
+                parameters,
+                parameters.reissuance - 1
+            ));
+            assert!(independently_crosses_reissuance_at(
+                parameters,
+                parameters.reissuance
+            ));
+        }
+    }
+
+    #[test]
+    fn mainnet_nu7_funding_rotation_uses_actual_direct_p2pkh_recipients() {
+        let profile = mainnet_nu7_profile();
+        profile.validate().expect("opted-in Mainnet profile is valid");
+        validate_mainnet(&profile).expect("opted-in Mainnet profile admits the actual network");
+        let network =
+            parameter_observation_network(ParameterNetwork::Mainnet).expect("Mainnet parameters");
+
+        for (height, expected_index, expected_address, expected_script) in [
+            (
+                3_612_389,
+                11,
+                "t3cFfPt1Bcvgez9ZbMBFWeZsskxTkPzGCow",
+                "a914c20cd5bdf7964ca61764db66bc2531b1792a084d87",
+            ),
+            (
+                3_612_390,
+                12,
+                "t1MkHnkxVjNpNbCrSs3AJ8J7ZSp6NTYiUcG",
+                "76a9142a7e627ed7e826b72168ab98740e563d0c52987a88ac",
+            ),
+            (
+                3_612_391,
+                12,
+                "t1MkHnkxVjNpNbCrSs3AJ8J7ZSp6NTYiUcG",
+                "76a9142a7e627ed7e826b72168ab98740e563d0c52987a88ac",
+            ),
+        ] {
+            let height = Height(height);
+            let streams = network
+                .funding_streams(height)
+                .expect("Mainnet funding streams apply");
+            let index = usize::try_from(
+                1 + funding_stream_address_period(height, &network)
+                    - funding_stream_address_period(streams.height_range().start, &network),
+            )
+            .expect("funding period index is non-negative")
+                - 1;
+            let address = funding_stream_address(height, &network, FundingStreamReceiver::MajorGrants)
+                .expect("Major Grants has a transparent recipient");
+
+            assert_eq!(index, expected_index);
+            assert_eq!(address.to_string(), expected_address);
+            assert_eq!(hex::encode(address.script().as_raw_bytes()), expected_script);
+        }
+
+        let final_height = Height(6_132_389);
+        assert_eq!(
+            network
+                .funding_streams(final_height)
+                .expect("final funding block is included")
+                .height_range()
+                .end,
+            Height(6_132_390)
+        );
+        let final_address =
+            funding_stream_address(final_height, &network, FundingStreamReceiver::MajorGrants)
+                .expect("final funding block has a Major Grants recipient");
+        assert_eq!(
+            final_address.to_string(),
+            "t1MkHnkxVjNpNbCrSs3AJ8J7ZSp6NTYiUcG"
+        );
+        assert_eq!(
+            hex::encode(final_address.script().as_raw_bytes()),
+            "76a9142a7e627ed7e826b72168ab98740e563d0c52987a88ac"
+        );
+        assert!(network.funding_streams(Height(6_132_390)).is_none());
+        assert!(
+            funding_stream_address(
+                Height(6_132_390),
+                &network,
+                FundingStreamReceiver::MajorGrants
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn configured_nu7_is_testnet_not_regtest_and_rejects_invalid_nsm_inputs() {
+        let configured = profile(include_str!(
+            "../../../../profiles/configured-regtest-nu7.json"
+        ));
+        configured
+            .validate()
+            .expect("configured NU7 profile has valid core fields");
+        let network = configured_nu7_network(&configured);
+        assert!(!network.is_regtest());
+        assert!(!network.disable_pow());
+        assert_eq!(
+            NetworkUpgrade::Nu7.activation_height(&network),
+            Some(Height(480))
+        );
+        assert_eq!(u64::from(network.initial_nsm_value_balance()), 20_001);
+        assert_eq!(network.nsm_reissuance_height(), Some(Height(600)));
+
+        let regtest =
+            parameter_observation_network(ParameterNetwork::Regtest).expect("Regtest parameters");
+        assert!(regtest.is_regtest());
+        assert!(regtest.disable_pow());
+        assert_eq!(NetworkUpgrade::Nu7.activation_height(&regtest), None);
+        assert_eq!(u64::from(regtest.initial_nsm_value_balance()), 0);
+        assert_eq!(regtest.nsm_reissuance_height(), None);
+
+        let checkpoints = configured_nu7_checkpoints(&configured);
+        let mut invalid_reissuance = configured.clone();
+        invalid_reissuance
+            .consensus
+            .nu7
+            .as_mut()
+            .expect("configured NU7 parameters")
+            .nsm_reissuance_height = 479;
+        let error = build_configured_testnet(&invalid_reissuance, &checkpoints)
+            .expect_err("pre-activation NSM reissuance must not reach Zebra construction");
+        assert!(error.to_string().contains("reissuance"));
+
+        let mut zero_coefficient = configured;
+        zero_coefficient.consensus.subsidy.pre_blossom_halving_interval = 1_500_000_000;
+        zero_coefficient
+            .consensus
+            .subsidy
+            .post_blossom_halving_interval = 3_000_000_000;
+        let error = build_configured_testnet(&zero_coefficient, &checkpoints)
+            .expect_err("zero NSM coefficient must not reach Zebra construction");
+        assert!(error.to_string().contains("fraction numerator"));
     }
 
 
@@ -860,7 +1394,12 @@ mod tests {
 
     #[test]
     fn mainnet_funding_rejects_shortened_supported_epochs() {
-        for end in [MAINNET_NU62, MAINNET_NU63, MAINNET_NU63_INTERIOR, MAINNET_NU7 - 1] {
+        for end in [
+            MAINNET_NU62,
+            MAINNET_NU63,
+            MAINNET_NU63_INTERIOR,
+            MAINNET_NU7 - 1,
+        ] {
             let mut profile = mainnet_profile();
             shorten_final_epoch(&mut profile, end);
             profile.validate().expect("shortening preserves the generic profile shape");
@@ -870,39 +1409,22 @@ mod tests {
     }
 
     #[test]
-    fn mainnet_funding_rejects_each_newly_selected_recipient() {
-        let profile = mainnet_profile();
+    fn mainnet_funding_rejects_each_post_nu7_recipient() {
+        let profile = mainnet_nu7_profile();
         let selected = selected_funding_recipient_count(
             Height(FINAL_EPOCH),
-            Height(MAINNET_NU7),
+            Height(MAINNET_ADJUSTED_THIRD_HALVING),
             &Network::Mainnet,
         ).expect("Mainnet selected recipient count is representable");
-        assert_eq!(selected, 12, "NU7 starts after Mainnet recipient index 11");
+        assert_eq!(selected, 36, "the adjusted epoch needs all public recipients");
 
-        for index in 7..selected {
+        for index in 12..selected {
             let mut profile = profile.clone();
             substitute_final_recipient(&mut profile, index);
             profile.validate().expect("substitution preserves the generic profile shape");
             let error = validate_mainnet(&profile).expect_err("must compare the selected recipient");
             assert_eq!(error.0, "profile funding address differs from Zebra's selected recipient", "index {index}");
         }
-    }
-
-    #[test]
-    fn mainnet_funding_accepts_future_only_differences() {
-        let profile = mainnet_profile();
-        profile.validate().expect("checked-in Mainnet profile validates");
-        validate_mainnet(&profile).expect("checked-in profile agrees throughout the supported interval");
-
-        let mut future_recipient = profile.clone();
-        substitute_final_recipient(&mut future_recipient, 12);
-        future_recipient.validate().expect("future recipient is well-formed");
-        validate_mainnet(&future_recipient).expect("recipient 12 first applies at or after NU7");
-
-        let mut future_end = profile;
-        shorten_final_epoch(&mut future_end, MAINNET_NU7);
-        future_end.validate().expect("NU7-ending ranges are well-formed");
-        validate_mainnet(&future_end).expect("ranges ending at NU7 retain the entire supported interval");
     }
 
     #[test]
@@ -916,10 +1438,7 @@ mod tests {
         scheduled.validate().expect("NU6.3 profile schedules the configured NU7 boundary");
         assert_eq!(scheduled.consensus.activations.nu6_3, Some(420));
         assert_eq!(scheduled.consensus.activations.nu7, Some(480));
-
-        let testnet = Network::Testnet(Arc::new(Parameters::default()));
-        assert_eq!(NetworkUpgrade::current(&testnet, Height(4_465_025)), NetworkUpgrade::Nu6_3);
-        assert_eq!(NetworkUpgrade::current(&testnet, Height(4_465_026)), NetworkUpgrade::Nu7);
+        assert!(!supports_upgrade(&scheduled, NetworkUpgrade::Nu7));
     }
 
     #[test]
@@ -931,14 +1450,31 @@ mod tests {
     }
 
     #[test]
-    fn historical_capability_ends_at_the_published_nu7_heights() {
-        let mainnet = FIRST_UNSUPPORTED_UPGRADE
-            .activation_height(&Network::Mainnet)
-            .map(|height| height.0);
-        let testnet = FIRST_UNSUPPORTED_UPGRADE
-            .activation_height(&Network::Testnet(Arc::new(Parameters::default())))
-            .map(|height| height.0);
-        assert_eq!(mainnet, Some(MAINNET_NU7));
-        assert_eq!(testnet, Some(4_465_026));
+    fn historical_capability_is_profile_controlled_at_nu7() {
+        let legacy_mainnet = mainnet_profile();
+        legacy_mainnet
+            .validate()
+            .expect("checked-in legacy Mainnet profile validates");
+        assert!(!supports_upgrade(&legacy_mainnet, NetworkUpgrade::Nu7));
+
+        let mainnet = mainnet_nu7_profile();
+        mainnet.validate().expect("checked-in NU7 Mainnet profile validates");
+        assert!(supports_upgrade(&mainnet, NetworkUpgrade::Nu7));
+        let legacy = profile(include_str!("../../../../profiles/configured-regtest-nu63.json"));
+        assert!(supports_upgrade(&legacy, NetworkUpgrade::Nu6_3));
+        assert!(!supports_upgrade(&legacy, NetworkUpgrade::Nu7));
+
+        assert_eq!(
+            NetworkUpgrade::Nu7
+                .activation_height(&parameter_observation_network(ParameterNetwork::Testnet)
+                    .expect("public Testnet parameters"))
+                .map(|height| height.0),
+            Some(4_465_026),
+        );
+        assert!(
+            parameter_observation_network(ParameterNetwork::Regtest)
+                .expect("Regtest parameters")
+                .is_regtest()
+        );
     }
 }

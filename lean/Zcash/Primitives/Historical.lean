@@ -33,7 +33,8 @@ structure HistoricalPrimitives where
   sproutAnchorTrace : NativeBlockContext → ByteArray → List SproutAnchorTree → Option (List AnchorTrace)
   sproutAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
   saplingAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
-  historyAppend : NativeBlockContext → ByteArray → ByteArray → ByteArray → Option History → Option History
+  historyAppend : NativeBlockContext → ByteArray → ByteArray → ByteArray →
+    Option Zcash.Commitments.Historical.History → Option Zcash.Commitments.Historical.History
   coinbaseRecovery : NativeBlockContext → Nat → Option (List RecoveredOutput)
   /-- Primary cross-address input is absent before NU6.3; otherwise its value,
   projected bundle (including the actual anchor), and preceding outputs are

@@ -42,7 +42,7 @@ private def modelParent (consensus : Consensus) : State :=
     profileId := "accounting-component"
     profileSha256 := ""
     zebraCompatible := true
-    consensus := { consensus with pow := { consensus.pow with noRetargeting := true } } }
+    consensus := { consensus with pow := { consensus.pow with noRetargeting := true, powLimit := 65_535 } } }
   let start := genesisState profile { header with hash := 1, time := 800 } 1
   withCoin { start with
     height := height - 1
@@ -53,7 +53,8 @@ private def modelParent (consensus : Consensus) : State :=
 private def coinbase (before : State) (value : Int) : Transaction :=
   let consensus := before.profile.consensus
   let rules := rewardsAt consensus height
-  let direct := (activeFundingPayments rules consensus height).head?
+  let scheduled := blockSubsidy rules.emission consensus.subsidy height
+  let direct := (activeFundingPayments rules consensus height scheduled).head?
   let miner := value - (direct.map (·.value)).getD 0
   let cb := v4 2 [⟨⟨0, 0xffffffff⟩, 0xffffffff, bip34Prefix height⟩] miner
   { cb with
@@ -181,7 +182,9 @@ private def modelInput (before : State) (entrypoint stage : String) (directGuard
 
 private def coinbaseTransaction (before : State) (value : Int) : Json :=
   let consensus := before.profile.consensus
-  let direct := (activeFundingPayments (rewardsAt consensus height) consensus height).head?
+  let rules := rewardsAt consensus height
+  let scheduled := blockSubsidy rules.emission consensus.subsidy height
+  let direct := (activeFundingPayments rules consensus height scheduled).head?
   let directValue := (direct.map (·.value)).getD 0
   transaction "coinbase" "v4" [] [value - directValue, directValue] 0 0 0 0
 

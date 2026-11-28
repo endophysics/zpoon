@@ -3,3 +3,8 @@ import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
 import Tests.HistoricalGenesisMutationControls
+import Tests.HistoricalNu7Difficulty
+import Tests.HistoricalNu7Budgets
+import Tests.HistoricalNu7Accounting
+import Tests.HistoricalNu7Rewards
+import Tests.HistoricalNu7SourceHistory

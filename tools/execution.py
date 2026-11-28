@@ -19,6 +19,7 @@ from historical_nu6_evidence import qualify_ledger
 from historical_nu61_evidence import observe_nu61_accounting_component, qualify_nu61_ledger
 from historical_nu62_evidence import NU62_ACTIVATION, qualify_nu62_ledger
 from historical_nu63_evidence import CAPABILITY_CONTROLS, qualify_nu63_ledger
+from historical_nu7_evidence import FUNDING_PROFILE, PRIMARY_PROFILE, qualify_nu7_ledger, qualify_nu7_public_parameters
 from historical_policy import (
     MAINNET_PROFILE, qualify_mainnet_funding_profiles, qualify_nu61_policy, qualify_nu61_profiles,
     qualify_nu62_policy, qualify_nu63_policy, qualify_policy,
@@ -57,7 +58,7 @@ CONTROL_SCRIPTS = {
                                "tools/historical_genesis_mutants.py", "lean/Tests/HistoricalGenesisMutationControls.lean",
                                "lean/Tests/HistoricalGenesisFixtures.lean", "lean/Tests/HistoricalGenesisWitnessAudit.lean",
                                "tools/historical_ironwood_monetary_mutants.py", "tools/historical_ironwood_nullifier_mutants.py",
-                               "tools/historical_capture.py",
+                               "tools/historical_nu7_accounting_mutants.py", "tools/historical_capture.py",
                                "tools/transition_cases.py", "tools/nullifier_cases.py",
                                "tools/historical_nullifier_reference.py",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
@@ -214,7 +215,8 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
                       compact: bool = False, nu6_policy: dict | None = None, nu61_policy: dict | None = None,
                       nu61_accounting: dict | None = None, nu62_policy: dict | None = None,
                       nu62_inherited_profile: dict | None = None,
-                      nu63_policy: dict | None = None) -> tuple[int, dict]:
+                      nu63_policy: dict | None = None, nu7_profile: Path | None = None,
+                      nu7_public: dict | None = None) -> tuple[int, dict]:
     row = load_json(work / "qualification.json")
     corpus_manifest = load_json(corpus / "manifest.json")
     with (corpus / "prefix.index.jsonl").open("rb") as index:
@@ -240,7 +242,8 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
     nu61_lane = profile.get("corpus") == "nu61" and full and not compact
     nu62_lane = profile.get("corpus") == "nu62" and full and not compact
     nu63_lane = profile.get("corpus") == "nu63" and full and not compact
-    modern_lane = nu5_lane or nu6_lane or nu61_lane or nu62_lane or nu63_lane
+    nu7_lane = profile.get("corpus") in ("nu7", "nu7-funding") and full and not compact
+    modern_lane = nu5_lane or nu6_lane or nu61_lane or nu62_lane or nu63_lane or nu7_lane
     nu5_blocks, nu5_states, nu5_handoff, nu5_comparisons, nu5_controls_seen = {}, {}, {}, {}, {}
     nu6_handoff = {}
     capability_controls, nu62_receipt_poisons, nu62_receipt_context = set(), {}, None
@@ -275,10 +278,10 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
                 if kind == "nu6_continuous_provider" and (nu6_lane or nu61_lane or nu62_lane):
                     require(not nu6_handoff, "duplicate NU6 provider transition")
                     nu6_handoff = event
-                if kind == "consensus_control":
+                if kind in ("consensus_control", "control"):
                     require(event["observedConsensusNegative"], "non-consensus failure in a negative fixture")
                     controls.add(event["control"]["name"])
-                if kind in ("consensus_control", "capability_control") and modern_lane:
+                if kind in ("consensus_control", "control", "capability_control") and modern_lane:
                     name = event["control"]["name"]
                     require(name not in nu5_controls_seen, f"repeated primary NU5 control {name}")
                     nu5_controls_seen[name] = event
@@ -437,6 +440,13 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
         details["nu63ActivationReceiptControls"] = nu63_activation_binding
         details["nu63V5WorkerProbes"] = nu63_v5_binding
         details["nu63ReviewOmissionRejections"] = omissions
+    if nu7_lane:
+        require(nu7_profile is not None, "NU7 history lacks the exact selected deployment profile")
+        families, ledger, bound, omissions = qualify_nu7_ledger(work, nu7_profile, nu7_public)
+        details.update(families)
+        key = "nu7Funding" if profile["corpus"] == "nu7-funding" else "nu7"
+        details[key + "Ledger"], details[key + "BoundEvidence"] = ledger, bound
+        details[key + "ReviewOmissionRejections"] = omissions
     return end + 1 + len(controls) + len(capability_controls) + len(fuzz) + len(failure_controls), details
 
 
@@ -616,13 +626,18 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, 
             }),
             (["--manifest-path", str(pkg), "--bin", "historical-canopy-reference"], "historical-canopy-reference", {
                 "profile::tests::mainnet_funding_rejects_shortened_supported_epochs": "nu63-mainnet-funding-profile",
-                "profile::tests::mainnet_funding_rejects_each_newly_selected_recipient": "nu63-mainnet-funding-profile",
-                "profile::tests::mainnet_funding_accepts_future_only_differences": "nu63-mainnet-funding-profile",
+                "profile::tests::mainnet_funding_rejects_each_post_nu7_recipient": "nu63-mainnet-funding-profile",
                 "profile::tests::configured_profiles_preserve_scheduled_and_unscheduled_nu7_boundaries": "nu63-mainnet-funding-profile",
                 "profile::tests::mainnet_rejects_an_unscheduled_nu7_boundary": "nu63-mainnet-funding-profile",
-                "profile::tests::historical_capability_ends_at_the_published_nu7_heights": "nu63-mainnet-funding-profile",
+                "profile::tests::historical_capability_is_profile_controlled_at_nu7": "nu63-mainnet-funding-profile",
             }),
         ]
+    elif selector == PRIMARY_PROFILE:
+        specifications = [(["--manifest-path", str(pkg), "--bin", "historical-canopy-reference"], "historical-canopy-reference", {
+            "profile::tests::public_nu7_parameters_match_zebra_and_independent_integer_crossovers": "nu7-public-and-extreme-parameters",
+            "profile::tests::mainnet_nu7_funding_rotation_uses_actual_direct_p2pkh_recipients": "nu7-public-and-extreme-parameters",
+            "profile::tests::configured_nu7_is_testnet_not_regtest_and_rejects_invalid_nsm_inputs": "nu7-public-and-extreme-parameters",
+        })]
     else:
         specifications = []
     counts, executables, receipts = {}, [], []
@@ -644,7 +659,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
     modes = {spec["mode"] for spec in selected.values()}
     nu6_probes = replay is None and any(spec.get("corpus") == "nu6" for spec in selected.values())
     nu61_probes = replay is None and any(spec.get("corpus") == "nu61" for spec in selected.values())
-    policy_probes = replay is None and any(spec.get("corpus") in ("nu6", "nu61", "nu62", "nu63") for spec in selected.values())
+    policy_probes = replay is None and any(spec.get("corpus") in ("nu6", "nu61", "nu62", "nu63", "nu7") for spec in selected.values())
     if control_scenarios is not None and "historical-retention" in control_scenarios:
         modes.add("historical")
     package = root / "crates/offline-native"
@@ -724,6 +739,8 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
     nu61_profile_controls = 0
     mainnet_funding_initializations = 0
     pool_families = {}
+    nu7_public = None
+    nu7_public_ledger = None
     try:
         if prerequisite is not None:
             raise BuildBlocked(prerequisite)
@@ -742,6 +759,7 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             before = load_json(corpus / "manifest.json")
             inputs += [identity(corpus / path) for path in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl")]
             profile_data = load_json(profile)
+            activations = profile_data["consensus"]["activations"]
             params = assets / "parameters"
             for entry in profile_data["parameters"]:
                 bound = identity(params / entry["name"])
@@ -764,9 +782,14 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             full = replay is None and spec.get("qualification") == "full"
             end = (replay.end if replay is not None else 0 if spec.get("qualification") == "genesis-only"
                    else before["lastHeight"])
-            activations = profile_data["consensus"]["activations"]
             cutoff = activations.get("nu7")
-            require(cutoff is None or end < cutoff, "historical replay extends into unsupported NU7")
+            nu7_historical = spec.get("corpus") in ("nu7", "nu7-funding") and full
+            if nu7_historical:
+                expected = (480, 507 if spec["corpus"] == "nu7-funding" else 780)
+                require(spec["canopyOracle"] and (cutoff, end) == expected,
+                        "configured NU7 qualification does not select its exact bounded activation lane")
+            elif profile_data["consensus"].get("nu7") is None:
+                require(cutoff is None or end < cutoff, "historical replay extends into unsupported NU7")
             if spec.get("corpus") == "nu61" and full:
                 nu61, nu62 = activations.get("nu6_1"), activations.get("nu6_2")
                 require(spec["canopyOracle"] and type(nu61) is int and type(nu62) is int
@@ -836,6 +859,9 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 mainnet_funding_initializations, profile_evidence = qualify_mainnet_funding_profiles(
                     work / "mainnet-profile-controls", canopy, root / MAINNET_PROFILE)
                 evidence.extend(profile_evidence)
+            if spec.get("corpus") == "nu7" and full:
+                observer = worker_dir / "historical_policy_observer"
+                binaries.append(identity(observer, executable=True))
             argv = [str(runner), "history-verify" if full else "history-replay", "--root", str(root), "--profile", str(profile),
                     "--corpus", str(corpus), "--adapter", str(adapter), "--legacy-adapter", str(legacy), "--worker", str(worker),
                     "--params", str(params), "--source-archives", str(archives), "--output", str(work / "runtime"),
@@ -880,20 +906,30 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
         require(exit_code == 0, f"process exited {exit_code}: {work / 'stderr.log'}")
         runtime = work / "runtime"
         if module == "historical":
+            if spec.get("corpus") == "nu7" and full:
+                nu7_public, nu7_public_ledger, public_evidence = qualify_nu7_public_parameters(
+                    root, work / "nu7-public-policy", worker_dir / "historical_policy_observer", canopy,
+                    profile, corpus / "prefix.index.jsonl")
+                evidence.extend(public_evidence)
             executed, details = historical_counts(
                 runtime, corpus, spec, full=full, end=end, compact=bool(replay and replay.retention == "compact"),
                 nu6_policy=nu6_policy, nu61_policy=nu61_policy, nu61_accounting=nu61_accounting,
                 nu62_policy=nu62_policy, nu62_inherited_profile=nu62_inherited_profile, nu63_policy=nu63_policy,
+                nu7_profile=profile if spec.get("corpus") in ("nu7", "nu7-funding") and full else None,
+                nu7_public=nu7_public,
             )
             receipt = identity(runtime / "qualification.json")
             evidence.extend(identity(runtime / path) for path in ("events.jsonl", "input-files.jsonl", "retained-case.json", "identities.json", "identities-after.json"))
-            if spec.get("corpus") in ("nu6", "nu62", "nu63") and full:
+            if spec.get("corpus") in ("nu6", "nu62", "nu63", "nu7", "nu7-funding") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-modern-primitives.stdin.raw", "frames/primary-modern-primitives.jsonl"))
-            if spec.get("corpus") == "nu63" and full:
+            if spec.get("corpus") in ("nu63", "nu7", "nu7-funding") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "inputs/corpus/controls.index.jsonl", "logs/primary-lean.stdin.raw",
                     "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
+            if nu7_historical:
+                evidence.extend(identity(runtime / path) for path in (
+                    "logs/primary-canopy.stdin.raw", "logs/primary-canopy.stdout.raw", "frames/primary-canopy.jsonl"))
             if spec.get("corpus") in ("nu5", "nu5-sprout") and full:
                 evidence.append(identity(runtime / "logs/primary-modern-primitives.stdout.raw"))
                 for component in ("orchardAnchors", "orchardNullifiers"):
@@ -933,6 +969,11 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 details["nu63-deployment-boundaries"] = nu63_policy_counts["configured-nu63"]
                 details["nu63-mainnet-funding-initialization"] = mainnet_funding_initializations
                 evidence.extend(details.pop("nu63BoundEvidence"))
+            if spec.get("corpus") in ("nu7", "nu7-funding") and full:
+                key = "nu7Funding" if spec["corpus"] == "nu7-funding" else "nu7"
+                evidence.extend(details.pop(key + "BoundEvidence"))
+            if nu7_public_ledger is not None:
+                details["nu7PublicParameterLedger"] = nu7_public_ledger
         elif module == "offline":
             executed, details = native_counts(runtime / "runtime.json", module)
             receipt = identity(runtime / "runtime.json")
@@ -1051,7 +1092,7 @@ def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | 
 
 def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: Path | None,
                     archives: Path | None, canopy: Path, worker: Path, nu6_evidence: Path | None,
-                    nu62_evidence: Path | None, nu63_evidence: Path | None) -> list[str]:
+                    nu62_evidence: Path | None, nu63_evidence: Path | None, nu7_evidence: Path | None) -> list[str]:
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
@@ -1061,19 +1102,20 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
     if gate == "historical-adversarial":
-        if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None:
-            raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2 and NU6.3 runs")
+        if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
+            raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
         pool = target_dir(root / "crates/offline-native") / f"release/{POOL_FOLD_ZEBRA}"
         command += ["--pool-reference", str(pool), "--canopy-adapter", str(canopy),
                     "--nu6-observation", str(nu6_evidence), "--nu62-observation", str(nu62_evidence),
-                    "--nu63-observation", str(nu63_evidence)]
+                    "--nu63-observation", str(nu63_evidence), "--nu7-observation", str(nu7_evidence)]
     return command
 
 
 def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[str, list[dict]], runner: Path,
                   assets: Path | None, archives: Path | None, prerequisite: str | None, contract: str,
                   source: str, toolchains: dict, nu6_evidence: Path | None = None,
-                  nu62_evidence: Path | None = None, nu63_evidence: Path | None = None) -> dict:
+                  nu62_evidence: Path | None = None, nu63_evidence: Path | None = None,
+                  nu7_evidence: Path | None = None) -> dict:
     inputs, binaries, argv, evidence = [], [], [], []
     receipt = None
     executed = 0
@@ -1093,14 +1135,14 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
         if gate == "historical-adversarial":
-            if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None:
-                raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2 and NU6.3 runs")
-            inputs.extend(identity(path) for path in (nu6_evidence, nu62_evidence, nu63_evidence))
+            if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
+                raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
+            inputs.extend(identity(path) for path in (nu6_evidence, nu62_evidence, nu63_evidence, nu7_evidence))
             binaries.append(identity(target_dir(root / "crates/offline-native") / f"release/{POOL_FOLD_ZEBRA}", executable=True))
             binaries.append(identity(canopy, executable=True))
         argv = control_command(root, work, gate, runner=runner, assets=assets, archives=archives, canopy=canopy,
                                worker=worker, nu6_evidence=nu6_evidence, nu62_evidence=nu62_evidence,
-                               nu63_evidence=nu63_evidence)
+                               nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence)
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
@@ -1183,7 +1225,8 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                     contract=contract, source=source, toolchains=toolchains)
         rows.append(row)
         if replay is None and row["status"] == "passed" and name in {
-                "configured-regtest-nu6", "configured-regtest-nu62", "configured-regtest-nu63"}:
+                "configured-regtest-nu6", "configured-regtest-nu62", "configured-regtest-nu63",
+                PRIMARY_PROFILE, FUNDING_PROFILE}:
             observed = directory / "stage-observation.json"
             with observed.open("x", encoding="utf-8") as stream:
                 json.dump(row, stream, sort_keys=True)
@@ -1200,7 +1243,8 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                                 contract=contract, source=source, toolchains=toolchains,
                                 nu6_evidence=native_observations.get("configured-regtest-nu6"),
                                 nu62_evidence=native_observations.get("configured-regtest-nu62"),
-                                nu63_evidence=native_observations.get("configured-regtest-nu63"))
+                                nu63_evidence=native_observations.get("configured-regtest-nu63"),
+                                nu7_evidence=native_observations.get(PRIMARY_PROFILE))
             rows.append(row)
             diagnostic = f" — {row['failure']}" if row["failure"] else ""
             print(f"{gate}: {row['status']}, {row['executions']} executions{diagnostic}", flush=True)

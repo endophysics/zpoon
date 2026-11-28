@@ -2,6 +2,7 @@ import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Validation.Historical.OrchardEffects
 import Zcash.Validation.Historical.Proofs
 import Zcash.Accounting.Historical.Proofs
+import Zcash.Header.Historical.Proofs
 
 namespace Zcash.Validation.Historical
 
@@ -9,6 +10,7 @@ open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Primitives.Historical
+open Zcash.Header.Historical (historicalHeaderCapacity retainHeaders retainHeaders_size_eq)
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError
 
 
@@ -553,11 +555,30 @@ private theorem acceptPrepared_success_deferred (prepared : Prepared) (completio
         (prepared.before.deferredValueBalance + prepared.deferredNetChange) := by
   simp only [acceptPrepared, except_bind_success, except_pure_success, exists_unit,
     require_success] at accepted
-  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredFunds, _, built⟩
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredFunds, _, _, built⟩
   subst after
   constructor
   · rfl
   · simpa [SourceMoney, moneyRange] using deferredFunds
+
+theorem acceptPrepared_success_nsm (prepared : Prepared) (completion : Completion)
+    (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
+    after.nsmValueBalance = prepared.nextNsmValueBalance ∧
+      SourceMoney prepared.before.profile.consensus prepared.nextNsmValueBalance := by
+  simp only [acceptPrepared, except_bind_success, except_pure_success, exists_unit,
+    require_success] at accepted
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nsm, _, built⟩
+  subst after
+  exact ⟨rfl, by simpa [SourceMoney, moneyRange] using nsm⟩
+
+private theorem acceptPrepared_success_headersComplete (prepared : Prepared) (completion : Completion)
+    (after : State) (accepted : acceptPrepared prepared completion = .ok after)
+    (before : prepared.before.headers.size = min (prepared.before.height + 1) historicalHeaderCapacity) :
+    after.headers.size = min (after.height + 1) historicalHeaderCapacity := by
+  simp only [acceptPrepared, except_bind_success, except_pure_success, exists_unit] at accepted
+  rcases accepted with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, built⟩
+  subst after
+  exact retainHeaders_size_eq _ _ _ before
 
 
 
@@ -637,7 +658,7 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
     | cons coinbase ordinary =>
       simp only [prepareBlock, selectAt_next, activation, supported, transactions, except_bind_success, except_mapError_success,
         exists_unit, Except.ok.injEq] at success
-      rcases success with ⟨shape, headers, bip30, checked, coinbaseShape, height, shielded, hasInputs,
+      rcases success with ⟨shape, _, headers, bip30, checked, coinbaseShape, height, shielded, hasInputs,
         bundle, founders, coinbaseOrchardNullifiers, orchardChecked, orchardAnchors,
         coinbaseIronwoodNullifiers, ironwoodChecked, ironwoodAnchors, coinbasePoolCheck, folded,
         ordinaryChecked, remaining⟩
@@ -647,10 +668,10 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
           simp only [output, except_bind_success, except_pure_success, exists_unit, Except.ok.injEq] at remaining
           cases claim : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value folded.fees with
+              state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
           | none => simp [claim] at remaining
           | some result =>
-              rcases result with ⟨checkedClaim, delta⟩
+              rcases result with ⟨checkedClaim, delta, totalSubsidy, nextReserve⟩
               cases checkedClaim with
               | false => simp [claim, require] at remaining
               | true =>
@@ -732,12 +753,12 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
     cases checked : validDeployment profile with
     | true => rfl
     | false => simp [initializeGenesis, require, checked, bind, Except.bind] at success
-  obtain ⟨sameProfile, _, _, _, _, _, _, sourceState⟩ :=
+  obtain ⟨sameProfile, heightZero, _, _, _, _, _, sourceState⟩ :=
     initializeGenesis_success_origin profile block receipt state success
-  obtain ⟨_, _, _, _, empty, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredZero, _⟩ := sourceState
+  obtain ⟨_, _, _, headers, empty, _, _, _, _, _, _, _, _, _, _, _, _, _, deferredZero, nsmZero, _⟩ := sourceState
   have orchardEmpty := initializeGenesis_orchard_empty profile block receipt state success
   have ironwoodEmpty := initializeGenesis_ironwood_empty profile block receipt state success
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simpa [sameProfile] using valid
   · rw [empty]
     exact sourceUtxoIndex_empty
@@ -755,6 +776,10 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
     constructor
     · omega
     · simpa [sameProfile] using profile_maxMoney_nonnegative profile valid
+  · rw [nsmZero]
+    exact ⟨Int.le_refl 0, by simpa [sameProfile] using profile_maxMoney_nonnegative profile valid⟩
+  · rw [heightZero, headers]
+    rfl
   · intro _
     exact orchardEmpty
   · intro _
@@ -786,8 +811,9 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
     acceptPrepared_success_ironwood prepared completion after accepted
   obtain ⟨deferredEffect, deferredMoney⟩ :=
     acceptPrepared_success_deferred prepared completion after accepted
+  obtain ⟨nsmInstalled, nsmMoney⟩ := acceptPrepared_success_nsm prepared completion after accepted
   refine ⟨by simpa [nextProfile] using invariant.profile, by simpa [effects.1] using indexed,
-    by simpa [effects.1, nextProfile] using storedMoney, ?_, ?_, ?_, ?_, ?_⟩
+    by simpa [effects.1, nextProfile] using storedMoney, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · by_cases orchard : prepared.era.hasOrchard = true
     · have selectedEffects : after.orchard.active = true ∧
         after.orchard.current = completion.orchard ∧
@@ -819,6 +845,9 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
       rw [unchanged, preparedParent]
       simpa [nextProfile] using invariant.ironwoodMoney
   · simpa [nextProfile, deferredEffect, preparedParent] using deferredMoney
+  · simpa [nsmInstalled, parent.1] using nsmMoney
+  · exact acceptPrepared_success_headersComplete prepared completion after accepted
+      (by simpa only [preparedParent] using invariant.headersComplete)
   · intro inactive
     by_cases orchard : prepared.era.hasOrchard = true
     · have selectedEffects : after.orchard.active = true ∧
@@ -959,7 +988,7 @@ theorem prepareBlock_success_vacant (state : State) (block : Block) (receivedAt 
       | cons coinbase ordinary =>
           simp only [prepareBlock, selectAt_next, activation, supported, transactions, except_bind_success, except_mapError_success,
             exists_unit, Except.ok.injEq] at success
-          rcases success with ⟨_, _, bip30, _⟩
+          rcases success with ⟨_, _, _, bip30, _⟩
           exact noBip30Overwrite_success_vacant _ _ ((require_success _ _).mp bip30)
 
 

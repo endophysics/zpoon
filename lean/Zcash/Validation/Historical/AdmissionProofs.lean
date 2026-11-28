@@ -105,7 +105,7 @@ private theorem canonical_bits_success_source (bits : Nat)
 /-- Successful execution of the actual header checks establishes the independent
 parent, time-window, canonical-target, and separately spelled difficulty rule. -/
 theorem headerChecks_success_source (state : State) (block : Block) (receivedAt : Nat)
-    (accepted : headerChecks state (spacingAt state.profile.consensus (state.height + 1)) block receivedAt = .ok ()) :
+    (accepted : headerChecks state block receivedAt = .ok ()) :
     SourceHeaderContext state block receivedAt := by
   simp only [headerChecks, require_bind_success, require_success] at accepted
   rcases accepted with ⟨parent, version, timeWindow, mtpFuture, localFuture, canonical, difficulty⟩
@@ -123,7 +123,7 @@ theorem headerChecks_success_source (state : State) (block : Block) (receivedAt 
         simpa [first, source_median_time_past_matches] using mtpFuture
   exact ⟨by simpa using parent, by simpa using version, sourceTimeWindow.1, sourceTimeWindow.2,
     sourceMtpFuture, by simpa using localFuture, sourceCanonical,
-    by simpa [← expectedBits_matches_source, spacingAt] using of_decide_eq_true difficulty⟩
+    (expectedBits_matches_source _ _ _ _).symm.trans (of_decide_eq_true difficulty)⟩
 
 private theorem coinbase_shape_success_source (coinbase : Transaction)
     (accepted : coinbaseShape coinbase = true) : SourceCoinbaseShape coinbase := by
@@ -194,7 +194,7 @@ about the indexed BIP30 check. -/
 theorem prepareBlock_success_admission (state : State) (block : Block) (receivedAt : Nat)
     (prepared : Prepared) (accepted : prepareBlock state block receivedAt = .ok prepared) :
     SourceBlockAdmission state block receivedAt prepared.era prepared.feeTotal
-      prepared.deferredNetChange := by
+      prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance := by
   have binding := prepareBlock_success_binding state block receivedAt prepared accepted
   have transactionsSource := prepareBlock_success_transactions state block receivedAt prepared accepted
   cases activation : eraAt state.profile.consensus (state.height + 1) with
@@ -209,20 +209,23 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
       cases schedule : state.profile.consensus.activations.nu7 with
       | none => exact True.intro
       | some cutoff =>
+        cases parameters : state.profile.consensus.nu7 with
+        | some _ => exact True.intro
+        | none =>
           apply Nat.lt_of_not_ge
           intro tooLate
           have active : activeAt state.profile.consensus.activations.nu7 (state.height + 1) = true := by
             simp [activeAt, schedule, tooLate]
           cases valid : validActivations state.profile.consensus.activations
           · simp [eraAt, valid] at activation
-          · exact supported (by simpa [eraAt, valid, active] using activation.symm)
+          · exact supported (by simpa [eraAt, valid, active, parameters] using activation.symm)
     cases transactions : block.transactions with
     | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at accepted
     | cons coinbase ordinary =>
       simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
-      rcases accepted with ⟨shape, headers, bip30, checked,
+      rcases accepted with ⟨shape, budget, headers, bip30, checked,
         coinbaseChecked, bip34Checked, emptyBundles, coinbaseFlags, permittedBundles, founders,
         orchardNullifiers, orchardAdded, orchardKnown, ironwoodNullifiers, ironwoodAdded,
         ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
@@ -233,10 +236,10 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
             require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
           cases reward : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value folded.fees with
+              state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
           | none => simp [reward] at remaining
           | some result =>
-              obtain ⟨claim, deferredNetChange⟩ := result
+              rcases result with ⟨claim, deferredNetChange, totalSubsidy, nextReserve⟩
               cases claim with
               | false => simp [reward, require] at remaining
               | true =>
@@ -253,6 +256,11 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
                       have sourceShape : SourceBlockShape block := by
                         rw [SourceBlockShape, ← source_no_duplicates_iff, source_no_duplicates_matches]
                         simpa [transactions, and_assoc] using (require_success _ _).mp shape
+                      have sourceBudget : era = .nu7 → SourceNu7ShieldedBudget block.transactions := by
+                        intro inEra
+                        apply (checkNu7ShieldedBudget_iff_source _).mp
+                        simpa [inEra, transactions, show (Era.nu7 != Era.nu7) = false by decide]
+                          using (require_success _ _).mp budget
                       have sourceHeader := headerChecks_success_source state block receivedAt headers
                       have sourceCoinbase := coinbase_shape_success_source coinbase
                         ((require_success _ _).mp coinbaseChecked)
@@ -269,13 +277,16 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
                         permittedBundles'
                       have sourceFounders := founder_satisfied_source state.profile.consensus (state.height + 1) coinbase
                         ((require_success _ _).mp founders)
-                      obtain ⟨sourceDelta, sourceClaim⟩ := checkedCoinbaseClaimAndDelta_source
-                        state.profile.consensus (state.height + 1) value folded.fees (by simpa [policy] using reward)
+                      obtain ⟨sourceDelta, sourceSubsidy, sourceReserve, sourceClaim⟩ :=
+                        checkedCoinbaseClaimAndDelta_source state.profile.consensus (state.height + 1)
+                          value folded.fees state.nsmValueBalance (by simpa [policy] using reward)
                       have contexts : ∀ transaction ∈ block.transactions,
                           SourceTransactionContext state.profile.consensus (state.height + 1) transaction := by
                         intro transaction member
                         exact (transactionsSource transaction member).1
-                      refine ⟨by simp [activation], domain, sourceHeader, sourceShape, contexts, sourceDelta,
+                      refine ⟨(eraAt_matches_source _ _).symm.trans activation, domain,
+                        sourceHeader, sourceShape, sourceBudget, contexts,
+                        by rw [sourceSubsidy]; exact sourceDelta, sourceSubsidy, sourceReserve,
                         ⟨coinbase, ordinary, transactions, sourceCoinbase, sourceBip34, sourceBundles,
                           sourceFounders, value, ?_, sourceClaim⟩, ?_, ?_⟩
                       · simpa only [source_coinbase_output_value_matches] using amount

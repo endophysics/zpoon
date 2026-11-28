@@ -174,7 +174,9 @@ pub(crate) fn receipt_controls(options:&Options,archive:&mut Archive,profile:&Lo
         .context("receipt probe height overflow")?,&before,progress)?;
     let first_job=receipts[0].get("job").context("receipt job missing")?;
     let kind=number(first_job,"kind")?;
-    poison_job_coordinate(archive,&mut candidate,&mut receipts,"kind",(kind+1)%11,&before,progress)?;
+    let kind_upper = receipts.iter().filter_map(|receipt| receipt.pointer("/job/kind").and_then(Value::as_u64))
+        .max().context("receipt probe has no primitive kinds")?;
+    poison_job_coordinate(archive,&mut candidate,&mut receipts,"kind",(kind+1)%(kind_upper+1),&before,progress)?;
     for field in ["txIndex","joinSplitIndex"] {
         let current=number(receipts[0].get("job").context("receipt job missing")?,field)?;
         poison_job_coordinate(archive,&mut candidate,&mut receipts,field,current.checked_add(1)

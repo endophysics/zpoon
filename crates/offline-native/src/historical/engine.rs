@@ -189,7 +189,8 @@ impl Engine {
             .last()
             .map(|candidate| candidate.height.saturating_add(1))
             .unwrap_or_else(|| self.parent_height.saturating_add(1));
-        if NetworkUpgrade::current(&self.network, Height(expected)) >= profile::FIRST_UNSUPPORTED_UPGRADE {
+        let upgrade = NetworkUpgrade::current(&self.network, Height(expected));
+        if !profile::supports_upgrade(&self.loaded.document, upgrade) {
             return CandidateResult::Unsupported { height: expected };
         }
         let Some(height) = block.coinbase_height() else {

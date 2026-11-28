@@ -119,6 +119,11 @@ structure Exceptions where
   sproutBalanceCheckpoint : Option SproutBalanceCheckpoint
   deriving DecidableEq, BEq
 
+structure Nu7Parameters where
+  initialNsmValueBalance : Int
+  nsmReissuanceHeight : Nat
+  deriving DecidableEq, BEq
+
 structure Consensus where
   genesis : Genesis
   activations : Activations
@@ -126,6 +131,8 @@ structure Consensus where
   subsidy : Subsidy
   exceptions : Exceptions
   orchardRestrictionStart : Option Nat := none
+  /-- Scheduling NU7 alone does not authorize a legacy deployment to enter it. -/
+  nu7 : Option Nu7Parameters := none
   deriving DecidableEq, BEq
 
 /-- A source-bound network deployment. -/
@@ -141,6 +148,40 @@ def activeAt (activation : Option Nat) (height : Nat) : Bool :=
   match activation with
   | none => false
   | some first => first ≤ height
+
+/-- An explicit historical NU7 policy, distinct from a legacy cutoff. -/
+def nu7ActiveAt (consensus : Consensus) (height : Nat) : Bool :=
+  consensus.nu7.isSome && activeAt consensus.activations.nu7 height
+
+def nu7SpacingRatio : Nat := 3
+
+def postNu7HalvingInterval (consensus : Consensus) : Nat :=
+  nu7SpacingRatio * consensus.subsidy.postBlossomHalvingInterval
+
+def nsmFractionDenominator : Nat := 10_000_000_000
+
+def nsmFractionNumerator (consensus : Consensus) : Nat :=
+  6_931_680_000 / postNu7HalvingInterval consensus
+
+/-- The configured payout domain is explicit. In particular a sufficiently
+large positive interval is invalid, not a valid zero-rate deployment. -/
+@[simp] def validNu7Parameters (consensus : Consensus) : Bool :=
+  match consensus.nu7, consensus.activations.nu7, consensus.activations.blossom with
+  | none, _, _ => true
+  | some parameters, some activation, some blossom =>
+    1 < activation && activation % nu7SpacingRatio = 0 && blossom < activation &&
+      consensus.subsidy.slowStartInterval / 2 ≤ blossom &&
+      consensus.subsidy.slowStartInterval ≤ activation &&
+      consensus.pow.preBlossomSpacing = 150 && consensus.pow.postBlossomSpacing = 75 &&
+      consensus.subsidy.coinbaseMaturity = 100 &&
+      consensus.subsidy.postBlossomHalvingInterval = 2 * consensus.subsidy.preBlossomHalvingInterval &&
+      consensus.subsidy.fundingPeriodLength = consensus.subsidy.postBlossomHalvingInterval / 48 &&
+      activation ≤ parameters.nsmReissuanceHeight && parameters.nsmReissuanceHeight < 500_000_000 &&
+      0 ≤ parameters.initialNsmValueBalance &&
+      parameters.initialNsmValueBalance ≤ consensus.subsidy.maxMoney &&
+      0 < postNu7HalvingInterval consensus && 0 < nsmFractionNumerator consensus &&
+      nsmFractionNumerator consensus ≤ nsmFractionDenominator
+  | some _, _, _ => false
 
 /-- The source's activation predicate, stated here so difficulty and subsidy
 rules do not refer back to an executable admission checker. -/
@@ -170,20 +211,38 @@ theorem orchardActionsDisabled_from_nu6_2 (consensus : Consensus) (height activa
     orchardActionsDisabled consensus height = false := by
   simp [orchardActionsDisabled, activeAt, scheduled, active]
 
-/-- ZIP-207 periods remain signed until their difference becomes an index. -/
+/-- Before NU7 the inherited phase follows the predecessor policy. A
+deployment opting in to NU7 uses the actual first halving even if its
+accelerated schedule reaches NU7 before that halving. -/
 def fundingFirstHalvingHeight (consensus : Consensus) (height : Nat) : Nat :=
   let subsidy := consensus.subsidy
   let shift := subsidy.slowStartInterval / 2
-  if activeAt consensus.activations.blossom height then
-    let blossom := consensus.activations.blossom.getD 0
-    subsidy.postBlossomHalvingInterval - 2 * (blossom - shift) + blossom
-  else subsidy.preBlossomHalvingInterval + shift
+  match consensus.nu7, consensus.activations.nu7, consensus.activations.blossom with
+  | some _, some activation, some blossom =>
+      let first := subsidy.preBlossomHalvingInterval + shift
+      let blossomFirst := if blossom < first then blossom + 2 * (first - blossom) else first
+      if activation < blossomFirst then activation + nu7SpacingRatio * (blossomFirst - activation)
+      else blossomFirst
+  | _, _, _ =>
+      if activeAt consensus.activations.blossom height then
+        let blossom := consensus.activations.blossom.getD 0
+        subsidy.postBlossomHalvingInterval - 2 * (blossom - shift) + blossom
+      else subsidy.preBlossomHalvingInterval + shift
 
+/-- Preserve the signed phase, including partial periods at activation.
+The difference between periods, not either period alone, is a recipient index. -/
 def fundingAddressPeriod (consensus : Consensus) (height : Nat) : Int :=
-  let subsidy := consensus.subsidy
-  if subsidy.fundingPeriodLength = 0 then 0
-  else ((height : Int) + subsidy.postBlossomHalvingInterval -
-    fundingFirstHalvingHeight consensus height) / subsidy.fundingPeriodLength
+  let period : Int := consensus.subsidy.fundingPeriodLength
+  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) -
+    fundingFirstHalvingHeight consensus height
+  if period = 0 then 0
+  else match consensus.nu7, consensus.activations.nu7 with
+  | some _, some activation =>
+      if activation ≤ height then
+        ((nu7SpacingRatio : Int) * ((activation : Int) + phase) + ((height : Int) - activation)) /
+          ((nu7SpacingRatio : Int) * period)
+      else ((height : Int) + phase) / period
+  | _, _ => ((height : Int) + phase) / period
 
 def fundingPeriodIndex (consensus : Consensus) (stream : FundingStream) (height : Nat) : Nat :=
   Int.toNat (fundingAddressPeriod consensus height -
@@ -374,7 +433,7 @@ def validDeployment (profile : Profile) : Bool :=
                           consensus.subsidy.maxSubsidy ≤ consensus.subsidy.maxMoney &&
                             consensus.subsidy.fundingPeriodLength > 0 &&
                               validLockboxDisbursements consensus &&
-                                validOrchardRestriction consensus ) &&
+                                validOrchardRestriction consensus && validNu7Parameters consensus) &&
       validFundingStreams consensus
 
 theorem validDeployment_fundingStreams (profile : Profile)

@@ -331,8 +331,15 @@ private def exceptions (json : Json) : Decode Exceptions := do
     sproutBalanceCheckpoint := ← nullable balanceCheckpoint (← required object "sproutBalanceCheckpoint")
   }
 
+private def nu7Parameters (json : Json) : Decode Nu7Parameters := do
+  let object ← exactObject ["initialNsmValueBalance", "nsmReissuanceHeight"] json
+  pure {
+    initialNsmValueBalance := ← i64 (← required object "initialNsmValueBalance")
+    nsmReissuanceHeight := ← u32 (← required object "nsmReissuanceHeight")
+  }
+
 private def consensus (json : Json) : Decode Consensus := do
-  let object ← exactObject ["genesis", "activations", "pow", "subsidy", "exceptions"] json ["orchardRestrictionStart"]
+  let object ← exactObject ["genesis", "activations", "pow", "subsidy", "exceptions"] json ["orchardRestrictionStart", "nu7"]
   pure {
     genesis := ← genesis (← required object "genesis")
     activations := ← activations (← required object "activations")
@@ -340,6 +347,7 @@ private def consensus (json : Json) : Decode Consensus := do
     subsidy := ← subsidy (← required object "subsidy")
     exceptions := ← exceptions (← required object "exceptions")
     orchardRestrictionStart := ← optionalField object "orchardRestrictionStart" (nullable u32) none
+    nu7 := ← optionalField object "nu7" (nullable nu7Parameters) none
   }
 
 /-- Strict standalone consensus decoder shared with compiled policy observers. -/
@@ -609,6 +617,7 @@ private def rejectName : RejectReason → String
   | .founders => "founders" | .funding => "funding" | .transactionShape => "transaction_shape" | .transactionVersion => "transaction_version"
   | .timing => "timing" | .amount => "amount" | .duplicateInput => "duplicate_input" | .missingUtxo => "missing_utxo"
   | .immatureCoinbase => "immature_coinbase" | .bip30 => "bip30" | .unknownAnchor => "unknown_anchor" | .duplicateNullifier => "duplicate_nullifier"
+  | .shieldedBudget => "shielded_budget"
   | .conservation => "conservation" | .subsidy => "subsidy" | .sigops => "sigops" | .commitment => "commitment"
   | .orchardRestricted => "orchard_restricted" | .orchardProofLength => "orchard_proof_length"
   | .ironwoodProofLength => "ironwood_proof_length"
@@ -632,8 +641,8 @@ private def eraName (state : State) : String :=
   | some .sprout => "sprout" | some .overwinter => "overwinter" | some .sapling => "sapling" | some .blossom => "blossom"
   | some .heartwood => "heartwood" | some .canopy => "canopy" | some .nu5 => "nu5" | some .nu6 => "nu6"
   | some .nu6_1 => "nu6_1" | some .nu6_2 => "nu6_2" | some .nu6_3 => "nu6_3"
-  | some .unsupportedNu7 => "nu7"
-  | none => "unsupported"
+  | some .nu7 => "nu7"
+  | some .unsupportedNu7 | none => "unsupported"
 
 private def snapshotMeta (state : State) : Json := Json.mkObj (([
   ("profileId", state.profile.profileId), ("profileSha256", state.profile.profileSha256), ("height", state.height), ("tip", hashText state.tip),
@@ -642,9 +651,10 @@ private def snapshotMeta (state : State) : Json := Json.mkObj (([
   ("sproutValueBalance", state.sprout.valueBalance), ("saplingRoot", hashText state.sapling.current.root),
   ("saplingFrontier", hexOfBytes state.sapling.current.frontier), ("saplingLeafCount", state.sapling.current.leafCount),
   ("saplingValueBalance", state.sapling.valueBalance), ("transparentValueBalance", state.transparentValueBalance),
-  ("deferredValueBalance", state.deferredValueBalance), ("history", historyMetaOptionJson state.history),
-  ("inactiveComponents", .arr (if state.ironwood.active then #["nsm"]
-    else if state.orchard.active then #["ironwood", "nsm"] else #["orchard", "ironwood", "nsm"]))] : List (String × Json)) ++
+  ("deferredValueBalance", state.deferredValueBalance), ("nsmValueBalance", state.logicalNsmValueBalance),
+  ("history", historyMetaOptionJson state.history),
+  ("inactiveComponents", .arr (if state.ironwood.active then #[]
+    else if state.orchard.active then #["ironwood"] else #["orchard", "ironwood"]))] : List (String × Json)) ++
   (if state.orchard.active then [
     ("orchardRoot", Json.str (hashText state.orchard.current.root)),
     ("orchardFrontier", Json.str (hexOfBytes state.orchard.current.frontier)),
@@ -810,7 +820,8 @@ def nextSnapshotFrame (cursor : SnapshotCursor) : Option (Json × SnapshotCursor
   match cursor.phase with
   | .done => none
   | .starting =>
-    some (Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "snapshot_begin"), ("state", snapshotMeta cursor.state)],
+    some (Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "snapshot_begin"),
+        ("state", snapshotMeta cursor.state), ("storedNsmValueBalance", cursor.state.nsmValueBalance)],
       { cursor with phase := fromHeaders cursor.state })
   | .ending => some (snapshotEnd cursor.state, { cursor with phase := .done })
   | .component component offset ordinal =>

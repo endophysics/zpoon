@@ -31,6 +31,8 @@ ordinal. No input or state key wraps.
 | Execution mode | Parent-state premise | Source comparison |
 |---|---|---|
 | Historical Sprout–NU6.1 | Configured genesis and actual accepted ancestry | zcashd 2.0.7 for PHGR/early behavior, zcashd 4.1.1 through Canopy, and pinned Zebra `534549fe6b4c` from Canopy on compatible deployments |
+| Historical NU6.3 legacy boundary | Configured genesis and actual accepted ancestry through H479; NU7 is scheduled without an opt-in parameter object | Pinned Zebra through the retained pre-NU7 interval; H480 refusal is a capability control only |
+| Historical NU7 opt-in | Configured genesis-derived continuation, complete retained header context, and the logical/stored NSM interpretation | Pinned Zebra full commits and granular providers under named parser, cryptographic, tree, history, and projection premises |
 | Seeded transparent | Explicit finite footprint; parent identity and generation | Pinned script backend, source rules, and an independent state model; no complete UTXO claim |
 | Configured NU7 offline | Declared trusted full parent seed, not authenticated history | Actual Zebra full-Commit and granular providers; some native libraries are shared |
 | Layout and supplied context | Exact projected layout or supplied rule context | Standalone pinned SDK behavior; not full-block consensus |
@@ -130,17 +132,20 @@ runtime I/O loops in the toolchain lock are audited separately.
 
 Lean owns the public upgrade identities, labels, and order. `Genesis` is
 height zero only; `Sprout` denotes the positive pre-Overwinter interval, not
-a named network upgrade. NU6.3 selects its active branch; NU7 is the next
-unsupported capability, selected independently of the coinbase's height claim.
-Public profiles declare the real boundary; omitting it leaves NU7 unscheduled
-for custom profiles. Minimum protocol versions in coverage are deployment
-metadata, not a P2P handshake.
-The same native cutoff bounds Mainnet funding profile equivalence; epochs,
-rates, receivers and recipient periods selected before it must match pinned
-Zebra. Source admission independently requires a supported era and an
-in-range parent-derived successor. Projected and raw transitions and
-genesis-derived histories inherit that requirement, independent of a
-worker's refusal and any height claim in the candidate.
+a named network upgrade. NU6.3 selects its active branch. A profile that
+schedules NU7 without its explicit `Nu7Parameters` object remains a legacy
+capability boundary; an opt-in profile with valid parameters selects NU7 at the
+parent-derived successor. Public profiles declare real boundaries, but
+parameter probes and configured histories do not establish public ancestry.
+Minimum protocol versions in coverage are deployment metadata, not a P2P
+handshake.
+
+The legacy cutoff is restricted to profiles without NU7 opt-in. Opt-in
+historical admission independently derives the selected era, applies spacing,
+budgets, V4 retirement, funding, and NSM state from the accepted parent, and
+fails closed when its profile, reserve interpretation, or native bindings are
+absent. Projected and raw transitions and genesis-derived histories inherit
+that requirement; a worker result cannot select a policy.
 When changing the Lean identity source, use
 `python3 tools/zpoon.py config generate --refresh-upgrades` to refresh the
 checked-in projection from Lean. Normal verification compares it against the
@@ -187,19 +192,25 @@ respectively. NU6.1 binds genuine V4/V5 authorization and Orchard restriction
 controls to retained transitions. The NU6.2 lane extends the checked NU6.1
 prefix, accepts a fixed proof at H412 and spends a pre-restriction note in
 the new epoch. It compares full state, distinguishes raw-byte parser
-rejections from contextual checks, and now ends at H419 without re-labeling
-the original, source-bound NU6.3 capability evidence. The NU6.3 lane retains
+rejections from contextual checks, and ends at H419 without re-labeling the
+original, source-bound NU6.3 capability evidence. The NU6.3 lane retains
 H0–419 byte-for-byte, targets separate Orchard and Ironwood action work and
-coinbase recovery, and checks both H480 capability controls. Configured
-ancestry is not public ancestry. Digest-only evidence cannot qualify an
-integration lane. Retention compares full and compact output for fast,
-Canopy, NU6, and NU6.3, and injects a handoff mismatch.
+coinbase recovery, and keeps the H480 capability controls only for its
+non-opt-in profile.
+
+The primary configured NU7 lane retains H0–479 and continues with explicit
+NU7 parameters through activation, delayed reissuance, the configured
+halving, and a complete post-activation difficulty window. The separate live
+funding lane proves payment, recipient rotation, and exclusive end without
+altering the primary prefix. Both require genuine branch-bound V5/V6 work,
+complete state comparison, rejection/repair, and cold replay. Public and
+extreme vectors are supplied-parameter/context checks. Configured ancestry is
+not public ancestry; digest-only evidence cannot qualify an integration lane.
+Retention compares full and compact output for fast, Canopy, NU6, NU6.3, and
+the NU7 exported header/reserve context, and injects a handoff mismatch.
 Mainnet in this suite is genesis only; its adapter fixture controls check close
 and EOF behavior, not real Mainnet checkpoint admission. Investigative and
 unselected cases remain visible without qualifying as passes.
-The pinned Mainnet NU5 test vectors can also exercise PoW, Merkle and historical
-Orchard verification without parent state. That primitive-only check does not
-establish Mainnet activation, reference state equality, or accepted ancestry.
 
 `requirements/vendor-zebra.json` pins actual Zebra source-file names and bytes
 (including link targets). Git metadata never participates in source closure.
@@ -210,8 +221,9 @@ the pin even without a checkout.
 ## Next integration boundaries
 
 1. Execute and qualify public NU6 through NU6.3 ancestry separately from parameter probes.
-2. Historical NU7: inherited monetary state plus difficulty/spacing, action
-   budgets, V4 removal, funding, and NSM accounting.
+2. Historical NU7: retain the configured transition evidence and source/executable
+   refinement boundaries for inherited monetary state, difficulty/spacing,
+   action budgets, V4 removal, funding, and NSM accounting.
 3. Durable chain execution (parallel work): atomic persistence, exact restart,
    undo/reorg, and work-based selection before another large campaign.
 4. Minimal validating node on the same Lean acceptance path, then a repeatable

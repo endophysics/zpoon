@@ -29,31 +29,106 @@ theorem sourceSignedPoolAmounts_neg_iff (consensus : Consensus)
 theorem source_block_subsidy_matches (consensus : Consensus) (height : Nat) :
     sourceBlockSubsidy consensus height =
       blockSubsidy (rewardsAt consensus height).emission consensus.subsidy height := by
-  rfl
+  cases blossom : consensus.activations.blossom <;>
+    cases parameters : consensus.nu7 <;>
+      cases activation : consensus.activations.nu7 <;>
+        simp [sourceBlockSubsidy, blockSubsidy, sourceHalving, halving, rewardsAt, emissionAt,
+          blossomSpacingRatio, sourceActiveAt, activeAt, blossom, parameters, activation]
 
 theorem source_founders_payment_matches (consensus : Consensus) (height : Nat) :
     sourceFoundersPayment consensus height =
       foundersPayment (rewardsAt consensus height) consensus.subsidy height := by
+  cases canopy : consensus.activations.canopy <;>
+    cases blossom : consensus.activations.blossom <;>
+      cases parameters : consensus.nu7 <;>
+        cases activation : consensus.activations.nu7 <;>
+          simp [sourceFoundersPayment, foundersPayment, sourceLastFoundersHeight,
+            lastFoundersHeight, sourceHalvingHeight, halvingHeight, source_block_subsidy_matches,
+            rewardsAt, emissionAt, blossomSpacingRatio, sourceActiveAt, activeAt,
+            canopy, blossom, parameters, activation] <;> rfl
+
+theorem source_nsm_logical_parent_activation (consensus : Consensus) (height : Nat)
+    (storedReserve : Int) (parameters : Nu7Parameters) (activation : Nat)
+    (scheduled : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (heightIsActivation : height = activation) :
+    sourceNsmLogicalParentReserve consensus height storedReserve =
+      parameters.initialNsmValueBalance := by
+  simp [sourceNsmLogicalParentReserve, scheduled, atActivation, heightIsActivation]
+
+theorem source_next_nsm_value_balance_before_activation (consensus : Consensus) (height : Nat)
+    (storedReserve fees : Int) (parameters : Nu7Parameters) (activation : Nat)
+    (scheduled : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (before : height < activation) :
+    sourceNextNsmValueBalance consensus height storedReserve fees = 0 := by
+  simp [sourceNextNsmValueBalance, scheduled, atActivation, before]
+
+/-- Stored reserve recurrence from activation onward. The logical-parent term
+is the seed at activation and the materialized parent thereafter. -/
+theorem source_next_nsm_value_balance_active (consensus : Consensus) (height : Nat)
+    (storedReserve fees : Int) (parameters : Nu7Parameters) (activation : Nat)
+    (scheduled : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (active : activation ≤ height) :
+    sourceNextNsmValueBalance consensus height storedReserve fees =
+      sourceNsmLogicalParentReserve consensus height storedReserve -
+        sourceAdditionalBlockSubsidy consensus height storedReserve +
+          sourceNsmFeeContribution consensus height fees := by
+  have notBefore : ¬ height < activation := Nat.not_lt.mpr active
+  simp [sourceNextNsmValueBalance, sourceNsmReserveDebit, sourceNsmActive,
+    sourceActiveAt, scheduled, atActivation, notBefore]
+
+theorem nsm_active_matches_source (consensus : Consensus) (height : Nat) :
+    nsmActive (rewardsAt consensus height) consensus height =
+      sourceNsmActive consensus height := by
+  cases parameters : consensus.nu7 <;> cases activation : consensus.activations.nu7 <;>
+    simp [nsmActive, sourceNsmActive, rewardsAt, emissionAt, sourceActiveAt, activeAt,
+      parameters, activation]
+
+theorem nsm_reissuance_active_matches_source (consensus : Consensus) (height : Nat) :
+    nsmReissuanceActive (rewardsAt consensus height) consensus height =
+      sourceNsmReissuanceActive consensus height := by
+  cases parameters : consensus.nu7 <;> cases activation : consensus.activations.nu7 <;>
+    simp [nsmReissuanceActive, sourceNsmReissuanceActive, nsmActive, sourceNsmActive,
+      rewardsAt, emissionAt, sourceActiveAt, activeAt, parameters, activation]
+
+theorem source_nsm_expected_change_active (consensus : Consensus) (height : Nat)
+    (fees storedReserve : Int) (parameters : Nu7Parameters) (activation : Nat)
+    (scheduled : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (active : activation ≤ height) :
+    sourceNsmExpectedChange consensus height fees storedReserve =
+      sourceNsmChange fees (sourceNsmLogicalParentReserve consensus height storedReserve)
+        (nsmFractionNumerator consensus) (sourceNsmReissuanceActive consensus height) := by
+  have notBefore : ¬ height < activation := Nat.not_lt.mpr active
+  simp [sourceNsmExpectedChange, sourceMinerFees, sourceNsmFeeContribution,
+    sourceAdditionalBlockSubsidy, sourceNextNsmValueBalance, sourceNsmReserveDebit,
+    sourceNsmActive, sourceNsmReissuanceActive, sourceNsmLogicalParentReserve,
+    sourceNsmChange, nsmMinerFees, scheduled, atActivation, sourceActiveAt, active, notBefore]
+
+theorem activeFundingObligations_matches_source (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) :
+    activeFundingObligations (rewardsAt consensus height) consensus height totalSubsidy =
+      sourceActiveFundingObligations consensus height totalSubsidy := by
   rfl
 
-theorem activeFundingObligations_matches_source (consensus : Consensus) (height : Nat) :
-    activeFundingObligations (rewardsAt consensus height) consensus height =
-      sourceActiveFundingObligations consensus height := by
+theorem activeFundingPayments_matches_source (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) :
+    activeFundingPayments (rewardsAt consensus height) consensus height totalSubsidy =
+      sourceActiveFundingPayments consensus height totalSubsidy := by
   rfl
 
-theorem activeFundingPayments_matches_source (consensus : Consensus) (height : Nat) :
-    activeFundingPayments (rewardsAt consensus height) consensus height =
-      sourceActiveFundingPayments consensus height := by
+theorem activeCoinbaseOutputObligations_matches_source (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) :
+    activeCoinbaseOutputObligations (rewardsAt consensus height) consensus height totalSubsidy =
+      sourceActiveCoinbaseOutputObligations consensus height totalSubsidy := by
   rfl
 
-theorem activeCoinbaseOutputObligations_matches_source (consensus : Consensus) (height : Nat) :
-    activeCoinbaseOutputObligations (rewardsAt consensus height) consensus height =
-      sourceActiveCoinbaseOutputObligations consensus height := by
-  rfl
-
-theorem source_deferred_contribution_matches (consensus : Consensus) (height : Nat) :
-    deferredContribution (rewardsAt consensus height) consensus height =
-      sourceDeferredContribution consensus height := by
+theorem source_deferred_contribution_matches (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) :
+    deferredContribution (rewardsAt consensus height) consensus height totalSubsidy =
+      sourceDeferredContribution consensus height totalSubsidy := by
   rfl
 
 theorem source_deferred_disbursement_matches (consensus : Consensus) (height : Nat) :
@@ -61,19 +136,36 @@ theorem source_deferred_disbursement_matches (consensus : Consensus) (height : N
       sourceDeferredDisbursement consensus height := by
   rfl
 
-theorem source_deferred_net_change_matches (consensus : Consensus) (height : Nat) :
-    deferredNetChange (rewardsAt consensus height) consensus height =
-      sourceDeferredNetChange consensus height := by
+theorem source_deferred_net_change_matches (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) :
+    deferredNetChange (rewardsAt consensus height) consensus height totalSubsidy =
+      sourceDeferredNetChange consensus height totalSubsidy := by
   rfl
 
+/-- The pre-NU6.1 public-reserve projection has no lockbox debit. It keeps a
+height-only result once its total subsidy is supplied by the caller. -/
+theorem source_deferred_net_change_before_nu6_1 (consensus : Consensus) (height : Nat)
+    (totalSubsidy : Int) (before : activeAt consensus.activations.nu6_1 height = false) :
+    sourceDeferredNetChange consensus height totalSubsidy =
+      sourceDeferredContribution consensus height totalSubsidy := by
+  cases activation : consensus.activations.nu6_1 with
+  | none =>
+      simp [sourceDeferredNetChange, sourceDeferredDisbursement,
+        sourceScheduledLockboxDisbursements, activation]
+  | some start =>
+      simp [activeAt, activation] at before
+      have unequal : start ≠ height := by omega
+      simp [sourceDeferredNetChange, sourceDeferredDisbursement,
+        sourceScheduledLockboxDisbursements, activation, unequal]
+
 theorem deferredContribution_zero_before_nu6 (consensus : Consensus) (height : Nat)
-    (before : activeAt consensus.activations.nu6 height = false) :
-    deferredContribution (rewardsAt consensus height) consensus height = 0 := by
+    (totalSubsidy : Int) (before : activeAt consensus.activations.nu6 height = false) :
+    deferredContribution (rewardsAt consensus height) consensus height totalSubsidy = 0 := by
   simp [deferredContribution, rewardsAt, before]
 
 theorem deferredNetChange_zero_before_nu6 (consensus : Consensus) (height : Nat)
-    (before : activeAt consensus.activations.nu6 height = false) :
-    deferredNetChange (rewardsAt consensus height) consensus height = 0 := by
+    (totalSubsidy : Int) (before : activeAt consensus.activations.nu6 height = false) :
+    deferredNetChange (rewardsAt consensus height) consensus height totalSubsidy = 0 := by
   simp [deferredNetChange, deferredContribution, deferredDisbursement, rewardsAt, before]
 
 theorem fundingShare_nonnegative (subsidy : Int) (stream : FundingStream)
@@ -122,10 +214,10 @@ private theorem deferred_fold_nonnegative (obligations : List FundingObligation)
             induction (total + obligation.value) nextNonnegative restNonnegative
 
 theorem deferredContribution_nonnegative (rules : RewardRules) (consensus : Consensus) (height : Nat)
-    (exact : rules.exactCoinbase = true)
-    (nonnegative : ∀ obligation ∈ activeFundingObligations rules consensus height,
+    (totalSubsidy : Int) (exact : rules.exactCoinbase = true)
+    (nonnegative : ∀ obligation ∈ activeFundingObligations rules consensus height totalSubsidy,
       0 ≤ obligation.value) :
-    0 ≤ deferredContribution rules consensus height := by
+    0 ≤ deferredContribution rules consensus height totalSubsidy := by
   unfold deferredContribution
   simp only [exact, Bool.not_true]
   exact deferred_fold_nonnegative _ 0 (by omega) nonnegative
@@ -176,6 +268,181 @@ private theorem checkedAdd_source {consensus : Consensus} {left right result : I
   dsimp only at accepted
   split at accepted <;> simp_all [moneyRange, SourceMoney]
 
+private theorem checkedSub_source {consensus : Consensus} {left right result : Int}
+    (accepted : checkedSub consensus left right = some result) :
+    SourceMoney consensus left ∧ SourceMoney consensus right ∧
+      SourceMoney consensus result ∧ result = left - right := by
+  unfold checkedSub at accepted
+  dsimp only at accepted
+  split at accepted
+  · rename_i bounded
+    simp only [Bool.and_eq_true, moneyRange] at bounded
+    simp at bounded
+    simp only [Option.some.injEq] at accepted
+    subst result
+    rcases bounded with ⟨⟨leftBounds, rightLow, rightHigh⟩, ordered, resultHigh⟩
+    exact ⟨leftBounds, ⟨⟨rightLow, rightHigh⟩, ⟨⟨by omega, resultHigh⟩, rfl⟩⟩⟩
+  · simp at accepted
+
+private theorem checkedPreNsmResult_source (consensus : Consensus) (scheduled fees : Int)
+    {totalSubsidy : Int} {change : NsmChange}
+    (accepted : checkedPreNsmResult consensus scheduled fees = some (totalSubsidy, change)) :
+    SourceMoney consensus fees ∧ SourceMoney consensus scheduled ∧
+      change = {
+        minerFees := fees
+        feeContribution := 0
+        additionalSubsidy := 0
+        childReserve := 0
+      } ∧ totalSubsidy = scheduled := by
+  simp only [checkedPreNsmResult, bind, Option.bind_eq_some_iff, Option.some.injEq] at accepted
+  obtain ⟨checkedTotal, totalAccepted, checkedMiner, minerAccepted, paired⟩ := accepted
+  obtain ⟨scheduledBound, _, _, totalValue⟩ := checkedAdd_source totalAccepted
+  obtain ⟨feesBound, _, _, minerValue⟩ := checkedSub_source minerAccepted
+  have minerIsFees : checkedMiner = fees := by omega
+  subst checkedMiner
+  have totalIsScheduled : checkedTotal = scheduled := by omega
+  subst checkedTotal
+  refine ⟨feesBound, scheduledBound, ?_, ?_⟩
+  · simpa using (congrArg Prod.snd paired).symm
+  · simpa using (congrArg Prod.fst paired).symm
+
+private theorem checkedNsmResult_source (consensus : Consensus) (scheduled fees logicalParentReserve : Int)
+    (numerator : Nat) (reissue : Bool) {totalSubsidy : Int} {change : NsmChange}
+    (accepted : checkedNsmResult consensus scheduled fees logicalParentReserve numerator reissue =
+      some (totalSubsidy, change)) :
+    SourceNsmTransition consensus.subsidy.maxMoney fees logicalParentReserve numerator reissue change ∧
+      SourceMoney consensus scheduled ∧
+        totalSubsidy = scheduled + change.additionalSubsidy := by
+  simp only [checkedNsmResult, bind, Option.bind_eq_some_iff, Option.some.injEq] at accepted
+  obtain ⟨computed, nsmAccepted, checkedTotal, totalAccepted, paired⟩ := accepted
+  have nsmSource := (checkedNsmTransition_iff_source consensus.subsidy.maxMoney fees
+    logicalParentReserve numerator reissue computed).mp nsmAccepted
+  obtain ⟨scheduledBound, _, _, totalValue⟩ := checkedAdd_source totalAccepted
+  have changeValue : computed = change := by
+    simpa using congrArg Prod.snd paired
+  have totalValue' : checkedTotal = totalSubsidy := by
+    simpa using congrArg Prod.fst paired
+  subst computed
+  refine ⟨nsmSource, scheduledBound, ?_⟩
+  omega
+
+/-- The historical height/storage adapter refines to the independent shared
+NSM trace. Its pre-activation branch keeps gross fees; its active branch uses
+the logical parent selected by the source. -/
+theorem checkedNsmAccounting_source (consensus : Consensus) (height : Nat)
+    (fees parentReserve : Int) {totalSubsidy : Int} {change : NsmChange}
+    (accepted : checkedNsmAccounting (rewardsAt consensus height) consensus height fees parentReserve =
+      some (totalSubsidy, change)) :
+    SourceNsmAccounting consensus height fees parentReserve totalSubsidy change := by
+  unfold checkedNsmAccounting at accepted
+  split at accepted
+  · simp_all
+  · cases parameters : consensus.nu7 with
+    | none =>
+        simp [rewardsAt, emissionAt, parameters] at accepted
+        rcases accepted with ⟨parentZero, preAccepted⟩
+        obtain ⟨feesBound, scheduledBound, changeValue, totalValue⟩ :=
+          checkedPreNsmResult_source consensus _ _ preAccepted
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · simp [SourceNsmParentReserve, parameters, parentZero]
+        · simpa [sourceTotalBlockSubsidy, sourceAdditionalBlockSubsidy, parameters,
+            source_block_subsidy_matches, rewardsAt, emissionAt] using totalValue
+        · simpa [sourceNsmExpectedChange, sourceMinerFees, sourceNsmFeeContribution,
+            sourceAdditionalBlockSubsidy, sourceNextNsmValueBalance, sourceNsmActive,
+            parameters, rewardsAt, emissionAt] using changeValue
+        · simpa [sourceNsmActive, parameters, source_block_subsidy_matches,
+            rewardsAt, emissionAt] using And.intro feesBound scheduledBound
+    | some configured =>
+        cases nu7Activation : consensus.activations.nu7 with
+        | none =>
+            simp [parameters, nu7Activation] at accepted
+        | some activation =>
+            by_cases before : height < activation
+            · simp [rewardsAt, emissionAt, parameters, nu7Activation, before] at accepted
+              have inactive : ¬ activation ≤ height := Nat.not_le_of_gt before
+              rcases accepted with ⟨parentZero, preAccepted⟩
+              obtain ⟨feesBound, scheduledBound, changeValue, totalValue⟩ :=
+                checkedPreNsmResult_source consensus _ _ preAccepted
+              refine ⟨?_, ?_, ?_, ?_⟩
+              · simp [SourceNsmParentReserve, parameters, nu7Activation,
+                  Nat.le_of_lt before, parentZero]
+              · simpa [sourceTotalBlockSubsidy, sourceAdditionalBlockSubsidy,
+                  sourceNsmReissuanceActive, sourceNsmActive, sourceActiveAt,
+                  parameters, nu7Activation, before, inactive, nsmAdditionalSubsidy,
+                  source_block_subsidy_matches, rewardsAt, emissionAt] using totalValue
+              · simpa [sourceNsmExpectedChange, sourceMinerFees, sourceNsmFeeContribution,
+                  sourceAdditionalBlockSubsidy, sourceNextNsmValueBalance,
+                  sourceNsmReserveDebit, sourceNsmReissuanceActive, sourceNsmActive,
+                  sourceActiveAt, parameters, nu7Activation, before, inactive,
+                  nsmAdditionalSubsidy] using changeValue
+              · simpa [sourceNsmActive, sourceActiveAt, parameters, nu7Activation, before, inactive,
+                  source_block_subsidy_matches, rewardsAt, emissionAt] using
+                  And.intro feesBound scheduledBound
+            · by_cases atActivation : height = activation
+              · subst height
+                simp [rewardsAt, emissionAt, parameters, nu7Activation] at accepted
+                rcases accepted with ⟨parentZero, nsmAccepted⟩
+                obtain ⟨transition, scheduledBound, totalValue⟩ :=
+                  checkedNsmResult_source consensus _ _ _ _ _ nsmAccepted
+                have additionalValue := congrArg NsmChange.additionalSubsidy transition.2
+                rw [additionalValue] at totalValue
+                refine ⟨?_, ?_, ?_, ?_⟩
+                · simp [SourceNsmParentReserve, parameters, nu7Activation, parentZero]
+                · simpa [sourceTotalBlockSubsidy, sourceAdditionalBlockSubsidy,
+                    nsmLogicalParentReserve, sourceNsmLogicalParentReserve,
+                    nsmReissuanceActive, nsmActive, sourceNsmReissuanceActive,
+                    sourceNsmActive, sourceActiveAt, sourceNsmChange,
+                    parameters, nu7Activation, parentZero,
+                    source_block_subsidy_matches, rewardsAt, emissionAt] using totalValue
+                · simpa [sourceNsmExpectedChange, sourceMinerFees, sourceNsmFeeContribution,
+                    sourceAdditionalBlockSubsidy, sourceNextNsmValueBalance, sourceNsmReserveDebit,
+                    nsmLogicalParentReserve, sourceNsmLogicalParentReserve,
+                    nsmReissuanceActive, nsmActive, sourceNsmReissuanceActive,
+                    sourceNsmActive, sourceActiveAt, sourceNsmChange, nsmMinerFees,
+                    parameters, nu7Activation, parentZero] using transition.2
+                · simpa [sourceNsmActive, sourceActiveAt, nsmLogicalParentReserve,
+                    sourceNsmLogicalParentReserve, nsmReissuanceActive, nsmActive,
+                    sourceNsmReissuanceActive, sourceNsmNumerator, parameters, nu7Activation,
+                    parentZero] using transition
+              · have after : activation < height := by omega
+                have active : activation ≤ height := Nat.le_of_lt after
+                have notAtOrBefore : ¬ height ≤ activation := Nat.not_le_of_gt after
+                simp [rewardsAt, emissionAt, parameters, nu7Activation, before, atActivation] at accepted
+                obtain ⟨transition, scheduledBound, totalValue⟩ :=
+                  checkedNsmResult_source consensus _ _ _ _ _ accepted
+                have additionalValue := congrArg NsmChange.additionalSubsidy transition.2
+                rw [additionalValue] at totalValue
+                refine ⟨?_, ?_, ?_, ?_⟩
+                · simpa [SourceNsmParentReserve, parameters, nu7Activation, notAtOrBefore,
+                    NsmMoneyRange, SourceMoney] using transition.1.2.2.2.1
+                · simpa [sourceTotalBlockSubsidy, sourceAdditionalBlockSubsidy,
+                    sourceNsmLogicalParentReserve, nsmReissuanceActive, nsmActive,
+                    sourceNsmReissuanceActive, sourceNsmActive, sourceActiveAt, sourceNsmChange,
+                    parameters, nu7Activation, active, notAtOrBefore, before, atActivation,
+                    source_block_subsidy_matches, rewardsAt, emissionAt] using totalValue
+                · simpa [sourceNsmExpectedChange, sourceMinerFees, sourceNsmFeeContribution,
+                    sourceAdditionalBlockSubsidy, sourceNextNsmValueBalance, sourceNsmReserveDebit,
+                    sourceNsmLogicalParentReserve, nsmReissuanceActive, nsmActive,
+                    sourceNsmReissuanceActive, sourceNsmActive, sourceActiveAt,
+                    sourceNsmChange, nsmMinerFees, parameters, nu7Activation, active, notAtOrBefore,
+                    before, atActivation] using transition.2
+                · simpa [sourceNsmActive, sourceActiveAt, sourceNsmLogicalParentReserve,
+                    nsmReissuanceActive, nsmActive, sourceNsmReissuanceActive,
+                    sourceNsmNumerator, parameters, nu7Activation,
+                    active, notAtOrBefore, before, atActivation] using transition
+
+theorem SourceNsmAccounting.totalSubsidy_eq {consensus : Consensus} {height : Nat}
+    {fees parentReserve totalSubsidy : Int} {change : NsmChange}
+    (source : SourceNsmAccounting consensus height fees parentReserve totalSubsidy change) :
+    totalSubsidy = sourceTotalBlockSubsidy consensus height parentReserve :=
+  source.2.1
+
+theorem SourceNsmAccounting.change_eq {consensus : Consensus} {height : Nat}
+    {fees parentReserve totalSubsidy : Int} {change : NsmChange}
+    (source : SourceNsmAccounting consensus height fees parentReserve totalSubsidy change) :
+    change = sourceNsmExpectedChange consensus height fees parentReserve :=
+  source.2.2.1
+
 private theorem checkedSubtractLockboxDisbursements_source (consensus : Consensus)
     (disbursements : List LockboxDisbursement) :
     ∀ total result, signedMoneyRange consensus total = true →
@@ -215,14 +482,15 @@ private theorem checkedSubtractLockboxDisbursements_value (consensus : Consensus
       omega
 
 private theorem checkedDeferredNetChange_exact (rules : RewardRules) (consensus : Consensus)
-    (height : Nat) (result : Int)
-    (accepted : checkedDeferredNetChange rules consensus height = some result) :
-    result = deferredNetChange rules consensus height ∧
-      SourceSignedMoney consensus (deferredContribution rules consensus height) ∧
-        SourceCheckedDeferredDebits consensus (deferredContribution rules consensus height)
+    (height : Nat) (totalSubsidy result : Int)
+    (accepted : checkedDeferredNetChange rules consensus height totalSubsidy = some result) :
+    result = deferredNetChange rules consensus height totalSubsidy ∧
+      SourceSignedMoney consensus (deferredContribution rules consensus height totalSubsidy) ∧
+        SourceCheckedDeferredDebits consensus (deferredContribution rules consensus height totalSubsidy)
           (if rules.exactCoinbase then scheduledLockboxDisbursements consensus height else []) result := by
   simp only [checkedDeferredNetChange] at accepted
-  by_cases bounded : signedMoneyRange consensus (deferredContribution rules consensus height) = true
+  by_cases bounded : signedMoneyRange consensus
+      (deferredContribution rules consensus height totalSubsidy) = true
   · rw [ite_eq_left bounded] at accepted
     have trace := checkedSubtractLockboxDisbursements_source consensus
       (if rules.exactCoinbase then scheduledLockboxDisbursements consensus height else [])
@@ -237,27 +505,32 @@ private theorem checkedDeferredNetChange_exact (rules : RewardRules) (consensus 
   · rw [ite_eq_right bounded] at accepted
     simp_all
 
-theorem checkedDeferredNetChange_source (consensus : Consensus) (height : Nat) (result : Int)
-    (accepted : checkedDeferredNetChange (rewardsAt consensus height) consensus height = some result) :
-    result = sourceDeferredNetChange consensus height ∧ SourceCheckedDeferredNetChange consensus height := by
+theorem checkedDeferredNetChange_source (consensus : Consensus) (height : Nat)
+    (totalSubsidy result : Int)
+    (accepted : checkedDeferredNetChange (rewardsAt consensus height) consensus height totalSubsidy =
+      some result) :
+    result = sourceDeferredNetChange consensus height totalSubsidy ∧
+      SourceCheckedDeferredNetChange consensus height totalSubsidy := by
   obtain ⟨value, contribution, trace⟩ :=
-    checkedDeferredNetChange_exact (rewardsAt consensus height) consensus height result accepted
-  have sourceValue : result = sourceDeferredNetChange consensus height := by
+    checkedDeferredNetChange_exact (rewardsAt consensus height) consensus height totalSubsidy result accepted
+  have sourceValue : result = sourceDeferredNetChange consensus height totalSubsidy := by
     simpa only [source_deferred_net_change_matches] using value
   refine ⟨sourceValue, ?_⟩
   refine ⟨?_, ?_⟩
   · simpa only [← source_deferred_contribution_matches] using contribution
-  · rw [← source_deferred_contribution_matches consensus height]
+  · rw [← source_deferred_contribution_matches consensus height totalSubsidy]
     cases activation : consensus.activations.nu6 <;>
       simpa [sourceValue, rewardsAt, activeAt, sourceActiveAt, scheduledLockboxDisbursements,
         sourceScheduledLockboxDisbursements, activation] using trace
 
 theorem coinbaseClaim_source (consensus : Consensus) (height : Nat)
-    (coinbaseValue fees : Int) :
-    coinbaseClaim (rewardsAt consensus height) consensus height coinbaseValue fees = true ↔
-      SourceCoinbaseClaim consensus height coinbaseValue fees := by
+    (coinbaseValue fees parentReserve : Int) :
+    coinbaseClaim (rewardsAt consensus height) consensus height
+      (sourceTotalBlockSubsidy consensus height parentReserve) coinbaseValue
+      (sourceMinerFees consensus height fees) = true ↔
+      SourceCoinbaseClaim consensus height coinbaseValue fees parentReserve := by
   simp only [coinbaseClaim, SourceCoinbaseClaim]
-  rw [source_deferred_net_change_matches, source_block_subsidy_matches]
+  rw [source_deferred_net_change_matches]
   cases activation : consensus.activations.nu6 with
   | none =>
       simp [rewardsAt, activeAt, sourceActiveAt, activation]
@@ -266,32 +539,94 @@ theorem coinbaseClaim_source (consensus : Consensus) (height : Nat)
         simp [rewardsAt, activeAt, sourceActiveAt, activation, active]
 
 theorem checkedCoinbaseClaimAndDelta_source (consensus : Consensus) (height : Nat)
-    (coinbaseValue fees : Int) {delta : Int}
+    (coinbaseValue fees parentReserve : Int)
+    {deferredNetChange totalSubsidy nextNsmValueBalance : Int}
     (accepted : checkedCoinbaseClaimAndDelta (rewardsAt consensus height) consensus height
-      coinbaseValue fees = some (true, delta)) :
-    delta = sourceDeferredNetChange consensus height ∧
-      SourceCheckedCoinbaseClaim consensus height coinbaseValue fees := by
-  simp only [checkedCoinbaseClaimAndDelta, bind, Option.bind_eq_some_iff, Option.some.injEq,
-    Prod.mk.injEq] at accepted
-  obtain ⟨computed, deferred, _, signed, _, unsigned, claim, rfl⟩ := accepted
-  obtain ⟨deltaValue, deferredTrace⟩ := checkedDeferredNetChange_source consensus height computed deferred
-  obtain ⟨coinbaseBound, deltaBound, claimedBound, claimedValue⟩ := checkedSignedAdd_source signed
-  obtain ⟨subsidyBound, feesBound, availableBound, availableValue⟩ := checkedAdd_source unsigned
-  rw [← source_block_subsidy_matches] at subsidyBound availableValue
-  refine ⟨deltaValue, ⟨deferredTrace, coinbaseBound, ?_, ?_, subsidyBound, feesBound, ?_,
-    (coinbaseClaim_source consensus height coinbaseValue fees).mp claim⟩⟩
-  · simpa only [deltaValue] using deltaBound
-  · simpa only [claimedValue, deltaValue] using claimedBound
-  · simpa only [availableValue] using availableBound
+      coinbaseValue fees parentReserve = some {
+        claim := true
+        deferredNetChange
+        totalSubsidy
+        nextNsmValueBalance
+      }) :
+    deferredNetChange = sourceDeferredNetChange consensus height
+        (sourceTotalBlockSubsidy consensus height parentReserve) ∧
+      totalSubsidy = sourceTotalBlockSubsidy consensus height parentReserve ∧
+        nextNsmValueBalance = sourceNextNsmValueBalance consensus height parentReserve fees ∧
+          SourceCheckedCoinbaseClaim consensus height coinbaseValue fees parentReserve := by
+  cases nsmChecked : checkedNsmAccounting (rewardsAt consensus height) consensus height fees parentReserve with
+  | none =>
+      simp [checkedCoinbaseClaimAndDelta, nsmChecked] at accepted
+  | some accounting =>
+      rcases accounting with ⟨computedTotal, change⟩
+      cases deferredChecked : checkedDeferredNetChange (rewardsAt consensus height) consensus height
+          computedTotal with
+      | none =>
+          simp [checkedCoinbaseClaimAndDelta, nsmChecked, deferredChecked] at accepted
+      | some computedDelta =>
+          cases signedChecked : checkedSignedAdd consensus coinbaseValue computedDelta with
+          | none =>
+              simp [checkedCoinbaseClaimAndDelta, nsmChecked, deferredChecked, signedChecked] at accepted
+          | some claimed =>
+              cases availableChecked : checkedAdd consensus computedTotal change.minerFees with
+              | none =>
+                  simp [checkedCoinbaseClaimAndDelta, nsmChecked, deferredChecked,
+                    availableChecked] at accepted
+              | some available =>
+                  simp [checkedCoinbaseClaimAndDelta, nsmChecked, deferredChecked, signedChecked,
+                    availableChecked] at accepted
+                  obtain ⟨claimTrue, deltaValue, totalValue, reserveValue⟩ := accepted
+                  have nsmSource := checkedNsmAccounting_source consensus height fees parentReserve nsmChecked
+                  have sourceTotal := nsmSource.totalSubsidy_eq
+                  have sourceChange := nsmSource.change_eq
+                  have deferredSource := checkedDeferredNetChange_source consensus height computedTotal
+                    computedDelta deferredChecked
+                  obtain ⟨coinbaseBound, deltaBound, claimedBound, claimedValue⟩ :=
+                    checkedSignedAdd_source signedChecked
+                  obtain ⟨_, _, availableBound, availableValue⟩ :=
+                    checkedAdd_source availableChecked
+                  have sourceDelta : computedDelta = sourceDeferredNetChange consensus height
+                      (sourceTotalBlockSubsidy consensus height parentReserve) := by
+                    rw [deferredSource.1, sourceTotal]
+                  have sourceReserve : change.childReserve =
+                      sourceNextNsmValueBalance consensus height parentReserve fees := by
+                    simpa [sourceNsmExpectedChange] using congrArg NsmChange.childReserve sourceChange
+                  have sourceMiner : change.minerFees = sourceMinerFees consensus height fees := by
+                    simpa [sourceNsmExpectedChange] using congrArg NsmChange.minerFees sourceChange
+                  have sourceNsm : SourceNsmAccounting consensus height fees parentReserve
+                      (sourceTotalBlockSubsidy consensus height parentReserve)
+                      (sourceNsmExpectedChange consensus height fees parentReserve) := by
+                    simpa [sourceTotal, sourceChange] using nsmSource
+                  refine ⟨?_, ?_, ?_, ?_⟩
+                  · exact deltaValue.symm.trans sourceDelta
+                  · exact totalValue.symm.trans sourceTotal
+                  · exact reserveValue.symm.trans sourceReserve
+                  · refine {
+                      parentReserveValid := sourceNsm.1
+                      nsm := sourceNsm
+                      deferred := by simpa [sourceTotal] using deferredSource.2
+                      coinbaseBound
+                      deltaBound := by simpa [sourceDelta] using deltaBound
+                      claimedBound := by
+                        simpa [claimedValue, sourceDelta] using claimedBound
+                      availableBound := by
+                        simpa [availableValue, sourceTotal, sourceMiner] using availableBound
+                      claim := ?_
+                    }
+                    apply (coinbaseClaim_source consensus height coinbaseValue fees parentReserve).mp
+                    simpa [sourceTotal, sourceMiner] using claimTrue
 
 theorem checkedCoinbaseClaim_source (consensus : Consensus) (height : Nat)
-    (coinbaseValue fees : Int)
-    (accepted : checkedCoinbaseClaim (rewardsAt consensus height) consensus height coinbaseValue fees =
-      some true) :
-    SourceCheckedCoinbaseClaim consensus height coinbaseValue fees := by
+    (coinbaseValue fees parentReserve : Int)
+    (accepted : checkedCoinbaseClaim (rewardsAt consensus height) consensus height
+      coinbaseValue fees parentReserve = some true) :
+    SourceCheckedCoinbaseClaim consensus height coinbaseValue fees parentReserve := by
   simp only [checkedCoinbaseClaim, Option.map_eq_some_iff] at accepted
-  obtain ⟨⟨claim, delta⟩, checked, rfl⟩ := accepted
-  exact (checkedCoinbaseClaimAndDelta_source consensus height coinbaseValue fees checked).2
+  obtain ⟨reward, checked, claim⟩ := accepted
+  cases reward with
+  | mk checkedClaim deferred total next =>
+      cases checkedClaim <;> simp_all
+      exact (checkedCoinbaseClaimAndDelta_source consensus height coinbaseValue fees parentReserve
+        checked).2.2.2
 
 private theorem consume_coinbase_output_match_expansion (predicate : CoinbaseOutputObligation → Bool)
     (obligations : List CoinbaseOutputObligation) :
@@ -389,12 +724,13 @@ private theorem source_consume_coinbase_outputs (α : Type)
       exact induction remaining after (by simpa [remaining] using accepted)
 
 /-- Executable matching consumes direct funding and fixed lockbox obligations
-from the same source inventory. -/
-theorem fundingSatisfied_source (consensus : Consensus) (height : Nat) (coinbase : Transaction)
-    (recovered : List RecoveredOutput)
-    (accepted : fundingSatisfied (rewardsAt consensus height) consensus height coinbase recovered = true) :
-    SourceFundingSatisfied consensus height coinbase recovered := by
-  let required := sourceActiveCoinbaseOutputObligations consensus height
+from the same source inventory derived from the checked total subsidy. -/
+theorem fundingSatisfied_source (consensus : Consensus) (height : Nat) (totalSubsidy : Int)
+    (coinbase : Transaction) (recovered : List RecoveredOutput)
+    (accepted : fundingSatisfied (rewardsAt consensus height) consensus height totalSubsidy
+      coinbase recovered = true) :
+    SourceFundingSatisfied consensus height totalSubsidy coinbase recovered := by
+  let required := sourceActiveCoinbaseOutputObligations consensus height totalSubsidy
   let afterShielded := recovered.foldl (fun remaining output =>
     consumeCoinbaseOutputMatch (shieldedCoinbaseOutputMatch output) remaining) required
   let afterTransparent := coinbase.outputs.foldl (fun remaining output =>

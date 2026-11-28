@@ -1,5 +1,6 @@
 import Zcash.Validation.Historical.Spec
 import Zcash.Header.Historical.Spec
+import Zcash.Upgrades.HistoricalShieldedLimits
 
 namespace Zcash.Validation.Historical
 
@@ -76,28 +77,34 @@ def SourceIronwoodTreeCapacity (state : State) (era : Era) (block : Block) : Pro
       block.transactions.foldl (init := 0) (fun count transaction =>
         count + Zcash.Pools.Orchard.Historical.actionCount transaction.ironwood) ≤ 2 ^ 32
 
-/-- The historical domain is confined to supported eras and ends before the
-first unsupported activation, if scheduled. Only the retained parent's height
-determines the successor; the coinbase's height claim is not an input. -/
+/-- A scheduled NU7 without explicit NU7 parameters is a legacy deployment
+boundary, not a consensus rule of a supported NU7 deployment. Only the
+retained parent's height determines the successor. -/
 def SourceSupportedNext (consensus : Consensus) (parent : Nat) (era : Era) : Prop :=
   era ≠ .unsupportedNu7 ∧
-    match consensus.activations.nu7 with
-    | none => True
-    | some cutoff => parent + 1 < cutoff
+    match consensus.activations.nu7, consensus.nu7 with
+    | some cutoff, none => parent + 1 < cutoff
+    | _, _ => True
 
 /-- The independently stated admissions that preparation establishes before
 native receipt completion. The fee and signed deferred-net-change arguments are
 the prepared aggregates, not unconstrained replacements for the worker's fold
 and reward-rule results. -/
 structure SourceBlockAdmission (state : State) (block : Block) (receivedAt : Nat)
-    (era : Era) (fees deferredNetChange : Int) : Prop where
-  eraSelected : eraAt state.profile.consensus (state.height + 1) = some era
+    (era : Era) (fees deferredNetChange totalSubsidy nextNsm : Int) : Prop where
+  eraSelected : sourceEraAt state.profile.consensus (state.height + 1) = some era
   supportedNext : SourceSupportedNext state.profile.consensus state.height era
   header : SourceHeaderContext state block receivedAt
   shape : SourceBlockShape block
+  shieldedBudget : era = .nu7 → SourceNu7ShieldedBudget block.transactions
   transactionContexts : ∀ transaction ∈ block.transactions,
     SourceTransactionContext state.profile.consensus (state.height + 1) transaction
-  deferredNetChange_eq : deferredNetChange = sourceDeferredNetChange state.profile.consensus (state.height + 1)
+  deferredNetChange_eq : deferredNetChange =
+    sourceDeferredNetChange state.profile.consensus (state.height + 1) totalSubsidy
+  totalSubsidy_eq : totalSubsidy =
+    sourceTotalBlockSubsidy state.profile.consensus (state.height + 1) state.nsmValueBalance
+  nextNsm_eq : nextNsm =
+    sourceNextNsmValueBalance state.profile.consensus (state.height + 1) state.nsmValueBalance fees
   coinbase : ∃ coinbase ordinary, block.transactions = coinbase :: ordinary ∧
     SourceCoinbaseShape coinbase ∧ SourceBip34 (state.height + 1) coinbase ∧
       SourceCoinbaseBundles era coinbase ∧
@@ -105,6 +112,7 @@ structure SourceBlockAdmission (state : State) (block : Block) (receivedAt : Nat
           ∃ coinbaseValue,
             sourceCoinbaseOutputValue state.profile.consensus coinbase = some coinbaseValue ∧
               SourceCheckedCoinbaseClaim state.profile.consensus (state.height + 1) coinbaseValue fees
+                state.nsmValueBalance
   orchardCapacity : SourceOrchardTreeCapacity state era block
   ironwoodCapacity : SourceIronwoodTreeCapacity state era block
 

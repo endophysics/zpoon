@@ -42,9 +42,10 @@ private theorem payoutValue_sum (values : List LockboxDisbursement) (total : Int
   | nil => simp
   | cons item rest ih => simp [ih, Int.add_assoc]
 
-/-- On an interpreted, genesis-derived history with the public funding schedule,
-all positive heights before NU6.1 accrue exactly the fixed source reserve.
-The Testnet funding gap is included in the recurrence with zero net change. -/
+/-- On an interpreted, genesis-derived public history, all positive heights
+before NU6.1 accrue exactly the fixed source reserve. The public profile pins
+NU7 after this predecessor, so the inherited height-only deferred recurrence
+is used only in its explicit pre-NU7 scope. -/
 theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state : State)
     (network : Zcash.Network.Network)
     (schedule : PublicNu61ReserveSchedule network state.profile.consensus)
@@ -56,18 +57,36 @@ theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state 
   let stop := publicNu61AccrualEnd network
   have positive : 0 < start := by cases network <;> decide
   have ordered : start ≤ stop := by cases network <;> decide
+  have nsmInactive : sourceNsmActive consensus state.height = false := by
+    cases parameters : consensus.nu7 with
+    | none =>
+        simp [sourceNsmActive, parameters]
+    | some parameters =>
+        have beforeNu7 : state.height < publicNu7Activation network := by
+          have ordered := publicNu61Activation_beforeNu7 network
+          omega
+        have inactiveAt : sourceActiveAt (some (publicNu7Activation network)) state.height = false := by
+          simp [sourceActiveAt, Nat.not_le_of_gt beforeNu7]
+        simpa [consensus, sourceNsmActive, parameters, schedule.nu7] using inactiveAt
+  have source := (interpretedExecutionHistory_sound primitives state observed).2.1
+  have recurrence :=
+    SourceAcceptedHistory.deferred_monetary_sound_before_nu7 primitives state source nsmInactive
   have beforePayout (height : Nat) (bound : height ≤ state.height) :
-      sourceDeferredNetChange consensus height = windowAmount start stop 18750000 height := by
+      sourceDeferredNetChange consensus height (sourceBlockSubsidy consensus height) =
+        windowAmount start stop 18750000 height := by
     have before : height < publicNu61Activation network := by omega
     have notActivation : publicNu61Activation network ≠ height := by omega
     have noPayout : sourceDeferredDisbursement consensus height = 0 := by
       simp [sourceDeferredDisbursement, sourceScheduledLockboxDisbursements, schedule.nu6_1, notActivation,
         consensus]
-    rw [sourceDeferredNetChange, noPayout, Int.sub_zero, publicNu61PreActivationContribution schedule height before]
+    rw [sourceDeferredNetChange, noPayout, Int.sub_zero,
+      publicNu61PreActivationContribution schedule height before]
     rfl
-  have recurrence := (interpretedExecutionHistory_monetary_sound primitives state observed).2.1
-  change state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange consensus) state.height at recurrence
-  rw [recurrence, scheduledTotal_congr _ (windowAmount start stop 18750000) _ (fun h _ bound => beforePayout h bound),
+  change state.deferredValueBalance =
+    scheduledTotal (fun height => sourceDeferredNetChange consensus height
+      (sourceBlockSubsidy consensus height)) state.height at recurrence
+  rw [recurrence, scheduledTotal_congr _ (windowAmount start stop 18750000) _
+    (fun h _ bound => beforePayout h bound),
     scheduledTotal_window start stop 18750000 state.height positive ordered, predecessor]
   cases network <;> decide
 
@@ -82,11 +101,13 @@ theorem publicNu61DebitPermitted (primitives : HistoricalPrimitives) (state : St
     (predecessor : state.height + 1 = publicNu61Activation network) :
     let consensus := state.profile.consensus
     let height := state.height + 1
+    let totalSubsidy := sourceBlockSubsidy consensus height
     let payout := sourceDeferredDisbursement consensus height
     state.deferredValueBalance = payout ∧
       0 ≤ state.deferredValueBalance - payout ∧
-      state.deferredValueBalance + sourceDeferredNetChange consensus height =
-        (state.deferredValueBalance - payout) + sourceDeferredContribution consensus height := by
+      state.deferredValueBalance + sourceDeferredNetChange consensus height totalSubsidy =
+        (state.deferredValueBalance - payout) +
+          sourceDeferredContribution consensus height totalSubsidy := by
   dsimp only
   have nu6 : sourceActiveAt state.profile.consensus.activations.nu6 (publicNu61Activation network) = true := by
     rw [schedule.nu6]

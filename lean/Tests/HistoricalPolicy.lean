@@ -22,7 +22,7 @@ private def deployment : Profile :=
       #[(⟨0, 11, 13, 7, 100, #[.direct ⟨.transparent, "ecc", recipientScript⟩]⟩ : FundingStream),
         ⟨1, 11, 13, 5, 100, #[.direct ⟨.transparent, "zf", recipientScript⟩]⟩,
         ⟨2, 11, 13, 8, 100, #[.direct ⟨.transparent, "mg", recipientScript⟩]⟩], #[]⟩,
-    ⟨0, none, 0, false, none⟩, some 26⟩, false⟩
+    ⟨0, none, 0, false, none⟩, some 26, none⟩, false⟩
 
 private def rulesAt (height : Nat) : Option Policy :=
   match selectPolicy deployment ⟨⟨height - 1⟩, height⟩ with
@@ -93,15 +93,15 @@ private def equalOverflowFees : Int := 2_099_999_862_500_000
 
 #guard sourceBlockSubsidy mainnetClaimAmounts equalOverflowHeight == 156_250_000
 #guard checkedDeferredNetChange (rewardsAt mainnetClaimAmounts equalOverflowHeight)
-  mainnetClaimAmounts equalOverflowHeight == some 18_750_000
+  mainnetClaimAmounts equalOverflowHeight 156_250_000 == some 18_750_000
 #guard checkedSignedAdd mainnetClaimAmounts equalOverflowCoinbase 18_750_000 == none
 #guard checkedAdd mainnetClaimAmounts 156_250_000 equalOverflowFees == none
 
 example :
-    SourceCoinbaseClaim mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees ∧
-    ¬ SourceCheckedCoinbaseClaim mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees ∧
+    SourceCoinbaseClaim mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees 0 ∧
+    ¬ SourceCheckedCoinbaseClaim mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees 0 ∧
     checkedCoinbaseClaimAndDelta (rewardsAt mainnetClaimAmounts equalOverflowHeight)
-      mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees = none := by
+      mainnetClaimAmounts equalOverflowHeight equalOverflowCoinbase equalOverflowFees 0 = none := by
   refine ⟨by unfold SourceCoinbaseClaim; decide, ?_, by decide⟩
   intro accepted
   have maxBound := accepted.claimedBound.2

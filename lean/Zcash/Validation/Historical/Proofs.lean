@@ -127,7 +127,7 @@ theorem buildJobs_matches_canonical_plan (state : State) (block : Block) (era : 
   | heartwood =>
       by_cases activation : state.profile.consensus.activations.heartwood = some (state.height + 1) <;>
         simp [semanticBaseJob, baseJob, semanticAnchorTreesFor, anchorTreesFor, policy, activation] <;> rfl
-  | sprout | overwinter | sapling | blossom | canopy | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | unsupportedNu7 =>
+  | sprout | overwinter | sapling | blossom | canopy | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | nu7 | unsupportedNu7 =>
       simp [semanticBaseJob, baseJob, semanticAnchorTreesFor, anchorTreesFor, policy] <;> rfl
 
 /-- The executable constructor refines the independently stated complete
@@ -194,7 +194,7 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
       simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
-      rcases accepted with ⟨shape, headers, bip30, checked, coinbaseShape, height,
+      rcases accepted with ⟨shape, _, headers, bip30, checked, coinbaseShape, height,
         shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
         ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
       cases amount : coinbaseOutputValue state.profile.consensus coinbase with
@@ -204,10 +204,10 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
             require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
           cases claim : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
-              state.profile.consensus (state.height + 1) value folded.fees with
+              state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
           | none => simp [claim] at remaining
           | some result =>
-              rcases result with ⟨checkedClaim, delta⟩
+              rcases result with ⟨checkedClaim, delta, totalSubsidy, nextReserve⟩
               cases checkedClaim with
               | false => simp [claim, require] at remaining
               | true =>
@@ -481,7 +481,7 @@ theorem prepareBlock_success_transactions (state : State) (block : Block) (recei
       simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
         except_mapError_success, option_error_success, except_pure_success, exists_unit,
         Except.ok.injEq, exists_eq_left] at accepted
-      rcases accepted with ⟨shape, headers, bip30, checked, coinbaseShape, height,
+      rcases accepted with ⟨shape, _, headers, bip30, checked, coinbaseShape, height,
         shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
         ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
       intro transaction member
@@ -518,7 +518,7 @@ private theorem engine_accept_history_result (prepared : Prepared) (completion :
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
     commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
-    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, equal⟩
+    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, _, equal⟩
   cases present : completion.history with
   | none => simp [completedHistory, required, present] at history
   | some result =>
@@ -564,7 +564,7 @@ private theorem engine_accepts_parent_and_indexes (prepared : Prepared) (complet
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
     commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
-    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, equal⟩
+    ironwoodRecovered, funding, turnstile, orchardBalance, ironwoodBalance, deferredBalance, _, _, equal⟩
   subst after
   cases era : prepared.era <;>
     simp [Era.hasOrchard, ParentExtension, AtomicIndexEffects, Prepared.effective, policy, era]

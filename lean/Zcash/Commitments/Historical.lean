@@ -30,7 +30,8 @@ def popCount (value : Nat) : Nat := popCountAux 64 value
 /-- Padded native-cache entry width, not the variable length of a protocol
 node. V1 ends at Canopy, V2 at NU6.2, and V3 includes Ironwood. -/
 def entryBytes (branch : Nat) : Nat :=
-  if (Zcash.Network.branchId .nu6_3).map UInt32.toNat = some branch then 326
+  if (Zcash.Network.branchId .nu6_3).map UInt32.toNat = some branch ||
+      (Zcash.Network.branchId .nu7).map UInt32.toNat = some branch then 326
   else if (Zcash.Network.branchId .nu5).map UInt32.toNat = some branch ||
       (Zcash.Network.branchId .nu6).map UInt32.toNat = some branch ||
       (Zcash.Network.branchId .nu6_1).map UInt32.toNat = some branch ||

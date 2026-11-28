@@ -22,21 +22,22 @@ inductive Era where
   | nu6_1
   | nu6_2
   | nu6_3
+  | nu7
   | unsupportedNu7
   deriving DecidableEq, BEq
 
 def Era.hasOrchard : Era → Bool
-  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 => true
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .nu7 => true
   | _ => false
 
 def Era.hasIronwood : Era → Bool
-  | .nu6_3 => true
+  | .nu6_3 | .nu7 => true
   | _ => false
 
 def Era.orchardCircuit : Era → Option Zcash.Pools.Orchard.Historical.CircuitRevision
   | .nu5 | .nu6 | .nu6_1 => some .insecurePreNu62
   | .nu6_2 => some .fixedPostNu62
-  | .nu6_3 => some .postNu63
+  | .nu6_3 | .nu7 => some .postNu63
   | _ => none
 
 def branchId : Era → Nat
@@ -51,7 +52,7 @@ def branchId : Era → Nat
   | .nu6_1 => ((Zcash.Network.branchId .nu6_1).getD 0).toNat
   | .nu6_2 => ((Zcash.Network.branchId .nu6_2).getD 0).toNat
   | .nu6_3 => ((Zcash.Network.branchId .nu6_3).getD 0).toNat
-  | .unsupportedNu7 => ((Zcash.Network.branchId .nu7).getD 0).toNat
+  | .nu7 | .unsupportedNu7 => ((Zcash.Network.branchId .nu7).getD 0).toNat
 
 /-- Deployment facts supplied to the selector. History reset is a candidate
 effect (applied after validation of the parent commitment). -/
@@ -69,7 +70,8 @@ def historyResets (consensus : Consensus) (height : Nat) : Bool :=
   consensus.activations.heartwood = some height || consensus.activations.canopy = some height ||
     consensus.activations.nu5 = some height || consensus.activations.nu6 = some height ||
     consensus.activations.nu6_1 = some height || consensus.activations.nu6_2 = some height ||
-    consensus.activations.nu6_3 = some height
+    consensus.activations.nu6_3 = some height ||
+    (consensus.nu7.isSome && consensus.activations.nu7 = some height)
 
 /-- Complete historical policy for a supported candidate. Domain revisions
 and deployment parameters are separate from the name of the selected era. -/
@@ -90,12 +92,12 @@ structure Policy where
   deriving DecidableEq, BEq
 
 @[inline] def spacingAt (consensus : Consensus) (height : Nat) : Zcash.Header.Historical.Spacing :=
-  Zcash.Header.Historical.spacingAt consensus.pow (activeAt consensus.activations.blossom height)
+  Zcash.Header.Historical.targetSpacingAt consensus height
 
 @[inline] def rewardsAt (consensus : Consensus) (height : Nat) : Zcash.Accounting.Historical.RewardRules :=
   ⟨Zcash.Accounting.Historical.emissionAt (activeAt consensus.activations.blossom height)
-      consensus.activations.blossom, activeAt consensus.activations.canopy height,
-      activeAt consensus.activations.nu6 height⟩
+      consensus.activations.blossom (if consensus.nu7.isSome then consensus.activations.nu7 else none),
+      activeAt consensus.activations.canopy height, activeAt consensus.activations.nu6 height⟩
 
 /-- The runner selects Zebra beginning at Canopy for Zebra-compatible deployments.
 Only supported transitions reach the accounting checks. -/
@@ -111,13 +113,14 @@ Only supported transitions reach the accounting checks. -/
   | .sapling | .blossom | .heartwood | .canopy => .overwinteredV4
   | .nu5 | .nu6 | .nu6_1 | .nu6_2 => .nu5
   | .nu6_3 | .unsupportedNu7 => .nu6_3
+  | .nu7 => .nu7
 
 @[simp] private def rootFor (heartwoodStart : Bool) : Era → HeaderRoot
   | .sprout | .overwinter => .unchecked
   | .sapling | .blossom => .sapling
   | .heartwood => if heartwoodStart then .activationZero else .parentHistory
   | .canopy => .parentHistory
-  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .unsupportedNu7 => .historyAndAuthorization
+  | .nu5 | .nu6 | .nu6_1 | .nu6_2 | .nu6_3 | .nu7 | .unsupportedNu7 => .historyAndAuthorization
 
 /-- Compose the selected historical revisions and the height-dependent
 deployment policy. Only the selector decides which era applies. -/
@@ -161,12 +164,44 @@ private def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
   else if activeAt activations.overwinter height then .overwinter
   else .sprout
 
-/-- Height query for the independent admission specification and stored snapshots. -/
+/-- Executable height selector; preparation and snapshots use the same era. -/
 def eraAt (consensus : Consensus) (height : Nat) : Option Era :=
   if !validActivations consensus.activations then none
-  else if activeAt consensus.activations.nu7 height then some .unsupportedNu7
+  else if activeAt consensus.activations.nu7 height then
+    if consensus.nu7.isNone then some .unsupportedNu7
+    else if validNu7Parameters consensus then some .nu7 else none
   else if activeAt consensus.activations.nu6_3 height then some .nu6_3
   else some (eraAtUnchecked consensus.activations height)
+
+/-- Source selection uses the highest scheduled active era. An unparameterized
+NU7 height is a legacy support boundary, not a transaction-level rule. -/
+def sourceEraAt (consensus : Consensus) (height : Nat) : Option Era :=
+  let a := consensus.activations
+  if !validActivations a then none
+  else if sourceActiveAt a.nu7 height then
+    match consensus.nu7 with
+    | none => some .unsupportedNu7
+    | some _ => if validNu7Parameters consensus then some .nu7 else none
+  else
+    let newestFirst : List (Era × Option Nat) := [
+      (.nu6_3, a.nu6_3), (.nu6_2, a.nu6_2), (.nu6_1, a.nu6_1), (.nu6, a.nu6),
+      (.nu5, a.nu5), (.canopy, a.canopy), (.heartwood, a.heartwood),
+      (.blossom, a.blossom), (.sapling, a.sapling), (.overwinter, a.overwinter)]
+    some (newestFirst.foldr (fun entry older =>
+      if sourceActiveAt entry.2 height then entry.1 else older) .sprout)
+
+theorem eraAt_matches_source (consensus : Consensus) (height : Nat) :
+    eraAt consensus height = sourceEraAt consensus height := by
+  have active (activation : Option Nat) :
+      activeAt activation height = sourceActiveAt activation height := by
+    cases activation <;> rfl
+  cases valid : validActivations consensus.activations
+  · simp [eraAt, sourceEraAt, valid]
+  · cases nu7 : sourceActiveAt consensus.activations.nu7 height
+    · cases nu63 : sourceActiveAt consensus.activations.nu6_3 height <;>
+        simp [eraAt, sourceEraAt, valid, active, nu7, nu63, eraAtUnchecked, List.foldr]
+    · cases parameters : consensus.nu7 <;>
+        simp [eraAt, sourceEraAt, valid, active, nu7, parameters]
 
 theorem eraAt_nu6_3_active (consensus : Consensus) (height : Nat)
     (selected : eraAt consensus height = some .nu6_3) :
@@ -262,9 +297,19 @@ theorem selectAt_nu6_3_interval (consensus : Consensus) (parent start stop : Nat
 
 theorem selectAt_nu7_unsupported (consensus : Consensus) (parent stop : Nat)
     (valid : validActivations consensus.activations = true)
-    (nu7 : consensus.activations.nu7 = some stop) (lower : stop ≤ parent + 1) :
+    (nu7 : consensus.activations.nu7 = some stop) (legacy : consensus.nu7 = none)
+    (lower : stop ≤ parent + 1) :
     selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .unsupportedNu7 := by
-  simp [selectAt_next, eraAt, activeAt, valid, nu7, lower]
+  simp [selectAt_next, eraAt, activeAt, valid, nu7, legacy, lower]
+
+theorem selectAt_nu7 (consensus : Consensus) (parent start : Nat) (parameters : Nu7Parameters)
+    (valid : validActivations consensus.activations = true)
+    (parametersValid : validNu7Parameters consensus = true)
+    (nu7 : consensus.activations.nu7 = some start) (policyBound : consensus.nu7 = some parameters)
+    (active : start ≤ parent + 1) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu7) := by
+  simp only [selectAt_next, eraAt, valid, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    activeAt, nu7, active, decide_true, policyBound, Option.isNone_some, parametersValid]
 
 theorem nu6_2_activation_policy (consensus : Consensus) (height : Nat)
     (activation : consensus.activations.nu6_2 = some height) :

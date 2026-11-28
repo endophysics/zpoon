@@ -572,13 +572,58 @@ fn v5_orchard_only(
     parsed_transaction(&transaction)
 }
 
-fn transparent_spend_with_branch(
+// Legacy callers keep the active NU6.2 wire branch while varying only the
+// branch used to authorize the transparent signature.
+pub(super) fn transparent_spend_with_branch(
     version: TxVersion,
     previous: &SpendableTransparent,
     key: &TransparentKey,
     expiry: BlockHeight,
     signing_branch: BranchId,
     domain: u8,
+) -> Result<Arc<Transaction>> {
+    transparent_spend_with_signing_branch_and_wire_branch_and_fee(
+        version,
+        previous,
+        key,
+        expiry,
+        signing_branch,
+        BranchId::Nu6_2,
+        domain,
+        Zatoshis::from_u64(TRANSPARENT_SPEND_FEE).map_err(display)?,
+    )
+}
+
+pub(super) fn transparent_spend_with_branch_and_fee(
+    version: TxVersion,
+    previous: &SpendableTransparent,
+    key: &TransparentKey,
+    expiry: BlockHeight,
+    signing_branch: BranchId,
+    domain: u8,
+    fee: Zatoshis,
+) -> Result<Arc<Transaction>> {
+    transparent_spend_with_signing_branch_and_wire_branch_and_fee(
+        version,
+        previous,
+        key,
+        expiry,
+        signing_branch,
+        signing_branch,
+        domain,
+        fee,
+    )
+}
+
+fn transparent_spend_with_signing_branch_and_wire_branch_and_fee(
+    version: TxVersion,
+    previous: &SpendableTransparent,
+    key: &TransparentKey,
+    expiry: BlockHeight,
+    signing_branch: BranchId,
+    wire_branch: BranchId,
+    domain: u8,
+    fee: Zatoshis,
 ) -> Result<Arc<Transaction>> {
     let mut signing = TransparentSigningSet::new();
     let public = signing.add_key(
@@ -594,7 +639,6 @@ fn transparent_spend_with_branch(
             previous.output.clone(),
         )
         .map_err(display)?;
-    let fee = Zatoshis::from_u64(TRANSPARENT_SPEND_FEE).map_err(display)?;
     transparent
         .add_output(
             &TransparentAddress::PublicKeyHash([domain; 20]),
@@ -623,7 +667,7 @@ fn transparent_spend_with_branch(
         .map_err(display)?;
     let transaction = TransactionData::<Authorized>::from_parts(
         version,
-        BranchId::Nu6_2,
+        wire_branch,
         0,
         expiry,
         Some(transparent),

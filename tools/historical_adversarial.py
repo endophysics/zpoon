@@ -15,14 +15,19 @@ import historical_nullifier_reference as nullifier_comparison
 from historical_genesis_mutants import (
     GENESIS_OMISSIONS, GENESIS_OPERATORS, KERNEL as GENESIS_KERNEL, compile_witnesses, require_genesis_comparison,
 )
+from historical_nu7_accounting_mutants import (
+    KERNEL as NU7_ACCOUNTING_KERNEL, NU7_ACCOUNTING_OMISSIONS, NU7_ACCOUNTING_OPERATORS,
+    compile_witnesses as compile_nu7_accounting_witnesses,
+    require_nu7_accounting_comparison,
+)
 from historical_ironwood_monetary_mutants import IRONWOOD_MONETARY
 from historical_ironwood_nullifier_mutants import IRONWOOD_NULLIFIERS
 from historical_mutation import (
     InvalidMutation, build_lean, classify_error, frozen_paths, isolated_lean, run_bounded, unchanged,
 )
 from historical_mutants import (
-    CLAIMS, CONTEXT, FUNDING, MONEY, NATIVE, NULLIFIERS, NU61, NU62, POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, Operator,
-    NU63_COINBASE_COUPLED, SOURCE_DOMAIN,
+    CLAIMS, CONTEXT, FUNDING, MONEY, NATIVE, NULLIFIERS, NU7, NU61, NU62, POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED,
+    Operator, NU63_COINBASE_COUPLED, SOURCE_DOMAIN,
 )
 from historical_native_mutation import MAINNET_FUNDING_CAP, NATIVE_EXPERIMENTS, Experiment, run_mainnet_funding_profile
 from historical_policy import compare_claim_projection
@@ -30,7 +35,12 @@ from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require
 
 
-TARGETS = {"policy": "historical_policy_observer", "pool": "historical_pool_fold_probe", "neutral": historical_cases.TARGET}
+TARGETS = {
+    "policy": "historical_policy_observer",
+    "pool": "historical_pool_fold_probe",
+    "neutral": historical_cases.TARGET,
+    "nu7": "historical_nu7_mutation_probe",
+}
 CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
 
@@ -84,6 +94,8 @@ def _argv(root: Path, program: Path, group: str, capsule: dict | None = None) ->
         return [str(program), capsule["profile"]["path"], capsule["profile"]["sha256"], capsule["input"]["path"]]
     if group == "policy":
         return [str(program), str(root / "profiles" / CLAIM_PROFILE), "--heights", "279,280"]
+    if group == "nu7":
+        return [str(program)]
     return [str(program), str(root / "profiles" / POOL_PROFILE)]
 
 
@@ -102,6 +114,15 @@ def _witness(run: dict, operator: Operator, *, baseline: bool, capsule: dict | N
         if baseline:
             historical_cases.compare(observation, case)
         return observation["observed"], observation
+    if operator.probe == "nu7":
+        cases = run.get("cases")
+        require(run.get("schemaVersion") == 1 and isinstance(cases, dict), "NU7 probe changed its result schema")
+        observation = cases.get(operator.witness)
+        require(isinstance(observation, dict), f"NU7 probe omitted {operator.witness}")
+        if baseline:
+            require(operator.baseline is not None and _matches_wrong(observation, operator.baseline),
+                    "NU7 probe baseline did not meet its independent expectation")
+        return observation, observation
     if operator.probe == "pool":
         from historical_pool_fold import EXPECTED, EXTENSIONS, SCOPE
         require(run["scope"] == SCOPE and run["cases"].keys() == EXPECTED.keys(), "pool probe changed scope or case inventory")
@@ -155,6 +176,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
            "fileAndDeclaration": [(edit.path, edit.declaration) for edit in operator.edits], "commands": commands}
     started = time.monotonic()
     genesis = operator.name in GENESIS_OMISSIONS
+    nu7_accounting = operator.name in NU7_ACCOUNTING_OMISSIONS
     try:
         if operator.probe == "source":
             require(operator.proof_only and operator.source_obligation and operator.proof and operator.proof_rejection,
@@ -163,7 +185,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                                                       "obligation": operator.source_obligation}
         else:
             baseline_value, baseline_detail = _witness(baseline, operator, baseline=True, capsule=capsule)
-        obligation = baseline_detail.get("obligation")
+        obligation = baseline_detail.get("obligation") or operator.obligation
         if obligation is None:
             if operator.probe == "policy":
                 obligation = ("operation:accounting:nu6-exact-claim" if operator.witness == "underclaim" and operator.height == 280
@@ -178,6 +200,10 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
         require(unchanged(fixed), "frozen experiment inputs changed before mutation")
         if genesis:
             row["genesis"] = {"baseline": compile_witnesses(
+                root / "lean", directory, operator, commands, mutated=False,
+                seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
+        elif nu7_accounting:
+            row["accountingCountermodel"] = {"baseline": compile_nu7_accounting_witnesses(
                 root / "lean", directory, operator, commands, mutated=False,
                 seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
         with isolated_lean(root, directory, operator.edits, row) as candidate:
@@ -198,7 +224,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                             or rejection.diagnostic not in diagnostics[0]
                             or not all(evidence in transcript for evidence in rejection.evidence)):
                         raise InvalidMutation(f"unchanged proof did not fail at its semantic claim: {rejection.claim}")
-                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis else "proof-kill",
+                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis or nu7_accounting else "proof-kill",
                                      "claim": rejection.claim,
                                      "unchangedProofTarget": operator.proof, "diagnostic": diagnostics[0],
                                      "diagnosticEvidence": list(rejection.evidence)}
@@ -214,6 +240,14 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                 row["genesis"]["mutant"] = compile_witnesses(
                     candidate, directory, operator, commands, mutated=True,
                     seconds=limits.build_seconds, memory_mib=limits.memory_mib)
+            elif nu7_accounting:
+                _, _, status = build_lean(candidate, directory, NU7_ACCOUNTING_KERNEL, commands,
+                                          seconds=limits.build_seconds, memory_mib=limits.memory_mib, check=False)
+                if status != 0:
+                    raise InvalidMutation(f"NU7 accounting countermodel fixture and auditor did not build (exit {status})")
+                row["accountingCountermodel"]["mutant"] = compile_nu7_accounting_witnesses(
+                    candidate, directory, operator, commands, mutated=True,
+                    seconds=limits.build_seconds, memory_mib=limits.memory_mib)
             if not operator.proof_only:
                 binary = directory / target
                 shutil.copy2(candidate / ".lake/build/bin" / target, binary)
@@ -221,6 +255,8 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
             require(row.get("formal") is not None, "proof-only operator did not establish its protection")
             if genesis:
                 require_genesis_comparison(row)
+            elif nu7_accounting:
+                require_nu7_accounting_comparison(row)
             row["outcome"] = "proof-kill"
         else:
             row["mutantExecutable"] = identity(binary, executable=True)
@@ -301,7 +337,12 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
     frozen.extend(root / "tools" / file for file in (
         "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
-        "historical_genesis_mutants.py", "historical_ironwood_monetary_mutants.py", "historical_ironwood_nullifier_mutants.py",
+        "historical_genesis_mutants.py", "historical_nu7_accounting_mutants.py",
+        "historical_ironwood_monetary_mutants.py", "historical_ironwood_nullifier_mutants.py",
+    ))
+    frozen.extend(root / "lean" / "Tests" / file for file in (
+        "HistoricalNu7MutationDriver.lean", "HistoricalNu7AccountingMutationFixtures.lean",
+        "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
     ))
     if reference is not None:
         frozen.append(reference)
@@ -334,6 +375,8 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     proof_targets = {op.proof for op in selected if op.proof_rejection is not None}
     if GENESIS_OMISSIONS.keys() & {op.name for op in selected}:
         proof_targets.add(GENESIS_KERNEL)
+    if NU7_ACCOUNTING_OMISSIONS.keys() & {op.name for op in selected}:
+        proof_targets.add(NU7_ACCOUNTING_KERNEL)
     if fast_checks:
         proof_targets.add("Zcash.Validation.Historical.CompletionProofs")
         for test in ("observation_controls.py", "adversarial_controls.py"):
@@ -410,8 +453,9 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
 
 
 def operators() -> tuple[Operator, ...]:
-    selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS
-                + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED) + GENESIS_OPERATORS + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
+    selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS + NU7
+                + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED) + GENESIS_OPERATORS + NU7_ACCOUNTING_OPERATORS
+                + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
     require(len({op.name for op in selected}) == len(selected), "duplicate semantic operator")
     return selected
 
@@ -473,6 +517,8 @@ def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
     for row in rows:
         if row["id"] in GENESIS_OMISSIONS:
             require_genesis_comparison(row)
+        elif row["id"] in NU7_ACCOUNTING_OMISSIONS:
+            require_nu7_accounting_comparison(row)
 
 
 def _reject_genesis_countermodel_omissions(rows: list[dict]) -> list[dict]:
@@ -498,11 +544,39 @@ def _reject_genesis_countermodel_omissions(rows: list[dict]) -> list[dict]:
     return controls
 
 
+def _reject_nu7_accounting_countermodel_omissions(rows: list[dict]) -> list[dict]:
+    controls = []
+    for row in rows:
+        if row["id"] not in NU7_ACCOUNTING_OMISSIONS:
+            continue
+        comparison = row["accountingCountermodel"]
+        mutant = comparison["mutant"]
+        for field in ("compilation", "target"):
+            altered = {key: value for key, value in mutant.items() if key != field}
+            trial = {**row, "accountingCountermodel": {**comparison, "mutant": altered}}
+            try:
+                _expect_results([trial], {row["id"]: "proof-kill"})
+            except QualificationError as error:
+                require(str(error) == f"{row['id']}: missing compiled mutant NU7 accounting witness",
+                        f"NU7 accounting countermodel omission failed at an unrelated gate: {error}")
+                controls.append({
+                    "id": f"omit-{row['id']}-countermodel-{field}",
+                    "class": "evidence-consumer",
+                    "outcome": "behavioral-kill",
+                    "observationLevel": "countermodel-consumer",
+                    "input": mutant["compilation"]["stdout"],
+                    "diagnostic": str(error),
+                })
+            else:
+                raise QualificationError(f"{row['id']}: credited a proof kill without NU7 accounting countermodel {field}")
+    return controls
+
+
 def command(root: Path, work: Path, *, digest: str, domain: str | None = None, mutant: str | None = None,
             case_id: str | None = None, tier: str = "fast", reference: Path | None = None,
             evidence: list[dict] | None = None, nu6_observation: Path | None = None,
             nu62_observation: Path | None = None, nu63_observation: Path | None = None,
-            nullifier_reference: Path | None = None) -> dict:
+            nu7_observation: Path | None = None, nullifier_reference: Path | None = None) -> dict:
     source = source_closure(root)
     started = time.monotonic()
     work.mkdir()
@@ -510,7 +584,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
     args = ["python3", "-B", "tools/zpoon.py", "--expected-contract-digest", digest, "adversarial", "--tier", tier]
     for flag, value in (("--domain", domain), ("--case", case_id), ("--mutant", mutant), ("--reference", reference),
                         ("--nu6-observation", nu6_observation), ("--nu62-observation", nu62_observation),
-                        ("--nu63-observation", nu63_observation),
+                        ("--nu63-observation", nu63_observation), ("--nu7-observation", nu7_observation),
                         ("--nullifier-reference", nullifier_reference)):
         if value is not None:
             args.extend((flag, str(value)))
@@ -532,11 +606,13 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
             "configured-regtest-nu6": (nu6_observation, "--nu6-observation"),
             "configured-regtest-nu62": (nu62_observation, "--nu62-observation"),
             "configured-regtest-nu63": (nu63_observation, "--nu63-observation"),
+            "configured-regtest-nu7": (nu7_observation, "--nu7-observation"),
         }
         for experiment in NATIVE_EXPERIMENTS:
             if mutant == experiment.id or (not partial and tier == "mandatory"):
                 observation, flag = inputs[experiment.profile]
-                require(observation is not None and domain in (None, "upgrade"),
+                native_domain = "transaction" if experiment.profile == "configured-regtest-nu7" else "upgrade"
+                require(observation is not None and domain in (None, native_domain),
                         f"{experiment.id} needs {flag} from the current {experiment.profile} integration")
                 native_runs.append((experiment, observation))
         used = {experiment.profile for experiment, _ in native_runs}
@@ -612,6 +688,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
             report["experiments"].append(row)
         _expect_results(report["experiments"], required)
         report["evidenceControls"].extend(_reject_genesis_countermodel_omissions(report["experiments"]))
+        report["evidenceControls"].extend(_reject_nu7_accounting_countermodel_omissions(report["experiments"]))
         require(source_closure(root) == source, "campaign changed baseline source")
         report["status"] = "passed"
     except (ValueError, KeyError, TypeError, OSError) as error:

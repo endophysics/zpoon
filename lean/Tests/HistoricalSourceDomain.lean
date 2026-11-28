@@ -13,7 +13,7 @@ private def configured : Consensus :=
     some 280, some 296, some 412, some 420, some 480⟩,
    ⟨200, 9, 0, 17, 16, 32, 150, 75, false, some 299187⟩,
    ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false, #[], 6, #[], #[]⟩,
-   ⟨0, none, 0, false, none⟩, some 408⟩
+   ⟨0, none, 0, false, none⟩, some 408, none⟩
 
 private def coinbase (claimed : Nat) : Transaction :=
   ⟨1, 4, true, 0x892f2085, claimed, 65, 0,
@@ -33,7 +33,7 @@ private theorem transparentNu63Clauses (claimed : Nat) :
   simp
 
 example : sourceBlockSubsidy configured 420 = 312_500_000 ∧
-    sourceDeferredNetChange configured 420 = 0 := ⟨rfl, rfl⟩
+    sourceDeferredNetChange configured 420 312_500_000 = 0 := ⟨rfl, rfl⟩
 
 example : eraAt configured 419 = some .nu6_2 ∧ eraAt configured 420 = some .nu6_3 ∧
     eraAt configured 421 = some .nu6_3 ∧ eraAt configured 479 = some .nu6_3 ∧
@@ -58,6 +58,24 @@ private def noNu7 : Consensus :=
 
 example : eraAt noNu7 480 = some .nu6_3 ∧ SourceSupportedNext noNu7 479 .nu6_3 := by
   dsimp only [noNu7, SourceSupportedNext, configured]
+  decide
+
+private def optedIn : Consensus :=
+  { configured with nu7 := some ⟨12, 600⟩ }
+
+example : validNu7Parameters optedIn = true ∧
+    eraAt optedIn 479 = some .nu6_3 ∧ eraAt optedIn 480 = some .nu7 ∧
+    SourceSupportedNext optedIn 479 .nu7 ∧ SourceSupportedNext optedIn 600 .nu7 := by
+  dsimp only [SourceSupportedNext, optedIn, configured]
+  decide
+
+example : postNu7HalvingInterval optedIn = 864 ∧ nsmFractionNumerator optedIn = 8_022_777 := by
+  decide
+
+example : validNu7Parameters { optedIn with nu7 := some ⟨12, 479⟩ } = false ∧
+    validNu7Parameters
+      { optedIn with subsidy := { optedIn.subsidy with postBlossomHalvingInterval := 6_931_680_001 } } =
+        false := by
   decide
 
 -- These are supplied projected fields and supplied parent-state projections.

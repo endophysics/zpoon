@@ -189,6 +189,56 @@ private theorem ordinaryLedger_cancels {state : State} {height : Nat}
       split at inValue <;> split at inValue <;> split at inValue <;>
         split at outValue <;> split at outValue <;> split at outValue <;> omega
 
+private theorem noJoinSplits_of_sourceCount {txs : List Transaction}
+    (zero : (sourceNu7ShieldedCounts txs).joinSplits = 0) :
+    ∀ tx ∈ txs, tx.joinSplits = [] := by
+  induction txs with
+  | nil => simp
+  | cons head tail ih =>
+      simp only [sourceNu7ShieldedCounts] at zero
+      have headEmpty : head.joinSplits.length = 0 := by omega
+      have tailEmpty : (sourceNu7ShieldedCounts tail).joinSplits = 0 := by omega
+      intro tx member
+      rcases List.mem_cons.mp member with rfl | member
+      · exact List.length_eq_zero_iff.mp headEmpty
+      · exact ih tailEmpty tx member
+
+private theorem ordered_frozen_sprout {state : State} {height : Nat}
+    {before after : Fold} {txs : List Transaction} (ordered : SourceOrdinaries state height before txs after)
+    (none : ∀ tx ∈ txs, tx.joinSplits = []) :
+    after.sproutValueDelta = before.sproutValueDelta ∧ after.sproutNullifiers = before.sproutNullifiers := by
+  induction ordered with
+  | empty => exact ⟨rfl, rfl⟩
+  | @append first middle last tx txs step ordered ih =>
+      have head := none tx (by simp)
+      have tail := ih (fun later member => none later (List.mem_cons_of_mem tx member))
+      have fresh := step.sproutFresh
+      simp only [head, List.flatMap_nil] at fresh
+      have unchanged : middle.sproutNullifiers = first.sproutNullifiers := by
+        generalize first.sproutNullifiers = prior at fresh ⊢
+        generalize middle.sproutNullifiers = next at fresh ⊢
+        cases fresh
+        rfl
+      exact ⟨tail.1.trans (by simpa [head] using step.sproutDelta), tail.2.trans unchanged⟩
+
+/-- NU7's empty Sprout transaction coordinate preserves the inherited issued
+value and the parent nullifier namespace, not just a zero-balance fixture. -/
+theorem SourcePreparedStep.sprout_frozen_at_nu7 {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (nu7 : prepared.era = .nu7) :
+    after.sprout.valueBalance = before.sprout.valueBalance ∧
+      after.sprout.nullifiers = before.sprout.nullifiers := by
+  have noJoinSplits := noJoinSplits_of_sourceCount (step.admission.shieldedBudget nu7).2.2.2.1
+  obtain ⟨_, ordinary, _, _, _, _, _, txs, _, _, _, _, _, _, ordered, _, candidateNullifiers,
+    _, _, _, _, _, sproutDelta, _⟩ := step.transactionEffects
+  have frozen := ordered_frozen_sprout ordered (fun tx member => noJoinSplits tx (by simp [txs, member]))
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, effects, _⟩ := step.completion
+  obtain ⟨_, _, _, _, _, _, _, _, nullifiers, value, _⟩ := effects
+  have zero : prepared.sproutDelta = 0 := sproutDelta.trans frozen.1
+  exact ⟨by simpa [step.binding.1, zero] using value,
+    nullifiers.trans (candidateNullifiers.trans frozen.2)⟩
+
 private theorem noOrchard_before_nu5 {c : Consensus} {era : Era} {height time : Nat} {tx : Transaction}
     (inactive : era.hasOrchard = false) (supported : era ≠ .unsupportedNu7)
     (admitted : SourceTransaction c era height time tx) : tx.orchard = none := by
@@ -252,14 +302,14 @@ each ordinary transaction's source context forbids an Orchard inflow. -/
 theorem SourcePreparedStep.orchard_nonincrease {before : State} {block : Block} {receivedAt : Nat}
     {prepared : Prepared} {receipts : List Receipt} {after : State}
     (step : SourcePreparedStep before block receivedAt prepared receipts after)
-    (postNu6_3 : prepared.era.hasIronwood = true) :
+    (nu6_3Era : prepared.era = .nu6_3) :
     after.orchard.valueBalance ≤ before.orchard.valueBalance := by
-  have nu6_3Era : prepared.era = .nu6_3 := by
-    cases era : prepared.era <;> simp_all [Era.hasIronwood]
   have selected : eraAt before.profile.consensus (before.height + 1) = some .nu6_3 := by
-    simpa [nu6_3Era] using step.admission.eraSelected
+    simpa only [← eraAt_matches_source, nu6_3Era] using step.admission.eraSelected
   have nu6_3Active : activeAt before.profile.consensus.activations.nu6_3 (before.height + 1) = true :=
     Zcash.Upgrades.Historical.eraAt_nu6_3_active before.profile.consensus (before.height + 1) selected
+  have postNu6_3 : prepared.era.hasIronwood = true := by
+    simpa [Era.hasIronwood] using congrArg Era.hasIronwood nu6_3Era
   obtain ⟨coinbase, ordinary, table, amount, orchardNullifiers, ironwoodNullifiers, folded, transactions,
     insertion, orchardAnchor, orchardFresh, ironwoodAnchor, ironwoodFresh, _, ordered,
     candidateUtxos, candidateSproutNullifiers, candidateSaplingNullifiers, candidateOrchardNullifiers,
@@ -305,10 +355,11 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
   have sameCoinbase := (List.cons.inj (shape.symm.trans txs)).1
   subst cb
   obtain ⟨result, _, completed⟩ := step.completion
-  obtain ⟨_, _, _, _, _, _, _, _, _, effects, orchard, _, _, _, _, _, ironwood, _, _⟩ := completed
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, orchard, _, _, _, _, _, ironwood, _, _, _⟩ := completed
   have bound := step.binding.1
   simp only [SourceCompletionEffects, bound] at effects
-  obtain ⟨_, _, _, _, _, _, _, _, _, sproutAfter, _, _, _, _, saplingAfter, transparentAfter, deferredAfter, _⟩ := effects
+  obtain ⟨_, _, _, _, _, _, _, _, _, sproutAfter, _, _, _, _, saplingAfter, transparentAfter,
+    deferredAfter, _, nsmAfter⟩ := effects
   have orchardAfter : after.orchard.valueBalance = before.orchard.valueBalance + prepared.orchardDelta := by
     simp only [SourceOrchardEffects, bound] at orchard
     obtain ⟨_, _, installed⟩ := orchard
@@ -349,41 +400,410 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
     omega
   let consensus := before.profile.consensus
   let height := before.height + 1
-  let loss := sourceBlockSubsidy consensus height + prepared.feeTotal - claimed -
-    sourceDeferredNetChange consensus height
-  have claim := checkedClaim.claim
+  let totalSubsidy := sourceTotalBlockSubsidy consensus height before.nsmValueBalance
+  let loss := totalSubsidy + sourceMinerFees consensus height prepared.feeTotal - claimed -
+    sourceDeferredNetChange consensus height totalSubsidy
+  have claim : SourceCoinbaseClaim consensus height claimed prepared.feeTotal before.nsmValueBalance :=
+    checkedClaim.claim
+  have feeSplit :
+      sourceMinerFees consensus height prepared.feeTotal +
+        sourceNsmFeeContribution consensus height prepared.feeTotal = prepared.feeTotal := by
+    by_cases nsmActive : sourceNsmActive consensus height
+    · simp [sourceMinerFees, sourceNsmFeeContribution, nsmActive,
+        Zcash.Accounting.Historical.nsmMinerFees]
+    · simp [sourceMinerFees, sourceNsmFeeContribution, nsmActive]
   refine ⟨coinbase, ordinary, claimed, loss, txs, checked, checkedClaim, rfl, ?_, ?_, ?_, ?_⟩
-  · cases active : sourceActiveAt consensus.activations.nu6 height <;>
-      simp [SourceCoinbaseClaim, ← show consensus = before.profile.consensus by rfl,
-        ← show height = before.height + 1 by rfl, active] at claim
-    · have zero : sourceDeferredNetChange consensus height = 0 := by
-        simp [sourceDeferredNetChange, sourceDeferredContribution, sourceDeferredDisbursement, active]
-      dsimp only [loss]
-      omega
-    · dsimp only [loss]
-      omega
-  · rw [net, step.admission.deferredNetChange_eq]
-    dsimp only [loss, consensus, height]
+  · cases nu6Active : sourceActiveAt consensus.activations.nu6 height with
+    | false =>
+        have deferredZero : sourceDeferredNetChange consensus height totalSubsidy = 0 := by
+          simp [sourceDeferredNetChange, sourceDeferredContribution, sourceDeferredDisbursement, nu6Active]
+        have bounded : claimed ≤ totalSubsidy + sourceMinerFees consensus height prepared.feeTotal := by
+          simpa [SourceCoinbaseClaim, nu6Active] using claim
+        dsimp only [loss]
+        rw [deferredZero]
+        omega
+    | true =>
+        have exact :
+            claimed + sourceDeferredNetChange consensus height totalSubsidy =
+              totalSubsidy + sourceMinerFees consensus height prepared.feeTotal := by
+          simpa [SourceCoinbaseClaim, nu6Active] using claim
+        dsimp only [loss]
+        omega
+  · rw [net, step.admission.deferredNetChange_eq, step.admission.totalSubsidy_eq]
+    dsimp only [loss, totalSubsidy, consensus, height]
+    simp only [sourceTotalBlockSubsidy]
+    dsimp [consensus, height] at feeSplit
     omega
-  · intro active
-    change sourceActiveAt consensus.activations.nu6 height = true at active
-    change SourceCoinbaseClaim consensus height claimed prepared.feeTotal at claim
-    simp [SourceCoinbaseClaim, active] at claim
+  · rw [nsmAfter, step.admission.nextNsm_eq]
+  · intro nu6Active
+    have exact :
+        claimed + sourceDeferredNetChange consensus height totalSubsidy =
+          totalSubsidy + sourceMinerFees consensus height prepared.feeTotal := by
+      simpa [SourceCoinbaseClaim, consensus, height, nu6Active] using claim
     dsimp only [loss]
     omega
-  · intro active
-    change sourceActiveAt consensus.activations.nu6 height = false at active
-    have zero : sourceDeferredNetChange consensus height = 0 := by
-      simp [sourceDeferredNetChange, sourceDeferredContribution, sourceDeferredDisbursement, active]
-    simp only [loss, zero, Int.sub_zero] <;> rfl
 
+/-- At a NU6 height before NSM activation, the legacy issued-ledger law remains
+the scheduled-subsidy delta. -/
 theorem SourceLedgerDelta.nu6 {before after : State} {block : Block} {fees : Int}
+    (delta : SourceLedgerDelta before block fees after)
+    (active : sourceActiveAt before.profile.consensus.activations.nu6 (before.height + 1) = true)
+    (beforeNu7 : sourceNsmActive before.profile.consensus (before.height + 1) = false) :
+    trackedLedgerValue after - trackedLedgerValue before =
+      sourceBlockSubsidy before.profile.consensus (before.height + 1) := by
+  obtain ⟨_, _, _, loss, _, _, _, _, _, effect, _, exactClaim⟩ := delta
+  have contributionZero :
+      sourceNsmFeeContribution before.profile.consensus (before.height + 1) fees = 0 := by
+    simp [sourceNsmFeeContribution, beforeNu7]
+  have additionalZero :
+      sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+        before.nsmValueBalance = 0 := by
+    cases scheduled : before.profile.consensus.nu7 <;>
+      simp [sourceAdditionalBlockSubsidy, sourceNsmReissuanceActive, scheduled, beforeNu7,
+        Zcash.Accounting.Historical.nsmAdditionalSubsidy]
+  simpa [effect, contributionZero, additionalZero, exactClaim active]
+
+/-- From NU6 onward, the issued coordinate gains scheduled and additional
+subsidy, then debits the aggregate NSM contribution exactly once. -/
+theorem SourceLedgerDelta.issued_delta {before after : State} {block : Block} {fees : Int}
     (delta : SourceLedgerDelta before block fees after)
     (active : sourceActiveAt before.profile.consensus.activations.nu6 (before.height + 1) = true) :
     trackedLedgerValue after - trackedLedgerValue before =
-      sourceBlockSubsidy before.profile.consensus (before.height + 1) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, effect, exactClaim, _⟩ := delta
+      sourceBlockSubsidy before.profile.consensus (before.height + 1) +
+        sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+          before.nsmValueBalance -
+        sourceNsmFeeContribution before.profile.consensus (before.height + 1) fees := by
+  obtain ⟨_, _, _, loss, _, _, _, _, _, effect, _, exactClaim⟩ := delta
   simpa [exactClaim active] using effect
+
+/-- Source completion installs the one prepared reserve result alongside the
+ordinary state effects; it cannot synthesize a second reserve outcome. -/
+theorem SourcePreparedStep.nsm_installation {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    after.profile = before.profile ∧ after.height = before.height + 1 ∧
+      after.nsmValueBalance = prepared.nextNsmValueBalance := by
+  obtain ⟨completion, _, completed⟩ := step.completion
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _, _, _, _, _, _, _, _, _, _⟩ := completed
+  simp only [SourceCompletionEffects, step.binding.1] at effects
+  obtain ⟨profile, height, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nsm⟩ := effects
+  exact ⟨profile, height, nsm⟩
+
+/-- Source completion installs the prepared deferred signed delta once. -/
+theorem SourcePreparedStep.deferred_installation {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    after.deferredValueBalance = before.deferredValueBalance + prepared.deferredNetChange := by
+  obtain ⟨completion, _, completed⟩ := step.completion
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _, _, _, _, _, _, _, _, _, _⟩ := completed
+  simp only [SourceCompletionEffects, step.binding.1] at effects
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _, _⟩ := effects
+  exact deferred
+
+/-- The independently installed reserve remains in the source monetary range. -/
+theorem SourcePreparedStep.nsm_money {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceMoney before.profile.consensus after.nsmValueBalance := by
+  obtain ⟨completion, _, completed⟩ := step.completion
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nsmMoney⟩ := completed
+  obtain ⟨_, _, installed⟩ := step.nsm_installation
+  rw [installed]
+  simpa only [step.binding.1] using nsmMoney
+
+/-- Before activation, source installation keeps the stored NSM coordinate at
+zero; the seed is visible only through the logical predecessor projection. -/
+theorem SourcePreparedStep.nsm_zero_before_nu7 {before : State} {block : Block}
+    {receivedAt : Nat} {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (inactive : sourceNsmActive before.profile.consensus (before.height + 1) = false) :
+    after.nsmValueBalance = 0 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, stored, _⟩ := step.ledgerDelta
+  let consensus := before.profile.consensus
+  let height := before.height + 1
+  have next : after.nsmValueBalance =
+      sourceNextNsmValueBalance consensus height before.nsmValueBalance prepared.feeTotal := by
+    simpa [consensus, height] using stored
+  have sourceInactive : sourceNsmActive consensus height = false := by
+    simpa [consensus, height] using inactive
+  cases scheduled : consensus.nu7 with
+  | none =>
+      simpa [sourceNextNsmValueBalance, scheduled] using next
+  | some parameters =>
+      cases activationPresent : consensus.activations.nu7 with
+      | none =>
+          simpa [sourceNextNsmValueBalance, scheduled, activationPresent] using next
+      | some activationHeight =>
+          have beforeActivation : height < activationHeight := by
+            simpa [sourceNsmActive, scheduled, activationPresent, sourceActiveAt] using sourceInactive
+          have zero := source_next_nsm_value_balance_before_activation consensus height
+            before.nsmValueBalance prepared.feeTotal parameters activationHeight scheduled activationPresent
+              beforeActivation
+          rw [next, zero]
+
+/-- The source storage recurrence contains the one activation credit and no
+other seed injection. The separate logical projection exposes that credit at
+the predecessor without changing this stored recurrence. -/
+theorem SourcePreparedStep.stored_nsm_delta {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    after.nsmValueBalance - before.nsmValueBalance =
+      sourceNsmFeeContribution before.profile.consensus (before.height + 1) prepared.feeTotal -
+        sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+          before.nsmValueBalance +
+        (storedNsmSeedCredit before.profile.consensus (before.height + 1) -
+          storedNsmSeedCredit before.profile.consensus before.height) := by
+  obtain ⟨_, _, installed⟩ := step.nsm_installation
+  obtain ⟨_, _, _, _, _, _, _, _, _, checkedClaim⟩ := step.admission.coinbase
+  let consensus := before.profile.consensus
+  let height := before.height + 1
+  change after.nsmValueBalance - before.nsmValueBalance =
+    sourceNsmFeeContribution consensus height prepared.feeTotal -
+      sourceAdditionalBlockSubsidy consensus height before.nsmValueBalance +
+        (storedNsmSeedCredit consensus height - storedNsmSeedCredit consensus before.height)
+  have parent : SourceNsmParentReserve consensus height before.nsmValueBalance := by
+    simpa [consensus, height] using checkedClaim.parentReserveValid
+  have next : after.nsmValueBalance =
+      sourceNextNsmValueBalance consensus height before.nsmValueBalance prepared.feeTotal := by
+    simpa [installed, consensus, height] using step.admission.nextNsm_eq
+  cases scheduled : consensus.nu7 with
+  | none =>
+      have storedZero : before.nsmValueBalance = 0 := by
+        simpa [SourceNsmParentReserve, scheduled] using parent
+      simp [next, storedZero, sourceNextNsmValueBalance, sourceNsmFeeContribution,
+        sourceAdditionalBlockSubsidy, storedNsmSeedCredit, sourceNsmActive, scheduled]
+  | some parameters =>
+      cases activationPresent : consensus.activations.nu7 with
+      | none =>
+          have impossible : False := by
+            simpa [SourceNsmParentReserve, scheduled, activationPresent] using parent
+          exact impossible.elim
+      | some activationHeight =>
+          by_cases beforeActivation : height < activationHeight
+          · have beforeOrActivation : height ≤ activationHeight := Nat.le_of_lt beforeActivation
+            have storedZero : before.nsmValueBalance = 0 := by
+              simpa [SourceNsmParentReserve, scheduled, activationPresent, beforeOrActivation] using parent
+            have nextZero := source_next_nsm_value_balance_before_activation consensus height
+              before.nsmValueBalance prepared.feeTotal parameters activationHeight scheduled activationPresent
+                beforeActivation
+            have inactive : sourceNsmActive consensus height = false := by
+              simp [sourceNsmActive, scheduled, activationPresent, sourceActiveAt,
+                Nat.not_le_of_gt beforeActivation]
+            have notActive : ¬ activationHeight ≤ height := Nat.not_le_of_gt beforeActivation
+            have noContribution :
+                sourceNsmFeeContribution consensus height prepared.feeTotal = 0 := by
+              simp [sourceNsmFeeContribution, inactive]
+            have noAdditional :
+                sourceAdditionalBlockSubsidy consensus height before.nsmValueBalance = 0 := by
+              simp [sourceAdditionalBlockSubsidy, sourceNsmReissuanceActive, sourceNsmActive,
+                sourceActiveAt, scheduled, activationPresent, notActive,
+                Zcash.Accounting.Historical.nsmAdditionalSubsidy]
+            have noAdditionalZero :
+                sourceAdditionalBlockSubsidy consensus height 0 = 0 := by
+              simpa [storedZero] using noAdditional
+            have seedAtHeight : storedNsmSeedCredit consensus height = 0 := by
+              simp [storedNsmSeedCredit, scheduled, activationPresent,
+                Nat.not_le_of_gt beforeActivation]
+            have seedBefore : storedNsmSeedCredit consensus before.height = 0 := by
+              have notAtOrBefore : ¬ activationHeight ≤ before.height := by omega
+              simp [storedNsmSeedCredit, scheduled, activationPresent, notAtOrBefore]
+            rw [next, nextZero, storedZero, noContribution, noAdditionalZero, seedAtHeight, seedBefore]
+            omega
+          · have active : activationHeight ≤ height := Nat.le_of_not_gt beforeActivation
+            have nextActive := source_next_nsm_value_balance_active consensus height
+              before.nsmValueBalance prepared.feeTotal parameters activationHeight scheduled activationPresent active
+            by_cases atActivation : height = activationHeight
+            · have storedZero : before.nsmValueBalance = 0 := by
+                simpa [SourceNsmParentReserve, scheduled, activationPresent, atActivation] using parent
+              have logicalParent := source_nsm_logical_parent_activation consensus height
+                before.nsmValueBalance parameters activationHeight scheduled activationPresent atActivation
+              have activationPositive : 0 < activationHeight := by omega
+              have seedAtHeight :
+                  storedNsmSeedCredit consensus height = parameters.initialNsmValueBalance := by
+                simp [storedNsmSeedCredit, scheduled, activationPresent, activationPositive, atActivation]
+              have seedBefore : storedNsmSeedCredit consensus before.height = 0 := by
+                have notAtOrBefore : ¬ activationHeight ≤ before.height := by omega
+                simp [storedNsmSeedCredit, scheduled, activationPresent, notAtOrBefore]
+              rw [next, nextActive, logicalParent, storedZero, seedAtHeight, seedBefore]
+              omega
+            · have logicalParent :
+                sourceNsmLogicalParentReserve consensus height before.nsmValueBalance =
+                  before.nsmValueBalance := by
+                simp [sourceNsmLogicalParentReserve, scheduled, activationPresent, atActivation]
+              by_cases activationPositive : 0 < activationHeight
+              · have seedAtHeight :
+                    storedNsmSeedCredit consensus height = parameters.initialNsmValueBalance := by
+                  simp [storedNsmSeedCredit, scheduled, activationPresent, activationPositive, active]
+                have seedBefore :
+                    storedNsmSeedCredit consensus before.height = parameters.initialNsmValueBalance := by
+                  have activeBefore : activationHeight ≤ before.height := by omega
+                  simp [storedNsmSeedCredit, scheduled, activationPresent, activationPositive, activeBefore]
+                rw [next, nextActive, logicalParent, seedAtHeight, seedBefore]
+                omega
+              · have activationZero : activationHeight = 0 := by omega
+                have seedAtHeight : storedNsmSeedCredit consensus height = 0 := by
+                  simp [storedNsmSeedCredit, scheduled, activationPresent, activationPositive]
+                have seedBefore : storedNsmSeedCredit consensus before.height = 0 := by
+                  simp [storedNsmSeedCredit, scheduled, activationPresent, activationPositive]
+                rw [next, nextActive, logicalParent, seedAtHeight, seedBefore]
+                omega
+
+/-- From activation onward the logical reserve, rather than the storage
+representation, changes by contribution less additional subsidy. At activation
+the helper reads the seed from the predecessor exactly once. -/
+theorem SourcePreparedStep.logical_nsm_delta {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (active : sourceNsmActive before.profile.consensus (before.height + 1) = true) :
+    after.logicalNsmValueBalance - before.logicalNsmValueBalance =
+      sourceNsmFeeContribution before.profile.consensus (before.height + 1) prepared.feeTotal -
+        sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+          before.nsmValueBalance := by
+  obtain ⟨profile, afterHeight, _⟩ := step.nsm_installation
+  obtain ⟨_, _, _, _, _, _, _, _, _, checkedClaim⟩ := step.admission.coinbase
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, storedNext, _⟩ := step.ledgerDelta
+  let consensus := before.profile.consensus
+  let height := before.height + 1
+  change after.logicalNsmValueBalance - before.logicalNsmValueBalance =
+    sourceNsmFeeContribution consensus height prepared.feeTotal -
+      sourceAdditionalBlockSubsidy consensus height before.nsmValueBalance
+  have sourceActive : sourceNsmActive consensus height = true := by
+    simpa [consensus, height] using active
+  have parent : SourceNsmParentReserve consensus height before.nsmValueBalance := by
+    simpa [consensus, height] using checkedClaim.parentReserveValid
+  have next : after.nsmValueBalance =
+      sourceNextNsmValueBalance consensus height before.nsmValueBalance prepared.feeTotal := by
+    simpa [consensus, height] using storedNext
+  cases scheduled : consensus.nu7 with
+  | none =>
+      simp [sourceNsmActive, scheduled] at sourceActive
+  | some parameters =>
+      cases activationPresent : consensus.activations.nu7 with
+      | none =>
+          simp [sourceNsmActive, scheduled, activationPresent] at sourceActive
+      | some activationHeight =>
+          have selection : sourceEraAt consensus height = some prepared.era := by
+            simpa [consensus, height] using step.admission.eraSelected
+          have activationActive : sourceActiveAt (some activationHeight) height = true := by
+            simpa [sourceNsmActive, scheduled, activationPresent] using sourceActive
+          have parametersValid : validNu7Parameters consensus = true := by
+            cases activationPlan : validActivations consensus.activations with
+            | false =>
+                simp [sourceEraAt, activationPlan] at selection
+            | true =>
+                cases valid : validNu7Parameters consensus with
+                | false =>
+                    simp only [sourceEraAt, activationPlan, Bool.not_true, Bool.false_eq_true,
+                      activationActive, scheduled, activationPresent, ↓reduceIte, valid] at selection
+                    cases selection
+                | true => rfl
+          have activationPositive : 0 < activationHeight := by
+            have activationGreaterOne : 1 < activationHeight := by
+              cases blossomPresent : consensus.activations.blossom with
+              | none =>
+                  simp [validNu7Parameters, scheduled, activationPresent, blossomPresent] at parametersValid
+              | some blossom =>
+                  simp only [validNu7Parameters, scheduled, activationPresent, blossomPresent,
+                    Bool.and_eq_true, decide_eq_true_eq] at parametersValid
+                  omega
+            omega
+          have activationLe : activationHeight ≤ height := by
+            simpa [sourceNsmActive, scheduled, activationPresent, sourceActiveAt] using sourceActive
+          have afterLogical : after.logicalNsmValueBalance = after.nsmValueBalance := by
+            unfold State.logicalNsmValueBalance
+            rw [profile, afterHeight]
+            have scheduled' : before.profile.consensus.nu7 = some parameters := by
+              simpa [consensus] using scheduled
+            have activationPresent' :
+                before.profile.consensus.activations.nu7 = some activationHeight := by
+              simpa [consensus] using activationPresent
+            have notPredecessor : before.height + 1 ≠ activationHeight - 1 := by omega
+            simp [scheduled', activationPresent', Zcash.Accounting.Historical.nsmLogicalReserve,
+              notPredecessor]
+          have nextActive := source_next_nsm_value_balance_active consensus height
+            before.nsmValueBalance prepared.feeTotal parameters activationHeight scheduled activationPresent
+              activationLe
+          by_cases atActivation : height = activationHeight
+          · have storedZero : before.nsmValueBalance = 0 := by
+              simpa [SourceNsmParentReserve, scheduled, activationPresent, atActivation] using parent
+            have logicalParent := source_nsm_logical_parent_activation consensus height
+              before.nsmValueBalance parameters activationHeight scheduled activationPresent atActivation
+            have beforeLogical :
+                before.logicalNsmValueBalance =
+                  sourceNsmLogicalParentReserve consensus height before.nsmValueBalance := by
+              unfold State.logicalNsmValueBalance
+              have predecessor : before.height = activationHeight - 1 := by omega
+              rw [scheduled, activationPresent]
+              simp [Zcash.Accounting.Historical.nsmLogicalReserve, predecessor, storedZero]
+              rw [← logicalParent, storedZero]
+            rw [afterLogical, beforeLogical, next, nextActive]
+            omega
+          · have logicalParent :
+              sourceNsmLogicalParentReserve consensus height before.nsmValueBalance =
+                before.nsmValueBalance := by
+              simp [sourceNsmLogicalParentReserve, scheduled, activationPresent, atActivation]
+            have beforeLogical :
+                before.logicalNsmValueBalance =
+                  sourceNsmLogicalParentReserve consensus height before.nsmValueBalance := by
+              unfold State.logicalNsmValueBalance
+              have notPredecessor : before.height ≠ activationHeight - 1 := by
+                intro predecessor
+                apply atActivation
+                dsimp [height]
+                omega
+              rw [scheduled, activationPresent]
+              simp [Zcash.Accounting.Historical.nsmLogicalReserve, notPredecessor, logicalParent]
+            rw [afterLogical, beforeLogical, next, nextActive]
+            omega
+
+/-- At an activated NSM step, issued value and the logical reserve have the
+two complementary ZIP-235/237 deltas. -/
+theorem SourcePreparedStep.nsm_conservation_delta {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (nu6Active : sourceActiveAt before.profile.consensus.activations.nu6 (before.height + 1) = true)
+    (nsmActive : sourceNsmActive before.profile.consensus (before.height + 1) = true) :
+    trackedLedgerValue after - trackedLedgerValue before =
+      sourceBlockSubsidy before.profile.consensus (before.height + 1) +
+        sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+          before.nsmValueBalance -
+        sourceNsmFeeContribution before.profile.consensus (before.height + 1) prepared.feeTotal ∧
+      after.logicalNsmValueBalance - before.logicalNsmValueBalance =
+        sourceNsmFeeContribution before.profile.consensus (before.height + 1) prepared.feeTotal -
+          sourceAdditionalBlockSubsidy before.profile.consensus (before.height + 1)
+            before.nsmValueBalance :=
+  ⟨step.ledgerDelta.issued_delta nu6Active, step.logical_nsm_delta nsmActive⟩
+
+/-- At an NU6-exact, NSM-active source step, the issued ledger and logical
+reserve together change by precisely the scheduled block subsidy. -/
+theorem SourcePreparedStep.nsm_conservation_combined_delta {before : State} {block : Block}
+    {receivedAt : Nat} {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (nu6Exact : sourceActiveAt before.profile.consensus.activations.nu6 (before.height + 1) = true)
+    (nsmActive : sourceNsmActive before.profile.consensus (before.height + 1) = true) :
+    (trackedLedgerValue after + after.logicalNsmValueBalance) -
+        (trackedLedgerValue before + before.logicalNsmValueBalance) =
+      sourceBlockSubsidy before.profile.consensus (before.height + 1) := by
+  obtain ⟨issued, reserve⟩ := step.nsm_conservation_delta nu6Exact nsmActive
+  omega
+
+/-- The independent raw-source relation carries its own ledger consequence;
+this path does not assume executable preparation succeeds. -/
+theorem SourceRawBlockTransition.ledgerDelta (primitives : HistoricalPrimitives) (raw : ByteArray)
+    (before : State) (block : Block) (receivedAt : Nat) (receipts : List Receipt) (after : State)
+    (transition : SourceRawBlockTransition primitives raw before block receivedAt receipts after) :
+    ∃ prepared : Prepared, SourceLedgerDelta before block prepared.feeTotal after := by
+  obtain ⟨_, prepared, step, _⟩ := transition
+  exact ⟨prepared, step.ledgerDelta⟩
+
+/-- The projected source relation likewise carries the accounting consequence
+without any native or executable-success premise. -/
+theorem SourceBlockTransition.ledgerDelta (before : State) (block : Block) (receivedAt : Nat)
+    (receipts : List Receipt) (after : State)
+    (transition : SourceBlockTransition before block receivedAt receipts after) :
+    ∃ prepared : Prepared, SourceLedgerDelta before block prepared.feeTotal after := by
+  obtain ⟨prepared, step⟩ := transition
+  exact ⟨prepared, step.ledgerDelta⟩
 
 /-- Derive the complete monetary delta from actual preparation and execution,
 including the still-available pre-NU6 underclaim rule. -/
@@ -443,6 +863,14 @@ theorem GenesisOrigin.deferredValueBalance_zero {profile : Profile} {block : Blo
     (origin : GenesisOrigin profile block state) : state.deferredValueBalance = 0 :=
   (GenesisOrigin.fieldFacts origin).2.2.2.1
 
+/-- The independent source genesis starts with no stored NSM reserve. -/
+theorem GenesisOrigin.nsmValueBalance_zero {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : state.nsmValueBalance = 0 := by
+  rcases origin with ⟨_, _, _, _, _, _, _, source⟩
+  dsimp only [SourceGenesisState] at source
+  rcases source with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nsm, _⟩
+  exact nsm
+
 theorem GenesisOrigin.sproutAnchors {profile : Profile} {block : Block} {state : State}
     (origin : GenesisOrigin profile block state) :
     state.sprout.anchors = (∅ : Std.TreeMap Hash32 TreeState).insert
@@ -482,31 +910,94 @@ private theorem scheduledTotal_next (amountAt : Nat → Int) (height : Nat) :
     scheduledTotal amountAt (height + 1) = scheduledTotal amountAt height + amountAt (height + 1) := by
   simp [scheduledTotal, List.range_succ, List.map_append, List.sum_append]
 
-/-- Every source history has a genesis-derived deferred balance and tracked
-ledger total. The loss witnesses come from independent `SourcePreparedStep`
-certificates, so no executable initialization or transition is used here. -/
-theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives) (state : State)
-    (history : SourceAcceptedHistory primitives state) :
-    state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange state.profile.consensus) state.height ∧
-    ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
-      trackedLedgerValue state = scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum := by
+/-- Before NU7, the original height-only deferred recurrence remains exact.
+The guard is on the actual source history, not a caller-supplied prepared
+outcome. -/
+theorem SourceAcceptedHistory.deferred_monetary_sound_before_nu7
+    (primitives : HistoricalPrimitives) (state : State)
+    (history : SourceAcceptedHistory primitives state)
+    (inactive : sourceNsmActive state.profile.consensus state.height = false) :
+    state.deferredValueBalance =
+      scheduledTotal (fun height => sourceDeferredNetChange state.profile.consensus height
+        (sourceBlockSubsidy state.profile.consensus height)) state.height := by
   induction history with
   | genesis raw profile block receipt state origin projection provider =>
       have height := origin.2.1
-      have zero := GenesisOrigin.trackedLedgerValue_zero origin
       have deferred := GenesisOrigin.deferredValueBalance_zero origin
-      exact ⟨by simp [height, deferred, scheduledTotal], [], by simp [height, scheduledTotal, zero]⟩
+      simp [height, deferred, scheduledTotal]
   | step raw before block receivedAt receipts after ancestor transition ih =>
-      obtain ⟨earlierDeferred, losses, len, nonnegative, earlierTotal⟩ := ih
       obtain ⟨_, prepared, step, _⟩ := transition
-      obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, delta, _⟩ := step.ledgerDelta
-      obtain ⟨_, _, completed⟩ := step.completion
-      obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := completed
-      simp only [SourceCompletionEffects, step.binding.1] at effects
-      obtain ⟨afterProfile, afterHeight, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _⟩ := effects
-      refine ⟨?_, losses ++ [loss], ?_, ?_, ?_⟩
-      · rw [afterProfile, afterHeight, scheduledTotal_next, deferred, step.admission.deferredNetChange_eq,
-          earlierDeferred]
+      obtain ⟨afterProfile, afterHeight, _⟩ := step.nsm_installation
+      have childInactive : sourceNsmActive before.profile.consensus (before.height + 1) = false := by
+        simpa [afterProfile, afterHeight] using inactive
+      have parentInactive : sourceNsmActive before.profile.consensus before.height = false := by
+        cases scheduled : before.profile.consensus.nu7 with
+        | none =>
+            simp [sourceNsmActive, scheduled]
+        | some parameters =>
+            cases activation : before.profile.consensus.activations.nu7 with
+            | none =>
+                simp [sourceNsmActive, scheduled, activation]
+            | some activation =>
+                simp [sourceNsmActive, scheduled, activation, sourceActiveAt] at childInactive ⊢
+                omega
+      have earlierDeferred := ih parentInactive
+      have totalScheduled :
+          sourceTotalBlockSubsidy before.profile.consensus (before.height + 1) before.nsmValueBalance =
+            sourceBlockSubsidy before.profile.consensus (before.height + 1) := by
+        cases scheduled : before.profile.consensus.nu7 <;>
+          simp [sourceTotalBlockSubsidy, sourceAdditionalBlockSubsidy,
+            sourceNsmReissuanceActive, scheduled, childInactive,
+            Zcash.Accounting.Historical.nsmAdditionalSubsidy]
+      rw [afterProfile, afterHeight, scheduledTotal_next, step.deferred_installation,
+        step.admission.deferredNetChange_eq, step.admission.totalSubsidy_eq, totalScheduled,
+        earlierDeferred]
+
+/-- An actual source history ending before NU7 has no stored reserve. -/
+theorem SourceAcceptedHistory.nsm_zero_before_nu7 (primitives : HistoricalPrimitives) (state : State)
+    (history : SourceAcceptedHistory primitives state)
+    (inactive : sourceNsmActive state.profile.consensus state.height = false) :
+    state.nsmValueBalance = 0 := by
+  induction history with
+  | genesis raw profile block receipt state origin projection provider =>
+      exact GenesisOrigin.nsmValueBalance_zero origin
+  | step raw before block receivedAt receipts after ancestor transition ih =>
+      obtain ⟨_, prepared, step, _⟩ := transition
+      obtain ⟨afterProfile, afterHeight, _⟩ := step.nsm_installation
+      have childInactive : sourceNsmActive before.profile.consensus (before.height + 1) = false := by
+        simpa [afterProfile, afterHeight] using inactive
+      exact step.nsm_zero_before_nu7 childInactive
+
+/-- Every source history has a genesis-derived issued-plus-stored-reserve
+conservation law. The seed appears once as an explicit stored credit at
+activation; its predecessor-only logical projection is not an additional
+issuance. Loss witnesses come exclusively from independent source steps, so
+this theorem has no executable initialization or successful-prepare premise. -/
+theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives) (state : State)
+    (history : SourceAcceptedHistory primitives state) :
+    ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
+      trackedLedgerValue state + state.nsmValueBalance =
+        scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height +
+          storedNsmSeedCredit state.profile.consensus state.height - losses.sum := by
+  induction history with
+  | genesis raw profile block receipt state origin projection provider =>
+      have height := origin.2.1
+      have ledgerZero := GenesisOrigin.trackedLedgerValue_zero origin
+      have reserveZero := GenesisOrigin.nsmValueBalance_zero origin
+      have profileBound := origin.1
+      have seedZero : storedNsmSeedCredit profile.consensus 0 = 0 := by
+        cases scheduled : profile.consensus.nu7 <;>
+          cases activationPresent : profile.consensus.activations.nu7 <;>
+            simp [storedNsmSeedCredit, scheduled, activationPresent] <;> omega
+      exact ⟨[], by simp [height], by simp,
+        by simpa [height, scheduledTotal, ledgerZero, reserveZero, profileBound] using seedZero.symm⟩
+  | step raw before block receivedAt receipts after ancestor transition ih =>
+      obtain ⟨losses, len, nonnegative, earlierTotal⟩ := ih
+      obtain ⟨_, prepared, step, _⟩ := transition
+      obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, issued, _, _⟩ := step.ledgerDelta
+      obtain ⟨afterProfile, afterHeight, _⟩ := step.nsm_installation
+      have reserve := step.stored_nsm_delta
+      refine ⟨losses ++ [loss], ?_, ?_, ?_⟩
       · simp [afterHeight, len]
       · intro value member
         simp only [List.mem_append, List.mem_singleton] at member
@@ -517,14 +1008,60 @@ theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives)
         simp only [List.sum_cons, List.sum_nil, Int.add_zero]
         omega
 
-/-- The executable history theorem is a refinement corollary of the source
-history theorem through the existing execution-to-source soundness bridge. -/
+/-- The inherited issued-only accounting statement is retained in its exact
+pre-NU7 scope; neither the logical seed nor the stored reserve is folded into
+the six issued coordinates. -/
+theorem SourceAcceptedHistory.issued_monetary_sound_before_nu7
+    (primitives : HistoricalPrimitives) (state : State)
+    (history : SourceAcceptedHistory primitives state)
+    (inactive : sourceNsmActive state.profile.consensus state.height = false) :
+    ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
+      trackedLedgerValue state =
+        scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum := by
+  obtain ⟨losses, len, nonnegative, conservation⟩ :=
+    SourceAcceptedHistory.monetary_sound primitives state history
+  have storedZero := SourceAcceptedHistory.nsm_zero_before_nu7 primitives state history inactive
+  have seedZero : storedNsmSeedCredit state.profile.consensus state.height = 0 := by
+    cases scheduled : state.profile.consensus.nu7 with
+    | none =>
+        simp [storedNsmSeedCredit, scheduled]
+    | some parameters =>
+        cases activationPresent : state.profile.consensus.activations.nu7 with
+        | none =>
+            simp [storedNsmSeedCredit, scheduled, activationPresent]
+        | some activationHeight =>
+            have beforeActivation : ¬ activationHeight ≤ state.height := by
+              simpa [sourceNsmActive, scheduled, activationPresent, sourceActiveAt] using inactive
+            simp [storedNsmSeedCredit, scheduled, activationPresent, beforeActivation]
+  exact ⟨losses, len, nonnegative, by omega⟩
+
+/-- The global scheduled-supply bound needs an explicit provenance bridge:
+the stored seed credit for this history must be covered by its earlier
+unclaimed scheduled issuance. It is intentionally not a consequence of
+source admission alone. -/
+def SourceSeedToUnclaim (state : State) (losses : List Int) : Prop :=
+  storedNsmSeedCredit state.profile.consensus state.height ≤ losses.sum
+
+theorem sourceScheduledSupplyBound (state : State) (losses : List Int)
+    (conservation :
+      trackedLedgerValue state + state.nsmValueBalance =
+        scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height +
+          storedNsmSeedCredit state.profile.consensus state.height - losses.sum)
+    (seedToUnclaim : SourceSeedToUnclaim state losses) :
+    trackedLedgerValue state + state.nsmValueBalance ≤
+      scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height := by
+  unfold SourceSeedToUnclaim at seedToUnclaim
+  omega
+
+/-- Executable histories refine the independent source-history conservation
+law through the existing execution-to-source bridge. -/
 theorem interpretedExecutionHistory_monetary_sound (primitives : HistoricalPrimitives) (state : State)
     (observed : InterpretedExecutionHistory primitives state) :
     SourceAcceptedHistory primitives state ∧
-    state.deferredValueBalance = scheduledTotal (sourceDeferredNetChange state.profile.consensus) state.height ∧
-    ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
-      trackedLedgerValue state = scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height - losses.sum := by
+      ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
+        trackedLedgerValue state + state.nsmValueBalance =
+          scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height +
+            storedNsmSeedCredit state.profile.consensus state.height - losses.sum := by
   have source := (interpretedExecutionHistory_sound primitives state observed).2.1
   exact ⟨source, SourceAcceptedHistory.monetary_sound primitives state source⟩
 

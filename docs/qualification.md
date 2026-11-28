@@ -1,8 +1,16 @@
 # Qualification and release inputs
 
-ZPOON is a consensus library and verification harness. The current historical path implements configured validation through NU6.3 and refuses the scheduled NU7 successor before native verification. Public parameter checks and configured histories do not establish public-chain ancestry. Native parsing, cryptography, and other primitive meanings remain explicit premises of the Lean soundness results.
+ZPOON is a consensus library and verification harness. The current historical
+path validates the retained NU6.3 prefix and two explicit configured NU7
+opt-ins. A profile that schedules NU7 without its parameter object still
+refuses the successor before native verification. Public parameter checks and
+configured histories do not establish public-chain ancestry. Native parsing,
+cryptography, and other primitive meanings remain explicit premises of the
+Lean soundness results.
 
-See the [NU6.3 proof boundary](nu63-proof-boundary.md) for exact statements, premises, and the transitive axiom audit.
+See the [NU6.3 proof boundary](nu63-proof-boundary.md) for retained statements
+and the [NU7 proof boundary](nu7-proof-boundary.md) for the current opt-in
+scope, premises, and source/executable split.
 
 ## Retained NU6.2 qualification
 

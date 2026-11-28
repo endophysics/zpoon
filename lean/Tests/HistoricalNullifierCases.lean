@@ -147,7 +147,7 @@ private def eraName : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling"
   | .blossom => "blossom" | .heartwood => "heartwood" | .canopy => "canopy"
   | .nu5 => "nu5" | .nu6 => "nu6" | .nu6_1 => "nu6-1" | .nu6_2 => "nu6-2"
-  | .nu6_3 => "nu6-3" | .unsupportedNu7 => "nu7"
+  | .nu6_3 => "nu6-3" | .nu7 | .unsupportedNu7 => "nu7"
 
 private def formatName : Zcash.Transaction.Historical.Format → String
   | .legacyV1V2 => "legacy"
@@ -155,6 +155,7 @@ private def formatName : Zcash.Transaction.Historical.Format → String
   | .overwinteredV4 => "v4"
   | .nu5 => "nu5"
   | .nu6_3 => "nu6-3"
+  | .nu7 => "nu7"
 
 private def branchText (branch : Nat) : String :=
   if branch = branchId .nu6 then "c8e71055"
@@ -276,6 +277,7 @@ private def reasonName : RejectReason → String
   | .transactionVersion => "transaction-version" | .timing => "timing" | .amount => "amount"
   | .duplicateInput => "duplicate-input" | .missingUtxo => "missing-utxo"
   | .immatureCoinbase => "immature-coinbase" | .bip30 => "bip30"
+  | .shieldedBudget => "shielded-budget"
   | .unknownAnchor => "unknown-anchor" | .duplicateNullifier => "duplicate-nullifier"
   | .conservation => "conservation" | .subsidy => "subsidy" | .sigops => "sigops"
   | .commitment => "commitment" | .history => "history" | .receipt => "receipt-invalid"
@@ -430,10 +432,10 @@ private def nextHistory (before : State) (policy : Policy) : History :=
 
 private def workerCoinbase (profile : Profile) (height : Nat) (policy : Policy) :
     Except String Transaction := do
-  let funding : List Output := (activeFundingPayments policy.rewards profile.consensus height).map fun payment =>
+  let subsidy := blockSubsidy policy.rewards.emission profile.consensus.subsidy height
+  let funding : List Output := (activeFundingPayments policy.rewards profile.consensus height subsidy).map fun payment =>
     { value := payment.value, scriptPubKey := payment.recipient.scriptPubKey }
-  let claim := blockSubsidy policy.rewards.emission profile.consensus.subsidy height -
-    deferredContribution policy.rewards profile.consensus height
+  let claim := subsidy - deferredContribution policy.rewards profile.consensus height subsidy
   let miner := claim - funding.foldl (init := 0) fun total output => total + output.value
   let outputs := { value := miner, scriptPubKey := ⟨#[0x51]⟩ } :: funding
   if bound : outputs.length ≤ UInt32.size then

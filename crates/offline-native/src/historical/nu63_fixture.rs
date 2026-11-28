@@ -24,7 +24,7 @@ const SPENT_H407_SEED: [u8; 32] = [0x32; 32];
 const UNSPENT_H413_SEED: [u8; 32] = [0xd0; 32];
 
 #[derive(Clone)]
-struct OwnedIronwood {
+pub(super) struct OwnedIronwood {
     key: orchard::keys::SpendingKey,
     note: orchard::Note,
     anchor: orchard::Anchor,
@@ -118,7 +118,7 @@ pub(super) async fn extend(
     )?;
     let first_new_control = controls.len();
 
-    let (mut orchard_commitments, spent_h407, retained_orchard) =
+    let (orchard_commitments, spent_h407, retained_orchard) =
         recover_retained_orchard_notes(output, index)?;
     ensure(
         spent_h407.origin_height == 407,
@@ -716,36 +716,38 @@ pub(super) async fn extend(
         control.witness_height = Some(control.parent_height + 1);
     }
 
-    let template = next_template(engine, clock).await?;
-    require_template_height(&template, CUTOFF)?;
-    let coinbase = transparent_coinbase(engine.network(), &template, 0xf3, &transparent_key.address)?;
-    for (name, candidate) in [
-        (
-            "nu7-actual-boundary",
-            candidate(&template, vec![coinbase.clone()])?,
-        ),
-        (
-            "nu7-false-claimed-height",
-            candidate(
+    if schedule.flavor == FixtureFlavor::Nu63 {
+        let template = next_template(engine, clock).await?;
+        require_template_height(&template, CUTOFF)?;
+        let coinbase = transparent_coinbase(engine.network(), &template, 0xf3, &transparent_key.address)?;
+        for (name, candidate) in [
+            (
+                "nu7-actual-boundary",
+                candidate(&template, vec![coinbase.clone()])?,
+            ),
+            (
+                "nu7-false-claimed-height",
+                candidate(
+                    &template,
+                    vec![coinbase_with_height_claim(&coinbase, CUTOFF - 1)?],
+                )?,
+            ),
+        ] {
+            let control = unsupported_control(
+                engine,
+                name,
                 &template,
-                vec![coinbase_with_height_claim(&coinbase, CUTOFF - 1)?],
-            )?,
-        ),
-    ] {
-        let control = unsupported_control(
-            engine,
-            name,
-            &template,
-            serialize_block(&candidate)?,
-            "nu7_boundary",
-            "nu7",
-        )
-        .await?;
-        ensure(
-            control.witness_height == Some(CUTOFF),
-            "NU7 boundary control omitted its configured witness height",
-        )?;
-        controls.push(control);
+                serialize_block(&candidate)?,
+                "nu7_boundary",
+                "nu7",
+            )
+            .await?;
+            ensure(
+                control.witness_height == Some(CUTOFF),
+                "NU7 boundary control omitted its configured witness height",
+            )?;
+            controls.push(control);
+        }
     }
     ensure(
         index.last().map(|entry| entry.height) == Some(CUTOFF - 1),
@@ -1237,7 +1239,7 @@ fn v5_orchard_post_nu63(
     ))
 }
 
-fn v6_orchard_to_ironwood(
+pub(super) fn v6_orchard_to_ironwood(
     network: &Network,
     template: &CandidateTemplate,
     orchard_owned: &OwnedOrchard,
@@ -1303,14 +1305,15 @@ fn v6_orchard_to_ironwood(
     let transaction = parsed_transaction(built.transaction())?;
     ensure(
         transaction.version() == 6
-            && transaction.consensus_branch_id() == BranchId::Nu6_3
+            && transaction.consensus_branch_id()
+                == BranchId::for_height(network, BlockHeight::from_u32(template.candidate_height.0))
             && transaction
                 .orchard_flags()
                 .is_some_and(|flags| !flags.cross_address_enabled())
             && transaction
                 .ironwood_flags()
                 .is_some_and(|flags| flags.cross_address_enabled()),
-        "V6 transfer did not preserve distinct Orchard and Ironwood wire flags",
+        "V6 transfer did not preserve the active branch and distinct Orchard/Ironwood wire flags",
     )?;
     let ironwood = owned_ironwood_output(
         &built,
@@ -1842,7 +1845,7 @@ fn change_pool_proof_length(
     Ok(altered)
 }
 
-fn replace_v6_branch_id(
+pub(super) fn replace_v6_branch_id(
     raw: &[u8],
     transaction_index: usize,
     branch: BranchId,
@@ -1864,6 +1867,18 @@ fn replace_v6_branch_id(
     )?;
     altered[branch_offset..branch_offset + 4].copy_from_slice(&u32::from(branch).to_le_bytes());
     Ok(altered)
+}
+
+pub(super) fn replace_v6_branch_id_and_recommit(
+    raw: &[u8],
+    transaction_index: usize,
+    branch: BranchId,
+    parent_history_root: ChainHistoryMmrRootHash,
+) -> Result<Vec<u8>> {
+    let altered = replace_v6_branch_id(raw, transaction_index, branch)?;
+    let mut block = parse_block(&altered)?;
+    recommit_and_mine(&mut block, parent_history_root)?;
+    serialize_block(&block)
 }
 
 fn replace_v6_version_group(raw: &[u8], transaction_index: usize) -> Result<Vec<u8>> {

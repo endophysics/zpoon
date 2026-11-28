@@ -259,6 +259,7 @@ private def rejectReasonText : RejectReason → String
   | .missingUtxo => "missing-utxo"
   | .immatureCoinbase => "immature-coinbase"
   | .bip30 => "bip30"
+  | .shieldedBudget => "shielded-budget"
   | .unknownAnchor => "unknown-anchor"
   | .duplicateNullifier => "duplicate-nullifier"
   | .conservation => "conservation"
@@ -470,7 +471,7 @@ private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input 
     | .selected selected => selected.era == .nu6_3
     | _ => false
   let actualSubsidy := blockSubsidy rules.emission consensus.subsidy context.height
-  let actualDeferred := deferredContribution rules consensus context.height
+  let actualDeferred := deferredContribution rules consensus context.height actualSubsidy
   let actualDisbursement := deferredDisbursement rules consensus context.height
   let selectedLockboxes := scheduledLockboxDisbursements consensus context.height
   let decodedBase := [
@@ -492,16 +493,16 @@ private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input 
     return (decoded, Json.mkObj [("stage", "claim-parameters"), ("outcome", "unsupported-input"),
       ("componentInvoked", false), ("reason", "unrepresentable-claim-amounts")])
   let derived := coinbaseOutputValue consensus transaction
-  let checked := derived.bind fun value => checkedCoinbaseClaimAndDelta rules consensus context.height value fees
+  let checked := derived.bind fun value => checkedCoinbaseClaimAndDelta rules consensus context.height value fees 0
   let observation := match derived, checked with
     | none, _ => coinbaseValueObservation consensus transaction coinbase
     | some value, none => Json.mkObj [
       ("stage", "coinbase-claim"), ("outcome", "constructor-rejected"),
       ("coinbaseValue", value), ("reason", "amount")]
-    | some value, some (accepted, deferredNetChange) =>
+    | some value, some result =>
       Json.mkObj <| [
         ("stage", toJson "coinbase-claim"),
-        ("outcome", toJson (if accepted then "accepted" else "rejected")),
+        ("outcome", toJson (if result.claim then "accepted" else "rejected")),
         ("coinbaseValue", toJson value),
         ("deferredContribution", toJson actualDeferred),
         ("subsidy", toJson actualSubsidy),
@@ -510,7 +511,7 @@ private def runCoinbaseClaim (profile : Profile) (context : CaseContext) (input 
         | none => []
         | some _ => [
           ("deferredDisbursement", toJson actualDisbursement),
-          ("deferredNetChange", toJson deferredNetChange)])
+          ("deferredNetChange", toJson result.deferredNetChange)])
   pure (decoded, observation)
 
 private def decodeRecipient (json : Json) : Except String FundingRecipient := do
@@ -583,10 +584,11 @@ private def runFundingObligations (profile : Profile) (context : CaseContext) (i
   let streams ← (← array (← field input "streams")).toList.mapM decodeStream
   let consensus := fundingConsensus profile context subsidy firstHalvingHeight postBlossomInterval length streams
   let rules := rewardsAt consensus context.height
+  let scheduled := blockSubsidy rules.emission consensus.subsidy context.height
   let semantic := Json.mkObj [
     ("op", "funding-obligations"), ("effectiveHeight", context.height),
     ("context", contextJson (profileWithMoney profile context) context),
-    ("subsidy", blockSubsidy rules.emission consensus.subsidy context.height),
+    ("subsidy", scheduled),
     ("fundingPeriod", fundingPeriodJson consensus context.height),
     ("streams", .arr (consensus.subsidy.fundingStreams.map streamJson))]
   if !rules.emission.blossom then
@@ -594,8 +596,8 @@ private def runFundingObligations (profile : Profile) (context : CaseContext) (i
   else if fundingFirstHalvingHeight consensus context.height != firstHalvingHeight then
     pure (semantic, fundingScheduleObservation "first-halving-height-unrepresentable")
   else
-    let obligations := activeFundingObligations rules consensus context.height
-    let payments := activeFundingPayments rules consensus context.height
+    let obligations := activeFundingObligations rules consensus context.height scheduled
+    let payments := activeFundingPayments rules consensus context.height scheduled
     pure (semantic,
       Json.mkObj [("stage", "funding-selection"), ("outcome", "accepted"),
         ("obligations", .arr (obligations.toArray.map (obligationJson consensus context.height))),
@@ -603,7 +605,7 @@ private def runFundingObligations (profile : Profile) (context : CaseContext) (i
           ("streamId", payment.streamId), ("value", payment.value), ("recipient", Json.mkObj [
             ("kind", match payment.recipient.kind with | .transparent => "transparent" | .sapling => "sapling"),
             ("scriptPubKey", Zcash.Runtime.Historical.Protocol.hexOfBytes payment.recipient.scriptPubKey)])])),
-        ("deferredContribution", deferredContribution rules consensus context.height)])
+        ("deferredContribution", deferredContribution rules consensus context.height scheduled)])
 
 private structure RequestedPayment where
   streamId : Nat
@@ -685,7 +687,8 @@ private def runFundingMatch (profile : Profile) (context : CaseContext) (input :
   let result := if required.any (fun payment => payment.value < 0) then
     fundingScheduleObservation "negative-funding-requirement"
   else
-    let accepted := fundingSatisfied rules consensus context.height coinbase shielded
+    let scheduled := blockSubsidy rules.emission consensus.subsidy context.height
+    let accepted := fundingSatisfied rules consensus context.height scheduled coinbase shielded
     Json.mkObj [("stage", "funding-payments"), ("outcome", if accepted then "accepted" else "rejected")]
   let selectedLockboxes := scheduledLockboxDisbursements consensus context.height
   let decodedBase := [
@@ -875,8 +878,9 @@ private def runFundingHalving (profile : Profile) (context : CaseContext) (input
       ("subsidy", toJson (blockSubsidy rules.emission consensus.subsidy height))]
   let shares : List Json := heights.flatMap fun (height : Nat) =>
     let rules := rewardsAt consensus height
+    let scheduled := blockSubsidy rules.emission consensus.subsidy height
     consensus.subsidy.fundingStreams.toList.filterMap fun stream =>
-      (activeFundingObligation rules consensus height stream).map fun obligation =>
+      (activeFundingObligation rules consensus height scheduled stream).map fun obligation =>
         Json.mkObj [("height", toJson height), ("streamId", obligation.streamId), ("value", obligation.value)]
   pure (
     Json.mkObj [("op", "funding-halving"), ("effectiveHeight", context.height),

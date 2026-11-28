@@ -417,6 +417,8 @@ def compare_policy(lean: Path, zebra: Path, work: Path, name: str, document: Pat
     heights_arg = ["--heights", ",".join(map(str, heights))]
     candidate, files = observe(lean, [str(document), *heights_arg], work, f"{name}-lean", schema=4)
     reference, native_files = observe(zebra, ["--observe-policy", target,
+                                            *(["--scope", "through-nu6.3"] if cutoff is not None
+                                              and target in ("mainnet", "testnet") else []),
                                             *(["--prefix-index", str(prefix)] if prefix is not None else []), *heights_arg],
                                      work, f"{name}-zebra", schema=3)
     files.extend(native_files)

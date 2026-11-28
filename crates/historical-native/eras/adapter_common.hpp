@@ -183,7 +183,7 @@ struct Profile {
         const UniValue& value = Field(object, name);
         if (!value.isNull()) Natural(value, name, UINT32_MAX);
     }
-    static int64_t FloorDivide(int64_t value, uint32_t divisor) {
+    static int64_t FloorDivide(int64_t value, int64_t divisor) {
         if (value >= 0) return value / divisor;
         return -(((-value) + divisor - 1) / divisor);
     }
@@ -230,7 +230,7 @@ struct Profile {
         FundingGroup(uint32_t start, uint32_t end) : start(start), end(end), ids{{false, false, false, false}} {}
     };
     static void CheckFundingStreams(const UniValue& subsidy, const UniValue& activations, uint32_t funding_period,
-        uint32_t slow_start, uint32_t pre_halving, uint32_t post_halving) {
+        uint32_t slow_start, uint32_t pre_halving, uint32_t post_halving, uint32_t nu7_height) {
         const UniValue& configured = Field(subsidy, "fundingStreams");
         if (!configured.isArray() || configured.size() > 32) throw WireError("funding streams outside source bounds");
         const UniValue& canopy = Field(activations, "canopy");
@@ -247,9 +247,22 @@ struct Profile {
         if (!configured.empty() && funding_period == 0) throw WireError("funding streams require a nonzero period");
         const uint64_t unscaled_first_halving = uint64_t(pre_halving) + slow_start / 2;
         const uint64_t blossom_height = Natural(Field(activations, "blossom"), "blossom", UINT32_MAX);
-        const uint64_t first_halving = unscaled_first_halving > blossom_height
+        const uint64_t blossom_first_halving = unscaled_first_halving > blossom_height
             ? (unscaled_first_halving - blossom_height) * 2 + blossom_height
             : unscaled_first_halving;
+        // Validate the whole carried recipient table, even though this zcashd
+        // sidecar itself only executes the pre-NU5 part of the profile.
+        constexpr int64_t nu7_spacing_ratio = 3;
+        const int64_t first_halving = nu7_height != 0 && nu7_height < blossom_first_halving
+            ? nu7_height + nu7_spacing_ratio * (blossom_first_halving - nu7_height)
+            : blossom_first_halving;
+        const int64_t phase = int64_t(post_halving) - first_halving;
+        const auto address_period = [&](uint32_t height) {
+            if (nu7_height == 0 || height < nu7_height)
+                return FloorDivide(int64_t(height) + phase, funding_period);
+            const int64_t elapsed = nu7_spacing_ratio * (int64_t(nu7_height) + phase) + (height - nu7_height);
+            return FloorDivide(elapsed, nu7_spacing_ratio * funding_period);
+        };
         std::vector<FundingGroup> groups;
         for (size_t i = 0; i < configured.size(); ++i) {
             const UniValue& stream = configured[i];
@@ -291,8 +304,8 @@ struct Profile {
                         throw WireError("deferred stream recipient must be deferred");
                     continue;
                 }
-                const int64_t start_period = FloorDivide(int64_t(group.start) - int64_t(first_halving) + post_halving, funding_period);
-                const int64_t end_period = FloorDivide(int64_t(group.end - 1) - int64_t(first_halving) + post_halving, funding_period);
+                const int64_t start_period = address_period(group.start);
+                const int64_t end_period = address_period(group.end - 1);
                 if (start_period > end_period ||
                     uint64_t(recipients.size()) < uint64_t(end_period - start_period + 1))
                     throw WireError("funding recipient table does not cover its stream range");
@@ -336,6 +349,7 @@ struct Profile {
         const UniValue& consensus = Field(profile.document, "consensus");
         std::set<std::string> consensus_keys = {"activations", "exceptions", "genesis", "pow", "subsidy"};
         if (consensus.exists("orchardRestrictionStart")) consensus_keys.insert("orchardRestrictionStart");
+        if (consensus.exists("nu7")) consensus_keys.insert("nu7");
         RequireKeys(consensus, consensus_keys);
         const UniValue& genesis = Field(consensus, "genesis");
         RequireKeys(genesis, {"blockHash", "emptySaplingFrontier", "emptySaplingRoot", "emptySproutFrontier", "emptySproutRoot", "rawHex", "rawSha256"});
@@ -382,6 +396,16 @@ struct Profile {
         const bool supports_nu6_2 = later_scheduled[2];
         const bool supports_nu6_3 = later_scheduled[3];
         const bool supports_nu7 = later_scheduled[4];
+        uint32_t selected_nu7_height = 0;
+        if (consensus.exists("nu7") && !Field(consensus, "nu7").isNull()) {
+            if (!supports_nu7) throw WireError("NU7 parameters require an activation height");
+            const UniValue& nu7 = Field(consensus, "nu7");
+            RequireKeys(nu7, {"initialNsmValueBalance", "nsmReissuanceHeight"});
+            selected_nu7_height = later_heights[4];
+            (void)Natural(Field(nu7, "initialNsmValueBalance"), "nu7.initialNsmValueBalance", 2100000000000000LL);
+            if (Natural(Field(nu7, "nsmReissuanceHeight"), "nu7.nsmReissuanceHeight", 499999999) < selected_nu7_height)
+                throw WireError("NSM reissuance precedes NU7 activation");
+        }
         if (supports_nu5 != supports_nu6) throw WireError("NU5 requires a later NU6 stopping height");
         if (profile.Mainnet()) {
             if (!supports_nu6_1 || !supports_nu6_2 || !supports_nu6_3 || !supports_nu7)
@@ -437,7 +461,7 @@ struct Profile {
             if (String(Field(founder, "address"), "founder.address").empty()) throw WireError("founder address is empty");
             (void)HexBytes(Field(founder, "scriptPubKey"), "founder.scriptPubKey", 10000, false);
         }
-        CheckFundingStreams(subsidy, activations, funding_period, slow_start, pre_halving, post_halving);
+        CheckFundingStreams(subsidy, activations, funding_period, slow_start, pre_halving, post_halving, selected_nu7_height);
         const UniValue& exceptions = Field(consensus, "exceptions");
         RequireKeys(exceptions, {"localFutureSeconds", "mtpFutureFirstHeight", "mtpFutureSeconds", "sproutBalanceCheckpoint", "zip209Enabled"});
         if (Natural(Field(exceptions, "localFutureSeconds"), "exceptions.localFutureSeconds", UINT32_MAX) != 7200 ||

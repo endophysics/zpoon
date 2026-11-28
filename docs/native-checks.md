@@ -204,6 +204,53 @@ a V6 mixed transfer with nonzero fees, and History V3 transaction counts
 distinct from action counts. At H480 it requires both NU7 raw refusals,
 with zero jobs and unchanged state even for a false coinbase height.
 
+### NU7 opt-in boundary
+
+The historical NU7 profiles are explicit opt-ins; the `configured-regtest-nu7`
+selector is a fixture name, not an assertion that its selected network is
+Regtest or that it proves public ancestry. The profile's network, activation
+parameters, and prefix are observed independently. First compare the source
+policy observer with pinned Zebra at selected NU7 landmarks; this profile's
+activation and reissuance heights are 480 and 600:
+
+```sh
+profile=profiles/configured-regtest-nu7.json
+prefix="$INPUTS/corpora/nu63/prefix.index.jsonl"
+lean/.lake/build/bin/historical_policy_observer "$profile" --heights 480
+"$target/historical-canopy-reference" --observe-policy "$profile" --heights 480 --prefix-index "$prefix"
+lean/.lake/build/bin/historical_policy_observer "$profile" --heights 599,600,601,749,750 --stored-nsm-reserve 1
+"$target/historical-canopy-reference" --observe-policy "$profile" --heights 599,600,601,749,750 \
+  --prefix-index "$prefix" --stored-nsm-reserve 1
+```
+
+The H480 query derives the activation seed from a stored zero. Later
+queries near reissuance supply a reserve explicitly; they do not prove
+that any public predecessor has that balance.
+
+Generate each corpus from its own checked predecessor with a fresh state
+directory. The primary retains H0–479; the live-funding lane retains H0–411
+and generates different ancestry from H412.
+
+```sh
+"$target/historical-nu5-fixture" --profile "$profile" \
+  --canopy-profile profiles/configured-regtest-nu63.json --canopy-corpus "$INPUTS/corpora/nu63" \
+  --output "$INPUTS/corpora/nu7" --state-dir "$INPUTS/nu7-fixture-state"
+"$target/historical-nu5-fixture" --profile profiles/configured-regtest-nu7-funding.json \
+  --canopy-profile profiles/configured-regtest-nu61.json --canopy-corpus "$INPUTS/corpora/nu61" \
+  --output "$INPUTS/corpora/nu7-funding" --state-dir "$INPUTS/nu7-funding-fixture-state"
+```
+
+Both named integration profiles perform cold replay, rejection/repair and
+full-state comparison. Do not substitute one lane's prefix or state
+directory for the other.
+
+The native boundary additionally has direct tests
+`public_nu7_parameters_match_zebra_and_independent_integer_crossovers`,
+`mainnet_nu7_funding_rotation_uses_actual_direct_p2pkh_recipients`, and
+`configured_nu7_is_testnet_not_regtest_and_rejects_invalid_nsm_inputs`.
+They establish parameter and recipient arithmetic only under their explicit
+premises; none authenticates public history.
+
 H425 remains V6 Sapling output-only. H426 extends that note's accepted tree,
 and H429 spends the H425 note with genuine Sapling authorization (one spend
 proof and two padded output proofs). The known-anchor control reuses that
@@ -242,14 +289,26 @@ with the sealed corpus under `$INPUTS/corpora/nu63` and the digest shown in
 the capsule. The capsule intentionally contains neither a complete corpus
 nor an entire runtime directory.
 
+NU7 has a distinct export and verification format. It includes selected
+activation, fee, reissuance, funding, reject/repair, and isolated native
+mutation frames from the current bounded result:
+
+```sh
+python3 -B tools/historical_review_capsule.py export-nu7 "$RUN/observations.json" "$NU7_CAPSULE"
+python3 -B tools/historical_review_capsule.py verify-nu7 "$NU7_CAPSULE" \
+  --expected-manifest-sha256 "$NU7_CAPSULE_MANIFEST_SHA256"
+```
+
 The production Mainnet initializer compares funding below H3,543,405,
 including recipient rotations at H3,461,400, H3,496,400, and H3,531,400.
 Changes solely beyond the supported interval remain distinct from
 malformed in-interval profiles. Public deployment and funding checks do
 not replay public ancestry.
 
-For native iteration use `verify --suite integration --profile configured-offline-nu7`
-or one named profile. The full bounded suite includes genuine proofs and PoW, but
+For native iteration use `verify --suite integration --profile configured-regtest-nu7`
+or `configured-regtest-nu7-funding`; `configured-offline-nu7` remains a
+separate supplied-parent mode. The full bounded suite includes genuine proofs
+and PoW, but
 never runs the long Mainnet replay. Observations use a fresh directory beneath
 `artifacts/verification/` by default; use `--run-dir` to choose another location.
 Catalog queries, `config check`, and `docs --check` also work from a complete

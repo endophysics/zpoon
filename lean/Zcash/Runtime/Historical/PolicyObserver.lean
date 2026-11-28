@@ -8,7 +8,7 @@ open Lean Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Validation.Hi
 private def eraLabel : Era → String
   | .sprout => "sprout" | .overwinter => "overwinter" | .sapling => "sapling" | .blossom => "blossom"
   | .heartwood => "heartwood" | .canopy => "canopy" | .nu5 => "nu5" | .nu6 => "nu6"
-  | .nu6_1 => "nu6_1" | .nu6_2 => "nu6_2" | .nu6_3 => "nu6_3" | .unsupportedNu7 => "nu7"
+  | .nu6_1 => "nu6_1" | .nu6_2 => "nu6_2" | .nu6_3 => "nu6_3" | .nu7 | .unsupportedNu7 => "nu7"
 
 private def circuitLabel : Zcash.Pools.Orchard.Historical.CircuitRevision → String
   | .insecurePreNu62 => "InsecurePreNu6_2"
@@ -16,7 +16,7 @@ private def circuitLabel : Zcash.Pools.Orchard.Historical.CircuitRevision → St
   | .postNu63 => "PostNu6_3"
 
 private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus : Consensus)
-    (height : Nat) (subsidy deferred fees transparent sapling orchard : Int) : Json := Id.run do
+    (height : Nat) (parentReserve subsidy deferred fees transparent sapling orchard : Int) : Json := Id.run do
   let feeInRange := moneyRange consensus fees
   let inputInRange := feeInRange && moneyRange consensus transparent &&
     signedMoneyRange consensus sapling && signedMoneyRange consensus orchard
@@ -33,7 +33,7 @@ private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus :
       enableSpends := false, enableOutputs := true, valueBalance := orchard,
       anchor := 0, actions := [⟨0, 0⟩], proofLength := 0 } }
   let derived := if inputInRange then coinbaseOutputValue consensus coinbase else none
-  let checked := derived.bind fun value => checkedCoinbaseClaim rules consensus height value fees
+  let checked := derived.bind fun value => checkedCoinbaseClaim rules consensus height value fees parentReserve
   let (stage, kind) :=
     if !inputInRange then ("input_construction", "amount_domain")
     else if derived.isNone then ("derived_value", "rejected")
@@ -44,7 +44,8 @@ private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus :
   return Json.mkObj [
     ("fees", fees), ("coinbaseValue", toJson derived),
     ("claimedInRange", derived.any fun value => (checkedSignedAdd consensus value deferred).isSome),
-    ("availableInRange", (checkedAdd consensus subsidy fees).isSome),
+    ("availableInRange", (checkedNsmAccounting rules consensus height fees parentReserve).any
+      fun result => (checkedAdd consensus subsidy result.2.minerFees).isSome),
     ("feeInRange", feeInRange),
     ("input", Json.mkObj [
       ("kind", if sapling == 0 && orchard == 0 then "transparent_only" else "signed_shielded_components"),
@@ -55,7 +56,7 @@ private def claim (rules : Zcash.Accounting.Historical.RewardRules) (consensus :
       ("origin", "Zcash.Validation.Historical.coinbaseOutputValue -> checkedCoinbaseClaim"),
       ("stage", stage), ("kind", kind)])]
 
-private def observation (consensus : Consensus) (height : Nat) : Except String Json := do
+private def observation (consensus : Consensus) (storedReserve : Option Int) (height : Nat) : Except String Json := do
   let (era, selected) ← match selectAt consensus ⟨⟨height - 1⟩, height⟩ with
     | .selected policy => pure (policy.era, some policy)
     | .unsupportedNu7 => pure (.unsupportedNu7, none)
@@ -80,14 +81,20 @@ private def observation (consensus : Consensus) (height : Nat) : Except String J
     ("orchardCanonicalProofs", selected.any Policy.orchardCanonicalProofs),
     ("historyReset", selected.any fun p => p.history.reset)]
   if !supported then return Json.mkObj identity
-  let subsidy := blockSubsidy rules.emission consensus.subsidy height
-  let deferred := deferredContribution rules consensus height
-  let deferredNet := deferredNetChange rules consensus height
+  if consensus.nu7.any (fun p => height ≥ p.nsmReissuanceHeight) && storedReserve.isNone then
+    throw s!"height {height} requires an explicit --stored-nsm-reserve"
+  let parentReserve := storedReserve.getD 0
+  let scheduled := blockSubsidy rules.emission consensus.subsidy height
+  let (subsidy, change) ← match checkedNsmAccounting rules consensus height 0 parentReserve with
+    | some result => pure result
+    | none => throw s!"invalid supplied parent reserve at {height}"
+  let deferred := deferredContribution rules consensus height subsidy
+  let deferredNet := deferredNetChange rules consensus height subsidy
   let lockboxDisbursements := (scheduledLockboxDisbursements consensus height).map fun disbursement =>
     Json.mkObj [("address", disbursement.address),
       ("scriptPubKey", Protocol.hexOfBytes disbursement.scriptPubKey), ("value", disbursement.value)]
   let claimable := subsidy - deferredNet
-  let observeClaim := claim rules consensus height subsidy deferredNet
+  let observeClaim := claim rules consensus height parentReserve subsidy deferredNet
   let baseClaims : List (String × Json) := [
     ("zeroFees", observeClaim 0 claimable 0 0),
     ("nonzeroFees", observeClaim 1 (claimable + 1) 0 0),
@@ -107,7 +114,7 @@ private def observation (consensus : Consensus) (height : Nat) : Except String J
     ("derivedOverflowThenCancel", observeClaim 0 consensus.subsidy.maxMoney (-1) 1)]
     else []
   let funding := (consensus.subsidy.fundingStreams.toList.mergeSort (fun a b => a.id ≤ b.id)).filterMap fun stream => do
-    let obligation ← activeFundingObligation rules consensus height stream
+    let obligation ← activeFundingObligation rules consensus height subsidy stream
     let (index, address, script) := match obligation.recipient with
       | .deferred => (Json.null, Json.null, Json.null)
       | .direct address => (toJson (fundingPeriodIndex consensus stream height), toJson address.encoded,
@@ -115,27 +122,37 @@ private def observation (consensus : Consensus) (height : Nat) : Except String J
     pure (Json.mkObj [("id", stream.id), ("startHeight", stream.startHeight), ("endHeight", stream.endHeight),
       ("numerator", stream.numerator), ("denominator", stream.denominator), ("index", index),
       ("encoded", address), ("scriptPubKey", script), ("value", obligation.value), ("roundedAt107", fundingShare 107 stream)])
+  let reserveMetadata := if era == .nu7 then [
+      ("totalSubsidy", toJson subsidy), ("parentStoredNsmValueBalance", toJson parentReserve),
+      ("nextNsmValueBalanceWithoutFees", toJson change.childReserve)] else []
   return Json.mkObj (identity ++ [("halving", toJson (halving rules.emission consensus.subsidy height)),
-    ("subsidy", subsidy), ("funding", toJson funding), ("deferred", deferred),
+    ("subsidy", scheduled), ("funding", toJson funding), ("deferred", deferred),
     ("lockboxDisbursements", toJson lockboxDisbursements), ("deferredNetChange", deferredNet),
-    ("claimCases", Json.mkObj claimCases), ("claimProjectionCases", Json.mkObj projections)])
+    ("claimCases", Json.mkObj claimCases), ("claimProjectionCases", Json.mkObj projections)] ++ reserveMetadata)
 
-private def readReport (document : String) (heights : String) : Except String Json := do
+private def readReport (document heights : String) (storedReserve : Option Int) : Except String Json := do
   let consensus ← Protocol.decodeConsensus (← (← Json.parse document).getObjVal? "consensus")
   let heights ← (heights.splitOn ",").mapM fun height =>
     match height.toNat? with
     | some value => pure value
     | none => throw s!"invalid observation height: {height}"
-  let rows ← heights.mapM (observation consensus)
+  let rows ← heights.mapM (observation consensus storedReserve)
   return Json.mkObj [("schemaVersion", toJson (4 : Nat)), ("outcome", "ok"), ("observations", toJson rows)]
 
 def run (args : List String) : IO UInt32 := do
-  match args with
-  | [profile, "--heights", heights] =>
-    match readReport (← IO.FS.readFile profile) heights with
+  let observe (profile heights : String) (storedReserve : Option Int) : IO UInt32 := do
+    match readReport (← IO.FS.readFile profile) heights storedReserve with
     | .ok result => IO.println (Json.compress result); return 0
     | .error problem => IO.eprintln problem; return 1
-  | _ => IO.eprintln "historical_policy_observer PROFILE --heights H,H,..."; return 2
+  match args with
+  | [profile, "--heights", heights] => observe profile heights none
+  | [profile, "--heights", heights, "--stored-nsm-reserve", reserve] =>
+    match reserve.toInt? with
+    | some value => observe profile heights (some value)
+    | none => IO.eprintln "invalid --stored-nsm-reserve"; return 2
+  | _ =>
+    IO.eprintln "historical_policy_observer PROFILE --heights H,H,... [--stored-nsm-reserve ZAT]"
+    return 2
 
 end Zcash.Runtime.Historical.PolicyObserver
 

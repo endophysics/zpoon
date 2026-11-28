@@ -16,6 +16,9 @@ class SourceTracker {
     std::map<std::string, uint256> sapling_anchors;
     CAmount transparent_pool = 0;
 
+    // Historical snapshot comparison retains the NU7 102-header difficulty window
+    // and its 11-header MTP context from genesis, before either rule is active.
+    static const size_t kHistoricalHeaderCapacity = 102 + 11;
     template <typename Tree>
     static std::vector<unsigned char> Frontier(const Tree& tree) {
         CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -70,7 +73,7 @@ public:
         transparent_pool += delta;
         prefix.push_back({height, block.GetHash().GetHex(), raw_sha256});
         headers.push_back({block.GetHash().GetHex(), block.nTime, block.nBits});
-        if (headers.size() > 28) headers.erase(headers.begin());
+        if (headers.size() > kHistoricalHeaderCapacity) headers.erase(headers.begin());
         if (height != 0) for (const CTransaction& tx : block.vtx) {
             CCoins current;
             if (pcoinsTip->GetCoins(tx.GetHash(), current) && !current.IsPruned()) transactions.emplace(tx.GetHash().GetHex(), tx.GetHash());
@@ -107,8 +110,10 @@ public:
         state.pushKV("saplingLeafCount", Number(static_cast<uint64_t>(sapling.size()))); state.pushKV("saplingValueBalance", Number(static_cast<int64_t>(*tip->nChainSaplingValue)));
         state.pushKV("transparentValueBalance", Number(static_cast<int64_t>(transparent_pool)));
         state.pushKV("deferredValueBalance", Number(0));
+        // This zcashd source lane predates NU7, so its logical reserve is always zero.
+        state.pushKV("nsmValueBalance", Number(0));
         state.pushKV("history", history);
-        UniValue inactive(UniValue::VARR); inactive.push_back("orchard"); inactive.push_back("ironwood"); inactive.push_back("nsm"); state.pushKV("inactiveComponents", inactive);
+        UniValue inactive(UniValue::VARR); inactive.push_back("orchard"); inactive.push_back("ironwood"); state.pushKV("inactiveComponents", inactive);
         UniValue begin = Reply("snapshot_begin"); begin.pushKV("state", state); std::cout << begin.write() << '\n';
         UniValue counts(UniValue::VOBJ);
         { Pages pages("headers"); for (const Header& h : headers) { UniValue entry(UniValue::VOBJ); entry.pushKV("hash", h.hash); entry.pushKV("time", Number(h.time)); entry.pushKV("nBits", Number(h.bits)); pages.Push(entry); } counts.pushKV("headers", Number(pages.Finish())); }

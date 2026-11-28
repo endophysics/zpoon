@@ -98,6 +98,75 @@ impl Archive {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Nu7Landmark {
+    name: &'static str,
+    height: u32,
+}
+
+fn nu7_landmarks(profile: &LoadedProfile, last: u32) -> Result<Vec<Nu7Landmark>> {
+    if !historical_corpus::supports_nu7(profile) {
+        return Ok(Vec::new());
+    }
+    let activation = profile.document.consensus.activations.nu7.context("NU7 landmark activation missing")?;
+    if last < activation {
+        return Ok(Vec::new());
+    }
+    let reissuance = profile.document.consensus.nu7.as_ref()
+        .context("NU7 landmark parameters missing")?.nsm_reissuance_height;
+    let mut landmarks = vec![
+        Nu7Landmark { name: "pre-activation", height: activation.checked_sub(1).context("NU7 activation has no parent")? },
+        Nu7Landmark { name: "activation", height: activation },
+        Nu7Landmark { name: "post-activation", height: activation.checked_add(1).context("NU7 activation height overflow")? },
+        Nu7Landmark { name: "reissuance", height: reissuance },
+    ];
+    match profile.document.profile_id.as_str() {
+        "configured-regtest-nu7" => {
+            ensure!(activation == 480 && reissuance == 600,
+                "configured NU7 primary landmarks differ from the checked profile");
+            if last >= 750 {
+                landmarks.push(Nu7Landmark { name: "halving", height: 750 });
+            }
+        }
+        "configured-regtest-nu7-funding" => {
+            ensure!(activation == 480 && reissuance == 486,
+                "configured NU7 funding landmarks differ from the checked profile");
+            if last >= 498 {
+                landmarks.push(Nu7Landmark { name: "recipient-rotation", height: 498 });
+            }
+            if last >= 506 {
+                landmarks.push(Nu7Landmark { name: "funding-end", height: 506 });
+            }
+        }
+        _ => {}
+    }
+    landmarks.push(Nu7Landmark { name: "terminal", height: last });
+    landmarks.sort_by_key(|landmark| landmark.height);
+    landmarks.dedup_by_key(|landmark| landmark.height);
+    Ok(landmarks)
+}
+
+fn nu7_extra_snapshot_height(profile: &LoadedProfile) -> Option<u32> {
+    historical_corpus::supports_nu7(profile)
+        .then(|| profile.document.consensus.activations.nu7.and_then(|height| height.checked_sub(2)))
+        .flatten()
+}
+
+fn nu7_block_role(profile: &LoadedProfile, height: u32) -> Option<&'static str> {
+    if !historical_corpus::supports_nu7(profile) {
+        return None;
+    }
+    if profile.document.consensus.activations.nu7 == Some(height) {
+        Some("activation")
+    } else if profile.document.consensus.nu7.as_ref()
+        .is_some_and(|parameters| parameters.nsm_reissuance_height == height)
+    {
+        Some("reissuance")
+    } else {
+        None
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RawRequest<'a> { schema_version: u32, command: &'static str, raw_block: &'a str }
@@ -123,7 +192,7 @@ struct InitializeRequest<'a> {
 const INITIALIZE_FIELDS: [&str; 8] = [
     "schemaVersion", "command", "profileId", "profileSha256", "consensus", "zebraCompatible", "block", "receipt",
 ];
-const CONSENSUS_FIELDS: [&str; 6] = ["genesis", "activations", "pow", "subsidy", "exceptions", "orchardRestrictionStart"];
+const CONSENSUS_FIELDS: [&str; 7] = ["genesis", "activations", "pow", "subsidy", "exceptions", "orchardRestrictionStart", "nu7"];
 const GENESIS_FIELDS: [&str; 7] = [
     "blockHash", "rawSha256", "rawHex", "emptySproutRoot", "emptySproutFrontier",
     "emptySaplingRoot", "emptySaplingFrontier",
@@ -144,6 +213,7 @@ const EXCEPTION_FIELDS: [&str; 5] = [
     "localFutureSeconds", "mtpFutureFirstHeight", "mtpFutureSeconds", "zip209Enabled",
     "sproutBalanceCheckpoint",
 ];
+const NU7_FIELDS: [&str; 2] = ["initialNsmValueBalance", "nsmReissuanceHeight"];
 const BLOCK_FIELDS: [&str; 10] = [
     "rawSha256", "hash", "parentHash", "version", "time", "nBits", "merkleRoot", "commitment",
     "rawSize", "transactions",
@@ -219,15 +289,26 @@ pub(crate) fn validate_operational_transport_response(response: &Value) -> Resul
 }
 
 fn validate_consensus_layout(consensus: &Value, profile: &LoadedProfile) -> Result<()> {
-    let consensus_fields = if consensus.get("orchardRestrictionStart").is_some() {
-        &CONSENSUS_FIELDS[..]
-    } else {
-        &CONSENSUS_FIELDS[..5]
-    };
-    let consensus = exact_object(consensus, consensus_fields, "initialize consensus")?;
+    let mut consensus_fields = CONSENSUS_FIELDS[..5].to_vec();
+    if consensus.get("orchardRestrictionStart").is_some() {
+        consensus_fields.push("orchardRestrictionStart");
+    }
+    if consensus.get("nu7").is_some() {
+        consensus_fields.push("nu7");
+    }
+    let consensus = exact_object(consensus, &consensus_fields, "initialize consensus")?;
     if let Some(start) = consensus.get("orchardRestrictionStart") {
         ensure!(start.as_u64().and_then(|height| u32::try_from(height).ok()).is_some(),
             "initialize Orchard restriction start is not a u32");
+    }
+    if let Some(nu7) = consensus.get("nu7") {
+        let nu7 = exact_object(nu7, &NU7_FIELDS, "initialize NU7 parameters")?;
+        ensure!(
+            nu7.get("initialNsmValueBalance").and_then(Value::as_i64).is_some()
+                && nu7.get("nsmReissuanceHeight").and_then(Value::as_u64)
+                    .and_then(|height| u32::try_from(height).ok()).is_some(),
+            "initialize NU7 parameters have the wrong JSON types"
+        );
     }
     let genesis = exact_object(consensus.get("genesis").context("consensus lacks genesis")?, &GENESIS_FIELDS, "initialize genesis")?;
     ensure!(GENESIS_FIELDS.iter().all(|field| genesis.get(*field).and_then(Value::as_str).is_some()), "initialize genesis has a non-string field");
@@ -343,6 +424,14 @@ pub(crate) struct Decision {
     pub(crate) receipts: Vec<Value>,
 }
 
+struct ControlRepair {
+    name: String,
+    target: String,
+    parent_height: u32,
+    parent_hash: String,
+    negative_raw_sha256: String,
+}
+
 pub(crate) struct Candidate {
     pub(crate) primitives: Session,
     legacy_primitives: Session,
@@ -374,14 +463,22 @@ impl Candidate {
             &args, &options.root, options.deadline, options.measure_io)?;
         let response = hello(&mut session, profile, ZEBRA_PIN)?;
         let capabilities = response.get("capabilities").context("modern provider capabilities missing")?;
+        let nu7 = historical_corpus::supports_nu7(profile);
         ensure!(capabilities.get("granularPrimitives").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu5").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6_1").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6_2").and_then(Value::as_bool) == Some(true)
             && capabilities.get("nu6_3").and_then(Value::as_bool) == Some(true)
-            && capabilities.get("v6").and_then(Value::as_bool) == Some(true),
+            && capabilities.get("v6").and_then(Value::as_bool) == Some(true)
+            && capabilities.get("nu7").and_then(Value::as_bool) == Some(nu7)
+            && capabilities.get("nu7V4Eligible").and_then(Value::as_bool) == Some(false)
+            && capabilities.get("nu7V5Eligible").and_then(Value::as_bool) == Some(nu7)
+            && capabilities.get("nu7V6Eligible").and_then(Value::as_bool) == Some(nu7),
             "incorrect modern primitive provider");
+        require_u64(capabilities, "nu7BranchId", 0x7719_0ad9)?;
+        require_string(capabilities, "nu7HistoryVersion", "V3")?;
+        require_string(capabilities, "nu7ActionCircuit", "PostNu6_3")?;
         ensure!(capabilities.get("orchardCircuit").is_none(),
             "modern primitive provider exposes obsolete singular Orchard circuit capability");
         require_exact_string_array(capabilities, "orchardCircuits",
@@ -696,8 +793,9 @@ pub(crate) fn execute(mut options:Options)->Result<()> {
         corpus.retain_metadata(&archive.input_root())?;
         let last=options.stop_height.unwrap_or(corpus.manifest.last_height);
         ensure!(last<=corpus.manifest.last_height,"requested replay endpoint is outside declared history");
-        ensure!(profile.document.consensus.activations.nu7.is_none_or(|height| last < height),
-            "historical replay endpoint activates unsupported NU7");
+        ensure!(historical_corpus::supports_nu7(&profile)
+            || profile.document.consensus.activations.nu7.is_none_or(|height| last < height),
+            "historical replay endpoint activates a NU7 deployment with no explicit NU7 parameters");
         if profile.document.consensus.activations.nu5.is_some_and(|height| last >= height) {
             ensure!(profile.document.network.zebra_compatible && options.canopy_adapter.is_some(),
                 "NU5+ requires both pinned modern primitives and the continuous Zebra reference");
@@ -713,17 +811,25 @@ pub(crate) fn execute(mut options:Options)->Result<()> {
         }
         archive.record(&json!({"kind":"start","schemaVersion":2,"profileId":profile.document.profile_id,
             "profileSha256":profile.sha256,"requestedLastHeight":last,"qualification":options.qualification,
+            "nu7Enabled":historical_corpus::supports_nu7(&profile),
             "publicMainnet":profile.document.network.kind==NetworkKind::Mainnet,"identities":identity}))?;
         if receipt_replay {
             crate::historical_fuzz::receipt_controls(&options,&mut archive,&profile,&corpus,&mut progress)?;
         } else {
-            run_lane(&options,&mut archive,&profile,&corpus,"primary",last,true,&mut progress)?;
+            let primary_snapshots = run_lane(&options,&mut archive,&profile,&corpus,"primary",last,true,None,&mut progress)?;
             if options.qualification {
-                let interrupted=profile.document.consensus.activations.sapling.context("Sapling absent from qualification")?.saturating_sub(1);
-                run_lane(&options,&mut archive,&profile,&corpus,"interrupted",interrupted,false,&mut progress)?;
-                run_lane(&options,&mut archive,&profile,&corpus,"resumed",last,false,&mut progress)?;
-                archive.record(&json!({"kind":"interruption_resume","interruptedHeight":interrupted,
-                    "resumedThrough":last,"method":"new workers independently replay original genesis and retained bytes; no imported state"}))?;
+                if historical_corpus::supports_nu7(&profile)
+                    && profile.document.network.kind == NetworkKind::ConfiguredRegtest
+                    && profile.document.consensus.activations.nu7.is_some_and(|height| last >= height)
+                {
+                    run_lane(&options,&mut archive,&profile,&corpus,"cold",last,false,Some(&primary_snapshots),&mut progress)?;
+                } else {
+                    let interrupted=profile.document.consensus.activations.sapling.context("Sapling absent from qualification")?.saturating_sub(1);
+                    run_lane(&options,&mut archive,&profile,&corpus,"interrupted",interrupted,false,None,&mut progress)?;
+                    run_lane(&options,&mut archive,&profile,&corpus,"resumed",last,false,None,&mut progress)?;
+                    archive.record(&json!({"kind":"interruption_resume","interruptedHeight":interrupted,
+                        "resumedThrough":last,"method":"new workers independently replay original genesis and retained bytes; no imported state"}))?;
+                }
                 crate::historical_fuzz::receipt_controls(&options,&mut archive,&profile,&corpus,&mut progress)?;
             }
         }
@@ -773,8 +879,10 @@ pub(crate) fn execute(mut options:Options)->Result<()> {
 }
 
 fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:&Corpus,lane:&str,last:u32,
-    controls:bool,progress:&mut Progress)->Result<()> {
+    controls:bool,cold_expected:Option<&BTreeMap<u32, Value>>,progress:&mut Progress)->Result<BTreeMap<u32, Value>> {
     progress.lane=lane.to_owned();progress.last_agreed_height=None;progress.control=None;progress.phase="startup".to_owned();
+    let landmarks = nu7_landmarks(profile, last)?;
+    let mut landmark_snapshots = BTreeMap::new();
     let mut index=corpus.index()?;
     let genesis=index.next()?.context("corpus has no genesis")?;
     let genesis_raw=corpus.raw(&genesis.path,&genesis.raw_sha256)?;
@@ -782,15 +890,16 @@ fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:
     historical_corpus::retain_raw(&archive.input_root(),&genesis.path,&genesis_raw)?;
     let mut live=Live::start(options,archive,profile,lane)?;
     progress.last_agreed_height=Some(0);progress.attempted_height=Some(0);
-    archive.record(&json!({"kind":"genesis","lane":lane,"height":0,"blockHash":genesis.block_hash,"rawSha256":genesis.raw_sha256}))?;
-    compare_prefix_state(archive,&mut live,lane,0,progress)?;
+    archive.record(&json!({"kind":"genesis","lane":lane,"height":0,"blockHash":genesis.block_hash,
+        "rawSha256":genesis.raw_sha256,"genesisDerived":true,"snapshotImport":false}))?;
+    let _ = compare_prefix_state(archive,&mut live,lane,0,progress)?;
     record_io_sample(archive,&live,&genesis)?;
     let mut parent=genesis;
     while parent.height<last {
         if profile.document.consensus.activations.canopy==parent.height.checked_add(1) {
             progress.phase="canopy_bootstrap".to_owned();
             live.start_canopy(options,archive,profile,lane,parent.height)?;
-            if live.canopy.is_some(){compare_state_discard(archive,&mut live,lane,parent.height,"handoff_parent",progress)?;}
+            if live.canopy.is_some(){let _ = compare_state_discard(archive,&mut live,lane,parent.height,"handoff_parent",progress)?;}
         }
         if profile.document.consensus.activations.nu5==parent.height.checked_add(1) {
             progress.phase="modern_provider_handoff".to_owned();
@@ -800,7 +909,11 @@ fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:
             progress.phase="nu6_continuous_provider".to_owned();
             live.enter_nu6(archive,lane,&parent)?;
         }
-        if controls { run_controls(options,archive,profile,corpus,&mut live,lane,&parent,progress)?; }
+        let repairs = if controls {
+            run_controls(options,archive,profile,corpus,&mut live,lane,&parent,progress)?
+        } else {
+            Vec::new()
+        };
         let row=index.next()?.context("historical input ended before requested height")?;
         progress.control=None;progress.attempted_height=Some(row.height);progress.raw_sha256=Some(row.raw_sha256.clone());
         progress.phase="retaining_original_raw".to_owned();
@@ -832,16 +945,49 @@ fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:
         let ledger_observation = (!options.measure_io && accepted.is_ok() && live.candidate.modern_primitives.is_some())
             .then(|| accepted_ledger_observation(&candidate))
             .transpose()?;
+        let repair_response = candidate.response.clone();
+        let repair_receipts = candidate.receipts.clone();
+        let repair_references = references.clone();
         if !options.measure_io || accepted.is_err() {
-            archive.record(&json!({"kind":"block","lane":lane,"height":row.height,"parentHeight":parent.height,
+            let mut event = json!({"kind":"block","lane":lane,"height":row.height,"parentHeight":parent.height,
+                "parentHash":parent.block_hash,
                 "blockHash":row.block_hash,"rawSha256":row.raw_sha256,"era":profile.document.consensus.activations.era_at(row.height),
                 "candidate":candidate,"references":references,"acceptedLedgerObservation":ledger_observation,
-                "legacyFullOraclePresent":live.legacy.is_some(),"canopyFullCommitPresent":live.canopy.is_some()}))?;
+                "legacyFullOraclePresent":live.legacy.is_some(),"canopyFullCommitPresent":live.canopy.is_some()});
+            if let Some(role) = nu7_block_role(profile, row.height) {
+                event["reviewCapsuleRole"] = json!(role);
+            }
+            archive.record(&event)?;
         }
         accepted?;
+        for repair in repairs {
+            archive.record(&json!({"kind":"nu7_control_repair","reviewCapsuleRole":"repair","lane":lane,
+                "control":repair.name,"target":repair.target,"parentHeight":repair.parent_height,
+                "negativeRawSha256":repair.negative_raw_sha256,"negativeParentHash":repair.parent_hash,
+                "healthyOriginal":{"height":row.height,"parentHash":parent.block_hash,"blockHash":row.block_hash,
+                    "rawSha256":row.raw_sha256},"acceptedCandidateResponse":repair_response,
+                "acceptedPrimitiveReceipts":repair_receipts,"references":repair_references,
+                "acceptedStateUnchanged":true,"actualOriginalRepair":true}))?;
+        }
         progress.last_agreed_height=Some(row.height);progress.phase="accepted".to_owned();
-        if corpus.manifest.selected_snapshots.binary_search(&row.height).is_ok() || row.height==last {
-            compare_prefix_state(archive,&mut live,lane,row.height,progress)?;
+        if corpus.manifest.selected_snapshots.binary_search(&row.height).is_ok() || row.height==last
+            || nu7_extra_snapshot_height(profile) == Some(row.height)
+            || landmarks.iter().any(|landmark| landmark.height == row.height)
+        {
+            if let Some(snapshot) = compare_prefix_state(archive,&mut live,lane,row.height,progress)? {
+                if let Some(landmark) = landmarks.iter().find(|landmark| landmark.height == row.height) {
+                    let candidate_snapshot = snapshot.receipt();
+                    if let Some(primary) = cold_expected.and_then(|snapshots| snapshots.get(&row.height)) {
+                        ensure!(primary == &candidate_snapshot,
+                            "cold replay candidate snapshot differs from the primary at {}", landmark.name);
+                        archive.record(&json!({"kind":"nu7_cold_replay","lane":lane,"profileId":profile.document.profile_id,
+                            "profileSha256":profile.sha256,"landmark":landmark.name,"height":row.height,
+                            "primaryCandidateSnapshot":primary,"coldCandidateSnapshot":candidate_snapshot,
+                            "candidateGenesisDerived":true,"referenceGenesisDerived":true,"snapshotImport":false}))?;
+                    }
+                    landmark_snapshots.insert(row.height, candidate_snapshot);
+                }
+            }
         }
         if row.height % 1000 == 0 || row.height == last { record_io_sample(archive,&live,&row)?; }
         if profile.document.consensus.activations.sapling.and_then(|height|height.checked_add(1))==Some(row.height) {
@@ -857,10 +1003,17 @@ fn run_lane(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:
         if corpus.controls.contains_key(&parent.height) && profile.document.consensus.activations.nu5==parent.height.checked_add(1) {
             live.start_modern(options,archive,profile,lane,&parent)?;
         }
-        run_controls(options,archive,profile,corpus,&mut live,lane,&parent,progress)?;
+        let terminal_repairs = run_controls(options,archive,profile,corpus,&mut live,lane,&parent,progress)?;
+        ensure!(terminal_repairs.is_empty(), "terminal NU7 controls have no healthy original repair");
         crate::historical_fuzz::replay_retained(options,archive,profile,corpus,&mut live,&parent,progress)?;
     }
-    live.close()
+    live.close()?;
+    if let Some(primary) = cold_expected {
+        ensure!(landmark_snapshots.len() == primary.len()
+            && landmark_snapshots.keys().eq(primary.keys()),
+            "cold replay omitted a required NU7 landmark");
+    }
+    Ok(landmark_snapshots)
 }
 
 fn accepted_ledger_observation(candidate: &Decision) -> Result<Value> {
@@ -899,6 +1052,7 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
         "unknown_anchor" => (Some(8), None),
         "zero_ovk" => (Some(10), None),
         "orchard_proof" | "orchard_spend_auth" | "orchard_binding" | "orchard_wrong_circuit" => (Some(11), None),
+        "transaction_version" if control.name.starts_with("nu7-") => (None, Some(("prepare", "transaction_version"))),
         "orchard_proof_length" | "transaction_version" => (None, None),
         "orchard_anchor" => (None, Some(("prepare", "unknown_anchor"))),
         "orchard_restricted" => (None, Some(("prepare", "orchard_restricted"))),
@@ -912,7 +1066,8 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
             (None, Some(("parse", "non_canonical_block"))),
         "header_equihash" | "header_pow" => (Some(0), None),
         "coinbase_plaintext_version" => (None, Some(("finalize", "coinbase"))),
-        "transaction_format" | "nu5_branch_id" | "nu6_1_branch_id" | "nu6_2_branch_id" => (None, Some(("prepare", "transaction_version"))),
+        "transaction_format" | "nu5_branch_id" | "nu6_1_branch_id" | "nu6_2_branch_id"
+            | "transaction_branch" => (None, Some(("prepare", "transaction_version"))),
         "nu6_3_branch_id" if control.name == "nu63-v5-wrong-wire-branch" => (None, Some(("prepare", "transaction_version"))),
         "nu6_3_branch_id" => (None, Some(("parse", "non_canonical_block"))),
         "expiry_height" => (None, Some(("prepare", "timing"))),
@@ -925,6 +1080,9 @@ fn require_control_target(control: &Control, candidate: &Decision) -> Result<()>
         "negative_fee" => (None, Some(("prepare", "conservation"))),
         "header_commitment" | "history_reset" | "history_carry" => (None, Some(("finalize", "commitment"))),
         "sprout_deposit_prohibition" => (None, Some(("prepare", "amount"))),
+        "miner_fees" => (None, Some(("prepare", "subsidy"))),
+        "nu7_branch_id" => (None, Some(("prepare", "transaction_version"))),
+        "shielded_action_limit" => (None, Some(("prepare", "shielded_budget"))),
         "funding_stream" => (None, Some(("finalize", "funding"))),
         target => bail!("unknown historical consensus control target {target}"),
     };
@@ -1007,8 +1165,9 @@ fn configured_coinbase_claim(projected: &Value) -> Result<u32> {
 
 
 fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,corpus:&Corpus,live:&mut Live,
-    lane:&str,parent:&PrefixEntry,progress:&mut Progress)->Result<()> {
-    let Some(controls)=corpus.controls.get(&parent.height) else{return Ok(());};
+    lane:&str,parent:&PrefixEntry,progress:&mut Progress)->Result<Vec<ControlRepair>> {
+    let Some(controls)=corpus.controls.get(&parent.height) else{return Ok(Vec::new());};
+    let mut repairs = Vec::new();
     for control in controls {
         if options.focus_control.as_ref().is_some_and(|name| name!=&control.name) { continue; }
         ensure!(control.parent_hash==parent.block_hash,"control changes its required original parent");
@@ -1063,7 +1222,7 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
         let references=live.reference(&raw_hex,false)?;
         let orchard_proof_length_diagnostics = match control.target.as_str() {
             "orchard_proof_length" => Some(proof_length_diagnostic(&candidate, &references, "orchard_proof_length")?),
-            "transaction_version" | "nu6_3_branch_id" if candidate.projection.is_none() => {
+            "nu6_3_branch_id" if candidate.projection.is_none() => {
                 let expected = if control.name == "nu63-v6-wrong-wire-branch" {
                     "io error: Orchard-protocol bundles may not be present in this transaction version under the transaction's consensus branch ID"
                 } else {
@@ -1071,6 +1230,10 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
                 };
                 ensure!(require_raw_parse_control(&candidate, &references)? == expected,
                     "V6 control did not hit the expected branch parser check");
+                None
+            }
+            "transaction_version" | "nu7_branch_id" if candidate.projection.is_none() => {
+                require_raw_parse_control(&candidate, &references)?;
                 None
             }
             "orchard_cross_address_flag" | "ironwood_reserved_flag" => {
@@ -1091,11 +1254,24 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
         };
         let ironwood_proof_length_diagnostics = (control.target == "ironwood_proof_length")
             .then(|| proof_length_diagnostic(&candidate, &references, "ironwood_proof_length")).transpose()?;
+        let mutation_response = candidate.response.clone();
+        let mutation_receipts = candidate.receipts.clone();
+        let mutation_references = references.clone();
         let mut event = json!({"kind":"consensus_control","lane":lane,"control":control,"height":row.height,
             "candidate":candidate,"references":references,"orchardProofLengthDiagnostics":orchard_proof_length_diagnostics,
             "ironwoodProofLengthDiagnostics":ironwood_proof_length_diagnostics,
             "expectedConsensusNegative":true,"observedConsensusNegative":candidate.outcome=="rejected"
                 && references.iter().any(|reference| reference.get("outcome").and_then(Value::as_str)==Some("rejected"))});
+        if historical_corpus::supports_nu7(profile) && control.name.starts_with("nu7-") {
+            let role = match control.target.as_str() {
+                "miner_fees" => "fee",
+                "funding_stream" => "funding",
+                _ => "reject",
+            };
+            event["reviewCapsuleRole"] = json!(role);
+            let block_hash = candidate.projection.as_ref().map(|block| string(block, "hash")).transpose()?;
+            event["primitiveBoundary"] = json!({"blockHash":block_hash,"receipts":candidate.receipts});
+        }
         if matches!(control.name.as_str(), "nu63-v6-sapling-known-anchor-proof-binding" | "nu63-mixed-ironwood-proof-invalid") {
             let projection = candidate.projection.as_ref().context("targeted native control lacks a raw projection")?;
             let (failure, earlier) = candidate.receipts.split_last().context("targeted native control did not prepare")?;
@@ -1115,6 +1291,15 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
         archive.record(&event)?;
         ensure!(candidate.outcome=="rejected","control{} was not a candidate consensus rejection",control.name);
         require_control_target(control, &candidate)?;
+        if control.name == "nu7-v5-old-branch-authorization" {
+            let (ordinal, failure) = candidate.receipts.iter().enumerate().find(|(_, receipt)| {
+                receipt.pointer("/job/kind").and_then(Value::as_u64) == Some(1)
+                    && receipt.pointer("/job/txIndex").and_then(Value::as_u64) == Some(2)
+                    && receipt.get("ok") == Some(&Value::Bool(false))
+            }).context("NU7 V5 old-branch control did not reach the H482 tx2 transparent authorization")?;
+            ensure!(ordinal == 4, "NU7 V5 old-branch receipt moved from its canonical job order");
+            require_string(failure, "code", "script")?;
+        }
         ensure!(references.iter().any(|response| {
             response.get("outcome").and_then(Value::as_str) == Some("rejected")
                 && response.get("stage").and_then(Value::as_str) == Some(control.source_stage.as_str())
@@ -1127,9 +1312,20 @@ fn run_controls(options:&Options,archive:&mut Archive,profile:&LoadedProfile,cor
             "control{} did not hit its declared genuine source stage",control.name);
         let after=compare_state(archive,live,lane,parent.height,&format!("{}-after",control.name))?;
         compare_snapshots(&before,&after,&archive.root.join("diagnostics").join(format!("{lane}-{}-nonmutation.json",control.name)))?;
+        if historical_corpus::supports_nu7(profile) && control.name.starts_with("nu7-") {
+            archive.record(&json!({"kind":"nu7_control_mutation","reviewCapsuleRole":"mutation","lane":lane,
+                "control":control.name,"target":control.target,"parentHeight":parent.height,
+                "parentHash":parent.block_hash,"negativeRawSha256":control.raw_sha256,
+                "candidateResponse":mutation_response,"candidatePrimitiveReceipts":mutation_receipts,
+                "references":mutation_references,"beforeSnapshot":before.receipt(),"afterSnapshot":after.receipt(),
+                "acceptedStateUnchanged":true,"actualOriginalControl":true}))?;
+            repairs.push(ControlRepair { name: control.name.clone(), target: control.target.clone(),
+                parent_height: parent.height, parent_hash: parent.block_hash.clone(),
+                negative_raw_sha256: control.raw_sha256.clone() });
+        }
     }
     progress.control=None;
-    Ok(())
+    Ok(repairs)
 }
 
 fn record_io_sample(archive:&mut Archive,live:&Live,row:&PrefixEntry)->Result<()> {
@@ -1141,21 +1337,21 @@ fn record_io_sample(archive:&mut Archive,live:&Live,row:&PrefixEntry)->Result<()
     Ok(())
 }
 
-fn compare_prefix_state(archive:&mut Archive,live:&mut Live,lane:&str,height:u32,progress:&mut Progress)->Result<()> {
+fn compare_prefix_state(archive:&mut Archive,live:&mut Live,lane:&str,height:u32,progress:&mut Progress)->Result<Option<Snapshot>> {
     compare_state_discard(archive,live,lane,height,"accepted",progress)
 }
 
-fn compare_state_discard(archive:&mut Archive,live:&mut Live,lane:&str,height:u32,label:&str,progress:&mut Progress)->Result<()> {
+fn compare_state_discard(archive:&mut Archive,live:&mut Live,lane:&str,height:u32,label:&str,
+    progress:&mut Progress)->Result<Option<Snapshot>> {
     progress.phase=format!("state_compare_{label}");
     if !archive.compact_retention() {
-        compare_state(archive,live,lane,height,label)?;
-        return Ok(());
+        return Ok(Some(compare_state(archive,live,lane,height,label)?));
     }
     let scratch = tempfile::tempdir_in(archive.root.join("snapshots"))?;
     let comparison = compare_state_at(archive,live,lane,height,label,scratch.path());
     let cleanup = scratch.close();
     match (comparison, cleanup) {
-        (Ok(_), Ok(())) => Ok(()),
+        (Ok(_), Ok(())) => Ok(None),
         (Err(error), Ok(())) => Err(error),
         (Ok(_), Err(error)) => Err(error).context("removing compact snapshot scratch"),
         (Err(error), Err(cleanup)) => Err(error.context(format!("removing compact snapshot scratch also failed: {cleanup:#}"))),
@@ -1204,27 +1400,37 @@ fn compare_state_at(archive:&mut Archive,live:&mut Live,lane:&str,height:u32,lab
             "phase":"state_compare","identity":{"lane":lane,"height":height}}))?;
     }
     let mut snapshots = Vec::with_capacity(4);
+    let mut stored_nsm_value_balances = serde_json::Map::new();
     let result = (|| {
         let candidate=capture_snapshot(archive,&mut live.candidate.lean,&base.join("candidate"),lane,height,label,"candidate")?;
+        if candidate.state.get("era").and_then(Value::as_str) == Some("nu7") {
+            let history = candidate.state.get("history").context("NU7 candidate snapshot lacks history metadata")?;
+            require_u64(history, "branchId", 0x7719_0ad9)?;
+        }
+        stored_nsm_value_balances.insert("candidate".to_owned(), json!(candidate.stored_nsm_value_balance));
         snapshots.push(json!({"source":"candidate","snapshot":candidate.receipt()}));
         if let Some(source)=live.era.as_mut() {
             let era=capture_snapshot(archive,source,&base.join("era-reference"),lane,height,label,"era-reference")?;
+            stored_nsm_value_balances.insert("era-reference".to_owned(), json!(era.stored_nsm_value_balance));
             snapshots.push(json!({"source":"era-reference","snapshot":era.receipt()}));
             compare_snapshots(&candidate,&era,&archive.root.join("diagnostics").join(format!("{lane}-{height:010}-{label}-era.json")))?;
         }
         if let Some(source)=live.legacy.as_mut(){
             let legacy=capture_snapshot(archive,source,&base.join("legacy-reference"),lane,height,label,"legacy-reference")?;
+            stored_nsm_value_balances.insert("legacy-reference".to_owned(), json!(legacy.stored_nsm_value_balance));
             snapshots.push(json!({"source":"legacy-reference","snapshot":legacy.receipt()}));
             compare_snapshots(&candidate,&legacy,&archive.root.join("diagnostics").join(format!("{lane}-{height:010}-{label}-legacy.json")))?;
         }
         if let Some(source)=live.canopy.as_mut(){
             let canopy=capture_snapshot(archive,source,&base.join("canopy-reference"),lane,height,label,"canopy-reference")?;
+            stored_nsm_value_balances.insert("canopy-reference".to_owned(), json!(canopy.stored_nsm_value_balance));
             snapshots.push(json!({"source":"canopy-reference","snapshot":canopy.receipt()}));
             compare_snapshots(&candidate,&canopy,&archive.root.join("diagnostics").join(format!("{lane}-{height:010}-{label}-canopy.json")))?;
         }
         let mut event=json!({"kind":"complete_state_equal","lane":lane,"height":height,"label":label,
             "comparisonOutcome":"identical","snapshotRetention":if compact {"comparisonReceiptsOnly"} else {"fullRawSnapshots"},
-            "snapshots":snapshots,"legacyPresent":live.legacy.is_some(),"canopyPresent":live.canopy.is_some()});
+            "snapshots":snapshots,"storedNsmValueBalances":stored_nsm_value_balances,
+            "legacyPresent":live.legacy.is_some(),"canopyPresent":live.canopy.is_some()});
         if !compact {
             event["counts"]=json!(candidate.counts);
             event["state"]=candidate.state.clone();

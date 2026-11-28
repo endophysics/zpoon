@@ -24,7 +24,7 @@ structure SourcePreparedStep (before : State) (block : Block) (receivedAt : Nat)
     (prepared : Prepared) (receipts : List Receipt) (after : State) : Prop where
   binding : PreparationBinding before block prepared
   admission : SourceBlockAdmission before block receivedAt prepared.era prepared.feeTotal
-    prepared.deferredNetChange
+    prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance
   vacantParentKeys : SourceVacantTransactions before.utxos block.transactions
   freshInsertions : SourceNoOutputOverwrite before block prepared
   transactions : ∀ transaction ∈ block.transactions,
@@ -42,20 +42,28 @@ def SourceBlockTransition (before : State) (block : Block) (receivedAt : Nat)
     (receipts : List Receipt) (after : State) : Prop :=
   ∃ prepared, SourcePreparedStep before block receivedAt prepared receipts after
 
-/-- A retained projected step determines the six-coordinate ledger delta.
-The unsupported sentinel has no installation rule. The loss is exactly zero
-from NU6 onward and is the earlier unclaimed reward otherwise. -/
+/-- A retained projected step determines the six-coordinate issued-ledger
+delta and the separate stored NSM reserve. The optional underclaim loss is
+exactly zero from NU6 onward; aggregate fees are split once into miner fees
+and the NSM contribution. -/
 def SourceLedgerDelta (before : State) (block : Block) (fees : Int) (after : State) : Prop :=
   let consensus := before.profile.consensus
   let height := before.height + 1
+  let totalSubsidy := sourceTotalBlockSubsidy consensus height before.nsmValueBalance
   ∃ coinbase ordinary claimed loss,
     block.transactions = coinbase :: ordinary ∧
     sourceCoinbaseOutputValue consensus coinbase = some claimed ∧
-    SourceCheckedCoinbaseClaim consensus height claimed fees ∧
-    loss = sourceBlockSubsidy consensus height + fees - claimed - sourceDeferredNetChange consensus height ∧
-    0 ≤ loss ∧ trackedLedgerValue after - trackedLedgerValue before = sourceBlockSubsidy consensus height - loss ∧
-    (sourceActiveAt consensus.activations.nu6 height = true → loss = 0) ∧
-    (sourceActiveAt consensus.activations.nu6 height = false → loss = sourceBlockSubsidy consensus height + fees - claimed)
+    SourceCheckedCoinbaseClaim consensus height claimed fees before.nsmValueBalance ∧
+    loss = totalSubsidy + sourceMinerFees consensus height fees - claimed -
+      sourceDeferredNetChange consensus height totalSubsidy ∧
+    0 ≤ loss ∧
+      trackedLedgerValue after - trackedLedgerValue before =
+        sourceBlockSubsidy consensus height +
+          sourceAdditionalBlockSubsidy consensus height before.nsmValueBalance -
+          sourceNsmFeeContribution consensus height fees - loss ∧
+      after.nsmValueBalance =
+        sourceNextNsmValueBalance consensus height before.nsmValueBalance fees ∧
+        (sourceActiveAt consensus.activations.nu6 height = true → loss = 0)
 
 /-- Interpretation of original bytes and exact successful native responses is
 additional to, not a replacement for, the independent projected relation. -/
@@ -68,6 +76,15 @@ def SourceRawBlockTransition (primitives : HistoricalPrimitives) (raw : ByteArra
 /-- Sum the selected rewards of the positive-height prefix, in height order. -/
 def scheduledTotal (amountAt : Nat → Int) (height : Nat) : Int :=
   ((List.range height).map (fun parent => amountAt (parent + 1))).sum
+
+/-- The one seed credit is materialized in stored state at activation. The
+logical predecessor projection is deliberately separate: it sees the same
+credit one height earlier without adding a second stored credit. -/
+def storedNsmSeedCredit (consensus : Consensus) (height : Nat) : Int :=
+  match consensus.nu7, consensus.activations.nu7 with
+  | some parameters, some activation =>
+      if 0 < activation ∧ activation ≤ height then parameters.initialNsmValueBalance else 0
+  | _, _ => 0
 
 /-- A genesis-derived history. Each extension inherits the supported-domain
 condition through its raw transition's projected-step certificate. -/
