@@ -42,6 +42,7 @@ THEOREM_ROLE_DIRECTIONS = {
     "executable_to_source": "forward",
     "source_to_executable": "converse",
     "source_property": "none",
+    "executable_property": "none",
     "representation_property": "none",
     "schedule_selection_property": "none",
 }
@@ -964,7 +965,6 @@ def _validate_operations(
     return by_rule
 def _validate_theorem_roles(
     rows: Any,
-    rules: dict[str, dict[str, Any]],
     operations: list[dict[str, Any]],
     errors: list[str],
 ) -> None:
@@ -992,14 +992,15 @@ def _validate_theorem_roles(
         claim_id = row.get("claim")
         role = row.get("role")
         direction = row.get("direction")
+        valid_pair = isinstance(operation_id, str) and isinstance(claim_id, str)
         _require(isinstance(operation_id, str) and operation_id in operation_by_id,
                  f"{label} has an unknown operation", errors)
-        _require(isinstance(claim_id, str) and (operation_id, claim_id) in expected,
+        _require(valid_pair and (operation_id, claim_id) in expected,
                  f"{label} has a claim not registered by its operation", errors)
-        _require(role in THEOREM_ROLE_DIRECTIONS, f"{label} has an unknown role", errors)
-        _require(direction == THEOREM_ROLE_DIRECTIONS.get(role),
-                 f"{label} direction does not match its role", errors)
-        if isinstance(operation_id, str) and isinstance(claim_id, str):
+        expected_direction = THEOREM_ROLE_DIRECTIONS.get(role) if isinstance(role, str) else None
+        _require(expected_direction is not None, f"{label} has an unknown role", errors)
+        _require(direction == expected_direction, f"{label} direction does not match its role", errors)
+        if valid_pair:
             pairs.add((operation_id, claim_id))
             key = (operation_id, claim_id, str(direction))
             _require(key not in seen, f"{label} repeats an operation claim direction", errors)
@@ -1010,12 +1011,18 @@ def _validate_theorem_roles(
             _require(isinstance(predicates, list) and all(isinstance(value, str) and value.startswith("Zcash.")
                      for value in predicates) and len(predicates) == len(set(predicates)),
                      f"{label} has malformed {field} predicates", errors)
-        if role in {"executable_to_source", "source_to_executable"}:
+        if role in ("executable_to_source", "source_to_executable"):
             _require(bool(source_predicates) and bool(executable_predicates),
                      f"{label} executable/source role requires both predicate sides", errors)
-        elif role in {"source_property", "representation_property"}:
-            _require(not executable_predicates,
-                     f"{label} source-only role cannot name an executable predicate", errors)
+        elif role == "source_property":
+            _require(bool(source_predicates) and not executable_predicates,
+                     f"{label} source property requires only source predicates", errors)
+        elif role == "executable_property":
+            _require(bool(executable_predicates) and not source_predicates,
+                     f"{label} executable property requires only executable predicates", errors)
+        elif role in ("representation_property", "schedule_selection_property"):
+            _require(bool(source_predicates) or bool(executable_predicates),
+                     f"{label} property requires a statement endpoint", errors)
     _require(pairs == expected, "theorem roles must register exactly every operation claim", errors)
 
 
@@ -1191,7 +1198,7 @@ def _validate_model_links(
     _validate_reviewed_obligations(reviewed_obligations, obligation_by_id, errors)
     operations_by_rule = _validate_operations(root, rule_by_id, obligation_by_id, claim_ids, operations,
                                               canonical_upgrades, errors)
-    _validate_theorem_roles(theorem_roles, rule_by_id, operations, errors)
+    _validate_theorem_roles(theorem_roles, operations, errors)
     case_obligations = set(rule_by_id) | set(obligation_by_id) | {op["id"] for op in operations if "id" in op}
     for rule in rules:
         rule["operations"] = operations_by_rule.get(rule["id"], [])

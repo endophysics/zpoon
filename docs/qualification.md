@@ -56,9 +56,12 @@ are outside that discrepancy. The component proves no native implementation
 or proof-of-work result.
 The sealed fixture inventory checks that each designated wrong computation
 changes the final compact bits, not just an intermediate. Compiled
-source witnesses construct the chronological retarget directly. Their
-countermodels complement the actual Lean/Zebra observations and are not
-proofs of native implementation correctness.
+source witnesses construct the chronological retarget directly. The
+mandatory adversarial gate checks their used declarations transitively:
+compiled controls route through `median_source` and `expectedBitsAt_sound`
+and must fail the dependency audit, not theorem elaboration. Unused imports
+are not dependencies. Countermodels complement the paired Lean/Zebra
+observations; neither establishes native implementation correctness.
 
 ## 2. Select the contract
 

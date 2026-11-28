@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -21,9 +22,9 @@ from historical_nu7_accounting_mutants import (
     require_nu7_accounting_comparison,
 )
 from historical_difficulty_mutants import (
-    DIFFICULTY_OMISSIONS, DIFFICULTY_OPERATORS, KERNEL as DIFFICULTY_KERNEL,
-    compile_witnesses as compile_difficulty_witnesses,
-    require_difficulty_comparison,
+    DIFFICULTY_OMISSIONS, DIFFICULTY_OPERATORS, INDEPENDENCE_CONTROL_SOURCE, INDEPENDENCE_REJECTIONS,
+    KERNEL as DIFFICULTY_KERNEL, PROOFS as DIFFICULTY_PROOFS, REJECTION_PREFIX,
+    compile_witnesses as compile_difficulty_witnesses, require_difficulty_comparison,
 )
 from historical_ironwood_monetary_mutants import IRONWOOD_MONETARY
 from historical_ironwood_nullifier_mutants import IRONWOOD_NULLIFIERS
@@ -175,7 +176,7 @@ def _matches_wrong(observed, wrong) -> bool:
 
 
 def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed: list[dict], limits: Limits,
-               capsule: dict | None = None) -> dict:
+               capsule: dict | None = None, difficulty_independence_controls: dict | None = None) -> dict:
     directory = work / operator.name
     directory.mkdir()
     commands: list[dict] = []
@@ -219,9 +220,12 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                 root / "lean", directory, operator, commands, mutated=False,
                 seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
         elif difficulty:
-            row["difficultyCountermodel"] = {"baseline": compile_difficulty_witnesses(
+            comparison = {"baseline": compile_difficulty_witnesses(
                 root / "lean", directory, operator, commands, mutated=False,
                 seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
+            if difficulty_independence_controls is not None:
+                comparison["independenceControls"] = difficulty_independence_controls
+            row["difficultyCountermodel"] = comparison
         with isolated_lean(root, directory, operator.edits, row) as candidate:
             if not operator.proof_only:
                 target = TARGETS[operator.probe]
@@ -372,7 +376,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         "HistoricalLegacyDifficulty.lean",
         "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
         "HistoricalDifficultyMutationFixtures.lean", "HistoricalDifficultyMutationControls.lean",
-        "HistoricalDifficultyMutationWitnessAudit.lean",
+        "HistoricalDifficultyMutationWitnessAudit.lean", "HistoricalDifficultyWitnessAuditControls.lean",
         "HistoricalDifficultyMutationWitnesses.lean", "HistoricalDifficultyMedianMutationControls.lean",
         "HistoricalDifficultyMeanCarryMutationControls.lean",
     ))
@@ -404,13 +408,14 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
                                  "input": historical_cases.seal_cases(inputs / (witness + ".json"), case)}
         frozen.extend(Path(item["input"]["path"]) for item in capsules.values())
     fixed = frozen_paths(frozen)
+    difficulty_selected = DIFFICULTY_OMISSIONS.keys() & {op.name for op in selected}
     proof_targets = {op.proof for op in selected if op.proof_rejection is not None}
     if GENESIS_OMISSIONS.keys() & {op.name for op in selected}:
         proof_targets.add(GENESIS_KERNEL)
     if NU7_ACCOUNTING_OMISSIONS.keys() & {op.name for op in selected}:
         proof_targets.add(NU7_ACCOUNTING_KERNEL)
-    if DIFFICULTY_OMISSIONS.keys() & {op.name for op in selected}:
-        proof_targets.add(DIFFICULTY_KERNEL)
+    if difficulty_selected:
+        proof_targets.update((DIFFICULTY_KERNEL, DIFFICULTY_PROOFS))
         proof_targets.update(op.proof for op in selected if op.name in DIFFICULTY_OMISSIONS and op.proof is not None)
     if fast_checks:
         proof_targets.add("Zcash.Validation.Historical.CompletionProofs")
@@ -423,6 +428,20 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
                                  memory_mib=limits.memory_mib)
         checked_proofs[proof] = identity(stdout)
         fixed.append(checked_proofs[proof])
+    difficulty_independence_controls = None
+    if difficulty_selected:
+        _, stdout, _ = run_bounded(
+            root / "lean", work, "difficulty-witness-independence-controls",
+            [os.environ.get("ZPOON_LAKE", "lake"), "env", "lean", INDEPENDENCE_CONTROL_SOURCE], commands,
+            seconds=limits.build_seconds, memory_mib=limits.memory_mib,
+        )
+        difficulty_independence_controls = {
+            "script": identity(root / "lean" / INDEPENDENCE_CONTROL_SOURCE),
+            "compilation": commands[-1],
+        }
+        fixed.append(identity(stdout))
+    require(not difficulty_selected or difficulty_independence_controls is not None,
+            "difficulty selection did not compile the witness independence controls")
     for group in sorted(groups):
         target = TARGETS[group]
         build_lean(root / "lean", work, target, commands, seconds=limits.build_seconds, memory_mib=limits.memory_mib)
@@ -474,11 +493,14 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         }
         fixed.extend((input_file, stdout, comparison_source["pin"], *comparison_source["files"]))
     require(unchanged(fixed), "reference, input, or baseline identity changed during setup")
-    results = [experiment(root, work, operator,
-                          (checked_proofs[operator.proof] if operator.probe in PROOF_PROBES else
-                           witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]),
-                          fixed, limits, capsules.get(operator.witness) if operator.probe == "neutral" else None)
-               for operator in selected]
+    first_difficulty = next((operator.name for operator in selected if operator.name in DIFFICULTY_OMISSIONS), None)
+    results = [experiment(
+        root, work, operator,
+        (checked_proofs[operator.proof] if operator.probe in PROOF_PROBES else
+         witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]),
+        fixed, limits, capsules.get(operator.witness) if operator.probe == "neutral" else None,
+        difficulty_independence_controls if operator.name == first_difficulty else None,
+    ) for operator in selected]
     for group, binary in programs.items():
         after = _observe(root, work, "post-campaign-" + group, _argv(root, binary, group, capsules.get(group)),
                          commands, limits)
@@ -543,12 +565,40 @@ def _genuine_native(root: Path, work: Path, observation: Path, *, experiment: Ex
     return row
 
 
+def _require_difficulty_independence_controls(record: dict | None) -> None:
+    require(isinstance(record, dict) and set(record) == {"script", "compilation"},
+            "missing compiled difficulty witness independence controls")
+    script, compilation = record["script"], record["compilation"]
+    require(isinstance(script, dict) and isinstance(compilation, dict)
+            and Path(script.get("path", "")).name == Path(INDEPENDENCE_CONTROL_SOURCE).name
+            and compilation.get("label") == "difficulty-witness-independence-controls"
+            and compilation.get("exitCode") == 0 and compilation.get("timedOut") is False
+            and compilation.get("command", [])[-3:] == ["env", "lean", INDEPENDENCE_CONTROL_SOURCE]
+            and all(isinstance(compilation.get(field), dict) for field in ("stdout", "stderr"))
+            and unchanged([script, compilation["stdout"], compilation["stderr"]]),
+            "invalid compiled difficulty witness independence controls")
+    rejections = [
+        json.loads(line.removeprefix(REJECTION_PREFIX))
+        for line in Path(compilation["stdout"]["path"]).read_text(encoding="utf-8").splitlines()
+        if line.startswith(REJECTION_PREFIX)
+    ]
+    require(rejections == list(INDEPENDENCE_REJECTIONS),
+            "unexpected compiled difficulty witness rejection diagnostics")
+
+
 def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
     actual = [row["id"] for row in rows]
     require(actual == list(required),
             f"semantic experiment inventory differs from its selection; missing={sorted(required.keys() - set(actual))}")
     failed = {row["id"]: row["outcome"] for row in rows if row["outcome"] != required[row["id"]]}
     require(not failed, f"semantic operators not distinguished: {failed}")
+    difficulties = [row for row in rows if row["id"] in DIFFICULTY_OMISSIONS]
+    for index, row in enumerate(difficulties):
+        controls = row.get("difficultyCountermodel", {}).get("independenceControls")
+        if index == 0:
+            _require_difficulty_independence_controls(controls)
+        else:
+            require(controls is None, "difficulty witness independence controls must occur exactly once")
     for row in rows:
         if row["id"] in GENESIS_OMISSIONS:
             require_genesis_comparison(row)
@@ -620,7 +670,7 @@ def _reject_difficulty_countermodel_omissions(rows: list[dict]) -> list[dict]:
                 altered = {key: value for key, value in witness.items() if key != field}
                 trial = {**row, "difficultyCountermodel": {**comparison, role: altered}}
                 try:
-                    _expect_results([trial], {row["id"]: "proof-kill"})
+                    require_difficulty_comparison(trial)
                 except QualificationError as error:
                     expected = f"{row['id']}: missing compiled {role} difficulty {field}"
                     require(str(error) == expected,
@@ -640,7 +690,7 @@ def _reject_difficulty_countermodel_omissions(rows: list[dict]) -> list[dict]:
                 altered = {**witness, field: altered_witness}
                 trial = {**row, "difficultyCountermodel": {**comparison, role: altered}}
                 try:
-                    _expect_results([trial], {row["id"]: "proof-kill"})
+                    require_difficulty_comparison(trial)
                 except QualificationError as error:
                     expected = f"{row['id']}: missing {role} difficulty {field} result"
                     require(str(error) == expected,
@@ -655,6 +705,31 @@ def _reject_difficulty_countermodel_omissions(rows: list[dict]) -> list[dict]:
                     })
                 else:
                     raise QualificationError(f"{row['id']}: credited a proof kill without {role} {field} result")
+    difficulty_rows = [row for row in rows if row["id"] in DIFFICULTY_OMISSIONS]
+    if difficulty_rows:
+        first = difficulty_rows[0]
+        comparison = first["difficultyCountermodel"]
+        controls_receipt = comparison["independenceControls"]
+        altered = {key: value for key, value in comparison.items() if key != "independenceControls"}
+        trial = {**first, "difficultyCountermodel": altered}
+        trial_rows = [trial if row["id"] == first["id"] else row for row in rows]
+        try:
+            _expect_results(trial_rows, {row["id"]: row["outcome"] for row in rows})
+        except QualificationError as error:
+            expected = "missing compiled difficulty witness independence controls"
+            require(str(error) == expected,
+                    f"difficulty witness independence omission failed at an unrelated gate: {error}")
+            controls.append({
+                "id": f"omit-{first['id']}-difficulty-witness-independence-controls",
+                "class": "evidence-consumer",
+                "outcome": "behavioral-kill",
+                "observationLevel": "countermodel-consumer",
+                "input": controls_receipt["compilation"]["stdout"],
+                "diagnostic": str(error),
+            })
+        else:
+            raise QualificationError(
+                f"{first['id']}: credited a proof kill without difficulty witness independence controls")
     return controls
 
 

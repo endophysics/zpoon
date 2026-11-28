@@ -17,21 +17,41 @@ private def allowedAxioms : NameSet :=
 private def namesJson (names : Array Name) : Json :=
   .arr <| names.map fun name => .str name.toString
 
-private def transitiveModules (environment : Environment) (root : Name) : Array Name := Id.run do
+private def transitiveDeclarations (environment : Environment) (root : Name) : Array Name := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut stack := #[root]
-  let mut modules := ({} : NameSet)
   while !stack.isEmpty do
     let name := stack.back!
     stack := stack.pop
-    if let some module := homeModule? environment name then
-      modules := modules.insert module
     if let some information := environment.find? name then
       for dependency in information.getUsedConstantsAsSet do
         if !seen.contains dependency then
           seen := seen.insert dependency
           stack := stack.push dependency
-  return modules.toArray.qsort Name.lt
+  return seen.toArray.qsort Name.lt
+
+private def transitiveModules (environment : Environment) (declarations : Array Name) : Array Name :=
+  (declarations.foldl (fun modules name =>
+    match homeModule? environment name with
+    | some module => modules.insert module
+    | none => modules) ({} : NameSet)).toArray.qsort Name.lt
+
+private def sourceRefinementDeclarations : NameSet :=
+  [`Zcash.Header.Historical.expectedBitsAt_sound,
+    `Zcash.Header.Historical.median_source,
+    ``Zcash.Validation.Historical.median].foldl (fun names name => names.insert name) {}
+
+private def sourceExecutorModules : NameSet :=
+  [`Zcash.Header.Historical.Exec,
+    `Zcash.Header.Historical.Proofs].foldl (fun names name => names.insert name) {}
+private def rejectSourceDependency (declarationName dependency : Name) : CommandElabM Unit := do
+  let record := Json.mkObj [
+    ("declaration", .str declarationName.toString),
+    ("dependency", .str dependency.toString)
+  ]
+  IO.println s!"difficulty-witness-rejection: {record.compress}"
+  throwError "DIFFICULTY_SOURCE_WITNESS_EXECUTOR_DEPENDENCY: {dependency}"
+
 
 private def audit (kind : String) (declarationName : Name) (expected : Expr) (sourceOnly : Bool) : CommandElabM Unit := do
   let environment ← getEnv
@@ -53,11 +73,18 @@ private def audit (kind : String) (declarationName : Name) (expected : Expr) (so
   let disallowed := axioms.filter fun name => !allowedAxioms.contains name
   unless disallowed.isEmpty do
     throwError "DIFFICULTY_WITNESS_UNSUPPORTED_AXIOMS: {disallowed}"
-  let modules := transitiveModules environment declarationName
-  if sourceOnly && modules.any (fun module =>
-      module.toString == "Zcash.Header.Historical.Exec" ||
-      module.toString == "Zcash.Header.Historical.Proofs") then
-    throwError "DIFFICULTY_SOURCE_WITNESS_EXECUTOR_DEPENDENCY: {modules}"
+  let declarations := transitiveDeclarations environment declarationName
+  let modules := transitiveModules environment declarations
+  let sourceDependencies := declarations.filter sourceRefinementDeclarations.contains
+  if sourceOnly then
+    if let some dependency := sourceDependencies[0]? then
+      rejectSourceDependency declarationName dependency
+    let moduleDependencies := declarations.filter fun name =>
+      match homeModule? environment name with
+      | some module => sourceExecutorModules.contains module
+      | none => false
+    if let some dependency := moduleDependencies[0]? then
+      rejectSourceDependency declarationName dependency
   let proposition ← runTermElabM fun _ =>
     withOptions (fun options => options.set `pp.all true) do
       return toString (← ppExpr information.type)
@@ -68,6 +95,7 @@ private def audit (kind : String) (declarationName : Name) (expected : Expr) (so
     ("axioms", namesJson axioms),
     ("transitiveModules", namesJson modules),
     ("sourceClosure", namesJson modules),
+    ("sourceDependencies", namesJson sourceDependencies),
     ("sourceIndependent", toJson sourceOnly)
   ]
   IO.println s!"difficulty-witness: {record.compress}"

@@ -129,7 +129,9 @@ class CatalogViews(unittest.TestCase):
             {("crates/offline-native/src/historical/nu5_primitives.rs", symbol)
              for symbol in ("fn project(", "fn sapling(", "fn sapling_coinbase_recovery(")},
         )
-        self.assertIn("claim:validation:historical-step", encoding["claims"])
+        self.assertNotIn("claim:validation:historical-step", encoding["claims"])
+        self.assertNotIn("claim:validation:historical-step",
+                         operations["operation:sapling:historical-coinbase-plaintext"]["claims"])
         self.assertIn(
             {
                 "kind": "native",
@@ -421,10 +423,15 @@ class CatalogViews(unittest.TestCase):
         )
 
         accepted_step = operations["operation:validation:historical-raw-step"]
-        self.assertEqual(
-            [claim["declaration"] for claim in accepted_step["refinement"]["forward"]["claims"]],
-            ["Zcash.Chain.Historical.acceptedStep_native_sound"],
-        )
+        proof, = accepted_step["refinement"]["forward"]["claims"]
+        self.assertEqual(proof["declaration"], "Zcash.Chain.Historical.acceptedStep_native_sound")
+        self.assertEqual(proof["role"]["executable_predicates"], [
+            "Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.finalizePrepared",
+        ])
+        self.assertTrue({
+            "Zcash.Primitives.Historical.FaithfulBlockProjection",
+            "Zcash.Validation.Historical.HistoricalProviderContract",
+        } <= set(proof["selected_statement"]["statement_dependencies"]))
         self.assertFalse(accepted_step["refinement"]["converse"]["claims"])
 
         legacy = operations["operation:upgrades:nu7-capability"]
@@ -437,11 +444,6 @@ class CatalogViews(unittest.TestCase):
             "Zcash.Validation.Historical.SourceBlockAdmission.beforeNu7",
             [claim["declaration"] for claim in legacy["refinement"]["forward"]["claims"]],
         )
-
-        ancestry = operations["operation:validation:historical-ancestry"]
-        self.assertFalse(ancestry["refinement"]["forward"]["claims"])
-        self.assertFalse(ancestry["refinement"]["converse"]["claims"])
-        self.assertFalse(ancestry["premises"]["primitive"])
 
         nu62 = operations["operation:validation:nu62-continuous"]
         self.assertIn(
@@ -528,6 +530,102 @@ class CatalogViews(unittest.TestCase):
             scoped["obligations"][0]["id"],
             "obligation:zip216:wallet-key-import-canonicality",
         )
+
+    def test_nu7_component_equivalences_have_both_scoped_directions(self) -> None:
+        inventory = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, upgrade="NU7"), selected_claims=self.selected_claims,
+        )
+        operations = {row["id"]: row for row in inventory["operations"]}
+        examples = (
+            ("operation:transaction:nu7-v4-retirement-and-budgets", "Zcash.Upgrades.Historical.",
+             "checkNu7ShieldedBudget_iff_source", "SourceNu7ShieldedBudget", "checkNu7ShieldedBudget"),
+            ("operation:accounting:nu7-reserve-conservation", "Zcash.Accounting.Historical.",
+             "checkedNsmTransition_iff_source", "SourceNsmTransition", "checkedNsmTransition"),
+        )
+        for operation_id, namespace, declaration, source, executable in examples:
+            with self.subTest(operation=operation_id):
+                refinement = operations[operation_id]["refinement"]
+                self.assertEqual([claim["declaration"] for claim in refinement["converse"]["claims"]],
+                                 [namespace + declaration])
+                for direction in ("forward", "converse"):
+                    proof, = [claim for claim in refinement[direction]["claims"]
+                              if claim["declaration"] == namespace + declaration]
+                    self.assertIsNone(refinement[direction]["gap"])
+                    self.assertEqual(proof["role"]["source_predicates"], [namespace + source])
+                    self.assertEqual(proof["role"]["executable_predicates"], [namespace + executable])
+                    self.assertEqual(proof["selected_statement"]["status"], "selected")
+
+    def test_interpreted_history_and_genesis_are_conditional_one_way_refinements(self) -> None:
+        inventory = catalog.semantic_inventory.view(self.catalog, selected_claims=self.selected_claims)
+        operations = {row["id"]: row for row in inventory["operations"]}
+        chain = "Zcash.Chain.Historical."
+        expected = {
+            "historical-ancestry": "interpretedExecutionHistory_sound",
+            "nu5-continuous": "interpretedExecutionHistory_sound",
+            **{f"{era}-continuous": "interpretedExecutionHistory_monetary_sound"
+               for era in ("nu6", "nu61", "nu62", "nu63")},
+        }
+        for operation, declaration in expected.items():
+            with self.subTest(operation=operation):
+                row = operations[f"operation:validation:{operation}"]
+                proof, = [claim for claim in row["refinement"]["forward"]["claims"]
+                          if claim["declaration"] == chain + declaration]
+                self.assertIn(chain + "SourceAcceptedHistory", proof["role"]["source_predicates"])
+                self.assertEqual(proof["role"]["executable_predicates"],
+                                 [chain + "InterpretedExecutionHistory"])
+                self.assertEqual(proof["selected_statement"]["status"], "selected")
+                self.assertIn(chain + "InterpretedExecutionHistory",
+                              proof["selected_statement"]["statement_dependencies"])
+                self.assertFalse(row["refinement"]["converse"]["claims"])
+                self.assertNotIn(chain + declaration, [claim["declaration"] for claim in row["properties"]])
+
+        nu63 = operations["operation:validation:nu63-continuous"]
+        validation = "Zcash.Validation.Historical."
+        genesis, = [claim for claim in nu63["refinement"]["forward"]["claims"]
+                    if claim["declaration"] == validation + "initializeGenesis_success_origin"]
+        self.assertEqual(genesis["role"]["source_predicates"], [validation + "GenesisOrigin"])
+        self.assertEqual(genesis["role"]["executable_predicates"], [validation + "initializeGenesis"])
+        self.assertTrue({
+            chain + "GenesisOrigin.trackedLedgerValue_zero",
+            chain + "SourceAcceptedHistory.monetary_sound",
+        } <= {claim["declaration"] for claim in nu63["properties"] if claim["role"]["role"] == "source_property"})
+
+    def test_selector_equalities_and_worker_nonmutation_are_scoped_properties(self) -> None:
+        inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, upgrade="NU7"))
+        operations = {row["id"]: row for row in inventory["operations"]}
+        selection = operations["operation:upgrades:effective-selection"]["refinement"]
+        for direction in ("forward", "converse"):
+            proof, = selection[direction]["claims"]
+            self.assertEqual(proof["declaration"], "Zcash.Transaction.Context.selectUpgrade_spec")
+            self.assertEqual(proof["role"]["source_predicates"], ["Zcash.Network.UpgradeInterval"])
+            self.assertEqual(proof["role"]["executable_predicates"], ["Zcash.Network.selectUpgrade"])
+
+        header = "Zcash.Header.Historical."
+        difficulty = operations["operation:header:nu7-spacing-and-difficulty"]
+        properties = {claim["declaration"]: claim["role"] for claim in difficulty["properties"]}
+        examples = (
+            ("nu7ActiveAt_matches_source", "sourceNu7ActiveAt", "Zcash.Network.Historical.nu7ActiveAt"),
+            ("targetSpacingAt_refines_source", "sourceTargetSpacing", header + "targetSpacingAt"),
+            ("averagingWindowAt_refines_source", "sourceAveragingWindow", header + "averagingWindowAt"),
+            ("testnetMinimumDifficultyDelayAt_refines_source", "sourceTestnetMinimumDifficultyDelay",
+             header + "testnetMinimumDifficultyDelayAt"),
+        )
+        for declaration, source, executable in examples:
+            with self.subTest(declaration=declaration):
+                role = properties[header + declaration]
+                self.assertEqual(role["role"], "schedule_selection_property")
+                self.assertIn(header + source, role["source_predicates"])
+                self.assertIn(executable, role["executable_predicates"])
+
+        reserve = operations["operation:accounting:nu7-reserve-conservation"]
+        declaration = "Zcash.Chain.Historical.workerFinalize_rejection_nsm_nonmutation"
+        witness, = [claim for claim in reserve["properties"] if claim["declaration"] == declaration]
+        role = witness["role"]
+        self.assertEqual(role["role"], "executable_property")
+        self.assertFalse(role["source_predicates"])
+        self.assertTrue({
+            "Zcash.Validation.Historical.finalizePrepared", "Zcash.Validation.Historical.workerFinalize",
+        } <= set(role["executable_predicates"]))
 
     def test_semantics_view_marks_unavailable_selected_statement_metadata(self) -> None:
         inventory = catalog.semantic_inventory.view(

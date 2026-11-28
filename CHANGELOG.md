@@ -13,6 +13,11 @@
   rule ownership and native/application assumptions.
 - Keep the legacy difficulty calculator in test support and expose the shared
   Rust/C++ Script interpreter route in the native inventory.
+- Classify the scoped NU7 budget and reserve equivalences in both directions,
+  keep execution-history refinement conditional and one-way, and distinguish
+  executable properties from source consequences.
+- Require compiled controls that reject circular difficulty witnesses through
+  the shared executable median and the calculator refinement.
 
 ## NU7
 

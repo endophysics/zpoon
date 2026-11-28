@@ -312,8 +312,9 @@ def render(model: dict) -> list[str]:
              "limits, and authored proof scopes. Era labels are not ancestry claims. A missing format annotation does "
              "not mean all formats are covered.", "",
              "Forward and converse columns come only from the operation-scoped role registry. A scoped equivalence can "
-             "appear in both without establishing completeness of a larger transition. Source, representation, and "
-             "schedule properties remain in the final column. Required evidence is a plan, not a passing observation.", "",
+             "appear in both without establishing completeness of a larger transition. Source, executable, "
+             "representation, and schedule properties remain in the final column. Required evidence is a plan, "
+             "not a passing observation.", "",
              "| Operation | Source and execution | Forward | Converse | Properties |", "|---|---|---|---|---|"]
     for row in inventory["operations"]:
         definition = row["semantics"]
@@ -322,11 +323,7 @@ def render(model: dict) -> list[str]:
         implementations = [kind for kind in ("lean", "native") if row["execution"][kind]]
         execution = " / ".join(kind.title() for kind in implementations) or "absent"
         forward, converse = row["refinement"]["forward"]["claims"], row["refinement"]["converse"]["claims"]
-        properties = "; ".join(
-            f"`{claim['declaration']}` ({claim['role']['role'].replace('_', ' ')}; "
-            f"authored scope: {_cell(claim['scope'])})"
-            for claim in row["properties"]
-        ) or "—"
+        properties = _theorems(row["properties"])
         lines.append(f"| `{row['id']}` | {source}; execution: {execution} | "
                      f"{_theorems(forward)} | {_theorems(converse)} | {properties} |")
     lines.extend(["", "### External historical premises", "",

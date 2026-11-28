@@ -63,6 +63,7 @@ CONTROL_SCRIPTS = {
                                "tools/historical_difficulty_mutants.py", "lean/Tests/HistoricalDifficultyMutationControls.lean",
                                "lean/Tests/HistoricalLegacyDifficulty.lean",
                                "lean/Tests/HistoricalDifficultyMutationFixtures.lean", "lean/Tests/HistoricalDifficultyMutationWitnessAudit.lean",
+                               "lean/Tests/HistoricalDifficultyWitnessAuditControls.lean",
                                "lean/Tests/HistoricalDifficultyMutationWitnesses.lean",
                                "lean/Tests/HistoricalDifficultyMedianMutationControls.lean",
                                "lean/Tests/HistoricalDifficultyMeanCarryMutationControls.lean",

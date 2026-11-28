@@ -638,6 +638,15 @@ class CatalogRequirements(unittest.TestCase):
 
         self.mutated_model_rejects(missing_endpoint, "executable/source role requires both predicate sides")
 
+    def test_executable_property_requires_executable_endpoints_only(self) -> None:
+        def replace_endpoint(model):
+            role = next(row for row in model["theorem_roles"]
+                        if row["claim"] == "claim:accounting:nu7-rejected-reserve-nonmutation")
+            role["executable_predicates"] = []
+            role["source_predicates"] = ["Zcash.Validation.Historical.Worker"]
+
+        self.mutated_model_rejects(replace_endpoint, "executable property requires only executable predicates")
+
     def test_exact_provision_links_and_exclusions_cannot_be_weakened(self) -> None:
         def missing_locator(model):
             operation = next(row for row in model["operations"]

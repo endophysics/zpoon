@@ -20,9 +20,18 @@ CONTROLS = "Tests.HistoricalDifficultyMutationControls"
 MEDIAN_CONTROLS = "Tests.HistoricalDifficultyMedianMutationControls"
 CARRY_CONTROLS = "Tests.HistoricalDifficultyMeanCarryMutationControls"
 KERNEL = "Tests.HistoricalDifficultyMutationWitnessAudit"
+INDEPENDENCE_CONTROLS = "Tests.HistoricalDifficultyWitnessAuditControls"
+INDEPENDENCE_CONTROL_SOURCE = "Tests/HistoricalDifficultyWitnessAuditControls.lean"
+INDEPENDENCE_REJECTIONS = (
+    {"declaration": f"{INDEPENDENCE_CONTROLS}.median_source_routed_witness",
+     "dependency": "Zcash.Header.Historical.median_source"},
+    {"declaration": f"{INDEPENDENCE_CONTROLS}.expectedBitsAt_sound_routed_witness",
+     "dependency": "Zcash.Header.Historical.expectedBitsAt_sound"},
+)
 FIXTURES = "Tests.HistoricalDifficultyMutationFixtures"
 PROOFS = "Zcash.Header.Historical.Proofs"
 AUDIT_PREFIX = "difficulty-witness: "
+REJECTION_PREFIX = "difficulty-witness-rejection: "
 
 
 @dataclass(frozen=True)
@@ -497,13 +506,16 @@ def compile_witnesses(lean: Path, directory: Path, operator: Operator, commands:
 def _source_audit_is_closed(witness: dict) -> bool:
     expected_fields = {
         "kind", "declaration", "proposition", "axioms", "transitiveModules", "sourceClosure",
-        "sourceIndependent",
+        "sourceDependencies", "sourceIndependent",
     }
     modules = witness.get("sourceClosure")
+    dependencies = witness.get("sourceDependencies")
     return (set(witness) == expected_fields
             and witness.get("sourceIndependent") is True
             and modules == witness.get("transitiveModules")
             and isinstance(modules, list)
+            and isinstance(dependencies, list)
+            and dependencies == []
             and all(module not in {"Zcash.Header.Historical.Exec", "Zcash.Header.Historical.Proofs"}
                     for module in modules))
 
@@ -511,11 +523,12 @@ def _source_audit_is_closed(witness: dict) -> bool:
 def _execution_audit_is_exact(witness: dict) -> bool:
     return (set(witness) == {
         "kind", "declaration", "proposition", "axioms", "transitiveModules", "sourceClosure",
-        "sourceIndependent",
+        "sourceDependencies", "sourceIndependent",
     }
             and witness.get("sourceIndependent") is False
             and witness.get("sourceClosure") == witness.get("transitiveModules")
-            and isinstance(witness.get("sourceClosure"), list))
+            and isinstance(witness.get("sourceClosure"), list)
+            and isinstance(witness.get("sourceDependencies"), list))
 
 
 def require_difficulty_comparison(row: dict) -> None:
