@@ -54,6 +54,11 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "catalog_requirements.py": {
+        "test_backlog_cannot_precede_a_prerequisite",
+        "test_primitive_job_cannot_disappear_from_its_routes",
+    },
+    "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
     "adversarial_controls.py": {
         "test_same_verdict_does_not_hide_changed_decoded_input",
@@ -352,6 +357,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
               "profile-validation": "profile-validation-mutations"}
     families = {value: 0 for value in groups.values()}
     families["independent-component-cases"] = len(result["cases"]["executed"])
+    families["compiled-difficulty-countermodels"] = sum("difficultyCountermodel" in row for row in rows)
     cases = [{"id": row["id"], "domain": row["domain"], "obligation": row["obligation"],
               "observationLevel": row["observationLevel"], "outcome": row["observed"]["outcome"],
               "inputSha256": row["inputSha256"], "observedSha256": row["observedSha256"], "executions": 1}
@@ -368,8 +374,9 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
                       "observationLevel": row["observationLevel"], "executions": 1})
         artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
         artifacts.extend(side["script"] for side in row.get("genesis", {}).values())
-        for side in row.get("accountingCountermodel", {}).values():
-            artifacts.extend((side["script"], side["compilation"]["stdout"], side["compilation"]["stderr"]))
+        for key in ("accountingCountermodel", "difficultyCountermodel"):
+            for side in row.get(key, {}).values():
+                artifacts.extend((side["script"], side["compilation"]["stdout"], side["compilation"]["stderr"]))
         if row["outcome"] == "integrity-detection":
             artifacts.extend(binding["after"] for binding in row["bindings"].values())
     artifacts.extend(item for item in result["frozen"] if Path(item["path"]).is_relative_to(output))

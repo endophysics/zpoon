@@ -24,6 +24,7 @@ LANES = {
     "configured-regtest-nu7-funding": ("nu7FundingLedger", "nu7FundingReviewOmissionRejections"),
 }
 PUBLIC_HEADERS = "profile::tests::public_nu7_parameters_match_zebra_and_independent_integer_crossovers"
+COMPILED_WITNESSES = ("genesis", "accountingCountermodel", "difficultyCountermodel")
 
 
 def _one(rows, label: str):
@@ -129,13 +130,13 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
         _put(output, relative, (data + "\n").encode())
 
     for experiment in campaigns["mandatory"][1]["experiments"]:
-        for kind in ("genesis", "accountingCountermodel"):
+        for kind in COMPILED_WITNESSES:
             for side, witness in experiment.get(kind, {}).items():
                 prefix = f"compiled-witnesses/{experiment['id']}/{side}"
                 _copy(output, f"{prefix}/witness.lean", witness["script"], aliases)
                 for stream in ("stdout", "stderr"):
                     _copy(output, f"{prefix}/{stream}.log", witness["compilation"][stream], aliases)
-        if "genesis" in experiment or "accountingCountermodel" in experiment:
+        if any(kind in experiment for kind in COMPILED_WITNESSES):
             _copy(output, f"compiled-witnesses/{experiment['id']}/mutation.diff", experiment["patch"], aliases)
 
     for gate, case, stream in (("catalog-integrity", "review_capsule_controls", "stderr"),
@@ -159,6 +160,18 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
                                                   "arguments": json.loads(path.read_bytes())})
         elif path.suffix == ".json":
             _copy(output, f"policy-observers/{path.name}", item, aliases)
+    difficulty = {Path(item["path"]).name: item for group in ("inputs", "evidence") for item in primary[group]
+                  if Path(item["path"]).parent.name == "nu7-difficulty-vectors"}
+    expected = {"lean-vectors.json", "native-vectors.json", "lean.json", "zebra.json", "lean.stderr",
+                "zebra.stderr", "lean.argv.json", "zebra.argv.json", "difficulty-comparison.json"}
+    require(difficulty.keys() == expected, "incomplete exact difficulty evidence")
+    for name, item in sorted(difficulty.items()):
+        if not name.endswith(".argv.json") and name != "difficulty-comparison.json":
+            _copy(output, f"difficulty/{name}", item, aliases)
+    for name in ("lean.argv.json", "zebra.argv.json", "difficulty-comparison.json"):
+        item = difficulty[name]
+        emit(f"difficulty/{name}", {"originalSha256": item["sha256"],
+                                   "record": load_json(Path(item["path"]))})
     native_tests = _bound(primary, "historical-canopy-reference.tested.json")
     header_test = _one((row for row in load_json(Path(native_tests["path"]))["results"]
                         if row["test"] == PUBLIC_HEADERS), "public header test")

@@ -1,4 +1,8 @@
 mod checkpoint;
+// The directly included pinned component has Zebra-internal unit fixtures.
+// Its integration test uses the ordinary release binary instead.
+#[cfg(not(test))]
+mod difficulty_observer;
 mod engine;
 mod nu5_primitives;
 mod profile;
@@ -72,6 +76,10 @@ fn main() -> ExitCode {
 }
 
 async fn run(arguments: Vec<OsString>) -> Result<(), String> {
+    #[cfg(not(test))]
+    if arguments.first().and_then(|argument| argument.to_str()) == Some("--observe-difficulty") {
+        return difficulty_observer::run(&arguments[1..]);
+    }
     if arguments.first().and_then(|argument| argument.to_str()) == Some("--observe-policy") {
         return observe_policy(arguments.into_iter().skip(1).collect());
     }

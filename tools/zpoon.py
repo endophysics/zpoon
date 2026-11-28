@@ -6,6 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,9 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
+import native_semantics
 import offline_config
+import semantic_inventory
 import upgrade_identities
 from source_identity import ZEBRA_UPSTREAM, provision_vendor
 from qualification import CATALOG_TESTS
@@ -55,6 +58,7 @@ def current_model(plain: dict) -> tuple[dict, dict]:
         raise ValueError(f"wrong Lean toolchain: {reported}")
     run_checked([LAKE, "build", *modules, *applications, "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
+    native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
     model = {**plain, "import_policy": integrity.selected_import_policy(modules, applications),
              "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
              "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
@@ -129,8 +133,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         original = ROOT / "examples/downstream"
         config = (original / "lakefile.toml").read_text().replace('"../../lean"', json.dumps(str(ROOT / "lean")))
         (consumer / "lakefile.toml").write_text(config)
-        for filename in ("lean-toolchain", "Consumer.lean", "HistoricalSpec.lean"):
-            (consumer / filename).write_bytes((original / filename).read_bytes())
+        for source in (original / "lean-toolchain", *sorted(original.glob("*.lean"))):
+            (consumer / source.name).write_bytes(source.read_bytes())
         run_checked([LAKE, "build"], consumer)
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
     if scripted_controls:
@@ -222,6 +226,7 @@ def render_docs(model: dict, report: Path | None) -> str:
     if resolved:
         lines += ["", "## Resolved discrepancies", ""]
         lines.extend(map(_discrepancy_line, resolved))
+    lines.extend(semantic_inventory.render(model))
     return "\n".join(lines) + "\n"
 
 
@@ -261,7 +266,9 @@ def main() -> int:
     for field in ("domain", "upgrade", "source", "obligation", "affected"):
         query.add_argument("--" + field)
     query.add_argument("--missing", action="store_true")
-    query.add_argument("--graph", action="store_true")
+    query_output = query.add_mutually_exclusive_group()
+    query_output.add_argument("--graph", action="store_true")
+    query_output.add_argument("--semantics", action="store_true", help="show scoped semantic definitions, refinements, evidence, and gaps")
     verify = sub.add_parser("verify", help="check the contract and run selected actual bounded native/oracle work")
     verify.add_argument("--suite", required=True, choices=("bounded", "integration"))
     verify.add_argument("--profile")
@@ -312,6 +319,8 @@ def main() -> int:
             result = catalog.graph(model) if args.graph else catalog.view(model, domain=args.domain, upgrade=args.upgrade,
                                                                          source=args.source, obligation=args.obligation,
                                                                          affected=args.affected, missing=args.missing)
+            if args.semantics:
+                result = semantic_inventory.view(model, result)
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         if args.command == "docs":

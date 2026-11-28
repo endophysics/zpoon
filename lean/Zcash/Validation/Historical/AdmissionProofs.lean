@@ -9,7 +9,7 @@ namespace Zcash.Validation.Historical
 open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
-open Zcash.Header.Historical (sourceMedianTimePast medianTimePast expectedBits_matches_source)
+open Zcash.Header.Historical (medianTimePast medianTimePast_source expectedBitsAt expectedBitsAt_sound)
 open Zcash.Primitives.Historical
 
 attribute [local simp] bind pure Functor.map Except.bind Except.pure Except.mapError
@@ -50,10 +50,6 @@ private theorem exists_unit (predicate : Unit → Prop) :
   · intro provided
     exact ⟨(), provided⟩
 
-
-private theorem source_median_time_past_matches (headers : Array HeaderRecord) :
-    sourceMedianTimePast headers = medianTimePast headers := by
-  rfl
 
 private theorem source_no_duplicates_matches [BEq α] (values : List α) :
     sourceNoDuplicates values = noDuplicates values := by
@@ -102,28 +98,30 @@ private theorem canonical_bits_success_source (bits : Nat)
   | some target =>
       exact ⟨target, decoded, by simpa [Zcash.Header.Compact.canonicalBits, decoded] using accepted⟩
 
-/-- Successful execution of the actual header checks establishes the independent
-parent, time-window, canonical-target, and separately spelled difficulty rule. -/
+/-- Successful execution establishes parent binding, relational median time,
+canonical target, and the chronological difficulty relation. -/
 theorem headerChecks_success_source (state : State) (block : Block) (receivedAt : Nat)
     (accepted : headerChecks state block receivedAt = .ok ()) :
     SourceHeaderContext state block receivedAt := by
   simp only [headerChecks, require_bind_success, require_success] at accepted
   rcases accepted with ⟨parent, version, timeWindow, mtpFuture, localFuture, canonical, difficulty⟩
   have sourceCanonical := canonical_bits_success_source block.nBits canonical
-  have sourceTimeWindow : block.time < 2 ^ 32 ∧ sourceMedianTimePast state.headers < block.time := by
-    simpa [source_median_time_past_matches] using timeWindow
+  let parentMedian := medianTimePast state.headers
+  have sourceTimeWindow : block.time < 2 ^ 32 ∧ parentMedian < block.time := by
+    simpa [parentMedian] using timeWindow
   have sourceMtpFuture :
       match state.profile.consensus.exceptions.mtpFutureFirstHeight with
       | none => True
       | some first => state.height + 1 < first ∨
-        block.time ≤ sourceMedianTimePast state.headers + state.profile.consensus.exceptions.mtpFutureSeconds := by
+        block.time ≤ parentMedian + state.profile.consensus.exceptions.mtpFutureSeconds := by
     cases first : state.profile.consensus.exceptions.mtpFutureFirstHeight with
     | none => trivial
-    | some height =>
-        simpa [first, source_median_time_past_matches] using mtpFuture
-  exact ⟨by simpa using parent, by simpa using version, sourceTimeWindow.1, sourceTimeWindow.2,
-    sourceMtpFuture, by simpa using localFuture, sourceCanonical,
-    (expectedBits_matches_source _ _ _ _).symm.trans (of_decide_eq_true difficulty)⟩
+    | some height => simpa [first, parentMedian] using mtpFuture
+  have bits : expectedBitsAt state.profile.consensus state.height state.headers block.time = some block.nBits :=
+    of_decide_eq_true difficulty
+  exact ⟨by simpa using parent, by simpa using version, parentMedian, medianTimePast_source state.headers,
+    sourceTimeWindow, sourceMtpFuture, by simpa using localFuture, sourceCanonical,
+    bits ▸ expectedBitsAt_sound state.profile.consensus state.height state.headers block.time⟩
 
 private theorem coinbase_shape_success_source (coinbase : Transaction)
     (accepted : coinbaseShape coinbase = true) : SourceCoinbaseShape coinbase := by

@@ -1,10 +1,13 @@
 import Zcash.Header.Historical.Exec
 import Zcash.Header.Historical.Spec
+import Zcash.Header.Historical.ArithmeticProofs
+import Zcash.Header.Historical.ContextProofs
 
 namespace Zcash.Header.Historical
 
 open Zcash.Network.Historical
-open Zcash.Validation.Historical (HeaderRecord)
+open Zcash.Validation.Historical (HeaderRecord median)
+open Zcash.Header.Compact (decodeCompact encodeCompact)
 
 /-- The checked deployment selector has the same truth conditions as the
 independently stated source applicability predicate. -/
@@ -32,15 +35,218 @@ theorem testnetMinimumDifficultyDelayAt_refines_source (consensus : Consensus) (
       simp only [testnetMinimumDifficultyDelayAt, sourceTestnetMinimumDifficultyDelay, minimum]
       rw [nu7ActiveAt_matches_source, targetSpacingAt_refines_source] <;> rfl
 
-/-- The executable candidate-height retarget refines the independently spelled
-source arithmetic and ordering. -/
-theorem expectedBits_matches_source (consensus : Consensus) (parentHeight : Nat)
+private theorem chronological_median (history : List HeaderRecord) :
+    SourceMedianTime history (median ((history.reverse.take medianTimeWindow).map HeaderRecord.time)) := by
+  rw [reverse_take_recent, List.map_reverse]
+  exact (sourceMedian_perm (List.reverse_perm _) _).mp (median_source _)
+
+theorem medianTimePast_source (headers : Array HeaderRecord) :
+    SourceMedianTime headers.toList (medianTimePast headers) :=
+  chronological_median headers.toList
+
+private theorem target_sample (sample : List HeaderRecord) :
+    match sample.mapM (fun header => decodeCompact header.nBits) with
+    | none => ∃ header ∈ sample, decodeCompact header.nBits = none
+    | some values => SourceTargetSum sample values.sum := by
+  induction sample with
+  | nil => simp [SourceTargetSum]
+  | cons first rest ih =>
+    cases decoded : decodeCompact first.nBits with
+    | none => simp [List.mapM_cons, decoded]
+    | some value =>
+      cases mapped : rest.mapM (fun header => decodeCompact header.nBits) with
+      | none =>
+        rw [mapped] at ih
+        obtain ⟨header, mem, invalid⟩ := ih
+        have bad : ∃ header ∈ first :: rest, decodeCompact header.nBits = none :=
+          ⟨header, List.mem_cons_of_mem _ mem, invalid⟩
+        simpa [List.mapM_cons, decoded, mapped] using bad
+      | some values =>
+        rw [mapped] at ih
+        have total : SourceTargetSum (first :: rest) (value + values.sum) := by
+          refine ⟨?_, ?_⟩
+          · intro header member
+            rcases List.mem_cons.mp member with same | tail
+            · subst header
+              simp [decoded]
+            · exact ih.1 header tail
+          · simpa [decoded] using congrArg (value + ·) ih.2
+        simpa [List.mapM_cons, decoded, mapped] using total
+
+private theorem adjustedTargetBits_source (pow : Pow) (window spacing total recentTime earlierTime : Nat) :
+    SourceAdjustedTarget pow window spacing total recentTime earlierTime
+      (adjustedTargetBits pow window spacing total recentTime earlierTime) := by
+  simp only [SourceAdjustedTarget, adjustedTargetBits]
+  refine ⟨_, truncDiv_source _ (by decide), ?_⟩
+  split
+  · rename_i invalid
+    exact Or.inl ⟨by simpa using invalid, rfl⟩
+  · rename_i valid
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Int.not_le] at valid
+    exact Or.inr ⟨valid.1, valid.2, rfl⟩
+
+private theorem retargetBits_source (consensus : Consensus) (parentHeight : Nat)
+    (headers : Array HeaderRecord) (candidateTime : Nat)
+    (long : averagingWindowAt consensus (parentHeight + 1) < headers.size) :
+    SourceRetarget consensus ⟨parentHeight, headers.toList, candidateTime⟩
+      (retargetBits consensus.pow (averagingWindowAt consensus (parentHeight + 1))
+        (targetSpacingAt consensus (parentHeight + 1)) headers) := by
+  let window := averagingWindowAt consensus (parentHeight + 1)
+  let older := headers.toList.take (headers.size - window - 1 + 1)
+  let sample := recent headers.toList window
+  simp only [SourceRetarget, ← averagingWindowAt_refines_source, ← targetSpacingAt_refines_source]
+  refine ⟨older, sample, retargetAncestors_from_array headers window long, ?_⟩
+  rw [retargetBits, reverse_take_recent]
+  change (∃ header ∈ sample, decodeCompact header.nBits = none) ∧ _ ∨ _
+  have decodedSample := target_sample sample.reverse
+  cases decoded : sample.reverse.mapM (fun header => decodeCompact header.nBits) with
+  | none =>
+    rw [decoded] at decodedSample
+    exact Or.inl ⟨by simpa using decodedSample, rfl⟩
+  | some values =>
+    rw [decoded] at decodedSample
+    refine Or.inr ⟨values.sum, medianTimePast headers, medianAt headers (headers.size - window - 1),
+      ?_, medianTimePast_source headers, chronological_median older, ?_⟩
+    · simpa [SourceTargetSum, List.map_reverse] using decodedSample
+    · exact adjustedTargetBits_source _ _ _ _ _ _
+
+private theorem minimum_gap_iff (consensus : Consensus) (parentHeight : Nat)
+    (headers : Array HeaderRecord) (candidateTime : Nat) (parent : HeaderRecord)
+    (selected : headers[headers.size - 1]? = some parent) :
+    testnetMinimumDifficultyAt consensus parentHeight parent.time candidateTime = true ↔
+      SourceMinimumDifficultyGap consensus ⟨parentHeight, headers.toList, candidateTime⟩ := by
+  have last := (array_parent_matches headers).symm.trans selected
+  simp only [testnetMinimumDifficultyAt, testnetMinimumDifficultyDelayAt_refines_source]
+  cases delay : sourceTestnetMinimumDifficultyDelay consensus (parentHeight + 1) <;>
+    cases start : consensus.pow.minDifficultyAfterParentHeight <;>
+    simp [SourceMinimumDifficultyGap, start, delay, last]
+
+/-- The actual calculator establishes the chronological relation, including
+failure outcomes. The theorem does not authenticate the supplied context. -/
+theorem expectedBitsAt_sound (consensus : Consensus) (parentHeight : Nat)
     (headers : Array HeaderRecord) (candidateTime : Nat) :
-    expectedBitsAt consensus parentHeight headers candidateTime =
-      sourceExpectedBits consensus parentHeight headers candidateTime := by
-  simp only [expectedBitsAt, sourceExpectedBits]
-  rw [averagingWindowAt_refines_source, targetSpacingAt_refines_source,
-    testnetMinimumDifficultyDelayAt_refines_source] <;> rfl
+    SourceDifficulty consensus ⟨parentHeight, headers.toList, candidateTime⟩
+      (expectedBitsAt consensus parentHeight headers candidateTime) := by
+  let context : DifficultyContext := ⟨parentHeight, headers.toList, candidateTime⟩
+  by_cases fixed : consensus.pow.noRetargeting = true
+  · simpa [expectedBitsAt, fixed] using
+      (SourceDifficulty.limit (consensus := consensus) (context := context) (Or.inl fixed))
+  cases parent : headers[headers.size - 1]? with
+  | none =>
+    have empty := List.getLast?_eq_none_iff.mp ((array_parent_matches headers).symm.trans parent)
+    have short : context.ancestors.length ≤ sourceAveragingWindow consensus (context.parentHeight + 1) := by
+      simp [context, empty]
+    simpa [expectedBitsAt, fixed, parent] using
+      (SourceDifficulty.limit (consensus := consensus) (context := context) (Or.inr (Or.inl short)))
+  | some last =>
+    have gap := minimum_gap_iff consensus parentHeight headers candidateTime last parent
+    by_cases late : testnetMinimumDifficultyAt consensus parentHeight last.time candidateTime = true
+    · simpa [expectedBitsAt, fixed, parent, late] using
+        (SourceDifficulty.limit (consensus := consensus) (context := context) (Or.inr (Or.inr (gap.mp late))))
+    by_cases short : headers.size ≤ averagingWindowAt consensus (parentHeight + 1)
+    · have shortSource : context.ancestors.length ≤ sourceAveragingWindow consensus (context.parentHeight + 1) := by
+        simpa [context, averagingWindowAt_refines_source] using short
+      simpa [expectedBitsAt, fixed, parent, late, short] using
+        (SourceDifficulty.limit (consensus := consensus) (context := context) (Or.inr (Or.inl shortSource)))
+    have ordinary : ¬ SourceDifficultyLimit consensus context := by
+      rintro (bad | bad | bad)
+      · exact fixed bad
+      · exact short (by simpa [context, averagingWindowAt_refines_source] using bad)
+      · exact late (gap.mpr bad)
+    simpa [expectedBitsAt, fixed, parent, late, short] using
+      (SourceDifficulty.retarget ordinary (retargetBits_source consensus parentHeight headers candidateTime
+        (Nat.lt_of_not_ge short)))
+
+private theorem sourceAdjustedTarget_unique {pow : Pow}
+    {window spacing total recentTime earlierTime : Nat} {a b : Option Nat}
+    (first : SourceAdjustedTarget pow window spacing total recentTime earlierTime a)
+    (second : SourceAdjustedTarget pow window spacing total recentTime earlierTime b) : a = b := by
+  obtain ⟨p, dampingP, resultP⟩ := first
+  obtain ⟨q, dampingQ, resultQ⟩ := second
+  have same := sourceTruncQuotient_unique dampingP dampingQ
+  subst q
+  rcases resultP with ⟨invalid, rfl⟩ | ⟨span, bounded, rfl⟩ <;>
+    rcases resultQ with ⟨invalid', rfl⟩ | ⟨span', bounded', rfl⟩
+  · rfl
+  · exact (invalid.elim (Int.not_le_of_gt span') (Int.not_le_of_gt bounded')).elim
+  · exact (invalid'.elim (Int.not_le_of_gt span) (Int.not_le_of_gt bounded)).elim
+  · rfl
+
+private theorem sourceRetarget_unique {consensus : Consensus} {context : DifficultyContext}
+    {a b : Option Nat} (first : SourceRetarget consensus context a)
+    (second : SourceRetarget consensus context b) : a = b := by
+  obtain ⟨olderA, sampleA, windowA, resultA⟩ := first
+  obtain ⟨olderB, sampleB, windowB, resultB⟩ := second
+  obtain ⟨olderEq, sampleEq⟩ := retargetAncestors_unique windowA windowB
+  subst olderB
+  subst sampleB
+  rcases resultA with ⟨⟨badA, memA, noneA⟩, rfl⟩ | ⟨sumA, parentA, earlierA, validA, medA, oldA, adjustedA⟩ <;>
+    rcases resultB with ⟨⟨badB, memB, noneB⟩, rfl⟩ | ⟨sumB, parentB, earlierB, validB, medB, oldB, adjustedB⟩
+  · rfl
+  · have valid := validB.1 badA memA
+    simp [noneA] at valid
+  · have valid := validA.1 badB memB
+    simp [noneB] at valid
+  · have sumEq := validA.2.trans validB.2.symm
+    have parentEq := sourceMedian_unique medA medB
+    have earlierEq := sourceMedian_unique oldA oldB
+    subst sumB
+    subst parentB
+    subst earlierB
+    exact sourceAdjustedTarget_unique adjustedA adjustedB
+
+/-- Uniqueness follows from chronology, the rank property and the signed
+quotient, without calling the executable retarget. -/
+theorem sourceDifficulty_deterministic {consensus : Consensus} {context : DifficultyContext}
+    {a b : Option Nat} (first : SourceDifficulty consensus context a)
+    (second : SourceDifficulty consensus context b) : a = b := by
+  cases first with
+  | limit limitA =>
+    cases second with
+    | limit => rfl
+    | retarget outside _ => exact (outside limitA).elim
+  | retarget outside regularA =>
+    cases second with
+    | limit limitB => exact (outside limitB).elim
+    | retarget _ regularB => exact sourceRetarget_unique regularA regularB
+
+/-- Converse for the same supplied context; it does not assume a successful
+computation, valid encoding, or accepted ancestry. -/
+theorem expectedBitsAt_complete (consensus : Consensus) (parentHeight : Nat)
+    (headers : Array HeaderRecord) (candidateTime : Nat) {result : Option Nat}
+    (source : SourceDifficulty consensus ⟨parentHeight, headers.toList, candidateTime⟩ result) :
+    expectedBitsAt consensus parentHeight headers candidateTime = result :=
+  sourceDifficulty_deterministic (expectedBitsAt_sound consensus parentHeight headers candidateTime) source
+
+theorem DifficultyInput.calculate_sound (input : DifficultyInput) (consensus : Consensus) :
+    SourceDifficulty consensus input.sourceContext (input.calculate consensus) :=
+  expectedBitsAt_sound consensus input.parentHeight input.headers input.candidateTime
+
+theorem DifficultyInput.calculate_complete (input : DifficultyInput) (consensus : Consensus)
+    {result : Option Nat} (source : SourceDifficulty consensus input.sourceContext result) :
+    input.calculate consensus = result :=
+  expectedBitsAt_complete consensus input.parentHeight input.headers input.candidateTime source
+
+/-- Under the cache bound, the source threshold refers to candidate height,
+not the cache's capacity. Outside this representation invariant difficulty
+is specified only for the supplied records. -/
+theorem difficultyShortHistory_iff_height (context : DifficultyContext) (window : Nat)
+    (sized : context.WellSized) (fits : window < historicalHeaderCapacity) :
+    context.ancestors.length ≤ window ↔ context.parentHeight + 1 ≤ window := by
+  rw [DifficultyContext.WellSized] at sized
+  rw [sized]
+  by_cases cap : context.parentHeight + 1 ≤ historicalHeaderCapacity
+  · rw [Nat.min_eq_left cap]
+  · rw [Nat.min_eq_right (by omega)]
+    omega
+
+theorem sourceDifficulty_invalid_target {consensus : Consensus} {context : DifficultyContext}
+    {older sample : List HeaderRecord}
+    (ordinary : ¬ SourceDifficultyLimit consensus context)
+    (window : RetargetAncestors context.ancestors (sourceAveragingWindow consensus (context.parentHeight + 1)) older sample)
+    (invalid : ∃ header ∈ sample, decodeCompact header.nBits = none) :
+    SourceDifficulty consensus context none :=
+  .retarget ordinary ⟨older, sample, window, Or.inl ⟨invalid, rfl⟩⟩
 
 /-- The largest candidate window has exactly the 102 headers required for its
 mean plus the independent eleven-header older median context. -/

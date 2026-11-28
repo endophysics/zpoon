@@ -20,6 +20,11 @@ from historical_nu7_accounting_mutants import (
     compile_witnesses as compile_nu7_accounting_witnesses,
     require_nu7_accounting_comparison,
 )
+from historical_difficulty_mutants import (
+    DIFFICULTY_OMISSIONS, DIFFICULTY_OPERATORS, KERNEL as DIFFICULTY_KERNEL,
+    compile_witnesses as compile_difficulty_witnesses,
+    require_difficulty_comparison,
+)
 from historical_ironwood_monetary_mutants import IRONWOOD_MONETARY
 from historical_ironwood_nullifier_mutants import IRONWOOD_NULLIFIERS
 from historical_mutation import (
@@ -41,6 +46,9 @@ TARGETS = {
     "neutral": historical_cases.TARGET,
     "nu7": "historical_nu7_mutation_probe",
 }
+# Proof-only verdicts can still require a baseline component observation.
+# Only these probe kinds use the compiled theorem as their baseline instead.
+PROOF_PROBES = frozenset({"source", "difficulty"})
 CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
 
@@ -177,12 +185,16 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
     started = time.monotonic()
     genesis = operator.name in GENESIS_OMISSIONS
     nu7_accounting = operator.name in NU7_ACCOUNTING_OMISSIONS
+    difficulty = operator.name in DIFFICULTY_OMISSIONS
     try:
-        if operator.probe == "source":
-            require(operator.proof_only and operator.source_obligation and operator.proof and operator.proof_rejection,
-                    "source-only mutation lacks an independent proof or obligation")
-            baseline_value, baseline_detail = None, {"scope": "source-only", "checkedProof": baseline,
-                                                      "obligation": operator.source_obligation}
+        if operator.probe in PROOF_PROBES:
+            require(operator.proof_only and operator.source_obligation and operator.proof,
+                    "proof-only mutation lacks an independent proof or obligation")
+            baseline_value, baseline_detail = None, {
+                "scope": "difficulty" if difficulty else "source-only",
+                "checkedProof": baseline,
+                "obligation": operator.source_obligation,
+            }
         else:
             baseline_value, baseline_detail = _witness(baseline, operator, baseline=True, capsule=capsule)
         obligation = baseline_detail.get("obligation") or operator.obligation
@@ -206,6 +218,10 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
             row["accountingCountermodel"] = {"baseline": compile_nu7_accounting_witnesses(
                 root / "lean", directory, operator, commands, mutated=False,
                 seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
+        elif difficulty:
+            row["difficultyCountermodel"] = {"baseline": compile_difficulty_witnesses(
+                root / "lean", directory, operator, commands, mutated=False,
+                seconds=limits.build_seconds, memory_mib=limits.memory_mib)}
         with isolated_lean(root, directory, operator.edits, row) as candidate:
             if not operator.proof_only:
                 target = TARGETS[operator.probe]
@@ -224,7 +240,7 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                             or rejection.diagnostic not in diagnostics[0]
                             or not all(evidence in transcript for evidence in rejection.evidence)):
                         raise InvalidMutation(f"unchanged proof did not fail at its semantic claim: {rejection.claim}")
-                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis or nu7_accounting else "proof-kill",
+                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis or nu7_accounting or difficulty else "proof-kill",
                                      "claim": rejection.claim,
                                      "unchangedProofTarget": operator.proof, "diagnostic": diagnostics[0],
                                      "diagnosticEvidence": list(rejection.evidence)}
@@ -248,15 +264,26 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                 row["accountingCountermodel"]["mutant"] = compile_nu7_accounting_witnesses(
                     candidate, directory, operator, commands, mutated=True,
                     seconds=limits.build_seconds, memory_mib=limits.memory_mib)
+            elif difficulty:
+                _, _, status = build_lean(candidate, directory, DIFFICULTY_KERNEL, commands,
+                                          seconds=limits.build_seconds, memory_mib=limits.memory_mib, check=False)
+                if status != 0:
+                    raise InvalidMutation(f"difficulty countermodel fixture and auditor did not build (exit {status})")
+                row["difficultyCountermodel"]["mutant"] = compile_difficulty_witnesses(
+                    candidate, directory, operator, commands, mutated=True,
+                    seconds=limits.build_seconds, memory_mib=limits.memory_mib)
             if not operator.proof_only:
                 binary = directory / target
                 shutil.copy2(candidate / ".lake/build/bin" / target, binary)
         if operator.proof_only:
-            require(row.get("formal") is not None, "proof-only operator did not establish its protection")
+            require(row.get("formal") is not None or (difficulty and row.get("checkedChangedClaims") is not None),
+                    "proof-only operator did not establish its protection")
             if genesis:
                 require_genesis_comparison(row)
             elif nu7_accounting:
                 require_nu7_accounting_comparison(row)
+            elif difficulty:
+                require_difficulty_comparison(row)
             row["outcome"] = "proof-kill"
         else:
             row["mutantExecutable"] = identity(binary, executable=True)
@@ -337,19 +364,21 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
     frozen.extend(root / "tools" / file for file in (
         "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
-        "historical_genesis_mutants.py", "historical_nu7_accounting_mutants.py",
+        "historical_genesis_mutants.py", "historical_nu7_accounting_mutants.py", "historical_difficulty_mutants.py",
         "historical_ironwood_monetary_mutants.py", "historical_ironwood_nullifier_mutants.py",
     ))
     frozen.extend(root / "lean" / "Tests" / file for file in (
         "HistoricalNu7MutationDriver.lean", "HistoricalNu7AccountingMutationFixtures.lean",
         "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
+        "HistoricalDifficultyMutationFixtures.lean", "HistoricalDifficultyMutationControls.lean",
+        "HistoricalDifficultyMutationWitnessAudit.lean",
     ))
     if reference is not None:
         frozen.append(reference)
     if nullifier_reference is not None:
         frozen.extend((nullifier_reference, Path(nullifier_comparison.__file__)))
     case_rows, model_only, capsules = {}, {}, {}
-    groups = {op.probe for op in selected if op.probe != "source"}
+    groups = {op.probe for op in selected if op.probe not in PROOF_PROBES}
     if cases is not None:
         historical_cases.validate_obligations(root, cases)
         groups.add("neutral")
@@ -377,6 +406,9 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         proof_targets.add(GENESIS_KERNEL)
     if NU7_ACCOUNTING_OMISSIONS.keys() & {op.name for op in selected}:
         proof_targets.add(NU7_ACCOUNTING_KERNEL)
+    if DIFFICULTY_OMISSIONS.keys() & {op.name for op in selected}:
+        proof_targets.add(DIFFICULTY_KERNEL)
+        proof_targets.update(op.proof for op in selected if op.name in DIFFICULTY_OMISSIONS and op.proof is not None)
     if fast_checks:
         proof_targets.add("Zcash.Validation.Historical.CompletionProofs")
         for test in ("observation_controls.py", "adversarial_controls.py"):
@@ -440,7 +472,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         fixed.extend((input_file, stdout, comparison_source["pin"], *comparison_source["files"]))
     require(unchanged(fixed), "reference, input, or baseline identity changed during setup")
     results = [experiment(root, work, operator,
-                          (checked_proofs[operator.proof] if operator.probe == "source" else
+                          (checked_proofs[operator.proof] if operator.probe in PROOF_PROBES else
                            witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]),
                           fixed, limits, capsules.get(operator.witness) if operator.probe == "neutral" else None)
                for operator in selected]
@@ -455,7 +487,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
 def operators() -> tuple[Operator, ...]:
     selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS + NU7
                 + (SOURCE_DOMAIN, NU63_COINBASE_COUPLED) + GENESIS_OPERATORS + NU7_ACCOUNTING_OPERATORS
-                + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
+                + DIFFICULTY_OPERATORS + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
     require(len({op.name for op in selected}) == len(selected), "duplicate semantic operator")
     return selected
 
@@ -519,6 +551,8 @@ def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
             require_genesis_comparison(row)
         elif row["id"] in NU7_ACCOUNTING_OMISSIONS:
             require_nu7_accounting_comparison(row)
+        elif row["id"] in DIFFICULTY_OMISSIONS:
+            require_difficulty_comparison(row)
 
 
 def _reject_genesis_countermodel_omissions(rows: list[dict]) -> list[dict]:
@@ -570,6 +604,56 @@ def _reject_nu7_accounting_countermodel_omissions(rows: list[dict]) -> list[dict
             else:
                 raise QualificationError(f"{row['id']}: credited a proof kill without NU7 accounting countermodel {field}")
     return controls
+
+def _reject_difficulty_countermodel_omissions(rows: list[dict]) -> list[dict]:
+    controls = []
+    for row in rows:
+        if row["id"] not in DIFFICULTY_OMISSIONS:
+            continue
+        comparison = row["difficultyCountermodel"]
+        for role in ("baseline", "mutant"):
+            witness = comparison[role]
+            for field in ("source", "execution", "compilation"):
+                altered = {key: value for key, value in witness.items() if key != field}
+                trial = {**row, "difficultyCountermodel": {**comparison, role: altered}}
+                try:
+                    _expect_results([trial], {row["id"]: "proof-kill"})
+                except QualificationError as error:
+                    expected = f"{row['id']}: missing compiled {role} difficulty {field}"
+                    require(str(error) == expected,
+                            f"difficulty countermodel omission failed at an unrelated gate: {error}")
+                    controls.append({
+                        "id": f"omit-{row['id']}-{role}-difficulty-{field}",
+                        "class": "evidence-consumer",
+                        "outcome": "behavioral-kill",
+                        "observationLevel": "countermodel-consumer",
+                        "input": witness["compilation"]["stdout"],
+                        "diagnostic": str(error),
+                    })
+                else:
+                    raise QualificationError(f"{row['id']}: credited a proof kill without {role} difficulty {field}")
+            for field in ("source", "execution"):
+                altered_witness = {key: value for key, value in witness[field].items() if key != "outputBits"}
+                altered = {**witness, field: altered_witness}
+                trial = {**row, "difficultyCountermodel": {**comparison, role: altered}}
+                try:
+                    _expect_results([trial], {row["id"]: "proof-kill"})
+                except QualificationError as error:
+                    expected = f"{row['id']}: missing {role} difficulty {field} result"
+                    require(str(error) == expected,
+                            f"difficulty result omission failed at an unrelated gate: {error}")
+                    controls.append({
+                        "id": f"omit-{row['id']}-{role}-difficulty-{field}-result",
+                        "class": "evidence-consumer",
+                        "outcome": "behavioral-kill",
+                        "observationLevel": "countermodel-consumer",
+                        "input": witness["compilation"]["stdout"],
+                        "diagnostic": str(error),
+                    })
+                else:
+                    raise QualificationError(f"{row['id']}: credited a proof kill without {role} {field} result")
+    return controls
+
 
 
 def command(root: Path, work: Path, *, digest: str, domain: str | None = None, mutant: str | None = None,
@@ -689,6 +773,7 @@ def command(root: Path, work: Path, *, digest: str, domain: str | None = None, m
         _expect_results(report["experiments"], required)
         report["evidenceControls"].extend(_reject_genesis_countermodel_omissions(report["experiments"]))
         report["evidenceControls"].extend(_reject_nu7_accounting_countermodel_omissions(report["experiments"]))
+        report["evidenceControls"].extend(_reject_difficulty_countermodel_omissions(report["experiments"]))
         require(source_closure(root) == source, "campaign changed baseline source")
         report["status"] = "passed"
     except (ValueError, KeyError, TypeError, OSError) as error:

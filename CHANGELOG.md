@@ -1,5 +1,14 @@
 # Changelog
 
+## Semantics library
+
+- Specify historical difficulty over chronological ancestors, with independent
+  median and signed-division semantics, bidirectional Lean refinement, and
+  exact retained-cache content.
+- Correct the historical selector boundary and expose scoped semantics,
+  proof directions, native assumptions, and remaining dependencies from
+  the ordinary requirements catalog.
+
 ## NU7
 
 - Qualify historical NU7 in separate configured primary and live-funding

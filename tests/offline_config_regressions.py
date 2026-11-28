@@ -108,8 +108,8 @@ class OfflineConfigurationRegressions(unittest.TestCase):
             for relative in ("a", "different path/b"):
                 root = Path(temporary) / relative
                 self.clone(root)
-                for name in ("zpoon.py", "catalog.py", "execution.py", "integrity.py", "qualification.py", "observations.py", "source_identity.py"):
-                    shutil.copyfile(ROOT / "tools" / name, root / "tools" / name)
+                for script in (ROOT / "tools").glob("*.py"):
+                    shutil.copyfile(script, root / "tools" / script.name)
                 for name in outputs:
                     (root / name).unlink()
                 command = [sys.executable, "-B", str(root / "tools/zpoon.py"), "config"]

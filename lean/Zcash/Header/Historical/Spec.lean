@@ -1,15 +1,16 @@
-import Zcash.Header.Historical
+import Zcash.Header.Historical.Arithmetic
+import Zcash.Header.Historical.Context
 
 namespace Zcash.Header.Historical
 
 open Zcash.Network.Historical
-open Zcash.Validation.Historical (HeaderRecord median)
+open Zcash.Validation.Historical (HeaderRecord)
+open Zcash.Header.Compact (decodeCompact encodeCompact)
 
-def sourceMedianTimePast (headers : Array HeaderRecord) : Nat :=
-  median (headers.toList.reverse.take medianTimeWindow |>.map HeaderRecord.time)
-
-def sourceMedianAt (headers : Array HeaderRecord) (index : Nat) : Nat :=
-  median (headers.toList.take (index + 1) |>.reverse.take medianTimeWindow |>.map HeaderRecord.time)
+/-- Upper median of the timestamps at the tip of a chronological context.
+Missing early ancestors shorten the sample; timestamps need not be ordered. -/
+def SourceMedianTime (ancestors : List HeaderRecord) (time : Nat) : Prop :=
+  SourceMedian ((recent ancestors medianTimeWindow).map HeaderRecord.time) time
 
 /-- ZIP 218 selects all difficulty parameters using the candidate height. -/
 def sourceTargetSpacing (consensus : Consensus) (height : Nat) : Nat :=
@@ -31,49 +32,67 @@ def sourceTestnetMinimumDifficultyDelay (consensus : Consensus) (height : Nat) :
       some (if sourceNu7ActiveAt consensus height then 450
         else sourceTargetSpacing consensus height * 6)
 
-/-- C++ signed division is toward zero. The negative branch is deliberately
-separate from natural-number division. -/
-def sourceTruncDiv (numerator : Int) (denominator : Nat) : Int :=
-  if denominator = 0 then 0
-  else if numerator < 0 then -((-numerator) / denominator)
-  else numerator / denominator
+/-- One eligible Testnet parent and a gap strictly exceeding the
+candidate-height delay. A schedule without a qualifying parent is not enough. -/
+def SourceMinimumDifficultyGap (consensus : Consensus) (context : DifficultyContext) : Prop :=
+  ∃ start delay parent,
+    consensus.pow.minDifficultyAfterParentHeight = some start ∧
+    sourceTestnetMinimumDifficultyDelay consensus (context.parentHeight + 1) = some delay ∧
+    context.ancestors.getLast? = some parent ∧ start ≤ context.parentHeight ∧
+    parent.time + delay < context.candidateTime
 
-/-- Independent source spelling of the candidate-height compact-target
-selection. The Testnet exception is checked before averaging and keeps ZIP
-259's strict `> 450` condition; DigiShield arithmetic stays signed. -/
-def sourceExpectedBits (consensus : Consensus) (parentHeight : Nat) (headers : Array HeaderRecord)
-    (candidateTime : Nat) : Option Nat :=
-  let pow := consensus.pow
-  let height := parentHeight + 1
+/-- The three grounds for the limit need no order: each prescribes the same
+target. In a well-sized context the length condition specifies the threshold
+at the early heights, not merely the mean of an undersized target sample. -/
+def SourceDifficultyLimit (consensus : Consensus) (context : DifficultyContext) : Prop :=
+  consensus.pow.noRetargeting = true ∨
+    context.ancestors.length ≤ sourceAveragingWindow consensus (context.parentHeight + 1) ∨
+    SourceMinimumDifficultyGap consensus context
+
+/-- Every member contributes its decoded target, including repeated values
+from different heights. Invalid encodings are a separate retarget outcome. -/
+def SourceTargetSum (sample : List HeaderRecord) (total : Nat) : Prop :=
+  (∀ header ∈ sample, (decodeCompact header.nBits).isSome) ∧
+    total = (sample.map fun header => (decodeCompact header.nBits).getD 0).sum
+
+/-- DigiShield on supplied median endpoints. The quotient/remainder relation
+fixes the signed damping, and the two integer divisions precede multiplication.
+The compact encoder also specifies failure for unrepresentable targets. -/
+def SourceAdjustedTarget (pow : Pow) (window spacing total parentMedian olderMedian : Nat)
+    (result : Option Nat) : Prop :=
+  let ideal : Int := (window * spacing : Nat)
+  let actual : Int := (parentMedian : Int) - olderMedian
+  ∃ damping, SourceTruncQuotient (actual - ideal) 4 damping ∧
+    let lower := (ideal * (100 - pow.maxAdjustUp)) / 100
+    let upper := (ideal * (100 + pow.maxAdjustDown)) / 100
+    let bounded := max lower (min upper (ideal + damping))
+    ((ideal ≤ 0 ∨ bounded ≤ 0) ∧ result = none) ∨
+      (0 < ideal ∧ 0 < bounded ∧
+        result = encodeCompact (min pow.powLimit ((total / window) / ideal.toNat * bounded.toNat)))
+
+/-- The target sample is a suffix of exactly the candidate's selected window.
+The older median ends immediately before that sample; the later one ends at
+the parent. Neither median is a statement about timestamp monotonicity. -/
+def SourceRetarget (consensus : Consensus) (context : DifficultyContext)
+    (result : Option Nat) : Prop :=
+  let height := context.parentHeight + 1
   let window := sourceAveragingWindow consensus height
-  let limit := Zcash.Header.Compact.encodeCompact pow.powLimit
-  if pow.noRetargeting then limit
-  else match headers[headers.size - 1]? with
-  | none => limit
-  | some last =>
-    if match sourceTestnetMinimumDifficultyDelay consensus height with
-      | some delay =>
-          match pow.minDifficultyAfterParentHeight with
-          | some start => start ≤ parentHeight && candidateTime > last.time + delay
-          | none => false
-      | none => false then limit
-    else if headers.size ≤ window then limit
-    else
-      let targets := (headers.toList.reverse.take window).mapM
-        (fun header => Zcash.Header.Compact.decodeCompact header.nBits)
-      match targets with
-      | none => none
-      | some values =>
-        let span : Int := (window * sourceTargetSpacing consensus height : Nat)
-        let firstIndex := headers.size - window - 1
-        let actual : Int := (sourceMedianTimePast headers : Int) - (sourceMedianAt headers firstIndex : Int)
-        let adjusted := span + sourceTruncDiv (actual - span) 4
-        let minimum := (span * (100 - pow.maxAdjustUp)) / 100
-        let maximum := (span * (100 + pow.maxAdjustDown)) / 100
-        let bounded := max minimum (min maximum adjusted)
-        if span ≤ 0 || bounded ≤ 0 then none
-        else
-          let target := min pow.powLimit ((values.sum / window) / Int.toNat span * Int.toNat bounded)
-          Zcash.Header.Compact.encodeCompact target
+  ∃ older sample, RetargetAncestors context.ancestors window older sample ∧
+    (((∃ header ∈ sample, decodeCompact header.nBits = none) ∧ result = none) ∨
+      ∃ total parentMedian olderMedian, SourceTargetSum sample total ∧
+        SourceMedianTime context.ancestors parentMedian ∧ SourceMedianTime older olderMedian ∧
+        SourceAdjustedTarget consensus.pow window (sourceTargetSpacing consensus height)
+          total parentMedian olderMedian result)
+
+/-- Expected compact difficulty on supplied chronological ancestors. This is
+not an ancestry certificate or deployment admission: a scheduled successor
+without valid parameters is rejected by the separate deployment rules.
+It is a total relation on supplied inputs, including malformed targets and
+nonpositive retarget spans, which can yield `none`. -/
+inductive SourceDifficulty (consensus : Consensus) (context : DifficultyContext) : Option Nat → Prop
+  | limit : SourceDifficultyLimit consensus context →
+      SourceDifficulty consensus context (encodeCompact consensus.pow.powLimit)
+  | retarget {result} : ¬ SourceDifficultyLimit consensus context →
+      SourceRetarget consensus context result → SourceDifficulty consensus context result
 
 end Zcash.Header.Historical

@@ -20,6 +20,7 @@ from historical_nu61_evidence import observe_nu61_accounting_component, qualify_
 from historical_nu62_evidence import NU62_ACTIVATION, qualify_nu62_ledger
 from historical_nu63_evidence import CAPABILITY_CONTROLS, qualify_nu63_ledger
 from historical_nu7_evidence import FUNDING_PROFILE, PRIMARY_PROFILE, qualify_nu7_ledger, qualify_nu7_public_parameters
+from historical_difficulty_qualification import DRIVER as DIFFICULTY_DRIVER, qualify_difficulty_vectors
 from historical_policy import (
     MAINNET_PROFILE, qualify_mainnet_funding_profiles, qualify_nu61_policy, qualify_nu61_profiles,
     qualify_nu62_policy, qualify_nu63_policy, qualify_policy,
@@ -42,7 +43,7 @@ CONTROL_GATES = {
                                            "coupled-mutations", "native-boundary-mutations",
                                            "evidence-consumer-controls", "oracle-expectation-controls",
                                            "zebra-v4-nullifier-uniqueness", "source-domain-mutations",
-                                           "profile-validation-mutations"}},
+                                           "profile-validation-mutations", "compiled-difficulty-countermodels"}},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -57,6 +58,8 @@ CONTROL_SCRIPTS = {
                                "tools/historical_policy.py", "lean/Tests/HistoricalSourceDomain.lean",
                                "tools/historical_genesis_mutants.py", "lean/Tests/HistoricalGenesisMutationControls.lean",
                                "lean/Tests/HistoricalGenesisFixtures.lean", "lean/Tests/HistoricalGenesisWitnessAudit.lean",
+                               "tools/historical_difficulty_mutants.py", "lean/Tests/HistoricalDifficultyMutationControls.lean",
+                               "lean/Tests/HistoricalDifficultyMutationFixtures.lean", "lean/Tests/HistoricalDifficultyMutationWitnessAudit.lean",
                                "tools/historical_ironwood_monetary_mutants.py", "tools/historical_ironwood_nullifier_mutants.py",
                                "tools/historical_nu7_accounting_mutants.py", "tools/historical_capture.py",
                                "tools/transition_cases.py", "tools/nullifier_cases.py",
@@ -660,6 +663,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
     nu6_probes = replay is None and any(spec.get("corpus") == "nu6" for spec in selected.values())
     nu61_probes = replay is None and any(spec.get("corpus") == "nu61" for spec in selected.values())
     policy_probes = replay is None and any(spec.get("corpus") in ("nu6", "nu61", "nu62", "nu63", "nu7") for spec in selected.values())
+    difficulty_vectors = replay is None and any(spec.get("corpus") == "nu7" and spec.get("qualification") == "full"
+                                                for spec in selected.values())
     if control_scenarios is not None and "historical-retention" in control_scenarios:
         modes.add("historical")
     package = root / "crates/offline-native"
@@ -673,6 +678,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         targets = ["historical_worker"]
         if policy_probes:
             targets.append("historical_policy_observer")
+        if difficulty_vectors:
+            targets.append(DIFFICULTY_DRIVER)
         if nu6_probes:
             targets.append(POOL_FOLD_LEAN)
         gates.append(({"historical"}, root / "lean", [lake, "build", *targets], "history-worker"))
@@ -741,6 +748,7 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
     pool_families = {}
     nu7_public = None
     nu7_public_ledger = None
+    nu7_difficulty_report = None
     try:
         if prerequisite is not None:
             raise BuildBlocked(prerequisite)
@@ -775,11 +783,13 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             canopy = (assets / "bin/historical-canopy-reference" if replay is not None else
                       target_dir(root / "crates/offline-native") / "release/historical-canopy-reference")
             worker = worker_dir / "historical_worker"
+            full = replay is None and spec.get("qualification") == "full"
             all_paths = [runner, adapter, legacy, worker]
             if spec["canopyOracle"]:
                 all_paths.append(canopy)
+            if spec.get("corpus") == "nu7" and full:
+                all_paths.append(worker_dir / DIFFICULTY_DRIVER)
             binaries = [identity(item, executable=True) for item in all_paths]
-            full = replay is None and spec.get("qualification") == "full"
             end = (replay.end if replay is not None else 0 if spec.get("qualification") == "genesis-only"
                    else before["lastHeight"])
             cutoff = activations.get("nu7")
@@ -911,6 +921,14 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                     root, work / "nu7-public-policy", worker_dir / "historical_policy_observer", canopy,
                     profile, corpus / "prefix.index.jsonl")
                 evidence.extend(public_evidence)
+                difficulty_families, nu7_difficulty_report, difficulty_evidence, difficulty_inputs, difficulty_binaries = (
+                    qualify_difficulty_vectors(
+                        work / "nu7-difficulty-vectors", worker_dir / DIFFICULTY_DRIVER, canopy))
+                require(all(bound in binaries for bound in difficulty_binaries),
+                        "NU7 difficulty observers differ from the bounded executable identities")
+                nu7_public.update(difficulty_families)
+                inputs.extend(difficulty_inputs)
+                evidence.extend(difficulty_evidence)
             executed, details = historical_counts(
                 runtime, corpus, spec, full=full, end=end, compact=bool(replay and replay.retention == "compact"),
                 nu6_policy=nu6_policy, nu61_policy=nu61_policy, nu61_accounting=nu61_accounting,
@@ -974,6 +992,8 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 evidence.extend(details.pop(key + "BoundEvidence"))
             if nu7_public_ledger is not None:
                 details["nu7PublicParameterLedger"] = nu7_public_ledger
+            if nu7_difficulty_report is not None:
+                details["nu7DifficultyVectors"] = nu7_difficulty_report
         elif module == "offline":
             executed, details = native_counts(runtime / "runtime.json", module)
             receipt = identity(runtime / "runtime.json")

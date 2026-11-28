@@ -1,5 +1,13 @@
 {
   "schema_version": 1,
+  "historical_primitives": "requirements/historical-primitives.json",
+  "semantics_backlog": [
+    {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:transaction:structure", "rule:inherited:canonical-encodings"], "gap": "Specify canonical block/transaction grammars, decoded field and original-byte relations, and format-specific context. The guarded native projection is not a codec theorem."},
+    {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Define effecting and authorizing digest domains and consensus Script rules, separate inherited exceptions from policy, and state only cryptographic signature primitives externally."},
+    {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection"], "gap": "Specify independent commitment and history effects and all proof public-input bindings. Check separate circuits, canonical representations and native/provider truth."},
+    {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
+    {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
+  ],
   "sources": [
     {
       "id": "source-config:protocol-sections",
@@ -162,13 +170,20 @@
       "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "source_refs": ["source:zip:zip-0208-rst", "source:protocol:blockheader", "source:protocol:pow", "source:protocol:difficulty", "source:protocol:diffadjustment", "source:inherited:ibr-pow-difficulty-work:0", "source:inherited:ibr-pow-difficulty-work:2"],
       "depends_on": [{"rule": "rule:header:compact-work", "kind": "semantic", "status": "resolved"}],
-      "spec": [],
-      "exec": ["Zcash.Header.Historical.expectedBits"],
-      "claims": [],
-      "native_premises": ["Equihash verification is an external primitive obligation."],
-      "discrepancies": ["discrepancy:historical-short-history-difficulty"],
-      "scenarios": ["scenario:header-boundary", "scenario:canopy-handoff", "scenario:nu5-funded-sprout", "scenario:nu6-historical-composition"],
-      "incomplete_reason": "Current historical/modern capability code is not a complete selected-context header validator."
+      "spec": ["Zcash.Header.Historical.SourceDifficulty", "Zcash.Header.Historical.SourceRetarget", "Zcash.Header.Historical.SourceAdjustedTarget", "Zcash.Header.Historical.SourceMedianTime", "Zcash.Header.Historical.SourceMedian", "Zcash.Header.Historical.SourceTruncQuotient"],
+      "exec": ["Zcash.Header.Historical.expectedBitsAt", "Zcash.Header.Historical.DifficultyInput.calculate"],
+      "claims": [
+        {"id": "claim:header:difficulty-soundness", "declaration": "Zcash.Header.Historical.expectedBitsAt_sound", "kind": "soundness", "subject": "the actual candidate-height calculator establishes the chronological difficulty relation, including failure", "scope": "Any declared consensus and supplied chronological array; it does not authenticate the records or admit the deployment."},
+        {"id": "claim:header:difficulty-completeness", "declaration": "Zcash.Header.Historical.expectedBitsAt_complete", "kind": "completeness", "subject": "any source outcome for the calculator's supplied context equals the actual result", "scope": "Both successful and absent compact results, without assuming calculation success or accepted ancestry."},
+        {"id": "claim:header:difficulty-determinism", "declaration": "Zcash.Header.Historical.sourceDifficulty_deterministic", "kind": "property", "properties": ["determinism"], "subject": "two source outcomes coincide by unique context, order statistics and signed quotients", "scope": "Source relation on any supplied chronology; does not call the calculator."},
+        {"id": "claim:header:difficulty-invalid-target", "declaration": "Zcash.Header.Historical.sourceDifficulty_invalid_target", "kind": "property", "properties": ["failure-domain"], "subject": "an invalid compact target in a selected normal retarget window yields no result", "scope": "Normal retarget only; fixed, Testnet-gap, and early thresholds have a separate limit rule."},
+        {"id": "claim:header:median-order-statistic", "declaration": "Zcash.Header.Historical.median_source", "kind": "soundness", "subject": "insertion-sort median implements the upper order statistic", "scope": "Any finite list of timestamps, with zero for empty; no monotonic timestamps premise."},
+        {"id": "claim:header:signed-truncation", "declaration": "Zcash.Header.Historical.truncDiv_source", "kind": "soundness", "subject": "signed executable division satisfies the source quotient/remainder condition", "scope": "Positive divisor and any signed numerator, including negative damping differences."}
+      ],
+      "native_premises": ["Accepted original-header chronology and projection are separate premises. Equihash and native target conformance are not derived from the pure calculator."],
+      "discrepancies": ["discrepancy:historical-short-history-difficulty", "discrepancy:nu7-short-window-threshold"],
+      "scenarios": ["scenario:header-boundary", "scenario:canopy-handoff", "scenario:nu5-funded-sprout", "scenario:nu6-historical-composition", "scenario:nu7-historical-composition", "scenario:historical-adversarial"],
+      "incomplete_reason": "Pure expected difficulty has bidirectional refinement on supplied context. This does not establish a canonical header codec, PoW verification, accepted ancestry, or universal agreement with reference implementations."
     },
     {
       "id": "rule:transaction:structure",
@@ -294,8 +309,8 @@
       "claims": [{"id": "claim:upgrades:select-upgrade-spec", "declaration": "Zcash.Transaction.Context.selectUpgrade_spec", "kind": "schedule-refinement", "subject": "published activation and branch schedule selection", "scope": "Executable upgrade selection and UpgradeInterval only; this is not an all-rule deployment composition claim."},
                  {"id": "claim:upgrades:historical-nu5-interval", "declaration": "Zcash.Upgrades.Historical.selectAt_nu5_interval", "kind": "schedule-refinement", "subject": "historical NU5 selection in an ordered half-open activation plan", "scope": "An adjacent candidate in the valid deployment interval; public schedule selection is not a public replay."}],
       "native_premises": [],
-      "scenarios": ["scenario:upgrade-boundaries", "scenario:nu5-historical-composition", "scenario:nu5-funded-sprout", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition"],
-      "incomplete_reason": "The historical selector covers configured candidates through NU6.2 and stops at NU6.3. Public parameter schedules do not establish replayed ancestry."
+      "scenarios": ["scenario:upgrade-boundaries", "scenario:nu5-historical-composition", "scenario:nu5-funded-sprout", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition", "scenario:nu63-historical-composition", "scenario:nu7-historical-composition", "scenario:nu7-funded-historical-composition"],
+      "incomplete_reason": "Scheduling an upgrade does not supply its required deployment parameters. An otherwise unsupported successor remains a capability boundary, and public parameter schedules do not establish accepted ancestry."
     },
     {
       "id": "rule:pool:sprout-historical",
@@ -604,10 +619,15 @@
       "id": "rule:header:nu7-spacing-and-difficulty",
       "owner": "Zcash.Header", "domain": "header", "upgrades": ["NU7"],
       "source_refs": ["source:zip:zip-0218-md", "source:zip:zip-0259-md", "source:protocol:difficulty", "source:protocol:diffadjustment"],
-      "depends_on": [{"rule": "rule:upgrades:nu7-deployment", "kind": "semantic", "status": "resolved"}],
-      "spec": ["Zcash.Header.Historical.sourceTargetSpacing", "Zcash.Header.Historical.sourceAveragingWindow", "Zcash.Header.Historical.sourceTestnetMinimumDifficultyDelay", "Zcash.Header.Historical.sourceExpectedBits"],
+      "depends_on": [{"rule": "rule:upgrades:nu7-deployment", "kind": "semantic", "status": "resolved"}, {"rule": "rule:header:contextual-validity", "kind": "refinement", "status": "resolved"}],
+      "spec": ["Zcash.Header.Historical.sourceTargetSpacing", "Zcash.Header.Historical.sourceAveragingWindow", "Zcash.Header.Historical.sourceTestnetMinimumDifficultyDelay", "Zcash.Header.Historical.SourceMinimumDifficultyGap", "Zcash.Header.Historical.SourceDifficulty"],
       "exec": ["Zcash.Header.Historical.targetSpacingAt", "Zcash.Header.Historical.averagingWindowAt", "Zcash.Header.Historical.testnetMinimumDifficultyDelayAt", "Zcash.Header.Historical.expectedBitsAt"],
-      "claims": [{"id": "claim:header:nu7-active-at-source", "declaration": "Zcash.Header.Historical.nu7ActiveAt_matches_source", "kind": "equivalence", "subject": "the executable NU7 applicability predicate equals the independent source predicate", "scope": "All consensus values and candidate heights; deployed action still requires valid opt-in selection."}, {"id": "claim:header:nu7-spacing-source", "declaration": "Zcash.Header.Historical.targetSpacingAt_refines_source", "kind": "equivalence", "subject": "the selected target spacing equals the source spacing", "scope": "All candidate heights under the declared consensus configuration."}, {"id": "claim:header:nu7-window-source", "declaration": "Zcash.Header.Historical.averagingWindowAt_refines_source", "kind": "equivalence", "subject": "the selected averaging window equals the source window", "scope": "All candidate heights; the native header-context capacity remains a separate premise."}, {"id": "claim:header:nu7-testnet-delay-source", "declaration": "Zcash.Header.Historical.testnetMinimumDifficultyDelayAt_refines_source", "kind": "equivalence", "subject": "the Testnet minimum-difficulty delay equals the source condition", "scope": "Configured Testnet selection only; it does not apply a shortcut to Mainnet."}, {"id": "claim:header:nu7-expected-bits-source", "declaration": "Zcash.Header.Historical.expectedBits_matches_source", "kind": "equivalence", "subject": "candidate expected bits equal the independently stated source arithmetic and ordering", "scope": "Provided header records and candidate time; Equihash, raw header projection, and native target meanings remain premises."}],
+      "claims": [
+        {"id": "claim:header:nu7-active-at-source", "declaration": "Zcash.Header.Historical.nu7ActiveAt_matches_source", "kind": "equivalence", "subject": "the executable NU7 applicability predicate equals the independent source predicate", "scope": "All consensus values and candidate heights; deployed action still requires valid opt-in selection."},
+        {"id": "claim:header:nu7-spacing-source", "declaration": "Zcash.Header.Historical.targetSpacingAt_refines_source", "kind": "equivalence", "subject": "the selected target spacing equals the source spacing", "scope": "All candidate heights under the declared consensus configuration."},
+        {"id": "claim:header:nu7-window-source", "declaration": "Zcash.Header.Historical.averagingWindowAt_refines_source", "kind": "equivalence", "subject": "the selected averaging window equals the source window", "scope": "All candidate heights; the native header-context capacity remains a separate premise."},
+        {"id": "claim:header:nu7-testnet-delay-source", "declaration": "Zcash.Header.Historical.testnetMinimumDifficultyDelayAt_refines_source", "kind": "equivalence", "subject": "the Testnet minimum-difficulty delay equals the source condition", "scope": "The profile must select a Testnet shortcut; absence means no shortcut."}
+      ],
       "native_premises": ["The complete retained parent-header projection is faithful to original bytes. Pinned Zebra target and Testnet behavior are conditional reference observations; Mainnet's absence of the Testnet shortcut is an explicit configured selector premise."],
       "scenarios": ["scenario:nu7-historical-composition"],
       "incomplete_reason": "Difficulty and spacing validation is bounded configured history with supplied complete header context, not public-chain replay."
@@ -617,10 +637,15 @@
       "owner": "Zcash.Header", "domain": "header", "upgrades": ["NU7"],
       "source_refs": ["source:zip:zip-0218-md", "source:protocol:diffadjustment"],
       "depends_on": [{"rule": "rule:header:nu7-spacing-and-difficulty", "kind": "refinement", "status": "resolved"}],
-      "spec": ["Zcash.Header.Historical.sourceAveragingWindow", "Zcash.Header.Historical.sourceExpectedBits"],
-      "exec": ["Zcash.Header.Historical.averagingWindowAt", "Zcash.Header.Historical.expectedBitsAt"],
-      "claims": [{"id": "claim:header:nu7-header-retention", "declaration": "Zcash.Header.Historical.retainHeaders_size_eq", "kind": "soundness", "subject": "each step keeps all available ancestor headers up to the derived capacity", "scope": "A complete parent cache; retention is independent of the era selected for the next block."}],
-      "native_premises": ["The retained parent header array is complete enough for the selected source window; the native target observation is conditional."],
+      "spec": ["Zcash.Header.Historical.recent", "Zcash.Header.Historical.RetargetAncestors", "Zcash.Header.Historical.DifficultyContext.DerivedFrom"],
+      "exec": ["Zcash.Header.Historical.retainHeaders", "Zcash.Header.Historical.retargetBits"],
+      "claims": [
+        {"id": "claim:header:nu7-header-retention", "declaration": "Zcash.Header.Historical.retainHeaders_size_eq", "kind": "property", "properties": ["retention-size"], "subject": "cache size is the available history capped at the derived capacity", "scope": "A complete parent cache; independent of the next era."},
+        {"id": "claim:header:nu7-retention-content", "declaration": "Zcash.Header.Historical.retainHeaders_content", "kind": "soundness", "properties": ["chronological-suffix"], "subject": "retention preserves the exact chronological suffix after adding the candidate", "scope": "The old cache does not already exceed the capacity; independent of activation."},
+        {"id": "claim:header:nu7-context-selection", "declaration": "Zcash.Header.Historical.retargetAncestors_from_array", "kind": "soundness", "properties": ["context-correspondence"], "subject": "newest array targets form an exact height suffix and the older median ends before it", "scope": "The supplied array has more than the selected window. No sorting or monotonic order of timestamps is assumed."},
+        {"id": "claim:header:nu7-short-threshold-height", "declaration": "Zcash.Header.Historical.difficultyShortHistory_iff_height", "kind": "property", "properties": ["context-correspondence"], "subject": "short history in a well-sized retained cache is equivalent to the candidate height threshold", "scope": "Selected window fits strictly below the retention capacity."}
+      ],
+      "native_premises": ["The retained suffix may be supplied independently; actual history authenticity and fidelity of native observations remain separate."],
       "scenarios": ["scenario:nu7-historical-composition", "scenario:historical-adversarial"],
       "discrepancies": ["discrepancy:nu7-short-window-threshold"],
       "incomplete_reason": "The candidate-window experiment compares the production Lean retarget component, not raw-header or Equihash fidelity."
@@ -672,7 +697,7 @@
       "depends_on": [{"rule": "rule:upgrades:nu7-deployment", "kind": "composition", "status": "resolved"}],
       "spec": ["Zcash.Accounting.Historical.nsmFeeContribution", "Zcash.Accounting.Historical.nsmMinerFees"],
       "exec": ["Zcash.Accounting.Historical.checkedNsmTransition", "Zcash.Validation.Historical.checkedCoinbaseClaimAndDelta"],
-      "claims": [{"id": "claim:accounting:nu7-fee-split", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_fee_conservation", "kind": "soundness", "subject": "miner fees plus the aggregate NSM contribution equal aggregate non-coinbase fees", "scope": "The contribution is computed once from the aggregate fee total, not per transaction."}],
+      "claims": [{"id": "claim:accounting:nu7-fee-split", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_fee_conservation", "kind": "property", "properties": ["fee-conservation"], "subject": "miner fees plus the aggregate NSM contribution equal aggregate non-coinbase fees", "scope": "The contribution is computed once from the aggregate fee total, not per transaction."}],
       "native_premises": ["Aggregate non-coinbase fees and coinbase outputs are faithfully projected from the original block. The source split, not a Zebra verdict, is the specification."],
       "scenarios": ["scenario:nu7-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "Raw fee extraction and native checked Amount behavior remain premises; partition invariance is a source-level arithmetic property."
@@ -708,7 +733,7 @@
       "depends_on": [{"rule": "rule:accounting:nu7-parent-reserve-reissuance", "kind": "refinement", "status": "resolved"}],
       "spec": ["Zcash.Validation.Historical.sourceNsmLogicalParentReserve", "Zcash.Validation.Historical.SourceNsmParentReserve"],
       "exec": ["Zcash.Validation.Historical.nsmLogicalParentReserve"],
-      "claims": [{"id": "claim:accounting:nu7-seed-bounded-supply", "declaration": "Zcash.Chain.Historical.sourceScheduledSupplyBound", "kind": "soundness", "subject": "issued value plus stored reserve is bounded by scheduled issuance when this history's seed is covered by its actual underclaim losses", "scope": "The conservation equation and explicit SourceSeedToUnclaim premise are required; a fixed parameter does not prove the premise for an alternate or public history."}],
+      "claims": [{"id": "claim:accounting:nu7-seed-bounded-supply", "declaration": "Zcash.Chain.Historical.sourceScheduledSupplyBound", "kind": "property", "properties": ["scheduled-supply-bound"], "subject": "issued value plus stored reserve is bounded by scheduled issuance when this history's seed is covered by its actual underclaim losses", "scope": "The conservation equation and explicit SourceSeedToUnclaim premise are required; a fixed parameter does not prove the premise for an alternate or public history."}],
       "native_premises": ["The stored reserve is zero before activation and Zebra's stored activation representation is interpreted exactly once."],
       "scenarios": ["scenario:nu7-historical-composition", "scenario:nu7-funded-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "The seed is supplied profile/prefix context and cannot authenticate public ancestry."
@@ -722,16 +747,16 @@
       "exec": ["Zcash.Accounting.Historical.checkedNsmTransition", "Zcash.Validation.Historical.checkedNsmAccounting", "Zcash.Validation.Historical.checkedCoinbaseClaimAndDelta"],
       "claims": [
         {"id": "claim:accounting:nu7-nsm-refinement", "declaration": "Zcash.Accounting.Historical.checkedNsmTransition_iff_source", "kind": "equivalence", "subject": "the checked signed arithmetic is equivalent to the independent aggregate-fee, additional-subsidy, and reserve source transition", "scope": "Validated parameter, amount, and signed-intermediate domains; no saturation, clamp, or caller-supplied desired reserve."},
-        {"id": "claim:accounting:nu7-reserve-delta", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_reserve_delta", "kind": "soundness", "subject": "the reserve coordinate changes by aggregate contribution less additional subsidy", "scope": "The independent source transition with its selected parent reserve, numerator, and reissuance condition."},
-        {"id": "claim:accounting:nu7-reserve-conservation", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_reserve_conservation", "kind": "soundness", "subject": "the additional subsidy, fee contribution, and child reserve conserve the parent reserve coordinate", "scope": "The local monetary-base-plus-reserve relation; scheduled subsidy is accounted separately."},
-        {"id": "claim:accounting:nu7-nsm-installation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_installation", "kind": "soundness", "subject": "source completion installs exactly the prepared reserve result", "scope": "A source prepared step; no second reserve outcome is synthesized."},
-        {"id": "claim:accounting:nu7-stored-reserve-recurrence", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.stored_nsm_delta", "kind": "soundness", "subject": "source completion installs one stored reserve recurrence with only the activation seed credit", "scope": "A source prepared step; the physical storage representation is not a second issuance."},
-        {"id": "claim:accounting:nu7-logical-reserve-recurrence", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.logical_nsm_delta", "kind": "soundness", "subject": "an active source step changes the interpreted logical reserve by contribution less additional subsidy", "scope": "An active selected NU7 step and its source parent reserve; source storage is interpreted at activation."},
-        {"id": "claim:accounting:nu7-source-step-conservation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_conservation_delta", "kind": "soundness", "subject": "an active source step gives complementary issued and logical-reserve NSM deltas", "scope": "Both NU6 issuance and NU7 NSM source predicates hold at the parent-derived successor."},
-        {"id": "claim:accounting:nu7-source-combined-step-conservation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_conservation_combined_delta", "kind": "soundness", "subject": "the active step changes issued value plus interpreted reserve by exactly the scheduled subsidy", "scope": "One independent source step with exact NU6 issuance and active NU7 NSM; compares against the interpreted parent reserve."},
-        {"id": "claim:accounting:nu7-source-ledger-conservation", "declaration": "Zcash.Chain.Historical.SourceAcceptedHistory.monetary_sound", "kind": "soundness", "subject": "a genesis-derived source history conserves issued value plus stored reserve against scheduled value, seed credit, and independent losses", "scope": "Source history only; the public seed-to-unclaim relation is not assumed or proved by this theorem."},
+        {"id": "claim:accounting:nu7-reserve-delta", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_reserve_delta", "kind": "property", "properties": ["reserve-delta"], "subject": "the reserve coordinate changes by aggregate contribution less additional subsidy", "scope": "The independent source transition with its selected parent reserve, numerator, and reissuance condition."},
+        {"id": "claim:accounting:nu7-reserve-conservation", "declaration": "Zcash.Accounting.Historical.sourceNsmChange_reserve_conservation", "kind": "property", "properties": ["reserve-conservation"], "subject": "the additional subsidy, fee contribution, and child reserve conserve the parent reserve coordinate", "scope": "The local monetary-base-plus-reserve relation; scheduled subsidy is accounted separately."},
+        {"id": "claim:accounting:nu7-nsm-installation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_installation", "kind": "property", "properties": ["reserve-installation"], "subject": "source completion installs exactly the prepared reserve result", "scope": "A source prepared step; no second reserve outcome is synthesized."},
+        {"id": "claim:accounting:nu7-stored-reserve-recurrence", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.stored_nsm_delta", "kind": "property", "properties": ["reserve-recurrence"], "subject": "source completion installs one stored reserve recurrence with only the activation seed credit", "scope": "A source prepared step; the physical storage representation is not a second issuance."},
+        {"id": "claim:accounting:nu7-logical-reserve-recurrence", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.logical_nsm_delta", "kind": "property", "properties": ["reserve-recurrence"], "subject": "an active source step changes the interpreted logical reserve by contribution less additional subsidy", "scope": "An active selected NU7 step and its source parent reserve; source storage is interpreted at activation."},
+        {"id": "claim:accounting:nu7-source-step-conservation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_conservation_delta", "kind": "property", "properties": ["monetary-conservation"], "subject": "an active source step gives complementary issued and logical-reserve NSM deltas", "scope": "Both NU6 issuance and NU7 NSM source predicates hold at the parent-derived successor."},
+        {"id": "claim:accounting:nu7-source-combined-step-conservation", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.nsm_conservation_combined_delta", "kind": "property", "properties": ["monetary-conservation"], "subject": "the active step changes issued value plus interpreted reserve by exactly the scheduled subsidy", "scope": "One independent source step with exact NU6 issuance and active NU7 NSM; compares against the interpreted parent reserve."},
+        {"id": "claim:accounting:nu7-source-ledger-conservation", "declaration": "Zcash.Chain.Historical.SourceAcceptedHistory.monetary_sound", "kind": "property", "properties": ["history-conservation"], "subject": "a genesis-derived source history conserves issued value plus stored reserve against scheduled value, seed credit, and independent losses", "scope": "Source history only; the public seed-to-unclaim relation is not assumed or proved by this theorem."},
         {"id": "claim:accounting:nu7-executable-reserve-installation", "declaration": "Zcash.Chain.Historical.acceptedStep_nsm_recurrence", "kind": "executable-refinement", "subject": "successful checked preparation and finalization install the exact prepared reserve", "scope": "Successful Lean preparation and finalization only; native receipt and primitive meanings remain premises."},
-        {"id": "claim:accounting:nu7-rejected-reserve-nonmutation", "declaration": "Zcash.Chain.Historical.workerFinalize_rejection_nsm_nonmutation", "kind": "soundness", "subject": "every finalization error preserves the stored reserve in the returned ready worker", "scope": "Any finalizePrepared error with a pending certificate: receipt-protocol errors retain it; other errors clear it. The existing whole-state lemmas preserve the committed parent in both cases without a certificate-binding premise."}
+        {"id": "claim:accounting:nu7-rejected-reserve-nonmutation", "declaration": "Zcash.Chain.Historical.workerFinalize_rejection_nsm_nonmutation", "kind": "property", "properties": ["committed-state-preservation"], "subject": "every finalization error preserves the stored reserve in the returned ready worker", "scope": "Any finalizePrepared error with a pending certificate: receipt-protocol errors retain it; other errors clear it. The existing whole-state lemmas preserve the committed parent in both cases without a certificate-binding premise."}
       ],
       "native_premises": ["Pinned Zebra's `nsm_value_balance_before` and snapshot state are interpreted through the documented activation-storage relation. The source relation, not the native arithmetic result, supplies the monetary theorem.", "The public initial-reserve arithmetic is a supplied parameter/prefix premise unless that prefix is independently established."],
       "scenarios": ["scenario:nu7-historical-composition", "scenario:nu7-funded-historical-composition", "scenario:historical-adversarial"],
@@ -1729,7 +1754,7 @@
       "subject": "NU7 selects 25-second spacing, a 102-header averaging window, adjusted halving/subsidy timing, and the Testnet-only strict 450-second minimum-difficulty threshold",
       "scope": "Candidate-height selection with sufficient retained ancestor context. Mainnet has no Testnet shortcut; configured profiles are not public replay.",
       "support": "partial",
-      "unknown_gaps": ["Original header projection, Equihash, and target arithmetic meanings remain named native premises."],
+      "unknown_gaps": ["An independent compact difficulty relation and its Lean refinement do not authenticate the original header history or establish Equihash or native target conformance. Keep the early configured Testnet discrepancy explicit."],
       "provisions": [
         {"container": "source:zip:zip-0259-md", "path": "atlas/source/zcash-zips-source/zips/zip-0259.md", "line_start": 87, "line_end": 91, "locator": "atlas/source/zcash-zips-source/zips/zip-0259.md:87-91", "digest": "bc930e320583b70eb8dd3076c6f1d8284df9489375a09c0e28cda9e8db14f1da"},
         {"container": "source:zip:zip-0218-md", "path": "atlas/source/zcash-zips-source/zips/zip-0218.md", "line_start": 300, "line_end": 331, "locator": "atlas/source/zcash-zips-source/zips/zip-0218.md:300-331", "digest": "7769673b231b36cbd21a59e0bb75013642d85d1b429557f6a122f013587f043f"},
@@ -2059,7 +2084,7 @@
       "rule": "rule:encoding:canonical-bytes",
       "subject": "bounded NU5 ZIP 216 Sapling encoding rejection",
       "definition_scope": "The raw-step theorem proves accepted transition soundness conditional on faithful decoding and native receipt meanings. The scoped NU5 verifier supplies R-point validation and coinbase recipient recovery; canonical projection and Sapling verification enforce inherited small-order checks.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Chain.Historical.SourceRawBlockTransition"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Chain.Historical.SourceRawBlockTransition", "meaning": "abstract-contract"},
       "executors": [{"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn project("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn sapling("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn sapling_coinbase_recovery("}],
       "claims": ["claim:validation:historical-step"],
       "support": "partial",
@@ -2216,14 +2241,15 @@
       "id": "operation:header:historical-retarget",
       "rule": "rule:header:contextual-validity",
       "subject": "historical DigiShield target selection",
-      "revision": "historical-sprout-through-nu5",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5"],
-      "definition_scope": "Selected spacing, signed retarget arithmetic, and fixed historical header parameters through the configured NU5 boundary.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.sourceExpectedBits"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBits"}],
-      "claims": [],
+      "revision": "historical-before-nu7",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "transaction_formats": [],
+      "definition_scope": "Candidate-height spacing and expected compact difficulty on chronological retained parent records, including empty/short histories, Testnet's strict gap, and fixed Regtest.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.SourceDifficulty"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}],
+      "claims": ["claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target", "claim:header:median-order-statistic", "claim:header:signed-truncation"],
       "support": "partial",
-      "unknown_gaps": ["Native Equihash and resolution of the short-window disagreement remain separate."]
+      "unknown_gaps": ["Supplied-record authenticity, native target agreement outside checked cases, and Equihash verification remain separate."]
     },
     {
       "id": "operation:upgrades:historical-candidate-policy",
@@ -2258,8 +2284,8 @@
       "revision": "historical-sprout-through-nu5",
       "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5"],
       "definition_scope": "The raw-to-projected-block relation for the profile-bound C++ adapters through the bounded NU5 corpus, not the whole-block soundness theorem.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.FaithfulBlockProjection"},
-      "executors": [{"kind": "native", "path": "crates/historical-native/eras/modern_era_adapter.cpp", "symbol": "ProjectBlock("}, {"kind": "native", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "symbol": "ProjectBlock("}],
+      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.FaithfulBlockProjection", "meaning": "abstract-contract"},
+      "executors": [{"kind": "native", "path": "crates/historical-native/eras/modern_era_adapter.cpp", "symbol": "ProjectBlock("}, {"kind": "native", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "symbol": "ProjectBlock("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn project("}],
       "claims": [],
       "support": "unknown",
       "unknown_gaps": ["The pinned parsers are executed; their fidelity to the independent source representation is an explicit premise, not a proved result."]
@@ -2863,12 +2889,27 @@
       "subject": "candidate-height NU7 spacing, window, target, and Testnet delay selection",
       "revision": "historical-nu7",
       "upgrades": ["NU7"],
-      "definition_scope": "Use the candidate successor, never cache capacity or a candidate-supplied claimed height, to choose the 25-second/102-header rules and the Testnet-only strict 450-second exception.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.sourceExpectedBits"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBits"}],
-      "claims": ["claim:header:nu7-active-at-source", "claim:header:nu7-spacing-source", "claim:header:nu7-window-source", "claim:header:nu7-testnet-delay-source", "claim:header:nu7-expected-bits-source"],
+      "transaction_formats": [],
+      "definition_scope": "Use the candidate successor, never cache capacity or a candidate-supplied claimed height, to choose the 25-second/102-header rules and the Testnet-only strict 450-second exception. The relational and executable outcomes include malformed inputs without admitting unsupported deployments.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.SourceDifficulty"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.expectedBitsAt"}],
+      "claims": ["claim:header:nu7-active-at-source", "claim:header:nu7-spacing-source", "claim:header:nu7-window-source", "claim:header:nu7-testnet-delay-source", "claim:header:difficulty-soundness", "claim:header:difficulty-completeness", "claim:header:difficulty-determinism", "claim:header:difficulty-invalid-target"],
       "support": "partial",
-      "unknown_gaps": ["Header bytes, Equihash, and target semantics are conditional primitive or native premises."]
+      "unknown_gaps": ["Raw header projection, accepted ancestry, Equihash and native target conformance are separate from the pure bidirectional result. The early configured Testnet discrepancy is retained."]
+    },
+    {
+      "id": "operation:header:nu7-retained-context",
+      "rule": "rule:header:nu7-candidate-window-selection",
+      "subject": "chronological context partition and retained content",
+      "revision": "historical-nu7",
+      "upgrades": ["NU7"],
+      "transaction_formats": [],
+      "definition_scope": "Retain the full 113-header bound even before activation. The normal retarget needs the selected newest targets plus an older median context; the history order is height, not timestamp.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Historical.RetargetAncestors"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Historical.retainHeaders"}, {"kind": "lean", "declaration": "Zcash.Header.Historical.retargetBits"}],
+      "claims": ["claim:header:nu7-header-retention", "claim:header:nu7-retention-content", "claim:header:nu7-context-selection", "claim:header:nu7-short-threshold-height"],
+      "support": "partial",
+      "unknown_gaps": ["The cache bound and supplied chronological interpretation do not prove raw ancestry."]
     },
     {
       "id": "operation:transaction:nu7-v4-retirement-and-budgets",
@@ -2876,6 +2917,7 @@
       "subject": "post-activation V4 retirement and whole-block shielded action accounting",
       "revision": "historical-nu7",
       "upgrades": ["NU7"],
+      "transaction_formats": [4, 5, 6],
       "definition_scope": "Count decoded components in every block transaction, retain each source limit, and reject V4 at/after the selected NU7 successor without changing V5/V6 formats.",
       "definition": {"kind": "lean", "declaration": "Zcash.Upgrades.Historical.SourceNu7ShieldedBudget"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Upgrades.Historical.checkNu7ShieldedBudget"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}],
@@ -2941,12 +2983,12 @@
       "subject": "NU7 cutoff for independent source transitions, native execution, and Mainnet funding profile equivalence",
       "revision": "historical-nu63",
       "upgrades": ["NU6.3", "NU7"],
-      "definition_scope": "The retained parent's successor determines the open upper bound when NU7 is scheduled. Runtime refusal is a capability result, not consensus rejection. Native Mainnet profile admission compares funding only where the historical domain can execute.",
+      "definition_scope": "Only a legacy deployment with a scheduled NU7 activation but no NU7 parameter object stops at that successor. Runtime refusal is a capability result, not consensus rejection. Native Mainnet profile admission compares funding only where the historical domain can execute.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceSupportedNext"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Upgrades.Historical.selectPolicy"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.prepareBlock"}, {"kind": "native", "path": "crates/offline-native/src/historical/profile.rs", "symbol": "fn validate_rewards("}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn supported_upgrade("}],
       "claims": ["claim:upgrades:historical-nu7-unsupported", "claim:upgrades:source-admission-supported-era", "claim:upgrades:source-admission-before-nu7", "claim:upgrades:no-source-admission-at-nu7", "claim:upgrades:no-source-transition-at-nu7", "claim:upgrades:no-source-raw-transition-at-nu7", "claim:upgrades:source-history-before-nu7"],
       "support": "partial",
-      "unknown_gaps": ["Historical NU7 consensus is not implemented."]
+      "unknown_gaps": ["The refusal does not cover valid NU7 opt-in deployments or establish accepted public ancestry."]
     },
     {
       "id": "operation:accounting:nu61-checked-net-deferred",
@@ -2994,7 +3036,7 @@
       "revision": "historical-nu62",
       "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2"],
       "definition_scope": "Derive the fixed or historical revision from the bound profile and effective era. Accept neither a transaction-supplied key selector nor a context-free success flag.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.SourceOrchardVerification"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.SourceOrchardVerification", "meaning": "abstract-contract"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Upgrades.Historical.Era.orchardCircuit"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn orchard("}],
       "claims": [],
       "support": "partial",
@@ -3071,8 +3113,8 @@
       "subject": "historical NU6.3 activation, branch, and pre-NU7 applicability selection",
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
-      "definition_scope": "Bind successor height, V6 branch context, and the exclusive NU7 boundary.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Upgrades.Historical.eraAt"},
+      "definition_scope": "Bind successor height and V6 branch context up to the legacy deployment's scheduled successor. Opt-in successor selection remains a separate applicability rule.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Upgrades.Historical.eraAt", "meaning": "shared-selector"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Upgrades.Historical.selectPolicy"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn supported_upgrade("}],
       "claims": ["claim:upgrades:historical-nu63-interval"],
       "support": "partial",
@@ -3084,6 +3126,7 @@
       "subject": "V4/V5/V6 admission and V5/V6 input-output presence at NU6.3",
       "revision": "historical-nu63",
       "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "transaction_formats": [4, 5, 6],
       "definition_scope": "Use the consolidated V5 rule and distinct V6 rule; retain the ZIP 229 discrepancy and preserve V4 applicability.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceTransaction"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn project_transaction("}, {"kind": "native", "path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "fn has_inputs_and_outputs"}],
@@ -3097,8 +3140,9 @@
       "subject": "V6 transaction and authorization digest boundary",
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
+      "transaction_formats": [6],
       "definition_scope": "Characterize V6 effecting data versus authorization, including Sapling anchors and distinct Orchard/Ironwood digest domains.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.FaithfulBlockProjection"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.FaithfulBlockProjection", "meaning": "abstract-contract"},
       "executors": [{"kind": "native", "path": "vendor/zebra/zebra-chain/src/transaction.rs", "symbol": "pub fn auth_digest(&self)"}],
       "claims": [],
       "support": "partial",
@@ -3111,7 +3155,7 @@
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
       "definition_scope": "Separate height-derived all-version Orchard restrictions from raw bundle primary-input and PostNu6_3 key selection.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.SourceOrchardVerification"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.SourceOrchardVerification", "meaning": "abstract-contract"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn verify_action_bundle("}, {"kind": "native", "path": "vendor/zebra/zebra-consensus/src/primitives/halo2.rs", "symbol": "fn orchard_v5_verifier_for"}],
       "claims": ["claim:historical:nu63-orchard-nonincrease"],
       "support": "partial",
@@ -3150,7 +3194,7 @@
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
       "definition_scope": "Commit to the accepted parent's epoch before reset and append the correct post-block pool roots and transaction counts to History V3.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceReceiptCompletion"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceReceiptCompletion", "meaning": "abstract-contract"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.completedHistory"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn history_append_version"}, {"kind": "native", "path": "vendor/zebra/zebra-chain/src/history_tree.rs", "symbol": "pub fn from_block("}],
       "claims": [],
       "support": "partial",
@@ -3167,7 +3211,7 @@
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.finalizePrepared"}, {"kind": "native", "path": "crates/validation-runner/src/historical_replay.rs", "symbol": "fn run_lane("}],
       "claims": ["claim:historical:source-genesis-initialization", "claim:historical:source-genesis-zero-ledger", "claim:historical:source-history-monetary", "claim:historical:nu63-interpreted-history"],
       "support": "partial",
-      "unknown_gaps": ["The configured scope is not public ancestry, historical NU7, network service behavior or completeness."]
+      "unknown_gaps": ["This NU6.3 continuity claim does not extend to public ancestry, opt-in NU7, network services or acceptance completeness."]
     },
     {
       "id": "operation:wallet:nu63-guidance-boundary",
@@ -3176,6 +3220,7 @@
       "revision": "historical-nu63-planned",
       "upgrades": ["NU6.3"],
       "definition_scope": "The catalog must not reclassify ZIP 317 fees, ZIP 318 migration, ZIP 326 scanning, or ZIP 2005 Recovery Protocol workflow as block-consensus execution.",
+      "exclusion": "Wallet, migration, relay and non-consensus fee guidance.",
       "definition": null,
       "executors": [],
       "claims": [],
@@ -3212,9 +3257,9 @@
       "mode": "historical",
       "domains": ["historical", "validation", "transaction", "accounting", "header", "funding", "upgrades", "commitments", "sprout", "sapling", "orchard", "ironwood"],
       "upgrades": ["NU6.3", "NU7"],
-      "required_families": ["nu7-profile-and-prefix-provenance", "nu7-native-branch-and-crypto", "nu7-seed-storage-interpretation", "nu7-fee-reserve-accounting", "nu7-reissuance-and-halving", "nu7-header-context-capacity", "nu7-inherited-pools-and-history-reset", "nu7-reject-repair-nonmutation", "nu7-cold-replay", "nu7-public-and-extreme-parameters", "nu7-discriminating-accounting-vectors"],
-      "expected": "The opt-in configured deployment retains the H0–479 raw prefix, then accepts genuine branch-bound V5/V6 work across activation, delayed reissuance, and the configured halving. It compares complete interpreted state and retained header context, demonstrates rejection/repair and cold replay, and keeps the seed as one logical reserve. Public and extreme results are supplied-parameter/context probes, not public ancestry.",
-      "anchors": [{"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_landmarks"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_block_role"}]
+      "required_families": ["nu7-profile-and-prefix-provenance", "nu7-native-branch-and-crypto", "nu7-seed-storage-interpretation", "nu7-fee-reserve-accounting", "nu7-reissuance-and-halving", "nu7-header-context-capacity", "nu7-inherited-pools-and-history-reset", "nu7-reject-repair-nonmutation", "nu7-cold-replay", "nu7-public-and-extreme-parameters", "nu7-discriminating-accounting-vectors", "semantics-exact-difficulty-vectors"],
+      "expected": "The opt-in configured deployment retains the H0–479 raw prefix, then accepts genuine branch-bound V5/V6 work across activation, delayed reissuance, and the configured halving. It compares complete interpreted state and retained header context, demonstrates rejection/repair and cold replay, and keeps the seed as one logical reserve. Public and extreme results are supplied-parameter/context probes, not public ancestry. Exact difficulty vectors compare the pure calculator and actual pinned native component, including the scoped H102 disagreement and H103 agreement.",
+      "anchors": [{"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_landmarks"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "nu7_block_role"}, {"path": "tools/historical_difficulty_vectors.py", "anchor": "verify_fixture"}, {"path": "crates/offline-native/src/historical/difficulty_observer.rs", "anchor": "expected_difficulty_threshold"}]
     },
     {
       "id": "scenario:nu7-funded-historical-composition",
@@ -3240,7 +3285,7 @@
       "gate": "historical-adversarial",
       "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard", "ironwood", "header", "funding", "commitments"],
       "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
-      "required_families": ["independent-component-cases", "implementation-mutations", "coupled-mutations", "native-boundary-mutations", "source-domain-mutations", "profile-validation-mutations", "evidence-consumer-controls", "oracle-expectation-controls", "zebra-v4-nullifier-uniqueness"],
+      "required_families": ["independent-component-cases", "implementation-mutations", "coupled-mutations", "native-boundary-mutations", "source-domain-mutations", "profile-validation-mutations", "evidence-consumer-controls", "oracle-expectation-controls", "zebra-v4-nullifier-uniqueness", "compiled-difficulty-countermodels"],
       "expected": "Require curated and generated five-coordinate signed folds, six-coordinate installation, and independent four-namespace nullifier cases alongside the earlier checks. Pinned Zebra spend_conflicts compares only the identical synthetic V4 inputs. Isolated native mutants use frozen original jobs; the mixed invalid-Ironwood raw uses the reverse direction after successful Orchard. Each genesis omission compiles the legitimate state on both sources, the forbidden-state refutation on the baseline, and the exact countermodel on the mutant within the allowed kernel boundary. The NU7 source accounting operators compile exact countermodels including `source-nsm-positive-coefficient-1376`, `source-nsm-public-configured-coefficient-mixup`, `source-nsm-fee-partition-rounding`, `source-nsm-current-fee-reissuance`, and `source-nsm-reserve-identity`. `nu7-current-fee-reissuance`, `nu7-gross-fee-coinbase`, `nu7-seed-double-credit`, `nu7-header-old-window`, `nu7-shared-shielded-budget-bypass`, `nu7-history-reset-omitted`, and `nu7-sprout-balance-erasure` are mandatory baseline-to-mutant component operators. Missing a NU7 family, native witness, state comparison, source countermodel, or null-scope evidence fails closed. Stale Mainnet funding equivalence is rejected at initialization, not by replay.",
       "anchors": [
         {"path": "tools/historical_adversarial.py", "anchor": "run_mutations"},
@@ -3258,6 +3303,7 @@
         {"path": "tools/historical_genesis_mutants.py", "anchor": "require_genesis_comparison"},
         {"path": "tools/historical_mutants.py", "anchor": "NU7 ="},
         {"path": "tools/historical_nu7_accounting_mutants.py", "anchor": "require_nu7_accounting_comparison"},
+        {"path": "tools/historical_difficulty_mutants.py", "anchor": "require_difficulty_comparison"},
         {"path": "tools/historical_native_mutation.py", "anchor": "NU7_OLD_BRANCH_SCRIPT"},
         {"path": "tools/historical_ironwood_monetary_mutants.py", "anchor": "IRONWOOD_MONETARY"},
         {"path": "tools/historical_ironwood_nullifier_mutants.py", "anchor": "IRONWOOD_NULLIFIERS"},

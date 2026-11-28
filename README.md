@@ -46,6 +46,7 @@ the command front end needs Python 3.11 or later.
 | `python3 tools/zpoon.py adversarial --tier extended` | Larger deterministic component campaign; does not substitute for bounded qualification |
 | `python3 tools/zpoon.py query --missing` | Unresolved, unimplemented, and partially covered requirements |
 | `python3 tools/zpoon.py query --upgrade Canopy` | Applicable rules and semantic dependencies |
+| `python3 tools/zpoon.py query --semantics --domain header` | Scoped source definitions, proof directions, native premises, and remaining gaps |
 | `python3 tools/zpoon.py query --source source:zip:zip-0213-rst` | Pinned atomic provisions and their rule, proof, and scenario owners |
 | `python3 tools/zpoon.py contract diff` | Propose and inspect structured drift without replacing expectations |
 | `python3 tools/zpoon.py contract update --apply` | Deliberately replace the selected current contract |

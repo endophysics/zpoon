@@ -235,12 +235,14 @@ def main() -> int:
                          for claim in rule["claims"] if ":nu7-" in claim["id"]}
     require(registered_claims and {name: row["declaration"] for name, row in nu7_claims.items()} == registered_claims,
             "NU7 claim inventory differs from the registered source catalog")
+    difficulty_claims = {claim["id"]: claims[claim["id"]] for rule in catalog["rules"]
+                         if rule["id"] == "rule:header:contextual-validity" for claim in rule["claims"]}
 
     witness_export = integrity.export_environment(
         root, ["Tests.HistoricalNu7SourceHistory"], owned_prefixes=("Zcash", "Tests"), lake=zpoon.LAKE
     )
     rows = _target_rows(export, source_names | set(GENERIC_HISTORICAL_REFINEMENT_ROOTS) |
-                        {claim["declaration"] for claim in nu7_claims.values()})
+                        {claim["declaration"] for claim in (*nu7_claims.values(), *difficulty_claims.values())})
     rows.update(_target_rows(witness_export, POSITIVE_HISTORY_WITNESSES))
     module_graph = integrity._module_graph(export)
     module_graph.update(integrity._module_graph(witness_export))
@@ -252,6 +254,8 @@ def main() -> int:
         targets[name].append({"role": "generic-historical-execution-to-source-refinement"})
     for claim_id, claim in sorted(nu7_claims.items()):
         targets[claim["declaration"]].append({"role": "nu7-claim", "claimId": claim_id})
+    for claim_id, claim in sorted(difficulty_claims.items()):
+        targets[claim["declaration"]].append({"role": "difficulty-semantics-claim", "claimId": claim_id})
     for name, scope in POSITIVE_HISTORY_WITNESSES.items():
         targets[name].append({"role": "positive-history-witness", "scope": scope})
 
@@ -266,7 +270,7 @@ def main() -> int:
                 f"compiled kernel record differs from the elaborated export for {name}")
 
     declared_contracts = {row["name_text"]: row for row in contract["declarations"]}
-    for claim_id, claim in nu7_claims.items():
+    for claim_id, claim in {**nu7_claims, **difficulty_claims}.items():
         declaration = claim["declaration"]
         require(declared_contracts[declaration]["type_digest"] == integrity.digest(rows[declaration]["type"]),
                 f"selected contract type digest differs for {claim_id}")
@@ -333,11 +337,16 @@ def main() -> int:
                 {"id": claim_id, "declaration": claim["declaration"]}
                 for claim_id, claim in sorted(nu7_claims.items())
             ],
+            "difficultySemanticsClaims": [
+                {"id": claim_id, "declaration": claim["declaration"]}
+                for claim_id, claim in sorted(difficulty_claims.items())
+            ],
             "positiveHistoryWitnesses": [
                 {"declaration": name, "scope": scope}
                 for name, scope in POSITIVE_HISTORY_WITNESSES.items()
             ],
         },
+        "historicalPrimitiveAssumptions": catalog["historical_primitives"],
         "compiledDeclarations": [
             {
                 "roles": targets[name],

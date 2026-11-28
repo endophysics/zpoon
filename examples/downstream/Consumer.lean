@@ -10,3 +10,17 @@ theorem accepted_has_coinbase (block : BlockView)
   obtain ⟨first, rest, shape, coinbase, _⟩ :=
     (checkCoinbaseLayout_accept_iff block).mp accepted
   exact ⟨first, rest, shape, coinbase⟩
+
+open Zcash.Network.Historical (Consensus)
+open Zcash.Header.Historical
+
+/-- The consumer can move in either direction without unfolding the
+calculator or using a worker or a native library. -/
+theorem difficulty_round_trip (input : DifficultyInput) (consensus : Consensus) (result : Option Nat) :
+    input.calculate consensus = result ↔ SourceDifficulty consensus input.sourceContext result :=
+  ⟨fun bits => bits ▸ input.calculate_sound consensus, input.calculate_complete consensus⟩
+
+theorem unique_supplied_difficulty (consensus : Consensus) (context : DifficultyContext)
+    (left right : Option Nat) (a : SourceDifficulty consensus context left)
+    (b : SourceDifficulty consensus context right) : left = right :=
+  sourceDifficulty_deterministic a b

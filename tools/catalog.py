@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import upgrade_identities
+    from . import native_semantics, semantic_inventory, upgrade_identities
     from .source_identity import verify_vendor
 else:
+    import native_semantics
+    import semantic_inventory
     import upgrade_identities
     from source_identity import verify_vendor
 
@@ -35,7 +37,7 @@ SOURCE_STATUSES = {"classified", "incomplete", "excluded"}
 DEPENDENCY_KINDS = {"semantic", "composition", "refinement", "primitive"}
 DEPENDENCY_STATUSES = {"resolved", "unresolved"}
 CLAIM_KINDS = {"soundness", "completeness", "equivalence", "projection-fidelity",
-               "executable-refinement", "schedule-refinement"}
+               "executable-refinement", "schedule-refinement", "property"}
 OBLIGATION_SUPPORT = {"implemented", "partial", "unknown"}
 OPERATION_SUPPORT = {"implemented", "partial", "unknown"}
 DISCREPANCY_STATUSES = {"unresolved", "resolved"}
@@ -59,7 +61,8 @@ ASSURANCE_FIELDS = {
 }
 OPERATION_FIELDS = {
     "id", "rule", "subject", "revision", "upgrades", "definition_scope", "definition",
-    "executors", "claims", "support", "unknown_gaps", "assurance",
+    "executors", "claims", "support", "unknown_gaps", "assurance", "transaction_formats",
+    "exclusion",
 }
 PROTOCOL_HEADING = re.compile(
     r"^\\l(?P<kind>part|section|subsection|subsubsection)\{.*\}\{(?P<label>[^{}]+)\}\s*$"
@@ -883,6 +886,15 @@ def _validate_operations(
             declaration = definition.get("declaration")
             _require(isinstance(declaration, str) and declaration.startswith("Zcash."),
                      f"operation {operation_id} has invalid definition declaration", errors)
+            _require(definition.get("meaning", "concrete") in {"concrete", "abstract-contract", "shared-selector"},
+                     f"operation {operation_id} has invalid semantic definition meaning", errors)
+        formats = operation.get("transaction_formats")
+        if formats is not None:
+            _require(isinstance(formats, list) and all(type(format) is int and 1 <= format <= 6 for format in formats)
+                     and formats == sorted(set(formats)), f"operation {operation_id} has invalid transaction formats", errors)
+        if "exclusion" in operation:
+            _require(definition is None and isinstance(operation["exclusion"], str) and operation["exclusion"],
+                     f"operation {operation_id} has an invalid scope exclusion", errors)
         executors = operation.get("executors")
         _require(isinstance(executors, list), f"operation {operation_id} executors must be an array", errors)
         _require(not isinstance(executors, list) or executors or operation.get("support") == "unknown",
@@ -979,6 +991,7 @@ def _validate_model_links(
     operations: list[dict[str, Any]],
     scenarios: list[dict[str, Any]],
     discrepancies: list[dict[str, Any]],
+    execution_profiles: dict[str, dict[str, Any]],
     canonical_upgrades: tuple[str, ...],
     errors: list[str],
 ) -> None:
@@ -990,7 +1003,6 @@ def _validate_model_links(
     source_rules: defaultdict[str, list[str]] = defaultdict(list)
     scenario_rules: defaultdict[str, list[str]] = defaultdict(list)
     upgrade_order = {upgrade: index for index, upgrade in enumerate(canonical_upgrades)}
-    execution_profiles = _execution_profiles(root, errors)
     required_selectors = {
         selector
         for selector, profile in execution_profiles.items()
@@ -1076,6 +1088,11 @@ def _validate_model_links(
             for field in ("kind", "subject", "scope"):
                 _require(isinstance(claim.get(field), str) and claim[field], f"rule {rule_id} claim {claim_id} lacks {field}", errors)
             _require(claim.get("kind") in CLAIM_KINDS, f"rule {rule_id} claim {claim_id} has unknown kind", errors)
+            properties = claim.get("properties", [])
+            _require(isinstance(properties, list) and all(isinstance(item, str) and item for item in properties)
+                     and len(properties) == len(set(properties))
+                     and (claim.get("kind") != "property" or bool(properties)),
+                     f"rule {rule_id} claim {claim_id} has malformed mathematical properties", errors)
         for premise in rule.get("native_premises", []):
             _require(isinstance(premise, str) and premise, f"rule {rule_id} has an empty native premise", errors)
         for scenario_id in rule.get("scenarios", []):
@@ -1145,6 +1162,28 @@ def _validate_model_links(
     _require(required_selectors <= seen_selectors, f"missing required execution selectors: {sorted(required_selectors - seen_selectors)}", errors)
 
 
+def _semantics_deployments(root: Path, profiles: dict[str, dict], errors: list[str]) -> dict:
+    rows = {}
+    for selector, profile in profiles.items():
+        if profile["mode"] == "unsupported":
+            continue
+        row = {"selector": selector, "deployment": profile.get("deployment"), "mode": profile["mode"]}
+        if isinstance(profile.get("document"), str):
+            document = _relative_path(root, profile["document"], f"execution selector {selector} document", errors)
+            if document is not None:
+                details = _read_json(document)
+                if isinstance(details, dict):
+                    consensus = details.get("consensus", {})
+                    activations = consensus.get("activations") if isinstance(consensus, dict) else None
+                    row.update(document=profile["document"], document_sha256=_sha256_file(document),
+                               declared_network=details.get("network", details.get("network_routing")),
+                               activation_heights=activations)
+                    if isinstance(activations, dict) and activations.get("nu7") is not None:
+                        row["scheduled_nu7_parameters"] = "present" if consensus.get("nu7") is not None else "absent"
+        rows[selector] = row
+    return rows
+
+
 def load(root: Path) -> dict[str, Any]:
     """Load and validate the single current requirements model rooted at *root*."""
     root = Path(root).resolve()
@@ -1168,8 +1207,17 @@ def load(root: Path) -> dict[str, Any]:
     operations = model.get("operations") if isinstance(model.get("operations"), list) else []
     scenarios = model.get("scenarios") if isinstance(model.get("scenarios"), list) else []
     discrepancies = model.get("discrepancies") if isinstance(model.get("discrepancies"), list) else []
+    profiles = _execution_profiles(root, errors)
     _validate_model_links(root, sources, rules, obligations, reviewed_obligations, operations, scenarios,
-                          discrepancies, canonical_upgrades, errors)
+                          discrepancies, profiles, canonical_upgrades, errors)
+    deployments = _semantics_deployments(root, profiles, errors)
+    _require(model.get("historical_primitives") == native_semantics.INVENTORY_PATH.as_posix(),
+             "requirements model must select the historical primitive inventory", errors)
+    try:
+        backlog = semantic_inventory.backlog(model.get("semantics_backlog"), {rule["id"] for rule in rules})
+        historical_primitives = native_semantics.load(root)
+    except (OSError, ValueError) as error:
+        errors.append(str(error))
     if errors:
         raise CatalogError("catalog validation failed:\n- " + "\n- ".join(errors))
     return {
@@ -1181,6 +1229,9 @@ def load(root: Path) -> dict[str, Any]:
         "operations": operations,
         "scenarios": scenarios,
         "discrepancies": discrepancies,
+        "historical_primitives": historical_primitives,
+        "semantics_backlog": backlog,
+        "semantics_deployments": deployments,
     }
 
 
@@ -1585,6 +1636,7 @@ def rendered_views(catalog: dict[str, Any]) -> dict[str, Any]:
                           for identity in catalog["upgrade_identities"]},
         "missing": missing_coverage(catalog),
         "graph": graph(catalog),
+        "semantics": semantic_inventory.view(catalog),
     }
 
 

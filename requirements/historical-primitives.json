@@ -1,0 +1,215 @@
+{
+  "schema": "zpoon.historical-primitives.v1",
+  "lean": {
+    "export_module": "Zcash/Meta/HistoricalPrimitiveInventory.lean",
+    "structure": "Zcash.Primitives.Historical.HistoricalPrimitives",
+    "job_kind": "Zcash.Primitives.Historical.JobKind",
+    "meaning_symbols": [
+      "Zcash.Primitives.Historical.FaithfulBlockProjection",
+      "Zcash.Primitives.Historical.SourceHeaderPrimitive",
+      "Zcash.Primitives.Historical.SourceNativeJobBinding",
+      "Zcash.Primitives.Historical.SourceOrchardVerification",
+      "Zcash.Primitives.Historical.SourceIronwoodVerification",
+      "Zcash.Primitives.Historical.SourceNativeJob"
+    ]
+  },
+  "shared": {
+    "assumptions": [
+      {
+        "id": "premise:faithful-projection",
+        "kind": "projection",
+        "status": "unproved",
+        "statement": "The original candidate bytes are faithfully parsed and projected: parseBlock, raw size, SHA-256, and header hash satisfy FaithfulBlockProjection for the exact raw block."
+      },
+      {
+        "id": "premise:bound-success-soundness",
+        "kind": "native-truth",
+        "status": "unproved",
+        "statement": "For an exact parent/profile/raw-bound NativeBlockContext and requested Job, a successful provider receipt satisfies the corresponding SourceNativeJob meaning. A receipt is not a Lean proof term."
+      },
+      {
+        "id": "premise:realizability-completeness",
+        "kind": "completeness",
+        "status": "unproved",
+        "statement": "No theorem establishes that every mathematically valid, bound primitive request is executable and returns a successful receipt; provider realizability and completeness remain separate external assumptions."
+      },
+      {
+        "id": "premise:operational-separation",
+        "kind": "availability",
+        "status": "unproved",
+        "statement": "Missing parameters, unsupported eras, malformed transport, resource exhaustion, initialization failures, and provider errors are operational outcomes. They do not establish SourceNativeJob false or consensus invalidity."
+      },
+      {
+        "id": "premise:shared-dependencies",
+        "kind": "independence",
+        "status": "unproved",
+        "statement": "A candidate provider and an oracle may share a parser, cryptographic library, tree implementation, source revision, profile, or runner. Agreement across such routes is not independent proof."
+      }
+    ],
+    "default_assumption_refs": [
+      "premise:faithful-projection",
+      "premise:bound-success-soundness",
+      "premise:realizability-completeness",
+      "premise:operational-separation",
+      "premise:shared-dependencies"
+    ]
+  },
+  "providers": [
+    {
+      "id": "provider:zcashd-legacy",
+      "implementation": "zcashd 2.0.7 adapter",
+      "availability": "Pre-NU5 historical primitive domain; the actual replay uses this provider only for PHGR job kind 3.",
+      "entry_point": "historical-era-legacy primitives --profile FILE --params DIR",
+      "dependencies": [
+        "pinned zcashd source 0512e9eb00f97172346e0fac854625d59771e4f7",
+        "configured legacy SDK build",
+        "Sprout and Sapling parameter files",
+        "libsodium, libsnark, librustzcash, zcashd parser and consensus libraries"
+      ],
+      "shared_dependency_note": "The granular bridge and legacy full oracle are built from the same pinned zcashd source and profile; their agreement is not differential independence.",
+      "routes": [
+        {
+          "id": "route:zcashd-legacy:projection",
+          "entry_point": "PrimitiveBridge::Project -> ParseBlock -> ProjectBlock",
+          "field_refs": ["primitive:parse-block", "primitive:sha256", "primitive:header-hash"],
+          "job_refs": [],
+          "source_markers": [
+            {"path": "crates/historical-native/eras/legacy_era_adapter.cpp", "contains": ["static ParsedBlock ParseBlock", "UniValue Project(", "ProjectBlock(current)"]}
+          ]
+        },
+        {
+          "id": "route:zcashd-legacy:jobs",
+          "entry_point": "PrimitiveBridge::One",
+          "field_refs": ["primitive:equihash", "primitive:merkle", "primitive:legacy-sigops", "primitive:scripts", "primitive:joinsplit-authorization", "primitive:phgr-proof", "primitive:sprout-append"],
+          "job_refs": ["job:header", "job:scripts", "job:joinsplit-signature", "job:phgr", "job:sprout-append"],
+          "source_markers": [
+            {"path": "crates/historical-native/eras/legacy_era_adapter.cpp", "contains": ["UniValue One(const UniValue& job)", "if (kind == 0)", "if (kind == 3)", "if (kind == 4)"]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "provider:zcashd-modern",
+      "implementation": "zcashd 4.1.1 adapter",
+      "availability": "Pre-NU5 historical primitive domain. PHGR is explicitly unavailable; the runner excludes kind 3 from this provider.",
+      "entry_point": "historical-era-modern primitives --profile FILE --params DIR",
+      "dependencies": [
+        "pinned zcashd source 6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d",
+        "configured modern SDK build",
+        "Sprout and Sapling parameter files",
+        "libsodium, librustzcash, zcashd parser, proof, script, tree, and history libraries"
+      ],
+      "shared_dependency_note": "The granular bridge and modern full oracle are built from the same pinned zcashd source and profile; their agreement is not differential independence.",
+      "routes": [
+        {
+          "id": "route:zcashd-modern:projection",
+          "entry_point": "PrimitiveBridge::Project -> ParseBlock -> ProjectBlock",
+          "field_refs": ["primitive:parse-block", "primitive:sha256", "primitive:header-hash"],
+          "job_refs": [],
+          "source_markers": [
+            {"path": "crates/historical-native/eras/modern_era_adapter.cpp", "contains": ["static ParsedBlock ParseBlock", "UniValue Project(", "ProjectBlock(current)"]}
+          ]
+        },
+        {
+          "id": "route:zcashd-modern:jobs",
+          "entry_point": "PrimitiveBridge::ExecuteOne",
+          "field_refs": ["primitive:equihash", "primitive:merkle", "primitive:legacy-sigops", "primitive:scripts", "primitive:joinsplit-authorization", "primitive:groth16-proof", "primitive:sapling-proofs-and-authorization", "primitive:sprout-anchor-trace", "primitive:sprout-append", "primitive:sapling-append", "primitive:history-append", "primitive:coinbase-recovery"],
+          "job_refs": ["job:header", "job:scripts", "job:joinsplit-signature", "job:sprout-groth16", "job:sapling", "job:sprout-anchor-trace", "job:sprout-append", "job:sapling-append", "job:history-append", "job:coinbase-recovery"],
+          "source_markers": [
+            {"path": "crates/historical-native/eras/modern_era_adapter.cpp", "contains": ["UniValue ExecuteOne(const UniValue& job)", "if (kind == 3) return Receipt(job, false, \"unsupported_phgr\")", "if (kind == 10)", "UniValue HistoryAppend("]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "provider:zebra",
+      "implementation": "pinned Zebra historical-canopy-reference",
+      "availability": "NU5 onward when the profile supports the selected upgrade. PHGR is outside its primitive domain; V4, V5, and V6 transaction forms are further bounded by the selected upgrade.",
+      "entry_point": "historical-canopy-reference --primitives --profile FILE [--prefix-index FILE]",
+      "dependencies": [
+        "pinned vendored Zebra source",
+        "offline-native historical-canopy-reference binary",
+        "Zebra parser, consensus, script, Sapling, Orchard, history, and note-encryption dependencies",
+        "profile and optional configured-prefix index"
+      ],
+      "shared_dependency_note": "The primitive service and Zebra-backed observations/oracles share Zebra libraries, profile data, and often the same candidate bytes; agreement is operational evidence, not independent implementation proof.",
+      "routes": [
+        {
+          "id": "route:zebra:projection",
+          "entry_point": "Session::project -> Block::zcash_deserialize -> project_block",
+          "field_refs": ["primitive:parse-block", "primitive:sha256", "primitive:header-hash"],
+          "job_refs": [],
+          "source_markers": [
+            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["pub(super) fn project(", "Block::zcash_deserialize", "fn project_block("]},
+            {"path": "crates/offline-native/src/historical/main.rs", "contains": ["historical-canopy-reference", "fn run_primitives(", "\"project\""]}
+          ]
+        },
+        {
+          "id": "route:zebra:jobs",
+          "entry_point": "Session::execute -> Session::execute_one",
+          "field_refs": ["primitive:equihash", "primitive:merkle", "primitive:legacy-sigops", "primitive:scripts", "primitive:joinsplit-authorization", "primitive:groth16-proof", "primitive:sapling-proofs-and-authorization", "primitive:sprout-anchor-trace", "primitive:sprout-append", "primitive:sapling-append", "primitive:history-append", "primitive:coinbase-recovery", "primitive:orchard-proofs-and-authorization", "primitive:orchard-append", "primitive:history-auth-commitment", "primitive:orchard-coinbase-recovery", "primitive:ironwood-proofs-and-authorization", "primitive:ironwood-append", "primitive:ironwood-coinbase-recovery"],
+          "job_refs": ["job:header", "job:scripts", "job:joinsplit-signature", "job:sprout-groth16", "job:sapling", "job:sprout-anchor-trace", "job:sprout-append", "job:sapling-append", "job:history-append", "job:coinbase-recovery", "job:orchard-verify", "job:orchard-append", "job:history-auth-commitment", "job:orchard-coinbase-recovery", "job:ironwood-verify", "job:ironwood-append", "job:ironwood-coinbase-recovery"],
+          "source_markers": [
+            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["async fn execute_one(", "3 => Err(\"PHGR is outside the supported primitive domain\".into())", "17 => self.ironwood_coinbase_recovery", "fn history_auth_commitment("]},
+            {"path": "crates/offline-native/src/historical/main.rs", "contains": ["\"execute\" if request.raw_block.is_none()", "session.execute(&jobs).await"]}
+          ]
+        }
+      ]
+    }
+  ],
+  "runner_routes": [
+    {
+      "id": "route:runner:historical-candidate-dispatch",
+      "entry_point": "validation-runner historical_replay::Candidate::prepare_execute_with_projection",
+      "selection": "The initial provider is modern zcashd; PHGR kind 3 is handed to legacy zcashd after its own projection; once started at NU5, Zebra handles every non-PHGR kind through 17.",
+      "source_markers": [
+        {"path": "crates/validation-runner/src/historical_replay.rs", "contains": ["legacy_primitives: Session", "fn prepare_execute_with_projection", "kind <= 17 && kind != 3", "let legacy = number(&jobs[start], \"kind\")? == 3", "&mut self.legacy_primitives"]}
+      ]
+    }
+  ],
+  "jobs": [
+    {"id": "job:header", "constructor": "header", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:equihash", "primitive:merkle", "primitive:legacy-sigops"], "source_clause": "SourceHeaderPrimitive: Equihash, decoded compact target and PoW, Merkle root/non-mutation, and legacy sigops."},
+    {"id": "job:scripts", "constructor": "scripts", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:scripts"], "source_clause": "scripts context txIndex previousOutputs = some receipt.sigops."},
+    {"id": "job:joinsplit-signature", "constructor": "joinSplitSignature", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:joinsplit-authorization"], "source_clause": "receipt.sigops = 0 and joinSplitAuthorization context txIndex."},
+    {"id": "job:phgr", "constructor": "phgr", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:phgr-proof"], "source_clause": "receipt.sigops = 0 and phgrProof context txIndex joinSplitIndex."},
+    {"id": "job:sprout-append", "constructor": "sproutAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:sprout-append"], "source_clause": "sproutAppend returns the receipt root and frontier."},
+    {"id": "job:sprout-groth16", "constructor": "sproutGroth16", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:groth16-proof"], "source_clause": "receipt.sigops = 0 and groth16Proof context txIndex joinSplitIndex."},
+    {"id": "job:sapling", "constructor": "sapling", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:sapling-proofs-and-authorization"], "source_clause": "receipt.sigops = 0 and saplingProofsAndAuthorization context txIndex previousOutputs."},
+    {"id": "job:sapling-append", "constructor": "saplingAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:sapling-append"], "source_clause": "saplingAppend returns the receipt root and frontier."},
+    {"id": "job:sprout-anchor-trace", "constructor": "sproutAnchorTrace", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:sprout-anchor-trace"], "source_clause": "sproutAnchorTrace returns exactly receipt.anchorTrace."},
+    {"id": "job:history-append", "constructor": "historyAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:history-append"], "source_clause": "historyAppend returns exactly receipt.history."},
+    {"id": "job:coinbase-recovery", "constructor": "coinbaseRecovery", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:coinbase-recovery"], "source_clause": "coinbaseRecovery returns exactly receipt.recoveredOutputs."},
+    {"id": "job:orchard-verify", "constructor": "orchardVerify", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:orchard-proofs-and-authorization"], "source_clause": "SourceOrchardVerification binds the era circuit revision, bundle, previous outputs, and receipt sigops."},
+    {"id": "job:orchard-append", "constructor": "orchardAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:orchard-append"], "source_clause": "orchardAppend returns the receipt root and frontier."},
+    {"id": "job:history-auth-commitment", "constructor": "historyAuthCommitment", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:history-auth-commitment"], "source_clause": "historyAuthCommitment applied to the parent history root returns receipt.blockCommitment."},
+    {"id": "job:orchard-coinbase-recovery", "constructor": "orchardCoinbaseRecovery", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:orchard-coinbase-recovery"], "source_clause": "orchardCoinbaseRecovery returns exactly receipt.recoveredOutputs."},
+    {"id": "job:ironwood-verify", "constructor": "ironwoodVerify", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:ironwood-proofs-and-authorization"], "source_clause": "SourceIronwoodVerification binds PostNu63 circuit selection, bundle, previous outputs, and receipt sigops."},
+    {"id": "job:ironwood-append", "constructor": "ironwoodAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:ironwood-append"], "source_clause": "ironwoodAppend returns the receipt root and frontier."},
+    {"id": "job:ironwood-coinbase-recovery", "constructor": "ironwoodCoinbaseRecovery", "field_refs": ["primitive:ironwood-coinbase-recovery"], "source_meaning": "SourceNativeJob", "source_clause": "ironwoodCoinbaseRecovery returns exactly receipt.recoveredOutputs."}
+  ],
+  "primitives": [
+    {"id": "primitive:parse-block", "field": "parseBlock", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Parse the original bytes into the candidate block projection.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.parseBlock raw = some block"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
+    {"id": "primitive:sha256", "field": "sha256", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute SHA-256 of the original candidate bytes.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.sha256 raw = block.rawSha256"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
+    {"id": "primitive:header-hash", "field": "headerHash", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute the candidate header hash from original bytes.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.headerHash raw = block.hash"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
+    {"id": "primitive:equihash", "field": "equihash", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the context-bound Equihash solution.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:header"], "clause": "SourceHeaderPrimitive conjunct primitives.equihash context"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:merkle", "field": "merkle", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute the transaction Merkle root and mutation flag from candidate bytes.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:header"], "clause": "SourceHeaderPrimitive requires primitives.merkle context.raw = (block.merkleRoot, false)"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:legacy-sigops", "field": "legacySigops", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Count legacy signature operations in the candidate bytes.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:header"], "clause": "SourceHeaderPrimitive equates receipt.sigops with primitives.legacySigops context.raw"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:scripts", "field": "scripts", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify transparent scripts against every bound previous output and return sigops.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:scripts"], "clause": "primitives.scripts context txIndex previousOutputs = some receipt.sigops"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:joinsplit-authorization", "field": "joinSplitAuthorization", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the JoinSplit authorization signature for the bound transaction.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:joinsplit-signature"], "clause": "primitives.joinSplitAuthorization context txIndex"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:phgr-proof", "field": "phgrProof", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the pre-Groth16 Sprout PHGR proof for the bound JoinSplit.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:phgr"], "clause": "primitives.phgrProof context txIndex joinSplitIndex"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs"]},
+    {"id": "primitive:groth16-proof", "field": "groth16Proof", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify a Sprout Groth16 proof for the bound JoinSplit.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:sprout-groth16"], "clause": "primitives.groth16Proof context txIndex joinSplitIndex"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:sapling-proofs-and-authorization", "field": "saplingProofsAndAuthorization", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the bound Sapling proofs, spend signatures, binding signature, and required digest context.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:sapling"], "clause": "primitives.saplingProofsAndAuthorization context txIndex previousOutputs"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:sprout-anchor-trace", "field": "sproutAnchorTrace", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Produce the ordered Sprout anchor and frontier trace from bound historical anchor trees.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:sprout-anchor-trace"], "clause": "primitives.sproutAnchorTrace context sproutFrontier sproutAnchorTrees = some receipt.anchorTrace"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:sprout-append", "field": "sproutAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append candidate Sprout commitments to the supplied frontier and return its root and canonical frontier.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:sprout-append"], "clause": "primitives.sproutAppend context sproutFrontier = some (root, frontier)"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:sapling-append", "field": "saplingAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append candidate Sapling commitments to the supplied frontier and return its root and canonical frontier.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:sapling-append"], "clause": "primitives.saplingAppend context saplingFrontier = some (root, frontier)"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:history-append", "field": "historyAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append the bound block to the selected history tree using Sapling, Orchard, and Ironwood frontiers and parent history.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:history-append"], "clause": "primitives.historyAppend context saplingFrontier orchardFrontier ironwoodFrontier history = some receipt.history"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:coinbase-recovery", "field": "coinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Sapling coinbase outputs with the required all-zero outgoing viewing key convention.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:coinbase-recovery"], "clause": "primitives.coinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-modern:jobs", "route:zebra:jobs"]},
+    {"id": "primitive:orchard-proofs-and-authorization", "field": "orchardProofAndAuthorization", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the bound Orchard proof, action authorization, selected circuit revision, flags, and digest inputs.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:orchard-verify"], "clause": "SourceOrchardVerification calls orchardProofAndAuthorization with the era-selected circuit and bound bundle."}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:orchard-append", "field": "orchardAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append candidate Orchard commitments to the supplied frontier and return its root and canonical frontier.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:orchard-append"], "clause": "primitives.orchardAppend context orchardFrontier = some (root, frontier)"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:history-auth-commitment", "field": "historyAuthCommitment", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute the ZIP-244 block commitment from the bound parent history root and candidate authorization data.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:history-auth-commitment"], "clause": "primitives.historyAuthCommitment context parent.root = some receipt.blockCommitment"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:orchard-coinbase-recovery", "field": "orchardCoinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Orchard coinbase outputs under the selected action-bundle version.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:orchard-coinbase-recovery"], "clause": "primitives.orchardCoinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:ironwood-proofs-and-authorization", "field": "ironwoodProofAndAuthorization", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the bound Ironwood proof, action authorization, PostNu63 circuit, flags, and digest inputs.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-verify"], "clause": "SourceIronwoodVerification calls ironwoodProofAndAuthorization with PostNu63 and the bound bundle."}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:ironwood-append", "field": "ironwoodAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append candidate Ironwood commitments to the supplied frontier and return its root and canonical frontier.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-append"], "clause": "primitives.ironwoodAppend context ironwoodFrontier = some (root, frontier)"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:ironwood-coinbase-recovery", "field": "ironwoodCoinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Ironwood coinbase outputs under the Ironwood note-encryption domain.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-coinbase-recovery"], "clause": "primitives.ironwoodCoinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]}
+  ]
+}

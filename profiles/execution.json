@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "adversarial": {
     "schemaVersion": 1,
-    "operatorSetSha256": "2e40e363e85df46779464c8e476dd0f2d467863525c6771bd356f01e3e4491d8",
+    "operatorSetSha256": "cd8929c7909370cdc037fdf4c21fa07089d5e9866a6b1cf14ac09522a6a35748",
     "mandatory": {"seed": 17717, "generatedCasesPerFamily": 16},
     "extended": {"seed": 17717, "generatedCasesPerFamily": 256},
     "limits": {"buildSeconds": 240, "caseSeconds": 30, "residentMiB": 4096}

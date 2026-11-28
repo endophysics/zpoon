@@ -7,7 +7,7 @@ namespace Zcash.Validation.Historical
 open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
-open Zcash.Header.Historical (sourceMedianTimePast sourceExpectedBits)
+open Zcash.Header.Historical (SourceMedianTime SourceDifficulty)
 open Zcash.Primitives.Historical
 
 
@@ -17,19 +17,20 @@ def SourceCanonicalTarget (bits : Nat) : Prop :=
   ∃ target, Zcash.Header.Compact.decodeCompact bits = some target ∧
     Zcash.Header.Compact.encodeCompact target = some bits
 
-/-- All non-native header/context admissions enforced before block preparation.
-The expected-difficulty clause uses `sourceExpectedBits`, never `expectedBits`. -/
+/-- All non-native header/context admissions enforced before block preparation,
+including the relational median and expected difficulty on the supplied suffix. -/
 def SourceHeaderContext (state : State) (block : Block) (receivedAt : Nat) : Prop :=
-  block.parentHash = state.tip ∧
-    4 ≤ block.version ∧
-      block.time < 2 ^ 32 ∧ sourceMedianTimePast state.headers < block.time ∧
-        (match state.profile.consensus.exceptions.mtpFutureFirstHeight with
-        | none => True
-        | some first => state.height + 1 < first ∨
-          block.time ≤ sourceMedianTimePast state.headers + state.profile.consensus.exceptions.mtpFutureSeconds) ∧
-          block.time ≤ receivedAt + state.profile.consensus.exceptions.localFutureSeconds ∧
-            SourceCanonicalTarget block.nBits ∧
-              sourceExpectedBits state.profile.consensus state.height state.headers block.time = some block.nBits
+  block.parentHash = state.tip ∧ 4 ≤ block.version ∧
+    ∃ parentMedian,
+      SourceMedianTime state.headers.toList parentMedian ∧
+      (block.time < 2 ^ 32 ∧ parentMedian < block.time) ∧
+      (match state.profile.consensus.exceptions.mtpFutureFirstHeight with
+      | none => True
+      | some first => state.height + 1 < first ∨
+        block.time ≤ parentMedian + state.profile.consensus.exceptions.mtpFutureSeconds) ∧
+      block.time ≤ receivedAt + state.profile.consensus.exceptions.localFutureSeconds ∧
+      SourceCanonicalTarget block.nBits ∧
+      SourceDifficulty state.profile.consensus ⟨state.height, state.headers.toList, block.time⟩ (some block.nBits)
 
 /-- Independent duplicate-hash check used by block admission. -/
 def sourceNoDuplicates [BEq α] : List α → Bool

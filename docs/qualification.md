@@ -13,6 +13,7 @@ Set `UPGRADE` to the catalog label being qualified, for example `NU7`.
 ```sh
 python3 -B tools/zpoon.py query --upgrade "$UPGRADE"
 python3 -B tools/zpoon.py query --upgrade "$UPGRADE" --missing
+python3 -B tools/zpoon.py query --upgrade "$UPGRADE" --semantics --missing
 ```
 
 Record the pinned authority, every affected provision, and any deliberate
@@ -33,6 +34,23 @@ successor. Keep three claims separate:
   that change the expected result under a plausible wrong rule. Public
   parameter agreement and supplied-parent tests do not establish public
   ancestry or the reachability of the supplied state.
+
+For difficulty, `Zcash.Spec` exposes the chronological `DifficultyContext`
+and relational `SourceDifficulty`; `Zcash.Exec` supplies
+`DifficultyInput.calculate` on the retained array; `Zcash.Proofs` supplies
+soundness, completeness and uniqueness. See the pure
+[downstream examples](../examples/downstream). Height selects the profile's
+spacing and averaging window; the cache stores the last 113 ancestors by
+height, not by timestamp. `WellSized` is a representation condition and
+`DerivedFrom` binds a supplied complete chronology. Neither proves that the
+headers belong to an accepted chain. Deployment admission remains separate.
+
+Use the exact difficulty vectors to compare the published source rule with
+pinned Zebra on supplied histories. They retain the configured Testnet H102
+disagreement (source `0x03040000`, Zebra `0x0303e946`) and H103 agreement
+(`0x0303ebaa`). The required H480 histories and public activation heights
+are outside that discrepancy. The component proves no native implementation
+or proof-of-work result.
 
 ## 2. Select the contract
 
@@ -186,6 +204,8 @@ that discrepancy.
 | Q1 capsule semantics | `tests/review_capsule_controls.py` and the ordinary capsule verifier | `controls/catalog-integrity.json`; `controls/review_capsule_controls.log` |
 | Q2 compiled genesis countermodels and required operators | `tools/historical_genesis_mutants.py`, `tools/historical_nu7_accounting_mutants.py`, and the mandatory gate | `compiled-witnesses/`; `campaign-mandatory.json` → `plannedCases`, `cases`, `selectedOperators`, `experiments`, and `evidenceControls` |
 | Source ownership and generic execution-to-source refinement | `tools/integrity.py`; `tests/lean_integrity_mutations.py` exercises the authoritative gate with an `acceptPrepared` alias | `lean-audit.json`; `controls/lean-integrity.json`; `controls/lean_integrity_mutations.log` |
+| Independent difficulty semantics and exact native targets | `SourceDifficulty`, `expectedBitsAt_sound`, `expectedBitsAt_complete`, and the retained-context lemmas; seeded integer vectors and compiled division-order mutations | `difficulty/difficulty-comparison.json`; `compiled-witnesses/difficulty-*/`; `lean-audit.json` |
+| Historical selector scope and remaining semantic work | `requirements/model.json`; `query --semantics`, `config check`, and `docs --check` | `source/docs/consensus-coverage.md`; independent source/contract identities in the handoff manifest |
 
 The configured seed calculation uses scheduled issuance at H1–479 minus
 the six issued coordinates at the actual accepted H479 snapshot:

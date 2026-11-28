@@ -5,6 +5,7 @@ import Zcash.Network.Historical
 import Zcash.Upgrades.Historical
 import Zcash.Upgrades.Offline
 import Zcash.Encoding.Fields.Spec
+import Zcash.Header.Historical.Spec
 import Zcash.Header.Offline.Spec
 import Zcash.Transaction.Spec
 import Zcash.Transaction.ContextSpec

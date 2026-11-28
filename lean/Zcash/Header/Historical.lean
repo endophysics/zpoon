@@ -70,6 +70,68 @@ private def sortNat : List Nat → List Nat
   | value :: values => insertNat value (sortNat values)
 
 def median (values : List Nat) : Nat := (sortNat values).getD (values.length / 2) 0
+private theorem insertNat_perm (value : Nat) (values : List Nat) :
+    (insertNat value values).Perm (value :: values) := by
+  induction values with
+  | nil =>
+      simp [insertNat]
+  | cons entry entries ih =>
+      simp only [insertNat]
+      split
+      · exact List.Perm.refl _
+      · exact (List.Perm.cons entry ih).trans (List.Perm.swap value entry entries)
+
+private theorem insertNat_pairwise (inserted : Nat) : ∀ {values : List Nat},
+    List.Pairwise (· ≤ ·) values → List.Pairwise (· ≤ ·) (insertNat inserted values) := by
+  intro values
+  induction values with
+  | nil =>
+      intro _
+      simp [insertNat]
+  | cons entry entries ih =>
+      intro ordered
+      obtain ⟨head, tail⟩ := List.pairwise_cons.mp ordered
+      by_cases h : inserted ≤ entry
+      · simp only [insertNat, ite_eq_left h]
+        apply List.Pairwise.cons
+        · intro next member
+          rcases List.mem_cons.mp member with rfl | member
+          · exact h
+          · exact Nat.le_trans h (head next member)
+        · exact List.pairwise_cons.mpr ⟨head, tail⟩
+      · simp only [insertNat, ite_eq_right h]
+        apply List.Pairwise.cons
+        · intro next member
+          have canonical : next ∈ inserted :: entries :=
+            (insertNat_perm inserted entries).mem_iff.mp member
+          rcases List.mem_cons.mp canonical with rfl | member
+          · exact Nat.le_of_not_le h
+          · exact head next member
+        · exact ih tail
+
+private theorem sortNat_perm (values : List Nat) : (sortNat values).Perm values := by
+  induction values with
+  | nil =>
+      exact List.Perm.nil
+  | cons value values ih =>
+      exact (insertNat_perm value (sortNat values)).trans (List.Perm.cons value ih)
+
+private theorem sortNat_pairwise (values : List Nat) : List.Pairwise (· ≤ ·) (sortNat values) := by
+  induction values with
+  | nil =>
+      exact List.Pairwise.nil
+  | cons value values ih =>
+      exact insertNat_pairwise value ih
+
+/-- The private insertion sort supplies an ordered permutation witness for the
+public median. -/
+theorem median_has_sorted_permutation (values : List Nat) :
+    ∃ ordered : List Nat,
+      ordered.Perm values ∧
+        ordered.Pairwise (· ≤ ·) ∧
+          median values = ordered.getD (values.length / 2) 0 := by
+  exact ⟨sortNat values, sortNat_perm values, sortNat_pairwise values, rfl⟩
+
 
 def workFor (bits : Nat) : Option Nat := Zcash.Header.Compact.workFor bits
 

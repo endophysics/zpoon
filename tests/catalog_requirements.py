@@ -23,7 +23,8 @@ class CatalogRequirements(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="zpoon-catalog-")
         root = Path(directory.name)
         (root / "requirements").mkdir()
-        for name in ("model.json", "inherited-bitcoin.json", "schema.json", "upgrade-identities.json", "vendor-zebra.json"):
+        for name in ("model.json", "inherited-bitcoin.json", "historical-primitives.json", "schema.json",
+                     "upgrade-identities.json", "vendor-zebra.json"):
             shutil.copy2(ROOT / "requirements" / name, root / "requirements" / name)
         os.symlink(ROOT / "requirements/current-contract.json", root / "requirements/current-contract.json")
         for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean", "tools"):
@@ -38,6 +39,19 @@ class CatalogRequirements(unittest.TestCase):
             mutate(model)
             model_path.write_text(json.dumps(model), encoding="utf-8")
             with self.assertRaisesRegex(catalog.CatalogError, message):
+                catalog.load(root)
+
+    def test_backlog_cannot_precede_a_prerequisite(self) -> None:
+        self.mutated_model_rejects(lambda model: model["semantics_backlog"].reverse(), "out-of-order depends_on")
+
+    def test_primitive_job_cannot_disappear_from_its_routes(self) -> None:
+        directory, root = self.temporary_root()
+        with directory:
+            path = root / "requirements/historical-primitives.json"
+            inventory = json.loads(path.read_text(encoding="utf-8"))
+            inventory["jobs"] = [job for job in inventory["jobs"] if job["constructor"] != "ironwoodAppend"]
+            path.write_text(json.dumps(inventory), encoding="utf-8")
+            with self.assertRaisesRegex(catalog.CatalogError, "ironwood-append"):
                 catalog.load(root)
 
     def test_navigation_inventory_contains_pinned_protocol_zip_and_inherited_units(self) -> None:

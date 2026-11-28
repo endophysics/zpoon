@@ -102,7 +102,7 @@ class CatalogViews(unittest.TestCase):
         operations = {row["id"]: row for row in nu5["operations"]}
         required_operations = {
             "operation:validation:historical-raw-step": "historical-sprout-through-nu5",
-            "operation:header:historical-retarget": "historical-sprout-through-nu5",
+            "operation:header:historical-retarget": "historical-before-nu7",
             "operation:upgrades:historical-candidate-policy": "historical-sprout-through-nu5",
             "operation:validation:historical-ancestry": "historical-sprout-through-nu5",
             "operation:validation:historical-projection-fidelity": "historical-sprout-through-nu5",
@@ -352,6 +352,32 @@ class CatalogViews(unittest.TestCase):
         self.assertTrue(rendered["obligation_index"]["obligations"])
         self.assertTrue(all(source["status"] in {"classified", "incomplete", "excluded"} for source in rendered["source_index"]))
         self.assertTrue(all("observation" not in rule for domain in rendered["domain_index"].values() for rule in domain["rules"]))
+
+    def test_semantics_view_does_not_infer_full_header_or_native_completeness(self) -> None:
+        selected = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, upgrade="NU7", missing=True))
+        operations = {row["id"]: row for row in selected["operations"]}
+        difficulty = operations["operation:header:nu7-spacing-and-difficulty"]
+        self.assertEqual(difficulty["semantics"]["declaration"], "Zcash.Header.Historical.SourceDifficulty")
+        self.assertEqual(
+            [claim["declaration"] for claim in difficulty["refinement"]["converse"]["claims"]
+             if claim["kind"] == "completeness"],
+            ["Zcash.Header.Historical.expectedBitsAt_complete"],
+        )
+        self.assertTrue(difficulty["external_premises"])
+        self.assertTrue(difficulty["remaining_work"])
+        deployments = {row["selector"]: row for row in difficulty["applicability"]["registered_evidence_deployments"]}
+        self.assertEqual(deployments["configured-regtest-nu7"]["scheduled_nu7_parameters"], "present")
+        selection = operations["operation:upgrades:nu7-deployment"]
+        extension = {row["selector"]: row for row in selection["applicability"]["registered_evidence_deployments"]}
+        self.assertEqual(extension["configured-regtest-nu7-funding"]["scheduled_nu7_parameters"], "present")
+        legacy = operations["operation:upgrades:nu7-capability"]
+        cutoffs = {row["selector"]: row for row in legacy["applicability"]["registered_evidence_deployments"]}
+        self.assertEqual(cutoffs["configured-regtest-nu63"]["scheduled_nu7_parameters"], "absent")
+        codec = operations["operation:validation:offline-projection-fidelity"]
+        self.assertEqual(codec["semantics"]["kind"], "missing")
+        self.assertTrue(codec["execution"]["native"])
+        self.assertFalse(codec["refinement"]["converse"]["claims"])
+        self.assertTrue(selected["missing"]["source_classification"])
 
     def test_modeled_upgrade_projection_drives_queries_graph_and_indexes(self) -> None:
         expected = {

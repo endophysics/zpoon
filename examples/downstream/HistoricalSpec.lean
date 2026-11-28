@@ -27,4 +27,17 @@ theorem historicalStepRetainsOrchardProofLengths (primitives : HistoricalPrimiti
   obtain ⟨_, _, relation, _⟩ := step
   exact relation.admission.transactionContexts
 
+open Zcash.Network.Historical (Consensus)
+open Zcash.Header.Historical (DifficultyContext SourceDifficulty)
+
+/-- A caller supplies the chronology and its intended extent. Sizing alone
+does not authenticate that history or admit the candidate's deployment. -/
+def SuppliedDifficulty (consensus : Consensus) (context : DifficultyContext) (bits : Nat) : Prop :=
+  context.WellSized ∧ SourceDifficulty consensus context (some bits)
+
+theorem fixedDifficulty (consensus : Consensus) (context : DifficultyContext)
+    (fixed : consensus.pow.noRetargeting = true) :
+    SourceDifficulty consensus context (Zcash.Header.Compact.encodeCompact consensus.pow.powLimit) :=
+  .limit (Or.inl fixed)
+
 end Consumer

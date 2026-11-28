@@ -107,34 +107,22 @@ private def limitBits : Nat := 0x03040000
 #guard (targetSpacingAt testnet activation).seconds == 25
 #guard averagingWindowAt testnet activation == 102
 
--- The same nonuniform ancestors select 17 targets before activation and 102
--- targets at activation. Holding the 25-second spacing fixed isolates the
--- window distinction; changing the spacing then gives a third result.
-private def preActivationBits : Option Nat :=
-  sourceExpectedBits testnet (activation - 2) headers lastTime
+-- The independent median endpoints are 8025 and 6750 with 17 targets, or
+-- 8025 and 375 with 102 targets. The bounded spans for (17,75), (17,25) and
+-- (102,25) are 1275, 561 and 3366, yielding targets 130050, 172788, 107712.
+private def preActivationBits : Option Nat := some 0x0301fc02
+private def activationBits : Option Nat := some 0x0301a4c0
 
-private def activationBits : Option Nat :=
-  sourceExpectedBits testnet (activation - 1) headers lastTime
-
-private def oldWindowNewSpacingBits : Option Nat :=
-  expectedBits testnet.pow ⟨postNu7TargetSpacing⟩ (activation - 1) headers lastTime
-
-private def oldWindowOldSpacingBits : Option Nat :=
-  expectedBits testnet.pow ⟨75⟩ (activation - 1) headers lastTime
-
-#guard preActivationBits.isSome
-#guard activationBits.isSome
-#guard oldWindowNewSpacingBits.isSome
-#guard oldWindowOldSpacingBits.isSome
-#guard activationBits != oldWindowNewSpacingBits
-#guard oldWindowNewSpacingBits != oldWindowOldSpacingBits
-#guard activationBits != preActivationBits
-#guard sourceExpectedBits scheduledUnsupported (activation - 1) headers lastTime == preActivationBits
+#guard expectedBitsAt testnet (activation - 2) headers lastTime == preActivationBits
+#guard expectedBits testnet.pow ⟨25⟩ (activation - 1) headers lastTime == some 0x0302a2f4
+#guard expectedBits testnet.pow ⟨75⟩ (activation - 1) headers lastTime == preActivationBits
+#guard expectedBitsAt scheduledUnsupported (activation - 1) headers lastTime == preActivationBits
 #guard expectedBitsAt testnet (activation - 1) headers lastTime == activationBits
+#guard expectedBitsAt testnet activation headers lastTime == activationBits
 
-example : expectedBitsAt testnet (activation - 1) headers lastTime =
-    sourceExpectedBits testnet (activation - 1) headers lastTime :=
-  expectedBits_matches_source testnet (activation - 1) headers lastTime
+example : SourceDifficulty testnet ⟨activation - 1, headers.toList, lastTime⟩ activationBits := by
+  have bits : expectedBitsAt testnet (activation - 1) headers lastTime = activationBits := by decide +kernel
+  exact bits ▸ expectedBitsAt_sound testnet (activation - 1) headers lastTime
 
 -- ZIP 259 changes only Testnet at NU7, and its threshold remains strict.
 private def testnetBitsAfter (gap : Nat) : Option Nat :=
@@ -144,11 +132,10 @@ private def mainnetBitsAfter (gap : Nat) : Option Nat :=
   expectedBitsAt mainnet (activation - 1) headers (lastTime + gap)
 
 #guard Zcash.Header.Compact.encodeCompact testnet.pow.powLimit == some limitBits
-#guard testnetBitsAfter 449 == testnetBitsAfter 450
-#guard testnetBitsAfter 450 != some limitBits
+#guard testnetBitsAfter 449 == activationBits
+#guard testnetBitsAfter 450 == activationBits
 #guard testnetBitsAfter 451 == some limitBits
-#guard mainnetBitsAfter 451 == testnetBitsAfter 450
-#guard mainnetBitsAfter 451 != some limitBits
+#guard mainnetBitsAfter 451 == activationBits
 
 -- The configured parent threshold names the first eligible parent, not the
 -- last ineligible one. ZIP 208's first eligible candidate is height 299188.
@@ -175,6 +162,16 @@ private def earlyHeaders (count : Nat) : Array HeaderRecord :=
 
 #guard expectedBitsAt earlyNu7 101 (earlyHeaders 102) 2550 == some limitBits
 #guard expectedBitsAt earlyNu7 102 (earlyHeaders 103) 2575 == some 0x0303EBAA
+
+-- A bad target within the required suffix is a calculation failure, not a
+-- threshold fallback. Invalid zero span fails even with valid samples.
+private def malformedHeaders : Array HeaderRecord :=
+  headers.set! (headers.size - 1) { headerFor (headers.size - 1) with nBits := 0 }
+private def zeroWindow : Consensus :=
+  { mainnet with pow := { mainnet.pow with averagingWindow := 0 } }
+
+#guard expectedBitsAt mainnet (activation - 1) malformedHeaders lastTime == none
+#guard expectedBitsAt zeroWindow (activation - 2) headers lastTime == none
 
 private def retainedHeaders : Array HeaderRecord :=
   (List.range (historicalHeaderCapacity + 7)).foldl

@@ -34,6 +34,7 @@ HEADER_CAPACITY = 113
 NSM_DENOMINATOR = 10_000_000_000
 NU7_PUBLIC_PARAMETER_FAMILY = "nu7-public-and-extreme-parameters"
 NU7_ACCOUNTING_VECTOR_FAMILY = "nu7-discriminating-accounting-vectors"
+DIFFICULTY_VECTOR_FAMILY = "semantics-exact-difficulty-vectors"
 NSM_R3_PARENT_RESERVES = (0, 1, 7_272_727, 7_272_728, 10_000_000_000, 2_100_000_000_000_000)
 NSM_R3_SOURCE_REFINEMENT = "Zcash.Accounting.Historical.checkedNsmTransition_iff_source"
 NSM_R3_SCOPE = "supplied_context_component"
@@ -52,6 +53,7 @@ PRIMARY_REQUIRED_FAMILIES = frozenset({
     "nu7-cold-replay",
     NU7_PUBLIC_PARAMETER_FAMILY,
     NU7_ACCOUNTING_VECTOR_FAMILY,
+    DIFFICULTY_VECTOR_FAMILY,
 })
 FUNDING_REQUIRED_FAMILIES = frozenset({
     "nu7-funding-profile-and-prefix-provenance",
@@ -1150,10 +1152,12 @@ def qualify_nu7_ledger(work: Path, profile_path: Path, public_families: dict | N
         }
     else:
         require(public_families is not None
-                and set(public_families) == {NU7_PUBLIC_PARAMETER_FAMILY, NU7_ACCOUNTING_VECTOR_FAMILY}
+                and set(public_families) == {
+                    NU7_PUBLIC_PARAMETER_FAMILY, NU7_ACCOUNTING_VECTOR_FAMILY, DIFFICULTY_VECTOR_FAMILY}
                 and public_families[NU7_PUBLIC_PARAMETER_FAMILY] == 1
-                and public_families[NU7_ACCOUNTING_VECTOR_FAMILY] > 0,
-                "NU7 primary receipt lacks paired policy observations or discriminating accounting vectors")
+                and public_families[NU7_ACCOUNTING_VECTOR_FAMILY] > 0
+                and public_families[DIFFICULTY_VECTOR_FAMILY] > 0,
+                "NU7 primary receipt lacks paired policy, accounting, or exact difficulty vector observations")
         families = {
             "nu7-profile-and-prefix-provenance": 1,
             "nu7-native-branch-and-crypto": len(crypto_versions),
