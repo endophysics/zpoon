@@ -12,4 +12,5 @@ import Tests.HistoricalDifficultyWitnessAuditControls
 import Tests.HistoricalNu7Budgets
 import Tests.HistoricalNu7Accounting
 import Tests.HistoricalNu7Rewards
+import Tests.HistoricalFundingPhase
 import Tests.HistoricalNu7SourceHistory

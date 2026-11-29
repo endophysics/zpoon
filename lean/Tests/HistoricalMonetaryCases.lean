@@ -553,7 +553,8 @@ private def obligationJson (consensus : Consensus) (height : Nat) (obligation : 
 private def fundingConsensus (profile : Profile) (context : CaseContext) (subsidy : Int)
     (firstHalvingHeight postBlossomInterval length : Nat) (streams : List FundingStream) : Consensus :=
   let base := profileWithMoney profile context
-  let blossomHeight := postBlossomInterval - firstHalvingHeight
+  let unadjusted := base.consensus.subsidy.preBlossomHalvingInterval + base.consensus.subsidy.slowStartInterval / 2
+  let blossomHeight := 2 * unadjusted - firstHalvingHeight
   let provisional : Consensus := { base.consensus with
     activations := { base.consensus.activations with blossom := some blossomHeight },
     subsidy := { base.consensus.subsidy with
@@ -564,8 +565,8 @@ private def fundingConsensus (profile : Profile) (context : CaseContext) (subsid
     if rules.emission.blossom then 1 else 0)
   { provisional with subsidy := { provisional.subsidy with maxSubsidy := subsidy * scale } }
 
-private def fundingPeriodJson (consensus : Consensus) (height : Nat) : Json := Json.mkObj [
-  ("firstHalvingHeight", fundingFirstHalvingHeight consensus height),
+private def fundingPeriodJson (consensus : Consensus) : Json := Json.mkObj [
+  ("firstHalvingHeight", fundingFirstHalvingHeight consensus),
   ("postBlossomInterval", consensus.subsidy.postBlossomHalvingInterval),
   ("length", consensus.subsidy.fundingPeriodLength),
   ("blossomHeight", activationJson consensus.activations.blossom),
@@ -589,11 +590,11 @@ private def runFundingObligations (profile : Profile) (context : CaseContext) (i
     ("op", "funding-obligations"), ("effectiveHeight", context.height),
     ("context", contextJson (profileWithMoney profile context) context),
     ("subsidy", scheduled),
-    ("fundingPeriod", fundingPeriodJson consensus context.height),
+    ("fundingPeriod", fundingPeriodJson consensus),
     ("streams", .arr (consensus.subsidy.fundingStreams.map streamJson))]
   if !rules.emission.blossom then
     pure (semantic, fundingScheduleObservation "post-blossom-schedule-inactive")
-  else if fundingFirstHalvingHeight consensus context.height != firstHalvingHeight then
+  else if fundingFirstHalvingHeight consensus != firstHalvingHeight then
     pure (semantic, fundingScheduleObservation "first-halving-height-unrepresentable")
   else
     let obligations := activeFundingObligations rules consensus context.height scheduled

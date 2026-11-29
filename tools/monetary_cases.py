@@ -85,9 +85,11 @@ _FUNDING_ORIGIN = {
         "For each active half-open stream independently floor subsidy*numerator/denominator; "
         "select its recipient from the signed address-period difference; consume one distinct "
         "matching direct output per obligation; deferred recipients contribute only to the "
-        "deferred coordinate. The component constructs a declared synthetic post-Blossom "
-        "schedule from firstHalvingHeight and postBlossomInterval, scales maxSubsidy so the "
-        "production subsidy equals the supplied effective subsidy, and records that consensus projection."
+        "deferred coordinate. The probe solves firstHalvingHeight = 288 − Blossom for a "
+        "synthetic schedule with zero shift and a pre-Blossom interval of 144. The "
+        "separately supplied post-Blossom interval also affects the effective subsidy and "
+        "period phase; inconsistent interval probes do not assert schedule coherence. "
+        "The adapter scales maxSubsidy to recover the supplied subsidy and records the projection."
     ),
 }
 
@@ -215,10 +217,12 @@ def _funding_schedule_projection(input_value: Mapping[str, Any]) -> tuple[Json, 
     height = int(input_value["effectiveHeight"])
     first = int(period["firstHalvingHeight"])
     post = int(period["postBlossomInterval"])
-    blossom = max(post - first, 0)
+    # The probe's unadjusted first halving is 144. Solve first = 288 - B
+    # for an early Blossom rather than treating the supplied I as 2*P.
+    blossom = max(288 - first, 0)
+    actual_first = 144 if blossom >= 144 else 288 - blossom
     blossom_active = height >= blossom
     if blossom_active:
-        actual_first = max(post - 2 * blossom, 0) + blossom
         halving = model_halving_index(
             height,
             slow_start_interval=0,
@@ -229,7 +233,6 @@ def _funding_schedule_projection(input_value: Mapping[str, Any]) -> tuple[Json, 
         )
         scale = 2 ** (halving + 1)
     else:
-        actual_first = 144
         halving = height // 144
         scale = 2**halving
     max_subsidy = int(input_value["subsidy"]) * scale
@@ -1668,6 +1671,11 @@ def _curated_funding_cases() -> Iterator[Json]:
     for label, height, subsidy in (("before-start", 279, 625_000_000), ("start", 280, 625_000_000), ("end-minus-one", 291, 312_500_000), ("expiry", 292, 312_500_000)):
         input_value = _funding_input(height, subsidy, streams)
         yield _funding_case(f"funding-half-open-{label}", input_value, _funding_expected(input_value))
+    before_blossom = _funding_input(5, 1_250_000_000, streams)
+    yield _funding_case(
+        "funding-phase-before-blossom", before_blossom, _funding_expected(before_blossom),
+        obligation="operation:accounting:funding-address-period",
+    )
     before_rotation = _funding_input(287, 312_500_000, streams)
     at_rotation = _funding_input(288, 312_500_000, streams)
     yield _funding_case("funding-recipient-before-actual-rotation", before_rotation, _funding_expected(before_rotation))

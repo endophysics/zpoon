@@ -5,6 +5,9 @@
 - Decode positive compact targets through the full unsigned 256-bit range,
   including fitting exponent-33/34 encodings. Keep canonical re-encoding,
   work calculation, and profile target admission distinct.
+- Derive ZIP 207 funding periods from the first halving of the schedule,
+  including late Blossom. Preserve signed periods and the NU7 partial-period
+  stretch; a scheduled cutoff alone does not opt into NU7.
 
 ## Historical transaction versions
 

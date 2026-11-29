@@ -639,6 +639,62 @@ COMPACT_EXPONENT_CONTROLS = (
 )
 
 
+_FUNDING_EXEC_PHASE = (
+    "  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) -\n"
+    "    fundingFirstHalvingHeight consensus\n"
+)
+_FUNDING_SOURCE_PHASE = "  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) - first\n"
+
+
+def _query_funding_first(fixed: str, active: str) -> str:
+    return (
+        "  let queryFirst := match consensus.nu7, consensus.activations.nu7 with\n"
+        f"    | some _, some _ => {fixed}\n"
+        f"    | _, _ => if {active} consensus.activations.blossom height then {fixed}\n"
+        "      else consensus.subsidy.preBlossomHalvingInterval + consensus.subsidy.slowStartInterval / 2\n"
+        "  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) - queryFirst\n"
+    )
+
+
+_POST_BLOSSOM_INVERSE = (
+    "consensus.subsidy.postBlossomHalvingInterval - "
+    "2 * (blossom - consensus.subsidy.slowStartInterval / 2) + blossom"
+)
+
+FUNDING_PHASE_CONTROLS = (
+    Operator(
+        "funding-query-dependent-first-halving", "funding", "coupled-source-execution", "source",
+        "funding-phase-before-blossom",
+        (Edit(PROFILE, "def fundingAddressPeriod (", _FUNDING_EXEC_PHASE,
+              _query_funding_first("fundingFirstHalvingHeight consensus", "activeAt")),
+         Edit(REWARD_SPEC, "def sourceFundingPeriodNumerator (", _FUNDING_SOURCE_PHASE,
+              _query_funding_first("first", "sourceActiveAt"))),
+        proof="Tests.HistoricalFundingQueryPhase", proof_only=True,
+        proof_rejection=ProofRejection("before_blossom_fixed_phase", "Tests/HistoricalFundingQueryPhase.lean:11:",
+                                       "Tactic `decide` proved that the proposition", ("is false",)),
+        source_obligation="operation:accounting:funding-address-period",
+    ),
+    Operator(
+        "funding-unconditional-post-blossom-inverse", "funding", "coupled-source-execution", "source",
+        "funding-late-blossom-active-rotation",
+        (Edit(PROFILE, "def fundingFirstHalvingHeight (",
+              "  | _, _, some blossom =>\n"
+              "      if blossom < first then blossom + 2 * (first - blossom) else first\n",
+              f"  | _, _, some blossom => {_POST_BLOSSOM_INVERSE}\n"),
+         Edit(REWARD_SPEC, "def sourceFundingPeriodNumerator (", _FUNDING_SOURCE_PHASE,
+              "  let selectedFirst : Nat := match consensus.nu7, consensus.activations.nu7, consensus.activations.blossom with\n"
+              "    | some _, some _, _ => first\n"
+              f"    | _, _, some blossom => {_POST_BLOSSOM_INVERSE}\n"
+              "    | _, _, none => first\n"
+              "  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) - selectedFirst\n")),
+        proof="Tests.HistoricalFundingLateBlossom", proof_only=True,
+        proof_rejection=ProofRejection("late_blossom_rotates", "Tests/HistoricalFundingLateBlossom.lean:11:",
+                                       "Tactic `decide` proved that the proposition", ("is false",)),
+        source_obligation="operation:accounting:funding-period-index",
+    ),
+)
+
+
 NU63_COINBASE_COUPLED = Operator(
     "nu63-coupled-omit-ironwood-coinbase", "monetary", "coupled-source-execution", "neutral",
     "upgrade-nu63-v6-at-activation",

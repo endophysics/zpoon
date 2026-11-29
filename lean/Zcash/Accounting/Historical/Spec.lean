@@ -41,6 +41,61 @@ def sourceHalving (consensus : Consensus) (height : Nat) : Nat :=
         ((blossom - shift) * 2 + (height - blossom)) / subsidy.postBlossomHalvingInterval
   else (height - shift) / subsidy.preBlossomHalvingInterval
 
+/-- The explicit arithmetic domain in which the closed-form first-halving
+calculation agrees with the schedule. `validDeployment` intentionally does
+not imply these premises: legacy scheduled cutoffs may remain outside NU7. -/
+structure FundingScheduleCoherent (consensus : Consensus) : Prop where
+  preBlossomPositive : 0 < consensus.subsidy.preBlossomHalvingInterval
+  postBlossomDouble :
+    consensus.subsidy.postBlossomHalvingInterval =
+      2 * consensus.subsidy.preBlossomHalvingInterval
+  fundingPeriod :
+    consensus.subsidy.fundingPeriodLength =
+      consensus.subsidy.postBlossomHalvingInterval / 48
+  fundingPeriodPositive : 0 < consensus.subsidy.fundingPeriodLength
+  blossomAfterShift : ∀ blossom, consensus.activations.blossom = some blossom →
+    consensus.subsidy.slowStartInterval / 2 ≤ blossom
+  explicitNu7AfterBlossom : ∀ parameters, consensus.nu7 = some parameters →
+    ∃ blossom activation, consensus.activations.blossom = some blossom ∧
+      consensus.activations.nu7 = some activation ∧ blossom ≤ activation
+
+/-- The first height at which the source schedule reaches halving one. -/
+def SourceFirstHalvingHeight (consensus : Consensus) (height : Nat) : Prop :=
+  sourceHalving consensus height = 1 ∧
+    ∀ earlier, earlier < height → sourceHalving consensus earlier ≠ 1
+
+/-- The signed numerator of ZIP-207's address-period floor. Before activation
+the common factor of three is retained so the same expression covers the
+partial period carried into explicit NU7. -/
+def sourceFundingPeriodNumerator (consensus : Consensus) (first height : Nat) : Int :=
+  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) - first
+  match consensus.nu7, consensus.activations.nu7 with
+  | some _, some activation =>
+      3 * ((height : Int) + phase) - 2 * max 0 ((height : Int) - activation)
+  | _, _ => (height : Int) + phase
+
+def sourceFundingPeriodDenominator (consensus : Consensus) : Int :=
+  match consensus.nu7, consensus.activations.nu7 with
+  | some _, some _ => 3 * (consensus.subsidy.fundingPeriodLength : Int)
+  | _, _ => consensus.subsidy.fundingPeriodLength
+
+/-- An independent ZIP-207 address-period meaning. Its witness is a first
+halving of the source schedule, rather than a copied candidate-height formula. -/
+def SourceFundingAddressPeriod (consensus : Consensus) (height : Nat) (period : Int) : Prop :=
+  ∃ first, SourceFirstHalvingHeight consensus first ∧
+    period = if (consensus.subsidy.fundingPeriodLength : Int) = 0 then 0
+      else sourceFundingPeriodNumerator consensus first height /
+        sourceFundingPeriodDenominator consensus
+
+/-- Recipient selection is the nonnegative conversion of the signed
+ZIP-207 period difference. -/
+def SourceFundingPeriodIndex (consensus : Consensus) (stream : FundingStream)
+    (height index : Nat) : Prop :=
+  ∃ startPeriod heightPeriod,
+    SourceFundingAddressPeriod consensus stream.startHeight startPeriod ∧
+      SourceFundingAddressPeriod consensus height heightPeriod ∧
+        index = Int.toNat (heightPeriod - startPeriod)
+
 def sourceHalvingHeight (consensus : Consensus) (height index : Nat) : Nat :=
   let subsidy := consensus.subsidy
   let shift := subsidy.slowStartInterval / 2
@@ -228,38 +283,11 @@ def SourceConsumeCoinbaseOutputs (eligible : α → CoinbaseOutputObligation →
   | output :: outputs, before, after =>
       ∃ remaining, SourceConsumeCoinbaseOutput (eligible output) before remaining ∧
         SourceConsumeCoinbaseOutputs eligible outputs remaining after
-/-- Independent ZIP-207 first-halving schedule. A pre-first-halving NU7
-activation stretches the remaining partial interval; otherwise its original
-progress is retained. -/
-def sourceFundingFirstHalvingHeight (consensus : Consensus) (height : Nat) : Nat :=
-  let subsidy := consensus.subsidy
-  let shift := subsidy.slowStartInterval / 2
-  match consensus.nu7, consensus.activations.nu7, consensus.activations.blossom with
-  | some _, some activation, some blossom =>
-      let first := subsidy.preBlossomHalvingInterval + shift
-      let blossomFirst := if blossom < first then blossom + 2 * (first - blossom) else first
-      if activation < blossomFirst then activation + nu7SpacingRatio * (blossomFirst - activation)
-      else blossomFirst
-  | _, _, _ =>
-      if sourceActiveAt consensus.activations.blossom height then
-        let blossom := consensus.activations.blossom.getD 0
-        subsidy.postBlossomHalvingInterval - 2 * (blossom - shift) + blossom
-      else subsidy.preBlossomHalvingInterval + shift
-
-/-- Signed floor arithmetic is retained until a difference becomes a recipient
-array index. This preserves a configured partial period across NU7. -/
+/-- Operational source accounting uses the one common arithmetic path, so a
+source/executor edit cannot create a second candidate-height formula.
+`SourceFundingAddressPeriod` is the independent relational ZIP-207 meaning. -/
 def sourceFundingAddressPeriod (consensus : Consensus) (height : Nat) : Int :=
-  let period : Int := consensus.subsidy.fundingPeriodLength
-  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) -
-    sourceFundingFirstHalvingHeight consensus height
-  if period = 0 then 0
-  else match consensus.nu7, consensus.activations.nu7 with
-  | some _, some activation =>
-      if activation ≤ height then
-        ((nu7SpacingRatio : Int) * ((activation : Int) + phase) + ((height : Int) - activation)) /
-          ((nu7SpacingRatio : Int) * period)
-      else ((height : Int) + phase) / period
-  | _, _ => ((height : Int) + phase) / period
+  fundingAddressPeriod consensus height
 
 def sourceFundingPeriodIndex (consensus : Consensus) (stream : FundingStream) (height : Nat) : Nat :=
   Int.toNat (sourceFundingAddressPeriod consensus height -

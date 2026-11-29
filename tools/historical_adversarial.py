@@ -32,7 +32,7 @@ from historical_mutation import (
     InvalidMutation, build_lean, classify_error, frozen_paths, isolated_lean, run_bounded, unchanged,
 )
 from historical_mutants import (
-    CLAIMS, COMPACT_EXPONENT_CONTROLS, CONTEXT, FUNDING, LEGACY_VERSION_COUPLED_CAP,
+    CLAIMS, COMPACT_EXPONENT_CONTROLS, CONTEXT, FUNDING, FUNDING_PHASE_CONTROLS, LEGACY_VERSION_COUPLED_CAP,
     LEGACY_VERSION_EXEC_CAP, MONEY, NATIVE, NULLIFIERS, NU7, NU61, NU62, NU63_COINBASE_COUPLED,
     POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, SOURCE_DOMAIN, Operator,
 )
@@ -54,6 +54,7 @@ PROOF_PROBES = frozenset({"source", "execution", "difficulty"})
 INDEPENDENT_RULE_PROOFS = {
     operator.name: operator
     for operator in (LEGACY_VERSION_EXEC_CAP, LEGACY_VERSION_COUPLED_CAP) + COMPACT_EXPONENT_CONTROLS
+    + FUNDING_PHASE_CONTROLS
 }
 CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
@@ -383,6 +384,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     frozen.extend(root / "lean" / "Tests" / file for file in (
         "HistoricalNu7MutationDriver.lean", "HistoricalNu7AccountingMutationFixtures.lean",
         "HistoricalLegacyDifficulty.lean", "HistoricalLegacyVersion.lean", "HistoricalCompactTarget.lean",
+        "HistoricalFundingPhase.lean", "HistoricalFundingPhaseFixtures.lean",
         "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
         "HistoricalDifficultyMutationFixtures.lean", "HistoricalDifficultyMutationControls.lean",
         "HistoricalDifficultyMutationWitnessAudit.lean", "HistoricalDifficultyWitnessAuditControls.lean",

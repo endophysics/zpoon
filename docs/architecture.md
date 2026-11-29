@@ -89,6 +89,13 @@ intervals keep their existing rules, including the ZIP-209 Sprout checkpoint
 exception. The synthetic accounting differential invokes both implementations'
 accounting code; it does not exercise shielded verification or accepted ancestry.
 
+ZIP 207 funding uses one first-halving height for both the current height
+and the stream start. Late Blossom leaves a halving already reached in
+place; explicit NU7 stretches remaining progress without resetting a partial
+period. Periods stay signed until they are subtracted for the recipient index.
+The refinement assumes coherent spacing and intervals, not just a checked
+deployment, and does not establish stream activity or payment validity.
+
 NU5 keeps the same ancestry and starts using Orchard. The authorization
 commitment uses the accepted parent history and the current authorization
 root; activation resets only the history append input. NU6.2 fixes the

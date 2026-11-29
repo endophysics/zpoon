@@ -107,6 +107,574 @@ theorem source_nsm_expected_change_active (consensus : Consensus) (height : Nat)
     sourceNsmActive, sourceNsmReissuanceActive, sourceNsmLogicalParentReserve,
     sourceNsmChange, nsmMinerFees, scheduled, atActivation, sourceActiveAt, active, notBefore]
 
+private theorem nat_div_eq_one_of_eq {numerator denominator : Nat}
+    (positive : 0 < denominator) (equal : numerator = denominator) :
+    numerator / denominator = 1 := by
+  rw [equal, Nat.div_self positive]
+
+private theorem nat_div_ne_one_of_lt {numerator denominator : Nat}
+    (below : numerator < denominator) : numerator / denominator ≠ 1 := by
+  rw [Nat.div_eq_of_lt below]
+  omega
+
+private theorem sourceHalving_before_blossom (consensus : Consensus) (blossom height : Nat)
+    (scheduled : consensus.activations.blossom = some blossom) (before : height < blossom) :
+    sourceHalving consensus height =
+      (height - consensus.subsidy.slowStartInterval / 2) /
+        consensus.subsidy.preBlossomHalvingInterval := by
+  simp [sourceHalving, sourceActiveAt, scheduled, Nat.not_le.mpr before]
+
+private theorem sourceHalving_legacy_blossom (consensus : Consensus) (blossom height : Nat)
+    (scheduled : consensus.activations.blossom = some blossom) (active : blossom ≤ height)
+    (legacy : consensus.nu7 = none ∨ consensus.activations.nu7 = none) :
+    sourceHalving consensus height =
+      ((blossom - consensus.subsidy.slowStartInterval / 2) * 2 + (height - blossom)) /
+        consensus.subsidy.postBlossomHalvingInterval := by
+  rcases legacy with parameters | activation
+  · simp [sourceHalving, sourceActiveAt, scheduled, active, parameters]
+  · simp [sourceHalving, sourceActiveAt, scheduled, active, activation]
+
+private theorem sourceHalving_nu7_before (consensus : Consensus) (blossom activation height : Nat)
+    (scheduled : consensus.activations.blossom = some blossom)
+    (parameters : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (afterBlossom : blossom ≤ height) (beforeActivation : height < activation) :
+    sourceHalving consensus height =
+      ((blossom - consensus.subsidy.slowStartInterval / 2) * 2 + (height - blossom)) /
+        consensus.subsidy.postBlossomHalvingInterval := by
+  simp [sourceHalving, sourceActiveAt, scheduled, parameters, atActivation, afterBlossom,
+    Nat.not_le.mpr beforeActivation]
+
+private theorem sourceHalving_nu7_active (consensus : Consensus) (blossom activation height : Nat)
+    (scheduled : consensus.activations.blossom = some blossom)
+    (parameters : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (afterBlossom : blossom ≤ height) (afterActivation : activation ≤ height) :
+    sourceHalving consensus height =
+      (nu7SpacingRatio *
+          ((blossom - consensus.subsidy.slowStartInterval / 2) * 2 + (activation - blossom)) +
+        (height - activation)) /
+        (nu7SpacingRatio * consensus.subsidy.postBlossomHalvingInterval) := by
+  simp [sourceHalving, sourceActiveAt, scheduled, parameters, atActivation, afterBlossom,
+    afterActivation]
+
+private theorem sourceFirstHalving_legacy (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus)
+    (legacy : consensus.nu7 = none ∨ consensus.activations.nu7 = none) :
+    SourceFirstHalvingHeight consensus (fundingFirstHalvingHeight consensus) := by
+  have prePositive := coherent.preBlossomPositive
+  have postPositive : 0 < consensus.subsidy.postBlossomHalvingInterval := by
+    rw [coherent.postBlossomDouble]
+    omega
+  cases scheduled : consensus.activations.blossom with
+  | none =>
+      have first :
+          fundingFirstHalvingHeight consensus =
+            consensus.subsidy.preBlossomHalvingInterval +
+              consensus.subsidy.slowStartInterval / 2 := by
+        rcases legacy with parameters | activation
+        · simp [fundingFirstHalvingHeight, scheduled, parameters]
+        · simp [fundingFirstHalvingHeight, scheduled, activation]
+      rw [first]
+      constructor
+      · simp [sourceHalving, sourceActiveAt, scheduled, Nat.div_self prePositive]
+      · intro earlier before
+        have evaluated : sourceHalving consensus earlier =
+            (earlier - consensus.subsidy.slowStartInterval / 2) /
+              consensus.subsidy.preBlossomHalvingInterval := by
+          simp [sourceHalving, sourceActiveAt, scheduled]
+        rw [evaluated]
+        apply nat_div_ne_one_of_lt
+        omega
+  | some blossom =>
+      have shiftBefore : consensus.subsidy.slowStartInterval / 2 ≤ blossom :=
+        coherent.blossomAfterShift blossom scheduled
+      have first :
+          fundingFirstHalvingHeight consensus =
+            if blossom < consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2 then
+              blossom + 2 * (consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2 - blossom)
+            else consensus.subsidy.preBlossomHalvingInterval +
+              consensus.subsidy.slowStartInterval / 2 := by
+        rcases legacy with parameters | activation
+        · simp [fundingFirstHalvingHeight, scheduled, parameters]
+        · simp [fundingFirstHalvingHeight, scheduled, activation]
+      by_cases beforeFirst : blossom < consensus.subsidy.preBlossomHalvingInterval +
+          consensus.subsidy.slowStartInterval / 2
+      · rw [first, ite_eq_left beforeFirst]
+        constructor
+        · rw [sourceHalving_legacy_blossom consensus blossom
+              (blossom + 2 * (consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2 - blossom)) scheduled (by omega) legacy]
+          apply nat_div_eq_one_of_eq postPositive
+          rw [coherent.postBlossomDouble]
+          omega
+        · intro earlier before
+          by_cases beforeBlossom : earlier < blossom
+          · rw [sourceHalving_before_blossom consensus blossom earlier scheduled beforeBlossom]
+            apply nat_div_ne_one_of_lt
+            omega
+          · have afterBlossom : blossom ≤ earlier := by omega
+            rw [sourceHalving_legacy_blossom consensus blossom earlier scheduled afterBlossom legacy]
+            apply nat_div_ne_one_of_lt
+            rw [coherent.postBlossomDouble]
+            omega
+      · rw [first, ite_eq_right beforeFirst]
+        constructor
+        · by_cases active : blossom ≤
+              consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2
+          · have atFirst :
+                blossom = consensus.subsidy.preBlossomHalvingInterval +
+                  consensus.subsidy.slowStartInterval / 2 := by
+              omega
+            rw [sourceHalving_legacy_blossom consensus blossom
+              (consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2) scheduled active legacy]
+            apply nat_div_eq_one_of_eq postPositive
+            rw [coherent.postBlossomDouble]
+            omega
+          · rw [sourceHalving_before_blossom consensus blossom
+                (consensus.subsidy.preBlossomHalvingInterval +
+                  consensus.subsidy.slowStartInterval / 2) scheduled (by omega)]
+            apply nat_div_eq_one_of_eq prePositive
+            omega
+        · intro earlier before
+          rw [sourceHalving_before_blossom consensus blossom earlier scheduled (by omega)]
+          apply nat_div_ne_one_of_lt
+          omega
+
+private theorem sourceFirstHalving_nu7 (consensus : Consensus) (parameters : Nu7Parameters)
+    (blossom activation : Nat) (coherent : FundingScheduleCoherent consensus)
+    (scheduled : consensus.activations.blossom = some blossom)
+    (hasParameters : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (ordered : blossom ≤ activation) :
+    SourceFirstHalvingHeight consensus (fundingFirstHalvingHeight consensus) := by
+  have prePositive := coherent.preBlossomPositive
+  have postPositive : 0 < consensus.subsidy.postBlossomHalvingInterval := by
+    rw [coherent.postBlossomDouble]
+    omega
+  have nu7PostPositive : 0 < nu7SpacingRatio * consensus.subsidy.postBlossomHalvingInterval := by
+    simp [nu7SpacingRatio, postPositive]
+  have shiftBefore : consensus.subsidy.slowStartInterval / 2 ≤ blossom :=
+    coherent.blossomAfterShift blossom scheduled
+  have first : fundingFirstHalvingHeight consensus =
+      let original := consensus.subsidy.preBlossomHalvingInterval +
+        consensus.subsidy.slowStartInterval / 2
+      let blossomFirst := if blossom < original then
+        blossom + 2 * (original - blossom) else original
+      if activation < blossomFirst then
+        activation + nu7SpacingRatio * (blossomFirst - activation)
+      else blossomFirst := by
+    simp [fundingFirstHalvingHeight, scheduled, hasParameters, atActivation]
+  by_cases blossomBefore : blossom < consensus.subsidy.preBlossomHalvingInterval +
+      consensus.subsidy.slowStartInterval / 2
+  · let blossomFirst := blossom + 2 * (consensus.subsidy.preBlossomHalvingInterval +
+        consensus.subsidy.slowStartInterval / 2 - blossom)
+    have blossomFirstAtOrAfter : blossom ≤ blossomFirst := by
+      dsimp [blossomFirst]
+      omega
+    by_cases activationBefore : activation < blossomFirst
+    · have firstHeight : fundingFirstHalvingHeight consensus =
+          activation + nu7SpacingRatio * (blossomFirst - activation) := by
+        simp only [first, blossomBefore, blossomFirst, activationBefore, ite_true]
+      rw [firstHeight]
+      constructor
+      · rw [sourceHalving_nu7_active consensus blossom activation
+            (activation + nu7SpacingRatio * (blossomFirst - activation))
+            scheduled hasParameters atActivation (by omega) (by omega)]
+        apply nat_div_eq_one_of_eq nu7PostPositive
+        simp [nu7SpacingRatio]
+        rw [coherent.postBlossomDouble]
+        dsimp [blossomFirst]
+        omega
+      · intro earlier before
+        by_cases beforeBlossom : earlier < blossom
+        · rw [sourceHalving_before_blossom consensus blossom earlier scheduled beforeBlossom]
+          apply nat_div_ne_one_of_lt
+          omega
+        · have afterBlossom : blossom ≤ earlier := by omega
+          by_cases beforeActivation : earlier < activation
+          · rw [sourceHalving_nu7_before consensus blossom activation earlier scheduled
+                hasParameters atActivation afterBlossom beforeActivation]
+            apply nat_div_ne_one_of_lt
+            rw [coherent.postBlossomDouble]
+            dsimp [blossomFirst] at activationBefore
+            omega
+          · have afterActivation : activation ≤ earlier := by omega
+            rw [sourceHalving_nu7_active consensus blossom activation earlier scheduled
+                  hasParameters atActivation afterBlossom afterActivation]
+            apply nat_div_ne_one_of_lt
+            simp [nu7SpacingRatio] at before ⊢
+            rw [coherent.postBlossomDouble]
+            omega
+    · rw [first]
+      dsimp only
+      rw [ite_eq_left blossomBefore, ite_eq_right activationBefore]
+      constructor
+      · by_cases activationActive : activation ≤ blossomFirst
+        · have equalActivation : activation = blossomFirst := by omega
+          rw [sourceHalving_nu7_active consensus blossom activation blossomFirst scheduled
+                hasParameters atActivation (by omega) activationActive]
+          apply nat_div_eq_one_of_eq nu7PostPositive
+          simp [nu7SpacingRatio]
+          rw [coherent.postBlossomDouble]
+          dsimp [blossomFirst] at equalActivation
+          omega
+        · rw [sourceHalving_nu7_before consensus blossom activation blossomFirst scheduled
+              hasParameters atActivation (by omega) (by omega)]
+          apply nat_div_eq_one_of_eq postPositive
+          rw [coherent.postBlossomDouble]
+          dsimp [blossomFirst]
+          omega
+      · intro earlier before
+        by_cases beforeBlossom : earlier < blossom
+        · rw [sourceHalving_before_blossom consensus blossom earlier scheduled beforeBlossom]
+          apply nat_div_ne_one_of_lt
+          omega
+        · rw [sourceHalving_nu7_before consensus blossom activation earlier scheduled
+              hasParameters atActivation (by omega) (by omega)]
+          apply nat_div_ne_one_of_lt
+          rw [coherent.postBlossomDouble]
+          try dsimp only [blossomFirst] at before
+          omega
+  · rw [first]
+    dsimp only
+    rw [ite_eq_right blossomBefore, ite_eq_right (by omega)]
+    constructor
+    · by_cases blossomActive : blossom ≤
+          consensus.subsidy.preBlossomHalvingInterval +
+            consensus.subsidy.slowStartInterval / 2
+      · have equalBlossom :
+            blossom = consensus.subsidy.preBlossomHalvingInterval +
+              consensus.subsidy.slowStartInterval / 2 := by
+            omega
+        by_cases activationActive : activation ≤
+            consensus.subsidy.preBlossomHalvingInterval +
+              consensus.subsidy.slowStartInterval / 2
+        · have equalActivation :
+              activation = consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2 := by
+              omega
+          rw [sourceHalving_nu7_active consensus blossom activation
+                (consensus.subsidy.preBlossomHalvingInterval +
+                  consensus.subsidy.slowStartInterval / 2) scheduled hasParameters atActivation
+                blossomActive activationActive]
+          apply nat_div_eq_one_of_eq nu7PostPositive
+          simp [nu7SpacingRatio]
+          rw [coherent.postBlossomDouble]
+          omega
+        · rw [sourceHalving_nu7_before consensus blossom activation
+              (consensus.subsidy.preBlossomHalvingInterval +
+                consensus.subsidy.slowStartInterval / 2) scheduled hasParameters atActivation
+                blossomActive (by omega)]
+          apply nat_div_eq_one_of_eq postPositive
+          rw [coherent.postBlossomDouble]
+          omega
+      · rw [sourceHalving_before_blossom consensus blossom
+            (consensus.subsidy.preBlossomHalvingInterval +
+              consensus.subsidy.slowStartInterval / 2) scheduled (by omega)]
+        apply nat_div_eq_one_of_eq prePositive
+        omega
+    · intro earlier before
+      rw [sourceHalving_before_blossom consensus blossom earlier scheduled (by omega)]
+      apply nat_div_ne_one_of_lt
+      omega
+
+/-- Under the explicit schedule premises, the fixed executable quantity is
+the first, rather than merely a query-selected, source halving height. -/
+theorem fundingFirstHalvingHeight_source (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) :
+    SourceFirstHalvingHeight consensus (fundingFirstHalvingHeight consensus) := by
+  cases parameterSchedule : consensus.nu7 with
+  | none =>
+      exact sourceFirstHalving_legacy consensus coherent (Or.inl parameterSchedule)
+  | some parameter =>
+      cases activationSchedule : consensus.activations.nu7 with
+      | none =>
+          exact sourceFirstHalving_legacy consensus coherent (Or.inr activationSchedule)
+      | some activation =>
+          obtain ⟨blossom, configured, scheduled, atConfigured, ordered⟩ :=
+            coherent.explicitNu7AfterBlossom parameter parameterSchedule
+          have sameActivation : configured = activation := by
+            simp [activationSchedule] at atConfigured
+            exact atConfigured.symm
+          subst configured
+          exact sourceFirstHalving_nu7 consensus parameter blossom activation coherent scheduled
+            parameterSchedule activationSchedule ordered
+
+/-- The minimum characterization determines a first-halving height uniquely. -/
+theorem SourceFirstHalvingHeight.unique {consensus : Consensus} {left right : Nat}
+    (leftFirst : SourceFirstHalvingHeight consensus left)
+    (rightFirst : SourceFirstHalvingHeight consensus right) : left = right := by
+  rcases leftFirst with ⟨leftAt, leftBefore⟩
+  rcases rightFirst with ⟨rightAt, rightBefore⟩
+  apply Nat.le_antisymm
+  · exact Nat.le_of_not_gt fun rightLess => (leftBefore right rightLess) rightAt
+  · exact Nat.le_of_not_gt fun leftLess => (rightBefore left leftLess) leftAt
+private theorem sourceFundingPeriod_zip (consensus : Consensus) (height first : Nat)
+    (sameFirst : first = fundingFirstHalvingHeight consensus) :
+    (if (consensus.subsidy.fundingPeriodLength : Int) = 0 then 0
+      else sourceFundingPeriodNumerator consensus first height /
+        sourceFundingPeriodDenominator consensus) =
+      fundingAddressPeriod consensus height := by
+  subst first
+  cases parameterSchedule : consensus.nu7 with
+  | none =>
+      simp [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator,
+        fundingAddressPeriod, parameterSchedule]
+  | some parameter =>
+      cases activationSchedule : consensus.activations.nu7 with
+      | none =>
+          simp [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator,
+            fundingAddressPeriod, parameterSchedule, activationSchedule]
+      | some activation =>
+          by_cases active : activation ≤ height
+          · have maximum : max 0 ((height : Int) - activation) = (height : Int) - activation :=
+              Int.max_eq_right (by omega)
+            have numerator :
+                3 * ((height : Int) +
+                    ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+                      fundingFirstHalvingHeight consensus)) -
+                    2 * ((height : Int) - activation) =
+                  (nu7SpacingRatio : Int) * ((activation : Int) +
+                    ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+                      fundingFirstHalvingHeight consensus)) +
+                    ((height : Int) - activation) := by
+              simp [nu7SpacingRatio]
+              omega
+            simp [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator,
+              fundingAddressPeriod, parameterSchedule, activationSchedule, active, maximum,
+              numerator, nu7SpacingRatio]
+          · have before : height < activation := Nat.lt_of_not_ge active
+            have maximum : max 0 ((height : Int) - activation) = 0 :=
+              Int.max_eq_left (by omega)
+            have scale :
+                (3 * ((height : Int) +
+                    ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+                      fundingFirstHalvingHeight consensus))) /
+                    (3 * (consensus.subsidy.fundingPeriodLength : Int)) =
+                  ((height : Int) +
+                    ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+                      fundingFirstHalvingHeight consensus) ) /
+                    (consensus.subsidy.fundingPeriodLength : Int) := by
+              exact Int.mul_ediv_mul_of_pos _ _ (by omega)
+            simp [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator,
+              fundingAddressPeriod, parameterSchedule, activationSchedule,
+              Nat.not_le.mpr before, maximum, scale]
+
+private theorem sourceFundingAddressPeriod_eq_scaled (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (height : Nat) :
+    sourceFundingAddressPeriod consensus height =
+      sourceFundingPeriodNumerator consensus (fundingFirstHalvingHeight consensus) height /
+        sourceFundingPeriodDenominator consensus := by
+  have zipped := sourceFundingPeriod_zip consensus height (fundingFirstHalvingHeight consensus) rfl
+  have periodNonzero : consensus.subsidy.fundingPeriodLength ≠ 0 :=
+    Nat.ne_of_gt coherent.fundingPeriodPositive
+  unfold sourceFundingAddressPeriod
+  rw [← zipped]
+  simp [periodNonzero]
+
+private theorem sourceFundingPeriodNumerator_monotone (consensus : Consensus) (first lower upper : Nat)
+    (ordered : lower ≤ upper) :
+    sourceFundingPeriodNumerator consensus first lower ≤
+      sourceFundingPeriodNumerator consensus first upper := by
+  cases parameterSchedule : consensus.nu7 with
+  | none =>
+      simp [sourceFundingPeriodNumerator, parameterSchedule]
+      omega
+  | some parameter =>
+      cases activationSchedule : consensus.activations.nu7 with
+      | none =>
+          simp [sourceFundingPeriodNumerator, parameterSchedule, activationSchedule]
+          omega
+      | some activation =>
+          by_cases lowerBefore : lower < activation
+          · by_cases upperBefore : upper < activation
+            · have lowerMaximum : max 0 ((lower : Int) - activation) = 0 :=
+                Int.max_eq_left (by omega)
+              have upperMaximum : max 0 ((upper : Int) - activation) = 0 :=
+                Int.max_eq_left (by omega)
+              simp [sourceFundingPeriodNumerator, parameterSchedule, activationSchedule,
+                lowerMaximum, upperMaximum]
+              omega
+            · have lowerMaximum : max 0 ((lower : Int) - activation) = 0 :=
+                Int.max_eq_left (by omega)
+              have upperMaximum : max 0 ((upper : Int) - activation) = (upper : Int) - activation :=
+                Int.max_eq_right (by omega)
+              simp [sourceFundingPeriodNumerator, parameterSchedule, activationSchedule,
+                lowerMaximum, upperMaximum]
+              omega
+          · have lowerMaximum : max 0 ((lower : Int) - activation) = (lower : Int) - activation :=
+              Int.max_eq_right (by omega)
+            have upperMaximum : max 0 ((upper : Int) - activation) = (upper : Int) - activation :=
+              Int.max_eq_right (by omega)
+            simp [sourceFundingPeriodNumerator, parameterSchedule, activationSchedule,
+              lowerMaximum, upperMaximum]
+            omega
+
+private theorem sourceFundingPeriodDenominator_positive (consensus : Consensus)
+    (periodPositive : 0 < consensus.subsidy.fundingPeriodLength) :
+    0 < sourceFundingPeriodDenominator consensus := by
+  cases parameterSchedule : consensus.nu7 <;>
+    cases activationSchedule : consensus.activations.nu7 <;>
+      simp [sourceFundingPeriodDenominator, parameterSchedule, activationSchedule] <;> omega
+
+/-- The independent signed ZIP-207 relation is equivalent to the executable
+address-period endpoint on the explicit coherent schedule domain. -/
+theorem sourceFundingAddressPeriod_iff (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (height : Nat) (period : Int) :
+    SourceFundingAddressPeriod consensus height period ↔
+      period = fundingAddressPeriod consensus height := by
+  constructor
+  · rintro ⟨first, firstSource, periodValue⟩
+    have sameFirst : first = fundingFirstHalvingHeight consensus :=
+      SourceFirstHalvingHeight.unique firstSource (fundingFirstHalvingHeight_source consensus coherent)
+    subst first
+    rw [periodValue]
+    exact sourceFundingPeriod_zip consensus height (fundingFirstHalvingHeight consensus) rfl
+  · intro periodValue
+    subst period
+    refine ⟨fundingFirstHalvingHeight consensus,
+      fundingFirstHalvingHeight_source consensus coherent, ?_⟩
+    exact (sourceFundingPeriod_zip consensus height (fundingFirstHalvingHeight consensus) rfl).symm
+
+/-- The executable signed address-period coordinate is monotone, including
+across the explicit NU7 partial-period carry. -/
+theorem fundingAddressPeriod_monotone (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (lower upper : Nat) (ordered : lower ≤ upper) :
+    fundingAddressPeriod consensus lower ≤ fundingAddressPeriod consensus upper := by
+  change sourceFundingAddressPeriod consensus lower ≤ sourceFundingAddressPeriod consensus upper
+  rw [sourceFundingAddressPeriod_eq_scaled consensus coherent lower,
+    sourceFundingAddressPeriod_eq_scaled consensus coherent upper]
+  exact Int.ediv_le_ediv
+    (sourceFundingPeriodDenominator_positive consensus coherent.fundingPeriodPositive)
+    (sourceFundingPeriodNumerator_monotone consensus (fundingFirstHalvingHeight consensus)
+      lower upper ordered)
+
+/-- A period difference becomes a recipient index only after its signed
+nonnegativity follows from the ordered stream and query heights. -/
+theorem fundingAddressPeriod_difference_nonnegative (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (startHeight height : Nat)
+    (ordered : startHeight ≤ height) :
+    0 ≤ fundingAddressPeriod consensus height -
+      fundingAddressPeriod consensus startHeight := by
+  exact Int.sub_nonneg_of_le
+    (fundingAddressPeriod_monotone consensus coherent startHeight height ordered)
+
+/-- The independent recipient-index relation refines the executable index
+only after both signed address periods have been related to ZIP-207. -/
+theorem sourceFundingPeriodIndex_iff (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (stream : FundingStream)
+    (height index : Nat) :
+    SourceFundingPeriodIndex consensus stream height index ↔
+      index = fundingPeriodIndex consensus stream height := by
+  constructor
+  · rintro ⟨startPeriod, heightPeriod, startSource, heightSource, indexValue⟩
+    rw [sourceFundingAddressPeriod_iff consensus coherent] at startSource heightSource
+    rw [startSource, heightSource] at indexValue
+    simpa [sourceFundingPeriodIndex, sourceFundingAddressPeriod, fundingPeriodIndex] using indexValue
+  · intro indexValue
+    refine ⟨fundingAddressPeriod consensus stream.startHeight,
+      fundingAddressPeriod consensus height, ?_, ?_, ?_⟩
+    · exact (sourceFundingAddressPeriod_iff consensus coherent stream.startHeight
+        (fundingAddressPeriod consensus stream.startHeight)).mpr rfl
+    · exact (sourceFundingAddressPeriod_iff consensus coherent height
+        (fundingAddressPeriod consensus height)).mpr rfl
+    · simpa [sourceFundingPeriodIndex, sourceFundingAddressPeriod, fundingPeriodIndex] using indexValue
+/-- At explicit NU7 activation, the scaled numerator has exactly the legacy
+period value; no recipient-period discontinuity is introduced. -/
+theorem fundingAddressPeriod_nu7_activation (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (parameters : Nu7Parameters) (activation : Nat)
+    (hasParameters : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation) :
+    fundingAddressPeriod consensus activation =
+      ((activation : Int) +
+        ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+          fundingFirstHalvingHeight consensus)) /
+        consensus.subsidy.fundingPeriodLength := by
+  change sourceFundingAddressPeriod consensus activation = _
+  rw [sourceFundingAddressPeriod_eq_scaled consensus coherent activation]
+  simp [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator,
+    hasParameters, atActivation]
+
+/-- After explicit NU7 activation, the partial pre-activation period is
+carried by the scaled remainder rather than restarted at the activation. -/
+theorem fundingAddressPeriod_nu7_remainder (consensus : Consensus)
+    (coherent : FundingScheduleCoherent consensus) (parameters : Nu7Parameters)
+    (activation height : Nat) (hasParameters : consensus.nu7 = some parameters)
+    (atActivation : consensus.activations.nu7 = some activation)
+    (active : activation ≤ height) :
+    fundingAddressPeriod consensus height =
+      (((activation : Int) +
+          ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+            fundingFirstHalvingHeight consensus)) /
+          consensus.subsidy.fundingPeriodLength) +
+        (3 * (((activation : Int) +
+          ((consensus.subsidy.postBlossomHalvingInterval : Int) -
+            fundingFirstHalvingHeight consensus)) %
+          consensus.subsidy.fundingPeriodLength) +
+          ((height : Int) - activation)) /
+          (3 * (consensus.subsidy.fundingPeriodLength : Int)) := by
+  let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) -
+    fundingFirstHalvingHeight consensus
+  let carried : Int := (activation : Int) + phase
+  let elapsed : Int := (height : Int) - activation
+  have scaledNumerator :
+      3 * ((height : Int) + phase) - 2 * elapsed = 3 * carried + elapsed := by
+    dsimp [phase, carried, elapsed]
+    omega
+  have maximum : max 0 ((height : Int) - activation) = elapsed := by
+    have activeInt : (activation : Int) ≤ height := by
+      exact_mod_cast active
+    dsimp [elapsed]
+    exact Int.max_eq_right (Int.sub_nonneg_of_le activeInt)
+  have decomposition :
+      carried % (consensus.subsidy.fundingPeriodLength : Int) +
+        carried / (consensus.subsidy.fundingPeriodLength : Int) *
+          (consensus.subsidy.fundingPeriodLength : Int) = carried :=
+    Int.emod_add_ediv_mul carried (consensus.subsidy.fundingPeriodLength : Int)
+  have numerator :
+      3 * carried + elapsed =
+        (3 * (consensus.subsidy.fundingPeriodLength : Int)) *
+          (carried / (consensus.subsidy.fundingPeriodLength : Int)) +
+        (3 * (carried % (consensus.subsidy.fundingPeriodLength : Int)) + elapsed) := by
+    calc
+      3 * carried + elapsed =
+          3 * (carried % (consensus.subsidy.fundingPeriodLength : Int) +
+            carried / (consensus.subsidy.fundingPeriodLength : Int) *
+              (consensus.subsidy.fundingPeriodLength : Int)) + elapsed := by
+            rw [decomposition]
+      _ = (3 * (consensus.subsidy.fundingPeriodLength : Int)) *
+            (carried / (consensus.subsidy.fundingPeriodLength : Int)) +
+            (3 * (carried % (consensus.subsidy.fundingPeriodLength : Int)) + elapsed) := by
+            rw [Int.mul_add]
+            ac_rfl
+  have denominatorNonzero : 3 * (consensus.subsidy.fundingPeriodLength : Int) ≠ 0 := by
+    have periodPositive : (0 : Int) < consensus.subsidy.fundingPeriodLength := by
+      exact_mod_cast coherent.fundingPeriodPositive
+    have scaledPositive : 0 < 3 * (consensus.subsidy.fundingPeriodLength : Int) :=
+      Int.mul_pos (by decide) periodPositive
+    exact Int.ne_of_gt scaledPositive
+  have division :
+      (3 * carried + elapsed) / (3 * (consensus.subsidy.fundingPeriodLength : Int)) =
+        carried / (consensus.subsidy.fundingPeriodLength : Int) +
+          (3 * (carried % (consensus.subsidy.fundingPeriodLength : Int)) + elapsed) /
+            (3 * (consensus.subsidy.fundingPeriodLength : Int)) := by
+    rw [numerator]
+    exact Int.mul_add_ediv_left
+      (carried / (consensus.subsidy.fundingPeriodLength : Int))
+      (3 * (carried % (consensus.subsidy.fundingPeriodLength : Int)) + elapsed)
+      denominatorNonzero
+  change sourceFundingAddressPeriod consensus height = _
+  rw [sourceFundingAddressPeriod_eq_scaled consensus coherent height]
+  simp only [sourceFundingPeriodNumerator, sourceFundingPeriodDenominator, hasParameters,
+    atActivation]
+  rw [maximum]
+  rw [scaledNumerator]
+  simpa [phase, carried, elapsed] using division
 theorem activeFundingObligations_matches_source (consensus : Consensus) (height : Nat)
     (totalSubsidy : Int) :
     activeFundingObligations (rewardsAt consensus height) consensus height totalSubsidy =

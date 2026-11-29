@@ -45,6 +45,16 @@
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-full-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-full-history","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty","Zcash.Header.Historical.DifficultyContext.DerivedFrom"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.calculate"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-cache-capacity","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Historical.sourceAveragingWindow","Zcash.Header.Historical.historicalHeaderCapacity"],"executable_predicates":[]},
+    {"operation":"operation:accounting:funding-first-halving","claim":"claim:accounting:funding-first-halving-minimum","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceFirstHalvingHeight","Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingFirstHalvingHeight"]},
+    {"operation":"operation:accounting:funding-first-halving","claim":"claim:accounting:funding-first-halving-unique","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceFirstHalvingHeight"],"executable_predicates":[]},
+    {"operation":"operation:accounting:funding-address-period","claim":"claim:accounting:funding-address-period","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceFundingAddressPeriod","Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod"]},
+    {"operation":"operation:accounting:funding-address-period","claim":"claim:accounting:funding-address-period","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceFundingAddressPeriod","Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod"]},
+    {"operation":"operation:accounting:funding-address-period","claim":"claim:accounting:funding-period-monotone","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod"]},
+    {"operation":"operation:accounting:funding-address-period","claim":"claim:accounting:funding-period-nu7-activation","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod","Zcash.Network.Historical.fundingFirstHalvingHeight"]},
+    {"operation":"operation:accounting:funding-address-period","claim":"claim:accounting:funding-period-nu7-remainder","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod","Zcash.Network.Historical.fundingFirstHalvingHeight"]},
+    {"operation":"operation:accounting:funding-period-index","claim":"claim:accounting:funding-period-index","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceFundingPeriodIndex","Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingPeriodIndex"]},
+    {"operation":"operation:accounting:funding-period-index","claim":"claim:accounting:funding-period-index","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceFundingPeriodIndex","Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingPeriodIndex"]},
+    {"operation":"operation:accounting:funding-period-index","claim":"claim:accounting:funding-period-difference","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Validation.Historical.FundingScheduleCoherent"],"executable_predicates":["Zcash.Network.Historical.fundingAddressPeriod"]},
     {"operation":"operation:validation:historical-ancestry","claim":"claim:validation:historical-ancestry","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":["Zcash.Chain.Historical.InterpretedExecutionHistory"]},
     {"operation":"operation:validation:offline-completion","claim":"claim:validation:offline-receipts","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Offline.AllPrimitiveMeaning"],"executable_predicates":["Zcash.Validation.Offline.finalize"]},
     {"operation":"operation:orchard:historical-nu5-state","claim":"claim:orchard:historical-bundle","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Orchard.Historical.SourceBundle"],"executable_predicates":["Zcash.Pools.Orchard.Historical.validBundle"]},
@@ -465,6 +475,29 @@
       "native_premises": ["Subsidy, fee, and state inputs must be supplied by an authenticated higher layer."],
       "scenarios": ["scenario:accounting-ironwood"],
       "incomplete_reason": "Released ZIP 229 wording now matches the existing separate-Ironwood subtraction; supplied-context authentication and whole-transaction conservation remain outside this helper."
+    },
+    {
+      "id": "rule:accounting:funding-address-period",
+      "owner": "Zcash.Accounting",
+      "domain": "accounting",
+      "upgrades": ["all"],
+      "source_refs": ["source:zip:zip-0207-rst"],
+      "depends_on": [],
+      "spec": ["Zcash.Validation.Historical.FundingScheduleCoherent", "Zcash.Validation.Historical.SourceFirstHalvingHeight", "Zcash.Validation.Historical.SourceFundingAddressPeriod", "Zcash.Validation.Historical.SourceFundingPeriodIndex"],
+      "exec": ["Zcash.Network.Historical.fundingFirstHalvingHeight", "Zcash.Network.Historical.fundingAddressPeriod", "Zcash.Network.Historical.fundingPeriodIndex"],
+      "claims": [
+        {"id": "claim:accounting:funding-first-halving-minimum", "declaration": "Zcash.Validation.Historical.fundingFirstHalvingHeight_source", "kind": "soundness", "subject": "the configured first-halving height is the least source height with halving index one", "scope": "FundingScheduleCoherent; the value is fixed for the schedule, not selected at the query height. Does not change founder-reward halving-height lookup."},
+        {"id": "claim:accounting:funding-first-halving-unique", "declaration": "Zcash.Validation.Historical.SourceFirstHalvingHeight.unique", "kind": "property", "properties": ["uniqueness"], "subject": "two least heights reaching source halving index one are equal", "scope": "Source minimality only. Does not assert existence for an incoherent schedule."},
+        {"id": "claim:accounting:funding-address-period", "declaration": "Zcash.Validation.Historical.sourceFundingAddressPeriod_iff", "kind": "equivalence", "subject": "the executable signed address period agrees with the independent ZIP 207 floor relation", "scope": "FundingScheduleCoherent and any queried height. Does not establish stream activity or validate deployment inputs."},
+        {"id": "claim:accounting:funding-period-index", "declaration": "Zcash.Validation.Historical.sourceFundingPeriodIndex_iff", "kind": "equivalence", "subject": "the recipient index agrees with the source difference of signed address periods", "scope": "FundingScheduleCoherent. Applies to a given stream and height; recipient membership, availability, and payments are separate."},
+        {"id": "claim:accounting:funding-period-monotone", "declaration": "Zcash.Validation.Historical.fundingAddressPeriod_monotone", "kind": "property", "properties": ["monotonicity"], "subject": "signed ZIP 207 address periods never decrease with height", "scope": "FundingScheduleCoherent, including the signed preactivation range and explicit NU7 transition."},
+        {"id": "claim:accounting:funding-period-difference", "declaration": "Zcash.Validation.Historical.fundingAddressPeriod_difference_nonnegative", "kind": "property", "properties": ["nonnegativity"], "subject": "the signed period difference from stream start to a later height is nonnegative", "scope": "FundingScheduleCoherent and startHeight no greater than the queried height."},
+        {"id": "claim:accounting:funding-period-nu7-activation", "declaration": "Zcash.Validation.Historical.fundingAddressPeriod_nu7_activation", "kind": "property", "properties": ["activation-continuity"], "subject": "the NU7 activation period equals the unstretched formula at the same phase", "scope": "FundingScheduleCoherent with explicit NU7 parameters and activation height; does not compare different schedule constants."},
+        {"id": "claim:accounting:funding-period-nu7-remainder", "declaration": "Zcash.Validation.Historical.fundingAddressPeriod_nu7_remainder", "kind": "property", "properties": ["partial-period-stretch"], "subject": "NU7 carries the elapsed remainder scaled by three before counting new blocks toward the next period", "scope": "FundingScheduleCoherent with explicit NU7 parameters and a query at or after that activation."}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:historical-adversarial"],
+      "incomplete_reason": "Scalar schedule and recipient-index arithmetic under explicit coherence hypotheses. Does not validate a deployment, choose whether a stream is active, or check a coinbase payment."
     },
     {
       "id": "rule:commitments:merkle-and-history",
@@ -2099,6 +2132,29 @@
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14090, "line_end": 14090, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090", "digest": "39e7e4769b85170d2b7da21cc90b0edd52e949a5bea5743f25889f1b2d7618ee"}
       ],
       "rules": ["rule:transaction:historical-version-format"]
+    },
+    {
+      "id": "obligation:zip207:first-halving-height",
+      "subject": "HeightForHalving(1) is the least height with halving index one",
+      "scope": "A fixed schedule quantity, not a function of the query height. Includes absent or late Blossom and an explicitly supported NU7 stretch.",
+      "support": "partial",
+      "unknown_gaps": ["Deployment validation does not independently guarantee the schedule coherence required for this closed-form inverse."],
+      "provisions": [
+        {"container": "source:zip:zip-0207-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0207.rst", "line_start": 125, "line_end": 128, "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:125-128", "digest": "7c08c25e44abb1f531627abbe487c9c3cdb5cee888d6e2f757f49c100549a9b9"}
+      ],
+      "rules": ["rule:accounting:funding-address-period"]
+    },
+    {
+      "id": "obligation:zip207:funding-address-period",
+      "subject": "compute signed address periods and their stream-relative difference, preserving the partial period at explicitly configured NU7 activation",
+      "scope": "Arithmetic only: the same first-halving phase applies to both the query height and the stream start height. A query outside a funding range does not establish an active stream or a payment obligation.",
+      "support": "partial",
+      "unknown_gaps": ["Recipient-list contents, funding rates, active stream intervals, and coinbase payment validation are separate."],
+      "provisions": [
+        {"container": "source:zip:zip-0207-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0207.rst", "line_start": 176, "line_end": 190, "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:176-190", "digest": "b53097ca4dbd8d30e5aee01534feb3f41ebe20cc9db6522a6c238775433069e2"},
+        {"container": "source:zip:zip-0207-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0207.rst", "line_start": 210, "line_end": 238, "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:210-238", "digest": "618eccf1abe3a521accd4318be72797f2ad66b660013014ebafdd6435be70bf2"}
+      ],
+      "rules": ["rule:accounting:funding-address-period"]
     }
   ],
   "reviewed_obligations": [
@@ -2184,7 +2240,9 @@
     "obligation:transaction:header-lower31-version-field",
     "obligation:transaction:legacy-effective-version-layout",
     "obligation:transaction:pre-overwinter-version-admission",
-    "obligation:transaction:modern-authorization-family"
+    "obligation:transaction:modern-authorization-family",
+    "obligation:zip207:first-halving-height",
+    "obligation:zip207:funding-address-period"
   ],
   "operations": [
     {
@@ -2650,6 +2708,57 @@
       "claims": [],
       "support": "partial",
       "unknown_gaps": ["History hashing is an explicit native premise."]
+    },
+    {
+      "id": "operation:accounting:funding-first-halving",
+      "rule": "rule:accounting:funding-address-period",
+      "subject": "least height of the first scheduled subsidy halving",
+      "revision": "zip207-coherent-historical-schedule",
+      "upgrades": ["all"],
+      "definition_scope": "Schedule interpretation for any query height, including before the first active funding stream. Minimality is measured by the source halving quotient.",
+      "application_conditions": "Positive pre-Blossom interval, twice that interval after Blossom, a positive address-change interval equal to floor of the post-Blossom interval divided by 48, Blossom no earlier than the slow-start shift, and explicit NU7 only with ordered Blossom and NU7 heights. A scheduled cutoff without explicit NU7 parameters remains legacy arithmetic.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceFirstHalvingHeight"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Network.Historical.fundingFirstHalvingHeight"}],
+      "claims": ["claim:accounting:funding-first-halving-minimum", "claim:accounting:funding-first-halving-unique"],
+      "support": "partial",
+      "provisions": [{"obligation": "obligation:zip207:first-halving-height", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:125-128"}],
+      "unknown_gaps": ["Coherence is a theorem hypothesis, not a claim about every accepted deployment."]
+    },
+    {
+      "id": "operation:accounting:funding-address-period",
+      "rule": "rule:accounting:funding-address-period",
+      "subject": "fixed-phase signed ZIP 207 address periods",
+      "revision": "zip207-coherent-historical-schedule",
+      "upgrades": ["all"],
+      "definition_scope": "Signed floor of the supplied schedule's scaled distance, using the least first-halving height. An explicitly configured NU7 change stretches the remaining distance by three, including a partial period.",
+      "application_conditions": "Same explicit funding-schedule coherence as the first-halving theorem; the calculation can be queried before a stream activates but does not certify a payment.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceFundingAddressPeriod"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Network.Historical.fundingAddressPeriod"}],
+      "claims": ["claim:accounting:funding-address-period", "claim:accounting:funding-period-monotone", "claim:accounting:funding-period-nu7-activation", "claim:accounting:funding-period-nu7-remainder"],
+      "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:zip207:funding-address-period", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:176-190"},
+        {"obligation": "obligation:zip207:funding-address-period", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:210-238"}
+      ],
+      "unknown_gaps": ["No validity guarantee for inconsistent spacing or interval parameters."]
+    },
+    {
+      "id": "operation:accounting:funding-period-index",
+      "rule": "rule:accounting:funding-address-period",
+      "subject": "recipient index from the difference of current and stream-start periods",
+      "revision": "zip207-coherent-historical-schedule",
+      "upgrades": ["Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Subtract the signed periods for the same schedule before converting the result to a recipient index.",
+      "application_conditions": "Coherent schedule and stream start no later than the query, so the difference is nonnegative. This is the numeric index for an ordinary rotating stream, not a deferred recipient or a test of stream membership or recipient-list bounds.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceFundingPeriodIndex"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Network.Historical.fundingPeriodIndex"}],
+      "claims": ["claim:accounting:funding-period-index", "claim:accounting:funding-period-difference"],
+      "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:zip207:funding-address-period", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:176-190"},
+        {"obligation": "obligation:zip207:funding-address-period", "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:210-238"}
+      ],
+      "unknown_gaps": ["Actual recipient lookup, funding obligation construction, and output matching remain separate."]
     },
     {
       "id": "operation:accounting:canopy-funding",
@@ -3679,6 +3788,7 @@
         {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_EXEC_CAP"},
         {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_COUPLED_CAP"},
         {"path": "tools/historical_mutants.py", "anchor": "COMPACT_EXPONENT_CONTROLS"},
+        {"path": "tools/historical_mutants.py", "anchor": "FUNDING_PHASE_CONTROLS"},
         {"path": "tools/historical_nu7_accounting_mutants.py", "anchor": "require_nu7_accounting_comparison"},
         {"path": "tools/historical_difficulty_mutants.py", "anchor": "require_difficulty_comparison"},
         {"path": "tools/historical_native_mutation.py", "anchor": "NU7_OLD_BRANCH_SCRIPT"},
@@ -3702,9 +3812,13 @@
           "source-admission-allow-unsupported-era", "source-genesis-omit-transparent-balance",
           "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled",
           "legacy-version-exec-cap", "legacy-version-coupled-cap",
-          "compact-exec-exponent-cap", "compact-coupled-exponent-cap"
+          "compact-exec-exponent-cap", "compact-coupled-exponent-cap",
+          "funding-query-dependent-first-halving", "funding-unconditional-post-blossom-inverse"
         ],
         "curated": [
+          {"domain": "funding", "obligation": "operation:accounting:funding-address-period", "level": "component", "role": "capability", "cases": [
+            "funding-phase-before-blossom"
+          ]},
           {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-prefix", "level": "component", "role": "negative", "cases": [
             "monetary-pool-ironwood-min-minus-one", "monetary-pool-ironwood-max-plus-one", "monetary-pool-ironwood-overshoot-then-cancel"
           ]},

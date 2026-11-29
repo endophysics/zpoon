@@ -211,30 +211,28 @@ theorem orchardActionsDisabled_from_nu6_2 (consensus : Consensus) (height activa
     orchardActionsDisabled consensus height = false := by
   simp [orchardActionsDisabled, activeAt, scheduled, active]
 
-/-- Before NU7 the inherited phase follows the predecessor policy. A
-deployment opting in to NU7 uses the actual first halving even if its
-accelerated schedule reaches NU7 before that halving. -/
-def fundingFirstHalvingHeight (consensus : Consensus) (height : Nat) : Nat :=
+/-- ZIP-207's first halving is a property of the configured schedule, not of
+the height at which a funding recipient is queried. A scheduled NU7 cutoff
+without the matching parameter object remains on the legacy schedule. -/
+def fundingFirstHalvingHeight (consensus : Consensus) : Nat :=
   let subsidy := consensus.subsidy
   let shift := subsidy.slowStartInterval / 2
+  let first := subsidy.preBlossomHalvingInterval + shift
   match consensus.nu7, consensus.activations.nu7, consensus.activations.blossom with
   | some _, some activation, some blossom =>
-      let first := subsidy.preBlossomHalvingInterval + shift
       let blossomFirst := if blossom < first then blossom + 2 * (first - blossom) else first
       if activation < blossomFirst then activation + nu7SpacingRatio * (blossomFirst - activation)
       else blossomFirst
-  | _, _, _ =>
-      if activeAt consensus.activations.blossom height then
-        let blossom := consensus.activations.blossom.getD 0
-        subsidy.postBlossomHalvingInterval - 2 * (blossom - shift) + blossom
-      else subsidy.preBlossomHalvingInterval + shift
+  | _, _, some blossom =>
+      if blossom < first then blossom + 2 * (first - blossom) else first
+  | _, _, none => first
 
-/-- Preserve the signed phase, including partial periods at activation.
-The difference between periods, not either period alone, is a recipient index. -/
+/-- Preserve the signed ZIP-207 phase, including partial periods at NU7. The
+difference between periods, not either period alone, is a recipient index. -/
 def fundingAddressPeriod (consensus : Consensus) (height : Nat) : Int :=
   let period : Int := consensus.subsidy.fundingPeriodLength
   let phase : Int := (consensus.subsidy.postBlossomHalvingInterval : Int) -
-    fundingFirstHalvingHeight consensus height
+    fundingFirstHalvingHeight consensus
   if period = 0 then 0
   else match consensus.nu7, consensus.activations.nu7 with
   | some _, some activation =>
