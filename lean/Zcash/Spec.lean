@@ -9,6 +9,7 @@ import Zcash.Encoding.Fields.CompositionSpec
 import Zcash.Header.Historical.Spec
 import Zcash.Header.Offline.Spec
 import Zcash.Transaction.Spec
+import Zcash.Transaction.VersionWord.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline

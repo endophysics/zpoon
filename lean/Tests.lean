@@ -1,6 +1,7 @@
 import Tests.Representations
 import Tests.WireScalar
 import Tests.WireComposition
+import Tests.WireVersionWord
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain

@@ -1,5 +1,6 @@
 import Zcash.Exec
 import Zcash.Transaction.Proofs
+import Zcash.Transaction.VersionWord.Proofs
 import Zcash.Transaction.ContextProofs
 import Zcash.Encoding.Fields.Proofs
 import Zcash.Encoding.Fields.CompositionProofs

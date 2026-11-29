@@ -9,6 +9,13 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:raw-version-word", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.VersionWord.WireSpec"], "executable_predicates": ["Zcash.Transaction.VersionWord.read"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:raw-version-word", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.VersionWord.WireSpec"], "executable_predicates": ["Zcash.Transaction.VersionWord.read"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:raw-version-preimage", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Transaction.VersionWord.WireSpec"], "executable_predicates": ["Zcash.Transaction.VersionWord.append"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:raw-version-effective-layout", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Historical.SourceEffectiveVersion"], "executable_predicates": ["Zcash.Transaction.VersionWord.read", "Zcash.Transaction.VersionWord.effectiveVersion"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:v1-word-supported", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.VersionWord.dispatch"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:non-v1-word-unsupported", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.VersionWord.dispatch"]},
+    {"operation": "operation:transaction:raw-version-word", "claim": "claim:transaction:raw-version-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.VersionWord.append", "Zcash.Transaction.VersionWord.read"]},
     {"operation": "operation:encoding:opaque-prefixed", "claim": "claim:encoding:opaque-prefixed-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Encoding.Fields.readVarBytes", "Zcash.Encoding.Fields.appendVarBytes"]},
     {"operation": "operation:encoding:counted-vector", "claim": "claim:encoding:counted-vector-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Encoding.Fields.readCounted", "Zcash.Encoding.Fields.appendCounted"]},
     {"operation": "operation:encoding:unsigned-le", "claim": "claim:encoding:unsigned-le-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Encoding.Fields.appendLE", "Zcash.Encoding.Fields.readLE"]},
@@ -429,10 +436,16 @@
       "domain": "transaction",
       "upgrades": ["all"],
       "source_refs": ["source:protocol:txnencoding", "source:protocol:txnconsensus"],
-      "depends_on": [{"rule": "rule:transaction:structure", "kind": "semantic", "status": "resolved"}],
-      "spec": ["Zcash.Transaction.Historical.SourceVersionField", "Zcash.Transaction.Historical.SourceEffectiveVersion", "Zcash.Validation.Historical.SourceTransactionFormat", "Zcash.Validation.Historical.SourceModernAuthorization", "Zcash.Validation.Historical.SourceBranchAuthorization", "Zcash.Validation.Historical.SourceTransaction"],
-      "exec": ["Zcash.Transaction.Historical.effectiveVersion?", "Zcash.Validation.Historical.validTransactionFormat", "Zcash.Validation.Historical.Transaction.usesModernAuthorization", "Zcash.Validation.Historical.validBranch", "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"],
+      "depends_on": [{"rule": "rule:transaction:structure", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Transaction.Historical.SourceVersionField", "Zcash.Transaction.Historical.SourceEffectiveVersion", "Zcash.Validation.Historical.SourceTransactionFormat", "Zcash.Validation.Historical.SourceModernAuthorization", "Zcash.Validation.Historical.SourceBranchAuthorization", "Zcash.Validation.Historical.SourceTransaction", "Zcash.Transaction.VersionWord.WireSpec", "Zcash.Transaction.VersionWord.Word.Split", "Zcash.Transaction.VersionWord.SourceField", "Zcash.Transaction.VersionWord.SourceEffective"],
+      "exec": ["Zcash.Transaction.Historical.effectiveVersion?", "Zcash.Validation.Historical.validTransactionFormat", "Zcash.Validation.Historical.Transaction.usesModernAuthorization", "Zcash.Validation.Historical.validBranch", "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection", "Zcash.Transaction.VersionWord.read", "Zcash.Transaction.VersionWord.append", "Zcash.Transaction.VersionWord.dispatch", "Zcash.Transaction.VersionWord.effectiveVersion"],
       "claims": [
+        {"id": "claim:transaction:raw-version-word", "declaration": "Zcash.Transaction.VersionWord.read_iff", "kind": "equivalence", "subject": "exact four-byte version wire relation and reader agree", "scope": "A valid bounded cursor with four bytes. Retains the uint32 word, its lower 31 bits and its high flag without applying contextual format admission."},
+        {"id": "claim:transaction:raw-version-preimage", "declaration": "Zcash.Transaction.VersionWord.append_reconstruct", "kind": "property", "subject": "the retained version word re-encodes to its exact four source bytes", "scope": "The independent bounded word relation fixes the preimage and its four-byte range.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:transaction:raw-version-effective-layout", "declaration": "Zcash.Transaction.VersionWord.read_sourceEffective", "kind": "property", "subject": "reading exposes the historical effective layout without replacing the raw version", "scope": "On a successful four-byte read, use the historical effective-version relation; raw zero and reserved values remain representable and need their separate admission rules.", "properties": ["retains-source-field", "effective-layout"]},
+        {"id": "claim:transaction:v1-word-supported", "declaration": "Zcash.Transaction.VersionWord.dispatch_v1_iff_original", "kind": "property", "subject": "only original unflagged word one selects the supported body", "scope": "The package provides V1 only. A successful word read does not imply a supported body or consensus admission.", "properties": ["supported-format"]},
+        {"id": "claim:transaction:non-v1-word-unsupported", "declaration": "Zcash.Transaction.VersionWord.dispatch_unsupported_iff", "kind": "property", "subject": "unsupported bodies preserve the parsed word", "scope": "Everything outside the V1 selector is unsupported here, not malformed or contextually prohibited by this parser.", "properties": ["unchanged-unsupported-word"]},
+        {"id": "claim:transaction:raw-version-readback", "declaration": "Zcash.Transaction.VersionWord.read_append", "kind": "property", "subject": "reading an appended version word recovers every bit", "scope": "A retained UInt32 and any output prefix. Reading begins at the appended four-byte region and retains its endpoint.", "properties": ["value-round-trip"]},
         {"id": "claim:transaction:historical-effective-version-domain", "declaration": "Zcash.Transaction.Historical.effectiveVersion_eq_none_iff", "kind": "equivalence", "subject": "effective-version selection fails exactly outside the lower-31-bit source field domain", "scope": "Any projected integer and flag. This is field well-formedness and layout selection, not transaction admission or a raw-byte decoder claim."},
         {"id": "claim:transaction:historical-effective-version", "declaration": "Zcash.Transaction.Historical.effectiveVersion_eq_some_iff", "kind": "equivalence", "subject": "a well-formed unflagged raw version selects its effective layout while preserving the raw field", "scope": "The lower-31-bit source-field domain only: unflagged zero selects effective version 0 but remains rejected by the separate positive-version admission rule; positive unflagged raw values above 2 select V2. No raw-header normalization or consensus completeness follows."},
         {"id": "claim:transaction:historical-format-admission", "declaration": "Zcash.Validation.Historical.validTransactionFormat_iff_source", "kind": "equivalence", "subject": "the historical format checker is equivalent to the independently stated era format relation", "scope": "The selected policy, consensus, height, era, Sapling-enabled flag, and projected transaction only. It establishes version/flag/group/expiry and pre-Sapling emptiness, not other transaction, byte-decoding, or block-validity conditions."},
@@ -448,7 +461,7 @@
         "Bound adapter observation, not a completeness claim: both supplied zcashd adapters preserve one legacy JoinSplit and no modern fields for unflagged raw V4/V5/V6 in the unchanged fast h101 input, with the observed 2,090-byte ID preimage. This is limited to their parser/serializer path, not block acceptance, hash correctness, or transaction identity."
       ],
       "scenarios": ["scenario:historical-adversarial"],
-      "incomplete_reason": "The formal component separates raw field, flag, effective layout, era admission, and modern authorization. It does not prove raw-wire decoding, historical full-transaction validity, or a policy/standardness implementation."
+      "incomplete_reason": "The lossless raw word does not establish group-ID or body decoding, historical full-transaction validity, or a policy/standardness implementation. Format admission and the JSON projection remain separate."
     },
     {
       "id": "rule:transaction:timing-finality",
@@ -2388,6 +2401,25 @@
     "obligation:zip207:funding-address-period"
   ],
   "operations": [
+    {
+      "id": "operation:transaction:raw-version-word",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "lossless four-byte original version word and V1 availability",
+      "revision": "bounded-wire-version-word",
+      "upgrades": ["all"],
+      "transaction_formats": [],
+      "definition_scope": "All 2^32 patterns of one little-endian uint32 word: the original bits, raw lower-31 value and high flag. This excludes group IDs, body bytes, and contextual admission.",
+      "application_conditions": "The four-byte field must lie inside a valid cursor. Only original word one has a supported body in this codec; other flagged or unflagged words are retained when reporting unsupported. Reserved public values remain open for admission.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Transaction.VersionWord.WireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.VersionWord.read"}, {"kind": "lean", "declaration": "Zcash.Transaction.VersionWord.append"}, {"kind": "lean", "declaration": "Zcash.Transaction.VersionWord.dispatch"}, {"kind": "lean", "declaration": "Zcash.Transaction.VersionWord.effectiveVersion"}],
+      "claims": ["claim:transaction:raw-version-word", "claim:transaction:raw-version-preimage", "claim:transaction:raw-version-effective-layout", "claim:transaction:v1-word-supported", "claim:transaction:non-v1-word-unsupported", "claim:transaction:raw-version-readback"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:transaction:header-lower31-version-field", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13765"},
+        {"obligation": "obligation:transaction:legacy-effective-version-layout", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830"}
+      ],
+      "unknown_gaps": []
+    },
     {
       "id": "operation:encoding:raw-output",
       "rule": "rule:encoding:scalar-wire",
