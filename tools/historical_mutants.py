@@ -613,6 +613,31 @@ LEGACY_VERSION_COUPLED_CAP = Operator(
     source_obligation="operation:transaction:historical-version-format",
 )
 
+_COMPACT = "Zcash/Header/Compact.lean"
+_COMPACT_EXPONENT = Edit(
+    _COMPACT, "def decodeCompact (", "  else if compactExponent bits > 34 then none\n",
+    "  else if compactExponent bits > 32 then none\n",
+)
+COMPACT_EXPONENT_CONTROLS = (
+    Operator(
+        "compact-exec-exponent-cap", "header", "implementation-only", "execution", "compact-fitting-exponent-33",
+        (_COMPACT_EXPONENT,), proof="Tests.HistoricalCompactExecCap", proof_only=True,
+        proof_rejection=ProofRejection("exponent_33_decodes", "Tests/HistoricalCompactExecCap.lean:10:",
+                                       "Tactic `decide` proved that the proposition", ("is false",)),
+        source_obligation="operation:header:historical-compact-target",
+    ),
+    Operator(
+        "compact-coupled-exponent-cap", "header", "coupled-source-execution", "source", "compact-fitting-exponent-33",
+        (_COMPACT_EXPONENT,
+         Edit(_COMPACT, "def SourceCompactTarget (", "\n  bits < 2 ^ 32 ∧\n",
+              "\n  compactExponent bits ≤ 32 ∧ bits < 2 ^ 32 ∧\n")),
+        proof="Tests.HistoricalCompactCoupledCap", proof_only=True,
+        proof_rejection=ProofRejection("exponent_33_source_target", "Tests/HistoricalCompactCoupledCap.lean:11:",
+                                       "Tactic `decide` proved that the proposition", ("is false",)),
+        source_obligation="operation:header:historical-compact-target",
+    ),
+)
+
 
 NU63_COINBASE_COUPLED = Operator(
     "nu63-coupled-omit-ironwood-coinbase", "monetary", "coupled-source-execution", "neutral",

@@ -1,5 +1,11 @@
 # Changelog
 
+## External review corrections
+
+- Decode positive compact targets through the full unsigned 256-bit range,
+  including fitting exponent-33/34 encodings. Keep canonical re-encoding,
+  work calculation, and profile target admission distinct.
+
 ## Historical transaction versions
 
 - Admit positive, representable unflagged versions before Overwinter without

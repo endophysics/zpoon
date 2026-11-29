@@ -64,6 +64,29 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("rule:types:hash-outpoint", affected_ids)
         self.assertIn("rule:encoding:canonical-bytes", affected_ids)
 
+    def test_compact_scalar_refinement_is_not_header_admission_or_native_work(self) -> None:
+        selected = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, domain="header", upgrade="Sprout"),
+            selected_claims=self.selected_claims,
+        )
+        operations = {row["id"]: row for row in selected["operations"]}
+        for suffix, obligation, declaration, source in (
+            ("target", "obligation:header:compact-target", "decodeCompact_eq_some_iff", "SourceCompactTarget"),
+            ("work", "obligation:header:compact-work", "workFor_eq_some_iff", "SourceCompactWork"),
+        ):
+            with self.subTest(component=suffix):
+                operation = operations[f"operation:header:historical-compact-{suffix}"]
+                self.assertEqual(operation["obligations"], [obligation])
+                for direction in ("forward", "converse"):
+                    proof, = [row for row in operation["refinement"][direction]["claims"]
+                              if row["declaration"] == f"Zcash.Header.Compact.{declaration}"]
+                    self.assertEqual(proof["role"]["source_predicates"], [f"Zcash.Header.Compact.{source}"])
+                    self.assertEqual(proof["selected_statement"]["status"], "selected")
+        target_gaps = operations["operation:header:historical-compact-target"]["remaining_work"]
+        work_gaps = operations["operation:header:historical-compact-work"]["remaining_work"]
+        self.assertIn("profile target limit", " ".join(target_gaps))
+        self.assertIn("u128", " ".join(work_gaps))
+
     def test_missing_coverage_exposes_scoped_gaps_not_completeness(self) -> None:
         missing = catalog.missing_coverage(self.catalog)
         self.assertTrue(missing["source_classification"])

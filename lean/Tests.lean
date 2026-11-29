@@ -5,6 +5,7 @@ import Tests.HistoricalSourceDomain
 import Tests.HistoricalLegacyVersion
 import Tests.HistoricalGenesisMutationControls
 import Tests.HistoricalNu7Difficulty
+import Tests.HistoricalCompactTarget
 import Tests.HistoricalDifficultyCache
 import Tests.HistoricalDifficultyMutationWitnesses
 import Tests.HistoricalDifficultyWitnessAuditControls

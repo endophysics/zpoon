@@ -73,6 +73,12 @@ sides of the handoff. The earlier short-history configuration is unsupported.
 On Mainnet, Zebra checkpoint admission materializes the reference parent;
 the historical candidate and zcashd validate the bootstrap prefix independently.
 
+The historical compact-target decoder checks that the unsigned `nBits` field
+represents a positive target below `2^256`. Exponents 33 and 34 can fit
+when the mantissa is small enough. Header admission also requires canonical
+encoding, the profile target limit, and contextual expected bits. A decoded
+alias or its mathematical work is not evidence of header admission.
+
 At Zebra-backed transitions, Lean checks the signed transparent, Sprout,
 Sapling, Orchard, and (from NU6.3) Ironwood deltas after each complete
 transaction contribution, including coinbase first. Zebra folds the opposite

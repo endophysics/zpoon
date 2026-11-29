@@ -300,7 +300,7 @@ def run_historical_retention(root: Path, output: Path, arguments: argparse.Names
 def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Namespace
                                ) -> tuple[dict[str, int], list[dict], list[dict]]:
     import catalog
-    from historical_adversarial import VERSION_CAPS, command, required_operators, settings
+    from historical_adversarial import INDEPENDENT_RULE_PROOFS, command, required_operators, settings
     from historical_native_mutation import NATIVE_EXPERIMENTS
     from historical_cases import require_completed
     from historical_evidence_controls import qualify, reject_boundary_omissions, reject_moving_reference
@@ -373,7 +373,7 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
         cases.append({"id": row["id"], "class": row["class"], "outcome": row["outcome"],
                       "observationLevel": row["observationLevel"], "executions": 1})
         artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
-        if row["id"] in VERSION_CAPS:
+        if row["id"] in INDEPENDENT_RULE_PROOFS:
             artifacts.extend(row["commands"][0][stream] for stream in ("stdout", "stderr"))
         artifacts.extend(side["script"] for side in row.get("genesis", {}).values())
         for key in ("accountingCountermodel", "difficultyCountermodel"):

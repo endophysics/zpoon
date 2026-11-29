@@ -32,8 +32,9 @@ from historical_mutation import (
     InvalidMutation, build_lean, classify_error, frozen_paths, isolated_lean, run_bounded, unchanged,
 )
 from historical_mutants import (
-    CLAIMS, CONTEXT, FUNDING, LEGACY_VERSION_COUPLED_CAP, LEGACY_VERSION_EXEC_CAP, MONEY, NATIVE, NULLIFIERS,
-    NU7, NU61, NU62, POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, Operator, NU63_COINBASE_COUPLED, SOURCE_DOMAIN,
+    CLAIMS, COMPACT_EXPONENT_CONTROLS, CONTEXT, FUNDING, LEGACY_VERSION_COUPLED_CAP,
+    LEGACY_VERSION_EXEC_CAP, MONEY, NATIVE, NULLIFIERS, NU7, NU61, NU62, NU63_COINBASE_COUPLED,
+    POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, SOURCE_DOMAIN, Operator,
 )
 from historical_native_mutation import MAINNET_FUNDING_CAP, NATIVE_EXPERIMENTS, Experiment, run_mainnet_funding_profile
 from historical_policy import compare_claim_projection
@@ -50,7 +51,10 @@ TARGETS = {
 # Proof-only verdicts can still require a baseline component observation.
 # Only these probe kinds use a dedicated compiled claim as their baseline.
 PROOF_PROBES = frozenset({"source", "execution", "difficulty"})
-VERSION_CAPS = {operator.name: operator for operator in (LEGACY_VERSION_EXEC_CAP, LEGACY_VERSION_COUPLED_CAP)}
+INDEPENDENT_RULE_PROOFS = {
+    operator.name: operator
+    for operator in (LEGACY_VERSION_EXEC_CAP, LEGACY_VERSION_COUPLED_CAP) + COMPACT_EXPONENT_CONTROLS
+}
 CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
 
@@ -250,8 +254,9 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
                                      "claim": rejection.claim,
                                      "unchangedProofTarget": operator.proof, "diagnostic": diagnostics[0],
                                      "diagnosticEvidence": list(rejection.evidence)}
-                    if operator.name in VERSION_CAPS:
-                        row["formal"]["witness"] = identity(root / "lean" / Path(*operator.proof.split(".")).with_suffix(".lean"))
+                    if operator.name in INDEPENDENT_RULE_PROOFS:
+                        row["formal"]["witness"] = identity(
+                            root / "lean" / Path(*operator.proof.split(".")).with_suffix(".lean"))
                 elif status != 0:
                     raise InvalidMutation(f"coupled connecting claims did not build: {operator.proof}")
                 else:
@@ -377,14 +382,15 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
     ))
     frozen.extend(root / "lean" / "Tests" / file for file in (
         "HistoricalNu7MutationDriver.lean", "HistoricalNu7AccountingMutationFixtures.lean",
-        "HistoricalLegacyDifficulty.lean", "HistoricalLegacyVersion.lean",
-        "HistoricalLegacyVersionExecCap.lean", "HistoricalLegacyVersionCoupledCap.lean",
+        "HistoricalLegacyDifficulty.lean", "HistoricalLegacyVersion.lean", "HistoricalCompactTarget.lean",
         "HistoricalNu7AccountingMutationControls.lean", "HistoricalNu7AccountingWitnessAudit.lean",
         "HistoricalDifficultyMutationFixtures.lean", "HistoricalDifficultyMutationControls.lean",
         "HistoricalDifficultyMutationWitnessAudit.lean", "HistoricalDifficultyWitnessAuditControls.lean",
         "HistoricalDifficultyMutationWitnesses.lean", "HistoricalDifficultyMedianMutationControls.lean",
         "HistoricalDifficultyMeanCarryMutationControls.lean",
     ))
+    frozen.extend(root / "lean" / Path(*operator.proof.split(".")).with_suffix(".lean")
+                  for operator in INDEPENDENT_RULE_PROOFS.values())
     if reference is not None:
         frozen.append(reference)
     if nullifier_reference is not None:
@@ -520,7 +526,7 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
 
 def operators() -> tuple[Operator, ...]:
     selected = (SIGNED + CLAIMS + POOL + MONEY + FUNDING + NU61 + NU62 + CONTEXT + NATIVE + NULLIFIERS + NU7
-                + (SOURCE_DOMAIN, LEGACY_VERSION_EXEC_CAP, LEGACY_VERSION_COUPLED_CAP, NU63_COINBASE_COUPLED)
+                + (SOURCE_DOMAIN,) + tuple(INDEPENDENT_RULE_PROOFS.values()) + (NU63_COINBASE_COUPLED,)
                 + GENESIS_OPERATORS + NU7_ACCOUNTING_OPERATORS + DIFFICULTY_OPERATORS
                 + IRONWOOD_MONETARY + IRONWOOD_NULLIFIERS)
     require(len({op.name for op in selected}) == len(selected), "duplicate semantic operator")
@@ -603,7 +609,7 @@ def _expect_results(rows: list[dict], required: dict[str, str]) -> None:
     failed = {row["id"]: row["outcome"] for row in rows if row["outcome"] != required[row["id"]]}
     require(not failed, f"semantic operators not distinguished: {failed}")
     for row in rows:
-        operator = VERSION_CAPS.get(row["id"])
+        operator = INDEPENDENT_RULE_PROOFS.get(row["id"])
         if operator is None:
             continue
         formal = row.get("formal", {})

@@ -25,6 +25,16 @@
     {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:commit-cas","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Chain.Seeded.CommitSpec"],"executable_predicates":["Zcash.Chain.Seeded.checkCommit"]},
     {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:undo-parent","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Seeded.UndoSpec"],"executable_predicates":[]},
     {"operation":"operation:transparent:seeded-commit-undo","claim":"claim:transparent:undo-generation","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Seeded.UndoSpec"],"executable_predicates":[]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-target-decoding","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.decodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-target-decoding","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.decodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-target-invalid","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.decodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-target-invalid","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.decodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-canonical-bits","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.canonicalBits","Zcash.Header.Compact.encodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-reencode","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.canonicalizeCompact","Zcash.Header.Compact.encodeCompact"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-exact-round-trip","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.encodeCompact","Zcash.Header.Compact.decodeCompact","Zcash.Header.Compact.canonicalBits"]},
+    {"operation":"operation:header:historical-compact-target","claim":"claim:header:compact-idempotence","role":"representation_property","direction":"none","source_predicates":["Zcash.Header.Compact.SourceCompactTarget"],"executable_predicates":["Zcash.Header.Compact.canonicalizeCompact"]},
+    {"operation":"operation:header:historical-compact-work","claim":"claim:header:compact-work","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Compact.SourceCompactWork"],"executable_predicates":["Zcash.Header.Compact.workFor"]},
+    {"operation":"operation:header:historical-compact-work","claim":"claim:header:compact-work","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Compact.SourceCompactWork"],"executable_predicates":["Zcash.Header.Compact.workFor"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-soundness","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-completeness","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":["Zcash.Header.Historical.expectedBitsAt"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:difficulty-determinism","role":"source_property","direction":"none","source_predicates":["Zcash.Header.Historical.SourceDifficulty"],"executable_predicates":[]},
@@ -291,12 +301,20 @@
       "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "source_refs": ["source:protocol:nbits", "source:protocol:workdef", "source:inherited:ibr-pow-difficulty-work:1"],
       "depends_on": [],
-      "spec": ["Zcash.Header.Compact.decodeCompact", "Zcash.Header.Compact.encodeCompact", "Zcash.Header.Compact.canonicalBits", "Zcash.Header.Compact.workFor"],
-      "exec": [],
-      "claims": [],
+      "spec": ["Zcash.Header.Compact.SourceCompactTarget", "Zcash.Header.Compact.SourceCompactWork"],
+      "exec": ["Zcash.Header.Compact.decodeCompact", "Zcash.Header.Compact.encodeCompact", "Zcash.Header.Compact.canonicalBits", "Zcash.Header.Compact.workFor"],
+      "claims": [
+        {"id": "claim:header:compact-target-decoding", "declaration": "Zcash.Header.Compact.decodeCompact_eq_some_iff", "kind": "equivalence", "subject": "unsigned nBits decodes to exactly the positive 256-bit integer represented by its exponent and mantissa", "scope": "A supplied natural for the unsigned 32-bit nBits field. The positive target must fit in 256 bits. This relation deliberately allows noncanonical representations and does not apply a profile target limit."},
+        {"id": "claim:header:compact-target-invalid", "declaration": "Zcash.Header.Compact.decodeCompact_eq_none_iff", "kind": "equivalence", "subject": "compact decoding fails exactly when no positive representable target exists", "scope": "Unsigned field width, sign, zero or underflow, and target overflow only. No profile limit, canonicality, proof of work, or header acceptance is inferred."},
+        {"id": "claim:header:compact-canonical-bits", "declaration": "Zcash.Header.Compact.canonicalBits_eq_true_iff", "kind": "property", "properties": ["canonical-representation"], "subject": "a compact field is canonical exactly when its valid target re-encodes to the same bits", "scope": "Representation only. Successfully decoding a noncanonical alias does not make it a canonical block-header field."},
+        {"id": "claim:header:compact-reencode", "declaration": "Zcash.Header.Compact.canonicalizeCompact_eq_reencode", "kind": "property", "properties": ["canonical-representation"], "subject": "canonicalization of a source-valid compact input re-encodes its decoded target", "scope": "A supplied compact input with a positive 256-bit source target. Does not claim exact encoding of arbitrary target integers."},
+        {"id": "claim:header:compact-exact-round-trip", "declaration": "Zcash.Header.Compact.decode_encode_of_representable", "kind": "property", "properties": ["exact-representable-round-trip"], "subject": "encoding a compact-representable target produces canonical bits that decode to the exact target", "scope": "Representability means some compact field has this source interpretation. This is not an exactness claim for arbitrary positive integers."},
+        {"id": "claim:header:compact-idempotence", "declaration": "Zcash.Header.Compact.canonicalizeCompact_idempotent_of_representable", "kind": "property", "properties": ["idempotence"], "subject": "canonicalization of a source-valid compact field returns a fixed point", "scope": "A valid source representation, including noncanonical aliases. Does not claim the original bits were already canonical or pass header admission."},
+        {"id": "claim:header:compact-work", "declaration": "Zcash.Header.Compact.workFor_eq_some_iff", "kind": "equivalence", "subject": "historical mathematical work is floor(2^256 / (target + 1)) for the decoded target", "scope": "The unbounded natural work result for a supplied compact field, without a native u128 work-storage claim, chain fork choice, or accepted-ancestry premise."}
+      ],
       "native_premises": [],
-      "scenarios": ["scenario:header-boundary"],
-      "incomplete_reason": "Compact arithmetic is catalogued as a shared semantic obligation; full target and work behavior remain unregistered."
+      "scenarios": ["scenario:header-boundary", "scenario:historical-adversarial"],
+      "incomplete_reason": "The scalar conversion, canonical representation, and mathematical work do not establish a raw-header byte codec, native work storage, profile target admissibility, or cumulative chain-work branch choice."
     },
     {
       "id": "rule:header:contextual-validity",
@@ -1204,6 +1222,28 @@
   ],
   "obligations": [
     {
+      "id": "obligation:header:compact-target",
+      "subject": "compact target conversion uses the nBits exponent, sign and mantissa, with a distinct canonical conversion",
+      "scope": "Supplied uint32 nBits interpreted as an unsigned field. The historical native integer interpretation rejects sign, zero, underflow to zero, or magnitude at least 2^256; valid noncanonical inputs can have a different canonical encoding.",
+      "support": "partial",
+      "unknown_gaps": ["No raw-header byte parsing or profile-specific target admission follows from the scalar conversion."],
+      "provisions": [
+        {"container": "source:protocol:nbits", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 15139, "line_end": 15153, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:15139-15153", "digest": "856910c79eee80d528151099c5632970b202bf8cbc9b029e9b6ad8a13f096d93"}
+      ],
+      "rules": ["rule:header:compact-work"]
+    },
+    {
+      "id": "obligation:header:compact-work",
+      "subject": "the block's mathematical work is the floor of 2^256 divided by its decoded target plus one",
+      "scope": "One positive decoded target and unbounded natural work. Native storage, aggregation, and branch selection are separate.",
+      "support": "partial",
+      "unknown_gaps": ["This work operation does not establish header acceptance or accumulated chain work."],
+      "provisions": [
+        {"container": "source:protocol:workdef", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 15164, "line_end": 15167, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:15164-15167", "digest": "1e5687117e0d63724757cbe0c773340057674d1b9dbaa0e24da5419a700bd133"}
+      ],
+      "rules": ["rule:header:compact-work"]
+    },
+    {
       "id": "obligation:validation:historical-nullifier-namespaces",
       "subject": "Nullifiers must not repeat within a pool; equal Sprout and Sapling values are disjoint from Sapling activation",
       "scope": "Projected transaction-local uniqueness is formalized. Retained-state and ordered-insertion checks remain pool-local and are exercised with supplied state.",
@@ -2062,6 +2102,8 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:header:compact-target",
+    "obligation:header:compact-work",
     "obligation:validation:historical-nullifier-namespaces",
     "obligation:transparent:coinbase-null-prevout-shape",
     "obligation:transparent:coinbase-first-transaction",
@@ -2145,6 +2187,34 @@
     "obligation:transaction:modern-authorization-family"
   ],
   "operations": [
+    {
+      "id": "operation:header:historical-compact-target",
+      "rule": "rule:header:compact-work",
+      "subject": "full representable historical nBits target conversion",
+      "revision": "compact-positive-u256",
+      "upgrades": ["all"],
+      "definition_scope": "Positive 256-bit natural targets over the unsigned 32-bit nBits field. Exponents 33 and 34 are not an overflow by themselves; the shifted mantissa must fit. Canonicality is a separate re-encoding test.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Compact.SourceCompactTarget"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Compact.decodeCompact"}, {"kind": "lean", "declaration": "Zcash.Header.Compact.encodeCompact"}, {"kind": "lean", "declaration": "Zcash.Header.Compact.canonicalBits"}, {"kind": "lean", "declaration": "Zcash.Header.Compact.canonicalizeCompact"}],
+      "claims": ["claim:header:compact-target-decoding", "claim:header:compact-target-invalid", "claim:header:compact-canonical-bits", "claim:header:compact-reencode", "claim:header:compact-exact-round-trip", "claim:header:compact-idempotence"],
+      "support": "partial",
+      "provisions": [{"obligation": "obligation:header:compact-target", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:15139-15153"}],
+      "unknown_gaps": ["No raw-header parsing, proof of work, profile target limit or contextual expected-bits check is part of this operation."]
+    },
+    {
+      "id": "operation:header:historical-compact-work",
+      "rule": "rule:header:compact-work",
+      "subject": "natural block work for a representable compact target",
+      "revision": "compact-positive-u256",
+      "upgrades": ["all"],
+      "definition_scope": "Unsigned compact field with an independently representable target, yielding an unbounded natural work value.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Compact.SourceCompactWork"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Compact.workFor"}],
+      "claims": ["claim:header:compact-work"],
+      "support": "partial",
+      "provisions": [{"obligation": "obligation:header:compact-work", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:15164-15167"}],
+      "unknown_gaps": ["Does not claim the native u128 representation or cumulative chain work and fork choice."]
+    },
     {
       "id": "operation:transparent:coinbase-layout",
       "rule": "rule:transparent:coinbase-layout",
@@ -3608,6 +3678,7 @@
         {"path": "tools/historical_mutants.py", "anchor": "NU7 ="},
         {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_EXEC_CAP"},
         {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_COUPLED_CAP"},
+        {"path": "tools/historical_mutants.py", "anchor": "COMPACT_EXPONENT_CONTROLS"},
         {"path": "tools/historical_nu7_accounting_mutants.py", "anchor": "require_nu7_accounting_comparison"},
         {"path": "tools/historical_difficulty_mutants.py", "anchor": "require_difficulty_comparison"},
         {"path": "tools/historical_native_mutation.py", "anchor": "NU7_OLD_BRANCH_SCRIPT"},
@@ -3630,7 +3701,8 @@
           "nu62-drop-orchard-length", "nu62-history-retains-old-append-input",
           "source-admission-allow-unsupported-era", "source-genesis-omit-transparent-balance",
           "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled",
-          "legacy-version-exec-cap", "legacy-version-coupled-cap"
+          "legacy-version-exec-cap", "legacy-version-coupled-cap",
+          "compact-exec-exponent-cap", "compact-coupled-exponent-cap"
         ],
         "curated": [
           {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-prefix", "level": "component", "role": "negative", "cases": [
