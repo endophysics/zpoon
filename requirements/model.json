@@ -9,6 +9,12 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation": "operation:validation:legacy-v1-field-projection", "claim": "claim:validation:legacy-v1-field-projection", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.decode"]},
+    {"operation": "operation:validation:legacy-v1-field-projection", "claim": "claim:validation:legacy-v1-field-projection", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.decode"]},
+    {"operation": "operation:validation:legacy-v1-original-digest-input", "claim": "claim:validation:legacy-v1-original-digest-input", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": []},
+    {"operation": "operation:validation:legacy-v1-native-projection-check", "claim": "claim:validation:legacy-v1-native-projection-check", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1Projection.SourceFields"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.check"]},
+    {"operation": "operation:validation:legacy-v1-native-projection-check", "claim": "claim:validation:legacy-v1-native-projection-check", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1Projection.SourceFields"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.check"]},
+    {"operation": "operation:validation:legacy-v1-native-projection-check", "claim": "claim:validation:legacy-v1-block-index", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1Projection.AtBlockIndex"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.check"]},
     {"operation": "operation:transaction:legacy-v1-body", "claim": "claim:transaction:legacy-v1-field-preservation", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V1.ViewWireSpec"], "executable_predicates": []},
     {"operation": "operation:transaction:legacy-v1-body", "claim": "claim:transaction:legacy-v1-body", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.V1.decodeExact"]},
     {"operation": "operation:transaction:legacy-v1-body", "claim": "claim:transaction:legacy-v1-body", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.V1.decodeExact"]},
@@ -326,6 +332,25 @@
     }
   ],
   "rules": [
+    {
+      "id": "rule:validation:legacy-v1-original-fields",
+      "owner": "Zcash.Validation",
+      "domain": "validation",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:txnencoding", "source:protocol:txnidentifiers"],
+      "depends_on": [{"rule": "rule:transaction:legacy-v1-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Validation.Historical.V1Projection.DerivedFrom", "Zcash.Validation.Historical.V1Projection.SourceFields", "Zcash.Validation.Historical.V1Projection.AtBlockIndex"],
+      "exec": ["Zcash.Validation.Historical.V1Projection.decode", "Zcash.Validation.Historical.V1Projection.check"],
+      "claims": [
+        {"id": "claim:validation:legacy-v1-field-projection", "declaration": "Zcash.Validation.Historical.V1Projection.decode_iff", "kind": "equivalence", "subject": "derive the historical V1 transaction from exact original bytes", "scope": "Supply a valid exact slice and a transaction digest function. The decoded output count must be no larger than UInt32.size so all historical ordinals fit. No native block parse is needed. From a supplied exact V1 slice, derive the retained raw version, flag, size, all ordered input and output fields and lockTime; specify every default/absent field. The historical output ordinal capacity is checked separately from wire syntax."},
+        {"id": "claim:validation:legacy-v1-original-digest-input", "declaration": "Zcash.Validation.Historical.V1Projection.original_binding", "kind": "property", "subject": "legacy V1 transaction identity receives the exact original preimage", "scope": "The supplied digest is applied to the original bytes selected by the exact V1 parse, not to normalized/encoded output. The projected size equals the preimage length; hashing and block occurrence truth remain separate.", "properties": ["original-preimage", "raw-size"]},
+        {"id": "claim:validation:legacy-v1-native-projection-check", "declaration": "Zcash.Validation.Historical.V1Projection.check_iff", "kind": "equivalence", "subject": "native V1 record agrees with the complete Lean-derived value", "scope": "A supplied exact slice and transaction digest. The checker compares the whole typed record, including absence/default conditions, and returns the Lean-derived value."},
+        {"id": "claim:validation:legacy-v1-block-index", "declaration": "Zcash.Validation.Historical.V1Projection.check_atBlockIndex_iff", "kind": "property", "subject": "scoped V1 projection comparison retains block framing as a premise", "scope": "Supply an explicit framing relation and its proof that the exact span is the requested transaction index in the original block. No block parsing, native block fidelity, or hash correctness is inferred.", "properties": ["external-block-framing"]}
+      ],
+      "native_premises": ["The supplied digest function is applied to the exact original V1 source slice. Its cryptographic implementation is not proved.", "Association of the supplied slice with a particular transaction index in an original block requires a separate AtBlockIndex framing premise. This does not use native block parse fidelity as a premise for transaction fields."],
+      "scenarios": ["scenario:catalog-integrity"],
+      "incomplete_reason": "Field agreement for one supported original V1 slice, not whole-block FaithfulBlockProjection, other transaction formats, native cryptographic operations or consensus admission."
+    },
     {
       "id": "rule:transaction:legacy-v1-wire",
       "owner": "Zcash.Transaction",
@@ -1372,6 +1397,28 @@
   ],
   "obligations": [
     {
+      "id": "obligation:validation:legacy-v1-field-projection",
+      "subject": "derive the historical V1 transaction from exact original bytes",
+      "scope": "From a supplied exact V1 slice, derive the retained raw version, flag, size, all ordered input and output fields and lockTime; specify every default/absent field. The historical output ordinal capacity is checked separately from wire syntax.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13770, "line_end": 13778, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13770-13778", "digest": "2386308a9b14bc97ecdad74c12f68c4820353ccf7dfdc5b7461939c21326de5c"}
+      ],
+      "rules": ["rule:validation:legacy-v1-original-fields"]
+    },
+    {
+      "id": "obligation:validation:legacy-v1-original-digest-input",
+      "subject": "legacy V1 transaction identity receives the exact original preimage",
+      "scope": "The supplied digest is applied to the original bytes selected by the exact V1 parse, not to normalized/encoded output. The projected size equals the preimage length; hashing and block occurrence truth remain separate.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:txnidentifiers", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14058, "line_end": 14059, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059", "digest": "d65d4ba5a106a6c98164869b1351b96b88274ab2c56ae5fb0cbff77f051938ae"}
+      ],
+      "rules": ["rule:validation:legacy-v1-original-fields"]
+    },
+    {
       "id": "obligation:transaction:legacy-v1-body",
       "subject": "complete V1 body, ordered counts, fields, and lockTime",
       "scope": "Unflagged original word 1; canonical full-u64 counts, ordered transparent elements and a final uint32 lockTime. This is body representation before monetary, Script, coinbase, timing, size, or era rules.",
@@ -2392,6 +2439,8 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:validation:legacy-v1-field-projection",
+    "obligation:validation:legacy-v1-original-digest-input",
     "obligation:transaction:legacy-v1-body",
     "obligation:transaction:legacy-v1-input",
     "obligation:transaction:legacy-v1-output",
@@ -2490,6 +2539,59 @@
     "obligation:zip207:funding-address-period"
   ],
   "operations": [
+    {
+      "id": "operation:validation:legacy-v1-field-projection",
+      "rule": "rule:validation:legacy-v1-original-fields",
+      "subject": "derive the historical V1 transaction from exact original bytes",
+      "revision": "legacy-v1-original-fields",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "From a supplied exact V1 slice, derive the retained raw version, flag, size, all ordered input and output fields and lockTime; specify every default/absent field. The historical output ordinal capacity is checked separately from wire syntax.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.DerivedFrom"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.decode"}],
+      "claims": ["claim:validation:legacy-v1-field-projection"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:legacy-v1-field-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13770-13778"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Supply a valid exact slice and a transaction digest function. The decoded output count must be no larger than UInt32.size so all historical ordinals fit. No native block parse is needed.",
+      "transaction_formats": [1]
+    },
+    {
+      "id": "operation:validation:legacy-v1-original-digest-input",
+      "rule": "rule:validation:legacy-v1-original-fields",
+      "subject": "legacy V1 transaction identity receives the exact original preimage",
+      "revision": "legacy-v1-original-fields",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "The supplied digest is applied to the original bytes selected by the exact V1 parse, not to normalized/encoded output. The projected size equals the preimage length; hashing and block occurrence truth remain separate.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.DerivedFrom"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.decode"}],
+      "claims": ["claim:validation:legacy-v1-original-digest-input"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:legacy-v1-original-digest-input", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059"}
+      ],
+      "unknown_gaps": [],
+      "transaction_formats": [1]
+    },
+    {
+      "id": "operation:validation:legacy-v1-native-projection-check",
+      "rule": "rule:validation:legacy-v1-original-fields",
+      "subject": "native V1 record agrees with the complete Lean-derived value",
+      "revision": "legacy-v1-original-fields",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "From a supplied exact V1 slice, derive the retained raw version, flag, size, all ordered input and output fields and lockTime; specify every default/absent field. The historical output ordinal capacity is checked separately from wire syntax.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.SourceFields"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.V1Projection.check"}],
+      "claims": ["claim:validation:legacy-v1-native-projection-check", "claim:validation:legacy-v1-block-index"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:legacy-v1-field-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13770-13778"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Supply an explicit framing relation and its proof that the exact span is the requested transaction index in the original block. No block parsing, native block fidelity, or hash correctness is inferred.",
+      "transaction_formats": [1]
+    },
     {
       "id": "operation:transaction:legacy-v1-body",
       "rule": "rule:transaction:legacy-v1-wire",

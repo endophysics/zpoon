@@ -11,6 +11,7 @@ import Zcash.Accounting.Exec
 import Zcash.Accounting.OfflineExec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
+import Zcash.Validation.Historical.V1ProjectionExec
 import Zcash.Validation.Offline.Finalize
 import Zcash.Validation.Seeded.Exec
 import Zcash.Chain.Seeded.Exec

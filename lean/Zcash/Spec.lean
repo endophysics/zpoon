@@ -24,6 +24,7 @@ import Zcash.Validation.Historical.Spec
 import Zcash.Validation.Historical.AdmissionSpec
 import Zcash.Validation.Historical.CompletionSpec
 import Zcash.Validation.Historical.NativeSpec
+import Zcash.Validation.Historical.V1ProjectionSpec
 import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Chain.Historical.Spec
 import Zcash.Chain.Historical.Domain
