@@ -1,5 +1,21 @@
 # Changelog
 
+
+## Legacy V1 byte semantics
+
+- Prove bounded unsigned and signed field codecs, canonical full-u64
+  CompactSize, opaque slices and counted composition. Standalone monetary
+  and message bounds remain separate from raw representation.
+- Preserve every transaction version-word bit and select only unflagged raw
+  `1` for the complete V1 body codec. V1 provides exact and prefix parsing,
+  source spans, and exact byte and materialized-value round trips.
+- Derive the historical record from the bounded V1 bytes in Lean. Bind the
+  supplied digest to the exact original slice and reject a mismatching native
+  projection. Block framing and digest implementation remain external.
+- Require fixed byte controls and an original Mainnet genesis comparison
+  against pinned pre-Canopy zcashd. No additional consensus admission or
+  history claim.
+
 ## Historical consensus rules and coverage
 
 - Decode positive compact targets through the full unsigned 256-bit range,

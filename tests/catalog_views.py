@@ -87,6 +87,36 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("profile target limit", " ".join(target_gaps))
         self.assertIn("u128", " ".join(work_gaps))
 
+    def test_legacy_v1_wire_evidence_does_not_claim_native_framing_or_era_admission(self) -> None:
+        selected = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, upgrade="Sprout"),
+            selected_claims=self.selected_claims,
+        )
+        ops = {row["id"]: row for row in selected["operations"]}
+        body_id = "operation:transaction:legacy-v1-body"
+        body = ops[body_id]
+        self.assertEqual(body["applicability"]["transaction_formats"], {"kind": "listed", "versions": [1]})
+        self.assertEqual(body["semantics"]["declaration"], "Zcash.Transaction.V1.ViewWireSpec")
+        for direction in ("forward", "converse"):
+            proof, = [row for row in body["refinement"][direction]["claims"]
+                      if row["declaration"] == "Zcash.Transaction.V1.decodeExact_view_iff"]
+            self.assertEqual(proof["selected_statement"]["status"], "selected")
+        original = ops["operation:transaction:legacy-v1-original-byte-reconstruction"]
+        proof, = original["properties"]
+        self.assertEqual(proof["role"]["executable_predicates"], ["Zcash.Transaction.V1.encode"])
+        self.assertEqual(proof["selected_statement"]["status"], "selected")
+        check = ops["operation:validation:legacy-v1-native-projection-check"]
+        self.assertEqual(check["execution"]["native"], [])
+        indexed, = check["properties"]
+        self.assertIn("Zcash.Validation.Historical.V1Projection.BlockFraming",
+                      indexed["selected_statement"]["statement_dependencies"])
+        nu7 = {row["id"] for row in catalog.view(self.catalog, upgrade="NU7")["operations"]}
+        self.assertNotIn(body_id, nu7)
+        self.assertIn("operation:transaction:raw-version-word", nu7)
+        backlog = {row["id"]: row for row in selected["backlog"]}
+        for gap in ("original-v2-to-v6-bodies", "original-block-header-framing", "original-provider-assumptions"):
+            self.assertIn(gap, backlog)
+
     def test_missing_coverage_exposes_scoped_gaps_not_completeness(self) -> None:
         missing = catalog.missing_coverage(self.catalog)
         self.assertTrue(missing["source_classification"])
@@ -606,7 +636,7 @@ class CatalogViews(unittest.TestCase):
         )
         self.assertEqual(
             {row["id"] for row in header["operations"]},
-            {"operation:transaction:historical-effective-version"},
+            {"operation:transaction:historical-effective-version", "operation:transaction:raw-version-word"},
         )
         modern = {
             row["id"]: row
@@ -625,6 +655,11 @@ class CatalogViews(unittest.TestCase):
         )
         operations = {row["id"]: row for row in inventory["operations"]}
         expected_refinements = {
+            "operation:transaction:raw-version-word": (
+                "Zcash.Transaction.VersionWord.WireSpec",
+                "Zcash.Transaction.VersionWord.read",
+                "Zcash.Transaction.VersionWord.read_iff",
+            ),
             "operation:transaction:historical-effective-version": (
                 "Zcash.Transaction.Historical.SourceEffectiveVersion",
                 "Zcash.Transaction.Historical.effectiveVersion?",

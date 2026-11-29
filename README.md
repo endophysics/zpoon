@@ -11,8 +11,8 @@ import Zcash.Proofs  -- kernel-checked claims
 ```
 
 Narrower imports include `Zcash.Transaction.Spec`, `Zcash.Pools.Transparent.Proofs`,
-and `Zcash.Upgrades.Historical`. [`examples/downstream`](examples/downstream)
-uses the public library from a separate Lake package, including original-byte
+and `Zcash.Upgrades.Historical`. The [downstream examples](examples/downstream/README.md)
+use the public library from a separate Lake package, including original-byte
 and tip properties of historical transitions using only `import Zcash.Spec`.
 `lake env lean --run Tests/PureExample.lean` from `lean/` checks one accepted and one rejected
 projected block. The [native offline example](examples/native) exercises genuine

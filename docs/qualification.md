@@ -63,6 +63,28 @@ and must fail the dependency audit, not theorem elaboration. Unused imports
 are not dependencies. Countermodels complement the paired Lean/Zebra
 observations; neither establishes native implementation correctness.
 
+
+For legacy V1, give the caller's original byte array and a half-open
+transaction extent to `Zcash.Transaction.V1.decodeExact`. The representation
+includes signed i64 output values even when a monetary validator would
+reject them. An exact parse reconstructs the original bytes, including the
+opaque scripts; `decodePrefix` instead returns the endpoint before any suffix.
+The `V1Projection` bridge derives the historical record and uses a supplied
+legacy digest on the original slice. The caller still supplies which slice
+is transaction `i` in the block and the meaning of that digest. V2–V6
+bodies, block/header framing, and native cryptography are outside this proof.
+
+The mandatory `legacy-v1-byte-component` lane binds `inputs/corpora/mainnet`
+height zero and its first transaction at `[1488,1692)`. It compares every
+projected field and full script contents against independently fixed values
+and the pinned PHGR zcashd adapter's `project` response. A separate two-input,
+two-output fixture checks ordering, asymmetric words and opaque scripts. The
+native `project` stage preserves a negative signed-i64 value; the separate
+Lean monetary check refuses it. This does not exercise native admission.
+Seven native field substitutions are refused after exact parsing. The
+independent coupled proof controls catch a shared wrong byte order and shared
+locktime normalization without counting either as a native rejection.
+
 ## 2. Select the contract
 
 If the Lean upgrade identity source changed, run

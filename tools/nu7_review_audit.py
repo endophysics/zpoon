@@ -31,6 +31,11 @@ GENERIC_HISTORICAL_REFINEMENT_ROOTS = (
     "Zcash.Chain.Historical.interpretedExecutionHistory_sound",
 )
 
+BYTE_RULES = {"rule:encoding:scalar-wire", "rule:transaction:legacy-v1-wire",
+              "rule:validation:legacy-v1-original-fields"}
+BYTE_VERSION_WORD = "operation:transaction:raw-version-word"
+REVIEW_SOURCE_RULES = BYTE_RULES | {"rule:transaction:historical-version-format",
+                                  "rule:validation:historical-composition"}
 POSITIVE_HISTORY_WITNESSES = {
     "Tests.HistoricalNu7SourceHistory.nu7_source_history_witness": (
         "synthetic source-model non-vacuity; native primitive meanings are supplied"
@@ -107,12 +112,12 @@ def registered_source_owners(document: dict[str, Any]) -> dict[str, dict[str, li
 
 
 def selected_source_roots(catalog: dict[str, Any]) -> set[str]:
-    """Select every NU7 registered source root and the generic history roots."""
+    """Select the source roots of the NU7 and legacy-byte review surfaces."""
     requirements = _requirements(catalog)
     rules = requirements["rules"]
     selected_rules = {
         rule["id"] for rule in rules
-        if rule["id"] == "rule:validation:historical-composition" or "NU7" in rule.get("upgrades", [])
+        if rule["id"] in REVIEW_SOURCE_RULES or "NU7" in rule.get("upgrades", [])
     }
     roots = {
         declaration
@@ -237,12 +242,17 @@ def main() -> int:
             "NU7 claim inventory differs from the registered source catalog")
     difficulty_claims = {claim["id"]: claims[claim["id"]] for rule in catalog["rules"]
                          if rule["id"] == "rule:header:contextual-validity" for claim in rule["claims"]}
+    byte_ids = {claim for operation in catalog["operations"]
+                if operation["rule"] in BYTE_RULES or operation["id"] == BYTE_VERSION_WORD
+                for claim in operation["claims"]}
+    byte_claims = {name: claims[name] for name in byte_ids}
 
     witness_export = integrity.export_environment(
         root, ["Tests.HistoricalNu7SourceHistory"], owned_prefixes=("Zcash", "Tests"), lake=zpoon.LAKE
     )
     rows = _target_rows(export, source_names | set(GENERIC_HISTORICAL_REFINEMENT_ROOTS) |
-                        {claim["declaration"] for claim in (*nu7_claims.values(), *difficulty_claims.values())})
+                        {claim["declaration"] for claim in (*nu7_claims.values(), *difficulty_claims.values(),
+                                                             *byte_claims.values())})
     rows.update(_target_rows(witness_export, POSITIVE_HISTORY_WITNESSES))
     module_graph = integrity._module_graph(export)
     module_graph.update(integrity._module_graph(witness_export))
@@ -256,6 +266,8 @@ def main() -> int:
         targets[claim["declaration"]].append({"role": "nu7-claim", "claimId": claim_id})
     for claim_id, claim in sorted(difficulty_claims.items()):
         targets[claim["declaration"]].append({"role": "difficulty-semantics-claim", "claimId": claim_id})
+    for claim_id, claim in sorted(byte_claims.items()):
+        targets[claim["declaration"]].append({"role": "byte-semantics-claim", "claimId": claim_id})
     for name, scope in POSITIVE_HISTORY_WITNESSES.items():
         targets[name].append({"role": "positive-history-witness", "scope": scope})
 
@@ -270,7 +282,7 @@ def main() -> int:
                 f"compiled kernel record differs from the elaborated export for {name}")
 
     declared_contracts = {row["name_text"]: row for row in contract["declarations"]}
-    for claim_id, claim in {**nu7_claims, **difficulty_claims}.items():
+    for claim_id, claim in {**nu7_claims, **difficulty_claims, **byte_claims}.items():
         declaration = claim["declaration"]
         require(declared_contracts[declaration]["type_digest"] == integrity.digest(rows[declaration]["type"]),
                 f"selected contract type digest differs for {claim_id}")
@@ -321,7 +333,7 @@ def main() -> int:
             "catalogAndContractMatch": True,
             "selectedRuleIds": sorted({
                 rule["id"] for rule in catalog["rules"]
-                if rule["id"] == "rule:validation:historical-composition" or "NU7" in rule.get("upgrades", [])
+                if rule["id"] in REVIEW_SOURCE_RULES or "NU7" in rule.get("upgrades", [])
             }),
             "roots": [
                 {
@@ -340,6 +352,10 @@ def main() -> int:
             "difficultySemanticsClaims": [
                 {"id": claim_id, "declaration": claim["declaration"]}
                 for claim_id, claim in sorted(difficulty_claims.items())
+            ],
+            "byteSemanticsClaims": [
+                {"id": claim_id, "declaration": claim["declaration"]}
+                for claim_id, claim in sorted(byte_claims.items())
             ],
             "positiveHistoryWitnesses": [
                 {"declaration": name, "scope": scope}
