@@ -21,7 +21,9 @@
       "consensus_scope": "Zcash transaction formats, shielded bundles and Amount rules modify inherited transparent structure/value treatment.",
       "code_locations": [
         {"path": "vendor/zebra/zebra-chain/src/transaction/serialize.rs", "symbol": "ZcashDeserialize"},
-        {"path": "vendor/zebra/zebra-chain/src/amount.rs", "symbol": "Amount"}
+        {"path": "vendor/zebra/zebra-chain/src/amount.rs", "symbol": "Amount"},
+        {"path": "vendor/zebra/zebra-chain/src/serialization/zcash_serialize.rs", "symbol": "pub fn zcash_serialize_bytes"},
+        {"path": "vendor/zebra/zebra-chain/src/serialization/zcash_deserialize.rs", "symbol": "pub fn zcash_deserialize_external_count"}
       ]
     },
     {

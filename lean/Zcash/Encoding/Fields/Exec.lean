@@ -12,6 +12,43 @@ def signedI64FromWord (word : Nat) : Int :=
   else
     Int.ofNat word - 18_446_744_073_709_551_616
 
+/-- Append exactly `width` low-order base-256 digits without an intermediate slice. -/
+def appendLE (out : ByteArray) : Nat → Nat → ByteArray
+  | 0, _ => out
+  | count + 1, value =>
+      appendLE (out.push (UInt8.ofNat (value % 256))) count (value / 256)
+
+/-- The low 64 two's-complement bits of an integer. -/
+def i64Bits (value : Int) : Nat :=
+  (value % 18_446_744_073_709_551_616).toNat
+
+/-- Append the low 64 two's-complement bits of an integer. -/
+def appendI64 (out : ByteArray) (value : Int) : ByteArray :=
+  appendLE out 8 (i64Bits value)
+
+/-- Append the canonical CompactSize representation selected by the value's range. -/
+def appendCompactSize64 (out : ByteArray) (value : Nat) : ByteArray :=
+  if value ≤ 252 then
+    appendLE out 1 value
+  else if value ≤ 65_535 then
+    appendLE (appendLE out 1 253) 2 value
+  else if value ≤ 4_294_967_295 then
+    appendLE (appendLE out 1 254) 4 value
+  else
+    appendLE (appendLE out 1 255) 8 value
+
+/-- Append an unsigned field only when the supplied value fits its requested width. -/
+def encodeLE (out : ByteArray) (width value : Nat) : Except DecodeError ByteArray :=
+  if value < 256 ^ width then .ok (appendLE out width value) else .error .outOfRange
+
+/-- Append a signed i64 only when the supplied value is representable. -/
+def encodeI64 (out : ByteArray) (value : Int) : Except DecodeError ByteArray :=
+  if _ : I64InRange value then .ok (appendI64 out value) else .error .outOfRange
+
+/-- Append CompactSize only for values in its full unsigned-64 domain. -/
+def encodeCompactSize64 (out : ByteArray) (value : Nat) : Except DecodeError ByteArray :=
+  if value ≤ maxCompactSize64 then .ok (appendCompactSize64 out value) else .error .outOfRange
+
 /-- Read a little-endian natural number after the caller established a valid range. -/
 def readLEUnchecked : (width : Nat) → Cursor → Except DecodeError (Nat × Cursor)
   | 0, cursor => .ok (0, cursor)
@@ -92,7 +129,7 @@ def readCompactSize (cursor : Cursor) : Except DecodeError (Nat × Cursor) := do
 def consume (count : Nat) (cursor : Cursor) : Except DecodeError Cursor :=
   if _ : cursor.Valid then
     if count ≤ cursor.remaining then
-      .ok { cursor with position := cursor.position + count }
+      .ok (cursor.advance count)
     else
       .error .truncated
   else

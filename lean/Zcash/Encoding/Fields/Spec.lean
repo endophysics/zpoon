@@ -22,6 +22,31 @@ instance (cursor : Cursor) : Decidable cursor.Valid :=
 def Cursor.remaining (cursor : Cursor) : Nat :=
   cursor.limit - cursor.position
 
+/-- The endpoint obtained by consuming `width` bytes from a cursor. -/
+def Cursor.advance (cursor : Cursor) (width : Nat) : Cursor :=
+  { cursor with position := cursor.position + width }
+
+/-- A cursor transition consumes exactly `width` bytes in the same bounded view. -/
+def Cursor.Consumes (cursor next : Cursor) (width : Nat) : Prop :=
+  cursor.Valid ∧ next = cursor.advance width ∧ next.position ≤ cursor.limit
+
+/-- The unsigned domain representable in exactly `width` bytes. -/
+def LEValueInRange (width value : Nat) : Prop :=
+  value < 256 ^ width
+
+/-- The minimum representable signed 64-bit value. -/
+def minI64 : Int := -9_223_372_036_854_775_808
+
+/-- The maximum representable signed 64-bit value. -/
+def maxI64 : Int := 9_223_372_036_854_775_807
+
+/-- The signed domain represented by an i64 wire word. -/
+def I64InRange (value : Int) : Prop :=
+  minI64 ≤ value ∧ value ≤ maxI64
+
+instance (value : Int) : Decidable (I64InRange value) :=
+  inferInstanceAs (Decidable (minI64 ≤ value ∧ value ≤ maxI64))
+
 /-- Wire-decoding failures. -/
 inductive DecodeError where
   | truncated
@@ -29,6 +54,7 @@ inductive DecodeError where
   | outOfRange
   | invalidCursor
   | trailingBytes
+  | resourceRefused
 deriving Repr, DecidableEq
 
 /-- The byte at an offset, if the offset is inside the backing byte array. -/
@@ -56,6 +82,10 @@ def littleEndianValue (bytes : ByteArray) (offset : Nat) : Nat → Nat
 @[simp] theorem littleEndianValue_succ (bytes : ByteArray) (offset width : Nat) :
     littleEndianValue bytes offset (width + 1) =
       byteValue bytes offset + 256 * littleEndianValue bytes (offset + 1) width := rfl
+
+/-- Independent meaning of an unsigned little-endian field in a bounded cursor view. -/
+def LESpec (width : Nat) (cursor : Cursor) (value : Nat) (next : Cursor) : Prop :=
+  cursor.Consumes next width ∧ value = littleEndianValue cursor.bytes cursor.position width
 
 /-- The largest integer carried by the full-width CompactSize encoding. -/
 def maxCompactSize64 : Nat := 18_446_744_073_709_551_615
@@ -93,6 +123,11 @@ def CanonicalCompactSize64 (bytes : ByteArray) (offset value width : Nat) : Prop
       littleEndianValue bytes (offset + 1) 8 = value
     | _ => False
 
+/-- Independent meaning of a canonical full-u64 CompactSize field in a bounded view. -/
+def CompactSize64Spec (cursor : Cursor) (value : Nat) (next : Cursor) : Prop :=
+  ∃ width, CanonicalCompactSize64 cursor.bytes cursor.position value width ∧
+    cursor.Consumes next width
+
 /-- Canonical CompactSize constrained by Zebra's standalone message limit. -/
 def CanonicalCompactSizeMessage (bytes : ByteArray) (offset value width : Nat) : Prop :=
   CanonicalCompactSize64 bytes offset value width ∧ value ≤ maxCompactSizeMessage
@@ -104,6 +139,10 @@ def signedI64Value (bytes : ByteArray) (offset : Nat) : Int :=
     Int.ofNat word
   else
     Int.ofNat word - 18_446_744_073_709_551_616
+
+/-- Independent meaning of a signed little-endian i64 field in a bounded view. -/
+def I64Spec (cursor : Cursor) (value : Int) (next : Cursor) : Prop :=
+  cursor.Consumes next 8 ∧ value = signedI64Value cursor.bytes cursor.position
 
 /-- A transparent output is a raw source-slice view of its opaque lock script. -/
 structure Output where

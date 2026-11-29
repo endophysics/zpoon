@@ -1,5 +1,6 @@
 import Zcash.Spec
 import Zcash.Encoding.Fields.Exec
+import Zcash.Encoding.Fields.CompositionExec
 import Zcash.Header.Historical.Exec
 import Zcash.Header.Offline.Exec
 import Zcash.Transaction.Exec
