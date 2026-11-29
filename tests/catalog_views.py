@@ -708,6 +708,27 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("TimingInput", timing_scope)
         self.assertNotIn("historical full transaction", timing_scope.lower())
 
+    def test_public_experimental_reservation_is_an_open_exact_provision(self) -> None:
+        suffix = "transaction:public-experimental-reservation"
+        selected = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, obligation=f"obligation:{suffix}"),
+            selected_claims=self.selected_claims,
+        )
+        obligation, = selected["obligations"]
+        provision, = obligation["provisions"]
+        self.assertEqual(provision["locator"], "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256")
+        self.assertEqual(provision["digest"], "2073380ed71f215f7c7c4e036069e4b44e5aa189321990e4edd5d9e003e594a0")
+        self.assertIn("Public Mainnet", obligation["normative_scope"])
+        self.assertIn("Testnet", obligation["normative_scope"])
+        self.assertEqual(obligation["support"], "unknown")
+        self.assertEqual(obligation["definition_status"]["kind"], "missing")
+        operation, = selected["operations"]
+        self.assertEqual(operation["id"], f"operation:{suffix}")
+        self.assertEqual(operation["execution"]["lean"], [])
+        self.assertEqual(operation["execution"]["native"], [])
+        self.assertFalse(any(row["claims"] for row in operation["refinement"].values()))
+        self.assertEqual(operation["properties"], [])
+
     def test_nu7_component_equivalences_have_both_scoped_directions(self) -> None:
         inventory = catalog.semantic_inventory.view(
             self.catalog, catalog.view(self.catalog, upgrade="NU7"), selected_claims=self.selected_claims,

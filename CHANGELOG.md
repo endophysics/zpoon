@@ -1,6 +1,6 @@
 # Changelog
 
-## External review corrections
+## Historical consensus rules and coverage
 
 - Decode positive compact targets through the full unsigned 256-bit range,
   including fitting exponent-33/34 encodings. Keep canonical re-encoding,
@@ -12,6 +12,8 @@
   Canopy activation.
 - Show the conditional branch-authorization operation in legacy as well as
   modern era queries without broadening what its proofs establish.
+- Track the Mainnet/Testnet experimental transaction reservation as an open
+  source/native authority difference, without adding an admission rule.
 
 ## Historical transaction versions
 

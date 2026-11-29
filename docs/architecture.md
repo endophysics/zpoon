@@ -64,8 +64,14 @@ raw `4`, `5`, or `6` is not a modern Sapling or branch-bound encoding.
 Flagged versions still require the exact era and group, and only flagged
 V6 can carry Ironwood. The scoped format and branch equivalences do not prove
 complete transaction admission or the correctness of native byte parsing.
-The pinned protocol's public-network reservation of `0x7fffffff` is
-separate from this network-independent field and format component.
+The pinned protocol reserves raw `0x7fffffff` and group `0xffffffff` for
+private experiments and prohibits them on public Mainnet and Testnet. The
+pinned early zcashd gates do not enforce a distinct public raw-version
+reservation. Both adapters preserve the legacy framing of the unsigned raw
+maximum and reject the reserved group as an unknown flagged format. That
+does not establish a public block verdict or a relay rule. The open authority
+boundary is tracked as `obligation:transaction:public-experimental-reservation`;
+the network-independent format component adds no rejection for it.
 
 Canopy checks the candidate commitment against the previous history root
 before storing the reset epoch. The configured full-PoW test exercises both

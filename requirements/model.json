@@ -2111,13 +2111,24 @@
     },
     {
       "id": "obligation:transaction:pre-overwinter-version-admission",
-      "subject": "before Overwinter, consensus requires a positive raw version and an unset flag, without a raw-version upper cap; after activation, the era-specific exact version limits apply",
-      "scope": "The version/flag admission layer only. The explicit no-pre-Overwinter-cap note distinguishes consensus from the supplied zcashd standardness policy observations; the experimental maximum note is not modeled as a public rule.",
+      "subject": "before Overwinter, consensus requires a positive raw version and an unset flag, without the ordinary raw-version cap of two; after activation, the era-specific exact version limits apply",
+      "scope": "The version/flag admission layer only. The explicit no-pre-Overwinter-cap note distinguishes consensus from the supplied zcashd standardness policy observations; the separate public experimental note is tracked by obligation:transaction:public-experimental-reservation.",
       "support": "partial",
       "unknown_gaps": ["This does not validate the remaining transaction fields, raw bytes, policy relay path, or any whole-block consequence."],
       "provisions": [
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14070, "line_end": 14080, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14070-14080", "digest": "c65e48314080bdfac24598eee9d839b42f8dd269d7e730198d2edcadb6e741ce"},
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14248, "line_end": 14253, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14248-14253", "digest": "deb39936939a30f58f7735bbcb0308b07ae7cfe62b2b98c8d19dd641d0dcf2ea"}
+      ],
+      "rules": ["rule:transaction:historical-version-format"]
+    },
+    {
+      "id": "obligation:transaction:public-experimental-reservation",
+      "subject": "raw version 0x7fffffff and version-group ID 0xffffffff are reserved for private experiments and must not be used on public Mainnet or Testnet",
+      "scope": "Public Mainnet and Testnet only; this is not a restriction on the lower-31-bit field, ordinary unflagged legacy layout, or private experimental networks. Relay standardness is separate from public block admission.",
+      "support": "unknown",
+      "unknown_gaps": ["Open source/native authority difference: the inspected pre-Overwinter zcashd version gates impose an unflagged lower bound, not this distinct public reservation. Both pinned adapters preserve legacy framing for the maximum raw version; the reserved group is rejected at the generic unknown flagged-format parser gate. Neither observation is a public block verdict. No public contextual rule is selected."],
+      "provisions": [
+        {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14254, "line_end": 14256, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256", "digest": "2073380ed71f215f7c7c4e036069e4b44e5aa189321990e4edd5d9e003e594a0"}
       ],
       "rules": ["rule:transaction:historical-version-format"]
     },
@@ -2240,6 +2251,7 @@
     "obligation:transaction:header-lower31-version-field",
     "obligation:transaction:legacy-effective-version-layout",
     "obligation:transaction:pre-overwinter-version-admission",
+    "obligation:transaction:public-experimental-reservation",
     "obligation:transaction:modern-authorization-family",
     "obligation:zip207:first-halving-height",
     "obligation:zip207:funding-address-period"
@@ -3692,6 +3704,20 @@
         {"obligation": "obligation:transaction:modern-authorization-family", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090"}
       ],
       "unknown_gaps": ["No raw decoder, authorization-digest calculation, bundle validity, or complete transaction-validity converse is registered."]
+    },
+    {
+      "id": "operation:transaction:public-experimental-reservation",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "public Mainnet/Testnet policy for the two reserved experimental fields",
+      "revision": "public-experimental-reservation-authority",
+      "upgrades": ["all"],
+      "definition_scope": "Public contextual admission only, not bit representation, private legacy framing, or relay standardness.",
+      "definition": null,
+      "executors": [],
+      "claims": [],
+      "support": "unknown",
+      "provisions": [{"obligation": "obligation:transaction:public-experimental-reservation", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256"}],
+      "unknown_gaps": ["Resolve the source/native authority difference before asserting public compatibility or adding a contextual rejection. The raw-field representation and layout proofs carry no credit here."]
     },
     {
       "id": "operation:transaction:context-timing",

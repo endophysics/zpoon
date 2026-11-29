@@ -642,7 +642,7 @@ class CatalogRequirements(unittest.TestCase):
         ))
         pre_overwinter = obligations["obligation:transaction:pre-overwinter-version-admission"]
         self.assertIn("consensus from the supplied zcashd standardness", pre_overwinter["scope"])
-        self.assertIn("experimental maximum note is not modeled", pre_overwinter["scope"])
+        self.assertIn("obligation:transaction:public-experimental-reservation", pre_overwinter["scope"])
 
         rule = next(row for row in self.catalog["rules"]
                     if row["id"] == "rule:transaction:historical-version-format")
