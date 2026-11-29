@@ -8,6 +8,8 @@
 - Derive ZIP 207 funding periods from the first halving of the schedule,
   including late Blossom. Preserve signed periods and the NU7 partial-period
   stretch; a scheduled cutoff alone does not opt into NU7.
+- Clarify that coinbase-spend shielding follows the deployment policy, not
+  Canopy activation.
 
 ## Historical transaction versions
 

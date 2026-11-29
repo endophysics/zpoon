@@ -196,8 +196,9 @@ def SourceConservation (consensus : Consensus) (transparentInputs : Int)
 def SourceMature (consensus : Consensus) (height : Nat) (utxo : Utxo) : Prop :=
   utxo.coinbase = false ∨ utxo.originHeight + consensus.subsidy.coinbaseMaturity ≤ height
 
-/-- The post-Canopy shielded-coinbase rule constrains a spend of a retained
-coinbase, rather than merely the transaction's version. -/
+/-- Where the deployment enables `coinbaseMustBeShielded`, a transaction
+spending a retained coinbase output must have no transparent outputs. The
+policy is independent of upgrade height; Mainnet enables it from genesis. -/
 def SourceShieldedCoinbaseSpend (consensus : Consensus) (utxo : Utxo)
     (transaction : Transaction) : Prop :=
   consensus.subsidy.coinbaseMustBeShielded = false ∨ utxo.coinbase = false ∨ transaction.outputs = []
@@ -226,8 +227,8 @@ def SourceSpentInputs (consensus : Consensus) (height : Nat) :
             sourceCheckedAdd consensus utxo.output.value priorTotal = some total ∧
               after = later ∧ previous = utxo.output :: previousTail
 
-/-- If a resolved spend contains a coinbase, post-Canopy profiles permit no
-transparent replacement outputs in that transaction. -/
+/-- The resolved-spend form of `coinbaseMustBeShielded`: when enabled, a
+transaction spending any retained coinbase output has no transparent outputs. -/
 def SourceShieldedSpendPolicy (consensus : Consensus) (spentCoinbase : Bool)
     (transaction : Transaction) : Prop :=
   consensus.subsidy.coinbaseMustBeShielded = false ∨ spentCoinbase = false ∨ transaction.outputs = []
