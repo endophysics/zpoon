@@ -401,6 +401,11 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     retention.add_argument("--inputs", type=Path, required=True)
     retention.add_argument("--source-archives", type=Path, required=True)
     retention.add_argument("--canopy-adapter", type=Path, required=True)
+    from historical_v1_bytes import GATE as V1_GATE
+
+    v1 = subcommands.add_parser(V1_GATE)
+    for field in ("worker", "inputs", "source-archives"):
+        v1.add_argument("--" + field, type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)
@@ -433,6 +438,10 @@ def main() -> int:
             families, cases, artifacts = run_historical_retention(root, output, arguments)
         elif arguments.gate == "historical-adversarial":
             families, cases, artifacts = run_historical_adversarial(root, output, arguments)
+        elif arguments.gate == "legacy-v1-byte-component":
+            from historical_v1_bytes import run
+
+            families, cases, artifacts = run(root, output, arguments)
         else:
             families, cases, artifacts = run_unittest_controls(root, output, gate=arguments.gate,
                                                                 tests=(arguments.test,), family=arguments.family)

@@ -1014,7 +1014,7 @@ class CatalogViews(unittest.TestCase):
         expected_gates = {
             "catalog-integrity", "lean-integrity", "historical-retention",
             "linux-supervisor", "mainnet-preflight-fixtures",
-            "historical-adversarial",
+            "historical-adversarial", "legacy-v1-byte-component",
         }
         gates = set()
         for scenario in self.catalog["scenarios"]:

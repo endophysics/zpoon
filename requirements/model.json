@@ -348,7 +348,7 @@
         {"id": "claim:validation:legacy-v1-block-index", "declaration": "Zcash.Validation.Historical.V1Projection.check_atBlockIndex_iff", "kind": "property", "subject": "scoped V1 projection comparison retains block framing as a premise", "scope": "Supply an explicit framing relation and its proof that the exact span is the requested transaction index in the original block. No block parsing, native block fidelity, or hash correctness is inferred.", "properties": ["external-block-framing"]}
       ],
       "native_premises": ["The supplied digest function is applied to the exact original V1 source slice. Its cryptographic implementation is not proved.", "Association of the supplied slice with a particular transaction index in an original block requires a separate AtBlockIndex framing premise. This does not use native block parse fidelity as a premise for transaction fields."],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:catalog-integrity", "scenario:legacy-v1-byte-component", "scenario:historical-adversarial"],
       "incomplete_reason": "Field agreement for one supported original V1 slice, not whole-block FaithfulBlockProjection, other transaction formats, native cryptographic operations or consensus admission."
     },
     {
@@ -376,7 +376,7 @@
         {"id": "claim:transaction:legacy-v1-hash32-wire", "declaration": "Zcash.Transaction.V1.Hash32WireSpec.source_extract_eq_toWireBytes", "kind": "property", "subject": "the prevout identity uses the existing canonical Hash32 little-endian wire representation", "scope": "Exactly the 32 bytes covered by independent Hash32WireSpec, never the reversed conventional display hex.", "properties": ["raw-identity-preservation"]}
       ],
       "native_premises": [],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:catalog-integrity", "scenario:legacy-v1-byte-component", "scenario:historical-adversarial"],
       "incomplete_reason": "Syntactic wire coverage for original unflagged word one. It gives no era admission, consensus amount/Script/size rule, block framing, or V2–V6 grammar."
     },
     {
@@ -4291,6 +4291,17 @@
     }
   ],
   "scenarios": [
+    {
+      "id": "scenario:legacy-v1-byte-component",
+      "owner": "Zcash.Validation.Historical",
+      "mode": "control",
+      "gate": "legacy-v1-byte-component",
+      "domains": ["encoding", "transaction", "validation"],
+      "upgrades": ["Genesis", "Sprout"],
+      "required_families": ["native-v1-projection-mismatch", "original-v1-fields", "synthetic-v1-representation"],
+      "expected": "For indexed Mainnet genesis and a separate fixed two-input/two-output representation witness, compare the whole exact Lean transaction projection and script extents with independent expectations and pinned zcashd project output. One unchanged source slice with substituted native fields must be refused at complete projection agreement. No full block framing, acceptance, or history claim.",
+      "anchors": [{"path": "tools/historical_v1_bytes.py", "anchor": "def run("}, {"path": "lean/Tests/WireV1Native.lean", "anchor": "private def compareProjection"}]
+    },
     {"id": "scenario:nu5-historical-composition", "owner": "Zcash.Validation.Historical", "selector": "configured-regtest-nu5", "mode": "historical", "domains": ["validation", "transaction", "sapling", "orchard", "encoding"], "upgrades": ["NU5"], "required_families": ["nu5-genesis-handoff", "nu5-mixed-formats", "nu5-orchard-spend", "nu5-orchard-state", "nu5-negative-controls", "nu5-orchard-circuit", "nu5-zip212-active", "nu5-zip216-canonical"], "expected": "The sealed configured NU5 profile retains its ancestry, V4/V5 format, Orchard spend/state and negative-control checks. It requires original-proof Orchard key verification, Sapling and Orchard plaintext-v2 coinbase recovery with the paired Canopy Sapling version-1 rejection, and native ZIP 216 signature-R, recovered-recipient and inherited small-order encoding controls. This is bounded configured history, not public-network support.", "anchors": [{"path": "crates/offline-native/src/historical/nu5_fixture.rs", "anchor": "write_indexes_and_manifest"}, {"path": "crates/historical-native/eras/generator_modern.hpp", "anchor": "wrong-coinbase-plaintext-version"}, {"path": "crates/offline-native/tests/historical_sapling_encoding.rs", "anchor": "zip216_rejects_noncanonical_signature_points_and_recovered_recipients"}, {"path": "crates/offline-native/tests/historical_nu5_circuit.rs", "anchor": "original_mainnet_nu5_proof_rejects_the_later_circuit"}]},
     {"id": "scenario:nu5-funded-sprout", "owner": "Zcash.Validation.Historical", "selector": "configured-regtest-nu5-sprout", "mode": "historical", "domains": ["sapling", "sprout", "historical", "validation", "upgrades"], "upgrades": ["Canopy", "NU5", "NU6"], "required_families": ["nu5-funded-sprout", "nu5-groth16-classification", "nu5-accepted-height"], "expected": "The supplementary profile must preserve genesis-derived accepted history across Canopy and NU5, then accept a positive-valued V4 Sprout withdrawal with bound native receipts while the named malformed, anchor, authorization, nullifier, and height controls leave accepted state unchanged. This is not public NU5 ancestry.", "anchors": [{"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "run_controls"}, {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "compare_state"}]},
     {"id": "scenario:nu6-historical-composition", "owner": "Zcash.Validation.Historical", "selector": "configured-regtest-nu6", "mode": "historical", "domains": ["historical", "validation", "transaction", "accounting", "sprout", "sapling", "orchard", "upgrades", "header"], "upgrades": ["NU6"], "required_families": ["nu6-ancestry", "nu6-exact-claim", "nu6-deferred", "nu6-halving", "nu6-rotation", "nu6-expiry", "nu6-inherited", "nu6-context-controls", "nu6-cutoff-false-height", "nu6-public-parameters"], "expected": "The configured NU6 prefix qualifies genuine ancestry through H295, including NU6 at H280, its H282 halving, H288 recipient rotation, and zero-contribution tail. At the declared lane endpoint, the negative claims H295 for the H296 candidate. It is an ordinary height rejection, not a NU6.1 capability cutoff. Separately labeled public parameter observations do not establish public ancestry.", "anchors": [{"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "run_controls"}, {"path": "lean/Zcash/Upgrades/Historical.lean", "anchor": "selectPolicy"}]},
@@ -4346,10 +4357,10 @@
       "owner": "Zcash.Validation.Historical",
       "mode": "control",
       "gate": "historical-adversarial",
-      "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard", "ironwood", "header", "funding", "commitments"],
+      "domains": ["accounting", "transparent", "upgrades", "validation", "requirements", "sprout", "sapling", "orchard", "ironwood", "header", "funding", "commitments", "encoding", "transaction"],
       "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "required_families": ["independent-component-cases", "implementation-mutations", "coupled-mutations", "native-boundary-mutations", "source-domain-mutations", "profile-validation-mutations", "evidence-consumer-controls", "oracle-expectation-controls", "zebra-v4-nullifier-uniqueness", "compiled-difficulty-countermodels"],
-      "expected": "Require curated and generated five-coordinate signed folds, six-coordinate installation, and independent four-namespace nullifier cases alongside the earlier checks. Pinned Zebra spend_conflicts compares only the identical synthetic V4 inputs. Isolated native mutants use frozen original jobs; the mixed invalid-Ironwood raw uses the reverse direction after successful Orchard. Each genesis omission compiles the legitimate state on both sources, the forbidden-state refutation on the baseline, and the exact countermodel on the mutant within the allowed kernel boundary. The NU7 source accounting operators compile exact countermodels including `source-nsm-positive-coefficient-1376`, `source-nsm-public-configured-coefficient-mixup`, `source-nsm-fee-partition-rounding`, `source-nsm-current-fee-reissuance`, and `source-nsm-reserve-identity`. `nu7-current-fee-reissuance`, `nu7-gross-fee-coinbase`, `nu7-seed-double-credit`, `nu7-header-old-window`, `nu7-shared-shielded-budget-bypass`, `nu7-history-reset-omitted`, and `nu7-sprout-balance-erasure` are mandatory baseline-to-mutant component operators. Missing a NU7 family, native witness, state comparison, source countermodel, or null-scope evidence fails closed. Stale Mainnet funding equivalence is rejected at initialization, not by replay.",
+      "expected": "Require curated and generated five-coordinate signed folds, six-coordinate installation, and independent four-namespace nullifier cases alongside the earlier checks. Pinned Zebra spend_conflicts compares only the identical synthetic V4 inputs. Isolated native mutants use frozen original jobs; the mixed invalid-Ironwood raw uses the reverse direction after successful Orchard. Each genesis omission compiles the legitimate state on both sources, the forbidden-state refutation on the baseline, and the exact countermodel on the mutant within the allowed kernel boundary. The NU7 source accounting operators compile exact countermodels including `source-nsm-positive-coefficient-1376`, `source-nsm-public-configured-coefficient-mixup`, `source-nsm-fee-partition-rounding`, `source-nsm-current-fee-reissuance`, and `source-nsm-reserve-identity`. `nu7-current-fee-reissuance`, `nu7-gross-fee-coinbase`, `nu7-seed-double-credit`, `nu7-header-old-window`, `nu7-shared-shielded-budget-bypass`, `nu7-history-reset-omitted`, and `nu7-sprout-balance-erasure` are mandatory baseline-to-mutant component operators. Missing a NU7 family, native witness, state comparison, source countermodel, or null-scope evidence fails closed. Stale Mainnet funding equivalence is rejected at initialization, not by replay. Independent fixed byte witnesses require both coupled wire proof rejections: scalar endianness and V1 lockTime projection. Neither is native admission evidence.",
       "anchors": [
         {"path": "tools/historical_adversarial.py", "anchor": "run_mutations"},
         {"path": "tools/historical_adversarial.py", "anchor": "operators"},
@@ -4394,9 +4405,13 @@
           "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled",
           "legacy-version-exec-cap", "legacy-version-coupled-cap",
           "compact-exec-exponent-cap", "compact-coupled-exponent-cap",
-          "funding-query-dependent-first-halving", "funding-unconditional-post-blossom-inverse"
+          "funding-query-dependent-first-halving", "funding-unconditional-post-blossom-inverse",
+          "wire-le-coupled-big-endian", "legacy-v1-projection-coupled-locktime"
         ],
         "curated": [
+          {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "positive", "cases": ["legacy-v1-wire-asymmetric", "legacy-v1-wire-prefix-tail"]},
+          {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "negative", "cases": ["legacy-v1-wire-trailing", "legacy-v1-wire-nonminimal-count", "legacy-v1-wire-impossible-count"]},
+          {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "capability", "cases": ["legacy-v1-wire-input-budget", "legacy-v1-wire-output-budget", "legacy-v1-wire-flagged"]},
           {"domain": "funding", "obligation": "operation:accounting:funding-address-period", "level": "component", "role": "capability", "cases": [
             "funding-phase-before-blossom"
           ]},

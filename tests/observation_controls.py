@@ -47,7 +47,7 @@ class ObservationControls(unittest.TestCase):
         self.assertIn("required control scenario is absent", row["failure"])
         self.assertEqual({
             "catalog-integrity", "lean-integrity", "historical-retention", "linux-supervisor", "mainnet-preflight-fixtures",
-            "historical-adversarial",
+            "historical-adversarial", "legacy-v1-byte-component",
         }, set(CONTROL_GATES))
 
     def test_original_identity_is_checked_not_rebound(self):

@@ -10,6 +10,8 @@ import catalog
 import historical_cases
 from execution import CONTROL_GATES, load_json
 from historical_adversarial import INDEPENDENT_RULE_PROOFS, _expect_results, required_operators, settings
+from historical_v1_bytes import FAMILIES as V1_FAMILIES, GATE as V1_GATE, SCOPE as V1_SCOPE
+from legacy_v1_cases import GENESIS_BLOCK_SHA, GENESIS_SLICE_SHA, GENESIS_START, GENESIS_STOP, GENESIS_TXID
 from historical_review_capsule import export_nu7
 from integrity import read_contract
 from observations import canonical_hash, fresh_pass, identity, sha256, source_closure
@@ -154,6 +156,28 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
         emit(f"controls/{gate}.json", receipt)
     adversarial = stages["historical-adversarial"]
     emit("controls/historical-adversarial.json", load_json(Path(adversarial["receipt"]["path"])))
+
+    wire = stages[V1_GATE]
+    wire_receipt = load_json(Path(wire["receipt"]["path"]))
+    wire_binding = _bound(wire, "v1-field-comparison.json")
+    wire_record = load_json(Path(wire_binding["path"]))
+    genesis = _one((row for row in wire_record["observations"] if row["family"] == "original-v1-fields"),
+                   "original V1 projection")
+    require(set(wire_receipt["families"]) == V1_FAMILIES and wire_record["scope"] == V1_SCOPE
+            and wire_record["nativeStage"] == "project"
+            and wire_record["originalBlock"]["rawSha256"] == GENESIS_BLOCK_SHA
+            and genesis["txIndex"] == 0 and genesis["slice"] == {
+                "start": GENESIS_START, "stop": GENESIS_STOP, "sha256": GENESIS_SLICE_SHA}
+            and genesis["lean"]["txid"] == GENESIS_TXID
+            and all(item in wire["executables"] for item in wire_record["executables"]),
+            "portable V1 results do not bind the original indexed slice and selected provider")
+    for name in ("native-requests.jsonl", "pinned-zcashd.stdout.log", "pinned-zcashd.stderr.log",
+                 "original-v1-fields.blk",
+                 "original-v1-fields.json", "original-v1-fields.stdout.log", "synthetic-v1-representation.blk",
+                 "synthetic-v1-representation.json", "synthetic-v1-representation.stdout.log"):
+        _copy(output, f"legacy-v1/{name}", _bound(wire, name), aliases)
+    emit(f"controls/{V1_GATE}.json", wire_receipt)
+    emit("legacy-v1/v1-field-comparison.json", {"originalSha256": wire_binding["sha256"], "record": wire_record})
 
     primary = stages["configured-regtest-nu7"]
     policy_observers = [item for item in primary["evidence"]

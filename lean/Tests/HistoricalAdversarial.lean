@@ -1,6 +1,7 @@
 import Tests.HistoricalMonetaryCases
 import Tests.HistoricalTransitionCases
 import Tests.HistoricalNullifierCases
+import Tests.WireV1Cases
 import Zcash.Runtime.Historical.Protocol
 
 namespace Tests.HistoricalAdversarial
@@ -19,6 +20,9 @@ private def observe (profile : Profile) (entry : Json) : Except String Json := d
   let domain ← entry.getObjValAs? String "domain"
   let input ← entry.getObjVal? "input"
   let operation ← input.getObjValAs? String "op"
+  if operation == "legacy-v1-wire" then
+    let (decoded, observed) ← (Tests.WireV1Cases.run input).mapError (fun problem => s!"{id}: {problem}")
+    return Json.mkObj [("id", id), ("decoded", decoded), ("observed", observed)]
   let run := if domain == "monetary" || domain == "funding" then Tests.HistoricalMonetaryCases.run
     else if domain == "transition" && "nullifier-".isPrefixOf operation then Tests.HistoricalNullifierCases.run
     else Tests.HistoricalTransitionCases.run

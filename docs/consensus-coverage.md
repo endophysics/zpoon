@@ -103,6 +103,7 @@ No observation is carried forward from a different input, source closure, or exe
 | `scenario:historical-sprout-prefix` | configured-regtest-sprout | not observed here |
 | `scenario:history-cache-boundary` | configured-offline-nu7 | not observed here |
 | `scenario:lean-integrity` | lean-integrity | not observed here |
+| `scenario:legacy-v1-byte-component` | legacy-v1-byte-component | not observed here |
 | `scenario:linux-supervisor` | linux-supervisor | not observed here |
 | `scenario:mainnet-bounded-genesis` | mainnet | not observed here |
 | `scenario:mainnet-preflight-fixtures` | mainnet-preflight-fixtures | not observed here |

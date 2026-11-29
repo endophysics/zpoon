@@ -14,16 +14,18 @@ DOMAINS = catalog.NEUTRAL_DOMAINS
 _OUTCOME_ROLES = {
     "accept": "positive", "accepted": "positive", "reject": "negative", "rejected": "negative",
     "constructor-rejected": "negative", "unsupported": "capability", "unsupported-input": "capability",
+    "resource-refused": "capability",
 }
 
 
 def select_cases(*, seed: int, generated: int, domain: str | None = None, case_id: str | None = None) -> dict:
+    import legacy_v1_cases
     import monetary_cases
     import nullifier_cases
     import transition_cases
 
     all_cases = {}
-    for source in (monetary_cases, transition_cases, nullifier_cases):
+    for source in (monetary_cases, transition_cases, nullifier_cases, legacy_v1_cases):
         for case in source.iter_cases(seed=seed, generated=generated):
             case_name = case["id"]
             require(isinstance(case_name, str) and catalog.CASE_SLUG.fullmatch(case_name)

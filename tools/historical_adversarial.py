@@ -34,7 +34,7 @@ from historical_mutation import (
 from historical_mutants import (
     CLAIMS, COMPACT_EXPONENT_CONTROLS, CONTEXT, FUNDING, FUNDING_PHASE_CONTROLS, LEGACY_VERSION_COUPLED_CAP,
     LEGACY_VERSION_EXEC_CAP, MONEY, NATIVE, NULLIFIERS, NU7, NU61, NU62, NU63_COINBASE_COUPLED,
-    POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, SOURCE_DOMAIN, Operator,
+    POOL, PRE_NU5_NAMESPACE_MUTANT, SIGNED, SOURCE_DOMAIN, WIRE_COUPLED_CONTROLS, Operator,
 )
 from historical_native_mutation import MAINNET_FUNDING_CAP, NATIVE_EXPERIMENTS, Experiment, run_mainnet_funding_profile
 from historical_policy import compare_claim_projection
@@ -50,11 +50,11 @@ TARGETS = {
 }
 # Proof-only verdicts can still require a baseline component observation.
 # Only these probe kinds use a dedicated compiled claim as their baseline.
-PROOF_PROBES = frozenset({"source", "execution", "difficulty"})
+PROOF_PROBES = frozenset({"source", "execution", "difficulty", "wire"})
 INDEPENDENT_RULE_PROOFS = {
     operator.name: operator
     for operator in (LEGACY_VERSION_EXEC_CAP, LEGACY_VERSION_COUPLED_CAP) + COMPACT_EXPONENT_CONTROLS
-    + FUNDING_PHASE_CONTROLS
+    + FUNDING_PHASE_CONTROLS + WIRE_COUPLED_CONTROLS
 }
 CLAIM_PROFILE = "configured-regtest-nu63.json"
 POOL_PROFILE = "zcash-historical-mainnet-v2.json"
@@ -198,6 +198,8 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
             require(operator.proof_only and operator.source_obligation and operator.proof,
                     "proof-only mutation lacks an independent proof or obligation")
             scope = "difficulty" if difficulty else "source-only" if operator.probe == "source" else "execution-only"
+            if operator.probe == "wire":
+                scope = "coupled-wire-source-execution"
             baseline_value, baseline_detail = None, {
                 "scope": scope,
                 "checkedProof": baseline,
@@ -406,7 +408,8 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         model_only = {name: case for name, case in cases.items() if case["level"] == "model-only"}
         require(active, "selection has no executed component cases")
         frozen.extend(root / "tools" / name for name in ("historical_cases.py", "monetary_cases.py",
-                                                         "transition_cases.py", "nullifier_cases.py"))
+                                                         "transition_cases.py", "nullifier_cases.py", "legacy_v1_cases.py"))
+        frozen.append(root / "lean/Tests/WireV1Cases.lean")
         profile = identity(root / "profiles" / CLAIM_PROFILE)
         inputs = work / "inputs"
         inputs.mkdir()

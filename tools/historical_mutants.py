@@ -821,3 +821,35 @@ NATIVE = (
              Edit(EXEC, "def workerFinalize (", "  | .error reason => (.ready state none, .rejected .finalize reason)\n",
                   "  | .error reason => (worker, .rejected .finalize reason)\n"), experiment="native-boundary"),
 )
+
+
+WIRE_COUPLED_CONTROLS = (
+    Operator("wire-le-coupled-big-endian", "transparent", "coupled-source-execution", "wire",
+             "fixed_little_endian", (
+        Edit("Zcash/Encoding/Fields/Spec.lean", "def LESpec (",
+             "  cursor.Consumes next width ∧ value = littleEndianValue cursor.bytes cursor.position width\n",
+             """  cursor.Consumes next width ∧ value = bigEndian cursor.bytes cursor.position width
+where
+  bigEndian (bytes : ByteArray) (offset : Nat) : Nat → Nat
+    | 0 => 0
+    | n + 1 => 256 ^ n * byteValue bytes offset + bigEndian bytes (offset + 1) n
+"""),
+        Edit("Zcash/Encoding/Fields/Exec.lean", "def readLEUnchecked :",
+             "          | .ok (tail, next) => .ok (byte.toNat + 256 * tail, next)\n",
+             "          | .ok (tail, next) => .ok (256 ^ width * byte.toNat + tail, next)\n"),),
+        proof="Tests.WireEndianCoupled", proof_only=True, source_obligation="obligation:encoding:unsigned-le",
+        proof_rejection=ProofRejection("fixed_little_endian", "Tests/WireEndianCoupled.lean:20:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("13330 = LESpec.bigEndian", "readValue = some 13330"))),
+    # One shared field interpretation is used by both DerivedFrom and decode;
+    # weakening it is one coupled experiment, not two independent controls.
+    Operator("legacy-v1-projection-coupled-locktime", "transparent", "coupled-source-execution", "wire",
+             "fixed_projected_locktime", (
+        Edit("Zcash/Validation/Historical/V1ProjectionSpec.lean", "def fields (",
+             "  lockTime := view.lockTime.toNat\n", "  lockTime := view.lockTime.toNat % 65_536\n"),),
+        proof="Tests.WireV1ProjectionCoupled", proof_only=True,
+        source_obligation="obligation:validation:legacy-v1-field-projection",
+        proof_rejection=ProofRejection("fixed_projected_locktime", "Tests/WireV1ProjectionCoupled.lean:24:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("lockTime = 305419896", "decodedLockTime = some 305419896"))),
+)
