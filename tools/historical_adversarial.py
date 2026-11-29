@@ -430,16 +430,20 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         fixed.append(checked_proofs[proof])
     difficulty_independence_controls = None
     if difficulty_selected:
-        _, stdout, _ = run_bounded(
+        authored = root / "lean" / INDEPENDENCE_CONTROL_SOURCE
+        retained = work / authored.name
+        shutil.copyfile(authored, retained)
+        script = identity(retained)
+        run_bounded(
             root / "lean", work, "difficulty-witness-independence-controls",
-            [os.environ.get("ZPOON_LAKE", "lake"), "env", "lean", INDEPENDENCE_CONTROL_SOURCE], commands,
+            [os.environ.get("ZPOON_LAKE", "lake"), "env", "lean", script["path"]], commands,
             seconds=limits.build_seconds, memory_mib=limits.memory_mib,
         )
         difficulty_independence_controls = {
-            "script": identity(root / "lean" / INDEPENDENCE_CONTROL_SOURCE),
+            "script": script,
             "compilation": commands[-1],
         }
-        fixed.append(identity(stdout))
+        fixed.extend((script, commands[-1]["stdout"], commands[-1]["stderr"]))
     require(not difficulty_selected or difficulty_independence_controls is not None,
             "difficulty selection did not compile the witness independence controls")
     for group in sorted(groups):
@@ -573,7 +577,7 @@ def _require_difficulty_independence_controls(record: dict | None) -> None:
             and Path(script.get("path", "")).name == Path(INDEPENDENCE_CONTROL_SOURCE).name
             and compilation.get("label") == "difficulty-witness-independence-controls"
             and compilation.get("exitCode") == 0 and compilation.get("timedOut") is False
-            and compilation.get("command", [])[-3:] == ["env", "lean", INDEPENDENCE_CONTROL_SOURCE]
+            and compilation.get("command", [])[-3:] == ["env", "lean", script["path"]]
             and all(isinstance(compilation.get(field), dict) for field in ("stdout", "stderr"))
             and unchanged([script, compilation["stdout"], compilation["stderr"]]),
             "invalid compiled difficulty witness independence controls")
