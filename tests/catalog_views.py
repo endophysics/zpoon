@@ -555,6 +555,7 @@ class CatalogViews(unittest.TestCase):
         )
 
     def test_historical_version_queries_keep_field_layout_admission_and_modern_auth_separate(self) -> None:
+        branch_id = "operation:transaction:historical-branch-authorization"
         sprout = {
             row["id"]: row
             for row in catalog.view(self.catalog, upgrade="Sprout")["operations"]
@@ -564,7 +565,25 @@ class CatalogViews(unittest.TestCase):
             "operation:transaction:historical-effective-version",
             "operation:transaction:context-timing",
         }.issubset(sprout))
-        self.assertNotIn("operation:transaction:historical-branch-authorization", sprout)
+        self.assertEqual(sprout[branch_id]["transaction_formats"], [1, 2, 3, 4, 5, 6])
+        legacy = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, upgrade="Sprout"),
+            selected_claims=self.selected_claims,
+        )
+        legacy_branch, = [row for row in legacy["operations"] if row["id"] == branch_id]
+        conditions = legacy_branch["applicability"]["conditions"]
+        self.assertIn("unflagged raw 5 or 6 selects legacy V2", conditions)
+        self.assertIn("branch, authorization digest, Orchard, and Ironwood to be absent", conditions)
+        self.assertEqual(legacy_branch["applicability"]["transaction_formats"],
+                         {"kind": "listed", "versions": [1, 2, 3, 4, 5, 6]})
+        proof, = [claim for claim in legacy_branch["refinement"]["converse"]["claims"]
+                  if claim["declaration"] == "Zcash.Validation.Historical.validBranch_iff_source"]
+        self.assertEqual(proof["selected_statement"]["status"], "selected")
+        self.assertIn("Zcash.Chain.Historical.noOrchard_before_nu5",
+                      {claim["declaration"] for claim in legacy_branch["properties"]})
+        self.assertIn("obligation:transaction:legacy-effective-version-layout", legacy_branch["obligations"])
+        for gap in ("raw decoder", "authorization-digest calculation", "complete transaction-validity"):
+            self.assertIn(gap, " ".join(legacy_branch["remaining_work"]))
         self.assertEqual(
             sprout["operation:transaction:historical-effective-version"]["transaction_formats"],
             [1, 2, 3, 4, 5, 6],
@@ -592,8 +611,10 @@ class CatalogViews(unittest.TestCase):
         modern = {
             row["id"]: row
             for row in catalog.view(self.catalog, upgrade="NU5")["operations"]
-        }["operation:transaction:historical-branch-authorization"]
-        self.assertEqual(modern["transaction_formats"], [5, 6])
+        }[branch_id]
+        self.assertEqual(modern["transaction_formats"], [1, 2, 3, 4, 5, 6])
+        self.assertIn("flagged V5 starting at NU5 and flagged V6 starting at NU6.3",
+                      modern["application_conditions"])
         for detail in ("active era branch ID", "present authorization digest", "no JoinSplits",
                        "no Ironwood for non-V6", "Outside that family"):
             self.assertIn(detail, modern["definition_scope"])

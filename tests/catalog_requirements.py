@@ -676,6 +676,8 @@ class CatalogRequirements(unittest.TestCase):
         self.assertEqual(
             operations["operation:transaction:historical-branch-authorization"]["provisions"],
             [
+                {"obligation": "obligation:transaction:legacy-effective-version-layout",
+                 "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830"},
                 {"obligation": "obligation:transaction:modern-authorization-family",
                  "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085"},
                 {"obligation": "obligation:transaction:modern-authorization-family",

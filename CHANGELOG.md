@@ -10,6 +10,8 @@
   stretch; a scheduled cutoff alone does not opt into NU7.
 - Clarify that coinbase-spend shielding follows the deployment policy, not
   Canopy activation.
+- Show the conditional branch-authorization operation in legacy as well as
+  modern era queries without broadening what its proofs establish.
 
 ## Historical transaction versions
 

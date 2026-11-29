@@ -3676,16 +3676,18 @@
     {
       "id": "operation:transaction:historical-branch-authorization",
       "rule": "rule:transaction:historical-version-format",
-      "subject": "genuine flagged V5/V6 modern authorization and branch-field applicability",
+      "subject": "branch and authorization field requirements across historical transaction layouts",
       "revision": "historical-version-correction",
-      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
-      "transaction_formats": [5, 6],
-      "definition_scope": "Flagged raw V5/V6 only, with branch authorization stated independently from the format gate: active era branch ID, present authorization digest, no JoinSplits, and no Ironwood for non-V6. Outside that family branch/digest, Orchard, and Ironwood are absent; public pool-absence claims retain their SourceTransaction and era hypotheses.",
+      "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "transaction_formats": [1, 2, 3, 4, 5, 6],
+      "definition_scope": "For flagged raw V5/V6, the applicable fields are the active era branch ID, a present authorization digest, no JoinSplits, and no Ironwood for non-V6. Outside that family branch/digest, Orchard, and Ironwood are absent; the pool-absence claims retain their SourceTransaction and era hypotheses.",
+      "application_conditions": "The separate era and group gate admits flagged V5 starting at NU5 and flagged V6 starting at NU6.3. In Sprout, even unflagged raw 5 or 6 selects legacy V2 and requires branch, authorization digest, Orchard, and Ironwood to be absent. The listed effective layouts do not imply admission in every era; genesis initialization is separate.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceBranchAuthorization"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.Transaction.usesModernAuthorization"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.validBranch"}],
       "claims": ["claim:transaction:historical-modern-authorization", "claim:transaction:historical-branch-authorization", "claim:transaction:historical-no-orchard-before-nu5", "claim:transaction:historical-no-ironwood-before-nu63"],
       "support": "partial",
       "provisions": [
+        {"obligation": "obligation:transaction:legacy-effective-version-layout", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830"},
         {"obligation": "obligation:transaction:modern-authorization-family", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085"},
         {"obligation": "obligation:transaction:modern-authorization-family", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090"}
       ],
