@@ -5,6 +5,7 @@ import Zcash.Header.Historical.Exec
 import Zcash.Header.Offline.Exec
 import Zcash.Transaction.Exec
 import Zcash.Transaction.VersionWord.Exec
+import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.ContextExec
 import Zcash.Accounting.Exec
 import Zcash.Accounting.OfflineExec

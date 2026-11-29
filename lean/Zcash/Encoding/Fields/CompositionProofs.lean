@@ -265,7 +265,7 @@ theorem appendElements_steps_spec_of_mem {α : Type}
               limit := (before ++ encodeElement item ++ after).size } :=
         fun before after item member => elementForward before after item (by simp [member])
       have tail := ih (leading := leading ++ encodeElement value) tailForward
-      simp only [sequence, ByteArray.append_assoc, ByteArray.size_append, Nat.add_assoc,
+      simp only [sequence, ByteArray.append_assoc, ByteArray.size_append,
         List.length_cons] at head tail ⊢
       exact Steps.cons head tail
 

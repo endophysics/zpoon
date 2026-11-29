@@ -23,7 +23,9 @@
         {"path": "vendor/zebra/zebra-chain/src/transaction/serialize.rs", "symbol": "ZcashDeserialize"},
         {"path": "vendor/zebra/zebra-chain/src/amount.rs", "symbol": "Amount"},
         {"path": "vendor/zebra/zebra-chain/src/serialization/zcash_serialize.rs", "symbol": "pub fn zcash_serialize_bytes"},
-        {"path": "vendor/zebra/zebra-chain/src/serialization/zcash_deserialize.rs", "symbol": "pub fn zcash_deserialize_external_count"}
+        {"path": "vendor/zebra/zebra-chain/src/serialization/zcash_deserialize.rs", "symbol": "pub fn zcash_deserialize_external_count"},
+        {"path": "vendor/zebra/zebra-chain/src/transparent/serialize.rs", "symbol": "impl ZcashSerialize for OutPoint"},
+        {"path": "vendor/zebra/zebra-chain/src/transparent/script.rs", "symbol": "impl ZcashSerialize for Script"}
       ]
     },
     {

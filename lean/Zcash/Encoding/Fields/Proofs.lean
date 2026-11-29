@@ -841,13 +841,13 @@ private theorem appendLE_getElem_prefix (out : ByteArray) (width value index : N
   | succ width induction =>
       simp only [appendLE]
       calc
-        (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))[index]! =
-            (out.push (UInt8.ofNat (value % 256)))[index]! :=
+        (appendLE (out.push (UInt8.ofNat value)) width (value / 256))[index]! =
+            (out.push (UInt8.ofNat value))[index]! :=
           induction (out.push _) _ (by
             simp only [ByteArray.size_push]
             omega)
         _ = out[index]! :=
-          ByteArray.getElem!_push_lt out (UInt8.ofNat (value % 256)) index within
+          ByteArray.getElem!_push_lt out (UInt8.ofNat value) index within
 
 /-- Appending a field preserves every byte of the supplied prefix. -/
 private theorem byteAt_appendLE_prefix (out : ByteArray) (width value index : Nat)
@@ -871,38 +871,36 @@ theorem appendLE_value (out : ByteArray) (width value : Nat) :
       simp only [appendLE]
       have firstWithin :
           out.size <
-            (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256)).size := by
+            (appendLE (out.push (UInt8.ofNat value)) width (value / 256)).size := by
         rw [appendLE_size]
         simp only [ByteArray.size_push]
         omega
       have firstGet :
-          (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))[out.size] =
-            UInt8.ofNat (value % 256) := by
+          (appendLE (out.push (UInt8.ofNat value)) width (value / 256))[out.size] =
+            UInt8.ofNat value := by
         rw [← getElem!_pos _ out.size firstWithin]
         rw [appendLE_getElem_prefix (out.push _) width _ out.size (by
           simp only [ByteArray.size_push]
           omega)]
-        exact ByteArray.getElem!_push_eq out (UInt8.ofNat (value % 256))
+        exact ByteArray.getElem!_push_eq out (UInt8.ofNat value)
       have firstByte :
-          byteAt (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))
-            out.size = some (UInt8.ofNat (value % 256)) := by
+          byteAt (appendLE (out.push (UInt8.ofNat value)) width (value / 256))
+            out.size = some (UInt8.ofNat value) := by
         calc
-          byteAt (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))
+          byteAt (appendLE (out.push (UInt8.ofNat value)) width (value / 256))
               out.size =
-              some (appendLE (out.push (UInt8.ofNat (value % 256))) width
+              some (appendLE (out.push (UInt8.ofNat value)) width
                 (value / 256))[out.size] :=
             byteAt_eq_some_of_lt _ out.size firstWithin
-          _ = some (UInt8.ofNat (value % 256)) := congrArg some firstGet
-      have remainderWithin : value % 256 < UInt8.size := by
-        simpa using Nat.mod_lt value (by omega : 0 < 256)
+          _ = some (UInt8.ofNat value) := congrArg some firstGet
       have firstValue :
-          byteValue (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))
+          byteValue (appendLE (out.push (UInt8.ofNat value)) width (value / 256))
             out.size = value % 256 := by
         simp [byteValue, firstByte]
-      have tail := induction (out.push (UInt8.ofNat (value % 256))) (value / 256)
+      have tail := induction (out.push (UInt8.ofNat value)) (value / 256)
       have tailExact :
           littleEndianValue
-              (appendLE (out.push (UInt8.ofNat (value % 256))) width (value / 256))
+              (appendLE (out.push (UInt8.ofNat value)) width (value / 256))
               (out.size + 1) width =
             (value / 256) % 256 ^ width := by
         simpa only [ByteArray.size_push] using tail

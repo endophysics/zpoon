@@ -1,4 +1,5 @@
 import Zcash.Accounting.Arithmetic
+import Zcash.Encoding.Fields.LittleEndian
 import Zcash.Encoding.Fields.Spec
 
 namespace Zcash.Encoding.Fields
@@ -11,12 +12,6 @@ def signedI64FromWord (word : Nat) : Int :=
     Int.ofNat word
   else
     Int.ofNat word - 18_446_744_073_709_551_616
-
-/-- Append exactly `width` low-order base-256 digits without an intermediate slice. -/
-def appendLE (out : ByteArray) : Nat → Nat → ByteArray
-  | 0, _ => out
-  | count + 1, value =>
-      appendLE (out.push (UInt8.ofNat (value % 256))) count (value / 256)
 
 /-- The low 64 two's-complement bits of an integer. -/
 def i64Bits (value : Int) : Nat :=

@@ -1,4 +1,4 @@
-import Std
+import Zcash.Encoding.Fields.LittleEndian
 
 namespace Zcash.Types
 
@@ -22,13 +22,8 @@ def ofWireBytes (bytes : ByteArray) : Option Hash32 := do
     pure (BitVec.ofNat 256 value)
 
 /-- Append the canonical little-endian representation without a separate slice. -/
-def appendWireBytes (out : ByteArray) (hash : Hash32) : ByteArray := Id.run do
-  let mut bytes := out
-  let mut remaining := hash.toNat
-  for _ in [:32] do
-    bytes := bytes.push (UInt8.ofNat remaining)
-    remaining := remaining >>> 8
-  return bytes
+def appendWireBytes (out : ByteArray) (hash : Hash32) : ByteArray :=
+  Zcash.Encoding.Fields.appendLE out 32 hash.toNat
 
 def toWireBytes (hash : Hash32) : ByteArray :=
   appendWireBytes (ByteArray.emptyWithCapacity 32) hash
