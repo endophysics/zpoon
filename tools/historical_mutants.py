@@ -46,6 +46,8 @@ REWARD_SPEC = "Zcash/Accounting/Historical/Spec.lean"
 UPGRADE = "Zcash/Upgrades/Historical.lean"
 PROFILE = "Zcash/Network/Historical.lean"
 UTXO = "Zcash/Pools/Transparent/Historical/Exec.lean"
+TRANSACTION = "Zcash/Transaction/Historical.lean"
+SPEC = "Zcash/Validation/Historical/Spec.lean"
 PREPARE = "def prepareBlock ("
 ACCEPT = "def acceptPrepared ("
 ORDINARY = "def applyOrdinary ("
@@ -58,6 +60,15 @@ ORDINARY_GUARD = (
 )
 POOL_SCOPE = ("  !checkedChainPoolsAt profile height ||\n"
               "    signedPoolAmounts profile.consensus transparent sprout sapling orchard ironwood\n")
+_LEGACY_VERSION_GUARD = (
+    "  | .legacy => !overwintered && 0 < version && version < 2147483648 && group = 0 && expiry = 0\n"
+)
+_LEGACY_VERSION_CAP = (
+    "  | .legacy => !overwintered && (version = 1 || version = 2) && group = 0 && expiry = 0\n"
+)
+_LEGACY_SOURCE_GUARD = "        (0 < transaction.version ∧ transaction.version < 2147483648) ∧\n"
+_LEGACY_SOURCE_CAP = "        (transaction.version = 1 ∨ transaction.version = 2) ∧\n"
+
 
 
 def signed_operators() -> tuple[Operator, ...]:
@@ -581,6 +592,27 @@ SOURCE_DOMAIN = Operator(
                                    "Tactic `decide` proved that the proposition",
                                    ("¬True ∧ ¬True ∧ ¬True", "is false")),
 )
+LEGACY_VERSION_EXEC_CAP = Operator(
+    "legacy-version-exec-cap", "transaction", "implementation-only", "execution", "legacy-raw-four",
+    (Edit(TRANSACTION, "def Format.acceptsVersion (", _LEGACY_VERSION_GUARD, _LEGACY_VERSION_CAP),),
+    proof="Tests.HistoricalLegacyVersionExecCap", proof_only=True,
+    proof_rejection=ProofRejection(
+        "legacy_version_exec_cap", "Tests/HistoricalLegacyVersionExecCap.lean:26:",
+        "Tactic `decide` proved that the proposition", ("\nis false\n",)),
+    source_obligation="operation:transaction:historical-version-format",
+)
+
+LEGACY_VERSION_COUPLED_CAP = Operator(
+    "legacy-version-coupled-cap", "transaction", "coupled-source-execution", "source", "legacy-raw-four",
+    (Edit(TRANSACTION, "def Format.acceptsVersion (", _LEGACY_VERSION_GUARD, _LEGACY_VERSION_CAP),
+     Edit(SPEC, "def SourceTransactionFormat (", _LEGACY_SOURCE_GUARD, _LEGACY_SOURCE_CAP)),
+    proof="Tests.HistoricalLegacyVersionCoupledCap", proof_only=True,
+    proof_rejection=ProofRejection(
+        "legacy_version_coupled_cap", "Tests/HistoricalLegacyVersionCoupledCap.lean:27:",
+        "Application type mismatch", ("legacyAlias.version = 1 ∨ legacyAlias.version = 2",)),
+    source_obligation="operation:transaction:historical-version-format",
+)
+
 
 NU63_COINBASE_COUPLED = Operator(
     "nu63-coupled-omit-ironwood-coinbase", "monetary", "coupled-source-execution", "neutral",

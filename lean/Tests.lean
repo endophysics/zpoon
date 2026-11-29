@@ -2,6 +2,7 @@ import Tests.Representations
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
+import Tests.HistoricalLegacyVersion
 import Tests.HistoricalGenesisMutationControls
 import Tests.HistoricalNu7Difficulty
 import Tests.HistoricalDifficultyCache

@@ -531,6 +531,139 @@ class CatalogViews(unittest.TestCase):
             "obligation:zip216:wallet-key-import-canonicality",
         )
 
+    def test_historical_version_queries_keep_field_layout_admission_and_modern_auth_separate(self) -> None:
+        sprout = {
+            row["id"]: row
+            for row in catalog.view(self.catalog, upgrade="Sprout")["operations"]
+        }
+        self.assertTrue({
+            "operation:transaction:historical-version-format",
+            "operation:transaction:historical-effective-version",
+            "operation:transaction:context-timing",
+        }.issubset(sprout))
+        self.assertNotIn("operation:transaction:historical-branch-authorization", sprout)
+        self.assertEqual(
+            sprout["operation:transaction:historical-effective-version"]["transaction_formats"],
+            [1, 2, 3, 4, 5, 6],
+        )
+        self.assertEqual(
+            sprout["operation:transaction:historical-version-format"]["transaction_formats"],
+            [1, 2, 3, 4, 5, 6],
+        )
+        self.assertIn(
+            "zero selects effective 0",
+            sprout["operation:transaction:historical-effective-version"]["definition_scope"],
+        )
+        self.assertIn(
+            "policy standardness",
+            sprout["operation:transaction:historical-version-format"]["unknown_gaps"][0],
+        )
+
+        header = catalog.view(
+            self.catalog, obligation="obligation:transaction:header-lower31-version-field",
+        )
+        self.assertEqual(
+            {row["id"] for row in header["operations"]},
+            {"operation:transaction:historical-effective-version"},
+        )
+        modern = {
+            row["id"]: row
+            for row in catalog.view(self.catalog, upgrade="NU5")["operations"]
+        }["operation:transaction:historical-branch-authorization"]
+        self.assertEqual(modern["transaction_formats"], [5, 6])
+        for detail in ("active era branch ID", "present authorization digest", "no JoinSplits",
+                       "no Ironwood for non-V6", "Outside that family"):
+            self.assertIn(detail, modern["definition_scope"])
+
+        inventory = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, upgrade="NU5"),
+            selected_claims=self.selected_claims,
+        )
+        operations = {row["id"]: row for row in inventory["operations"]}
+        expected_refinements = {
+            "operation:transaction:historical-effective-version": (
+                "Zcash.Transaction.Historical.SourceEffectiveVersion",
+                "Zcash.Transaction.Historical.effectiveVersion?",
+                "Zcash.Transaction.Historical.effectiveVersion_eq_some_iff",
+            ),
+            "operation:transaction:historical-version-format": (
+                "Zcash.Validation.Historical.SourceTransactionFormat",
+                "Zcash.Validation.Historical.validTransactionFormat",
+                "Zcash.Validation.Historical.validTransactionFormat_iff_source",
+            ),
+            "operation:transaction:historical-branch-authorization": (
+                "Zcash.Validation.Historical.SourceBranchAuthorization",
+                "Zcash.Validation.Historical.validBranch",
+                "Zcash.Validation.Historical.validBranch_iff_source",
+            ),
+            "operation:transaction:context-timing": (
+                "Zcash.Transaction.Context.TimingAccepted",
+                "Zcash.Transaction.Context.checkTiming",
+                "Zcash.Transaction.Context.checkTiming_accept_iff",
+            ),
+        }
+        for operation_id, (source, executable, declaration) in expected_refinements.items():
+            with self.subTest(operation=operation_id):
+                refinement = operations[operation_id]["refinement"]
+                for direction in ("forward", "converse"):
+                    proof, = [
+                        claim for claim in refinement[direction]["claims"]
+                        if claim["declaration"] == declaration
+                    ]
+                    self.assertEqual(proof["role"]["source_predicates"], [source])
+                    self.assertEqual(proof["role"]["executable_predicates"], [executable])
+        effective = operations["operation:transaction:historical-effective-version"]
+        for direction in ("forward", "converse"):
+            proof, = [
+                claim for claim in effective["refinement"][direction]["claims"]
+                if claim["declaration"] == "Zcash.Transaction.Historical.effectiveVersion_eq_none_iff"
+            ]
+            self.assertEqual(
+                proof["role"]["source_predicates"],
+                ["Zcash.Transaction.Historical.SourceVersionField"],
+            )
+            self.assertEqual(
+                proof["role"]["executable_predicates"],
+                ["Zcash.Transaction.Historical.effectiveVersion?"],
+            )
+
+        modern_authorization = operations["operation:transaction:historical-branch-authorization"]
+        for direction in ("forward", "converse"):
+            proof, = [
+                claim for claim in modern_authorization["refinement"][direction]["claims"]
+                if claim["declaration"] == "Zcash.Validation.Historical.usesModernAuthorization_iff_source"
+            ]
+            self.assertEqual(
+                proof["role"]["source_predicates"],
+                ["Zcash.Validation.Historical.SourceModernAuthorization"],
+            )
+            self.assertEqual(
+                proof["role"]["executable_predicates"],
+                ["Zcash.Validation.Historical.Transaction.usesModernAuthorization"],
+            )
+        properties = {
+            claim["declaration"]: claim["role"]
+            for claim in modern_authorization["properties"]
+        }
+        self.assertEqual(
+            properties["Zcash.Chain.Historical.noOrchard_before_nu5"]["source_predicates"],
+            ["Zcash.Validation.Historical.SourceTransaction"],
+        )
+        self.assertEqual(
+            properties["Zcash.Chain.Historical.noIronwood_before_nu6_3"]["source_predicates"],
+            ["Zcash.Validation.Historical.SourceTransaction"],
+        )
+        projection = operations["operation:transaction:historical-effective-version"]["properties"]
+        self.assertEqual(len(projection), 1)
+        self.assertEqual(projection[0]["role"]["source_predicates"], [])
+        self.assertEqual(
+            projection[0]["role"]["executable_predicates"],
+            ["Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"],
+        )
+        timing_scope = operations["operation:transaction:context-timing"]["applicability"]["conditions"]
+        self.assertIn("TimingInput", timing_scope)
+        self.assertNotIn("historical full transaction", timing_scope.lower())
+
     def test_nu7_component_equivalences_have_both_scoped_directions(self) -> None:
         inventory = catalog.semantic_inventory.view(
             self.catalog, catalog.view(self.catalog, upgrade="NU7"), selected_claims=self.selected_claims,

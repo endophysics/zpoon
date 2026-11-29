@@ -9,7 +9,7 @@ import re
 import catalog
 import historical_cases
 from execution import CONTROL_GATES, load_json
-from historical_adversarial import _expect_results, required_operators, settings
+from historical_adversarial import VERSION_CAPS, _expect_results, required_operators, settings
 from historical_review_capsule import export_nu7
 from integrity import read_contract
 from observations import canonical_hash, fresh_pass, identity, sha256, source_closure
@@ -130,6 +130,12 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
         _put(output, relative, (data + "\n").encode())
 
     for experiment in campaigns["mandatory"][1]["experiments"]:
+        if experiment["id"] in VERSION_CAPS:
+            prefix = f"compiled-witnesses/{experiment['id']}"
+            formal = experiment["formal"]
+            _copy(output, f"{prefix}/witness.lean", formal["witness"], aliases)
+            _copy(output, f"{prefix}/mutation.diff", experiment["patch"], aliases)
+            _put(output, f"{prefix}/diagnostic.log", (formal["diagnostic"] + "\n").encode())
         for kind in COMPILED_WITNESSES:
             for side, witness in experiment.get(kind, {}).items():
                 prefix = f"compiled-witnesses/{experiment['id']}/{side}"

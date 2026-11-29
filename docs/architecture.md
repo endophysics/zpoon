@@ -54,6 +54,19 @@ profile, and [interface reference](offline-configuration.md). Update independent
 boundary fixtures only after reviewing their expectations. The observers read
 actual runtime values; generated expected data is not runtime evidence.
 
+The historical transaction projection retains the original lower-31-bit
+version field and its separate Overwinter flag. Layout interpretation is not
+era admission: unflagged raw `1` uses V1 layout, and unflagged raw versions
+`2` and above use V2 layout without rewriting the header, transaction ID,
+or signature preimage. The pre-Overwinter consensus version check requires a
+positive, representable field; relay standardness is separate. An unflagged
+raw `4`, `5`, or `6` is not a modern Sapling or branch-bound encoding.
+Flagged versions still require the exact era and group, and only flagged
+V6 can carry Ironwood. The scoped format and branch equivalences do not prove
+complete transaction admission or the correctness of native byte parsing.
+The pinned protocol's public-network reservation of `0x7fffffff` is
+separate from this network-independent field and format component.
+
 Canopy checks the candidate commitment against the previous history root
 before storing the reset epoch. The configured full-PoW test exercises both
 sides of the handoff. The earlier short-history configuration is unsupported.

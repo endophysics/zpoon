@@ -1,5 +1,14 @@
 # Changelog
 
+## Historical transaction versions
+
+- Admit positive, representable unflagged versions before Overwinter without
+  applying the relay version cap. Retain the raw version for identity and
+  derive legacy V1/V2 layout separately.
+- Require the Overwinter flag for V5/V6 authorization and V6 Ironwood.
+  Cover the corrected version rule with independent source witnesses and
+  regressions for both executable-only and coupled source/executable caps.
+
 ## Semantics library
 
 - Specify historical difficulty over chronological ancestors, with independent

@@ -204,7 +204,7 @@ def transactionJobs (state : State) (block : Block) (selected : Policy) :
       let scripts := baseJob state block .scripts index 0 previous ByteArray.empty ByteArray.empty [] none
       let joinsplits := joinSplitJobs state block selected.sprout.proof index transaction
       let sapling := if hasSaplingBundle transaction then
-        [baseJob state block .sapling index 0 (if transaction.version = 5 ∨ transaction.version = 6 then previous else [])
+        [baseJob state block .sapling index 0 (if transaction.usesModernAuthorization then previous else [])
           ByteArray.empty ByteArray.empty [] none] else []
       let orchard := if transaction.orchard.isSome then
         [baseJob state block .orchardVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []

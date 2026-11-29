@@ -13,7 +13,7 @@ def SourceTransactionFormat (era : Era) (transaction : Transaction) : Prop :=
   match era with
   | .sprout =>
       transaction.overwintered = false ∧
-        (transaction.version = 1 ∨ transaction.version = 2) ∧
+        (0 < transaction.version ∧ transaction.version < 2147483648) ∧
           transaction.versionGroupId = 0 ∧ transaction.expiryHeight = 0 ∧
             transaction.saplingBalance = 0 ∧ transaction.saplingSpends = [] ∧
               transaction.saplingCommitments = []
@@ -38,14 +38,17 @@ def SourceTransactionFormat (era : Era) (transaction : Transaction) : Prop :=
         ((transaction.version = 5 ∧ transaction.versionGroupId = 0x26a7270a) ∨
           (transaction.version = 6 ∧ transaction.versionGroupId = 0xd884b698))
 
-/-- V5 and V6 carry the active branch and authorization digest. Only V6 has
-an Ironwood component. Earlier versions carry neither modern digest field. -/
+/-- Flagged V5 and V6 carry the active branch and authorization digest;
+only flagged V6 carries Ironwood. Legacy numeric aliases carry none of
+these fields. -/
 def SourceBranchAuthorization (era : Era) (transaction : Transaction) : Prop :=
-  (transaction.version = 6 ∨ transaction.ironwood = none) ∧
-    if transaction.version = 5 ∨ transaction.version = 6 then
+  if SourceModernAuthorization transaction then
+    (transaction.version = 6 ∨ transaction.ironwood = none) ∧
       transaction.consensusBranchId = some (branchId era) ∧ transaction.authDigest.isSome = true ∧
         transaction.joinSplits = []
-    else transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧ transaction.orchard = none
+  else
+    transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧
+      transaction.orchard = none ∧ transaction.ironwood = none
 
 def SourceOrchardBundle (consensus : Consensus) (transaction : Transaction) : Prop :=
   Zcash.Pools.Orchard.Historical.SourceBundle consensus.subsidy.maxMoney transaction.orchard ∧
@@ -493,7 +496,7 @@ def semanticTransactionJobs (state : State) (block : Block) (era : Era) :
       let joinSplits := semanticJoinSplitJobs state block era index transaction
       let sapling := if semanticHasSaplingBundle transaction then
         [semanticBaseJob state block .sapling index 0
-          (if transaction.version = 5 ∨ transaction.version = 6 then previous else [])
+          (if SourceModernAuthorization transaction then previous else [])
           ByteArray.empty ByteArray.empty [] none] else []
       let orchard := if transaction.orchard.isSome then
         [semanticBaseJob state block .orchardVerify index 0 previous ByteArray.empty ByteArray.empty [] none] else []

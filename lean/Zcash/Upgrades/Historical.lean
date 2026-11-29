@@ -108,7 +108,7 @@ Only supported transitions reach the accounting checks. -/
   if activeAt consensus.activations.canopy height then 2 else 1
 
 @[simp] private def formatFor : Era → Zcash.Transaction.Historical.Format
-  | .sprout => .legacyV1V2
+  | .sprout => .legacy
   | .overwinter => .overwinteredV3
   | .sapling | .blossom | .heartwood | .canopy => .overwinteredV4
   | .nu5 | .nu6 | .nu6_1 | .nu6_2 => .nu5

@@ -157,6 +157,13 @@ and `--expected-manifest-sha256` from the verified handoff. The verifier
 checks consistency of retained records; it does not recompute omitted full
 state or verify the captured cryptography.
 
+For changes to historical transaction versions, the ordinary Lean tests and
+adversarial campaign cover the selected format, effective layout, and branch
+checks separately from full validation. The coupled source/executable cap
+control must fail an independent positive source witness. A native alias probe
+may establish legacy framing and preservation of the transaction ID preimage;
+a changed block with its original commitments is not an acceptance test.
+
 ## Retained evidence examples
 
 These records are scoped to their named source and contract, not to later

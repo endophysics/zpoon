@@ -239,19 +239,17 @@ theorem SourcePreparedStep.sprout_frozen_at_nu7 {before : State} {block : Block}
   exact ⟨by simpa [step.binding.1, zero] using value,
     nullifiers.trans (candidateNullifiers.trans frozen.2)⟩
 
-private theorem noOrchard_before_nu5 {c : Consensus} {era : Era} {height time : Nat} {tx : Transaction}
+/-- No Orchard bundle can occur before activation, even at unflagged raw 5/6. -/
+theorem noOrchard_before_nu5 {c : Consensus} {era : Era} {height time : Nat} {tx : Transaction}
     (inactive : era.hasOrchard = false) (supported : era ≠ .unsupportedNu7)
     (admitted : SourceTransaction c era height time tx) : tx.orchard = none := by
   have format := admitted.2.1
-  have notV5 : tx.version ≠ 5 := by
-    intro version
-    cases era <;> simp_all [Era.hasOrchard, SourceTransactionFormat]
-  have notV6 : tx.version ≠ 6 := by
-    intro version
+  have notModern : ¬SourceModernAuthorization tx := by
+    rintro ⟨flag, versions⟩
     cases era <;> simp_all [Era.hasOrchard, SourceTransactionFormat]
   have auth := admitted.2.2.1
-  simp [SourceBranchAuthorization, notV5, notV6] at auth
-  exact auth.2.2.2
+  simp only [SourceBranchAuthorization, ite_eq_right notModern] at auth
+  exact auth.2.2.1
 
 private theorem inactiveOrchard_ordinary {state : State} {height : Nat} {before after : Fold}
     {txs : List Transaction} (ordered : SourceOrdinaries state height before txs after)
@@ -262,15 +260,20 @@ private theorem inactiveOrchard_ordinary {state : State} {height : Nat} {before 
       rw [ih (fun later member => absent later (List.mem_cons_of_mem tx member)), step.orchardDelta]
       simp [absent tx (by simp), balance]
 
-private theorem noIronwood_before_nu6_3 {c : Consensus} {era : Era} {height time : Nat} {tx : Transaction}
+/-- An unflagged raw 6 is not the flagged V6 encoding that carries Ironwood. -/
+theorem noIronwood_before_nu6_3 {c : Consensus} {era : Era} {height time : Nat} {tx : Transaction}
     (inactive : era.hasIronwood = false) (supported : era ≠ .unsupportedNu7)
     (admitted : SourceTransaction c era height time tx) : tx.ironwood = none := by
   have format := admitted.2.1
-  have notV6 : tx.version ≠ 6 := by
-    intro version
+  have notV6 : ¬(tx.overwintered = true ∧ tx.version = 6) := by
+    rintro ⟨flag, version⟩
     cases era <;> simp_all [Era.hasIronwood, SourceTransactionFormat]
-  have authorization := admitted.2.2.1
-  simpa [notV6] using authorization.1
+  have auth := admitted.2.2.1
+  by_cases modern : SourceModernAuthorization tx
+  · simp only [SourceBranchAuthorization, ite_eq_left modern] at auth
+    exact auth.1.resolve_left (fun version => notV6 ⟨modern.1, version⟩)
+  · simp only [SourceBranchAuthorization, ite_eq_right modern] at auth
+    exact auth.2.2.2
 
 private theorem inactiveIronwood_ordinary {state : State} {height : Nat} {before after : Fold}
     {txs : List Transaction} (ordered : SourceOrdinaries state height before txs after)

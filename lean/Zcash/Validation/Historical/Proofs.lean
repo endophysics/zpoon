@@ -86,6 +86,24 @@ private theorem join_split_jobs_match (state : State) (block : Block) (era : Era
   cases splits : transaction.joinSplits <;>
     simp [joinSplitJobs, semanticJoinSplitJobs, splits, baseJob, semanticBaseJob, join_split_proofs_match]
 
+/-- Exact equivalence for the era-selected header and Sapling format check,
+not a converse for transaction or block admission. -/
+theorem validTransactionFormat_iff_source (consensus : Consensus) (era : Era) (height : Nat)
+    (transaction : Transaction) :
+    validTransactionFormat (policy consensus height era).format (policy consensus height era).sapling.active
+      transaction = true ↔ SourceTransactionFormat era transaction := by
+  cases era <;> simp [validTransactionFormat, SourceTransactionFormat, policy,
+    Zcash.Transaction.Historical.Format.acceptsVersion, and_assoc, or_assoc]
+
+/-- Exact equivalence for the flagged authorization layout and active branch. -/
+theorem validBranch_iff_source (era : Era) (transaction : Transaction) :
+    validBranch (branchId era) transaction = true ↔ SourceBranchAuthorization era transaction := by
+  have family := usesModernAuthorization_iff_source transaction
+  by_cases modern : SourceModernAuthorization transaction
+  · simp [validBranch, SourceBranchAuthorization, modern, family.mpr modern, and_assoc]
+  · have notFlagged : transaction.usesModernAuthorization ≠ true := fun h => modern (family.mp h)
+    simp [validBranch, SourceBranchAuthorization, modern, notFlagged, and_assoc]
+
 private theorem transaction_jobs_match (state : State) (block : Block) (era : Era)
     (contexts : List (List Output)) (index : Nat) (transactions : List Transaction) :
     transactionJobs state block (policy state.profile.consensus (state.height + 1) era) contexts index transactions =
@@ -94,7 +112,8 @@ private theorem transaction_jobs_match (state : State) (block : Block) (era : Er
   | nil => rfl
   | cons transaction rest induction =>
       simp only [transactionJobs, semanticTransactionJobs, join_split_jobs_match,
-        semanticHasSaplingBundle, hasSaplingBundle, Zcash.Pools.Sapling.hasBundle, induction]
+        semanticHasSaplingBundle, hasSaplingBundle, Zcash.Pools.Sapling.hasBundle,
+        usesModernAuthorization_iff_source, induction]
       cases era <;> rfl
 
 private theorem join_split_coordinates_match (txIndex index : Nat) (joinSplits : List Zcash.Pools.Sprout.JoinSplit) :
@@ -387,6 +406,9 @@ private theorem transaction_checks_source (consensus : Consensus) (era : Era) (h
   rcases checked with ⟨shape, inputs, outputs, format, branch, size, outputMoney, joinSplitMoney, balance,
     actionBundles, orchardFlags, proofLength, ironwoodProofLength, saplingCounts, unique,
     nullifiers, values, expiry, finality, deposits, restriction, nonnegativeOrchard⟩
+  have sourceFormat := (validTransactionFormat_iff_source consensus era height transaction).mp format
+  have sourceAuthorization := (validBranch_iff_source era transaction).mp branch
+  clear format branch
   have sourceNullifiers : SourceNullifierDomain era transaction := by
     rw [← uniqueNullifiers_iff_source]
     simpa [policy] using nullifiers
@@ -408,16 +430,16 @@ private theorem transaction_checks_source (consensus : Consensus) (era : Era) (h
     cases h : transaction.orchard <;> simp_all
   refine ⟨sourceContext, ?_⟩
   cases era <;>
-    simp_all [Era.hasOrchard, SourceTransaction, SourceTransactionFormat, SourceBranchAuthorization, SourceExpiry,
+    simp_all [Era.hasOrchard, SourceTransaction, SourceExpiry,
       SourceSaplingBalance, SourceOrchardBundle, SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
       SourceSaplingComponentBounds, SourceJoinSplitMoney, SourceMoney,
       source_value_out_matches, source_shielded_in_matches, transactionShape, shieldedInputs,
-      shieldedOutputs, validBranch, validTransactionFormat,
+      shieldedOutputs,
       Zcash.Pools.Orchard.Historical.validBundle_iff, Zcash.Pools.Orchard.Historical.SourceBundle,
       Zcash.Pools.Orchard.Historical.hasInputs, Zcash.Pools.Orchard.Historical.hasOutputs,
       Zcash.Pools.Sapling.validBalance, Zcash.Pools.Sprout.validJoinSplit,
       Zcash.Pools.Sprout.DepositPolicy.accepts, Zcash.Transaction.Historical.expiryHeightInRange,
-      Zcash.Transaction.Historical.expired, Zcash.Transaction.Historical.Format.acceptsVersion,
+      Zcash.Transaction.Historical.expired,
       Zcash.Transaction.Historical.Format.enforcesExpiry, Zcash.Transaction.Historical.Format.maxBytes,
       policy, lockTimeFinal, moneyRange, or_assoc, and_assoc]
   all_goals first | exact expiry | exact joinSplitMoney | exact ⟨expiry, joinSplitMoney⟩

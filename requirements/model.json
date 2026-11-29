@@ -126,7 +126,22 @@
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-initialization","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.GenesisOrigin"],"executable_predicates":["Zcash.Validation.Historical.initializeGenesis"]},
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-zero-ledger","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.GenesisOrigin","Zcash.Chain.Historical.trackedLedgerValue"],"executable_predicates":[]},
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-history-monetary","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
-    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:nu63-interpreted-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":["Zcash.Chain.Historical.InterpretedExecutionHistory"]}
+    {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:nu63-interpreted-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":["Zcash.Chain.Historical.InterpretedExecutionHistory"]},
+    {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version-domain","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Historical.SourceVersionField"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
+    {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version-domain","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Historical.SourceVersionField"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
+    {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Historical.SourceEffectiveVersion"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
+    {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Historical.SourceEffectiveVersion"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
+    {"operation":"operation:transaction:historical-version-format","claim":"claim:transaction:historical-format-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceTransactionFormat"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
+    {"operation":"operation:transaction:historical-version-format","claim":"claim:transaction:historical-format-admission","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceTransactionFormat"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-modern-authorization","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceModernAuthorization"],"executable_predicates":["Zcash.Validation.Historical.Transaction.usesModernAuthorization"]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-modern-authorization","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceModernAuthorization"],"executable_predicates":["Zcash.Validation.Historical.Transaction.usesModernAuthorization"]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-branch-authorization","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBranchAuthorization"],"executable_predicates":["Zcash.Validation.Historical.validBranch"]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-branch-authorization","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceBranchAuthorization"],"executable_predicates":["Zcash.Validation.Historical.validBranch"]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-no-orchard-before-nu5","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceTransaction"],"executable_predicates":[]},
+    {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-no-ironwood-before-nu63","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceTransaction"],"executable_predicates":[]},
+    {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-version-header-projection","role":"representation_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"]},
+    {"operation":"operation:transaction:context-timing","claim":"claim:transaction:context-timing-acceptance","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Context.TimingAccepted"],"executable_predicates":["Zcash.Transaction.Context.checkTiming"]},
+    {"operation":"operation:transaction:context-timing","claim":"claim:transaction:context-timing-acceptance","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Context.TimingAccepted"],"executable_predicates":["Zcash.Transaction.Context.checkTiming"]}
   ],
   "sources": [
     {
@@ -323,6 +338,33 @@
       "incomplete_reason": "Historical V4/V5 structure checks have an original-byte projection premise. The funded V4 withdrawal is bounded evidence, not all-era transaction coverage."
     },
     {
+      "id": "rule:transaction:historical-version-format",
+      "owner": "Zcash.Transaction",
+      "domain": "transaction",
+      "upgrades": ["all"],
+      "source_refs": ["source:protocol:txnencoding", "source:protocol:txnconsensus"],
+      "depends_on": [{"rule": "rule:transaction:structure", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Transaction.Historical.SourceVersionField", "Zcash.Transaction.Historical.SourceEffectiveVersion", "Zcash.Validation.Historical.SourceTransactionFormat", "Zcash.Validation.Historical.SourceModernAuthorization", "Zcash.Validation.Historical.SourceBranchAuthorization", "Zcash.Validation.Historical.SourceTransaction"],
+      "exec": ["Zcash.Transaction.Historical.effectiveVersion?", "Zcash.Validation.Historical.validTransactionFormat", "Zcash.Validation.Historical.Transaction.usesModernAuthorization", "Zcash.Validation.Historical.validBranch", "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"],
+      "claims": [
+        {"id": "claim:transaction:historical-effective-version-domain", "declaration": "Zcash.Transaction.Historical.effectiveVersion_eq_none_iff", "kind": "equivalence", "subject": "effective-version selection fails exactly outside the lower-31-bit source field domain", "scope": "Any projected integer and flag. This is field well-formedness and layout selection, not transaction admission or a raw-byte decoder claim."},
+        {"id": "claim:transaction:historical-effective-version", "declaration": "Zcash.Transaction.Historical.effectiveVersion_eq_some_iff", "kind": "equivalence", "subject": "a well-formed unflagged raw version selects its effective layout while preserving the raw field", "scope": "The lower-31-bit source-field domain only: unflagged zero selects effective version 0 but remains rejected by the separate positive-version admission rule; positive unflagged raw values above 2 select V2. No raw-header normalization or consensus completeness follows."},
+        {"id": "claim:transaction:historical-format-admission", "declaration": "Zcash.Validation.Historical.validTransactionFormat_iff_source", "kind": "equivalence", "subject": "the historical format checker is equivalent to the independently stated era format relation", "scope": "The selected policy, consensus, height, era, Sapling-enabled flag, and projected transaction only. It establishes version/flag/group/expiry and pre-Sapling emptiness, not other transaction, byte-decoding, or block-validity conditions."},
+        {"id": "claim:transaction:historical-modern-authorization", "declaration": "Zcash.Validation.Historical.usesModernAuthorization_iff_source", "kind": "equivalence", "subject": "modern authorization applies exactly to flagged raw V5/V6 formats", "scope": "The flag plus raw V5/V6 selector only. An unflagged raw 5 or 6 remains legacy and does not acquire branch, authorization-digest, Orchard, or Ironwood requirements."},
+        {"id": "claim:transaction:historical-branch-authorization", "declaration": "Zcash.Validation.Historical.validBranch_iff_source", "kind": "equivalence", "subject": "branch and authorization fields follow the independent modern-family relation", "scope": "For genuine flagged V5/V6, require the active era branch ID, an authorization digest, and no JoinSplits; non-V6 modern transactions have no Ironwood. Outside that family, branch and digest are absent and legacy Orchard and Ironwood are absent. Group admission remains in the format gate and this is not a transaction-validity converse."},
+        {"id": "claim:transaction:historical-no-orchard-before-nu5", "declaration": "Zcash.Chain.Historical.noOrchard_before_nu5", "kind": "property", "properties": ["format-era-absence"], "subject": "a source-admitted transaction has no Orchard bundle before an Orchard-capable era", "scope": "The theorem's existing inactive-era, supported-era, and SourceTransaction hypotheses. It is format/era reasoning, including unflagged raw 5/6, not a general pool-absence theorem."},
+        {"id": "claim:transaction:historical-no-ironwood-before-nu63", "declaration": "Zcash.Chain.Historical.noIronwood_before_nu6_3", "kind": "property", "properties": ["format-era-absence"], "subject": "a source-admitted transaction has no Ironwood bundle before an Ironwood-capable era", "scope": "The theorem's existing inactive-era, supported-era, and SourceTransaction hypotheses. It does not infer Ironwood applicability from an unflagged raw 6."},
+        {"id": "claim:transaction:historical-version-header-projection", "declaration": "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection_preserves_version_header", "kind": "projection-fidelity", "subject": "successful transaction-projection DTO decoding preserves the supplied version and Overwinter flag", "scope": "The public JSON DTO decoder after successful input decoding only. It is neither a raw-wire decoder, native-provider, transaction-identity, hash-preimage, nor complete transaction projection claim."}
+      ],
+      "native_premises": [
+        "Supplied zcashd static comparison, not a modeled validator: `0512e9eb00f97172346e0fac854625d59771e4f7/src/main.cpp:1092-1122` (SHA-256 `9cc14135466369b00e32071897ba5d4202fd637b1d15e0cd3dfda7296cef133d`) and `6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/main.cpp:1190-1220` (the same SHA-256) reject unflagged versions only below 1; the pre-Overwinter upper cap is policy in `0512e9eb00f97172346e0fac854625d59771e4f7/src/main.cpp:657-680` (SHA-256 `63a7feb8f16d13c35e8962a0adbc577df24bfd88f440c6c27f9490232bcf2972`) and `6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/policy/policy.cpp:59-82` (SHA-256 `36066b65a4347ce781f4935d2d453580b010657a0ca505af0bc6c652917ec5c7`).",
+        "Supplied serializer observations preserve, rather than canonicalize, the split fields: `0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/transaction.h:576-619` (SHA-256 `16e94aa2c233b51b43f874cd5f2045c5bbcaa4d2d885d2e13035299504325372`) and `6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/primitives/transaction.h:577-615` (SHA-256 `804341fb9356281a345fb8958552b27a8610462b273f3bea508a5224a3611391`).",
+        "Bound adapter observation, not a completeness claim: both supplied zcashd adapters preserve one legacy JoinSplit and no modern fields for unflagged raw V4/V5/V6 in the unchanged fast h101 input, with the observed 2,090-byte ID preimage. This is limited to their parser/serializer path, not block acceptance, hash correctness, or transaction identity."
+      ],
+      "scenarios": ["scenario:historical-adversarial"],
+      "incomplete_reason": "The formal component separates raw field, flag, effective layout, era admission, and modern authorization. It does not prove raw-wire decoding, historical full-transaction validity, or a policy/standardness implementation."
+    },
+    {
       "id": "rule:transaction:timing-finality",
       "owner": "Zcash.Transaction",
       "domain": "transaction",
@@ -331,10 +373,10 @@
       "depends_on": [{"rule": "rule:transaction:structure", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.Context.TimingAccepted"],
       "exec": ["Zcash.Transaction.Context.checkTiming"],
-      "claims": [],
+      "claims": [{"id": "claim:transaction:context-timing-acceptance", "declaration": "Zcash.Transaction.Context.checkTiming_accept_iff", "kind": "equivalence", "subject": "the supported contextual timing checker accepts exactly its independent TimingInput predicate", "scope": "Only the explicitly supported Context.TimingInput modes, supplied fields, and sequences. This does not claim historical full transaction-sequence, mempool, or complete inherited locktime coverage."}],
       "native_premises": [],
       "scenarios": ["scenario:timing-boundaries"],
-      "incomplete_reason": "Existing context helpers are not currently registered under the clean domain API."
+      "incomplete_reason": "The supported TimingInput acceptance refinement is registered, while historical transaction sequencing, mempool policy, and complete inherited finality remain outside its scope."
     },
     {
       "id": "rule:transparent:coinbase-layout",
@@ -782,7 +824,7 @@
       "exec": ["Zcash.Upgrades.Historical.checkNu7ShieldedBudget", "Zcash.Upgrades.Historical.countNu7ShieldedBudget", "Zcash.Validation.Historical.transactionChecks"],
       "claims": [
         {"id": "claim:transaction:nu7-shielded-budget-refinement", "declaration": "Zcash.Upgrades.Historical.checkNu7ShieldedBudget_iff_source", "kind": "equivalence", "subject": "the decoded whole-block counter is equivalent to the visible per-pool and shared NU7 source limits", "scope": "Decoded shielded-budget bounds for every transaction, including coinbase and disabled or padded Actions. No adapter-supplied aggregate, V4 retirement, or whole-block acceptance theorem."},
-        {"id": "claim:transaction:nu7-modern-no-joinsplits", "declaration": "Zcash.Upgrades.Historical.validBranch_v5_v6_noJoinSplits", "kind": "soundness", "subject": "a branch-well-formed V5/V6 projection has no JoinSplits", "scope": "A successful validBranch check on V5/V6 only; it does not establish whole-transaction validity, source admission, or a converse."},
+        {"id": "claim:transaction:nu7-modern-no-joinsplits", "declaration": "Zcash.Upgrades.Historical.validBranch_v5_v6_noJoinSplits", "kind": "soundness", "subject": "a branch-well-formed genuine flagged V5/V6 projection has no JoinSplits", "scope": "A successful validBranch check in the flagged V5/V6 modern family only; raw-only numeric 5/6 legacy projections are excluded. It does not establish whole-transaction validity, source admission, or a converse."},
         {"id": "claim:transaction:nu7-frozen-sprout-state", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.sprout_frozen_at_nu7", "kind": "soundness", "subject": "a source-admitted NU7 step leaves the issued Sprout value and its nullifier namespace unchanged", "scope": "Independent admitted transaction budget, ordered effects and receipt completion; no assumption that the parent Sprout value is zero."}
       ],
       "native_premises": ["Raw V5/V6 branch authorization and original-byte decoding are bound native premises. The transparent V4 rejection reaches the genuine raw path; supplied component controls distinguish transparent-only, Sapling-only, and coinbase V4. No new proof system or transaction format is claimed."],
@@ -1971,6 +2013,52 @@
         {"container": "source:zip:zip-0259-md", "path": "atlas/source/zcash-zips-source/zips/zip-0259.md", "line_start": 66, "line_end": 85, "locator": "atlas/source/zcash-zips-source/zips/zip-0259.md:66-85", "digest": "34c5dad5e8317b26f77596cb12364fa220c77415a4c603f9f7e214ae34030a35"}
       ],
       "rules": ["rule:upgrades:nu7-deployment", "rule:runtime:protocol-integrity"]
+    },
+    {
+      "id": "obligation:transaction:header-lower31-version-field",
+      "subject": "the transaction uint32 header separates the Overwinter flag in bit 31 from the lower-31-bit raw version field",
+      "scope": "Header-field representation only. It preserves the original raw value and flag; it neither admits a transaction nor establishes a raw-byte decoder or transaction identity.",
+      "support": "partial",
+      "unknown_gaps": ["The selected DTO transport retains these fields, but raw-wire parsing and identity/preimage fidelity are outside this obligation."],
+      "provisions": [
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13761, "line_end": 13765, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13765", "digest": "53aefe2abe9e2999660a314f89076aa44e7ff82f6b6d2def2e490fdd4b67fecf"}
+      ],
+      "rules": ["rule:transaction:historical-version-format"]
+    },
+    {
+      "id": "obligation:transaction:legacy-effective-version-layout",
+      "subject": "an unflagged header selects effectiveVersion = min(2, versionField), while a flagged header retains its raw version",
+      "scope": "Layout selection on a checked lower-31-bit field only. It does not change the original header, prove a consensus-admission condition, or turn an unsupported codec capability into invalid historical consensus.",
+      "support": "partial",
+      "unknown_gaps": ["The operation is a pure source/effective-layout relation, not a complete byte grammar or transaction validator."],
+      "provisions": [
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13825, "line_end": 13830, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830", "digest": "13453ee3690fefe93fd74f4fb937565944c14c7c56a33d845cd7f3a59d4512f5"}
+      ],
+      "rules": ["rule:transaction:historical-version-format"]
+    },
+    {
+      "id": "obligation:transaction:pre-overwinter-version-admission",
+      "subject": "before Overwinter, consensus requires a positive raw version and an unset flag, without a raw-version upper cap; after activation, the era-specific exact version limits apply",
+      "scope": "The version/flag admission layer only. The explicit no-pre-Overwinter-cap note distinguishes consensus from the supplied zcashd standardness policy observations; the experimental maximum note is not modeled as a public rule.",
+      "support": "partial",
+      "unknown_gaps": ["This does not validate the remaining transaction fields, raw bytes, policy relay path, or any whole-block consequence."],
+      "provisions": [
+        {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14070, "line_end": 14080, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14070-14080", "digest": "c65e48314080bdfac24598eee9d839b42f8dd269d7e730198d2edcadb6e741ce"},
+        {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14248, "line_end": 14253, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14248-14253", "digest": "deb39936939a30f58f7735bbcb0308b07ae7cfe62b2b98c8d19dd641d0dcf2ea"}
+      ],
+      "rules": ["rule:transaction:historical-version-format"]
+    },
+    {
+      "id": "obligation:transaction:modern-authorization-family",
+      "subject": "branch authorization applies to effective V5-or-later formats, and Ironwood's component limit applies to effective V6-or-later formats",
+      "scope": "Modern-family field applicability only. The format gate independently owns version-group admission, and unflagged raw 5 or 6 does not select either modern family.",
+      "support": "partial",
+      "unknown_gaps": ["The obligation does not prove transaction decoding, digest computation, bundle validity, or whole-transaction acceptance."],
+      "provisions": [
+        {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14081, "line_end": 14085, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085", "digest": "2c6629e54f187777a4781734891fe1c89a79566a0c1a301ac63add232ea6e1e9"},
+        {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14090, "line_end": 14090, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090", "digest": "39e7e4769b85170d2b7da21cc90b0edd52e949a5bea5743f25889f1b2d7618ee"}
+      ],
+      "rules": ["rule:transaction:historical-version-format"]
     }
   ],
   "reviewed_obligations": [
@@ -2050,7 +2138,11 @@
     "obligation:nu7:nsm-seed-reissuance-and-ledger",
     "obligation:nu7:funding-revisions-and-p2pkh",
     "obligation:nu7:peer-and-nondeployed-boundary",
-    "obligation:nu63:historical-qualification-map"
+    "obligation:nu63:historical-qualification-map",
+    "obligation:transaction:header-lower31-version-field",
+    "obligation:transaction:legacy-effective-version-layout",
+    "obligation:transaction:pre-overwinter-version-admission",
+    "obligation:transaction:modern-authorization-family"
   ],
   "operations": [
     {
@@ -3365,6 +3457,77 @@
       "claims": [],
       "support": "unknown",
       "unknown_gaps": ["No wallet or policy behavior is implemented or claimed."]
+    },
+    {
+      "id": "operation:transaction:historical-version-format",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "historical version, flag, group, expiry, and empty-Sapling format admission",
+      "revision": "historical-version-correction",
+      "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "transaction_formats": [1, 2, 3, 4, 5, 6],
+      "definition_scope": "Sprout through NU7 format admission over the selected policy, consensus, height, era, Sapling-enabled flag, and transaction projection. In the unflagged legacy branch the raw version is positive and lower-31-bit, group and expiry are zero, and effective layout remains V1/V2.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceTransactionFormat"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.validTransactionFormat"}],
+      "claims": ["claim:transaction:historical-format-admission"],
+      "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:transaction:pre-overwinter-version-admission", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14070-14080"},
+        {"obligation": "obligation:transaction:pre-overwinter-version-admission", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14248-14253"}
+      ],
+      "unknown_gaps": ["This admits only the stated format layer; raw-byte decoding, policy standardness, and complete transaction validation remain separate."]
+    },
+    {
+      "id": "operation:transaction:historical-effective-version",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "lower-31-bit header domain, effective-layout selection, and narrow DTO header preservation",
+      "revision": "historical-version-correction",
+      "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "transaction_formats": [1, 2, 3, 4, 5, 6],
+      "definition_scope": "Sprout through NU7 projected raw version and Overwinter flag. Values outside 0 <= raw < 2^31 select none; unflagged in-domain values select min(raw, 2), so zero selects effective 0 and remains outside the separate positive admission rule. Separately, after successful source JSON DTO decoding, preserve only these supplied header fields; that representation property is not a transport specification owner.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Historical.SourceEffectiveVersion"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Historical.effectiveVersion?"}, {"kind": "lean", "declaration": "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"}],
+      "claims": ["claim:transaction:historical-effective-version-domain", "claim:transaction:historical-effective-version", "claim:transaction:historical-version-header-projection"],
+      "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:transaction:header-lower31-version-field", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13765"},
+        {"obligation": "obligation:transaction:legacy-effective-version-layout", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830"}
+      ],
+      "unknown_gaps": ["This pure selection function is not consensus admission, raw wire parsing, or a claim that zero-version transactions are admitted."]
+    },
+    {
+      "id": "operation:transaction:historical-branch-authorization",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "genuine flagged V5/V6 modern authorization and branch-field applicability",
+      "revision": "historical-version-correction",
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "transaction_formats": [5, 6],
+      "definition_scope": "Flagged raw V5/V6 only, with branch authorization stated independently from the format gate: active era branch ID, present authorization digest, no JoinSplits, and no Ironwood for non-V6. Outside that family branch/digest, Orchard, and Ironwood are absent; public pool-absence claims retain their SourceTransaction and era hypotheses.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceBranchAuthorization"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.Transaction.usesModernAuthorization"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.validBranch"}],
+      "claims": ["claim:transaction:historical-modern-authorization", "claim:transaction:historical-branch-authorization", "claim:transaction:historical-no-orchard-before-nu5", "claim:transaction:historical-no-ironwood-before-nu63"],
+      "support": "partial",
+      "provisions": [
+        {"obligation": "obligation:transaction:modern-authorization-family", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085"},
+        {"obligation": "obligation:transaction:modern-authorization-family", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090"}
+      ],
+      "unknown_gaps": ["No raw decoder, authorization-digest calculation, bundle validity, or complete transaction-validity converse is registered."]
+    },
+    {
+      "id": "operation:transaction:context-timing",
+      "rule": "rule:transaction:timing-finality",
+      "subject": "supported contextual timing acceptance",
+      "revision": "context-timing-input",
+      "upgrades": ["all"],
+      "definition_scope": "Exactly the explicit Zcash.Transaction.Context.TimingInput input, including its supported modes, supplied fields, and sequences.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Context.TimingAccepted"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Context.checkTiming"}],
+      "claims": ["claim:transaction:context-timing-acceptance"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:zip203:zero-expiry-disables-height-limit", "locator": "atlas/source/zcash-zips-source/zips/zip-0203.rst:76-77"},
+        {"obligation": "obligation:zip203:expiry-height-encoding", "locator": "atlas/source/zcash-zips-source/zips/zip-0203.rst:49-52"}
+      ],
+      "unknown_gaps": ["No historical full transaction sequence, complete inherited finality, or mempool policy claim is made."]
     }
   ],
   "scenarios": [
@@ -3429,6 +3592,7 @@
       "expected": "Require curated and generated five-coordinate signed folds, six-coordinate installation, and independent four-namespace nullifier cases alongside the earlier checks. Pinned Zebra spend_conflicts compares only the identical synthetic V4 inputs. Isolated native mutants use frozen original jobs; the mixed invalid-Ironwood raw uses the reverse direction after successful Orchard. Each genesis omission compiles the legitimate state on both sources, the forbidden-state refutation on the baseline, and the exact countermodel on the mutant within the allowed kernel boundary. The NU7 source accounting operators compile exact countermodels including `source-nsm-positive-coefficient-1376`, `source-nsm-public-configured-coefficient-mixup`, `source-nsm-fee-partition-rounding`, `source-nsm-current-fee-reissuance`, and `source-nsm-reserve-identity`. `nu7-current-fee-reissuance`, `nu7-gross-fee-coinbase`, `nu7-seed-double-credit`, `nu7-header-old-window`, `nu7-shared-shielded-budget-bypass`, `nu7-history-reset-omitted`, and `nu7-sprout-balance-erasure` are mandatory baseline-to-mutant component operators. Missing a NU7 family, native witness, state comparison, source countermodel, or null-scope evidence fails closed. Stale Mainnet funding equivalence is rejected at initialization, not by replay.",
       "anchors": [
         {"path": "tools/historical_adversarial.py", "anchor": "run_mutations"},
+        {"path": "tools/historical_adversarial.py", "anchor": "operators"},
         {"path": "tools/historical_cases.py", "anchor": "require_completed"},
         {"path": "tools/historical_evidence_controls.py", "anchor": "LEDGER_CONTROLS"},
         {"path": "tools/historical_evidence_controls.py", "anchor": "reject_boundary_omissions"},
@@ -3442,6 +3606,8 @@
         {"path": "tools/historical_genesis_mutants.py", "anchor": "GENESIS_OPERATORS"},
         {"path": "tools/historical_genesis_mutants.py", "anchor": "require_genesis_comparison"},
         {"path": "tools/historical_mutants.py", "anchor": "NU7 ="},
+        {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_EXEC_CAP"},
+        {"path": "tools/historical_mutants.py", "anchor": "LEGACY_VERSION_COUPLED_CAP"},
         {"path": "tools/historical_nu7_accounting_mutants.py", "anchor": "require_nu7_accounting_comparison"},
         {"path": "tools/historical_difficulty_mutants.py", "anchor": "require_difficulty_comparison"},
         {"path": "tools/historical_native_mutation.py", "anchor": "NU7_OLD_BRANCH_SCRIPT"},
@@ -3463,7 +3629,8 @@
           "receipt-ignore-rawsha256", "upgrade-select-previous-height",
           "nu62-drop-orchard-length", "nu62-history-retains-old-append-input",
           "source-admission-allow-unsupported-era", "source-genesis-omit-transparent-balance",
-          "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled"
+          "ironwood-prefix-omit", "nullifier-ironwood-alias-orchard-coupled",
+          "legacy-version-exec-cap", "legacy-version-coupled-cap"
         ],
         "curated": [
           {"domain": "monetary", "obligation": "operation:accounting:historical-checked-pool-prefix", "level": "component", "role": "negative", "cases": [

@@ -606,6 +606,102 @@ class CatalogRequirements(unittest.TestCase):
         self.mutated_model_rejects(lambda model: model["obligations"].pop(),
                                    "reviewed obligation inventory must exactly enumerate")
 
+    def test_historical_version_catalog_keeps_pinned_admission_split_and_controls(self) -> None:
+        obligations = {row["id"]: row for row in self.catalog["obligations"]}
+        expected = {
+            "obligation:transaction:header-lower31-version-field": [
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13765",
+                 "53aefe2abe9e2999660a314f89076aa44e7ff82f6b6d2def2e490fdd4b67fecf"),
+            ],
+            "obligation:transaction:legacy-effective-version-layout": [
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13830",
+                 "13453ee3690fefe93fd74f4fb937565944c14c7c56a33d845cd7f3a59d4512f5"),
+            ],
+            "obligation:transaction:pre-overwinter-version-admission": [
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14070-14080",
+                 "c65e48314080bdfac24598eee9d839b42f8dd269d7e730198d2edcadb6e741ce"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14248-14253",
+                 "deb39936939a30f58f7735bbcb0308b07ae7cfe62b2b98c8d19dd641d0dcf2ea"),
+            ],
+            "obligation:transaction:modern-authorization-family": [
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085",
+                 "2c6629e54f187777a4781734891fe1c89a79566a0c1a301ac63add232ea6e1e9"),
+                ("atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090",
+                 "39e7e4769b85170d2b7da21cc90b0edd52e949a5bea5743f25889f1b2d7618ee"),
+            ],
+        }
+        for obligation_id, provisions in expected.items():
+            with self.subTest(obligation=obligation_id):
+                self.assertEqual(
+                    [(row["locator"], row["digest"]) for row in obligations[obligation_id]["provisions"]],
+                    provisions,
+                )
+        self.assertTrue(all(
+            "14254-" not in provision["locator"] and "14255-" not in provision["locator"]
+            for obligation_id in expected for provision in obligations[obligation_id]["provisions"]
+        ))
+        pre_overwinter = obligations["obligation:transaction:pre-overwinter-version-admission"]
+        self.assertIn("consensus from the supplied zcashd standardness", pre_overwinter["scope"])
+        self.assertIn("experimental maximum note is not modeled", pre_overwinter["scope"])
+
+        rule = next(row for row in self.catalog["rules"]
+                    if row["id"] == "rule:transaction:historical-version-format")
+        native = "\n".join(rule["native_premises"])
+        for text in (
+            "0512e9eb00f97172346e0fac854625d59771e4f7/src/main.cpp:1092-1122",
+            "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/main.cpp:1190-1220",
+            "9cc14135466369b00e32071897ba5d4202fd637b1d15e0cd3dfda7296cef133d",
+            "0512e9eb00f97172346e0fac854625d59771e4f7/src/main.cpp:657-680",
+            "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/policy/policy.cpp:59-82",
+            "63a7feb8f16d13c35e8962a0adbc577df24bfd88f440c6c27f9490232bcf2972",
+            "36066b65a4347ce781f4935d2d453580b010657a0ca505af0bc6c652917ec5c7",
+            "16e94aa2c233b51b43f874cd5f2045c5bbcaa4d2d885d2e13035299504325372",
+            "804341fb9356281a345fb8958552b27a8610462b273f3bea508a5224a3611391",
+            "0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/transaction.h:576-619",
+            "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src/primitives/transaction.h:577-615",
+            "fast h101 input",
+        ):
+            self.assertIn(text, native)
+
+        operations = {row["id"]: row for row in self.catalog["operations"]}
+        self.assertEqual(
+            operations["operation:transaction:historical-version-format"]["provisions"],
+            [
+                {"obligation": "obligation:transaction:pre-overwinter-version-admission",
+                 "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14070-14080"},
+                {"obligation": "obligation:transaction:pre-overwinter-version-admission",
+                 "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14248-14253"},
+            ],
+        )
+        self.assertEqual(
+            operations["operation:transaction:historical-branch-authorization"]["provisions"],
+            [
+                {"obligation": "obligation:transaction:modern-authorization-family",
+                 "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14085"},
+                {"obligation": "obligation:transaction:modern-authorization-family",
+                 "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14090-14090"},
+            ],
+        )
+        scenario = next(row for row in self.catalog["scenarios"]
+                        if row["id"] == "scenario:historical-adversarial")
+        self.assertTrue({
+            "legacy-version-exec-cap", "legacy-version-coupled-cap",
+        }.issubset(scenario["neutral_campaign"]["fast_operators"]))
+        self.assertTrue({
+            ("tools/historical_mutants.py", "LEGACY_VERSION_EXEC_CAP"),
+            ("tools/historical_mutants.py", "LEGACY_VERSION_COUPLED_CAP"),
+            ("tools/historical_adversarial.py", "operators"),
+        }.issubset({(row["path"], row["anchor"]) for row in scenario["anchors"]}))
+        self.assertTrue({
+            "implementation-mutations", "coupled-mutations",
+        }.issubset(scenario["required_families"]))
+        nu7 = next(row for row in self.catalog["rules"]
+                   if row["id"] == "rule:transaction:nu7-v4-retirement-and-budgets")
+        no_joinsplits = next(row for row in nu7["claims"]
+                             if row["id"] == "claim:transaction:nu7-modern-no-joinsplits")
+        self.assertIn("genuine flagged", no_joinsplits["subject"])
+        self.assertIn("raw-only numeric 5/6 legacy projections are excluded", no_joinsplits["scope"])
+
     def test_pinned_obligation_provision_digest_is_checked(self) -> None:
         def mutate(model):
             obligation = next(row for row in model["obligations"]

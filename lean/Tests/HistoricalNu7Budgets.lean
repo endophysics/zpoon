@@ -103,9 +103,9 @@ private def branchBoundV6 : Transaction :=
 #guard validBranch 7 branchBoundV6
 example : branchBoundV5.joinSplits = [] :=
   validBranch_v5_v6_noJoinSplits (branch := 7) (transaction := branchBoundV5)
-    (by simp [branchBoundV5, emptyProjection]) (by decide)
+    ⟨rfl, Or.inl rfl⟩ (by decide)
 example : branchBoundV6.joinSplits = [] :=
   validBranch_v5_v6_noJoinSplits (branch := 7) (transaction := branchBoundV6)
-    (by simp [branchBoundV6, v6, emptyProjection]) (by decide)
+    ⟨rfl, Or.inr rfl⟩ (by decide)
 
 end Tests.HistoricalNu7Budgets

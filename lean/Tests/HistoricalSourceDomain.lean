@@ -117,7 +117,7 @@ private def v6UnequalBundles : Transaction :=
 -- output-only projection to bypass the inherited presence rule.
 example : SourceTransaction configured .nu6_3 421 900 v5Continuation := by
   simp [SourceTransaction, SourceTransactionContext, SourceTransactionFormat,
-    SourceBranchAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
+    SourceBranchAuthorization, SourceModernAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
     SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
     SourceSaplingComponentBounds, SourceMoney, sourceValueOut, sourceShieldedIn, sourceSumMoney,
     sourceCheckedAdd, SourceNullifierDomain, noDuplicates, lockTimeFinal, activeAt,
@@ -142,7 +142,7 @@ example : ¬ SourceTransaction configured .nu6_3 421 900
 -- A negative serialized balance is an Orchard inflow and is rejected there.
 example : SourceTransaction configured .nu6_3 421 900 v5OrchardContinuation := by
   simp [SourceTransaction, SourceTransactionContext, SourceTransactionFormat,
-    SourceBranchAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
+    SourceBranchAuthorization, SourceModernAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
     SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
     SourceSaplingComponentBounds, SourceMoney, sourceValueOut, sourceShieldedIn, sourceSumMoney,
     sourceCheckedAdd, SourceNullifierDomain, noDuplicates, lockTimeFinal, activeAt,
@@ -199,14 +199,14 @@ example : ¬ SourceIronwoodBundle configured
 
 example : ¬ SourceBranchAuthorization .nu6_3
     { v5Continuation with ironwood := some ironwoodTwo } := by
-  simp [SourceBranchAuthorization, v5Continuation]
+  simp [SourceBranchAuthorization, SourceModernAuthorization, v5Continuation]
 
 -- H420 uses the serialised proof length of each pool's own action list.
 -- The differing 4992- and 7264-byte fields make a cross-pool count swap
 -- observable in the exported source context rule.
 example : SourceTransaction configured .nu6_3 420 900 v6UnequalBundles := by
   simp [SourceTransaction, SourceTransactionContext, SourceTransactionFormat,
-    SourceBranchAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
+    SourceBranchAuthorization, SourceModernAuthorization, SourceExpiry, SourceSaplingBalance, SourceOrchardBundle,
     SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
     SourceSaplingComponentBounds, SourceMoney, sourceValueOut, sourceShieldedIn, sourceSumMoney,
     sourceCheckedAdd, SourceNullifierDomain, noDuplicates, lockTimeFinal, activeAt,

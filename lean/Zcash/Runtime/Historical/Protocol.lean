@@ -165,19 +165,21 @@ private def actionBundle (json : Json) : Decode Zcash.Pools.Orchard.Historical.B
     proofLength := ← u32 (← required object "proofLength")
   }
 
-private def transaction (json : Json) : Decode Transaction := do
+/-- Decode the historical worker's transaction projection, not transaction bytes. -/
+def decodeTransactionProjection (json : Json) : Decode Transaction := do
   let object ← exactObject ["hash", "version", "overwintered", "versionGroupId", "expiryHeight", "rawSize", "lockTime", "inputs", "outputs", "joinSplits", "saplingBalance", "saplingSpends", "saplingCommitments"] json
     ["consensusBranchId", "authDigest", "orchard", "ironwood"]
   let version ← i32 (← required object "version")
+  let overwintered ← boolean (← required object "overwintered")
   let ironwood ← optionalField object "ironwood" (nullable actionBundle) none
-  if version != 6 && ironwood.isSome then
-    fail "only V6 transactions can carry an Ironwood bundle"
+  if ironwood.isSome && !(overwintered && version == 6) then
+    fail "only flagged V6 transactions can carry an Ironwood bundle"
   let outputs ← values output (← required object "outputs")
   if bound : outputs.length ≤ UInt32.size then
     pure {
       hash := ← hash32 (← required object "hash")
       version
-      overwintered := ← boolean (← required object "overwintered")
+      overwintered
       versionGroupId := ← u32 (← required object "versionGroupId")
       expiryHeight := ← u32 (← required object "expiryHeight")
       rawSize := ← natural (← required object "rawSize")
@@ -196,6 +198,51 @@ private def transaction (json : Json) : Decode Transaction := do
     }
   else fail "output indices exceed u32 domain"
 
+private theorem projectedField {json : Json} {fields optional : List String} {object : JObject}
+    {name : String} {field : Json} (opened : exactObject fields json optional = .ok object)
+    (found : required object name = .ok field) : json.getObjVal? name = .ok field := by
+  cases json <;> simp [exactObject, Json.getObj?, bind, Except.bind, Except.mapError,
+    pure, Except.pure, throw] at opened
+  case obj entries =>
+    split at opened
+    · simp [fail] at opened
+    · simp only [Except.ok.injEq] at opened
+      subst object
+      cases lookup : entries.get? name <;>
+        simp_all [required, Json.getObjVal?, pure, Except.pure, throw, fail]
+
+/-- A successful DTO decode retains both original header fields. Neither
+layout classification nor era admission changes the projected integer. -/
+theorem decodeTransactionProjection_preserves_version_header {json : Json} {tx : Transaction}
+    (decoded : decodeTransactionProjection json = .ok tx) :
+    (json.getObjVal? "version" >>= Json.getInt?) = .ok tx.version ∧
+      (json.getObjVal? "overwintered" >>= Json.getBool?) = .ok tx.overwintered := by
+  simp only [decodeTransactionProjection, bind, Except.bind] at decoded
+  split at decoded <;> try contradiction
+  rename_i object opened
+  split at decoded <;> try contradiction
+  rename_i rawField rawFound
+  split at decoded <;> try contradiction
+  rename_i raw rawDecoded
+  split at decoded <;> try contradiction
+  rename_i flagField flagFound
+  split at decoded <;> try contradiction
+  rename_i flag flagDecoded
+  repeat' (split at decoded <;> try contradiction)
+  simp only [pure, Except.pure, Except.ok.injEq] at decoded
+  subst tx
+  rw [projectedField opened rawFound, projectedField opened flagFound]
+  change rawField.getInt? = .ok raw ∧ flagField.getBool? = .ok flag
+  constructor
+  · cases evaluated : rawField.getInt? <;>
+      simp only [i32, integer, bind, Except.bind, Except.mapError, evaluated] at rawDecoded
+    · contradiction
+    · split at rawDecoded
+      · simp [fail] at rawDecoded
+      · simpa [pure, Except.pure] using rawDecoded
+  · simp only [boolean, Except.mapError] at flagDecoded
+    split at flagDecoded <;> simp_all
+
 private def block (json : Json) : Decode Block := do
   let object ← exactObject ["rawSha256", "hash", "parentHash", "version", "time", "nBits", "merkleRoot", "commitment", "rawSize", "transactions"] json
   pure {
@@ -208,7 +255,7 @@ private def block (json : Json) : Decode Block := do
     merkleRoot := ← hash32 (← required object "merkleRoot")
     commitment := ← hash32 (← required object "commitment")
     rawSize := ← natural (← required object "rawSize")
-    transactions := ← values transaction (← required object "transactions")
+    transactions := ← values decodeTransactionProjection (← required object "transactions")
   }
 
 private def genesis (json : Json) : Decode Genesis := do

@@ -137,11 +137,12 @@ theorem sourceNu7ShieldedBudget_global_implies_ironwoodBound (transactions : Lis
 encoding consequence that makes the explicit NU7 JoinSplit clause redundant
 for branch-well-formed modern transactions. -/
 theorem validBranch_v5_v6_noJoinSplits {branch : Nat} {transaction : Transaction}
-    (modern : transaction.version = 5 ∨ transaction.version = 6)
+    (modern : SourceModernAuthorization transaction)
     (wellFormed : validBranch branch transaction = true) : transaction.joinSplits = [] := by
+  have flagged := (usesModernAuthorization_iff_source transaction).mpr modern
   cases splits : transaction.joinSplits with
   | nil => rfl
   | cons joinSplit joinSplits =>
-      simp [validBranch, modern, splits] at wellFormed
+      simp [validBranch, flagged, splits] at wellFormed
 
 end Zcash.Upgrades.Historical

@@ -151,7 +151,7 @@ private def eraName : Era → String
   | .nu6_3 => "nu6-3" | .nu7 | .unsupportedNu7 => "nu7"
 
 private def formatName : Zcash.Transaction.Historical.Format → String
-  | .legacyV1V2 => "legacy"
+  | .legacy => "legacy"
   | .overwinteredV3 => "v3"
   | .overwinteredV4 => "v4"
   | .nu5 => "nu5"

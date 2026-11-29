@@ -5,10 +5,40 @@ import Zcash.Pools.Sapling
 import Zcash.Pools.Orchard.Historical
 namespace Zcash.Transaction.Historical
 
-/-- The projected signed version and group-ID policy, independent of the
-network upgrade that selects it. -/
+/-- The nonnegative lower 31 bits of the encoded header, before consensus admission. -/
+def SourceVersionField (raw : Int) : Prop := 0 ≤ raw ∧ raw < 2147483648
+
+/-- Serialization version on a supplied header field. Zero has a field
+interpretation but is not an admitted transaction version. -/
+def SourceEffectiveVersion (raw : Int) (overwintered : Bool) (effective : Int) : Prop :=
+  SourceVersionField raw ∧
+    match overwintered with
+    | false => min 2 raw = effective
+    | true => raw = effective
+
+/-- Derive the layout version without overwriting the raw header field used
+for serialization and identity. This does not check era or group admission. -/
+def effectiveVersion? (raw : Int) (overwintered : Bool) : Option Int :=
+  if 0 ≤ raw && raw < 2147483648 then
+    some (if overwintered || raw ≤ 2 then raw else 2)
+  else none
+
+theorem effectiveVersion_eq_some_iff (raw : Int) (overwintered : Bool) (effective : Int) :
+    effectiveVersion? raw overwintered = some effective ↔
+      SourceEffectiveVersion raw overwintered effective := by
+  by_cases nonnegative : 0 ≤ raw <;> by_cases inRange : raw < 2147483648 <;>
+    cases overwintered <;> simp [effectiveVersion?, SourceEffectiveVersion, SourceVersionField,
+      nonnegative, inRange, Int.min_comm (2 : Int) raw, Int.min_def]
+
+theorem effectiveVersion_eq_none_iff (raw : Int) (overwintered : Bool) :
+    effectiveVersion? raw overwintered = none ↔ ¬SourceVersionField raw := by
+  by_cases nonnegative : 0 ≤ raw <;> by_cases inRange : raw < 2147483648 <;>
+    simp [effectiveVersion?, SourceVersionField, nonnegative, inRange]
+
+/-- The two legacy layouts share one pre-Overwinter consensus policy,
+independent of any relay or standardness upper bound. -/
 inductive Format where
-  | legacyV1V2
+  | legacy
   | overwinteredV3
   | overwinteredV4
   | nu5
@@ -20,7 +50,7 @@ inductive Format where
 def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool)
     (group expiry : Nat) : Bool :=
   match format with
-  | .legacyV1V2 => !overwintered && (version = 1 || version = 2) && group = 0 && expiry = 0
+  | .legacy => !overwintered && 0 < version && version < 2147483648 && group = 0 && expiry = 0
   | .overwinteredV3 => overwintered && version = 3 && group = 0x03c48270
   | .overwinteredV4 => overwintered && version = 4 && group = 0x892f2085
   | .nu5 => overwintered && ((version = 4 && group = 0x892f2085) ||
@@ -31,11 +61,11 @@ def Format.acceptsVersion (format : Format) (version : Int) (overwintered : Bool
       (version = 6 && group = 0xd884b698))
 
 def Format.maxBytes : Format → Nat
-  | .legacyV1V2 | .overwinteredV3 => Zcash.Types.maxTransactionBytes
+  | .legacy | .overwinteredV3 => Zcash.Types.maxTransactionBytes
   | .overwinteredV4 | .nu5 | .nu6_3 | .nu7 => Zcash.Types.maxBlockBytes
 
 def Format.enforcesExpiry : Format → Bool
-  | .legacyV1V2 => false
+  | .legacy => false
   | _ => true
 
 def expiryHeightInRange (overwintered : Bool) (height : Nat) : Bool :=
@@ -66,6 +96,8 @@ this model. Authentication material remains in the raw block and is bound to
 per-job native receipts. -/
 structure Transaction where
   hash : Hash32
+  /-- Original lower-31-bit field, not the effective serialization version.
+  Admission checks the range because projections use an unbounded integer. -/
   version : Int
   overwintered : Bool
   versionGroupId : Nat
@@ -117,12 +149,26 @@ def shieldedOutputs (transaction : Transaction) : Bool :=
     Zcash.Pools.Orchard.Historical.hasOutputs transaction.orchard ||
     Zcash.Pools.Orchard.Historical.hasOutputs transaction.ironwood
 
+/-- The flagged formats with modern branch and authorization fields. Era and
+group-ID admission are checked separately by `validTransactionFormat`. -/
+abbrev SourceModernAuthorization (transaction : Transaction) : Prop :=
+  transaction.overwintered = true ∧ (transaction.version = 5 ∨ transaction.version = 6)
+
+@[inline] def Transaction.usesModernAuthorization (transaction : Transaction) : Bool :=
+  transaction.overwintered && (transaction.version == 5 || transaction.version == 6)
+
+theorem usesModernAuthorization_iff_source (transaction : Transaction) :
+    transaction.usesModernAuthorization = true ↔ SourceModernAuthorization transaction := by
+  simp [Transaction.usesModernAuthorization, SourceModernAuthorization]
+
 def validBranch (branch : Nat) (transaction : Transaction) : Bool :=
-  (transaction.version = 6 || transaction.ironwood.isNone) &&
-    if transaction.version = 5 ∨ transaction.version = 6 then
+  if transaction.usesModernAuthorization then
+    (transaction.version = 6 || transaction.ironwood.isNone) &&
       transaction.consensusBranchId = some branch &&
         transaction.authDigest.isSome && transaction.joinSplits.isEmpty
-    else transaction.consensusBranchId.isNone && transaction.authDigest.isNone && transaction.orchard.isNone
+  else
+    transaction.consensusBranchId.isNone && transaction.authDigest.isNone &&
+      transaction.orchard.isNone && transaction.ironwood.isNone
 
 /-- Transaction-local nullifier namespaces remain disjoint. Each present
 Action bundle contributes all its serialized nullifiers. -/
