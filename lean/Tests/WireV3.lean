@@ -12,6 +12,10 @@ private def exact (bytes : ByteArray) : Cursor := ⟨bytes, 0, bytes.size⟩
 private def v3Envelope : Array UInt8 := #[3, 0, 0, 0x80, 0x70, 0x82, 0xc4, 0x03]
 private def emptyV3 : ByteArray :=
   ⟨v3Envelope ++ #[0, 0, 0x34, 0x12, 0, 0, 0x78, 0x56, 0, 0, 0]⟩
+private def v4Envelope : Array UInt8 := #[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89]
+private def emptyV4 : ByteArray :=
+  ⟨v4Envelope ++ #[0, 0, 0x34, 0x12, 0, 0, 0x78, 0x56, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩
 private def v1 : ByteArray := ⟨#[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩
 private def effectiveV2 (word : Array UInt8) : ByteArray := ⟨word ++ #[0, 0, 0, 0, 0, 0, 0]⟩
 private def alias3 := effectiveV2 #[3, 0, 0, 0]
@@ -34,6 +38,16 @@ private def alias3 := effectiveV2 #[3, 0, 0, 0]
       view.authorization.isNone && V3.encode view.materialize == some emptyV3
   | _ => false
 
+#guard match Supported.decodeExact (exact emptyV4) with
+  | .ok (.v4 view) =>
+    view.version.original == 0x80000004 && view.groupId == 0x892f2085 &&
+      view.lockTime == 4660 && view.expiryHeight == 22136 && view.saplingBalance == 0 &&
+      view.span.stop == 29 && view.groupSpan == ⟨4, 8⟩ &&
+      view.expirySpan == ⟨14, 18⟩ && view.balanceSpan == ⟨18, 26⟩ &&
+      view.spends.isEmpty && view.saplingOutputs.isEmpty && view.joinSplits.isEmpty &&
+      view.authorization.isNone && view.bindingSig.isNone && V4.encode view.materialize == some emptyV4
+  | _ => false
+
 #guard match Supported.decodeExact (exact (emptyV3 ++ alias3)) with
   | .error .trailingBytes => true
   | _ => false
@@ -49,7 +63,7 @@ private def unsupported (bytes : Array UInt8) (word : UInt32) (group : Option UI
 #guard unsupported (v3Envelope.set! 0 2) 0x80000002 (some 0x03c48270)
 #guard unsupported #[3, 0, 0, 0x80, 0, 0, 0, 0] 0x80000003 (some 0)
 #guard unsupported (v3Envelope.set! 4 0x71) 0x80000003 (some 0x03c48271)
-#guard unsupported #[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89] 0x80000004 (some 0x892f2085)
+#guard unsupported (v4Envelope.set! 4 0x86) 0x80000004 (some 0x892f2086)
 #guard unsupported #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26] 0x80000005 (some 0x26a7270a)
 #guard unsupported #[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8] 0x80000006 (some 0xd884b698)
 
@@ -65,6 +79,13 @@ private def unsupported (bytes : Array UInt8) (word : UInt32) (group : Option UI
 #guard match Supported.decodeExact (exact ⟨v3Envelope⟩) with
   | .error (.v3 (.malformed .truncated)) => true
   | _ => false
+
+-- The V4 envelope is selected by the current union but V3's standalone reader
+-- must still refuse it before interpreting a body.
+#guard match Supported.decodeExact (exact ⟨v4Envelope⟩), V3.decodePrefix (exact ⟨v4Envelope⟩) with
+  | .error (.v4 (.malformed .truncated)), .error (.unsupported envelope) =>
+    envelope.version.original == 0x80000004 && envelope.groupId == some 0x892f2085
+  | _, _ => false
 
 -- All four-byte expiry words are structural; only the separate, height-scoped
 -- historical predicates implement timing admissibility.
@@ -124,29 +145,42 @@ private def oneJoinSplit : ByteArray :=
   | _, _, _ => false)
 
 private def header := Tests.WireV1BlockFixtures.header
-private def mixed : ByteArray := header ++ ⟨#[3]⟩ ++ v1 ++ alias3 ++ emptyV3
+private def mixedOld : ByteArray := header ++ ⟨#[3]⟩ ++ v1 ++ alias3 ++ emptyV3
+private def mixed : ByteArray := header ++ ⟨#[4]⟩ ++ v1 ++ alias3 ++ emptyV3 ++ emptyV4
 
-#guard match Zcash.Block.Supported.decodeExact (exact mixed) with
+-- The old three-way frame remains byte-identical through the expanded union.
+#guard match Zcash.Block.Supported.decodeExact (exact mixedOld) with
   | .ok block =>
     let start := header.size + 1
     match block.transactions with
     | [.legacy (.v1 first), .legacy (.effectiveV2 second), .v3 third] =>
       first.span == ⟨start, start + 10⟩ && second.span == ⟨start + 10, start + 21⟩ &&
         third.span == ⟨start + 21, start + 40⟩ && second.version.raw == 3 &&
+        Zcash.Block.Supported.encode (Zcash.Block.Supported.View.materialize block) == some mixedOld
+    | _ => false
+  | _ => false
+
+#guard match Zcash.Block.Supported.decodeExact (exact mixed) with
+  | .ok block =>
+    let start := header.size + 1
+    match block.transactions with
+    | [.legacy (.v1 first), .legacy (.effectiveV2 second), .v3 third, .v4 fourth] =>
+      first.span == ⟨start, start + 10⟩ && second.span == ⟨start + 10, start + 21⟩ &&
+        third.span == ⟨start + 21, start + 40⟩ && fourth.span == ⟨start + 40, start + 69⟩ &&
+        second.version.raw == 3 && fourth.saplingBalance == 0 &&
         Zcash.Block.Supported.encode (Zcash.Block.Supported.View.materialize block) == some mixed
     | _ => false
   | _ => false
 
-#guard match Zcash.Block.Supported.decodeExactWithBudget 2 (exact mixed) with
+#guard match Zcash.Block.Supported.decodeExactWithBudget 3 (exact mixed) with
   | .error .resourceRefused => true
   | _ => false
 
--- Report a complete unsupported envelope at the actual failing index, without
--- skipping a putative body; preserve truncation at that same index separately.
+-- A complete V4 envelope is selected at the actual failing ordinal, so a
+-- missing body remains a local malformed truncation rather than unsupported.
 #guard match Zcash.Block.Supported.decodeExact
-    (exact (header ++ ⟨#[2]⟩ ++ emptyV3 ++ ⟨#[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89]⟩)) with
-  | .error (.transaction 1 (.unsupported envelope)) =>
-    envelope.version.original == 0x80000004 && envelope.groupId == some 0x892f2085
+    (exact (header ++ ⟨#[2]⟩ ++ emptyV3 ++ ⟨v4Envelope⟩)) with
+  | .error (.transaction 1 (.v4 (.malformed .truncated))) => true
   | _ => false
 
 #guard match Zcash.Block.Supported.decodeExact

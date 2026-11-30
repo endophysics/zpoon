@@ -14,26 +14,36 @@ abbrev Digest := Zcash.Validation.Historical.LegacyProjection.Digest
 def sourceJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Sprout.JoinSplit
   | .legacy view => Zcash.Validation.Historical.LegacyProjection.sourceJoinSplits view
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit
+  | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.sourceFields
 
 /-- Retain Sprout public values using the named C++-compatible amount adapter. -/
 def nativeJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Sprout.JoinSplit
   | .legacy view => Zcash.Validation.Historical.LegacyProjection.nativeJoinSplits view
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit
+  | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields
 
-/-- Common projection for every selected representation.  The legacy and V3
-branches share the one record constructor; V3 takes its group and expiry from
-its own source fields rather than a branch or policy value. -/
+
+/-- Common projection for every selected representation. Legacy and V3 supply
+their established empty Sapling components; V4 supplies its signed balance,
+ordered spends, and ordered commitments directly from the source view. -/
 def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor)
     (view : Zcash.Transaction.Supported.View) (joinSplits : List Zcash.Pools.Sprout.JoinSplit)
     (bounded : view.outputs.length ≤ UInt32.size) : Transaction :=
   match view with
   | .legacy body =>
       Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor body.version 0 0
-        body.lockTime body.inputs body.outputs joinSplits
+        body.lockTime body.inputs body.outputs joinSplits 0 [] []
           (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded)
   | .v3 body =>
       Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor body.version
+        body.groupId.toNat body.expiryHeight.toNat body.lockTime body.inputs body.outputs joinSplits 0 [] []
+          (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded)
+  | .v4 body =>
+      Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor body.version
         body.groupId.toNat body.expiryHeight.toNat body.lockTime body.inputs body.outputs joinSplits
+          body.saplingBalance
+          (body.spends.map fun spend => ⟨spend.anchor, spend.nullifier⟩)
+          (body.saplingOutputs.map fun output => output.cmu)
           (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded)
 
 /-- Historical fields with raw Sprout public values interpreted as unsigned
@@ -52,6 +62,9 @@ native-compatible amounts agree.  It is not imposed by parsing. -/
 def AmountsWithin (maxMoney : Nat) : Zcash.Transaction.Supported.View → Prop
   | .legacy view => Zcash.Validation.Historical.LegacyProjection.AmountsWithin maxMoney view
   | .v3 view =>
+      ∀ joinSplit ∈ view.joinSplits,
+        joinSplit.vpubOld.toNat ≤ maxMoney ∧ joinSplit.vpubNew.toNat ≤ maxMoney
+  | .v4 view =>
       ∀ joinSplit ∈ view.joinSplits,
         joinSplit.vpubOld.toNat ≤ maxMoney ∧ joinSplit.vpubNew.toNat ≤ maxMoney
 

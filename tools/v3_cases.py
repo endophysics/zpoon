@@ -161,7 +161,7 @@ def _synthetic(first: Json, second: Json) -> list[Json]:
 
 
 def dispatch_matrix() -> list[Json]:
-    """Pure envelope cases for the Lean dispatch tests; never supplied to native parsing."""
+    """Literal envelope cases for the current supported union; no native body parsing."""
     def record(identifier: str, envelope: bytes, outcome: str) -> Json:
         return {"id": identifier, "envelopeHex": envelope.hex(), "expected": outcome}
 
@@ -171,6 +171,7 @@ def dispatch_matrix() -> list[Json]:
         record("unflagged-v1", (1).to_bytes(4, "little"), "legacy-v1"),
         record("unflagged-v2", (2).to_bytes(4, "little"), "effective-v2"),
         record("unflagged-v3", (3).to_bytes(4, "little"), "effective-v2"),
+        record("unflagged-v4", (4).to_bytes(4, "little"), "effective-v2"),
         record("unflagged-max", (0x7FFFFFFF).to_bytes(4, "little"), "effective-v2"),
         record("flagged-v3-missing-group", V3_RAW_WORD.to_bytes(4, "little"), "group-truncated"),
         record("flagged-v3-partial-group", V3_RAW_WORD.to_bytes(4, "little") + b"\x70\x82", "group-truncated"),
@@ -178,7 +179,15 @@ def dispatch_matrix() -> list[Json]:
         record("flagged-v3-wrong-group", V3_RAW_WORD.to_bytes(4, "little") + (V3_GROUP_ID ^ 1).to_bytes(4, "little"), "unsupported"),
         record("flagged-v3-zero-group", V3_RAW_WORD.to_bytes(4, "little") + (0).to_bytes(4, "little"), "unsupported"),
         record("flagged-v1", (0x80000001).to_bytes(4, "little") + V3_GROUP_ID.to_bytes(4, "little"), "unsupported"),
-        record("flagged-v4", (0x80000004).to_bytes(4, "little") + V4_GROUP_ID.to_bytes(4, "little"), "unsupported"),
+        record("flagged-v4", (0x80000004).to_bytes(4, "little") + V4_GROUP_ID.to_bytes(4, "little"), "v4"),
+        record("flagged-v4-zero-group", bytes.fromhex("0400008000000000"), "unsupported"),
+        record("flagged-v4-wrong-group", bytes.fromhex("0400008084202f89"), "unsupported"),
+        record("flagged-v4-v3-group", bytes.fromhex("040000807082c403"), "unsupported"),
+        record("flagged-v3-v4-group", bytes.fromhex("0300008085202f89"), "unsupported"),
+        record("flagged-v4-missing-group", bytes.fromhex("04000080"), "group-truncated"),
+        record("flagged-v4-partial-group", bytes.fromhex("0400008085202f"), "group-truncated"),
+        record("flagged-v5", bytes.fromhex("050000800a27a726"), "unsupported"),
+        record("flagged-v6", bytes.fromhex("0600008098b684d8"), "unsupported"),
     ]
 
 

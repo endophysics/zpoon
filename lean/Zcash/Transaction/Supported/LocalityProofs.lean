@@ -1,5 +1,6 @@
 import Zcash.Transaction.Supported.Proofs
 import Zcash.Transaction.V3.LocalityProofs
+import Zcash.Transaction.V4.LocalityProofs
 
 namespace Zcash.Transaction.Supported
 
@@ -18,6 +19,8 @@ theorem ViewWireSpec.replace_source (source : ViewWireSpec cursor view next)
     exact (show Legacy.ViewWireSpec cursor body next from source).replace_source frame
   | v3 body =>
     exact (show V3.ViewWireSpec cursor body next from source).replace_source frame
+  | v4 body =>
+    exact (show V4.ViewWireSpec cursor body next from source).replace_source frame
 
 theorem ViewWireSpec.materialize_replace_source (source : ViewWireSpec cursor view next)
     (frame : cursor.Replacement next replacement) :
@@ -29,6 +32,9 @@ theorem ViewWireSpec.materialize_replace_source (source : ViewWireSpec cursor vi
   | v3 body =>
     exact congrArg Value.v3
       ((show V3.ViewWireSpec cursor body next from source).materialize_replace_source frame)
+  | v4 body =>
+    exact congrArg Value.v4
+      ((show V4.ViewWireSpec cursor body next from source).materialize_replace_source frame)
 
 theorem decodePrefix_locality (decoded : decodePrefix cursor = .ok (view, next))
     (frame : cursor.Replacement next replacement) :

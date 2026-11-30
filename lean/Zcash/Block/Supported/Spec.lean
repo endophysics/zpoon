@@ -26,6 +26,26 @@ frame, rather than from a caller-supplied transaction extent. -/
 def Occurs (raw : ByteArray) (index : Nat) (span : Span) : Prop :=
   Framing.Occurs Transaction.Supported.ViewWireSpec Transaction.Supported.View.span raw index span
 
+/-- A current-union transaction that belongs to the pre-V4 component.  The
+witness preserves whether it came from the legacy grammar or the V3 grammar. -/
+def OldComponent : Transaction.Supported.View → Prop
+  | .legacy _ => True
+  | .v3 _ => True
+  | .v4 _ => False
+
+/-- The exact source relation for one old component.  It deliberately reuses
+the retained legacy and V3 grammars instead of recreating an archived union. -/
+def OldComponentWireSpec (cursor : Cursor) (view : Transaction.Supported.View)
+    (next : Cursor) : Prop :=
+  match view with
+  | .legacy body => Transaction.Legacy.ViewWireSpec cursor body next
+  | .v3 body => Transaction.V3.ViewWireSpec cursor body next
+  | .v4 _ => False
+
+/-- A generic Framing block made exclusively from retained pre-V4 components. -/
+abbrev OldViewWireSpec : Cursor → View → Cursor → Prop :=
+  Framing.WireSpec OldComponentWireSpec
+
 /-- Embed the old unflagged union without moving its frame or fields. -/
 def View.fromLegacy (view : Legacy.View) : View :=
   view.mapElements Transaction.Supported.View.legacy
@@ -33,12 +53,32 @@ def View.fromLegacy (view : Legacy.View) : View :=
 def Value.fromLegacy (value : Legacy.Value) : Value :=
   value.mapElements Transaction.Supported.Value.legacy
 
-/-- Both legacy bodies remain semantic subsets of the supported union. -/
+/-- Each selected transaction grammar embeds without moving any block frame. -/
 def View.fromV1 (view : V1.View) : View :=
-  View.fromLegacy (Legacy.View.fromV1 view)
+  view.mapElements Transaction.Supported.View.fromV1
 
 def Value.fromV1 (value : V1.Value) : Value :=
-  Value.fromLegacy (Legacy.Value.fromV1 value)
+  value.mapElements Transaction.Supported.Value.fromV1
+
+def View.fromEffectiveV2
+    (view : Framing.View Zcash.Transaction.EffectiveV2.View) : View :=
+  view.mapElements Transaction.Supported.View.fromEffectiveV2
+
+def Value.fromEffectiveV2
+    (value : Framing.Value Zcash.Transaction.EffectiveV2.Value) : Value :=
+  value.mapElements Transaction.Supported.Value.fromEffectiveV2
+
+def View.fromV3 (view : Framing.View Zcash.Transaction.V3.View) : View :=
+  view.mapElements Transaction.Supported.View.fromV3
+
+def Value.fromV3 (value : Framing.Value Zcash.Transaction.V3.Value) : Value :=
+  value.mapElements Transaction.Supported.Value.fromV3
+
+def View.fromV4 (view : Framing.View Zcash.Transaction.V4.View) : View :=
+  view.mapElements Transaction.Supported.View.fromV4
+
+def Value.fromV4 (value : Framing.Value Zcash.Transaction.V4.Value) : Value :=
+  value.mapElements Transaction.Supported.Value.fromV4
 
 
 end Zcash.Block.Supported

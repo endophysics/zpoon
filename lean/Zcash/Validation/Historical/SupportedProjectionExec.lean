@@ -12,9 +12,9 @@ inductive Error where
   | nativeMismatch
   deriving DecidableEq, Repr
 
-/-- Derive a historical record and exact selected-format source view.  The
-returned record is constructed in Lean with the explicit C++-compatible Sprout
-amount interpretation. -/
+/-- Derive a historical record and exact selected-format source view. The
+record is constructed in Lean with the explicit C++-compatible Sprout amount
+interpretation and V4's direct signed Sapling components. -/
 def decodeExact (digest : Digest) (cursor : Cursor) :
     Except Error (Transaction × Zcash.Transaction.Supported.View) := do
   let view ← (Zcash.Transaction.Supported.decodeExact cursor).mapError Error.wire

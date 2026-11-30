@@ -1,4 +1,5 @@
 import Zcash.Pools.Sprout.Wire.Proofs
+import Zcash.Pools.Sprout.Groth16Wire.Proofs
 import Zcash.Transaction.Supported.Proofs
 import Zcash.Validation.Historical.SupportedProjectionExec
 import Zcash.Validation.Historical.LegacyProjectionProofs
@@ -87,6 +88,121 @@ theorem v3_fields_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
   rcases source with ⟨_, bounded, rfl⟩
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Embedding either V1 or effective-V2 into the supported union leaves its
+native-compatible historical projection unchanged. -/
+theorem legacy_fields_preserved (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.Legacy.View)
+    (bounded : (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size) :
+    fields digest cursor (.legacy view) bounded =
+      Zcash.Validation.Historical.LegacyProjection.fields digest cursor view
+        (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := by
+  cases view <;> rfl
+
+/-- The same V1/effective-V2 embedding leaves the unsigned-source historical
+projection unchanged. -/
+theorem legacy_sourceFields_preserved (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.Legacy.View)
+    (bounded : (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size) :
+    sourceFields digest cursor (.legacy view) bounded =
+      Zcash.Validation.Historical.LegacyProjection.sourceFields digest cursor view
+        (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := by
+  cases view <;> rfl
+
+/-- V3's native-compatible branch remains the pre-V4 component construction,
+with its established empty Sapling components. -/
+theorem v3_fields_preserved (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.V3.View)
+    (bounded : (Zcash.Transaction.Supported.View.v3 view).outputs.length ≤ UInt32.size) :
+    fields digest cursor (.v3 view) bounded =
+      Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor view.version
+        view.groupId.toNat view.expiryHeight.toNat view.lockTime view.inputs view.outputs
+        (view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit)
+        0 [] [] (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := rfl
+
+/-- V3's unsigned-source branch likewise retains its established component
+construction, differing only in the named Sprout amount adapter. -/
+theorem v3_sourceFields_preserved (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.V3.View)
+    (bounded : (Zcash.Transaction.Supported.View.v3 view).outputs.length ≤ UInt32.size) :
+    sourceFields digest cursor (.v3 view) bounded =
+      Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor view.version
+        view.groupId.toNat view.expiryHeight.toNat view.lockTime view.inputs view.outputs
+        (view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit)
+        0 [] [] (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := rfl
+
+/-- The V1 and effective-V2 selected branches retain the empty Sapling
+components established by the common constructor. -/
+theorem legacy_fields_sapling_defaults {digest : Digest} {cursor : Cursor}
+    {tx : Transaction} {view : Zcash.Transaction.Legacy.View}
+    (source : DerivedFrom digest cursor tx (.legacy view)) :
+    tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- V3's pre-Sapling record projection keeps the original empty Sapling
+components while retaining its group and expiry source fields. -/
+theorem v3_sapling_defaults {digest : Digest} {cursor : Cursor}
+    {tx : Transaction} {view : Zcash.Transaction.V3.View}
+    (source : DerivedFrom digest cursor tx (.v3 view)) :
+    tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- The unsigned-source V1/effective-V2 projection has the same established
+empty Sapling components. -/
+theorem legacy_sourceFields_sapling_defaults {digest : Digest} {cursor : Cursor}
+    {tx : Transaction} {view : Zcash.Transaction.Legacy.View}
+    (source : SourceAmountDerivedFrom digest cursor tx (.legacy view)) :
+    tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- V3's unsigned-source projection also preserves the empty Sapling
+components established before V4. -/
+theorem v3_sourceFields_sapling_defaults {digest : Digest} {cursor : Cursor}
+    {tx : Transaction} {view : Zcash.Transaction.V3.View}
+    (source : SourceAmountDerivedFrom digest cursor tx (.v3 view)) :
+    tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- V4's native-compatible projection retains every consensus-relevant
+transparent, Sprout, and Sapling component directly from its source view. -/
+theorem v4_fields_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
+    {view : Zcash.Transaction.V4.View}
+    (source : DerivedFrom digest cursor tx (.v4 view)) :
+    tx.version = Int.ofNat view.version.raw ∧ tx.overwintered = view.version.overwintered ∧
+      tx.versionGroupId = view.groupId.toNat ∧ tx.expiryHeight = view.expiryHeight.toNat ∧
+      tx.lockTime = view.lockTime.toNat ∧
+      tx.inputs = (view.inputs.map fun input =>
+        { point := input.previousOutput
+          sequence := input.sequence.toNat
+          scriptSig := input.scriptSig.extract cursor.bytes }) ∧
+      tx.outputs = (view.outputs.map fun output =>
+        { value := output.value
+          scriptPubKey := output.scriptPubKey.extract cursor.bytes }) ∧
+      tx.joinSplits = view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields ∧
+      tx.saplingBalance = view.saplingBalance ∧
+      tx.saplingSpends = view.spends.map (fun spend => ⟨spend.anchor, spend.nullifier⟩) ∧
+      tx.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) ∧
+      tx.consensusBranchId = none ∧ tx.authDigest = none ∧
+      tx.orchard = none ∧ tx.ironwood = none := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The V4 unsigned-source record differs from the native-compatible record
+only in its explicitly named Groth16 Sprout amount adapter. Its signed Sapling
+balance is retained directly in both projections. -/
+theorem v4_source_fields_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
+    {view : Zcash.Transaction.V4.View}
+    (source : SourceAmountDerivedFrom digest cursor tx (.v4 view)) :
+    tx.joinSplits = view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.sourceFields ∧
+      tx.saplingBalance = view.saplingBalance ∧
+      tx.saplingSpends = view.spends.map (fun spend => ⟨spend.anchor, spend.nullifier⟩) ∧
+      tx.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Each retained raw public value agrees with the named C++-compatible amount
 only under an explicit unsigned source-money premise. -/
 theorem sourceJoinSplits_eq_nativeJoinSplits (maxMoney : Nat)
@@ -113,6 +229,21 @@ theorem sourceJoinSplits_eq_nativeJoinSplits (maxMoney : Nat)
         Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit,
         Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit] using
         Zcash.Pools.Sprout.Wire.sourceFields_eq_nativeFields_of_monetary
+          (Int.ofNat maxMoney) maximumBelowSignInt joinSplit oldMoney newMoney
+  | v4 body =>
+      apply List.map_congr_left
+      intro joinSplit member
+      obtain ⟨oldBound, newBound⟩ := within joinSplit member
+      have maximumBelowSignInt : (Int.ofNat maxMoney) < 9_223_372_036_854_775_808 := by
+        exact Int.ofNat_lt.2 maximumBelowSign
+      have oldMoney : Zcash.Pools.Sprout.Groth16Wire.sourceMonetary (Int.ofNat maxMoney)
+          joinSplit.vpubOld = true := by
+        exact decide_eq_true (Int.ofNat_le.2 oldBound)
+      have newMoney : Zcash.Pools.Sprout.Groth16Wire.sourceMonetary (Int.ofNat maxMoney)
+          joinSplit.vpubNew = true := by
+        exact decide_eq_true (Int.ofNat_le.2 newBound)
+      simpa [sourceJoinSplits, nativeJoinSplits] using
+        Zcash.Pools.Sprout.Groth16Wire.sourceFields_eq_nativeFields_of_monetary
           (Int.ofNat maxMoney) maximumBelowSignInt joinSplit oldMoney newMoney
 
 /-- Under the source-money premise, the complete unsigned source record equals

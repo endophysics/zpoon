@@ -69,6 +69,24 @@ theorem original_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
     rw [wire.cursor_eq, wire.start_eq, wire.stop_eq]
   · simp [fields, fieldsWithJoinSplits, originalBytes, Nat.min_eq_left valid.2]
 
+/-- The V1 and effective-V2 layouts retain their historical empty Sapling
+components in the native-compatible projection. -/
+theorem fields_sapling_defaults (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.Legacy.View) (bounded : view.outputs.length ≤ UInt32.size) :
+    (fields digest cursor view bounded).saplingBalance = 0 ∧
+      (fields digest cursor view bounded).saplingSpends = [] ∧
+      (fields digest cursor view bounded).saplingCommitments = [] := by
+  cases view <;> exact ⟨rfl, rfl, rfl⟩
+
+/-- The unsigned-source legacy projection keeps the same empty Sapling
+components as the native-compatible one. -/
+theorem sourceFields_sapling_defaults (digest : Digest) (cursor : Cursor)
+    (view : Zcash.Transaction.Legacy.View) (bounded : view.outputs.length ≤ UInt32.size) :
+    (sourceFields digest cursor view bounded).saplingBalance = 0 ∧
+      (sourceFields digest cursor view bounded).saplingSpends = [] ∧
+      (sourceFields digest cursor view bounded).saplingCommitments = [] := by
+  cases view <;> exact ⟨rfl, rfl, rfl⟩
+
 /-- Each retained raw public value is equal to the C++ signed amount only below
 the sign bit. The premise is the unsigned source-money predicate, not a parser
 restriction or a claim about malformed records. -/

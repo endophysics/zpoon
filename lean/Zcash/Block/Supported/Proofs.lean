@@ -126,6 +126,55 @@ theorem ViewWireSpec.fromLegacy {legacy : Legacy.View}
     ViewWireSpec cursor (View.fromLegacy legacy) next :=
   Framing.WireSpec.map_elements wire Transaction.Supported.View.legacy (fun source => source)
 
+theorem OldComponentWireSpec.toSupported {first last : Cursor}
+    {transaction : Transaction.Supported.View}
+    (source : OldComponentWireSpec first transaction last) :
+    Transaction.Supported.ViewWireSpec first transaction last := by
+  cases transaction with
+  | legacy body => exact source
+  | v3 body => exact source
+  | v4 body => exact False.elim source
+
+theorem OldComponentWireSpec.component {first last : Cursor}
+    {transaction : Transaction.Supported.View}
+    (source : OldComponentWireSpec first transaction last) :
+    OldComponent transaction := by
+  cases transaction <;> simp [OldComponentWireSpec, OldComponent] at source ⊢
+
+private theorem oldSteps_toSupported {count : Nat} {first last : Cursor}
+    {transactions : List Transaction.Supported.View}
+    (steps : Steps OldComponentWireSpec count first transactions last) :
+    Steps Transaction.Supported.ViewWireSpec count first transactions last := by
+  induction steps with
+  | nil => exact .nil _
+  | cons source _ tail => exact .cons source.toSupported tail
+
+private theorem oldSteps_components {count : Nat} {first last : Cursor}
+    {transactions : List Transaction.Supported.View}
+    (steps : Steps OldComponentWireSpec count first transactions last) :
+    ∀ transaction ∈ transactions, OldComponent transaction := by
+  induction steps with
+  | nil => simp
+  | cons source _ tail =>
+    intro transaction member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact source.component
+    · exact tail transaction rest
+
+/-- A mixed Legacy/V3 Framing derivation is itself a current block derivation
+with exactly the same header, count, indexed transaction coordinates, endpoint,
+and view fields; each retained transaction exposes its old-component witness. -/
+theorem ViewWireSpec.fromOldComponents {old : View}
+    (wire : OldViewWireSpec cursor old next) :
+    ViewWireSpec cursor old next ∧
+      ∀ transaction ∈ old.transactions, OldComponent transaction := by
+  rcases wire with ⟨cursorEq, startEq, stopEq, afterHeader, header,
+    ⟨count, afterCount, countWire, length, steps⟩, countSpan⟩
+  exact ⟨⟨cursorEq, startEq, stopEq, afterHeader, header,
+    ⟨count, afterCount, countWire, length, oldSteps_toSupported steps⟩, countSpan⟩,
+    oldSteps_components steps⟩
+
+
 theorem decodePrefix_includesLegacy {legacy : Legacy.View}
     (parsed : Legacy.decodePrefix cursor = .ok (legacy, next)) :
     decodePrefix cursor = .ok (View.fromLegacy legacy, next) :=
@@ -145,29 +194,74 @@ theorem materialize_fromLegacy (view : Legacy.View) :
     Framing.View.materialize, Framing.View.mapElements, Framing.Value.mapElements,
     List.map_map, Function.comp_def, Transaction.Supported.View.materialize]
 
-/-- The all-V1 frame is retained through both union embeddings. -/
+/-- Each historical transaction grammar contributes its exact framing steps to
+the current block relation without a separately archived block union. -/
 theorem ViewWireSpec.fromV1 {v1 : V1.View} (wire : V1.ViewWireSpec cursor v1 next) :
-    ViewWireSpec cursor (View.fromV1 v1) next := by
-  apply ViewWireSpec.fromLegacy
-  exact Legacy.ViewWireSpec.fromV1 wire
+    ViewWireSpec cursor (View.fromV1 v1) next :=
+  Framing.WireSpec.map_elements wire Transaction.Supported.View.fromV1
+    (fun source => Transaction.Supported.ViewWireSpec.fromV1 source)
 
 theorem decodePrefix_includesV1 {v1 : V1.View}
     (parsed : V1.decodePrefix cursor = .ok (v1, next)) :
     decodePrefix cursor = .ok (View.fromV1 v1, next) :=
-  (decodePrefix_view_iff _ _ _).2 (ViewWireSpec.fromV1 ((V1.decodePrefix_view_iff _ _ _).1 parsed))
+  (decodePrefix_view_iff _ _ _).2
+    (ViewWireSpec.fromV1 ((V1.decodePrefix_view_iff _ _ _).1 parsed))
 
 theorem decodeExact_includesV1 {v1 : V1.View} (parsed : V1.decodeExact cursor = .ok v1) :
     decodeExact cursor = .ok (View.fromV1 v1) :=
-  (decodeExact_view_iff _ _).2 (ViewWireSpec.fromV1 ((V1.decodeExact_view_iff _ _).1 parsed))
+  (decodeExact_view_iff _ _).2
+    (ViewWireSpec.fromV1 ((V1.decodeExact_view_iff _ _).1 parsed))
 
+theorem ViewWireSpec.fromEffectiveV2
+    {effectiveV2 : Framing.View Zcash.Transaction.EffectiveV2.View}
+    (wire : Framing.WireSpec Zcash.Transaction.EffectiveV2.ViewWireSpec cursor effectiveV2 next) :
+    ViewWireSpec cursor (View.fromEffectiveV2 effectiveV2) next :=
+  Framing.WireSpec.map_elements wire Transaction.Supported.View.fromEffectiveV2
+    (fun source => Transaction.Supported.ViewWireSpec.fromEffectiveV2 source)
+
+theorem ViewWireSpec.fromV3 {v3 : Framing.View Zcash.Transaction.V3.View}
+    (wire : Framing.WireSpec Zcash.Transaction.V3.ViewWireSpec cursor v3 next) :
+    ViewWireSpec cursor (View.fromV3 v3) next :=
+  Framing.WireSpec.map_elements wire Transaction.Supported.View.fromV3
+    (fun source => Transaction.Supported.ViewWireSpec.fromV3 source)
+
+theorem ViewWireSpec.fromV4 {v4 : Framing.View Zcash.Transaction.V4.View}
+    (wire : Framing.WireSpec Zcash.Transaction.V4.ViewWireSpec cursor v4 next) :
+    ViewWireSpec cursor (View.fromV4 v4) next :=
+  Framing.WireSpec.map_elements wire Transaction.Supported.View.fromV4
+    (fun source => Transaction.Supported.ViewWireSpec.fromV4 source)
+
+
+/-- Materialization changes only the branch injection, retaining headers,
+counts, transaction order, and each transaction's opaque source fields. -/
 theorem materialize_fromV1 (view : V1.View) :
     View.materialize (View.fromV1 view) = Value.fromV1 (V1.View.materialize view) := by
-  calc
-    View.materialize (View.fromV1 view) =
-        Value.fromLegacy (Legacy.View.materialize (Legacy.View.fromV1 view)) :=
-      materialize_fromLegacy _
-    _ = Value.fromLegacy (Legacy.Value.fromV1 (V1.View.materialize view)) :=
-      congrArg Value.fromLegacy (Legacy.materialize_fromV1 view)
+  simp [Zcash.Block.V1.View.materialize, View.materialize, View.fromV1, Value.fromV1,
+    Framing.View.materialize, Framing.View.mapElements, Framing.Value.mapElements, List.map_map,
+    Function.comp_def, Transaction.Supported.View.materialize_fromV1]
+
+theorem materialize_fromEffectiveV2
+    (view : Framing.View Zcash.Transaction.EffectiveV2.View) :
+    View.materialize (View.fromEffectiveV2 view) =
+      Value.fromEffectiveV2
+        (Framing.View.materialize Zcash.Transaction.EffectiveV2.View.materialize view) := by
+  simp [View.materialize, View.fromEffectiveV2, Value.fromEffectiveV2, Framing.View.materialize,
+    Framing.View.mapElements, Framing.Value.mapElements, List.map_map, Function.comp_def,
+    Transaction.Supported.View.materialize_fromEffectiveV2]
+
+theorem materialize_fromV3 (view : Framing.View Zcash.Transaction.V3.View) :
+    View.materialize (View.fromV3 view) =
+      Value.fromV3 (Framing.View.materialize Zcash.Transaction.V3.View.materialize view) := by
+  simp [View.materialize, View.fromV3, Value.fromV3, Framing.View.materialize,
+    Framing.View.mapElements, Framing.Value.mapElements, List.map_map, Function.comp_def,
+    Transaction.Supported.View.materialize_fromV3]
+
+theorem materialize_fromV4 (view : Framing.View Zcash.Transaction.V4.View) :
+    View.materialize (View.fromV4 view) =
+      Value.fromV4 (Framing.View.materialize Zcash.Transaction.V4.View.materialize view) := by
+  simp [View.materialize, View.fromV4, Value.fromV4, Framing.View.materialize,
+    Framing.View.mapElements, Framing.Value.mapElements, List.map_map, Function.comp_def,
+    Transaction.Supported.View.materialize_fromV4]
 
 
 end Zcash.Block.Supported

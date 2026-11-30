@@ -3,6 +3,7 @@ import Zcash.Transaction.EffectiveV2.Spec
 import Zcash.Transaction.Legacy.Spec
 import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.V3.Spec
+import Zcash.Transaction.V4.Spec
 
 namespace Zcash.Transaction.Supported
 
@@ -13,6 +14,7 @@ inductive BodyFormat where
   | v1
   | effectiveV2
   | v3
+  | v4
   deriving DecidableEq, Repr
 
 /-- A complete envelope selects a supported body only with its retained original
@@ -22,6 +24,7 @@ def BodyFormat.Source (format : BodyFormat) (envelope : Envelope.Value) : Prop :
   | .v1 => envelope.groupId = none ∧ V1.SelectsV1 envelope.version
   | .effectiveV2 => envelope.groupId = none ∧ EffectiveV2.SelectsEffectiveV2 envelope.version
   | .v3 => ∃ groupId, envelope.groupId = some groupId ∧ V3.SelectsV3 envelope.version groupId
+  | .v4 => ∃ groupId, envelope.groupId = some groupId ∧ V4.SelectsV4 envelope.version groupId
 
 instance (format : BodyFormat) (envelope : Envelope.Value) : Decidable (format.Source envelope) := by
   cases format <;> unfold BodyFormat.Source <;> infer_instance
@@ -30,11 +33,13 @@ instance (format : BodyFormat) (envelope : Envelope.Value) : Decidable (format.S
 inductive View where
   | legacy (body : Legacy.View)
   | v3 (body : V3.View)
+  | v4 (body : V4.View)
   deriving DecidableEq
 
 inductive Value where
   | legacy (body : Legacy.Value)
   | v3 (body : V3.Value)
+  | v4 (body : V4.Value)
   deriving DecidableEq
 
 /-- Envelope parsing, unsupported complete envelopes, and selected body failures
@@ -45,6 +50,7 @@ inductive Error where
   | v1 (error : V1.Error)
   | effectiveV2 (error : EffectiveV2.Error)
   | v3 (error : V3.Error)
+  | v4 (error : V4.Error)
   | trailingBytes
   deriving DecidableEq, Repr
 
@@ -53,34 +59,42 @@ namespace View
 def cursor : View → Cursor
   | .legacy body => body.cursor
   | .v3 body => body.cursor
+  | .v4 body => body.cursor
 
 def span : View → Span
   | .legacy body => body.span
   | .v3 body => body.span
+  | .v4 body => body.span
 
 def version : View → VersionWord.Word
   | .legacy body => body.version
   | .v3 body => body.version
+  | .v4 body => body.version
 
 def groupId : View → Option UInt32
   | .legacy _ => none
   | .v3 body => some body.groupId
+  | .v4 body => some body.groupId
 
 def expiryHeight : View → Option UInt32
   | .legacy _ => none
   | .v3 body => some body.expiryHeight
+  | .v4 body => some body.expiryHeight
 
 def inputs : View → List Transparent.Wire.InputView
   | .legacy body => body.inputs
   | .v3 body => body.inputs
+  | .v4 body => body.inputs
 
 def outputs : View → List Transparent.Wire.OutputView
   | .legacy body => body.outputs
   | .v3 body => body.outputs
+  | .v4 body => body.outputs
 
 def lockTime : View → UInt32
   | .legacy body => body.lockTime
   | .v3 body => body.lockTime
+  | .v4 body => body.lockTime
 
 def next (view : View) : Cursor := { view.cursor with position := view.span.stop }
 
@@ -88,6 +102,7 @@ def withCursor (view : View) (replacement : Cursor) : View :=
   match view with
   | .legacy body => .legacy (body.withCursor replacement)
   | .v3 body => .v3 (body.replaceSource replacement)
+  | .v4 body => .v4 (body.replaceSource replacement)
 
 def replaceSource (view : View) (bytes : ByteArray) (limit : Nat) : View :=
   view.withCursor { view.cursor with bytes, limit }
@@ -95,20 +110,39 @@ def replaceSource (view : View) (bytes : ByteArray) (limit : Nat) : View :=
 def materialize : View → Value
   | .legacy body => .legacy body.materialize
   | .v3 body => .v3 body.materialize
+  | .v4 body => .v4 body.materialize
 
 @[simp] theorem withCursor_cursor (view : View) (replacement : Cursor) :
     (view.withCursor replacement).cursor = replacement := by
   cases view with
   | legacy body => exact Legacy.View.withCursor_cursor body replacement
   | v3 body => rfl
+  | v4 body => rfl
 
 @[simp] theorem withCursor_span (view : View) (replacement : Cursor) :
     (view.withCursor replacement).span = view.span := by
   cases view with
   | legacy body => exact Legacy.View.withCursor_span body replacement
   | v3 body => rfl
+  | v4 body => rfl
 
 end View
+
+def View.fromV1 (view : V1.View) : View := .legacy (.v1 view)
+
+def View.fromEffectiveV2 (view : EffectiveV2.View) : View := .legacy (.effectiveV2 view)
+
+def View.fromV3 (view : V3.View) : View := .v3 view
+
+def View.fromV4 (view : V4.View) : View := .v4 view
+
+def Value.fromV1 (value : V1.Value) : Value := .legacy (.v1 value)
+
+def Value.fromEffectiveV2 (value : EffectiveV2.Value) : Value := .legacy (.effectiveV2 value)
+
+def Value.fromV3 (value : V3.Value) : Value := .v3 value
+
+def Value.fromV4 (value : V4.Value) : Value := .v4 value
 
 /-- This union has no independent native parser relation: it is exactly the
 source relation of the selected body. -/
@@ -116,6 +150,7 @@ def ViewWireSpec (cursor : Cursor) (view : View) (next : Cursor) : Prop :=
   match view with
   | .legacy body => Legacy.ViewWireSpec cursor body next
   | .v3 body => V3.ViewWireSpec cursor body next
+  | .v4 body => V4.ViewWireSpec cursor body next
 
 def WireSpec (cursor : Cursor) (value : Value) (next : Cursor) : Prop :=
   ∃ view, ViewWireSpec cursor view next ∧ view.materialize = value
@@ -123,6 +158,7 @@ def WireSpec (cursor : Cursor) (value : Value) (next : Cursor) : Prop :=
 def Value.WellFormed : Value → Prop
   | .legacy body => body.WellFormed
   | .v3 body => body.WellFormed
+  | .v4 body => body.WellFormed
 
 instance (value : Value) : Decidable value.WellFormed := by
   cases value <;> unfold Value.WellFormed <;> infer_instance

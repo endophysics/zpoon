@@ -1,6 +1,7 @@
 import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.V3.LocalityProofs
+import Zcash.Transaction.Supported.LocalityProofs
 import Zcash.Validation.Historical.BlockProjectionProofs
+import Zcash.Validation.Historical.LegacyBlockProjectionProofs
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
 import Zcash.Validation.Historical.SupportedProjectionProofs
 
@@ -100,24 +101,64 @@ theorem restrictedView_wire_of_block {cursor next : Cursor} {view : Zcash.Block.
       (restrictedView transaction)
       { restrictedCursor transaction with position := (restrictedCursor transaction).limit } := by
   obtain ⟨transactionWire, _, _, _⟩ := wire.transaction_at member
-  cases transaction with
-  | legacy body =>
-      have child : Zcash.Transaction.Legacy.ViewWireSpec body.cursor body body.next := transactionWire
-      simpa [Zcash.Transaction.Supported.ViewWireSpec, restrictedCursor, restrictedView,
+  simpa [restrictedCursor, restrictedView, Zcash.Transaction.Supported.View.next] using
+    transactionWire.restrict_exact
+
+/-- The current supported framing's legacy branch preserves the exact
+restricted source and historical projection of each V1/effective-V2 body. It
+composes the generic framing restriction with the unchanged legacy projection;
+  no archived supported union is reconstructed. -/
+theorem TransactionField.legacy_preserved {digests : Digests}
+    {view : Zcash.Transaction.Legacy.View}
+    {transaction : Zcash.Validation.Historical.Transaction} :
+    TransactionField digests (.legacy view) transaction ↔
+      Zcash.Validation.Historical.LegacyBlockProjection.TransactionField digests view transaction := by
+  constructor
+  · rintro ⟨wire, bounded, equal⟩
+    have boundedLegacy : view.outputs.length ≤ UInt32.size := by
+      simpa [Zcash.Transaction.Supported.View.outputs] using bounded
+    refine ⟨?_, ⟨boundedLegacy, ?_⟩⟩
+    · simpa [restrictedCursor, restrictedView,
+        Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
+        Zcash.Validation.Historical.LegacyBlockProjection.restrictedView,
+        Zcash.Transaction.Supported.ViewWireSpec,
         Zcash.Transaction.Supported.View.cursor, Zcash.Transaction.Supported.View.span,
-        Zcash.Transaction.Supported.View.withCursor, Zcash.Transaction.Supported.View.next,
-        Zcash.Transaction.Legacy.View.next] using child.restrict_exact
-  | v3 body =>
-      have child : Zcash.Transaction.V3.ViewWireSpec body.cursor body body.next := transactionWire
-      let exactCursor : Cursor := { body.cursor with limit := body.span.stop }
-      have frame : body.cursor.Replacement body.next exactCursor :=
-        ⟨⟨child.advances.position_le,
-          Nat.le_trans child.advances.2.2.2.2 child.advances.1.2⟩,
-          rfl, Nat.le_refl _, fun _ _ _ => rfl⟩
-      simpa [Zcash.Transaction.Supported.ViewWireSpec, restrictedCursor, restrictedView,
+        Zcash.Transaction.Supported.View.withCursor] using wire
+    · calc
+        transaction =
+            Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+              (restrictedCursor (.legacy view)) (.legacy view) bounded := equal
+        _ = Zcash.Validation.Historical.LegacyProjection.fields digests.transactionId
+              (Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor view)
+              view boundedLegacy := by
+              simpa [restrictedCursor,
+                Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
+                Zcash.Transaction.Supported.View.cursor, Zcash.Transaction.Supported.View.span] using
+                Zcash.Validation.Historical.SupportedProjection.legacy_fields_preserved
+                  digests.transactionId (restrictedCursor (.legacy view)) view bounded
+  · rintro ⟨wire, bounded, equal⟩
+    have boundedSupported :
+        (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size := by
+      simpa [Zcash.Transaction.Supported.View.outputs] using bounded
+    refine ⟨?_, ⟨boundedSupported, ?_⟩⟩
+    · simpa [restrictedCursor, restrictedView,
+        Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
+        Zcash.Validation.Historical.LegacyBlockProjection.restrictedView,
+        Zcash.Transaction.Supported.ViewWireSpec,
         Zcash.Transaction.Supported.View.cursor, Zcash.Transaction.Supported.View.span,
-        Zcash.Transaction.Supported.View.withCursor, Zcash.Transaction.Supported.View.next,
-        Zcash.Transaction.V3.View.next, exactCursor] using child.replace_source frame
+        Zcash.Transaction.Supported.View.withCursor] using wire
+    · calc
+        transaction = Zcash.Validation.Historical.LegacyProjection.fields digests.transactionId
+            (Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor view)
+            view bounded := equal
+        _ = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+              (restrictedCursor (.legacy view)) (.legacy view) boundedSupported := by
+              symm
+              simpa [restrictedCursor,
+                Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
+                Zcash.Transaction.Supported.View.cursor, Zcash.Transaction.Supported.View.span] using
+                Zcash.Validation.Historical.SupportedProjection.legacy_fields_preserved
+                  digests.transactionId (restrictedCursor (.legacy view)) view boundedSupported
 
 /-- Add exact restricted source framing to every execution-level projection. -/
 theorem ProjectedTransactions.withExact {digests : Digests}
@@ -255,7 +296,7 @@ theorem check_iff (digests : Digests) (cursor : Cursor)
     simp [check, decoded, same]
 
 /-- A single exact selected transaction field is an existing supported
-transaction projection on the grammar-restricted cursor. -/
+transaction projection derivation on the grammar-restricted cursor. -/
 theorem TransactionField.toSupportedProjection {digests : Digests}
     {view : Zcash.Transaction.Supported.View}
     {transaction : Zcash.Validation.Historical.Transaction}
@@ -273,7 +314,7 @@ theorem TransactionField.toSupportedProjection {digests : Digests}
           · change transaction =
               Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
                 (restrictedCursor (.legacy (.v1 body))) body.version 0 0 body.lockTime body.inputs
-                body.outputs [] bounded
+                body.outputs [] 0 [] [] bounded
             exact equal
       | effectiveV2 body =>
           refine ⟨wire, ?_, ?_⟩
@@ -283,10 +324,11 @@ theorem TransactionField.toSupportedProjection {digests : Digests}
               Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
                 (restrictedCursor (.legacy (.effectiveV2 body))) body.version 0 0 body.lockTime
                 body.inputs body.outputs
-                (body.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit) bounded
+                (body.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit)
+                0 [] [] bounded
             exact equal
   | v3 body =>
-      exact ⟨wire,
+      refine ⟨wire,
         by simpa [restrictedView, Zcash.Transaction.Supported.View.withCursor,
           Zcash.Transaction.V3.View.replaceSource, Zcash.Transaction.Supported.View.outputs] using
             bounded,
@@ -295,10 +337,24 @@ theorem TransactionField.toSupportedProjection {digests : Digests}
           Zcash.Validation.Historical.SupportedProjection.fields,
           Zcash.Validation.Historical.SupportedProjection.fieldsWithJoinSplits,
           Zcash.Validation.Historical.SupportedProjection.nativeJoinSplits] using equal⟩
+  | v4 body =>
+      refine ⟨wire, ?_, ?_⟩
+      · change body.outputs.length ≤ UInt32.size
+        exact bounded
+      · change transaction =
+          Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
+            (restrictedCursor (.v4 body)) body.version body.groupId.toNat body.expiryHeight.toNat
+            body.lockTime body.inputs body.outputs
+            (body.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields)
+            body.saplingBalance
+            (body.spends.map fun spend => ⟨spend.anchor, spend.nullifier⟩)
+            (body.saplingOutputs.map fun output => output.cmu)
+            bounded
+        exact equal
 
 /-- The recorded transaction digest preimage and raw size are exactly the
-restricted source interval, including V3's original group, expiry, and
-conditional JoinSplit authorization tail. -/
+restricted source interval, including V3/V4 group and expiry fields and both
+V4 conditional authorization tails. -/
 theorem transaction_binding {digests : Digests} {view : Zcash.Transaction.Supported.View}
     {transaction : Zcash.Validation.Historical.Transaction}
     (source : TransactionField digests view transaction) :
@@ -324,6 +380,32 @@ theorem TransactionField.v3_fields_binding {digests : Digests}
   simpa [restrictedView, restrictedCursor, Zcash.Transaction.Supported.View.withCursor,
     Zcash.Transaction.V3.View.replaceSource] using
     Zcash.Validation.Historical.SupportedProjection.v3_fields_binding source.toSupportedProjection
+
+/-- A V4 transaction field keeps all source discriminators, signed Sapling
+components, and the native-compatible Groth16 Sprout interpretation. -/
+theorem TransactionField.v4_fields_binding {digests : Digests}
+    {view : Zcash.Transaction.V4.View} {transaction : Zcash.Validation.Historical.Transaction}
+    (source : TransactionField digests (.v4 view) transaction) :
+    transaction.version = Int.ofNat view.version.raw ∧
+      transaction.overwintered = view.version.overwintered ∧
+      transaction.versionGroupId = view.groupId.toNat ∧
+      transaction.expiryHeight = view.expiryHeight.toNat ∧
+      transaction.lockTime = view.lockTime.toNat ∧
+      transaction.inputs = (view.inputs.map fun input =>
+        { point := input.previousOutput
+          sequence := input.sequence.toNat
+          scriptSig := input.scriptSig.extract view.cursor.bytes }) ∧
+      transaction.outputs = (view.outputs.map fun output =>
+        { value := output.value
+          scriptPubKey := output.scriptPubKey.extract view.cursor.bytes }) ∧
+      transaction.joinSplits = view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields ∧
+      transaction.saplingBalance = view.saplingBalance ∧
+      transaction.saplingSpends = view.spends.map (fun spend => ⟨spend.anchor, spend.nullifier⟩) ∧
+      transaction.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) ∧
+      transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧
+      transaction.orchard = none ∧ transaction.ironwood = none := by
+  rcases source with ⟨_, _, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The whole-record source relation names the exact consumed block bytes and
 binds both its digest and size to that one interval. -/

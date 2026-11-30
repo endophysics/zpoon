@@ -3,6 +3,7 @@ import Zcash.Transaction.Envelope.Proofs
 import Zcash.Transaction.Legacy.Proofs
 import Zcash.Transaction.Supported.Exec
 import Zcash.Transaction.V3.Proofs
+import Zcash.Transaction.V4.Proofs
 
 namespace Zcash.Transaction.Supported
 
@@ -16,7 +17,13 @@ private theorem v1_not_effective (word : VersionWord.Word) (selected : V1.Select
   rintro ⟨_, atLeastTwo⟩
   omega
 
-/-- The executable classifier is exactly the three supported envelope/body
+private theorem v3_not_v4 (version : VersionWord.Word) (groupId : UInt32)
+    (selected : V3.SelectsV3 version groupId) : ¬ V4.SelectsV4 version groupId := by
+  obtain ⟨_, rawThree, _⟩ := selected
+  rintro ⟨_, rawFour, _⟩
+  omega
+
+/-- The executable classifier is exactly the four supported envelope/body
 relations.  In particular, unflagged raw three remains effective-V2. -/
 theorem bodyFormat_iff (envelope : Envelope.Value) (format : BodyFormat) :
     bodyFormat envelope = some format ↔ format.Source envelope := by
@@ -49,10 +56,20 @@ theorem bodyFormat_iff (envelope : Envelope.Value) (format : BodyFormat) :
       cases v1 : V1.selectsV1 envelope.version <;>
         cases v2 : EffectiveV2.selectsEffectiveV2 envelope.version <;>
         simp [bodyFormat, BodyFormat.Source, present, v1, v2]
+    | v4 =>
+      cases v1 : V1.selectsV1 envelope.version <;>
+        cases v2 : EffectiveV2.selectsEffectiveV2 envelope.version <;>
+        simp [bodyFormat, BodyFormat.Source, present, v1, v2]
   | some groupId =>
     cases format with
-    | v1 => simp [bodyFormat, BodyFormat.Source, present]
-    | effectiveV2 => simp [bodyFormat, BodyFormat.Source, present]
+    | v1 =>
+      cases v3 : V3.selectsV3 envelope.version groupId <;>
+        cases v4 : V4.selectsV4 envelope.version groupId <;>
+        simp [bodyFormat, BodyFormat.Source, present, v3, v4]
+    | effectiveV2 =>
+      cases v3 : V3.selectsV3 envelope.version groupId <;>
+        cases v4 : V4.selectsV4 envelope.version groupId <;>
+        simp [bodyFormat, BodyFormat.Source, present, v3, v4]
     | v3 =>
       constructor
       · intro classified
@@ -63,6 +80,22 @@ theorem bodyFormat_iff (envelope : Envelope.Value) (format : BodyFormat) :
         have groupEq : group = groupId := Option.some.inj (same.symm.trans present)
         subst group
         simp [bodyFormat, present, (V3.selectsV3_iff _ _).2 selected]
+    | v4 =>
+      constructor
+      · intro classified
+        by_cases v3 : V3.selectsV3 envelope.version groupId = true
+        · simp [bodyFormat, present, v3] at classified
+        · have selected : V4.selectsV4 envelope.version groupId = true := by
+            simpa [bodyFormat, present, v3] using classified
+          exact ⟨groupId, present, (V4.selectsV4_iff _ _).1 selected⟩
+      · rintro ⟨group, same, selected⟩
+        have groupEq : group = groupId := Option.some.inj (same.symm.trans present)
+        subst group
+        have noV3 : V3.selectsV3 envelope.version groupId = false := by
+          apply Bool.eq_false_iff.mpr
+          intro v3
+          exact v3_not_v4 _ _ ((V3.selectsV3_iff _ _).1 v3) selected
+        simp [bodyFormat, present, noV3, (V4.selectsV4_iff _ _).2 selected]
 
 private theorem wrapV1_ok {result : Except V1.Error (V1.View × Cursor)} {view : View} {next : Cursor} :
     wrapV1 result = .ok (view, next) ↔
@@ -107,6 +140,20 @@ private theorem wrapV3_ok {result : Except V3.Error (V3.View × Cursor)} {view :
     · rintro ⟨_, ⟨rfl, rfl⟩, rfl⟩
       exact ⟨rfl, rfl⟩
 
+private theorem wrapV4_ok {result : Except V4.Error (V4.View × Cursor)} {view : View} {next : Cursor} :
+    wrapV4 result = .ok (view, next) ↔
+      ∃ body, result = .ok (body, next) ∧ view = .v4 body := by
+  cases result with
+  | error => simp [wrapV4]
+  | ok pair =>
+    obtain ⟨body, endpoint⟩ := pair
+    simp only [wrapV4, Except.ok.injEq, Prod.mk.injEq]
+    constructor
+    · rintro ⟨rfl, rfl⟩
+      exact ⟨body, ⟨rfl, rfl⟩, rfl⟩
+    · rintro ⟨_, ⟨rfl, rfl⟩, rfl⟩
+      exact ⟨rfl, rfl⟩
+
 private theorem wrapV1_not_unsupported (result : Except V1.Error (V1.View × Cursor))
     (value : Envelope.Value) : wrapV1 result ≠ .error (.unsupported value) := by
   cases result <;> simp [wrapV1]
@@ -119,6 +166,10 @@ private theorem wrapEffectiveV2_not_unsupported
 private theorem wrapV3_not_unsupported (result : Except V3.Error (V3.View × Cursor))
     (value : Envelope.Value) : wrapV3 result ≠ .error (.unsupported value) := by
   cases result <;> simp [wrapV3]
+
+private theorem wrapV4_not_unsupported (result : Except V4.Error (V4.View × Cursor))
+    (value : Envelope.Value) : wrapV4 result ≠ .error (.unsupported value) := by
+  cases result <;> simp [wrapV4]
 
 private theorem onV1 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
     (readEnvelope : Envelope.read cursor = .ok (envelope, afterEnvelope))
@@ -176,6 +227,20 @@ private theorem onV3 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
       simp [decodePrefix, V3.decodePrefix, V3.decodePrefixWithBudget, readEnvelope, formatted,
         Except.mapError]
 
+private theorem onV4 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
+    (readEnvelope : Envelope.read cursor = .ok (envelope, afterEnvelope))
+    (formatted : bodyFormat envelope.value = some .v4) :
+    decodePrefix cursor = wrapV4 (V4.decodePrefix cursor) := by
+  obtain ⟨groupId, present, _⟩ := (bodyFormat_iff _ _).1 formatted
+  cases envelope with
+  | mk span value =>
+    cases value with
+    | mk version group =>
+      change group = some groupId at present
+      subst group
+      simp [decodePrefix, V4.decodePrefix, V4.decodePrefixWithBudget, readEnvelope, formatted,
+        Except.mapError]
+
 /-- Prefix execution reads the complete envelope before selecting exactly one
 supported grammar. -/
 theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
@@ -202,6 +267,10 @@ theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
           rw [onV3 envelopeRead formatted, wrapV3_ok] at decoded
           obtain ⟨body, child, rfl⟩ := decoded
           exact (V3.decodePrefix_view_iff _ _ _).1 child
+        | v4 =>
+          rw [onV4 envelopeRead formatted, wrapV4_ok] at decoded
+          obtain ⟨body, child, rfl⟩ := decoded
+          exact (V4.decodePrefix_view_iff _ _ _).1 child
   · intro source
     cases view with
     | legacy body =>
@@ -247,6 +316,19 @@ theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
         (bodyFormat_iff _ _).2 ⟨body.groupId, rfl, selected⟩
       rw [onV3 envelopeRead formatted, wrapV3_ok]
       exact ⟨body, (V3.decodePrefix_view_iff _ _ _).2 child, rfl⟩
+    | v4 body =>
+      have child : V4.ViewWireSpec cursor body next := source
+      obtain ⟨afterGroup, envelopeWire, selected⟩ := child.envelope_binding
+      let envelope : Envelope.View :=
+        ⟨⟨cursor.position, afterGroup.position⟩, ⟨body.version, some body.groupId⟩⟩
+      have matchedEnvelope : Envelope.ViewWireSpec cursor envelope afterGroup := by
+        simpa [envelope] using envelopeWire
+      have envelopeRead : Envelope.read cursor = .ok (envelope, afterGroup) :=
+        (Envelope.read_iff _ _ _).2 matchedEnvelope
+      have formatted : bodyFormat envelope.value = some .v4 :=
+        (bodyFormat_iff _ _).2 ⟨body.groupId, rfl, selected⟩
+      rw [onV4 envelopeRead formatted, wrapV4_ok]
+      exact ⟨body, (V4.decodePrefix_view_iff _ _ _).2 child, rfl⟩
 
 /-- An unsupported result is a complete envelope whose retained discriminators
 select no supported body; the result never fabricates a body endpoint. -/
@@ -282,31 +364,122 @@ theorem decodePrefix_unsupported_iff (cursor : Cursor) (value : Envelope.Value) 
           exact (wrapV3_not_unsupported
             (V3.decodeSelected (V3.Budget.forCursor cursor) cursor envelope.value.version groupId afterEnvelope)
             value (by simpa [decodePrefix, envelopeRead, formatted, present] using decoded)).elim
+        | v4 =>
+          obtain ⟨groupId, present, _⟩ := (bodyFormat_iff _ _).1 formatted
+          exact (wrapV4_not_unsupported
+            (V4.decodeSelected (V4.Budget.forCursor cursor) cursor envelope.value.version groupId afterEnvelope)
+            value (by simpa [decodePrefix, envelopeRead, formatted, present] using decoded)).elim
   · rintro ⟨envelope, afterEnvelope, envelopeRead, same, unselected⟩
     subst value
     simp [decodePrefix, envelopeRead, unselected]
 
 variable {cursor next replacement : Cursor} {view : View}
 
+theorem ViewWireSpec.fromV1 {body : V1.View} (source : V1.ViewWireSpec cursor body next) :
+    ViewWireSpec cursor (View.fromV1 body) next := by
+  change V1.ViewWireSpec cursor body next
+  exact source
+
+theorem ViewWireSpec.fromEffectiveV2 {body : EffectiveV2.View}
+    (source : EffectiveV2.ViewWireSpec cursor body next) :
+    ViewWireSpec cursor (View.fromEffectiveV2 body) next := by
+  change Legacy.ViewWireSpec cursor (.effectiveV2 body) next
+  exact source
+
+theorem ViewWireSpec.fromV3 {body : V3.View} (source : V3.ViewWireSpec cursor body next) :
+    ViewWireSpec cursor (View.fromV3 body) next := by
+  change V3.ViewWireSpec cursor body next
+  exact source
+
+theorem ViewWireSpec.fromV4 {body : V4.View} (source : V4.ViewWireSpec cursor body next) :
+    ViewWireSpec cursor (View.fromV4 body) next := by
+  change V4.ViewWireSpec cursor body next
+  exact source
+
+theorem decodePrefix_includesV1 {body : V1.View}
+    (parsed : V1.decodePrefix cursor = .ok (body, next)) :
+    decodePrefix cursor = .ok (View.fromV1 body, next) :=
+  (decodePrefix_view_iff _ _ _).2
+    (ViewWireSpec.fromV1 ((V1.decodePrefix_view_iff _ _ _).1 parsed))
+
+theorem decodeExact_includesV1 {body : V1.View} (parsed : V1.decodeExact cursor = .ok body) :
+    decodeExact cursor = .ok (View.fromV1 body) := by
+  have source := ViewWireSpec.fromV1 ((V1.decodeExact_view_iff _ _).1 parsed)
+  have parsedPrefix := (decodePrefix_view_iff _ _ _).2 source
+  simp [decodeExact, parsedPrefix]
+
+theorem decodePrefix_includesEffectiveV2 {body : EffectiveV2.View}
+    (parsed : EffectiveV2.decodePrefix cursor = .ok (body, next)) :
+    decodePrefix cursor = .ok (View.fromEffectiveV2 body, next) :=
+  (decodePrefix_view_iff _ _ _).2
+    (ViewWireSpec.fromEffectiveV2 ((EffectiveV2.decodePrefix_view_iff _ _ _).1 parsed))
+
+theorem decodeExact_includesEffectiveV2 {body : EffectiveV2.View}
+    (parsed : EffectiveV2.decodeExact cursor = .ok body) :
+    decodeExact cursor = .ok (View.fromEffectiveV2 body) := by
+  have source := ViewWireSpec.fromEffectiveV2 ((EffectiveV2.decodeExact_view_iff _ _).1 parsed)
+  have parsedPrefix := (decodePrefix_view_iff _ _ _).2 source
+  simp [decodeExact, parsedPrefix]
+
+theorem decodePrefix_includesV3 {body : V3.View}
+    (parsed : V3.decodePrefix cursor = .ok (body, next)) :
+    decodePrefix cursor = .ok (View.fromV3 body, next) :=
+  (decodePrefix_view_iff _ _ _).2
+    (ViewWireSpec.fromV3 ((V3.decodePrefix_view_iff _ _ _).1 parsed))
+
+theorem decodeExact_includesV3 {body : V3.View} (parsed : V3.decodeExact cursor = .ok body) :
+    decodeExact cursor = .ok (View.fromV3 body) := by
+  have source := ViewWireSpec.fromV3 ((V3.decodeExact_view_iff _ _).1 parsed)
+  have parsedPrefix := (decodePrefix_view_iff _ _ _).2 source
+  simp [decodeExact, parsedPrefix]
+
+theorem decodePrefix_includesV4 {body : V4.View}
+    (parsed : V4.decodePrefix cursor = .ok (body, next)) :
+    decodePrefix cursor = .ok (View.fromV4 body, next) :=
+  (decodePrefix_view_iff _ _ _).2
+    (ViewWireSpec.fromV4 ((V4.decodePrefix_view_iff _ _ _).1 parsed))
+
+theorem decodeExact_includesV4 {body : V4.View} (parsed : V4.decodeExact cursor = .ok body) :
+    decodeExact cursor = .ok (View.fromV4 body) := by
+  have source := ViewWireSpec.fromV4 ((V4.decodeExact_view_iff _ _).1 parsed)
+  have parsedPrefix := (decodePrefix_view_iff _ _ _).2 source
+  simp [decodeExact, parsedPrefix]
+
+theorem View.materialize_fromV1 (body : V1.View) :
+    (View.fromV1 body).materialize = Value.fromV1 body.materialize := rfl
+
+theorem View.materialize_fromEffectiveV2 (body : EffectiveV2.View) :
+    (View.fromEffectiveV2 body).materialize = Value.fromEffectiveV2 body.materialize := rfl
+
+theorem View.materialize_fromV3 (body : V3.View) :
+    (View.fromV3 body).materialize = Value.fromV3 body.materialize := rfl
+
+theorem View.materialize_fromV4 (body : V4.View) :
+    (View.fromV4 body).materialize = Value.fromV4 body.materialize := rfl
+
 theorem ViewWireSpec.cursor_eq (source : ViewWireSpec cursor view next) : view.cursor = cursor := by
   cases view with
   | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).cursor_eq
   | v3 body => exact (show V3.ViewWireSpec cursor body next from source).1
+  | v4 body => exact (show V4.ViewWireSpec cursor body next from source).1
 
 theorem ViewWireSpec.start_eq (source : ViewWireSpec cursor view next) : view.span.start = cursor.position := by
   cases view with
   | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).start_eq
   | v3 body => exact (show V3.ViewWireSpec cursor body next from source).2.1
+  | v4 body => exact (show V4.ViewWireSpec cursor body next from source).2.1
 
 theorem ViewWireSpec.stop_eq (source : ViewWireSpec cursor view next) : view.span.stop = next.position := by
   cases view with
   | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).stop_eq
   | v3 body => exact (show V3.ViewWireSpec cursor body next from source).2.2.1
+  | v4 body => exact (show V4.ViewWireSpec cursor body next from source).2.2.1
 
 theorem ViewWireSpec.next_eq (source : ViewWireSpec cursor view next) : view.next = next := by
   cases view with
   | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).next_eq
   | v3 body => exact (show V3.ViewWireSpec cursor body next from source).next_eq
+  | v4 body => exact (show V4.ViewWireSpec cursor body next from source).next_eq
 
 /-- The V1 lower bound remains the union's lower bound. -/
 theorem ViewWireSpec.advances (source : ViewWireSpec cursor view next) : cursor.AdvancesAtLeast next 10 := by
@@ -315,6 +488,10 @@ theorem ViewWireSpec.advances (source : ViewWireSpec cursor view next) : cursor.
   | v3 body =>
     obtain ⟨valid, bytes, limit, minimum, stop⟩ :=
       V3.elementMinimum (show V3.ViewWireSpec cursor body next from source)
+    exact ⟨valid, bytes, limit, by omega, stop⟩
+  | v4 body =>
+    obtain ⟨valid, bytes, limit, minimum, stop⟩ :=
+      (show V4.ViewWireSpec cursor body next from source).advances
     exact ⟨valid, bytes, limit, by omega, stop⟩
 
 theorem elementMinimum : ElementMinimum 10 ViewWireSpec := fun source => source.advances
@@ -326,7 +503,8 @@ theorem ViewWireSpec.version_binding (source : ViewWireSpec cursor view next) :
         match body with
         | .v1 body => V1.SelectsV1 body.version
         | .effectiveV2 body => EffectiveV2.SelectsEffectiveV2 body.version
-      | .v3 body => V3.SelectsV3 body.version body.groupId := by
+      | .v3 body => V3.SelectsV3 body.version body.groupId
+      | .v4 body => V4.SelectsV4 body.version body.groupId := by
   cases view with
   | legacy body =>
     cases body with
@@ -343,6 +521,11 @@ theorem ViewWireSpec.version_binding (source : ViewWireSpec cursor view next) :
     obtain ⟨afterWord, _, _, _, versionWire, _, _⟩ := child.scalar_bindings
     obtain ⟨_, _, selected⟩ := child.envelope_binding
     exact ⟨afterWord, versionWire, selected⟩
+  | v4 body =>
+    have child : V4.ViewWireSpec cursor body next := source
+    obtain ⟨_, envelopeWire, selected⟩ := child.envelope_binding
+    obtain ⟨_, _, afterWord, word, _⟩ := envelopeWire
+    exact ⟨afterWord, word, selected⟩
 
 /-- Exact decoding consumes exactly the supplied bounded source. -/
 theorem decodeExact_view_iff (cursor : Cursor) (view : View) :

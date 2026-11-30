@@ -40,3 +40,13 @@ record, including the parsed group and expiry, original byte size, and exact
 transaction-ID preimage. Run `lake build OverwinterBlock`. The block can
 contain V1, effective V2, or V3; framing does not determine height-specific
 admission. Supply digest functions, not transaction boundaries.
+
+## Sapling V4 payloads
+
+[`SaplingBlock.lean`](SaplingBlock.lean) derives an indexed V4 occurrence from
+successful exact whole-payload decoding. It retains the source discriminators,
+signed Sapling balance, spend nullifiers and anchors, output commitments,
+Groth16 Sprout fields, raw transaction-ID preimage, and exact size. Proof,
+ciphertext, and signature bytes remain available by materializing the indexed
+view from the original payload. This is a source/projection boundary, not
+native acceptance or height-specific admission. Run `lake build SaplingBlock`.

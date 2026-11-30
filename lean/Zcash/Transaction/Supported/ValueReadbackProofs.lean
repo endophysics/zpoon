@@ -1,6 +1,7 @@
 import Zcash.Transaction.Legacy.ValueReadbackProofs
 import Zcash.Transaction.Supported.Proofs
 import Zcash.Transaction.V3.ValueReadbackProofs
+import Zcash.Transaction.V4.ValueReadbackProofs
 
 namespace Zcash.Transaction.Supported
 
@@ -15,12 +16,27 @@ theorem append_prefix (out : ByteArray) (value : Value) :
   cases value with
   | legacy body => exact Legacy.append_prefix out body
   | v3 body => exact V3.append_prefix out body
+  | v4 body => exact V4.append_prefix out body
+
+/-- Each branch writer is retained byte-for-byte by the selected union. -/
+theorem append_fromV1 (out : ByteArray) (value : V1.Value) :
+    append out (Value.fromV1 value) = V1.append out value := rfl
+
+theorem append_fromEffectiveV2 (out : ByteArray) (value : EffectiveV2.Value) :
+    append out (Value.fromEffectiveV2 value) = EffectiveV2.append out value := rfl
+
+theorem append_fromV3 (out : ByteArray) (value : V3.Value) :
+    append out (Value.fromV3 value) = V3.append out value := rfl
+
+theorem append_fromV4 (out : ByteArray) (value : V4.Value) :
+    append out (Value.fromV4 value) = V4.append out value := rfl
 
 theorem ViewWireSpec.materialize_wellFormed {cursor next : Cursor} {view : View}
     (source : ViewWireSpec cursor view next) : view.materialize.WellFormed := by
   cases view with
   | legacy body => exact Legacy.ViewWireSpec.materialize_wellFormed source
   | v3 body => exact V3.ViewWireSpec.materialize_wellFormed source
+  | v4 body => exact V4.ViewWireSpec.materialize_wellFormed source
 
 /-- The selected union writer reconstructs the exact complete transaction
 interval, including the V3 envelope and expiry where present. -/
@@ -30,12 +46,59 @@ theorem ViewWireSpec.append_reconstruct {cursor next : Cursor} {view : View}
   cases view with
   | legacy body => exact Legacy.ViewWireSpec.append_reconstruct source
   | v3 body => exact V3.ViewWireSpec.append_reconstruct source
+  | v4 body => exact V4.ViewWireSpec.append_reconstruct source
 
 theorem ViewWireSpec.encode_original {cursor next : Cursor} {view : View}
     (source : ViewWireSpec cursor view next) :
     encode view.materialize = some (view.span.extract cursor.bytes) :=
   (encode_eq_some_iff _ _).2 ⟨source.materialize_wellFormed,
     by simpa [Span.extract, source.start_eq, source.stop_eq] using source.append_reconstruct⟩
+
+/-- Every historical checked writer remains byte-identical through its precise
+branch embedding in the expanded union. -/
+theorem encode_includesV1 (value : V1.Value) (bytes : ByteArray)
+    (encoded : V1.encode value = some bytes) :
+    encode (Value.fromV1 value) = some bytes := by
+  obtain ⟨view, parsed, same⟩ := V1.decodeExact_of_encode value bytes encoded
+  have included := (decodeExact_view_iff _ _).1 (decodeExact_includesV1 parsed)
+  have original := ViewWireSpec.encode_original included
+  rw [View.materialize_fromV1, same] at original
+  have start := included.start_eq
+  have stop := included.stop_eq
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
+
+theorem encode_includesEffectiveV2 (value : EffectiveV2.Value) (bytes : ByteArray)
+    (encoded : EffectiveV2.encode value = some bytes) :
+    encode (Value.fromEffectiveV2 value) = some bytes := by
+  obtain ⟨view, parsed, same⟩ := EffectiveV2.decodeExact_of_encode value bytes encoded
+  have included := (decodeExact_view_iff _ _).1 (decodeExact_includesEffectiveV2 parsed)
+  have original := ViewWireSpec.encode_original included
+  rw [View.materialize_fromEffectiveV2, same] at original
+  have start := included.start_eq
+  have stop := included.stop_eq
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
+
+theorem encode_includesV3 (value : V3.Value) (bytes : ByteArray)
+    (encoded : V3.encode value = some bytes) :
+    encode (Value.fromV3 value) = some bytes := by
+  obtain ⟨view, parsed, same⟩ := V3.decodeExact_of_encode value bytes encoded
+  have included := (decodeExact_view_iff _ _).1 (decodeExact_includesV3 parsed)
+  have original := ViewWireSpec.encode_original included
+  rw [View.materialize_fromV3, same] at original
+  have start := included.start_eq
+  have stop := included.stop_eq
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
+
+theorem encode_includesV4 (value : V4.Value) (bytes : ByteArray)
+    (encoded : V4.encode value = some bytes) :
+    encode (Value.fromV4 value) = some bytes := by
+  obtain ⟨view, parsed, same⟩ := V4.decodeExact_of_encode value bytes encoded
+  have included := (decodeExact_view_iff _ _).1 (decodeExact_includesV4 parsed)
+  have original := ViewWireSpec.encode_original included
+  rw [View.materialize_fromV4, same] at original
+  have start := included.start_eq
+  have stop := included.stop_eq
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
 
 /-- A checked supported value has a source grammar at any appended location;
 its suffix is not part of the transaction. -/
@@ -50,6 +113,9 @@ theorem wireSpec_append_with_suffix (out suffix : ByteArray) (value : Value) (va
   | v3 body =>
     obtain ⟨view, source, same⟩ := V3.wireSpec_append_with_suffix out suffix body valid
     exact ⟨.v3 view, source, congrArg Value.v3 same⟩
+  | v4 body =>
+    obtain ⟨view, source, same⟩ := V4.wireSpec_append_with_suffix out suffix body valid
+    exact ⟨.v4 view, source, congrArg Value.v4 same⟩
 
 theorem decodeExact_of_encode (value : Value) (bytes : ByteArray) (encoded : encode value = some bytes) :
     ∃ view, decodeExact ⟨bytes, 0, bytes.size⟩ = .ok view ∧ view.materialize = value := by

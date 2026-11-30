@@ -39,13 +39,15 @@ def nativeJoinSplits : Zcash.Transaction.Legacy.View → List Zcash.Pools.Sprout
   | .effectiveV2 view => view.joinSplits.map nativeJoinSplit
 
 /-- Common historical record construction for a transaction representation with
-transparent fields and Sprout JoinSplits.  The caller chooses the retained
-version/group/expiry source scalars and amount interpretation; no result is
-copied or repaired after construction. -/
+transparent, Sprout, and Sapling components. The caller chooses retained
+version/group/expiry scalars, amount interpretation, and source-derived Sapling
+components; no result is copied or repaired after construction. -/
 abbrev fieldsWithComponents (digest : Digest) (cursor : Cursor) (version : VersionWord.Word)
     (versionGroupId expiryHeight : Nat) (lockTime : UInt32)
     (inputs : List Transparent.Wire.InputView) (outputs : List Transparent.Wire.OutputView)
-    (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (bounded : outputs.length ≤ UInt32.size) :
+    (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (saplingBalance : Int)
+    (saplingSpends : List Zcash.Pools.Sapling.Spend) (saplingCommitments : List Hash32)
+    (bounded : outputs.length ≤ UInt32.size) :
     Transaction where
   hash := digest (originalBytes cursor)
   version := Int.ofNat version.raw
@@ -63,9 +65,9 @@ abbrev fieldsWithComponents (digest : Digest) (cursor : Cursor) (version : Versi
       scriptPubKey := output.scriptPubKey.extract cursor.bytes }
   outputsBounded := by simpa using bounded
   joinSplits
-  saplingBalance := 0
-  saplingSpends := []
-  saplingCommitments := []
+  saplingBalance
+  saplingSpends
+  saplingCommitments
   consensusBranchId := none
   authDigest := none
   orchard := none
@@ -78,7 +80,7 @@ def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor) (view : Zcash.Trans
     (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (bounded : view.outputs.length ≤ UInt32.size) :
     Transaction :=
   fieldsWithComponents digest cursor view.version 0 0 view.lockTime view.inputs view.outputs joinSplits
-    bounded
+    0 [] [] bounded
 
 /-- Historical fields with raw Sprout public values interpreted as unsigned
 source quantities. This record is not the C++ comparison projection. -/
