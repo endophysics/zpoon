@@ -1,13 +1,14 @@
 import Init.Data.ByteArray.Lemmas
 import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.CompositionProofs
+import Zcash.Transaction.Transparent.Wire.Proofs
 import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.VersionWord.Proofs
 
 namespace Zcash.Transaction.V1
 
 open Zcash.Types
-open Zcash.Encoding.Fields
+open Zcash.Encoding.Fields hiding Output
+open Zcash.Encoding.Words Zcash.Transaction.Transparent.Wire
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure
 
 
@@ -20,248 +21,6 @@ theorem selectsV1_iff (word : VersionWord.Word) :
     exact ⟨unflagged, raw⟩
   · rintro ⟨unflagged, raw⟩
     exact (VersionWord.selectsV1_iff_raw_unflagged word).mpr ⟨raw, unflagged⟩
-
-/-- The four-byte `UInt32` reader is equivalent to its independent raw-field relation. -/
-theorem readUInt32_iff (cursor : Cursor) (value : UInt32) (next : Cursor) :
-    readUInt32 cursor = .ok (value, next) ↔ UInt32WireSpec cursor value next := by
-  constructor
-  · intro decoded
-    cases field : readLE 4 cursor with
-    | error error =>
-        simp [readUInt32, field] at decoded
-    | ok result =>
-        rcases result with ⟨raw, afterField⟩
-        have same : (UInt32.ofNat raw, afterField) = (value, next) := by
-          simpa [readUInt32, field] using decoded
-        obtain ⟨valueEq, nextEq⟩ := Prod.mk.inj same
-        subst value
-        subst next
-        exact ⟨raw, (readLE_iff 4 cursor raw afterField).mp field, rfl⟩
-  · rintro ⟨raw, specified, valueEq⟩
-    subst value
-    have decoded : readLE 4 cursor = .ok (raw, next) :=
-      (readLE_iff 4 cursor raw next).mpr specified
-    simp [readUInt32, decoded]
-
-/-- The 32-byte identity reader is equivalent to the direct numeric wire relation. -/
-theorem readHash32_iff (cursor : Cursor) (hash : Hash32) (next : Cursor) :
-    readHash32 cursor = .ok (hash, next) ↔ Hash32WireSpec cursor hash next := by
-  constructor
-  · intro decoded
-    cases field : readLE 32 cursor with
-    | error error =>
-        simp [readHash32, field] at decoded
-    | ok result =>
-        rcases result with ⟨raw, afterField⟩
-        have same : (BitVec.ofNat 256 raw, afterField) = (hash, next) := by
-          simpa [readHash32, field] using decoded
-        obtain ⟨hashEq, nextEq⟩ := Prod.mk.inj same
-        subst hash
-        subst next
-        exact ⟨raw, (readLE_iff 32 cursor raw afterField).mp field, rfl⟩
-  · rintro ⟨raw, specified, hashEq⟩
-    subst hash
-    have decoded : readLE 32 cursor = .ok (raw, next) :=
-      (readLE_iff 32 cursor raw next).mpr specified
-    simp [readHash32, decoded]
-
-/-- A `UInt32` raw-field relation retains its direct numeric word without modulo
-reduction. -/
-theorem UInt32WireSpec.raw_eq_toNat {cursor : Cursor} {value : UInt32} {next : Cursor}
-    (specified : UInt32WireSpec cursor value next) :
-    ∃ raw, LESpec 4 cursor raw next ∧ value.toNat = raw := by
-  rcases specified with ⟨raw, rawSpec, valueEq⟩
-  subst value
-  refine ⟨raw, rawSpec, ?_⟩
-  apply UInt32.toNat_ofNat_of_lt
-  have bounded := LESpec_value_range rawSpec
-  change raw < 256 ^ 4
-  exact bounded
-
-/-- A 32-byte identity relation retains the direct little-endian numeric word. -/
-theorem Hash32WireSpec.raw_eq_toNat {cursor : Cursor} {hash : Hash32} {next : Cursor}
-    (specified : Hash32WireSpec cursor hash next) :
-    ∃ raw, LESpec 32 cursor raw next ∧ hash.toNat = raw := by
-  rcases specified with ⟨raw, rawSpec, hashEq⟩
-  subst hash
-  refine ⟨raw, rawSpec, ?_⟩
-  rw [BitVec.toNat_ofNat]
-  apply Nat.mod_eq_of_lt
-  have bounded := LESpec_value_range rawSpec
-  change raw < 256 ^ 32
-  exact bounded
-
-/-- A parsed `Hash32` denotes exactly the little-endian numeric value of its
-32 source bytes, independently of display-hex formatting. -/
-theorem Hash32WireSpec.source_value {cursor : Cursor} {hash : Hash32} {next : Cursor}
-    (specified : Hash32WireSpec cursor hash next) :
-    hash.toNat = littleEndianValue cursor.bytes cursor.position 32 := by
-  rcases Hash32WireSpec.raw_eq_toNat specified with ⟨raw, rawSpec, hashRaw⟩
-  rw [hashRaw]
-  exact rawSpec.2
-
-/-- The exact consumed identity bytes are the canonical 32-byte little-endian
-encoding of the retained `Hash32` numeric value. -/
-theorem Hash32WireSpec.source_extract_eq_appendLE {cursor : Cursor} {hash : Hash32} {next : Cursor}
-    (specified : Hash32WireSpec cursor hash next) :
-    cursor.bytes.extract cursor.position next.position = appendLE ByteArray.empty 32 hash.toNat := by
-  rcases Hash32WireSpec.raw_eq_toNat specified with ⟨raw, rawSpec, hashRaw⟩
-  rw [hashRaw]
-  exact appendLE_extract_of_spec rawSpec
-
-/-- The existing canonical `Hash32` wire representation is exactly this identity's
-consumed source slice. Conventional display hex is not involved. -/
-theorem Hash32WireSpec.source_extract_eq_toWireBytes {cursor : Cursor} {hash : Hash32}
-    {next : Cursor} (specified : Hash32WireSpec cursor hash next) :
-    cursor.bytes.extract cursor.position next.position = hash.toWireBytes := by
-  rw [Hash32.toWireBytes, Hash32.appendWireBytes,
-    show ByteArray.emptyWithCapacity 32 = ByteArray.empty from rfl]
-  exact Hash32WireSpec.source_extract_eq_appendLE specified
-
-/-- A parsed `UInt32` denotes exactly the little-endian numeric value of its
-four source bytes, without truncation or host-word normalization. -/
-theorem UInt32WireSpec.source_value {cursor : Cursor} {value : UInt32} {next : Cursor}
-    (specified : UInt32WireSpec cursor value next) :
-    value.toNat = littleEndianValue cursor.bytes cursor.position 4 := by
-  rcases UInt32WireSpec.raw_eq_toNat specified with ⟨raw, rawSpec, valueRaw⟩
-  rw [valueRaw]
-  exact rawSpec.2
-
-/-- Re-encoding a specified four-byte unsigned field recovers precisely its
-consumed source range. -/
-theorem appendUInt32_extract_of_spec {cursor : Cursor} {value : UInt32} {next : Cursor}
-    (specified : UInt32WireSpec cursor value next) :
-    appendUInt32 ByteArray.empty value = cursor.bytes.extract cursor.position next.position := by
-  rcases UInt32WireSpec.raw_eq_toNat specified with ⟨raw, rawSpec, valueRaw⟩
-  change appendLE ByteArray.empty 4 value.toNat =
-    cursor.bytes.extract cursor.position next.position
-  rw [valueRaw]
-  exact (appendLE_extract_of_spec rawSpec).symm
-
-/-- Appending a `UInt32` preserves the supplied output prefix. -/
-theorem appendUInt32_prefix (out : ByteArray) (value : UInt32) :
-    appendUInt32 out value = out ++ appendUInt32 ByteArray.empty value :=
-  appendLE_prefix out 4 value.toNat
-
-/-- The raw input reader is equivalent to the independent ordered input grammar. -/
-theorem readInput_iff (cursor : Cursor) (input : InputView) (next : Cursor) :
-    readInput cursor = .ok (input, next) ↔ InputWireSpec cursor input next := by
-  constructor
-  · intro decoded
-    cases hashDecoded : readHash32 cursor with
-    | error error =>
-        simp [readInput, hashDecoded] at decoded
-    | ok hashResult =>
-        rcases hashResult with ⟨hash, afterHash⟩
-        cases indexDecoded : readUInt32 afterHash with
-        | error error =>
-            simp [readInput, hashDecoded, indexDecoded] at decoded
-        | ok indexResult =>
-            rcases indexResult with ⟨index, afterIndex⟩
-            cases scriptDecoded : readVarBytes afterIndex with
-            | error error =>
-                simp [readInput, hashDecoded, indexDecoded, scriptDecoded] at decoded
-            | ok scriptResult =>
-                rcases scriptResult with ⟨scriptSig, afterScript⟩
-                cases sequenceDecoded : readUInt32 afterScript with
-                | error error =>
-                    simp [readInput, hashDecoded, indexDecoded, scriptDecoded,
-                      sequenceDecoded] at decoded
-                | ok sequenceResult =>
-                    rcases sequenceResult with ⟨sequence, afterSequence⟩
-                    have same :
-                        (({ previousOutput := { hash, index }, scriptSig, sequence } : InputView),
-                          afterSequence) = (input, next) := by
-                      simpa [readInput, hashDecoded, indexDecoded, scriptDecoded,
-                        sequenceDecoded] using decoded
-                    obtain ⟨inputEq, nextEq⟩ := Prod.mk.inj same
-                    subst input
-                    subst next
-                    exact ⟨afterHash, afterIndex, afterScript,
-                      (readHash32_iff cursor hash afterHash).mp hashDecoded,
-                      (readUInt32_iff afterHash index afterIndex).mp indexDecoded,
-                      (readVarBytes_iff afterIndex scriptSig afterScript).mp scriptDecoded,
-                      (readUInt32_iff afterScript sequence afterSequence).mp sequenceDecoded⟩
-  · rintro ⟨afterHash, afterIndex, afterScript, hashSpec, indexSpec, scriptSpec, sequenceSpec⟩
-    have hashDecoded :=
-      (readHash32_iff cursor input.previousOutput.hash afterHash).mpr hashSpec
-    have indexDecoded :=
-      (readUInt32_iff afterHash input.previousOutput.index afterIndex).mpr indexSpec
-    have scriptDecoded := (readVarBytes_iff afterIndex input.scriptSig afterScript).mpr scriptSpec
-    have sequenceDecoded := (readUInt32_iff afterScript input.sequence next).mpr sequenceSpec
-    rcases input with ⟨previousOutput, scriptSig, sequence⟩
-    rcases previousOutput with ⟨hash, index⟩
-    simp [readInput, hashDecoded, indexDecoded, scriptDecoded, sequenceDecoded]
-
-/-- The raw output reader is equivalent to the reusable raw-output grammar. -/
-theorem readOutput_iff (cursor : Cursor) (output : OutputView) (next : Cursor) :
-    readOutput cursor = .ok (output, next) ↔ OutputWireSpec cursor output next := by
-  constructor
-  · intro decoded
-    cases rawDecoded : readRawOutput cursor with
-    | error error =>
-        simp [readOutput, rawDecoded] at decoded
-    | ok raw =>
-        have same :
-            (({ value := raw.value, scriptPubKey := raw.script } : OutputView), raw.next) =
-              (output, next) := by
-          simpa [readOutput, rawDecoded] using decoded
-        obtain ⟨outputEq, nextEq⟩ := Prod.mk.inj same
-        subst output
-        subst next
-        exact (readRawOutput_iff cursor raw).mp rawDecoded
-  · intro specified
-    rcases output with ⟨value, scriptPubKey⟩
-    have rawDecoded : readRawOutput cursor =
-        .ok ({ value, script := scriptPubKey, next } : RawOutput) :=
-      (readRawOutput_iff cursor { value, script := scriptPubKey, next }).mpr specified
-    simp [readOutput, rawDecoded]
-
-private theorem varBytes_consumes (cursor : Cursor) (span : Span) (next : Cursor)
-    (specified : VarBytesSpec cursor span next) :
-    ∃ width count afterCount,
-      CanonicalCompactSize64 cursor.bytes cursor.position count width ∧
-      BytesSpec count afterCount span next ∧
-      cursor.Consumes next (width + count) ∧
-      0 < width := by
-  rcases specified with ⟨count, afterCount, compact, bytes⟩
-  rcases compact with ⟨width, canonical, consumedCount⟩
-  refine ⟨width, count, afterCount, canonical, bytes,
-    Cursor.Consumes.trans consumedCount bytes.1, ?_⟩
-  rw [canonical.1]
-  exact compactSizeWidth_positive count
-
-/-- Every raw V1 input consumes at least its fixed fields and the mandatory
-one-byte CompactSize script length: 32 + 4 + 1 + 4 bytes. -/
-theorem inputWireMinimum : ElementMinimum 41 InputWireSpec := by
-  intro cursor input next specified
-  rcases specified with
-    ⟨afterHash, afterIndex, afterScript, hashSpec, indexSpec, scriptSpec, sequenceSpec⟩
-  rcases hashSpec with ⟨hashRaw, hashLE, hashEq⟩
-  rcases indexSpec with ⟨indexRaw, indexLE, indexEq⟩
-  rcases sequenceSpec with ⟨sequenceRaw, sequenceLE, sequenceEq⟩
-  rcases varBytes_consumes afterIndex input.scriptSig afterScript scriptSpec with
-    ⟨width, count, afterCount, canonical, bytes, scriptConsumes, widthPositive⟩
-  have throughIndex := Cursor.Consumes.trans hashLE.1 indexLE.1
-  have throughScript := Cursor.Consumes.trans throughIndex scriptConsumes
-  have consumed := Cursor.Consumes.trans throughScript sequenceLE.1
-  refine ⟨consumed.1, consumed.bytes_eq, consumed.limit_eq, ?_, consumed.2.2⟩
-  rw [consumed.position_eq]
-  omega
-
-/-- Every raw V1 output consumes its eight-byte signed amount and the mandatory
-one-byte CompactSize script length, so it has a nine-byte minimum. -/
-theorem outputWireMinimum : ElementMinimum 9 OutputWireSpec := by
-  intro cursor output next specified
-  change RawOutputSpec cursor
-    { value := output.value, script := output.scriptPubKey, next } at specified
-  rcases specified with ⟨afterValue, valueSpec, scriptSpec⟩
-  rcases varBytes_consumes afterValue output.scriptPubKey next scriptSpec with
-    ⟨width, count, afterCount, canonical, bytes, scriptConsumes, widthPositive⟩
-  have consumed := Cursor.Consumes.trans valueSpec.1 scriptConsumes
-  refine ⟨consumed.1, consumed.bytes_eq, consumed.limit_eq, ?_, consumed.2.2⟩
-  rw [consumed.position_eq]
-  omega
 
 /-- Successful prefix decoding establishes the independent view grammar and
 the two explicit operational count-budget facts. -/
@@ -279,20 +38,20 @@ theorem decodePrefixWithBudget_sound (budget : Budget) (cursor : Cursor) (view :
       · cases inputsDecoded :
           readCounted 41 budget.inputs readInput afterVersion with
         | error error =>
-            cases error <;> simp [decodePrefixWithBudget, versionDecoded, selected, inputsDecoded,
+            cases error <;> simp [decodePrefixWithBudget, decodeSelected, versionDecoded, selected, inputsDecoded,
               liftFieldError] at decoded
         | ok inputsResult =>
             rcases inputsResult with ⟨inputs, afterInputs⟩
             cases outputsDecoded :
                 readCounted 9 budget.outputs readOutput afterInputs with
             | error error =>
-                cases error <;> simp [decodePrefixWithBudget, versionDecoded, selected, inputsDecoded,
+                cases error <;> simp [decodePrefixWithBudget, decodeSelected, versionDecoded, selected, inputsDecoded,
                   outputsDecoded, liftFieldError] at decoded
             | ok outputsResult =>
                 rcases outputsResult with ⟨outputs, afterOutputs⟩
                 cases lockTimeDecoded : readUInt32 afterOutputs with
                 | error error =>
-                    cases error <;> simp [decodePrefixWithBudget, versionDecoded, selected,
+                    cases error <;> simp [decodePrefixWithBudget, decodeSelected, versionDecoded, selected,
                       inputsDecoded, outputsDecoded, lockTimeDecoded, liftFieldError] at decoded
                 | ok lockTimeResult =>
                     rcases lockTimeResult with ⟨lockTime, afterLockTime⟩
@@ -300,7 +59,7 @@ theorem decodePrefixWithBudget_sound (budget : Budget) (cursor : Cursor) (view :
                       ⟨cursor, ⟨cursor.position, afterLockTime.position⟩,
                         version, inputs, outputs, lockTime⟩
                     have same : (parsed, afterLockTime) = (view, next) := by
-                      simpa [parsed, decodePrefixWithBudget, versionDecoded, selected,
+                      simpa [parsed, decodePrefixWithBudget, decodeSelected, versionDecoded, selected,
                         inputsDecoded, outputsDecoded, lockTimeDecoded, liftFieldError] using decoded
                     obtain ⟨viewEq, nextEq⟩ := Prod.mk.inj same
                     subst view
@@ -356,31 +115,16 @@ theorem decodePrefixWithBudget_complete (budget : Budget) (cursor : Cursor) (vie
       afterInputs outputs afterOutputs outputsBudget).mpr outputSpec
   have lockTimeDecoded : readUInt32 afterOutputs = .ok (lockTime, next) :=
     (readUInt32_iff afterOutputs lockTime next).mpr lockTimeSpec
-  simp [decodePrefixWithBudget, versionDecoded, selected, inputsDecoded, outputsDecoded,
+  simp [decodePrefixWithBudget, decodeSelected, versionDecoded, selected, inputsDecoded, outputsDecoded,
     lockTimeDecoded, liftFieldError]
 
-private theorem remaining_le_of_consumes {cursor next : Cursor} {width : Nat}
-    (consumed : cursor.Consumes next width) :
-    next.remaining ≤ cursor.remaining := by
-  rcases consumed with ⟨valid, nextEq, nextWithin⟩
-  subst next
-  dsimp [Cursor.remaining, Cursor.advance]
-  omega
-
-private theorem counted_remaining_le {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
-    {minimum : Nat} {cursor next : Cursor} {values : List α}
-    (minimumBound : ElementMinimum minimum elementSpec)
-    (specified : CountedSpec elementSpec cursor values next) :
-    next.remaining ≤ cursor.remaining := by
-  rcases specified with ⟨count, afterCount, compact, lengthEq, steps⟩
-  rcases compact with ⟨width, canonical, countConsumed⟩
-  rcases steps_preserve_view minimumBound steps with ⟨bytesEq, limitEq, positionLe⟩
-  have afterLe : cursor.position ≤ afterCount.position := by
-    rw [countConsumed.position_eq]
-    omega
-  have nextLimit : next.limit = cursor.limit := limitEq.trans countConsumed.limit_eq
-  change next.limit - next.position ≤ cursor.limit - cursor.position
-  omega
+/-- Relate the shared V1 body reader to the complete prefix parser when the
+caller already read and selected the original word. -/
+theorem decodeSelected_eq_decodePrefixWithBudget (budget : Budget) (cursor afterVersion : Cursor)
+    (word : VersionWord.Word) (readWord : VersionWord.read cursor = .ok (word, afterVersion))
+    (selected : selectsV1 word = true) :
+    decodeSelected budget cursor word afterVersion = decodePrefixWithBudget budget cursor := by
+  simp [decodePrefixWithBudget, readWord, selected, liftFieldError]
 
 private theorem defaultBudgetAdequate (cursor : Cursor) (view : View) (next : Cursor)
     (specified : ViewWireSpec cursor view next) :
@@ -390,14 +134,14 @@ private theorem defaultBudgetAdequate (cursor : Cursor) (view : View) (next : Cu
     ⟨cursorEq, startEq, stopEq, afterVersion, afterInputs, afterOutputs,
       versionSpec, selectedSpec, inputSpec, outputSpec, lockTimeSpec⟩
   have versionRemaining : afterVersion.remaining ≤ cursor.remaining :=
-    remaining_le_of_consumes versionSpec.1.1
+    versionSpec.1.1.advances.remaining_le
   have inputsBytes : view.inputs.length * 41 ≤ afterVersion.remaining :=
     countedSpec_minimum_le_remaining inputWireMinimum inputSpec
   have inputsBudget : view.inputs.length ≤ cursor.remaining / 41 := by
     apply (Nat.le_div_iff_mul_le (by omega)).mpr
     exact Nat.le_trans inputsBytes versionRemaining
   have inputsRemaining : afterInputs.remaining ≤ afterVersion.remaining :=
-    counted_remaining_le inputWireMinimum inputSpec
+    (inputSpec.advances inputWireMinimum).remaining_le
   have outputsBytes : view.outputs.length * 9 ≤ afterInputs.remaining :=
     countedSpec_minimum_le_remaining outputWireMinimum outputSpec
   have outputsBudget : view.outputs.length ≤ cursor.remaining / 9 := by
@@ -611,93 +355,6 @@ theorem decodeExact_rejects_trailing (cursor : Cursor) (view : View) (next : Cur
   simp [decodeExact, decodeExactWithBudget, rawPrefix, trailing,
     throw, throwThe, MonadExceptOf.throw]
 
-private theorem inputWireSpec_script_bounds {cursor : Cursor} {input : InputView} {next : Cursor}
-    (specified : InputWireSpec cursor input next) :
-    input.scriptSig.ValidFor cursor.bytes ∧
-      cursor.position ≤ input.scriptSig.start ∧ input.scriptSig.stop ≤ next.position := by
-  rcases specified with
-    ⟨afterHash, afterIndex, afterScript, hashSpec, indexSpec, scriptSpec, sequenceSpec⟩
-  rcases hashSpec with ⟨hashRaw, hashLE, hashEq⟩
-  rcases indexSpec with ⟨indexRaw, indexLE, indexEq⟩
-  rcases scriptSpec with ⟨scriptCount, afterCount, compactSpec, bytesSpec⟩
-  rcases compactSpec with ⟨compactWidth, compactCanonical, compactConsumes⟩
-  rcases sequenceSpec with ⟨sequenceRaw, sequenceLE, sequenceEq⟩
-  have hashConsumes := hashLE.1
-  have indexConsumes := indexLE.1
-  have bytesConsumes := bytesSpec.1
-  have sequenceConsumes := sequenceLE.1
-  have validSpan := bytesSpec_span_valid bytesSpec
-  rw [compactConsumes.bytes_eq, indexConsumes.bytes_eq, hashConsumes.bytes_eq] at validSpan
-  refine ⟨validSpan, ?_, ?_⟩
-  · rw [bytesSpec.2.1, compactConsumes.position_eq, indexConsumes.position_eq,
-      hashConsumes.position_eq]
-    omega
-  · rw [bytesSpec.2.2, sequenceConsumes.position_eq]
-    omega
-
-private theorem outputWireSpec_script_bounds {cursor : Cursor} {output : OutputView} {next : Cursor}
-    (specified : OutputWireSpec cursor output next) :
-    output.scriptPubKey.ValidFor cursor.bytes ∧
-      cursor.position ≤ output.scriptPubKey.start ∧ output.scriptPubKey.stop ≤ next.position := by
-  change RawOutputSpec cursor
-    { value := output.value, script := output.scriptPubKey, next } at specified
-  rcases specified with ⟨afterValue, valueSpec, scriptSpec⟩
-  rcases scriptSpec with ⟨scriptCount, afterCount, compactSpec, bytesSpec⟩
-  rcases compactSpec with ⟨compactWidth, compactCanonical, compactConsumes⟩
-  have valueConsumes := valueSpec.1
-  have bytesConsumes := bytesSpec.1
-  have validSpan := bytesSpec_span_valid bytesSpec
-  rw [compactConsumes.bytes_eq, valueConsumes.bytes_eq] at validSpan
-  refine ⟨validSpan, ?_, ?_⟩
-  · rw [bytesSpec.2.1, compactConsumes.position_eq, valueConsumes.position_eq]
-    omega
-  · rw [bytesSpec.2.2]
-    exact Nat.le_refl _
-
-/-- The declared canonical CompactSize of an input script equals its exact span length. -/
-theorem InputWireSpec.script_length {cursor : Cursor} {input : InputView} {next : Cursor}
-    (specified : InputWireSpec cursor input next) :
-    ∃ start count afterCount,
-      CompactSize64Spec start count afterCount ∧ input.scriptSig.length = count := by
-  rcases specified with
-    ⟨afterHash, afterIndex, afterScript, hashSpec, indexSpec, scriptSpec, sequenceSpec⟩
-  rcases scriptSpec with ⟨count, afterCount, compactSpec, bytesSpec⟩
-  exact ⟨afterIndex, count, afterCount, compactSpec, bytesSpec_length bytesSpec⟩
-
-/-- The declared canonical CompactSize of an output script equals its exact span length. -/
-theorem OutputWireSpec.script_length {cursor : Cursor} {output : OutputView} {next : Cursor}
-    (specified : OutputWireSpec cursor output next) :
-    ∃ start count afterCount,
-      CompactSize64Spec start count afterCount ∧ output.scriptPubKey.length = count := by
-  change RawOutputSpec cursor
-    { value := output.value, script := output.scriptPubKey, next } at specified
-  rcases specified with ⟨afterValue, valueSpec, scriptSpec⟩
-  rcases scriptSpec with ⟨count, afterCount, compactSpec, bytesSpec⟩
-  exact ⟨afterValue, count, afterCount, compactSpec, bytesSpec_length bytesSpec⟩
-
-private theorem steps_member_range {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
-    {minimum count : Nat} {cursor next : Cursor} {values : List α}
-    (minimumBound : ElementMinimum minimum elementSpec)
-    (steps : Steps elementSpec count cursor values next) (value : α)
-    (member : value ∈ values) :
-    ∃ start stop, elementSpec start value stop ∧
-      start.bytes = cursor.bytes ∧ start.limit = cursor.limit ∧
-      cursor.position ≤ start.position ∧ stop.position ≤ next.position := by
-  induction steps generalizing value with
-  | nil => simp at member
-  | @cons count cursor after next head tailValues element tail induction =>
-      simp only [List.mem_cons] at member
-      rcases member with rfl | member
-      · rcases minimumBound element with ⟨_, bytesEq, limitEq, firstBound, _⟩
-        have tailBound := steps_minimum_bound minimumBound tail
-        refine ⟨cursor, after, element, rfl, rfl, Nat.le_refl _, ?_⟩
-        omega
-      · rcases induction value member with
-          ⟨start, stop, elementSpecified, startBytes, startLimit, startBound, stopBound⟩
-        rcases minimumBound element with ⟨_, bytesEq, limitEq, firstBound, _⟩
-        exact ⟨start, stop, elementSpecified, startBytes.trans bytesEq, startLimit.trans limitEq,
-          by omega, stopBound⟩
-
 /-- Each V1 script span is integral and lies entirely in the complete consumed
 transaction span; its length is fixed by the canonical CompactSize field in
 the corresponding `VarBytesSpec`. -/
@@ -868,5 +525,23 @@ and returns the canonical single-accumulator serialization. -/
 theorem encode_eq_some_iff (value : Value) (bytes : ByteArray) :
     encode value = some bytes ↔ value.WellFormed ∧ bytes = append ByteArray.empty value := by
   by_cases wellFormed : value.WellFormed <;> simp [encode, wellFormed, eq_comm]
+
+/-- The minimum V1 serialization is the four-byte version word, two canonical
+counts (at least one byte each), and the four-byte lock time. -/
+theorem elementMinimum : ElementMinimum 10 ViewWireSpec := by
+  intro cursor tx next source
+  obtain ⟨_, _, _, version, _, inputs, outputs, locktime⟩ := source.2.2.2
+  obtain ⟨_, lockWord, _⟩ := locktime
+  have ver := version.1.1
+  have ins := inputs.advances inputWireMinimum
+  have outs := outputs.advances outputWireMinimum
+  have lock := lockWord.1
+  have inputsWidth := inputs.count_advances inputWireMinimum
+  have outputsWidth := outputs.count_advances outputWireMinimum
+  have verPos := ver.position_eq
+  have lockPos := lock.position_eq
+  have limitChain := outs.2.2.1.trans (ins.2.2.1.trans ver.limit_eq)
+  exact ⟨ver.1, lock.bytes_eq.trans (outs.2.1.trans (ins.2.1.trans ver.bytes_eq)),
+    lock.limit_eq.trans limitChain, by omega, limitChain ▸ lock.2.2⟩
 
 end Zcash.Transaction.V1

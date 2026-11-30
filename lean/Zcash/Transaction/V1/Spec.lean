@@ -1,24 +1,12 @@
 import Zcash.Encoding.Fields.CompositionSpec
 import Zcash.Transaction.VersionWord.Spec
-import Zcash.Types
+import Zcash.Transaction.Transparent.Wire.Spec
 
 namespace Zcash.Transaction.V1
 
 open Zcash.Types
-open Zcash.Encoding.Fields
-
-/-- A V1 transparent input after opaque script materialization. -/
-structure Input where
-  previousOutput : OutPoint
-  scriptSig : ByteArray
-  sequence : UInt32
-deriving DecidableEq
-
-/-- A V1 transparent output after opaque script materialization. -/
-structure Output where
-  value : Int
-  scriptPubKey : ByteArray
-deriving DecidableEq
+open Zcash.Encoding.Fields hiding Output
+open Zcash.Encoding.Words Zcash.Transaction.Transparent.Wire
 
 /-- The complete value-level V1 transaction representation. -/
 structure Value where
@@ -26,19 +14,6 @@ structure Value where
   inputs : List Input
   outputs : List Output
   lockTime : UInt32
-deriving DecidableEq
-
-/-- An input whose script remains an exact range of the source bytes. -/
-structure InputView where
-  previousOutput : OutPoint
-  scriptSig : Span
-  sequence : UInt32
-deriving DecidableEq
-
-/-- An output whose script remains an exact range of the source bytes. -/
-structure OutputView where
-  value : Int
-  scriptPubKey : Span
 deriving DecidableEq
 
 /-- A decoded V1 transaction retains its original bounded source view and ranges.
@@ -65,13 +40,8 @@ def next (view : View) : Cursor :=
 /-- Materialize opaque scripts only at the caller's request. -/
 def materialize (view : View) : Value :=
   { version := view.version
-    inputs := view.inputs.map fun input =>
-      { previousOutput := input.previousOutput
-        scriptSig := input.scriptSig.extract view.bytes
-        sequence := input.sequence }
-    outputs := view.outputs.map fun output =>
-      { value := output.value
-        scriptPubKey := output.scriptPubKey.extract view.bytes }
+    inputs := view.inputs.map (InputView.materialize view.bytes)
+    outputs := view.outputs.map (OutputView.materialize view.bytes)
     lockTime := view.lockTime }
 
 end View
@@ -102,31 +72,6 @@ inductive Error where
   | resourceRefused
 deriving Repr, DecidableEq
 
-/-- The raw four-byte unsigned field relation for a `UInt32`. The witness is
-the direct little-endian integer, before construction of the bounded value. -/
-def UInt32WireSpec (cursor : Cursor) (value : UInt32) (next : Cursor) : Prop :=
-  ∃ raw, LESpec 4 cursor raw next ∧ value = UInt32.ofNat raw
-
-/-- The raw 32-byte little-endian identity relation. The numeric witness avoids
-any display-hex convention and preserves the direct wire representation. -/
-def Hash32WireSpec (cursor : Cursor) (hash : Hash32) (next : Cursor) : Prop :=
-  ∃ value, LESpec 32 cursor value next ∧ hash = BitVec.ofNat 256 value
-
-/-- Independent ordered grammar for one transparent V1 input. -/
-def InputWireSpec (cursor : Cursor) (input : InputView) (next : Cursor) : Prop :=
-  ∃ afterHash afterIndex afterScript,
-    Hash32WireSpec cursor input.previousOutput.hash afterHash ∧
-    UInt32WireSpec afterHash input.previousOutput.index afterIndex ∧
-    VarBytesSpec afterIndex input.scriptSig afterScript ∧
-    UInt32WireSpec afterScript input.sequence next
-
-/-- Independent ordered grammar for one transparent V1 output. This reuses the
-raw framing relation, so negative signed-i64 values remain representable at
-this layer. -/
-def OutputWireSpec (cursor : Cursor) (output : OutputView) (next : Cursor) : Prop :=
-  RawOutputSpec cursor
-    { value := output.value, script := output.scriptPubKey, next }
-
 /-- The independent complete V1 source-view grammar. The two `CountedSpec`
 instances include canonical full-u64 CompactSize counts and exact ordered
 element counts. -/
@@ -155,10 +100,6 @@ def View.ScriptSpansWithin (view : View) : Prop :=
   (∀ input, input ∈ view.inputs → SpanWithin view.span input.scriptSig) ∧
   ∀ output, output ∈ view.outputs → SpanWithin view.span output.scriptPubKey
 
-/-- Signed values representable by the raw i64 field. -/
-abbrev I64Representable (value : Int) : Prop :=
-  I64InRange value
-
 /-- Value-domain conditions for the checked public encoder. -/
 def Value.WellFormed (value : Value) : Prop :=
   SelectsV1 value.version ∧
@@ -166,7 +107,7 @@ def Value.WellFormed (value : Value) : Prop :=
   value.outputs.length ≤ maxCompactSize64 ∧
   (∀ input, input ∈ value.inputs → input.scriptSig.size ≤ maxCompactSize64) ∧
   (∀ output, output ∈ value.outputs →
-    I64Representable output.value ∧ output.scriptPubKey.size ≤ maxCompactSize64)
+    I64InRange output.value ∧ output.scriptPubKey.size ≤ maxCompactSize64)
 
 instance (value : Value) : Decidable value.WellFormed := by
   change Decidable (
@@ -175,7 +116,7 @@ instance (value : Value) : Decidable value.WellFormed := by
     value.outputs.length ≤ maxCompactSize64 ∧
     (∀ input, input ∈ value.inputs → input.scriptSig.size ≤ maxCompactSize64) ∧
     (∀ output, output ∈ value.outputs →
-      I64Representable output.value ∧ output.scriptPubKey.size ≤ maxCompactSize64))
+      I64InRange output.value ∧ output.scriptPubKey.size ≤ maxCompactSize64))
   infer_instance
 
 end Zcash.Transaction.V1

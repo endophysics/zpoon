@@ -4,6 +4,7 @@ namespace Downstream.LegacyV1Block
 
 open Zcash.Encoding.Fields (Cursor Span)
 open Zcash.Validation.Historical.V1BlockProjection
+open Zcash.Validation.Historical.BlockProjection
 
 /-- A consumer can use exact whole-payload decoding as an independent source
 statement without importing a test fixture, native worker, or supplied spans. -/

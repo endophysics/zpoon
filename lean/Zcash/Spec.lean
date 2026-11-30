@@ -6,6 +6,7 @@ import Zcash.Upgrades.Historical
 import Zcash.Upgrades.Offline
 import Zcash.Encoding.Fields.Spec
 import Zcash.Encoding.Fields.CompositionSpec
+import Zcash.Encoding.Words.Spec
 import Zcash.Header.Historical.Spec
 import Zcash.Header.Offline.Spec
 import Zcash.Header.Wire.Spec
@@ -13,6 +14,7 @@ import Zcash.Block.Framing.Spec
 import Zcash.Block.V1.Spec
 import Zcash.Transaction.Spec
 import Zcash.Transaction.VersionWord.Spec
+import Zcash.Transaction.Transparent.Wire.Spec
 import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec

@@ -2,90 +2,79 @@ import Zcash.Header.Wire.LocalityProofs
 
 namespace Zcash.Header.Wire
 
-open Zcash.Encoding.Fields
+open Zcash.Encoding.Fields Zcash.Encoding.Words
 open Zcash.Types
-
-/-- Opaque appending preserves its supplied byte prefix. -/
-theorem appendBytes_prefix (out bytes : ByteArray) :
-    appendBytes out bytes = out ++ appendBytes ByteArray.empty bytes := by
-  simp [appendBytes]
-
-/-- Hash wire appending preserves its supplied byte prefix. -/
-theorem appendHash_prefix (out : ByteArray) (hash : Hash32) :
-    Hash32.appendWireBytes out hash =
-      out ++ Hash32.appendWireBytes ByteArray.empty hash := by
-  exact appendLE_prefix out 32 hash.toNat
 
 /-- Header writing appends exactly the canonical header bytes after any existing
 prefix, without inspecting that prefix. -/
 theorem append_prefix (leading : ByteArray) (value : Value) :
     append leading value = leading ++ append ByteArray.empty value := by
   rcases value with ⟨rawVersion, parentHash, merkleRoot, commitment, time, nBits, nonce, solution⟩
-  let a := Zcash.Transaction.V1.appendUInt32 leading rawVersion
+  let a := Zcash.Encoding.Words.appendUInt32 leading rawVersion
   let b := Hash32.appendWireBytes a parentHash
   let c := Hash32.appendWireBytes b merkleRoot
   let d := Hash32.appendWireBytes c commitment
-  let e := Zcash.Transaction.V1.appendUInt32 d time
-  let f := Zcash.Transaction.V1.appendUInt32 e nBits
+  let e := Zcash.Encoding.Words.appendUInt32 d time
+  let f := Zcash.Encoding.Words.appendUInt32 e nBits
   let g := appendBytes f nonce
   let h := appendCompactSize64 g solution.size
   let i := appendBytes h solution
-  let a₀ := Zcash.Transaction.V1.appendUInt32 ByteArray.empty rawVersion
+  let a₀ := Zcash.Encoding.Words.appendUInt32 ByteArray.empty rawVersion
   let b₀ := Hash32.appendWireBytes a₀ parentHash
   let c₀ := Hash32.appendWireBytes b₀ merkleRoot
   let d₀ := Hash32.appendWireBytes c₀ commitment
-  let e₀ := Zcash.Transaction.V1.appendUInt32 d₀ time
-  let f₀ := Zcash.Transaction.V1.appendUInt32 e₀ nBits
+  let e₀ := Zcash.Encoding.Words.appendUInt32 d₀ time
+  let f₀ := Zcash.Encoding.Words.appendUInt32 e₀ nBits
   let g₀ := appendBytes f₀ nonce
   let h₀ := appendCompactSize64 g₀ solution.size
   let i₀ := appendBytes h₀ solution
   have aEq : a = leading ++ a₀ := by
-    exact Zcash.Transaction.V1.appendUInt32_prefix leading rawVersion
+    exact Zcash.Encoding.Words.appendUInt32_prefix leading rawVersion
   have bEq : b = leading ++ b₀ := by
     calc
       b = Hash32.appendWireBytes a parentHash := rfl
       _ = (leading ++ a₀) ++ Hash32.appendWireBytes ByteArray.empty parentHash := by
-        rw [aEq, appendHash_prefix]
+        rw [aEq, appendHash32_prefix]
       _ = leading ++ (a₀ ++ Hash32.appendWireBytes ByteArray.empty parentHash) :=
         ByteArray.append_assoc
       _ = leading ++ b₀ := by
-        rw [← appendHash_prefix]
+        rw [← appendHash32_prefix]
   have cEq : c = leading ++ c₀ := by
     calc
       c = Hash32.appendWireBytes b merkleRoot := rfl
       _ = (leading ++ b₀) ++ Hash32.appendWireBytes ByteArray.empty merkleRoot := by
-        rw [bEq, appendHash_prefix]
+        rw [bEq, appendHash32_prefix]
       _ = leading ++ (b₀ ++ Hash32.appendWireBytes ByteArray.empty merkleRoot) :=
         ByteArray.append_assoc
       _ = leading ++ c₀ := by
-        rw [← appendHash_prefix]
+        rw [← appendHash32_prefix]
   have dEq : d = leading ++ d₀ := by
     calc
       d = Hash32.appendWireBytes c commitment := rfl
       _ = (leading ++ c₀) ++ Hash32.appendWireBytes ByteArray.empty commitment := by
-        rw [cEq, appendHash_prefix]
+        rw [cEq, appendHash32_prefix]
       _ = leading ++ (c₀ ++ Hash32.appendWireBytes ByteArray.empty commitment) :=
         ByteArray.append_assoc
       _ = leading ++ d₀ := by
-        rw [← appendHash_prefix]
+        rw [← appendHash32_prefix]
   have eEq : e = leading ++ e₀ := by
     calc
-      e = Zcash.Transaction.V1.appendUInt32 d time := rfl
-      _ = (leading ++ d₀) ++ Zcash.Transaction.V1.appendUInt32 ByteArray.empty time := by
-        rw [dEq, Zcash.Transaction.V1.appendUInt32_prefix]
-      _ = leading ++ (d₀ ++ Zcash.Transaction.V1.appendUInt32 ByteArray.empty time) :=
+      e = Zcash.Encoding.Words.appendUInt32 d time := rfl
+      _ = (leading ++ d₀) ++ Zcash.Encoding.Words.appendUInt32 ByteArray.empty time := by
+        rw [dEq, Zcash.Encoding.Words.appendUInt32_prefix]
+      _ = leading ++ (d₀ ++ Zcash.Encoding.Words.appendUInt32 ByteArray.empty time) :=
         ByteArray.append_assoc
       _ = leading ++ e₀ := by
-        rw [← Zcash.Transaction.V1.appendUInt32_prefix]
+        rw [← Zcash.Encoding.Words.appendUInt32_prefix]
   have fEq : f = leading ++ f₀ := by
     calc
-      f = Zcash.Transaction.V1.appendUInt32 e nBits := rfl
-      _ = (leading ++ e₀) ++ Zcash.Transaction.V1.appendUInt32 ByteArray.empty nBits := by
-        rw [eEq, Zcash.Transaction.V1.appendUInt32_prefix]
-      _ = leading ++ (e₀ ++ Zcash.Transaction.V1.appendUInt32 ByteArray.empty nBits) :=
+      f = Zcash.Encoding.Words.appendUInt32 e nBits := rfl
+      _ = (leading ++ e₀) ++ Zcash.Encoding.Words.appendUInt32 ByteArray.empty nBits := by
+        rw [eEq, Zcash.Encoding.Words.appendUInt32_prefix]
+      _ = leading ++ (e₀ ++ Zcash.Encoding.Words.appendUInt32 ByteArray.empty nBits) :=
         ByteArray.append_assoc
       _ = leading ++ f₀ := by
-        rw [← Zcash.Transaction.V1.appendUInt32_prefix]
+        rw [← Zcash.Encoding.Words.appendUInt32_prefix]
   have gEq : g = leading ++ g₀ := by
     calc
       g = appendBytes f nonce := rfl
@@ -111,24 +100,6 @@ theorem append_prefix (leading : ByteArray) (value : Value) :
   change i = leading ++ i₀
   exact iEq
 
-private theorem appendBytes_spec_with_suffix (out payload suffix : ByteArray) :
-    BytesSpec payload.size
-      { bytes := appendBytes out payload ++ suffix
-        position := out.size
-        limit := (appendBytes out payload).size + suffix.size }
-      { start := out.size, stop := (appendBytes out payload).size }
-      { bytes := appendBytes out payload ++ suffix
-        position := (appendBytes out payload).size
-        limit := (appendBytes out payload).size + suffix.size } := by
-  refine ⟨?_, rfl, rfl⟩
-  refine ⟨?_, ?_, ?_⟩
-  · constructor
-    · simp [appendBytes, ByteArray.size_append]
-      omega
-    · simp [appendBytes, ByteArray.size_append]
-  · simp [Cursor.advance, appendBytes, ByteArray.size_append]
-  · simp [appendBytes, ByteArray.size_append]
-
 set_option maxHeartbeats 800000 in
 private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (value : Value)
     (wellFormed : value.WellFormed) :
@@ -146,12 +117,12 @@ private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (valu
   rcases wellFormed with ⟨nonceLength, solutionBound⟩
   let value : Value :=
     { rawVersion, parentHash, merkleRoot, commitment, time, nBits, nonce, solution }
-  let versionBytes := Zcash.Transaction.V1.appendUInt32 ByteArray.empty rawVersion
+  let versionBytes := Zcash.Encoding.Words.appendUInt32 ByteArray.empty rawVersion
   let parentBytes := Hash32.appendWireBytes ByteArray.empty parentHash
   let merkleBytes := Hash32.appendWireBytes ByteArray.empty merkleRoot
   let commitmentBytes := Hash32.appendWireBytes ByteArray.empty commitment
-  let timeBytes := Zcash.Transaction.V1.appendUInt32 ByteArray.empty time
-  let bitsBytes := Zcash.Transaction.V1.appendUInt32 ByteArray.empty nBits
+  let timeBytes := Zcash.Encoding.Words.appendUInt32 ByteArray.empty time
+  let bitsBytes := Zcash.Encoding.Words.appendUInt32 ByteArray.empty nBits
   let lengthBytes := appendCompactSize64 ByteArray.empty solution.size
   let p1 := leading ++ versionBytes
   let p2 := p1 ++ parentBytes
@@ -180,12 +151,12 @@ private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (valu
     change appendBytes
       (appendCompactSize64
         (appendBytes
-          (Zcash.Transaction.V1.appendUInt32
-            (Zcash.Transaction.V1.appendUInt32
+          (Zcash.Encoding.Words.appendUInt32
+            (Zcash.Encoding.Words.appendUInt32
               (Hash32.appendWireBytes
                 (Hash32.appendWireBytes
                   (Hash32.appendWireBytes
-                    (Zcash.Transaction.V1.appendUInt32 ByteArray.empty rawVersion)
+                    (Zcash.Encoding.Words.appendUInt32 ByteArray.empty rawVersion)
                     parentHash)
                   merkleRoot)
                 commitment)
@@ -196,9 +167,9 @@ private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (valu
       solution =
       ((((((((versionBytes ++ parentBytes) ++ merkleBytes) ++ commitmentBytes) ++ timeBytes) ++
         bitsBytes) ++ nonce) ++ lengthBytes) ++ solution)
-    rw [Zcash.Transaction.V1.appendUInt32_prefix, appendHash_prefix, appendHash_prefix,
-      appendHash_prefix, Zcash.Transaction.V1.appendUInt32_prefix,
-      Zcash.Transaction.V1.appendUInt32_prefix, appendBytes_prefix,
+    rw [Zcash.Encoding.Words.appendUInt32_prefix, appendHash32_prefix, appendHash32_prefix,
+      appendHash32_prefix, Zcash.Encoding.Words.appendUInt32_prefix,
+      Zcash.Encoding.Words.appendUInt32_prefix, appendBytes_prefix,
       appendCompactSize64_prefix, appendBytes_prefix]
     simp [appendBytes, versionBytes, parentBytes, merkleBytes, commitmentBytes, timeBytes,
       bitsBytes, lengthBytes]
@@ -211,7 +182,7 @@ private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (valu
     rw [appendEmptyExpanded]
     simp only [ByteArray.append_assoc]
   have versionPrefix : appendLE leading 4 rawVersion.toNat = p1 := by
-    dsimp [p1, versionBytes, Zcash.Transaction.V1.appendUInt32]
+    dsimp [p1, versionBytes, Zcash.Encoding.Words.appendUInt32]
     exact appendLE_prefix leading 4 rawVersion.toNat
   have parentPrefix : appendLE p1 32 parentHash.toNat = p2 := by
     dsimp [p2, parentBytes]
@@ -223,10 +194,10 @@ private theorem header_value_spec_with_suffix (leading suffix : ByteArray) (valu
     dsimp [p4, commitmentBytes]
     exact appendLE_prefix p3 32 commitment.toNat
   have timePrefix : appendLE p4 4 time.toNat = p5 := by
-    dsimp [p5, timeBytes, Zcash.Transaction.V1.appendUInt32]
+    dsimp [p5, timeBytes, Zcash.Encoding.Words.appendUInt32]
     exact appendLE_prefix p4 4 time.toNat
   have bitsPrefix : appendLE p5 4 nBits.toNat = p6 := by
-    dsimp [p6, bitsBytes, Zcash.Transaction.V1.appendUInt32]
+    dsimp [p6, bitsBytes, Zcash.Encoding.Words.appendUInt32]
     exact appendLE_prefix p5 4 nBits.toNat
   have noncePrefix : appendBytes p6 nonce = p7 := by
     dsimp [p7]
@@ -509,37 +480,37 @@ theorem RawHeaderWireSpec.append_reconstruct {cursor : Cursor} {view : View} {ne
     length.consumes.bytes_eq.trans afterNonceBytes
   have versionExtract :
       cursor.bytes.extract cursor.position afterVersion.position =
-        Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.rawVersion := by
-    exact Zcash.Transaction.V1.appendUInt32_extract_of_spec
+        Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.rawVersion := by
+    exact Zcash.Encoding.Words.appendUInt32_extract_of_spec
       ⟨versionRaw, versionLE, versionEq⟩ |>.symm
   have parentExtract :
       cursor.bytes.extract afterVersion.position afterParent.position =
         Hash32.appendWireBytes ByteArray.empty view.parentHash := by
     simpa [Hash32.appendWireBytes, afterVersionBytes] using
-      Zcash.Transaction.V1.Hash32WireSpec.source_extract_eq_appendLE
+      Zcash.Encoding.Words.Hash32WireSpec.source_extract_eq_appendLE
         ⟨parentRaw, parentLE, parentEq⟩
   have merkleExtract :
       cursor.bytes.extract afterParent.position afterMerkle.position =
         Hash32.appendWireBytes ByteArray.empty view.merkleRoot := by
     simpa [Hash32.appendWireBytes, afterParentBytes] using
-      Zcash.Transaction.V1.Hash32WireSpec.source_extract_eq_appendLE
+      Zcash.Encoding.Words.Hash32WireSpec.source_extract_eq_appendLE
         ⟨merkleRaw, merkleLE, merkleEq⟩
   have commitmentExtract :
       cursor.bytes.extract afterMerkle.position afterCommitment.position =
         Hash32.appendWireBytes ByteArray.empty view.commitment := by
     simpa [Hash32.appendWireBytes, afterMerkleBytes] using
-      Zcash.Transaction.V1.Hash32WireSpec.source_extract_eq_appendLE
+      Zcash.Encoding.Words.Hash32WireSpec.source_extract_eq_appendLE
         ⟨commitmentRaw, commitmentLE, commitmentEq⟩
   have timeExtract :
       cursor.bytes.extract afterCommitment.position afterTime.position =
-        Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.time := by
+        Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.time := by
     simpa [afterCommitmentBytes] using
-      Zcash.Transaction.V1.appendUInt32_extract_of_spec ⟨timeRaw, timeLE, timeEq⟩ |>.symm
+      Zcash.Encoding.Words.appendUInt32_extract_of_spec ⟨timeRaw, timeLE, timeEq⟩ |>.symm
   have bitsExtract :
       cursor.bytes.extract afterTime.position afterBits.position =
-        Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.nBits := by
+        Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.nBits := by
     simpa [afterTimeBytes] using
-      Zcash.Transaction.V1.appendUInt32_extract_of_spec ⟨bitsRaw, bitsLE, bitsEq⟩ |>.symm
+      Zcash.Encoding.Words.appendUInt32_extract_of_spec ⟨bitsRaw, bitsLE, bitsEq⟩ |>.symm
   have nonceExtract :
       cursor.bytes.extract afterBits.position afterNonce.position =
         view.nonce.extract view.bytes := by
@@ -617,29 +588,29 @@ theorem RawHeaderWireSpec.append_reconstruct {cursor : Cursor} {view : View} {ne
     ByteArray.extract_eq_extract_append_extract afterLength.position (by omega) lengthToEnd
   have encodedExpanded :
       append ByteArray.empty view.materialize =
-        ((((((((Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.rawVersion ++
+        ((((((((Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.rawVersion ++
           Hash32.appendWireBytes ByteArray.empty view.parentHash) ++
           Hash32.appendWireBytes ByteArray.empty view.merkleRoot) ++
           Hash32.appendWireBytes ByteArray.empty view.commitment) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.time) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.nBits) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.time) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.nBits) ++
           view.nonce.extract view.bytes) ++
           appendCompactSize64 ByteArray.empty view.solution.length) ++
           view.solution.extract view.bytes) := by
     unfold View.materialize append
     rw [appendBytes_prefix, appendCompactSize64_prefix, appendBytes_prefix,
-      Zcash.Transaction.V1.appendUInt32_prefix, Zcash.Transaction.V1.appendUInt32_prefix,
-      appendHash_prefix, appendHash_prefix, appendHash_prefix,
-      Zcash.Transaction.V1.appendUInt32_prefix]
+      Zcash.Encoding.Words.appendUInt32_prefix, Zcash.Encoding.Words.appendUInt32_prefix,
+      appendHash32_prefix, appendHash32_prefix, appendHash32_prefix,
+      Zcash.Encoding.Words.appendUInt32_prefix]
     simp [appendBytes, ByteArray.fastAppend_eq, solutionSize]
   have reconstructed :
       cursor.bytes.extract cursor.position next.position =
-        ((((((((Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.rawVersion ++
+        ((((((((Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.rawVersion ++
           Hash32.appendWireBytes ByteArray.empty view.parentHash) ++
           Hash32.appendWireBytes ByteArray.empty view.merkleRoot) ++
           Hash32.appendWireBytes ByteArray.empty view.commitment) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.time) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.nBits) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.time) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.nBits) ++
           view.nonce.extract view.bytes) ++
           appendCompactSize64 ByteArray.empty view.solution.length) ++
           view.solution.extract view.bytes) := by
@@ -656,12 +627,12 @@ theorem RawHeaderWireSpec.append_reconstruct {cursor : Cursor} {view : View} {ne
                           cursor.bytes.extract afterLength.position next.position))))))) := by
         rw [splitVersion, splitParent, splitMerkle, splitCommitment, splitTime, splitBits,
           splitNonce, splitLength]
-      _ = ((((((((Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.rawVersion ++
+      _ = ((((((((Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.rawVersion ++
           Hash32.appendWireBytes ByteArray.empty view.parentHash) ++
           Hash32.appendWireBytes ByteArray.empty view.merkleRoot) ++
           Hash32.appendWireBytes ByteArray.empty view.commitment) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.time) ++
-          Zcash.Transaction.V1.appendUInt32 ByteArray.empty view.nBits) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.time) ++
+          Zcash.Encoding.Words.appendUInt32 ByteArray.empty view.nBits) ++
           view.nonce.extract view.bytes) ++
           appendCompactSize64 ByteArray.empty view.solution.length) ++
           view.solution.extract view.bytes) := by

@@ -23,7 +23,7 @@ theorem ViewWireSpec.replace_source (wire : ViewWireSpec cursor view next)
     ViewWireSpec replacement (View.replaceSource view replacement)
       { replacement with position := next.position } ∧
       View.materialize (View.replaceSource view replacement) = View.materialize view := by
-  apply Framing.WireSpec.replace_source wire transactionWireMinimum rebaseTransaction
+  apply Framing.WireSpec.replace_source wire Transaction.V1.elementMinimum rebaseTransaction
     Transaction.V1.View.materialize _ frame
   intro c n d tx source localTx
   have position : tx.cursor.position = d.position := by rw [show tx.cursor = c from source.1, localTx.start_eq]

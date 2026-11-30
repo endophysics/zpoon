@@ -37,6 +37,20 @@ def WireSpec {α : Type} (elementSpec : Cursor → α → Cursor → Prop)
       view.countSpan = ⟨afterHeader.position,
         afterHeader.position + compactSizeWidth view.transactions.length⟩
 
+/-- Widen the type of the ordered elements without changing any framing fields. -/
+def View.mapElements (embed : α → β) (view : View α) : View β :=
+  ⟨view.cursor, view.span, view.header, view.countSpan, view.transactions.map embed⟩
+
+def Value.mapElements (embed : α → β) (value : Value α) : Value β :=
+  ⟨value.header, value.transactions.map embed⟩
+
+/-- An indexed original span in an independently and exactly framed payload. -/
+def Occurs {α : Type} (elementSpec : Cursor → α → Cursor → Prop)
+    (spanOf : α → Span) (raw : ByteArray) (index : Nat) (span : Span) : Prop :=
+  ∃ (view : View α) (item : α),
+    WireSpec elementSpec ⟨raw, 0, raw.size⟩ view ⟨raw, raw.size, raw.size⟩ ∧
+      view.transactions[index]? = some item ∧ spanOf item = span
+
 /-- Reusable value-level encoder domain. Element representation (not admission)
 is a choice of the caller, as is the independent element relation. -/
 def Value.WellFormed (elementDomain : α → Prop) (value : Value α) : Prop :=

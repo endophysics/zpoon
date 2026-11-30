@@ -1,6 +1,7 @@
 import Zcash.Spec
 import Zcash.Encoding.Fields.Exec
 import Zcash.Encoding.Fields.CompositionExec
+import Zcash.Encoding.Words.Exec
 import Zcash.Header.Historical.Exec
 import Zcash.Header.Offline.Exec
 import Zcash.Header.Wire.Exec
@@ -8,6 +9,7 @@ import Zcash.Block.Framing.Exec
 import Zcash.Block.V1.Exec
 import Zcash.Transaction.Exec
 import Zcash.Transaction.VersionWord.Exec
+import Zcash.Transaction.Transparent.Wire.Exec
 import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.ContextExec
 import Zcash.Accounting.Exec

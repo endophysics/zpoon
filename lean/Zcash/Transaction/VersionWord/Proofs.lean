@@ -212,22 +212,22 @@ theorem selectsV1_iff_raw_unflagged (word : Word) :
     apply UInt32.toNat.inj
     change word.original.toNat = 1
     simpa [raw, unflagged] using original_eq_raw_add_flag word
-/-- Dispatch selects V1 exactly when its exact original-word predicate holds. -/
-theorem dispatch_v1_iff (word : Word) :
-    dispatch word = .v1 word ↔ selectsV1 word = true := by
-  unfold dispatch
+/-- V1Dispatch selects V1 exactly when its exact original-word predicate holds. -/
+theorem dispatchV1_v1_iff (word : Word) :
+    dispatchV1 word = .v1 word ↔ selectsV1 word = true := by
+  unfold dispatchV1
   split <;> simp_all
 
 /-- Unsupported dispatch retains the parsed word and is disjoint from structural
 field failures returned by `read`. -/
-theorem dispatch_unsupported_iff (word : Word) :
-    dispatch word = .unsupported word ↔ selectsV1 word = false := by
-  unfold dispatch
+theorem dispatchV1_unsupported_iff (word : Word) :
+    dispatchV1 word = .unsupported word ↔ selectsV1 word = false := by
+  unfold dispatchV1
   split <;> simp_all
 
 /-- Exact V1 dispatch is equivalent to the exact four-byte word `1`. -/
-theorem dispatch_v1_iff_original (word : Word) :
-    dispatch word = .v1 word ↔ word.original = UInt32.ofNat 1 := by
-  rw [dispatch_v1_iff, selectsV1_iff_original]
+theorem dispatchV1_v1_iff_original (word : Word) :
+    dispatchV1 word = .v1 word ↔ word.original = UInt32.ofNat 1 := by
+  rw [dispatchV1_v1_iff, selectsV1_iff_original]
 
 end Zcash.Transaction.VersionWord

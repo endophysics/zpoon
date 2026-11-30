@@ -7,6 +7,29 @@ namespace Zcash.Encoding.Fields
 
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure
 
+/-- Opaque appending preserves its supplied byte prefix. -/
+theorem appendBytes_prefix (out bytes : ByteArray) :
+    appendBytes out bytes = out ++ appendBytes ByteArray.empty bytes := by
+  simp [appendBytes]
+
+theorem appendBytes_spec_with_suffix (out payload suffix : ByteArray) :
+    BytesSpec payload.size
+      { bytes := appendBytes out payload ++ suffix
+        position := out.size
+        limit := (appendBytes out payload).size + suffix.size }
+      { start := out.size, stop := (appendBytes out payload).size }
+      { bytes := appendBytes out payload ++ suffix
+        position := (appendBytes out payload).size
+        limit := (appendBytes out payload).size + suffix.size } := by
+  refine ⟨?_, rfl, rfl⟩
+  refine ⟨?_, ?_, ?_⟩
+  · constructor
+    · simp [appendBytes, ByteArray.size_append]
+      omega
+    · simp [appendBytes, ByteArray.size_append]
+  · simp [Cursor.advance, appendBytes, ByteArray.size_append]
+  · simp [appendBytes, ByteArray.size_append]
+
 /-- The endpoint of an exact consumption is again a valid cursor. -/
 theorem Cursor.Consumes.nextValid {cursor next : Cursor} {width : Nat}
     (consumes : cursor.Consumes next width) : next.Valid := by
@@ -1060,4 +1083,279 @@ theorem readCounted_appendCounted_with_suffix {α : Type}
     budgetAdequate).mpr
     (appendCounted_spec_with_suffix elementSpec appendElement encodeElement appends elementForward
       out values suffix bounded)
+/-- A varbytes writer extends the accumulator by the canonical length and payload. -/
+theorem appendVarBytes_prefix (out bytes : ByteArray) :
+    appendVarBytes out bytes = out ++ appendVarBytes ByteArray.empty bytes := by
+  change (appendCompactSize64 out bytes.size).fastAppend bytes =
+    out ++ (appendCompactSize64 ByteArray.empty bytes.size).fastAppend bytes
+  rw [appendCompactSize64_prefix, ByteArray.fastAppend_eq, ByteArray.fastAppend_eq]
+  exact ByteArray.append_assoc
+
+theorem appendI64_spec_with_suffix (out : ByteArray) (value : Int)
+    (suffix : ByteArray) (bounded : I64InRange value) :
+    I64Spec
+      { bytes := appendI64 out value ++ suffix
+        position := out.size
+        limit := (appendI64 out value).size + suffix.size }
+      value
+      { bytes := appendI64 out value ++ suffix
+        position := out.size + 8
+        limit := (appendI64 out value).size + suffix.size } := by
+  let target : Cursor :=
+    { bytes := appendI64 out value ++ suffix
+      position := out.size
+      limit := (appendI64 out value).size + suffix.size }
+  have targetValid : target.Valid := by
+    constructor
+    · change out.size ≤ (appendI64 out value).size + suffix.size
+      rw [appendI64_size]
+      omega
+    · change (appendI64 out value).size + suffix.size ≤
+        (appendI64 out value ++ suffix).size
+      rw [ByteArray.size_append]
+      exact Nat.le_refl _
+  have targetFits : target.position + 8 ≤ target.limit := by
+    change out.size + 8 ≤ (appendI64 out value).size + suffix.size
+    rw [appendI64_size]
+    omega
+  have same : ∀ index, index < 8 →
+      byteAt (appendI64 out value) (out.size + index) =
+        byteAt (appendI64 out value ++ suffix) (out.size + index) := by
+    intro index within
+    symm
+    apply byteAt_append_prefix
+    change out.size + index < (appendLE out 8 (i64Bits value)).size
+    rw [appendLE_size]
+    omega
+  simpa [target, Cursor.advance, appendI64, appendLE_size] using
+    (I64Spec.relink (appendI64_spec out value bounded) targetValid targetFits same)
+
+theorem appendVarBytes_spec_with_suffix (out payload suffix : ByteArray)
+    (bounded : payload.size ≤ maxCompactSize64) :
+    let header := appendCompactSize64 out payload.size
+    let encoded := appendVarBytes out payload
+    let bytes := encoded ++ suffix
+    let span : Span := { start := header.size, stop := encoded.size }
+    VarBytesSpec
+      { bytes, position := out.size, limit := encoded.size + suffix.size }
+      span
+      { bytes, position := encoded.size, limit := encoded.size + suffix.size } ∧
+      span.extract bytes = payload := by
+  dsimp
+  let header := appendCompactSize64 out payload.size
+  have encoded_eq : appendVarBytes out payload = header ++ payload := by
+    simp [header, appendVarBytes, ByteArray.fastAppend_eq]
+  have header_size : header.size = out.size + compactSizeWidth payload.size := by
+    simp [header, appendCompactSize64_size]
+  have encoded_size : (appendVarBytes out payload).size = header.size + payload.size := by
+    rw [encoded_eq, ByteArray.size_append]
+  have compact : CompactSize64Spec
+      { bytes := header ++ (payload ++ suffix), position := out.size,
+        limit := header.size + (payload ++ suffix).size }
+      payload.size
+      { bytes := header ++ (payload ++ suffix),
+        position := out.size + compactSizeWidth payload.size,
+        limit := header.size + (payload ++ suffix).size } := by
+    simpa [header, ByteArray.size_append, Nat.add_assoc] using
+      (appendCompactSize64_spec_with_suffix out payload.size (payload ++ suffix) bounded)
+  refine ⟨?_, ?_⟩
+  · refine ⟨payload.size,
+      { bytes := appendVarBytes out payload ++ suffix, position := header.size,
+        limit := (appendVarBytes out payload).size + suffix.size }, ?_, ?_⟩
+    · simpa [encoded_eq, header_size, ByteArray.append_assoc, ByteArray.size_append,
+        Nat.add_assoc] using compact
+    · refine ⟨?_, rfl, rfl⟩
+      refine ⟨?_, ?_, ?_⟩
+      · constructor
+        · change header.size ≤ (appendVarBytes out payload).size + suffix.size
+          rw [encoded_size]
+          omega
+        · change (appendVarBytes out payload).size + suffix.size ≤
+            (appendVarBytes out payload ++ suffix).size
+          rw [ByteArray.size_append]
+          exact Nat.le_refl _
+      · simp [Cursor.advance, encoded_size]
+      · change (appendVarBytes out payload).size ≤
+          (appendVarBytes out payload).size + suffix.size
+        omega
+  · change (appendVarBytes out payload ++ suffix).extract header.size
+      (appendVarBytes out payload).size = payload
+    rw [encoded_size, encoded_eq, ByteArray.append_assoc]
+    calc
+      (header ++ (payload ++ suffix)).extract header.size (header.size + payload.size) =
+          (payload ++ suffix).extract 0 payload.size := by
+        simpa using ByteArray.extract_append_size_add
+          (a := header) (b := payload ++ suffix) (i := 0) (j := payload.size)
+      _ = payload := ByteArray.extract_append_eq_left (a := payload) (b := suffix) rfl
+
+private theorem steps_append_extract_with_base {α β : Type}
+    (elementSpec : Cursor → α → Cursor → Prop) (minimum : Nat)
+    (appendElement : ByteArray → β → ByteArray) (materialize : ByteArray → α → β)
+    (base : ByteArray)
+    (appends : AppendElementSpec
+      (fun out value => appendElement out (materialize base value))
+      (fun value => appendElement ByteArray.empty (materialize base value)))
+    (elementExtract : ∀ {cursor next value}, elementSpec cursor value next →
+      cursor.bytes = base →
+      cursor.bytes.extract cursor.position next.position =
+        appendElement ByteArray.empty (materialize base value))
+    {count : Nat} {cursor next : Cursor} {values : List α}
+    (minimumBound : ElementMinimum minimum elementSpec)
+    (steps : Steps elementSpec count cursor values next)
+    (bytesEq : cursor.bytes = base) :
+    appendElements (fun out value => appendElement out (materialize base value))
+      ByteArray.empty values = cursor.bytes.extract cursor.position next.position := by
+  induction steps with
+  | nil => simp [appendElements]
+  | @cons count cursor after next value values element tail induction =>
+      rcases minimumBound element with ⟨_, afterBytes, _, firstBound, _⟩
+      have firstOrder : cursor.position ≤ after.position := by omega
+      have tailBound := steps_minimum_bound minimumBound tail
+      have tailOrder : after.position ≤ next.position := by omega
+      have headExtract := elementExtract element bytesEq
+      have tailExtract := induction (afterBytes.trans bytesEq)
+      calc
+        appendElements (fun out value => appendElement out (materialize base value))
+            ByteArray.empty (value :: values) =
+            appendElements (fun out value => appendElement out (materialize base value))
+              (appendElement ByteArray.empty (materialize base value)) values := rfl
+        _ = appendElement ByteArray.empty (materialize base value) ++
+            appendElements (fun out value => appendElement out (materialize base value))
+              ByteArray.empty values :=
+          appendElements_prefix
+            (fun out value => appendElement out (materialize base value))
+            (fun value => appendElement ByteArray.empty (materialize base value))
+            appends (appendElement ByteArray.empty (materialize base value)) values
+        _ = cursor.bytes.extract cursor.position after.position ++
+            after.bytes.extract after.position next.position := by
+          rw [← headExtract, tailExtract]
+        _ = cursor.bytes.extract cursor.position after.position ++
+            cursor.bytes.extract after.position next.position := by rw [afterBytes]
+        _ = cursor.bytes.extract cursor.position next.position :=
+          (ByteArray.extract_eq_extract_append_extract after.position firstOrder tailOrder).symm
+
+theorem appendCounted_extract_with_base {α β : Type} (out : ByteArray)
+    (elementSpec : Cursor → α → Cursor → Prop) (minimum : Nat)
+    (appendElement : ByteArray → β → ByteArray) (materialize : ByteArray → α → β)
+    (base : ByteArray)
+    (appends : AppendElementSpec
+      (fun out value => appendElement out (materialize base value))
+      (fun value => appendElement ByteArray.empty (materialize base value)))
+    (elementExtract : ∀ {cursor next value}, elementSpec cursor value next →
+      cursor.bytes = base →
+      cursor.bytes.extract cursor.position next.position =
+        appendElement ByteArray.empty (materialize base value))
+    {cursor next : Cursor} {values : List α}
+    (minimumBound : ElementMinimum minimum elementSpec)
+    (specified : CountedSpec elementSpec cursor values next)
+    (bytesEq : cursor.bytes = base) :
+    appendCounted out (fun destination value => appendElement destination (materialize base value))
+      values = out ++ cursor.bytes.extract cursor.position next.position := by
+  rcases specified with ⟨count, afterCount, compactSpec, lengthEq, steps⟩
+  rcases compactSpec with ⟨width, canonical, compactConsumes⟩
+  have compactExtract :
+      cursor.bytes.extract cursor.position afterCount.position =
+        appendCompactSize64 ByteArray.empty count :=
+    appendCompactSize64_extract_of_spec ⟨width, canonical, compactConsumes⟩
+  have afterBytes : afterCount.bytes = cursor.bytes := compactConsumes.bytes_eq
+  have firstOrder : cursor.position ≤ afterCount.position := by
+    have position := compactConsumes.position_eq
+    omega
+  have tailBound := steps_minimum_bound minimumBound steps
+  have secondOrder : afterCount.position ≤ next.position := by omega
+  have elementsExtract :
+      appendElements (fun destination value => appendElement destination (materialize base value))
+        ByteArray.empty values = cursor.bytes.extract afterCount.position next.position := by
+    simpa only [afterBytes] using
+      (steps_append_extract_with_base elementSpec minimum appendElement materialize base appends
+        elementExtract minimumBound steps (afterBytes.trans bytesEq))
+  have sourceSplit :
+      cursor.bytes.extract cursor.position next.position =
+        cursor.bytes.extract cursor.position afterCount.position ++
+          cursor.bytes.extract afterCount.position next.position :=
+    ByteArray.extract_eq_extract_append_extract afterCount.position firstOrder secondOrder
+  calc
+    appendCounted out (fun destination value => appendElement destination (materialize base value))
+        values =
+        appendElements (fun destination value => appendElement destination (materialize base value))
+          (appendCompactSize64 out count) values := by
+      rw [appendCounted_eq_elements, lengthEq]
+    _ = appendCompactSize64 out count ++
+          appendElements (fun destination value => appendElement destination (materialize base value))
+            ByteArray.empty values :=
+      appendElements_prefix
+        (fun destination value => appendElement destination (materialize base value))
+        (fun value => appendElement ByteArray.empty (materialize base value))
+        appends (appendCompactSize64 out count) values
+    _ = (out ++ appendCompactSize64 ByteArray.empty count) ++
+          appendElements (fun destination value => appendElement destination (materialize base value))
+            ByteArray.empty values := by rw [appendCompactSize64_prefix]
+    _ = out ++ (appendCompactSize64 ByteArray.empty count ++
+          appendElements (fun destination value => appendElement destination (materialize base value))
+            ByteArray.empty values) := ByteArray.append_assoc
+    _ = out ++ (cursor.bytes.extract cursor.position afterCount.position ++
+          cursor.bytes.extract afterCount.position next.position) := by
+      rw [← compactExtract, elementsExtract]
+    _ = out ++ cursor.bytes.extract cursor.position next.position := by rw [sourceSplit]
+
+private theorem appendElements_map {α β : Type}
+    (appendElement : ByteArray → β → ByteArray) (materialize : α → β)
+    (out : ByteArray) (values : List α) :
+    appendElements appendElement out (values.map materialize) =
+      appendElements (fun destination value => appendElement destination (materialize value))
+        out values := by
+  induction values generalizing out with
+  | nil => rfl
+  | cons value values induction =>
+      exact induction (appendElement out (materialize value))
+
+theorem appendCounted_map {α β : Type}
+    (appendElement : ByteArray → β → ByteArray) (materialize : α → β)
+    (out : ByteArray) (values : List α) :
+    appendCounted out appendElement (values.map materialize) =
+      appendCounted out (fun destination value => appendElement destination (materialize value))
+        values := by
+  change appendElements appendElement (appendCompactSize64 out (values.map materialize).length)
+      (values.map materialize) =
+    appendElements (fun destination value => appendElement destination (materialize value))
+      (appendCompactSize64 out values.length) values
+  rw [List.length_map]
+  exact appendElements_map appendElement materialize _ values
+
+theorem steps_member_range {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {minimum count : Nat} {cursor next : Cursor} {values : List α}
+    (minimumBound : ElementMinimum minimum elementSpec)
+    (steps : Steps elementSpec count cursor values next) (value : α)
+    (member : value ∈ values) :
+    ∃ start stop, elementSpec start value stop ∧
+      start.bytes = cursor.bytes ∧ start.limit = cursor.limit ∧
+      cursor.position ≤ start.position ∧ stop.position ≤ next.position := by
+  induction steps generalizing value with
+  | nil => simp at member
+  | @cons count cursor after next head tailValues element tail induction =>
+      simp only [List.mem_cons] at member
+      rcases member with rfl | member
+      · rcases minimumBound element with ⟨_, bytesEq, limitEq, firstBound, _⟩
+        have tailBound := steps_minimum_bound minimumBound tail
+        refine ⟨cursor, after, element, rfl, rfl, Nat.le_refl _, ?_⟩
+        omega
+      · rcases induction value member with
+          ⟨start, stop, elementSpecified, startBytes, startLimit, startBound, stopBound⟩
+        rcases minimumBound element with ⟨_, bytesEq, limitEq, firstBound, _⟩
+        exact ⟨start, stop, elementSpecified, startBytes.trans bytesEq, startLimit.trans limitEq,
+          by omega, stopBound⟩
+
+/-- Map ordered source steps along a lawful embedding of element grammars. -/
+theorem CountedSpec.map_elements {α β : Type} {element : Cursor → α → Cursor → Prop}
+    {other : Cursor → β → Cursor → Prop} {cursor next : Cursor} {values : List α}
+    (wire : CountedSpec element cursor values next) (embed : α → β)
+    (source : ∀ {c n item}, element c item n → other c (embed item) n) :
+    CountedSpec other cursor (values.map embed) next := by
+  obtain ⟨count, _, field, len, steps⟩ := wire
+  refine ⟨count, _, field, by simp [len], ?_⟩
+  clear field len
+  induction steps with
+  | nil => exact .nil _
+  | cons head _ rest => exact .cons (source head) rest
+
 end Zcash.Encoding.Fields

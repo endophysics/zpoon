@@ -61,10 +61,9 @@ def SourceEffective (word : Word) (effective : Int) : Prop :=
 def effectiveVersion (word : Word) : Int :=
   if word.overwintered then Int.ofNat word.raw else min 2 (Int.ofNat word.raw)
 
-/-- This package's body-format selection.  It is deliberately narrower than
-consensus admission: only the exact unflagged original word `1` has a body grammar
-in this package. -/
-inductive Dispatch where
+/-- Classification for a caller selecting only the V1 body. `unsupported`
+means outside that selector; it is not a claim about legacy dispatch or admission. -/
+inductive V1Dispatch where
   | v1 (word : Word)
   | unsupported (word : Word)
   deriving DecidableEq, Repr

@@ -15,9 +15,8 @@ def read (cursor : Fields.Cursor) : Except Fields.DecodeError (Word × Fields.Cu
 def append (out : ByteArray) (word : Word) : ByteArray :=
   Fields.appendLE out 4 word.original.toNat
 
-/-- Select the only body grammar supplied by this package.  Unsupported formats
-retain their parsed header, so they cannot be mistaken for malformed fields. -/
-def dispatch (word : Word) : Dispatch :=
+/-- Select only the V1 body; outside this selector, return the original word. -/
+def dispatchV1 (word : Word) : V1Dispatch :=
   if selectsV1 word then .v1 word else .unsupported word
 
 end Zcash.Transaction.VersionWord

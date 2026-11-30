@@ -5,6 +5,7 @@ namespace Tests.WireV1BlockProjection
 
 open Zcash.Encoding.Fields
 open Zcash.Validation.Historical.V1BlockProjection
+open Zcash.Validation.Historical.BlockProjection
 open Tests.WireV1BlockFixtures
 
 -- Distinguish all original byte domains at a nonzero offset with a suffix.

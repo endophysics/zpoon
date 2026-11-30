@@ -4,6 +4,7 @@ import Zcash.Validation.Historical.V1BlockProjectionSpec
 namespace Zcash.Validation.Historical.V1BlockProjection
 
 open Zcash.Encoding.Fields (Cursor)
+open Zcash.Validation.Historical.BlockProjection
 
 /-- Projection failures retain the stage at which they arose.  A wire failure
 never becomes a native disagreement, and a historical ordinal bound is not a

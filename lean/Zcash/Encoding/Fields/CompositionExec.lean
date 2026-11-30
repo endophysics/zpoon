@@ -19,6 +19,11 @@ def readRawOutput (cursor : Cursor) : Except DecodeError RawOutput := do
   let (script, next) ← readVarBytes afterValue
   pure { value, script, next }
 
+/-- Append opaque bytes after an existing accumulator without making an
+intermediate copy of the accumulator. -/
+def appendBytes (out bytes : ByteArray) : ByteArray :=
+  out.fastAppend bytes
+
 /-- Append opaque values in their existing order without constructing intermediate lists. -/
 def appendElements {α : Type} (appendElement : ByteArray → α → ByteArray)
     (out : ByteArray) : List α → ByteArray

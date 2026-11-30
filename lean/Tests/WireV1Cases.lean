@@ -1,5 +1,6 @@
 import Zcash.Transaction.V1.Exec
 import Zcash.Runtime.Historical.Protocol
+import Zcash.Transaction.Transparent.Wire.Spec
 
 namespace Tests.WireV1Cases
 
@@ -20,12 +21,12 @@ def inputSpans (view : V1.View) : List (List Nat) :=
 def outputSpans (view : V1.View) : List (List Nat) :=
   view.outputs.map fun output => [output.scriptPubKey.start, output.scriptPubKey.stop]
 
-private def inputJson (input : V1.Input) : Json :=
+private def inputJson (input : Transparent.Wire.Input) : Json :=
   Json.mkObj [("prevHash", toJson (Hash32.displayHex input.previousOutput.hash)),
     ("index", toJson input.previousOutput.index.toNat), ("sequence", toJson input.sequence.toNat),
     ("scriptSig", toJson (hexOfBytes input.scriptSig))]
 
-private def outputJson (output : V1.Output) : Json :=
+private def outputJson (output : Transparent.Wire.Output) : Json :=
   Json.mkObj [("value", toJson output.value), ("scriptPubKey", toJson (hexOfBytes output.scriptPubKey))]
 
 private def reasonName : DecodeError → String

@@ -132,6 +132,13 @@ def CompactSize64Spec (cursor : Cursor) (value : Nat) (next : Cursor) : Prop :=
 def CanonicalCompactSizeMessage (bytes : ByteArray) (offset value width : Nat) : Prop :=
   CanonicalCompactSize64 bytes offset value width ∧ value ≤ maxCompactSizeMessage
 
+/-- The two's-complement interpretation of a bounded unsigned 64-bit word. -/
+def signedI64FromWord (word : Nat) : Int :=
+  if word < 9_223_372_036_854_775_808 then
+    Int.ofNat word
+  else
+    Int.ofNat word - 18_446_744_073_709_551_616
+
 /-- The signed i64 value of eight little-endian source bytes. -/
 def signedI64Value (bytes : ByteArray) (offset : Nat) : Int :=
   let word := littleEndianValue bytes offset 8

@@ -19,7 +19,7 @@ theorem ViewWireSpec.encode_original {cursor next : Cursor} {view : View}
   apply (encode_eq_some_iff _ _).2
   refine ⟨Framing.WireSpec.materialized_wellFormed wire Transaction.V1.View.materialize
     Transaction.V1.Value.WellFormed (fun h => h.materialize_wellFormed), ?_⟩
-  apply Framing.WireSpec.append_original wire transactionWireMinimum
+  apply Framing.WireSpec.append_original wire Transaction.V1.elementMinimum
     Transaction.V1.View.materialize Transaction.V1.append Transaction.V1.append_prefix
   intro c tx n w
   have extract := ((Transaction.V1.encode_eq_some_iff _ _).1 w.encode_original).2

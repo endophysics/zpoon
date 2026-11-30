@@ -6,6 +6,7 @@ namespace Tests.WireV1BlockCoupled
 open Zcash.Encoding.Fields
 open Zcash.Transaction
 open Zcash.Validation.Historical.V1BlockProjection
+open Zcash.Validation.Historical.BlockProjection
 
 -- Two independently framed ten-byte bodies. Keep the enclosing limit on
 -- both prefix views; widening the first projection will consume both bodies.

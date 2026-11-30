@@ -292,4 +292,38 @@ theorem Covers.separated {start stop i j : Nat} {spans : List Span} {left right 
           | succ i =>
               exact ih (i := i) (j := j) (by omega) (by simpa using earlier) rightInTail
 
+/-- Embed every transaction relation without changing the header, count span, or block endpoint. -/
+theorem WireSpec.map_elements {other : Cursor → β → Cursor → Prop}
+    (wire : WireSpec elementSpec cursor view next) (embed : α → β)
+    (source : ∀ {c n item}, elementSpec c item n → other c (embed item) n) :
+    WireSpec other cursor (view.mapElements embed) next := by
+  obtain ⟨c, a, b, afterHeader, header, count, extent⟩ := wire
+  refine ⟨c, a, b, afterHeader, header, count.map_elements embed source, ?_⟩
+  simpa only [View.mapElements, List.length_map] using extent
+
+/-- For an exact and uniquely framed payload, occurrence is just the original ordered lookup. -/
+theorem occurs_iff_getElem? (spanOf : α → Span) {raw : ByteArray} {view : View α} {index : Nat} {span : Span}
+    (wire : WireSpec elementSpec ⟨raw, 0, raw.size⟩ view ⟨raw, raw.size, raw.size⟩)
+    (unique : ∀ other, WireSpec elementSpec ⟨raw, 0, raw.size⟩ other ⟨raw, raw.size, raw.size⟩ → view = other) :
+    Occurs elementSpec spanOf raw index span ↔
+      ∃ item, view.transactions[index]? = some item ∧ spanOf item = span := by
+  constructor
+  · rintro ⟨other, item, source, found, same⟩
+    rw [← unique other source] at found
+    exact ⟨item, found, same⟩
+  · rintro ⟨item, found, same⟩
+    exact ⟨view, item, wire, found, same⟩
+
+/-- Different source indices have disjoint transactions, including byte-identical values. -/
+theorem WireSpec.transactions_ordered (wire : WireSpec elementSpec cursor view next)
+    (spanOf : α → Span) (spans : ElementSpan elementSpec spanOf) (positive : 0 < minimum)
+    (minimumBound : ElementMinimum minimum elementSpec) {i j : Nat} {left right : α}
+    (order : i < j) (earlier : view.transactions[i]? = some left) (later : view.transactions[j]? = some right) :
+    (spanOf left).stop ≤ (spanOf right).start := by
+  apply (wire.coverage spanOf spans positive minimumBound).separated (i := i + 2) (j := j + 2) (by omega)
+  · change (view.transactions.map spanOf)[i]? = some (spanOf left)
+    simp [List.getElem?_map, earlier]
+  · change (view.transactions.map spanOf)[j]? = some (spanOf right)
+    simp [List.getElem?_map, later]
+
 end Zcash.Block.Framing

@@ -11,6 +11,7 @@ import Zcash.Block.V1.ValueProofs
 import Zcash.Transaction.ContextProofs
 import Zcash.Encoding.Fields.Proofs
 import Zcash.Encoding.Fields.CompositionProofs
+import Zcash.Encoding.Words.Proofs
 import Zcash.Accounting.Proofs
 import Zcash.Accounting.OfflineProofs
 import Zcash.Header.CompactProofs

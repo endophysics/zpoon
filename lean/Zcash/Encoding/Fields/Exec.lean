@@ -6,13 +6,6 @@ namespace Zcash.Encoding.Fields
 
 open Zcash.Accounting
 
-/-- The executable signed i64 interpretation of a decoded unsigned 64-bit word. -/
-def signedI64FromWord (word : Nat) : Int :=
-  if word < 9_223_372_036_854_775_808 then
-    Int.ofNat word
-  else
-    Int.ofNat word - 18_446_744_073_709_551_616
-
 /-- The low 64 two's-complement bits of an integer. -/
 def i64Bits (value : Int) : Nat :=
   (value % 18_446_744_073_709_551_616).toNat

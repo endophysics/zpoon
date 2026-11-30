@@ -23,8 +23,6 @@ instance (value : Value) : Decidable value.WellFormed := by
 /-- A supported transaction's exact occurrence in one complete original block
 payload. The span comes from the indexed grammar entry, not the caller. -/
 def Occurs (raw : ByteArray) (index : Nat) (span : Span) : Prop :=
-  ∃ (view : View) (tx : Transaction.V1.View),
-    ViewWireSpec ⟨raw, 0, raw.size⟩ view ⟨raw, raw.size, raw.size⟩ ∧
-    view.transactions[index]? = some tx ∧ tx.span = span
+  Framing.Occurs Transaction.V1.ViewWireSpec Transaction.V1.View.span raw index span
 
 end Zcash.Block.V1

@@ -30,7 +30,7 @@ private def hasSource (bytes : ByteArray) (raw : Nat) (overwintered : Bool) : Bo
 private def isV1 (bytes : ByteArray) : Bool :=
   match read (cursor bytes) with
   | .ok (word, _) =>
-      match dispatch word with
+      match dispatchV1 word with
       | .v1 _ => true
       | .unsupported _ => false
   | .error _ => false
@@ -38,7 +38,7 @@ private def isV1 (bytes : ByteArray) : Bool :=
 private def isUnsupported (bytes : ByteArray) : Bool :=
   match read (cursor bytes) with
   | .ok (word, _) =>
-      match dispatch word with
+      match dispatchV1 word with
       | .v1 _ => false
       | .unsupported retained => retained == word
   | .error _ => false

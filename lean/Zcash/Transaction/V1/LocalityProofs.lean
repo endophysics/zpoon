@@ -1,35 +1,10 @@
-import Zcash.Encoding.Fields.LocalityProofs
+import Zcash.Transaction.Transparent.Wire.LocalityProofs
 import Zcash.Transaction.V1.Proofs
 
 namespace Zcash.Transaction.V1
 
-open Zcash.Encoding.Fields
-
-/-- Preserve an input's fields and script coordinates in a replacement source. -/
-theorem InputWireSpec.replace_source {cursor next replacement : Cursor} {input : InputView}
-    (source : InputWireSpec cursor input next) (frame : cursor.Replacement next replacement) :
-    InputWireSpec replacement input { replacement with position := next.position } := by
-  rcases source with ⟨afterHash, afterIndex, afterScript, hash, index, script, sequence⟩
-  rcases hash with ⟨hashRaw, hashLE, hashEq⟩
-  rcases index with ⟨indexRaw, indexLE, indexEq⟩
-  rcases sequence with ⟨sequenceRaw, sequenceLE, sequenceEq⟩
-  have sequenceOrder := sequenceLE.1.advances.position_le
-  have scriptOrder := Nat.le_trans script.advances.position_le sequenceOrder
-  have indexOrder := Nat.le_trans indexLE.1.advances.position_le scriptOrder
-  obtain ⟨hashFrame, rest⟩ := frame.split hashLE.1.advances indexOrder
-  obtain ⟨indexFrame, rest⟩ := rest.split indexLE.1.advances scriptOrder
-  obtain ⟨scriptFrame, sequenceFrame⟩ := rest.split script.advances sequenceOrder
-  exact ⟨_, _, _, ⟨hashRaw, hashLE.replace_source hashFrame, hashEq⟩,
-    ⟨indexRaw, indexLE.replace_source indexFrame, indexEq⟩, script.replace_source scriptFrame,
-    ⟨sequenceRaw, sequenceLE.replace_source sequenceFrame, sequenceEq⟩⟩
-
-/-- Preserve an output's signed value and script coordinates in a replacement source. -/
-theorem OutputWireSpec.replace_source {cursor next replacement : Cursor} {output : OutputView}
-    (source : OutputWireSpec cursor output next) (frame : cursor.Replacement next replacement) :
-    OutputWireSpec replacement output { replacement with position := next.position } := by
-  rcases source with ⟨afterValue, value, script⟩
-  obtain ⟨valueFrame, scriptFrame⟩ := frame.split value.1.advances script.advances.position_le
-  exact ⟨_, value.replace_source valueFrame, script.replace_source scriptFrame⟩
+open Zcash.Encoding.Fields hiding Output
+open Zcash.Transaction.Transparent.Wire
 
 /-- Transport the complete independent V1 grammar at fixed coordinates. Only
 the view's source cursor changes; values, ordered elements, and spans do not. -/

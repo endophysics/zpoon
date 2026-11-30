@@ -45,6 +45,13 @@ theorem Cursor.AdvancesAtLeast.position_le {cursor next : Cursor} {width : Nat}
     (advance : cursor.AdvancesAtLeast next width) : cursor.position ≤ next.position :=
   Nat.le_trans (Nat.le_add_right _ _) advance.2.2.2.1
 
+/-- A cursor advance preserves its limit and cannot increase available bytes. -/
+theorem Cursor.AdvancesAtLeast.remaining_le {cursor next : Cursor} {n : Nat}
+    (advance : cursor.AdvancesAtLeast next n) : next.remaining ≤ cursor.remaining := by
+  unfold Cursor.remaining
+  rw [advance.2.2.1]
+  exact Nat.sub_le_sub_left advance.position_le _
+
 /-- Split agreement at an intermediate cursor in the same source. -/
 theorem Cursor.Replacement.split {cursor middle next replacement : Cursor} {minimum : Nat}
     (frame : cursor.Replacement next replacement)
@@ -178,5 +185,66 @@ theorem CountedSpec.replace_source {α : Type} {elementSpec : Cursor → α → 
   rcases frame.split compact.consumes.advances last with ⟨countFrame, itemsFrame⟩
   exact ⟨count, _, compact.replace_source countFrame, length,
     steps.replace_source minimumBound localElement itemsFrame⟩
+
+/-- Select one independently framed member along with its coordinates within the counted field. -/
+theorem CountedSpec.member_range {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {minimum : Nat} {cursor next : Cursor} {values : List α} {value : α}
+    (wire : CountedSpec elementSpec cursor values next) (minimumBound : ElementMinimum minimum elementSpec)
+    (member : value ∈ values) :
+    ∃ first last, elementSpec first value last ∧
+      first.bytes = cursor.bytes ∧ first.limit = cursor.limit ∧
+      cursor.position ≤ first.position ∧ last.position ≤ next.position := by
+  obtain ⟨_, _, count, _, steps⟩ := wire
+  obtain ⟨first, last, entry, data, limit, start, stop⟩ := steps_member_range minimumBound steps value member
+  exact ⟨first, last, entry, data.trans count.consumes.bytes_eq, limit.trans count.consumes.limit_eq,
+    Nat.le_trans count.consumes.advances.position_le start, stop⟩
+
+/-- A canonical counted field establishes the encoder's count domain. -/
+theorem CountedSpec.length_bound {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {cursor next : Cursor} {values : List α} (wire : CountedSpec elementSpec cursor values next) :
+    values.length ≤ maxCompactSize64 := by
+  obtain ⟨count, _, countField, length, _⟩ := wire
+  rw [length]
+  exact CompactSize64Spec_value_range countField
+
+/-- Extraction at any valid subrange of an agreeing replacement is unchanged. -/
+theorem Cursor.Replacement.extract_eq {cursor next replacement : Cursor} {span : Span}
+    (frame : cursor.Replacement next replacement) (valid : span.ValidFor cursor.bytes)
+    (start : cursor.position ≤ span.start) (stop : span.stop ≤ next.position) :
+    span.extract replacement.bytes = span.extract cursor.bytes :=
+  ((Span.agrees_iff_extract_eq valid ⟨valid.1, Nat.le_trans stop (Nat.le_trans frame.fits frame.valid.2)⟩).mp
+    (frame.agrees.subspan ⟨start, stop⟩)).symm
+
+/-- Lift materialization locality through a counted sequence with preserved coordinates. -/
+theorem CountedSpec.materialize_replace_source {α β : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {minimum : Nat} {cursor next replacement : Cursor} {values : List α}
+    (wire : CountedSpec elementSpec cursor values next) (minimumBound : ElementMinimum minimum elementSpec)
+    (materialize : ByteArray → α → β)
+    (locality : ∀ {c n d value}, elementSpec c value n → c.Replacement n d →
+      materialize d.bytes value = materialize c.bytes value)
+    (frame : cursor.Replacement next replacement) :
+    values.map (materialize replacement.bytes) = values.map (materialize cursor.bytes) := by
+  apply List.map_congr_left
+  intro value member
+  obtain ⟨first, last, entry, bytes, _, lower, upper⟩ := wire.member_range minimumBound member
+  have available := Nat.le_trans upper frame.fits
+  have startFits := Nat.le_trans (minimumBound entry).position_le available
+  let repl := { replacement with position := first.position }
+  have localFrame : first.Replacement last repl := by
+    refine ⟨⟨startFits, frame.valid.2⟩, rfl, available, ?_⟩
+    change (⟨first.position, last.position⟩ : Span).Agrees first.bytes replacement.bytes
+    rw [bytes]
+    exact frame.agrees.subspan ⟨lower, upper⟩
+  simpa only [repl, bytes] using locality entry localFrame
+
+theorem CountedSpec.count_advances {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {minimum : Nat} {cursor next : Cursor} {values : List α}
+    (wire : CountedSpec elementSpec cursor values next)
+    (minBound : ElementMinimum minimum elementSpec) : cursor.position + 1 ≤ next.position := by
+  obtain ⟨count, _, countWire, _, steps⟩ := wire
+  have countEnd := countWire.consumes.position_eq
+  have tail := (steps_preserve_view minBound steps).2.2
+  have width := compactSizeWidth_positive count
+  omega
 
 end Zcash.Encoding.Fields

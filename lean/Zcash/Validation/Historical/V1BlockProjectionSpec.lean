@@ -1,18 +1,12 @@
 import Zcash.Block.V1.Spec
-import Zcash.Primitives.Historical
+import Zcash.Validation.Historical.BlockProjectionSpec
 import Zcash.Validation.Historical.V1ProjectionSpec
 
 namespace Zcash.Validation.Historical.V1BlockProjection
 
 open Zcash.Encoding.Fields (Cursor Span)
 open Zcash.Types
-
-/-- Separately named digest roles.  Their implementation is external to this
-source derivation; each receives only its declared original-byte domain. -/
-structure Digests where
-  rawSha256 : ByteArray → Hash32
-  headerId : ByteArray → Hash32
-  transactionId : ByteArray → Hash32
+open Zcash.Validation.Historical.BlockProjection
 
 /-- Restrict a transaction prefix view to the extent established by block
 framing.  This is the one extent used by both the source relation and runtime
@@ -24,17 +18,6 @@ def restrictedCursor (view : Zcash.Transaction.V1.View) : Cursor :=
 are retained; only its enclosing limit is cut to the proven endpoint. -/
 def restrictedView (view : Zcash.Transaction.V1.View) : Zcash.Transaction.V1.View :=
   { view with cursor := restrictedCursor view }
-
-/-- The original consumed block payload, including its header, count, and all
-framed transactions, at any backing-array offset. -/
-def originalBlockBytes (view : Zcash.Block.V1.View) : ByteArray :=
-  let bytes := view.cursor.bytes
-  if view.span.start = 0 ∧ view.span.stop = bytes.size then bytes
-  else view.span.extract bytes
-
-/-- The original complete header bytes, excluding the block transaction count. -/
-def originalHeaderBytes (view : Zcash.Header.Wire.View) : ByteArray :=
-  view.span.extract view.cursor.bytes
 
 /-- The pure per-transaction projection branch used by execution.  It keeps
 the historical output-ordinal bound explicit without adding it to the raw V1
@@ -71,23 +54,6 @@ inductive TransactionFields (digests : Digests) :
       TransactionField digests view transaction →
       TransactionFields digests views transactions →
       TransactionFields digests (view :: views) (transaction :: transactions)
-
-/-- Pure construction of every retained historical block field from an already
-framed header and ordered projected transactions. -/
-def fields (digests : Digests) (view : Zcash.Block.V1.View)
-    (transactions : List Zcash.Validation.Historical.Transaction) :
-    Zcash.Primitives.Historical.Block :=
-  let raw := originalBlockBytes view
-  { rawSha256 := digests.rawSha256 raw
-    hash := digests.headerId (originalHeaderBytes view.header)
-    parentHash := view.header.parentHash
-    version := Zcash.Header.Wire.signedVersion view.header.rawVersion
-    time := view.header.time.toNat
-    nBits := view.header.nBits.toNat
-    merkleRoot := view.header.merkleRoot
-    commitment := view.header.commitment
-    rawSize := raw.size
-    transactions }
 
 /-- Independent prefix derivation from the all-V1 block grammar.  Native
 parsing is intentionally absent: the complete native record is compared only

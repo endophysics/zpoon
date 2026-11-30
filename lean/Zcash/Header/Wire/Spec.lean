@@ -1,6 +1,5 @@
 import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Transaction.V1.Spec
-import Zcash.Types
+import Zcash.Encoding.Words.Spec
 
 namespace Zcash.Header.Wire
 
@@ -92,12 +91,12 @@ def RawHeaderWireSpec (cursor : Cursor) (view : View) (next : Cursor) : Prop :=
   view.span.start = cursor.position ∧
   view.span.stop = next.position ∧
   ∃ afterVersion afterParent afterMerkle afterCommitment afterTime afterBits afterNonce afterLength,
-    Zcash.Transaction.V1.UInt32WireSpec cursor view.rawVersion afterVersion ∧
-    Zcash.Transaction.V1.Hash32WireSpec afterVersion view.parentHash afterParent ∧
-    Zcash.Transaction.V1.Hash32WireSpec afterParent view.merkleRoot afterMerkle ∧
-    Zcash.Transaction.V1.Hash32WireSpec afterMerkle view.commitment afterCommitment ∧
-    Zcash.Transaction.V1.UInt32WireSpec afterCommitment view.time afterTime ∧
-    Zcash.Transaction.V1.UInt32WireSpec afterTime view.nBits afterBits ∧
+    Zcash.Encoding.Words.UInt32WireSpec cursor view.rawVersion afterVersion ∧
+    Zcash.Encoding.Words.Hash32WireSpec afterVersion view.parentHash afterParent ∧
+    Zcash.Encoding.Words.Hash32WireSpec afterParent view.merkleRoot afterMerkle ∧
+    Zcash.Encoding.Words.Hash32WireSpec afterMerkle view.commitment afterCommitment ∧
+    Zcash.Encoding.Words.UInt32WireSpec afterCommitment view.time afterTime ∧
+    Zcash.Encoding.Words.UInt32WireSpec afterTime view.nBits afterBits ∧
     BytesSpec 32 afterBits view.nonce afterNonce ∧
     CompactSize64Spec afterNonce view.solution.length afterLength ∧
     BytesSpec view.solution.length afterLength view.solution next

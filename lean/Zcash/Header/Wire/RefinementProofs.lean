@@ -2,8 +2,7 @@ import Init.Data.ByteArray.Lemmas
 import Lean.Elab.Tactic.Omega
 import Zcash.Encoding.Fields.LocalityProofs
 import Zcash.Header.Wire.Exec
-import Zcash.Transaction.V1.LocalityProofs
-import Zcash.Transaction.V1.SourceBytesProofs
+import Zcash.Encoding.Words.Proofs
 
 namespace Zcash.Header.Wire
 
@@ -18,31 +17,31 @@ theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
     decodePrefix cursor = .ok (view, next) ↔ RawHeaderWireSpec cursor view next := by
   constructor
   · intro decoded
-    cases versionDecoded : Zcash.Transaction.V1.readUInt32 cursor with
+    cases versionDecoded : Zcash.Encoding.Words.readUInt32 cursor with
     | error error => simp [decodePrefix, versionDecoded] at decoded
     | ok versionResult =>
       rcases versionResult with ⟨rawVersion, afterVersion⟩
-      cases parentDecoded : Zcash.Transaction.V1.readHash32 afterVersion with
+      cases parentDecoded : Zcash.Encoding.Words.readHash32 afterVersion with
       | error error => simp [decodePrefix, versionDecoded, parentDecoded] at decoded
       | ok parentResult =>
         rcases parentResult with ⟨parentHash, afterParent⟩
-        cases merkleDecoded : Zcash.Transaction.V1.readHash32 afterParent with
+        cases merkleDecoded : Zcash.Encoding.Words.readHash32 afterParent with
         | error error => simp [decodePrefix, versionDecoded, parentDecoded, merkleDecoded] at decoded
         | ok merkleResult =>
           rcases merkleResult with ⟨merkleRoot, afterMerkle⟩
-          cases commitmentDecoded : Zcash.Transaction.V1.readHash32 afterMerkle with
+          cases commitmentDecoded : Zcash.Encoding.Words.readHash32 afterMerkle with
           | error error =>
             simp [decodePrefix, versionDecoded, parentDecoded, merkleDecoded,
               commitmentDecoded] at decoded
           | ok commitmentResult =>
             rcases commitmentResult with ⟨commitment, afterCommitment⟩
-            cases timeDecoded : Zcash.Transaction.V1.readUInt32 afterCommitment with
+            cases timeDecoded : Zcash.Encoding.Words.readUInt32 afterCommitment with
             | error error =>
               simp [decodePrefix, versionDecoded, parentDecoded, merkleDecoded,
                 commitmentDecoded, timeDecoded] at decoded
             | ok timeResult =>
               rcases timeResult with ⟨time, afterTime⟩
-              cases bitsDecoded : Zcash.Transaction.V1.readUInt32 afterTime with
+              cases bitsDecoded : Zcash.Encoding.Words.readUInt32 afterTime with
               | error error =>
                 simp [decodePrefix, versionDecoded, parentDecoded, merkleDecoded,
                   commitmentDecoded, timeDecoded, bitsDecoded] at decoded
@@ -94,17 +93,17 @@ theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
                         bytesSpec_length solutionBytes
                       refine ⟨rfl, rfl, rfl, afterVersion, afterParent, afterMerkle,
                         afterCommitment, afterTime, afterBits, afterNonce, afterLength,
-                        (Zcash.Transaction.V1.readUInt32_iff cursor rawVersion afterVersion).mp
+                        (Zcash.Encoding.Words.readUInt32_iff cursor rawVersion afterVersion).mp
                           versionDecoded,
-                        (Zcash.Transaction.V1.readHash32_iff afterVersion parentHash afterParent).mp
+                        (Zcash.Encoding.Words.readHash32_iff afterVersion parentHash afterParent).mp
                           parentDecoded,
-                        (Zcash.Transaction.V1.readHash32_iff afterParent merkleRoot afterMerkle).mp
+                        (Zcash.Encoding.Words.readHash32_iff afterParent merkleRoot afterMerkle).mp
                           merkleDecoded,
-                        (Zcash.Transaction.V1.readHash32_iff afterMerkle commitment afterCommitment).mp
+                        (Zcash.Encoding.Words.readHash32_iff afterMerkle commitment afterCommitment).mp
                           commitmentDecoded,
-                        (Zcash.Transaction.V1.readUInt32_iff afterCommitment time afterTime).mp
+                        (Zcash.Encoding.Words.readUInt32_iff afterCommitment time afterTime).mp
                           timeDecoded,
-                        (Zcash.Transaction.V1.readUInt32_iff afterTime nBits afterBits).mp
+                        (Zcash.Encoding.Words.readUInt32_iff afterTime nBits afterBits).mp
                           bitsDecoded,
                         (readBytes_iff 32 afterBits nonce afterNonce).mp nonceDecoded, ?_, ?_⟩
                       · simpa [solutionLengthEq] using
@@ -123,19 +122,19 @@ theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
     subst viewCursor
     subst start
     subst stop
-    have versionDecoded : Zcash.Transaction.V1.readUInt32 cursor = .ok (rawVersion, afterVersion) :=
-      (Zcash.Transaction.V1.readUInt32_iff cursor rawVersion afterVersion).mpr versionSpec
-    have parentDecoded : Zcash.Transaction.V1.readHash32 afterVersion = .ok (parentHash, afterParent) :=
-      (Zcash.Transaction.V1.readHash32_iff afterVersion parentHash afterParent).mpr parentSpec
-    have merkleDecoded : Zcash.Transaction.V1.readHash32 afterParent = .ok (merkleRoot, afterMerkle) :=
-      (Zcash.Transaction.V1.readHash32_iff afterParent merkleRoot afterMerkle).mpr merkleSpec
-    have commitmentDecoded : Zcash.Transaction.V1.readHash32 afterMerkle =
+    have versionDecoded : Zcash.Encoding.Words.readUInt32 cursor = .ok (rawVersion, afterVersion) :=
+      (Zcash.Encoding.Words.readUInt32_iff cursor rawVersion afterVersion).mpr versionSpec
+    have parentDecoded : Zcash.Encoding.Words.readHash32 afterVersion = .ok (parentHash, afterParent) :=
+      (Zcash.Encoding.Words.readHash32_iff afterVersion parentHash afterParent).mpr parentSpec
+    have merkleDecoded : Zcash.Encoding.Words.readHash32 afterParent = .ok (merkleRoot, afterMerkle) :=
+      (Zcash.Encoding.Words.readHash32_iff afterParent merkleRoot afterMerkle).mpr merkleSpec
+    have commitmentDecoded : Zcash.Encoding.Words.readHash32 afterMerkle =
         .ok (commitment, afterCommitment) :=
-      (Zcash.Transaction.V1.readHash32_iff afterMerkle commitment afterCommitment).mpr commitmentSpec
-    have timeDecoded : Zcash.Transaction.V1.readUInt32 afterCommitment = .ok (time, afterTime) :=
-      (Zcash.Transaction.V1.readUInt32_iff afterCommitment time afterTime).mpr timeSpec
-    have bitsDecoded : Zcash.Transaction.V1.readUInt32 afterTime = .ok (nBits, afterBits) :=
-      (Zcash.Transaction.V1.readUInt32_iff afterTime nBits afterBits).mpr bitsSpec
+      (Zcash.Encoding.Words.readHash32_iff afterMerkle commitment afterCommitment).mpr commitmentSpec
+    have timeDecoded : Zcash.Encoding.Words.readUInt32 afterCommitment = .ok (time, afterTime) :=
+      (Zcash.Encoding.Words.readUInt32_iff afterCommitment time afterTime).mpr timeSpec
+    have bitsDecoded : Zcash.Encoding.Words.readUInt32 afterTime = .ok (nBits, afterBits) :=
+      (Zcash.Encoding.Words.readUInt32_iff afterTime nBits afterBits).mpr bitsSpec
     have nonceDecoded : readBytes 32 afterBits = .ok (nonce, afterNonce) :=
       (readBytes_iff 32 afterBits nonce afterNonce).mpr nonceSpec
     have lengthDecoded : readCompactSize64 afterNonce = .ok (solution.length, afterLength) :=
@@ -241,12 +240,12 @@ the version, target, commitment, nonce, or solution. -/
 theorem RawHeaderWireSpec.field_preservation {cursor : Cursor} {view : View} {next : Cursor}
     (specified : RawHeaderWireSpec cursor view next) :
     ∃ afterVersion afterParent afterMerkle afterCommitment afterTime afterBits afterNonce afterLength,
-      Zcash.Transaction.V1.UInt32WireSpec cursor view.rawVersion afterVersion ∧
-      Zcash.Transaction.V1.Hash32WireSpec afterVersion view.parentHash afterParent ∧
-      Zcash.Transaction.V1.Hash32WireSpec afterParent view.merkleRoot afterMerkle ∧
-      Zcash.Transaction.V1.Hash32WireSpec afterMerkle view.commitment afterCommitment ∧
-      Zcash.Transaction.V1.UInt32WireSpec afterCommitment view.time afterTime ∧
-      Zcash.Transaction.V1.UInt32WireSpec afterTime view.nBits afterBits ∧
+      Zcash.Encoding.Words.UInt32WireSpec cursor view.rawVersion afterVersion ∧
+      Zcash.Encoding.Words.Hash32WireSpec afterVersion view.parentHash afterParent ∧
+      Zcash.Encoding.Words.Hash32WireSpec afterParent view.merkleRoot afterMerkle ∧
+      Zcash.Encoding.Words.Hash32WireSpec afterMerkle view.commitment afterCommitment ∧
+      Zcash.Encoding.Words.UInt32WireSpec afterCommitment view.time afterTime ∧
+      Zcash.Encoding.Words.UInt32WireSpec afterTime view.nBits afterBits ∧
       BytesSpec 32 afterBits view.nonce afterNonce ∧
       CompactSize64Spec afterNonce view.solution.length afterLength ∧
       BytesSpec view.solution.length afterLength view.solution next := by

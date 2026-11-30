@@ -8,6 +8,7 @@ open Lean Zcash.Types
 open Zcash.Encoding.Fields (Cursor Span)
 open Zcash.Runtime.Historical.Protocol (decodeBlockProjection hexOfBytes)
 open Zcash.Validation.Historical.V1BlockProjection
+open Zcash.Validation.Historical.BlockProjection
 
 private def decodeSpan (json : Json) : Except String (Nat × Nat) := do
   let values ← json.getArr?

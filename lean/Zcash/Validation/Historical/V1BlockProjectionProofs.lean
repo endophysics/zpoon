@@ -1,10 +1,12 @@
 import Zcash.Block.V1.Proofs
 import Zcash.Validation.Historical.V1BlockProjectionExec
 import Zcash.Validation.Historical.V1ProjectionProofs
+import Zcash.Validation.Historical.BlockProjectionProofs
 
 namespace Zcash.Validation.Historical.V1BlockProjection
 
 open Zcash.Encoding.Fields (Cursor Span)
+open Zcash.Validation.Historical.BlockProjection
 
 attribute [local simp] bind pure Except.bind Except.pure Except.mapError
 
@@ -273,14 +275,8 @@ theorem block_binding {digests : Digests} {cursor next : Cursor}
     originalBlockBytes view = cursor.bytes.extract cursor.position next.position ∧
       block.rawSha256 = digests.rawSha256 (originalBlockBytes view) ∧
       block.rawSize = (originalBlockBytes view).size := by
-  obtain ⟨wire, transactions, blockEq⟩ := source
-  obtain ⟨cursorEq, startEq, stopEq, _⟩ := wire
-  refine ⟨?_, ?_, ?_⟩
-  · unfold originalBlockBytes Span.extract
-    rw [cursorEq, startEq, stopEq]
-    by_cases whole : cursor.position = 0 ∧ next.position = cursor.bytes.size
-    · simp [whole.1, whole.2, ByteArray.extract_zero_size]
-    · simp [whole]
+  obtain ⟨wire, _, blockEq⟩ := source
+  refine ⟨BlockProjection.originalBlockBytes_eq wire, ?_, ?_⟩
   · simpa [fields] using congrArg (fun result => result.rawSha256) blockEq
   · simpa [fields] using congrArg (fun result => result.rawSize) blockEq
 
@@ -364,9 +360,6 @@ theorem header_preimage_binding {cursor next : Cursor} {view : Zcash.Block.V1.Vi
     (wire : Zcash.Block.V1.ViewWireSpec cursor view next) :
     originalHeaderBytes view.header =
       cursor.bytes.extract cursor.position view.countSpan.start := by
-  obtain ⟨viewCursor, blockStart, blockStop, afterHeader, header, count, countSpan⟩ := wire
-  obtain ⟨headerCursor, headerStart, headerStop, body⟩ := header
-  unfold originalHeaderBytes Span.extract
-  rw [headerCursor, headerStart, headerStop, countSpan]
+  exact BlockProjection.header_preimage_binding wire
 
 end Zcash.Validation.Historical.V1BlockProjection
