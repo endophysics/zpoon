@@ -33,7 +33,12 @@ GENERIC_HISTORICAL_REFINEMENT_ROOTS = (
 
 BYTE_RULES = {"rule:encoding:scalar-wire", "rule:transaction:legacy-v1-wire",
               "rule:validation:legacy-v1-original-fields", "rule:header:raw-wire",
-              "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection"}
+              "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection",
+              "rule:encoding:shared-wire-words", "rule:sprout:bctv14-wire",
+              "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter",
+              "rule:transaction:effective-v2-wire", "rule:transaction:legacy-wire",
+              "rule:encoding:mixed-legacy-block-framing", "rule:validation:legacy-original-fields",
+              "rule:validation:mixed-legacy-block-projection"}
 BYTE_VERSION_WORD = "operation:transaction:raw-version-word"
 REVIEW_SOURCE_RULES = BYTE_RULES | {"rule:transaction:historical-version-format",
                                   "rule:validation:historical-composition"}

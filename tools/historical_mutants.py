@@ -883,4 +883,47 @@ where
         proof_rejection=ProofRejection("fixed_block_tx_extents", "Tests/WireV1BlockCoupled.lean:40:",
                                        "Tactic `decide` proved that the proposition",
                                        ("transactionBindings = some [(2578, 10), (2612, 10)]",))),
+    Operator("sprout-joinsplit-coupled-vpub-order", "transparent", "coupled-source-execution", "wire",
+             "fixed_vpub_association", (
+        Edit("Zcash/Pools/Sprout/Wire/Spec.lean", "def ViewWireSpec (",
+             "    UInt64WireSpec cursor view.vpubOld afterOld ∧\n"
+             "    UInt64WireSpec afterOld view.vpubNew afterNew ∧\n",
+             "    UInt64WireSpec cursor view.vpubNew afterOld ∧\n"
+             "    UInt64WireSpec afterOld view.vpubOld afterNew ∧\n"),
+        Edit("Zcash/Pools/Sprout/Wire/Exec.lean", "def read (",
+             "  let (vpubOld, afterOld) ← readUInt64 cursor\n"
+             "  let (vpubNew, afterNew) ← readUInt64 afterOld\n",
+             "  let (vpubNew, afterOld) ← readUInt64 cursor\n"
+             "  let (vpubOld, afterNew) ← readUInt64 afterOld\n"),
+        Edit("Zcash/Pools/Sprout/Wire/Exec.lean", "def append (",
+             "  let out := appendUInt64 out value.vpubOld\n"
+             "  let out := appendUInt64 out value.vpubNew\n",
+             "  let out := appendUInt64 out value.vpubNew\n"
+             "  let out := appendUInt64 out value.vpubOld\n"),),
+        proof="Tests.WireSproutCoupled", proof_only=True, source_obligation="obligation:sprout:bctv14-wire",
+        proof_rejection=ProofRejection("fixed_vpub_association", "Tests/WireSproutCoupled.lean:18:",
+                                       "Expression", ("publicValues == some (4660, 22136)",
+                                                      "did not evaluate to `true`"))),
+    Operator("effective-v2-coupled-unconditional-auth", "transparent", "coupled-source-execution", "wire",
+             "fixed_zero_count_endpoint", (
+        Edit("Zcash/Transaction/EffectiveV2/Spec.lean", "def AuthorizationOptionWireSpec (",
+             "  | [], none => next = cursor\n"
+             "  | _ :: _, some tail => AuthorizationWireSpec cursor tail next\n"
+             "  | _, _ => False\n",
+             "  | [], some tail | _ :: _, some tail => AuthorizationWireSpec cursor tail next\n"
+             "  | _, none => False\n"),
+        Edit("Zcash/Transaction/EffectiveV2/Exec.lean", "def decodeSelected (",
+             "  let (authorization, next) ←\n"
+             "    if joinSplits.isEmpty then\n"
+             "      pure (none, afterJoinSplits)\n"
+             "    else\n"
+             "      let (tail, afterTail) ← liftFieldError (readAuthorization afterJoinSplits)\n"
+             "      pure (some tail, afterTail)\n",
+             "  let (tail, next) ← liftFieldError (readAuthorization afterJoinSplits)\n"
+             "  let authorization := some tail\n"),),
+        proof="Tests.WireEffectiveV2Coupled", proof_only=True,
+        source_obligation="obligation:transaction:effective-v2-wire",
+        proof_rejection=ProofRejection("fixed_zero_count_endpoint", "Tests/WireEffectiveV2Coupled.lean:17:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("endsAfterZeroCount = true",))),
 )

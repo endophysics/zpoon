@@ -40,8 +40,12 @@ static const char* const kSourcePin = "0512e9eb00f97172346e0fac854625d59771e4f7"
 struct ParsedBlock { CBlock block; std::vector<unsigned char> raw; std::string raw_sha256; };
 static std::vector<unsigned char> Encode(const CBlock& block) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << block; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const CBlockHeader& header) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << header; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+static std::vector<unsigned char> Encode(const CTransaction& tx) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tx; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const SproutMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const SaplingMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+template <typename T>
+static std::vector<unsigned char> EncodeWire(const T& value, int version = PROTOCOL_VERSION) { CDataStream stream(SER_NETWORK, version); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+static std::vector<unsigned char> EncodeJoinSplit(const JSDescription& value, uint32_t header) { CDataStream stream(SER_NETWORK, static_cast<int>(header)); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static uint256 Hash32(const UniValue& value, const char* label) { const std::string text = String(value, label); if (!LowerHex(text, 32)) throw WireError(std::string(label) + " must be Hash32"); return uint256S(text); }
 static ParsedBlock ParseBlock(const UniValue& raw) { ParsedBlock out; out.raw = HexBytes(raw, "rawBlock", kMaxRawBlock, false); try { CDataStream stream(out.raw, SER_NETWORK, PROTOCOL_VERSION); stream >> out.block; if (!stream.empty() || Encode(out.block) != out.raw) throw WireError("rawBlock did not round-trip exactly"); } catch (const WireError&) { throw; } catch (const std::exception& error) { throw WireError(std::string("rawBlock parse failed: ") + error.what()); } out.raw_sha256 = Sha256(out.raw); return out; }
 static ParsedBlock ParseBlock(const CBlock& block) { ParsedBlock out; out.block = block; out.raw = Encode(block); out.raw_sha256 = Sha256(out.raw); return out; }
@@ -169,6 +173,113 @@ static UniValue ProjectHeader(const ParsedBlock& parsed) {
     return out;
 }
 
+static std::vector<unsigned char> Slice(const std::vector<unsigned char>& raw, size_t start, size_t width, const char* label) {
+    if (start > raw.size() || width > raw.size() - start) throw WireError(std::string("native serialized ") + label + " has unexpected extent");
+    return std::vector<unsigned char>(raw.begin() + start, raw.begin() + start + width);
+}
+static void RequireSlice(const std::vector<unsigned char>& raw, size_t start, const std::vector<unsigned char>& value, const char* label) {
+    if (Slice(raw, start, value.size(), label) != value) throw WireError(std::string("native serialized JoinSplit disagrees for ") + label);
+}
+static UniValue BytesField(const std::vector<unsigned char>& value) {
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("wireHex", Hex(value));
+    out.pushKV("bytes", Number(static_cast<uint64_t>(value.size())));
+    return out;
+}
+static UniValue HashField(const uint256& value) {
+    UniValue out = BytesField(EncodeWire(value));
+    out.pushKV("displayHex", value.GetHex());
+    return out;
+}
+static UniValue AmountField(CAmount value) {
+    const std::vector<unsigned char> raw = EncodeWire(value);
+    if (raw.size() != 8) throw WireError("native CAmount serialization width changed");
+    UniValue out = BytesField(raw);
+    out.pushKV("sourceUnsigned", Number(static_cast<uint64_t>(value)));
+    out.pushKV("nativeCAmount", Number(static_cast<int64_t>(value)));
+    return out;
+}
+template <size_t N>
+static UniValue HashFields(const std::array<uint256, N>& values) {
+    UniValue out(UniValue::VARR);
+    for (const uint256& value : values) out.push_back(HashField(value));
+    return out;
+}
+template <typename Array>
+static UniValue ByteFields(const Array& values) {
+    UniValue out(UniValue::VARR);
+    for (const auto& value : values) out.push_back(BytesField(EncodeWire(value)));
+    return out;
+}
+static UniValue ProjectJoinSplit(const JSDescription& description, uint32_t header, size_t index) {
+    const std::vector<unsigned char> raw = EncodeJoinSplit(description, header);
+    if (raw.size() != 1802) throw WireError("native JoinSplit serialization is not BCTV14 width");
+    RequireSlice(raw, 0, EncodeWire(description.vpub_old), "vpubOld");
+    RequireSlice(raw, 8, EncodeWire(description.vpub_new), "vpubNew");
+    RequireSlice(raw, 16, EncodeWire(description.anchor), "anchor");
+    RequireSlice(raw, 48, EncodeWire(description.nullifiers), "nullifiers");
+    RequireSlice(raw, 112, EncodeWire(description.commitments), "commitments");
+    RequireSlice(raw, 176, EncodeWire(description.ephemeralKey), "ephemeralKey");
+    RequireSlice(raw, 208, EncodeWire(description.randomSeed), "randomSeed");
+    RequireSlice(raw, 240, EncodeWire(description.macs), "macs");
+    RequireSlice(raw, 600, EncodeWire(description.ciphertexts), "ciphertexts");
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("index", Number(static_cast<uint64_t>(index)));
+    out.pushKV("wireHex", Hex(raw));
+    out.pushKV("wireSize", Number(static_cast<uint64_t>(raw.size())));
+    out.pushKV("vpubOld", AmountField(description.vpub_old));
+    out.pushKV("vpubNew", AmountField(description.vpub_new));
+    out.pushKV("anchor", HashField(description.anchor));
+    out.pushKV("nullifiers", HashFields(description.nullifiers));
+    out.pushKV("commitments", HashFields(description.commitments));
+    out.pushKV("ephemeralKey", HashField(description.ephemeralKey));
+    out.pushKV("randomSeed", HashField(description.randomSeed));
+    out.pushKV("macs", HashFields(description.macs));
+    out.pushKV("proof", BytesField(Slice(raw, 304, 296, "proof")));
+    out.pushKV("ciphertexts", ByteFields(description.ciphertexts));
+    return out;
+}
+static UniValue ProjectRawSproutTransaction(const CTransaction& tx, size_t index) {
+    const std::vector<unsigned char> raw = Encode(tx);
+    const uint32_t header = tx.GetHeader();
+    RequireSlice(raw, 0, EncodeWire(header), "transaction version word");
+    UniValue version(UniValue::VOBJ);
+    version.pushKV("rawWord", Number(static_cast<uint64_t>(header)));
+    version.pushKV("rawWordWireHex", Hex(EncodeWire(header)));
+    version.pushKV("unflaggedVersion", Number(static_cast<uint64_t>(tx.nVersion)));
+    version.pushKV("overwintered", UniValue(tx.fOverwintered));
+    UniValue serialized(UniValue::VOBJ);
+    serialized.pushKV("rawHex", Hex(raw));
+    serialized.pushKV("rawSize", Number(static_cast<uint64_t>(raw.size())));
+    serialized.pushKV("transactionHashDisplay", tx.GetHash().GetHex());
+    UniValue joinsplits(UniValue::VARR);
+    for (size_t i = 0; i < tx.vJoinSplit.size(); ++i) joinsplits.push_back(ProjectJoinSplit(tx.vJoinSplit[i], header, i));
+    UniValue authorization(UniValue::VOBJ);
+    authorization.pushKV("present", UniValue(!tx.vJoinSplit.empty()));
+    if (tx.vJoinSplit.empty()) {
+        authorization.pushKV("publicKey", UniValue());
+        authorization.pushKV("signatureWireHex", UniValue());
+    } else {
+        authorization.pushKV("publicKey", HashField(tx.joinSplitPubKey));
+        authorization.pushKV("signatureWireHex", HexStr(tx.joinSplitSig.begin(), tx.joinSplitSig.end()));
+    }
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("txIndex", Number(static_cast<uint64_t>(index)));
+    out.pushKV("version", version);
+    out.pushKV("nativeSerialized", serialized);
+    out.pushKV("joinSplits", joinsplits);
+    out.pushKV("authorization", authorization);
+    return out;
+}
+static UniValue ProjectRawSproutTransactions(const ParsedBlock& parsed) {
+    UniValue out(UniValue::VARR);
+    for (size_t i = 0; i < parsed.block.vtx.size(); ++i) {
+        const CTransaction& tx = parsed.block.vtx[i];
+        if (!tx.fOverwintered && tx.nVersion >= 2) out.push_back(ProjectRawSproutTransaction(tx, i));
+    }
+    return out;
+}
+
 static UniValue ProjectBlock(const ParsedBlock& parsed) { UniValue out(UniValue::VOBJ); out.pushKV("rawSha256", parsed.raw_sha256); out.pushKV("hash", parsed.block.GetHash().GetHex()); out.pushKV("parentHash", parsed.block.hashPrevBlock.GetHex()); out.pushKV("version", Number(static_cast<int64_t>(parsed.block.nVersion))); out.pushKV("time", Number(static_cast<uint64_t>(parsed.block.nTime))); out.pushKV("nBits", Number(static_cast<uint64_t>(parsed.block.nBits))); out.pushKV("merkleRoot", parsed.block.hashMerkleRoot.GetHex()); out.pushKV("commitment", parsed.block.hashFinalSaplingRoot.GetHex()); out.pushKV("rawSize", Number(static_cast<uint64_t>(parsed.raw.size()))); UniValue txs(UniValue::VARR); for (const CTransaction& tx : parsed.block.vtx) txs.push_back(ProjectTx(tx)); out.pushKV("transactions", txs); return out; }
 static void CheckFrontier(const std::vector<unsigned char>& raw) { size_t pos = 0; const auto option = [&]() { if (pos == raw.size() || raw[pos] > 1) throw WireError("invalid Sprout frontier option"); const unsigned char tag = raw[pos++]; if (tag && raw.size() - pos < 32) throw WireError("truncated Sprout frontier"); if (tag) pos += 32; }; option(); option(); if (pos == raw.size()) throw WireError("truncated Sprout parent count"); const unsigned char count = raw[pos++]; if (count >= INCREMENTAL_MERKLE_TREE_DEPTH) throw WireError("Sprout parent count outside depth"); for (unsigned char i = 0; i < count; ++i) option(); if (pos != raw.size()) throw WireError("trailing Sprout frontier"); }
 static SproutMerkleTree ReadSprout(const std::string& hex) { UniValue value(hex); std::vector<unsigned char> raw = HexBytes(value, "sproutFrontier", 4096, false); CheckFrontier(raw); CDataStream stream(raw, SER_NETWORK, PROTOCOL_VERSION); SproutMerkleTree tree; stream >> tree; if (!stream.empty() || Encode(tree) != raw) throw WireError("noncanonical Sprout frontier"); return tree; }
@@ -191,17 +302,19 @@ public:
         return out;
     }
     UniValue Project(const UniValue& request) {
-        bool project_header = false;
-        if (request.exists("projectHeader")) {
-            RequireKeys(request, {"command", "projectHeader", "rawBlock", "schemaVersion"});
-            project_header = Bool(Field(request, "projectHeader"), "projectHeader");
-        } else {
-            RequireKeys(request, {"command", "rawBlock", "schemaVersion"});
-        }
+        const bool project_header = request.exists("projectHeader");
+        const bool project_sprout_raw = request.exists("projectSproutRaw");
+        std::set<std::string> expected = {"command", "rawBlock", "schemaVersion"};
+        if (project_header) expected.insert("projectHeader");
+        if (project_sprout_raw) expected.insert("projectSproutRaw");
+        RequireKeys(request, expected);
+        const bool include_header = project_header && Bool(Field(request, "projectHeader"), "projectHeader");
+        const bool include_sprout_raw = project_sprout_raw && Bool(Field(request, "projectSproutRaw"), "projectSproutRaw");
         current = ParseBlock(Field(request, "rawBlock")); cached = true;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
-        if (project_header) out.pushKV("header", ProjectHeader(current));
+        if (include_header) out.pushKV("header", ProjectHeader(current));
+        if (include_sprout_raw) out.pushKV("rawSproutTransactions", ProjectRawSproutTransactions(current));
         return out;
     }
     UniValue Execute(const UniValue& request) {

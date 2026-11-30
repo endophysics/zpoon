@@ -1,5 +1,17 @@
 # Changelog
 
+## Effective-V2 and Sprout byte semantics
+
+- Frame mixed legacy V1 and effective-V2 blocks from original bytes. Unflagged
+  versions `2` through `0x7fffffff` keep their raw word and use the effective-V2
+  body layout, including one authorization tail only when JoinSplits are present.
+- Preserve complete 1,802-byte BCTV14 JoinSplits and distinguish unsigned wire
+  amounts from native signed amounts. Check compressed-point lead bytes
+  separately from parsing and from cryptographic validity.
+- Derive complete historical records and indexed transaction extents. Compare
+  original configured Sprout and Mainnet bytes, and independent synthetic
+  controls, with pinned native observations without claiming consensus admission.
+
 ## Header and all-V1 block payloads
 
 - Prove independent raw header and counted all-V1 block codecs, including

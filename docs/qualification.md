@@ -71,8 +71,9 @@ reject them. An exact parse reconstructs the original bytes, including the
 opaque scripts; `decodePrefix` instead returns the endpoint before any suffix.
 The `V1Projection` bridge derives the historical record and uses a supplied
 legacy digest on the original slice. The caller still supplies which slice
-is transaction `i` in the block and the meaning of that digest. V2–V6
-bodies, block/header framing, and native cryptography are outside this proof.
+is transaction `i` in the block and the meaning of that digest. Subsection
+“Mixed legacy blocks” below removes the supplied-slice premise for V1 and
+effective V2. Native cryptography is outside both proofs.
 
 `Zcash.Transaction.V1.LocalityProofs` separates transaction bytes from
 their enclosing view. `ViewWireSpec.replace_source` transports the
@@ -174,9 +175,50 @@ fields (including nonce and solution), block and indexed V1 fields on
 original Mainnet genesis and an independent asymmetric multi-V1 payload.
 It binds the pre-Canopy `project` stage, not admission; known offsets
 are expectations, never parser inputs. `FaithfulBlockProjection` retains
-its native-return premise. V2–V6 bodies, PoW and Equihash validity,
+its native-return premise. PoW and Equihash validity,
 Merkle authentication, accepted ancestry, and contextual admission
 remain separate. See the [whole-block consumer](../examples/downstream/LegacyV1Block.lean).
+
+### Mixed legacy blocks
+
+`Zcash.Transaction.EffectiveV2` uses the effective version for framing, not
+for era admission: unflagged raw words `2` through `0x7fffffff` use the same
+body and retain their original bytes. A canonical JoinSplit count follows
+`lockTime`. Each record has 1,802 bytes, including the 296-byte BCTV14 proof
+and two 601-byte ciphertexts. A nonempty vector adds one 32-byte public key
+and one 64-byte signature; a zero count adds neither. The complete span,
+including any authorization, is the legacy transaction-ID preimage.
+
+The [protocol field table](../atlas/source/zcash-zips-source/protocol/protocol.tex#L14362)
+defines the public amounts as unsigned 64-bit words. The source projection
+interprets them as unsigned integers; `nativeCAmount` interprets the same bits
+as [zcashd's signed `CAmount`](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/amount.h#L14).
+`nativeCAmount_in_range_iff` proves that the native nonnegative range selects
+exactly the unsigned amount domain for any money limit below the sign bit.
+`validJoinSplit_eq_nativeValidJoinSplit` extends that equality of verdicts to
+both amounts and the at-least-one-zero condition. A high-bit word demonstrates
+why the raw projected values need not agree. These monetary checks are not
+part of decoding and do not establish equality of unguarded deltas.
+BCTV14 prefix shape independently checks seven G1 lead bytes and the G2 lead
+byte at their fixed offsets. It does not check coordinate ranges,
+decompression, curve membership, subgroup order, or proof validity. The raw
+decoder accepts broader representations than the native parser, including
+counts permitted by canonical CompactSize but above native caps.
+
+`Zcash.Block.Legacy` uses the same counted framing as the all-V1 decoder and
+includes all its payloads with unchanged endpoints and bytes. The mixed
+projection derives every typed historical field by restricting each original
+indexed occurrence to its own endpoint. The caller supplies three separate
+digest functions, not offsets. The native component checks both original
+configured Sprout blocks, an original Mainnet mixed block, and fixed synthetic
+controls. It compares complete historical records, complete native-decoded
+Sprout fields, and exact digest preimages; synthetic version aliases are not
+historical observations. See the
+[mixed-block consumer](../examples/downstream/LegacySproutBlock.lean).
+
+Original-byte V3–V6 bodies, signature-hash construction, digest correctness,
+native parser fidelity, proof/signature verification, Merkle authentication,
+admission, and accepted ancestry remain outside this component.
 
 ## 2. Select the contract
 

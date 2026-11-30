@@ -10,6 +10,7 @@ import catalog
 import historical_cases
 from execution import CONTROL_GATES, load_json
 from historical_adversarial import INDEPENDENT_RULE_PROOFS, _expect_results, required_operators, settings
+from historical_effective_v2_bytes import FAMILIES as SPROUT_FAMILIES, GATE as SPROUT_GATE, SCOPE as SPROUT_SCOPE
 from historical_v1_block_bytes import FAMILIES as BLOCK_FAMILIES, GATE as BLOCK_GATE, SCOPE as BLOCK_SCOPE
 from historical_v1_bytes import FAMILIES as V1_FAMILIES, GATE as V1_GATE, SCOPE as V1_SCOPE
 from legacy_v1_cases import GENESIS_BLOCK_SHA, GENESIS_SLICE_SHA, GENESIS_START, GENESIS_STOP, GENESIS_TXID
@@ -202,6 +203,33 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
     emit(f"controls/{BLOCK_GATE}.json", block_receipt)
     emit("legacy-v1-block/v1-block-framing-comparison.json",
          {"originalSha256": block_binding["sha256"], "record": block_record})
+
+    sprout = stages[SPROUT_GATE]
+    sprout_receipt = load_json(Path(sprout["receipt"]["path"]))
+    sprout_binding = _bound(sprout, "effective-v2-sprout-comparison.json")
+    sprout_record = load_json(Path(sprout_binding["path"]))
+    require(set(sprout_receipt["families"]) == SPROUT_FAMILIES and sprout_record["scope"] == SPROUT_SCOPE
+            and sprout_record["nativeStage"] == "project" and sprout_record["admission"] == "not-run"
+            and all(item in sprout["executables"] for item in sprout_record["executables"])
+            and all(item in sprout["inputs"] for item in sprout_record["boundInputs"]),
+            "portable Sprout evidence does not bind its native stage, fixtures, and executables")
+    for name in ("native-requests.jsonl", "pinned-zcashd-effective-v2.stdout.log",
+                 "pinned-zcashd-effective-v2.stderr.log",
+                 *(f"ordinary-{row['family']}.{stream}.log" for row in sprout_record["ordinaryCompiles"]
+                   for stream in ("stdout", "stderr"))):
+        _copy(output, f"effective-v2-sprout/{name}", _bound(sprout, name), aliases)
+    for row in sprout_record["observations"]:
+        case = row["case"]
+        for key, suffix in (("frame", ".blk"), ("request", ".json")):
+            name = case + suffix
+            binding = _bound(sprout, name)
+            require(binding == row[key], f"changed effective-V2 {key} binding for {case}")
+            _copy(output, f"effective-v2-sprout/{name}", binding, aliases)
+        name = case + ".stdout.log"
+        _copy(output, f"effective-v2-sprout/{name}", _bound(sprout, name), aliases)
+    emit(f"controls/{SPROUT_GATE}.json", sprout_receipt)
+    emit("effective-v2-sprout/effective-v2-sprout-comparison.json",
+         {"originalSha256": sprout_binding["sha256"], "record": sprout_record})
 
     primary = stages["configured-regtest-nu7"]
     policy_observers = [item for item in primary["evidence"]

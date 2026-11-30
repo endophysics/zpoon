@@ -19,3 +19,15 @@ an index. Import `Zcash.Header.Wire.Proofs`, `Zcash.Block.V1.Proofs`, and
 `Zcash.Validation.Historical.V1BlockProjectionProofs` for the public proofs.
 The all-V1 decoder derives offsets from the payload; the caller supplies
 digest functions, not a transaction-framing witness. Run `lake build LegacyV1Block`.
+
+## Mixed V1 and effective-V2 block payloads
+
+[`LegacySproutBlock.lean`](LegacySproutBlock.lean) derives the whole historical
+record and the transaction at an original block index. Run `lake build
+LegacySproutBlock`. The comparison takes digest functions and a typed native
+record, not offsets, a transaction count, or a reconstructed payload. The
+transaction codec retains raw unflagged versions above two; they use the
+effective-V2 framing without normalizing the version word.
+
+This is representation and record agreement, not proof verification,
+consensus admission, or accepted history.

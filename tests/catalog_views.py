@@ -1050,7 +1050,7 @@ class CatalogViews(unittest.TestCase):
             "catalog-integrity", "lean-integrity", "historical-retention",
             "linux-supervisor", "mainnet-preflight-fixtures",
             "historical-adversarial", "legacy-v1-byte-component",
-            "legacy-v1-block-framing-component",
+            "legacy-v1-block-framing-component", "effective-v2-sprout-component",
         }
         gates = set()
         for scenario in self.catalog["scenarios"]:

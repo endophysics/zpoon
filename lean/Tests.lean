@@ -9,8 +9,13 @@ import Tests.WireV1Block
 import Tests.WireV1BlockProjection
 import Tests.WireHeaderCoupled
 import Tests.WireV1BlockCoupled
+import Tests.WireSproutCoupled
 import Tests.WireSproutAmountAndProofPrefix
 import Tests.WireEffectiveV2
+import Tests.WireEffectiveV2Coupled
+import Tests.WireLegacy
+import Tests.WireLegacyBlock
+import Tests.WireLegacyProjection
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain

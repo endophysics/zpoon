@@ -2,9 +2,9 @@
   "schema_version": 1,
   "historical_primitives": "requirements/historical-primitives.json",
   "semantics_backlog": [
-    {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings"], "gap": "Partial: scalar and slice codecs, the lossless version word, complete V1 syntax and exact re-encoding, and the original V1 field bridge are established. Other bodies, framing and provider assumptions remain open below."},
-    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-prefix-shape", "rule:sprout:bctv14-wire", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire"], "gap": "Partial: complete effective-V2/Sprout wire syntax and its scoped amount and proof-prefix layers are established. Original-byte V3–V6 grammars and later digest domains remain open."},
-    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity"], "gap": "Partial: raw headers and all-V1 block framing established, with exact indexed extents and complete historical fields for that subset. Later transaction bodies, Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
+    {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings", "rule:encoding:shared-wire-words", "rule:sprout:bctv14-wire", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields"], "gap": "Partial: scalar and slice codecs, the lossless version word, complete V1 and effective-V2 bodies, and their exact original-field bridge are established. Later bodies and provider assumptions remain open below."},
+    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-wire", "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields"], "gap": "Partial: effective-V2/Sprout syntax, original-field projection and scoped native comparisons are established. Original-byte V3–V6 bodies and their format-specific digest domains remain open."},
+    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity", "rule:encoding:mixed-legacy-block-framing", "rule:validation:mixed-legacy-block-projection"], "gap": "Partial: raw headers and mixed V1/effective-V2 block framing establish exact indexed extents and complete historical fields for those formats. Later bodies, Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
     {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields"], "gap": "Open: original-block FaithfulBlockProjection remains partial; actual hash implementations, native cryptographic providers and authenticated ancestry still have explicit premises."},
     {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Define effecting and authorizing digest domains and consensus Script rules, separate inherited exceptions from policy, and state only cryptographic signature primitives externally."},
     {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection"], "gap": "Specify independent commitment and history effects and all proof public-input bindings. Check separate circuits, canonical representations and native/provider truth."},
@@ -12,6 +12,11 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
+    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
+    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readHash32"]},
+    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readHash32"]},
+    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32-original", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": []},
     {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.read"]},
     {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.read"]},
     {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.readExact"]},
@@ -51,11 +56,52 @@
     {"operation": "operation:transaction:effective-v2-wire", "claim": "claim:transaction:effective-v2-wire-empty-size", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.EffectiveV2.ViewWireSpec"], "executable_predicates": []},
     {"operation": "operation:transaction:effective-v2-wire", "claim": "claim:transaction:effective-v2-wire-one-js-size", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.EffectiveV2.ViewWireSpec"], "executable_predicates": []},
     {"operation": "operation:transaction:effective-v2-wire", "claim": "claim:transaction:effective-v2-wire-footprints", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.EffectiveV2.ViewWireSpec"], "executable_predicates": []},
-    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
-    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
-    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readHash32"]},
-    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readHash32"]},
-    {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32-original", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.Legacy.decodePrefix"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.Legacy.decodePrefix"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.Legacy.decodeExact"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.Legacy.decodeExact"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-version", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-minimum", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-exact-restriction", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-reconstruct", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Transaction.Legacy.encode"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.Legacy.encode", "Zcash.Transaction.Legacy.decodeExact"]},
+    {"operation": "operation:transaction:legacy-wire", "claim": "claim:transaction:legacy-wire-locality", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.Legacy.ViewWireSpec", "Zcash.Encoding.Fields.Cursor.Replacement"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodePrefix"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodePrefix"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-budget", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodeExactWithBudget"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-budget", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.decodeExactWithBudget"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-count", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Encoding.Fields.CompactSize64Spec"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-coverage", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Block.Framing.Covers"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-contained", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Transaction.Legacy.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-disjoint", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-index", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.Occurs"], "executable_predicates": ["Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-index-unique", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.Occurs"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-reconstruct", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec"], "executable_predicates": ["Zcash.Block.Legacy.encode"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.Legacy.encode", "Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-locality", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Encoding.Fields.Cursor.Replacement"], "executable_predicates": []},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-restriction", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.Legacy.decodePrefix", "Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-trailing", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.Legacy.decodePrefix", "Zcash.Block.Legacy.decodeExact"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-all-v1-prefix", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.V1.decodePrefix", "Zcash.Block.Legacy.decodePrefix"]},
+    {"operation": "operation:encoding:mixed-legacy-block-framing", "claim": "claim:encoding:mixed-legacy-block-framing-all-v1-write", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.V1.encode", "Zcash.Block.Legacy.encode"]},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.LegacyProjection.decodeExact"]},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.LegacyProjection.decodeExact"]},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-agreement", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.SourceFields"], "executable_predicates": ["Zcash.Validation.Historical.LegacyProjection.check"]},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-agreement", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.SourceFields"], "executable_predicates": ["Zcash.Validation.Historical.LegacyProjection.check"]},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-digest", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.DerivedFrom", "Zcash.Validation.Historical.LegacyProjection.originalBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:legacy-original-fields", "claim": "claim:validation:legacy-original-fields-amount-fields", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyProjection.AmountsWithin", "Zcash.Validation.Historical.LegacyProjection.sourceFields", "Zcash.Validation.Historical.LegacyProjection.fields"], "executable_predicates": []},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFieldsPrefix"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.decodePrefix"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFieldsPrefix"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.decodePrefix"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFields"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.decodeExact"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFields"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.decodeExact"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-agreement", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlock"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.check"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-agreement", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlock"], "executable_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.check"]},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-indexed", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFields", "Zcash.Validation.Historical.LegacyProjection.AtBlockIndex", "Zcash.Block.Legacy.Occurs"], "executable_predicates": []},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-fingerprint", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFieldsPrefix", "Zcash.Validation.Historical.BlockProjection.originalBlockBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-header-preimage", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Validation.Historical.BlockProjection.originalHeaderBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-header-fields", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFieldsPrefix", "Zcash.Validation.Historical.BlockProjection.originalHeaderBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:mixed-legacy-block-projection", "claim": "claim:validation:mixed-legacy-block-projection-transaction", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.LegacyBlockProjection.TransactionField", "Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor"], "executable_predicates": []},
     {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodePrefix"]},
     {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodePrefix"]},
     {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodeExact"]},
@@ -429,6 +475,24 @@
   ],
   "rules": [
     {
+      "id": "rule:encoding:shared-wire-words",
+      "owner": "Zcash.Encoding.Words",
+      "domain": "encoding",
+      "upgrades": ["all"],
+      "source_refs": ["source:protocol:endian"],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Encoding.Words.UInt32WireSpec", "Zcash.Encoding.Words.Hash32WireSpec"],
+      "exec": ["Zcash.Encoding.Words.readUInt32", "Zcash.Encoding.Words.readHash32"],
+      "claims": [
+        {"id": "claim:encoding:shared-wire-words-u32", "declaration": "Zcash.Encoding.Words.readUInt32_iff", "kind": "equivalence", "subject": "Read an unsigned 32-bit field", "scope": "A valid bounded cursor supplies exactly four original little-endian bytes."},
+        {"id": "claim:encoding:shared-wire-words-hash32", "declaration": "Zcash.Encoding.Words.readHash32_iff", "kind": "equivalence", "subject": "Read a wire-order hash identity", "scope": "A valid bounded cursor supplies exactly 32 bytes; not reversed display hex."},
+        {"id": "claim:encoding:shared-wire-words-hash32-original", "declaration": "Zcash.Encoding.Words.Hash32WireSpec.source_extract_eq_toWireBytes", "kind": "property", "subject": "Hash identity binds its original wire bytes", "scope": "Read or independently specified source representation; no digest premise.", "properties": ["raw-identity-preservation"]}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:catalog-integrity"],
+      "incomplete_reason": "Only fixed-width unsigned words and wire-order hash identities; digest interpretation and admission are separate."
+    },
+    {
       "id": "rule:sprout:bctv14-wire",
       "owner": "Zcash.Pools.Sprout.Wire",
       "domain": "sprout",
@@ -450,7 +514,7 @@
         {"id": "claim:sprout:bctv14-wire-restriction", "declaration": "Zcash.Pools.Sprout.Wire.readExact_restrict_to_prefix", "kind": "property", "subject": "Turn an independently read prefix into an exact record", "scope": "Restrict an agreeing same-start buffer to the consumed endpoint with unchanged materialization.", "properties": ["exact-framing"]}
       ],
       "native_premises": [],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
       "incomplete_reason": "Raw framing does not recognize proof shape, prove any cryptographic property, or establish monetary validity. Native proof-tag and CompactSize restrictions do not define this grammar."
     },
     {
@@ -466,7 +530,7 @@
         {"id": "claim:sprout:bctv14-prefix-shape-iff", "declaration": "Zcash.Pools.Sprout.Wire.bctv14PrefixShape_iff", "kind": "equivalence", "subject": "Check the BCTV14 lead bytes and proof span", "scope": "Only byte-tag membership at the prescribed positions. The shape is not a parser or proof requirement for raw framing."}
       ],
       "native_premises": [],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
       "incomplete_reason": "No coordinate-range, decompression, point, subgroup, or proof validation; no universal native parser fidelity."
     },
     {
@@ -486,7 +550,7 @@
         {"id": "claim:sprout:public-value-adapter-two-values", "declaration": "Zcash.Pools.Sprout.Wire.validJoinSplit_eq_nativeValidJoinSplit", "kind": "property", "subject": "Source and native two-value admissibility agree", "scope": "Range for both words and at least one value zero, with a money limit below the sign bit. No unguarded state effect is equated.", "properties": ["monetary-equivalence"]}
       ],
       "native_premises": ["The pinned zcashd serializer stores public words as signed CAmount. The named adapter models that interpretation and the tested native projection, not arbitrary C++ correctness."],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
       "incomplete_reason": "No unconditional amount, projected record, unguarded delta, rejection-message, or consensus-equivalence claim."
     },
     {
@@ -517,26 +581,104 @@
         {"id": "claim:transaction:effective-v2-wire-footprints", "declaration": "Zcash.Transaction.EffectiveV2.ViewWireSpec.footprints", "kind": "property", "subject": "All retained field ranges are contained in the original bounded view", "scope": "Original scripts, JoinSplit spans and both authorization ranges, when present.", "properties": ["subrange-integrity"]}
       ],
       "native_premises": [],
-      "scenarios": ["scenario:catalog-integrity"],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
       "incomplete_reason": "A framing selector, not era-specific admission. Flagged versions and V3–V6 bodies are not handled by this component; unflagged aliases in synthetic evidence are not historical observations."
     },
     {
-      "id": "rule:encoding:shared-wire-words",
-      "owner": "Zcash.Encoding.Words",
-      "domain": "encoding",
-      "upgrades": ["all"],
-      "source_refs": ["source:protocol:endian"],
-      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
-      "spec": ["Zcash.Encoding.Words.UInt32WireSpec", "Zcash.Encoding.Words.Hash32WireSpec"],
-      "exec": ["Zcash.Encoding.Words.readUInt32", "Zcash.Encoding.Words.readHash32"],
+      "id": "rule:transaction:legacy-wire",
+      "owner": "Zcash.Transaction.Legacy",
+      "domain": "transaction",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:txnencoding"],
+      "depends_on": [{"rule": "rule:transaction:legacy-v1-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:effective-v2-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Transaction.Legacy.ViewWireSpec", "Zcash.Transaction.Legacy.WireSpec", "Zcash.Transaction.Legacy.Value.WellFormed"],
+      "exec": ["Zcash.Transaction.Legacy.decodePrefix", "Zcash.Transaction.Legacy.decodeExact", "Zcash.Transaction.Legacy.encode"],
       "claims": [
-        {"id": "claim:encoding:shared-wire-words-u32", "declaration": "Zcash.Encoding.Words.readUInt32_iff", "kind": "equivalence", "subject": "Read an unsigned 32-bit field", "scope": "A valid bounded cursor supplies exactly four original little-endian bytes."},
-        {"id": "claim:encoding:shared-wire-words-hash32", "declaration": "Zcash.Encoding.Words.readHash32_iff", "kind": "equivalence", "subject": "Read a wire-order hash identity", "scope": "A valid bounded cursor supplies exactly 32 bytes; not reversed display hex."},
-        {"id": "claim:encoding:shared-wire-words-hash32-original", "declaration": "Zcash.Encoding.Words.Hash32WireSpec.source_extract_eq_toWireBytes", "kind": "property", "subject": "Hash identity binds its original wire bytes", "scope": "Read or independently specified source representation; no digest premise.", "properties": ["raw-identity-preservation"]}
+        {"id": "claim:transaction:legacy-wire-prefix", "declaration": "Zcash.Transaction.Legacy.decodePrefix_view_iff", "kind": "equivalence", "subject": "Read the independently specified legacy union prefix", "scope": "One original word selects the dependent body; unsupported words are returned without normalization."},
+        {"id": "claim:transaction:legacy-wire-exact", "declaration": "Zcash.Transaction.Legacy.decodeExact_view_iff", "kind": "equivalence", "subject": "Read exactly one source transaction of either variant", "scope": "The source framing ends at the supplied bounded limit."},
+        {"id": "claim:transaction:legacy-wire-version", "declaration": "Zcash.Transaction.Legacy.ViewWireSpec.version_binding", "kind": "property", "subject": "Bind the retained selector word to the original bytes", "scope": "Both variants preserve the exact transaction prefix word.", "properties": ["raw-word-preservation"]},
+        {"id": "claim:transaction:legacy-wire-minimum", "declaration": "Zcash.Transaction.Legacy.elementMinimum", "kind": "property", "subject": "Establish the ten-byte union minimum", "scope": "Both representable variants advance to a positive endpoint.", "properties": ["positive-minimum"]},
+        {"id": "claim:transaction:legacy-wire-exact-restriction", "declaration": "Zcash.Transaction.Legacy.ViewWireSpec.restrict_exact", "kind": "property", "subject": "Restrict an independently framed original transaction", "scope": "The source grammar and materialized value are valid on the same-start cursor cut to that transaction endpoint.", "properties": ["exact-framing"]},
+        {"id": "claim:transaction:legacy-wire-reconstruct", "declaration": "Zcash.Transaction.Legacy.ViewWireSpec.encode_original", "kind": "property", "subject": "Reconstruct the precise consumed bytes", "scope": "Both tagged variants recover only their consumed original slice.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:transaction:legacy-wire-readback", "declaration": "Zcash.Transaction.Legacy.decodeExact_of_encode", "kind": "property", "subject": "Read back the tagged materialized value", "scope": "Checked wire representation; no cryptographic or admission condition.", "properties": ["materialized-value-round-trip"]},
+        {"id": "claim:transaction:legacy-wire-locality", "declaration": "Zcash.Transaction.Legacy.ViewWireSpec.replace_source", "kind": "property", "subject": "Transport the selected child grammar", "scope": "Agreeing source at the same start with valid replacement limit.", "properties": ["consumed-range-locality"]}
       ],
       "native_premises": [],
-      "scenarios": ["scenario:catalog-integrity"],
-      "incomplete_reason": "Only fixed-width unsigned words and wire-order hash identities; digest interpretation and admission are separate."
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Only V1 and effective V2. No raw format normalization, complete native parser equivalence, or historical era admission."
+    },
+    {
+      "id": "rule:encoding:mixed-legacy-block-framing",
+      "owner": "Zcash.Block.Legacy",
+      "domain": "encoding",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:txnencoding"],
+      "depends_on": [{"rule": "rule:header:raw-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:all-v1-block-framing", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:legacy-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Block.Legacy.ViewWireSpec", "Zcash.Block.Legacy.Occurs", "Zcash.Block.Legacy.Value.WellFormed"],
+      "exec": ["Zcash.Block.Legacy.decodePrefix", "Zcash.Block.Legacy.decodeExact", "Zcash.Block.Legacy.decodeExactWithBudget", "Zcash.Block.Legacy.encode"],
+      "claims": [
+        {"id": "claim:encoding:mixed-legacy-block-framing-prefix", "declaration": "Zcash.Block.Legacy.decodePrefix_view_iff", "kind": "equivalence", "subject": "Read the independent mixed prefix", "scope": "The existing Block.Framing relation is instantiated at the ten-byte union minimum."},
+        {"id": "claim:encoding:mixed-legacy-block-framing-exact", "declaration": "Zcash.Block.Legacy.decodeExact_view_iff", "kind": "equivalence", "subject": "Frame the exact mixed legacy block payload", "scope": "The last transaction or zero-count envelope ends at the supplied limit."},
+        {"id": "claim:encoding:mixed-legacy-block-framing-budget", "declaration": "Zcash.Block.Legacy.decodeExactWithBudget_iff", "kind": "equivalence", "subject": "Explicit transaction-count budget", "scope": "An exact source frame with a transaction count within the caller’s operational budget."},
+        {"id": "claim:encoding:mixed-legacy-block-framing-count", "declaration": "Zcash.Block.Legacy.ViewWireSpec.count", "kind": "property", "subject": "Relate the canonical count to the ordered view list", "scope": "The count and its original byte range follow the consumed header.", "properties": ["canonical-count"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-coverage", "declaration": "Zcash.Block.Legacy.ViewWireSpec.coverage", "kind": "property", "subject": "Partition every consumed byte by ordered source extent", "scope": "The header, count and strictly positive transaction spans are adjacent.", "properties": ["contiguous-source-partition"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-contained", "declaration": "Zcash.Block.Legacy.ViewWireSpec.transaction_at", "kind": "property", "subject": "Derive the transaction grammar at an in-range index", "scope": "Original backing bytes and cursor limit; the transaction span is contained in the block.", "properties": ["indexed-occurrence", "subrange-integrity"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-disjoint", "declaration": "Zcash.Block.Legacy.ViewWireSpec.transactions_ordered", "kind": "property", "subject": "Distinct ordered indices have disjoint extents", "scope": "Equal materialized values do not merge source occurrences.", "properties": ["disjoint-source-spans"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-index", "declaration": "Zcash.Block.Legacy.occurs_iff_getElem?", "kind": "property", "subject": "Exact lookup characterizes the original occurrence", "scope": "The index and span are tested against source-derived lookup; no out-of-range occurrence.", "properties": ["indexed-occurrence"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-index-unique", "declaration": "Zcash.Block.Legacy.occurs_unique", "kind": "property", "subject": "A fixed original block index has one extent", "scope": "Two independent occurrences at the same index in the same payload have equal extents.", "properties": ["determinism"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-reconstruct", "declaration": "Zcash.Block.Legacy.ViewWireSpec.encode_original", "kind": "property", "subject": "Reconstruct the raw mixed block payload", "scope": "Concatenate original header, canonical count and ordered transaction encodings.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-readback", "declaration": "Zcash.Block.Legacy.decodeExact_of_encode", "kind": "property", "subject": "Read back the materialized mixed block", "scope": "A successful checked writer; no backing byte-array equality as a premise.", "properties": ["materialized-value-round-trip"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-locality", "declaration": "Zcash.Block.Legacy.ViewWireSpec.replace_source", "kind": "property", "subject": "Transport the independent mixed frame", "scope": "Replace outside bytes or the limit at the same start; retain spans and materialized values.", "properties": ["consumed-range-locality"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-restriction", "declaration": "Zcash.Block.Legacy.decodeExact_restrict_to_prefix", "kind": "property", "subject": "Restrict a valid prefix to the consumed endpoint", "scope": "Valid agreeing source at the same start.", "properties": ["exact-framing"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-trailing", "declaration": "Zcash.Block.Legacy.decodePrefix_locality_with_trailing", "kind": "property", "subject": "An agreeing proper suffix fails exact framing", "scope": "Successful prefix and a valid longer agreeing view.", "properties": ["consumed-range-locality"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-all-v1-prefix", "declaration": "Zcash.Block.Legacy.decodePrefix_includesV1", "kind": "property", "subject": "Broader framing preserves all-V1 prefix values and endpoint", "scope": "A successful all-V1 prefix provides the corresponding mixed view.", "properties": ["all-v1-inclusion"]},
+        {"id": "claim:encoding:mixed-legacy-block-framing-all-v1-write", "declaration": "Zcash.Block.Legacy.encode_includesV1", "kind": "property", "subject": "All-V1 encoding remains byte-identical under embedding", "scope": "A successful all-V1 value encoding.", "properties": ["all-v1-inclusion"]}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Only the mixed legacy V1/effective-V2 subset. No later bodies, contextual coinbase or transaction conditions, Merkle verification, PoW, or ancestry."
+    },
+    {
+      "id": "rule:validation:legacy-original-fields",
+      "owner": "Zcash.Validation.Historical.LegacyProjection",
+      "domain": "validation",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:txnencoding", "source:protocol:txnidentifiers", "source:protocol:joinsplitencodingandconsensus"],
+      "depends_on": [{"rule": "rule:transaction:legacy-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sprout:public-value-adapter", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:legacy-v1-original-fields", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Validation.Historical.LegacyProjection.DerivedFrom", "Zcash.Validation.Historical.LegacyProjection.SourceFields", "Zcash.Validation.Historical.LegacyProjection.SourceAmountDerivedFrom", "Zcash.Validation.Historical.LegacyProjection.SourceAmountFields", "Zcash.Validation.Historical.LegacyProjection.AmountsWithin", "Zcash.Validation.Historical.LegacyProjection.originalBytes", "Zcash.Validation.Historical.LegacyProjection.sourceFields", "Zcash.Validation.Historical.LegacyProjection.fields"],
+      "exec": ["Zcash.Validation.Historical.LegacyProjection.decodeExact", "Zcash.Validation.Historical.LegacyProjection.check"],
+      "claims": [
+        {"id": "claim:validation:legacy-original-fields-exact", "declaration": "Zcash.Validation.Historical.LegacyProjection.decodeExact_iff", "kind": "equivalence", "subject": "Derive the complete legacy transaction and its exact source view", "scope": "Independent source grammar, exact raw size and original digest input, with the separately checked output-ordinal capacity."},
+        {"id": "claim:validation:legacy-original-fields-agreement", "declaration": "Zcash.Validation.Historical.LegacyProjection.check_iff", "kind": "equivalence", "subject": "Compare every typed native transaction field", "scope": "Success returns the Lean-derived value; it does not take the native value as authoritative."},
+        {"id": "claim:validation:legacy-original-fields-digest", "declaration": "Zcash.Validation.Historical.LegacyProjection.original_binding", "kind": "property", "subject": "Bind legacy ID and raw size to the exact original slice", "scope": "No normalization, reserialization or trailing bytes; any authorization tail is included.", "properties": ["original-preimage", "raw-size"]},
+        {"id": "claim:validation:legacy-original-fields-amount-fields", "declaration": "Zcash.Validation.Historical.LegacyProjection.sourceFields_eq_fields", "kind": "property", "subject": "Complete unsigned and native-compatible projections agree under the money premise", "scope": "Each raw public value is within a natural bound below the sign bit; makes no unconditional claim about amounts or state effects.", "properties": ["admitted-projection-correspondence"]}
+      ],
+      "native_premises": ["The legacy digest function is supplied. No correctness assertion for hashing or signature-hash construction. The native record uses signed CAmount for public values."],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Exact original bytes and typed record comparison, not hash correctness, arbitrary native parser fidelity, or consensus admission."
+    },
+    {
+      "id": "rule:validation:mixed-legacy-block-projection",
+      "owner": "Zcash.Validation.Historical.LegacyBlockProjection",
+      "domain": "validation",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:txnidentifiers", "source:protocol:txnencoding"],
+      "depends_on": [{"rule": "rule:encoding:mixed-legacy-block-framing", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:legacy-original-fields", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:all-v1-block-projection", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFields", "Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFieldsPrefix", "Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlock", "Zcash.Validation.Historical.LegacyBlockProjection.TransactionField", "Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor"],
+      "exec": ["Zcash.Validation.Historical.LegacyBlockProjection.decodePrefix", "Zcash.Validation.Historical.LegacyBlockProjection.decodeExact", "Zcash.Validation.Historical.LegacyBlockProjection.check"],
+      "claims": [
+        {"id": "claim:validation:mixed-legacy-block-projection-prefix", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.decodePrefix_iff", "kind": "equivalence", "subject": "Derive the complete mixed historical record from the original prefix", "scope": "Source frame and exactly restricted transactions with output capacity. No supplied framing or native parse premise."},
+        {"id": "claim:validation:mixed-legacy-block-projection-exact", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.decodeExact_iff", "kind": "equivalence", "subject": "An exact mixed payload determines all typed block fields", "scope": "Original full frame and each original indexed legacy transaction, with separate interpretation of digest callbacks."},
+        {"id": "claim:validation:mixed-legacy-block-projection-agreement", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.check_iff", "kind": "equivalence", "subject": "Require full typed native block agreement", "scope": "Compare the complete typed record and return the independent Lean-derived value."},
+        {"id": "claim:validation:mixed-legacy-block-projection-indexed", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.atBlockIndex_binding", "kind": "property", "subject": "An original index binds both its source occurrence and projected fields", "scope": "The occurrence comes from independent exact mixed framing, not caller-selected transaction boundaries.", "properties": ["indexed-occurrence"]},
+        {"id": "claim:validation:mixed-legacy-block-projection-fingerprint", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.block_binding", "kind": "property", "subject": "Bind the raw-block fingerprint to the complete consumed payload", "scope": "The raw fingerprint includes the transaction count and all transactions; the callback’s actual hash implementation is separate.", "properties": ["original-preimage", "raw-size"]},
+        {"id": "claim:validation:mixed-legacy-block-projection-header-preimage", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.header_preimage_binding", "kind": "property", "subject": "Bind the header preimage to the span ending before the count", "scope": "Independent mixed frame; the entire nonce and solution are included.", "properties": ["original-preimage"]},
+        {"id": "claim:validation:mixed-legacy-block-projection-header-fields", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.header_binding", "kind": "property", "subject": "Bind every retained header field and the header identifier", "scope": "Uses only the complete original header bytes, with the commitment field uninterpreted.", "properties": ["original-preimage", "field-preservation"]},
+        {"id": "claim:validation:mixed-legacy-block-projection-transaction", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.transaction_binding", "kind": "property", "subject": "Bind each transaction identifier and raw size to its exact occurrence", "scope": "The transaction ID takes its complete original span, including any authorization but excluding all later transactions.", "properties": ["original-preimage", "raw-size"]}
+      ],
+      "native_premises": ["The raw-block fingerprint, header-ID and transaction-ID callbacks are separately supplied; the proofs derive exact preimages, not cryptographic correctness.", "The pinned native comparison is a finite project-stage observation. FaithfulBlockProjection retains its native-return premise; proof verification, Merkle authentication and accepted ancestry remain separate."],
+      "scenarios": ["scenario:effective-v2-sprout-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Exact original bytes and typed record comparison, not hash correctness, arbitrary native parser fidelity, or consensus admission."
     },
     {
       "id": "rule:header:raw-wire",
@@ -544,7 +686,7 @@
       "domain": "header",
       "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "source_refs": ["source:protocol:blockheader", "source:protocol:equihash"],
-      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Header.Wire.RawHeaderWireSpec", "Zcash.Header.Wire.ExpectedSolutionLength", "Zcash.Header.Wire.VersionAtLeastFour"],
       "exec": ["Zcash.Header.Wire.decodePrefix", "Zcash.Header.Wire.decodeExact", "Zcash.Header.Wire.encode"],
       "claims": [
@@ -644,7 +786,7 @@
       "domain": "transaction",
       "upgrades": ["Genesis", "Sprout"],
       "source_refs": ["source:protocol:txnencoding", "source:inherited:ibr-transaction-structure-value:4", "source:inherited:ibr-transaction-structure-value:5"],
-      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:historical-version-format", "kind": "semantic", "status": "resolved"}],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:historical-version-format", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.V1.ViewWireSpec", "Zcash.Transaction.V1.WireSpec", "Zcash.Transaction.Transparent.Wire.InputWireSpec", "Zcash.Transaction.Transparent.Wire.OutputWireSpec", "Zcash.Encoding.Words.Hash32WireSpec", "Zcash.Transaction.V1.Value.WellFormed", "Zcash.Encoding.Fields.Cursor.Replacement", "Zcash.Encoding.Fields.Span.Agrees"],
       "exec": ["Zcash.Transaction.V1.decodeExact", "Zcash.Transaction.V1.decodePrefix", "Zcash.Transaction.V1.encode", "Zcash.Transaction.Transparent.Wire.readInput", "Zcash.Types.Hash32.toWireBytes", "Zcash.Transaction.Transparent.Wire.readOutput", "Zcash.Transaction.V1.decodeExactWithBudget", "Zcash.Transaction.V1.decodePrefixWithBudget"],
       "claims": [
@@ -1689,6 +1831,17 @@
   ],
   "obligations": [
     {
+      "id": "obligation:encoding:shared-wire-words",
+      "subject": "Fixed-width UInt32 and Hash32 wire codecs",
+      "scope": "Shared four-byte little-endian UInt32 and exact 32-byte wire-order Hash32, with no transaction-specific import or display reversal.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:endian", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 9259, "line_end": 9273, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:9259-9273", "digest": "9e029f8d502dda55260bca76289155abadee190dd21f78204198e8b86e7718f4"}
+      ],
+      "rules": ["rule:encoding:shared-wire-words"]
+    },
+    {
       "id": "obligation:sprout:bctv14-wire",
       "subject": "Complete raw BCTV14 JoinSplit wire layout",
       "scope": "Raw 1,802-byte pre-Sapling descriptions, including unsigned public words, all ordered paired fields, a 296-byte proof span, and two ordered 601-byte ciphertext spans.",
@@ -1737,15 +1890,57 @@
       "rules": ["rule:transaction:effective-v2-wire"]
     },
     {
-      "id": "obligation:encoding:shared-wire-words",
-      "subject": "Fixed-width UInt32 and Hash32 wire codecs",
-      "scope": "Shared four-byte little-endian UInt32 and exact 32-byte wire-order Hash32, with no transaction-specific import or display reversal.",
+      "id": "obligation:transaction:legacy-wire",
+      "subject": "Tagged V1 and effective-V2 wire union",
+      "scope": "A case split over the independent V1 and effective-V2 transaction grammars, with canonical encoding of the tagged materialized values.",
       "support": "implemented",
       "unknown_gaps": [],
       "provisions": [
-        {"container": "source:protocol:endian", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 9259, "line_end": 9273, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:9259-9273", "digest": "9e029f8d502dda55260bca76289155abadee190dd21f78204198e8b86e7718f4"}
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13761, "line_end": 13778, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778", "digest": "b787c49ce5aacd5546d1627b9763de9eaa7ef7b8b99e323eb585050ba1c6ca67"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13825, "line_end": 13833, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13833", "digest": "98426c307d76635026ad3e0c818e563a154ea6af942cc7d00cc7620c3d0b241f"}
       ],
-      "rules": ["rule:encoding:shared-wire-words"]
+      "rules": ["rule:transaction:legacy-wire"]
+    },
+    {
+      "id": "obligation:encoding:mixed-legacy-block-framing",
+      "subject": "Original mixed V1 and effective-V2 block framing",
+      "scope": "A raw header and canonical full-u64 count of independent tagged legacy bodies. Header, count and transaction spans partition the exact payload; an empty vector is representable.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14682, "line_end": 14685, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685", "digest": "5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13761, "line_end": 13778, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778", "digest": "b787c49ce5aacd5546d1627b9763de9eaa7ef7b8b99e323eb585050ba1c6ca67"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13825, "line_end": 13833, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13833", "digest": "98426c307d76635026ad3e0c818e563a154ea6af942cc7d00cc7620c3d0b241f"}
+      ],
+      "rules": ["rule:encoding:mixed-legacy-block-framing"]
+    },
+    {
+      "id": "obligation:validation:legacy-original-fields",
+      "subject": "Complete typed historical transaction from one exact legacy slice",
+      "scope": "Derive every retained historical field from an exact V1 or effective-V2 slice, checking historical UInt32 ordinal capacity separately. Use the named CAmount adapter for native-compatible comparison.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13761, "line_end": 13778, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778", "digest": "b787c49ce5aacd5546d1627b9763de9eaa7ef7b8b99e323eb585050ba1c6ca67"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13799, "line_end": 13813, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13799-13813", "digest": "ffcb83f5462dfb6c1ac19f0f116024a3bbcc6fe745b7bb13c6af7df82a5e79a1"},
+        {"container": "source:protocol:txnidentifiers", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14058, "line_end": 14059, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059", "digest": "d65d4ba5a106a6c98164869b1351b96b88274ab2c56ae5fb0cbff77f051938ae"},
+        {"container": "source:protocol:joinsplitencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14362, "line_end": 14366, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14366", "digest": "8c17c6b739188f3c7a74f642e3ebb852de60ac83338e57ce51c3f7fdc0fd68a6"}
+      ],
+      "rules": ["rule:validation:legacy-original-fields"]
+    },
+    {
+      "id": "obligation:validation:mixed-legacy-block-projection",
+      "subject": "Complete typed historical block from a mixed original payload",
+      "scope": "Derive every typed field and occurrence without supplied offsets. Restrict each original transaction independently before projecting or hashing; keep the three supplied digest roles distinct.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14642, "line_end": 14677, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677", "digest": "7fcd60a9f3acf8ae3ba3d484b600d3cee2944ff1c0a40e2845a13fdc9f778335"},
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14682, "line_end": 14685, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685", "digest": "5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container": "source:protocol:txnidentifiers", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14058, "line_end": 14059, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059", "digest": "d65d4ba5a106a6c98164869b1351b96b88274ab2c56ae5fb0cbff77f051938ae"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13799, "line_end": 13813, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13799-13813", "digest": "ffcb83f5462dfb6c1ac19f0f116024a3bbcc6fe745b7bb13c6af7df82a5e79a1"}
+      ],
+      "rules": ["rule:validation:mixed-legacy-block-projection"]
     },
     {
       "id": "obligation:header:raw-header-wire",
@@ -2828,11 +3023,15 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:encoding:shared-wire-words",
     "obligation:sprout:bctv14-wire",
     "obligation:sprout:bctv14-prefix-shape",
     "obligation:sprout:public-value-adapter",
     "obligation:transaction:effective-v2-wire",
-    "obligation:encoding:shared-wire-words",
+    "obligation:transaction:legacy-wire",
+    "obligation:encoding:mixed-legacy-block-framing",
+    "obligation:validation:legacy-original-fields",
+    "obligation:validation:mixed-legacy-block-projection",
     "obligation:header:raw-header-wire",
     "obligation:encoding:all-v1-block-framing",
     "obligation:validation:all-v1-block-projection",
@@ -2937,6 +3136,23 @@
   ],
   "operations": [
     {
+      "id": "operation:encoding:shared-wire-words",
+      "rule": "rule:encoding:shared-wire-words",
+      "subject": "Fixed-width UInt32 and Hash32 wire codecs",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["all"],
+      "definition_scope": "Shared four-byte little-endian UInt32 and exact 32-byte wire-order Hash32, with no transaction-specific import or display reversal.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Encoding.Words.UInt32WireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Encoding.Words.readUInt32"}, {"kind": "lean", "declaration": "Zcash.Encoding.Words.readHash32"}],
+      "claims": ["claim:encoding:shared-wire-words-u32", "claim:encoding:shared-wire-words-hash32", "claim:encoding:shared-wire-words-hash32-original"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:encoding:shared-wire-words", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:9259-9273"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Only fixed-width unsigned words and wire-order hash identities; digest interpretation and admission are separate."
+    },
+    {
       "id": "operation:sprout:bctv14-wire",
       "rule": "rule:sprout:bctv14-wire",
       "subject": "Complete raw BCTV14 JoinSplit wire layout",
@@ -3013,21 +3229,85 @@
       "transaction_formats": [2]
     },
     {
-      "id": "operation:encoding:shared-wire-words",
-      "rule": "rule:encoding:shared-wire-words",
-      "subject": "Fixed-width UInt32 and Hash32 wire codecs",
+      "id": "operation:transaction:legacy-wire",
+      "rule": "rule:transaction:legacy-wire",
+      "subject": "Tagged V1 and effective-V2 wire union",
       "revision": "effective-v2-sprout-bytes",
-      "upgrades": ["all"],
-      "definition_scope": "Shared four-byte little-endian UInt32 and exact 32-byte wire-order Hash32, with no transaction-specific import or display reversal.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Encoding.Words.UInt32WireSpec"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Encoding.Words.readUInt32"}, {"kind": "lean", "declaration": "Zcash.Encoding.Words.readHash32"}],
-      "claims": ["claim:encoding:shared-wire-words-u32", "claim:encoding:shared-wire-words-hash32", "claim:encoding:shared-wire-words-hash32-original"],
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "A case split over the independent V1 and effective-V2 transaction grammars, with canonical encoding of the tagged materialized values.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Legacy.ViewWireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Legacy.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Transaction.Legacy.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Transaction.Legacy.encode"}],
+      "claims": ["claim:transaction:legacy-wire-prefix", "claim:transaction:legacy-wire-exact", "claim:transaction:legacy-wire-version", "claim:transaction:legacy-wire-minimum", "claim:transaction:legacy-wire-exact-restriction", "claim:transaction:legacy-wire-reconstruct", "claim:transaction:legacy-wire-readback", "claim:transaction:legacy-wire-locality"],
       "support": "implemented",
       "provisions": [
-        {"obligation": "obligation:encoding:shared-wire-words", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:9259-9273"}
+        {"obligation": "obligation:transaction:legacy-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778"},
+        {"obligation": "obligation:transaction:legacy-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13833"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Only fixed-width unsigned words and wire-order hash identities; digest interpretation and admission are separate."
+      "application_conditions": "Only V1 and effective V2. No raw format normalization, complete native parser equivalence, or historical era admission.",
+      "transaction_formats": [1, 2]
+    },
+    {
+      "id": "operation:encoding:mixed-legacy-block-framing",
+      "rule": "rule:encoding:mixed-legacy-block-framing",
+      "subject": "Original mixed V1 and effective-V2 block framing",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "A raw header and canonical full-u64 count of independent tagged legacy bodies. Header, count and transaction spans partition the exact payload; an empty vector is representable.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Block.Legacy.ViewWireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Block.Legacy.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Block.Legacy.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Block.Legacy.decodeExactWithBudget"}, {"kind": "lean", "declaration": "Zcash.Block.Legacy.encode"}],
+      "claims": ["claim:encoding:mixed-legacy-block-framing-prefix", "claim:encoding:mixed-legacy-block-framing-exact", "claim:encoding:mixed-legacy-block-framing-budget", "claim:encoding:mixed-legacy-block-framing-count", "claim:encoding:mixed-legacy-block-framing-coverage", "claim:encoding:mixed-legacy-block-framing-contained", "claim:encoding:mixed-legacy-block-framing-disjoint", "claim:encoding:mixed-legacy-block-framing-index", "claim:encoding:mixed-legacy-block-framing-index-unique", "claim:encoding:mixed-legacy-block-framing-reconstruct", "claim:encoding:mixed-legacy-block-framing-readback", "claim:encoding:mixed-legacy-block-framing-locality", "claim:encoding:mixed-legacy-block-framing-restriction", "claim:encoding:mixed-legacy-block-framing-trailing", "claim:encoding:mixed-legacy-block-framing-all-v1-prefix", "claim:encoding:mixed-legacy-block-framing-all-v1-write"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:encoding:mixed-legacy-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation": "obligation:encoding:mixed-legacy-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778"},
+        {"obligation": "obligation:encoding:mixed-legacy-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13825-13833"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Only the mixed legacy V1/effective-V2 subset. No later bodies, contextual coinbase or transaction conditions, Merkle verification, PoW, or ancestry.",
+      "transaction_formats": [1, 2]
+    },
+    {
+      "id": "operation:validation:legacy-original-fields",
+      "rule": "rule:validation:legacy-original-fields",
+      "subject": "Complete typed historical transaction from one exact legacy slice",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Derive every retained historical field from an exact V1 or effective-V2 slice, checking historical UInt32 ordinal capacity separately. Use the named CAmount adapter for native-compatible comparison.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyProjection.DerivedFrom"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyProjection.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyProjection.check"}],
+      "claims": ["claim:validation:legacy-original-fields-exact", "claim:validation:legacy-original-fields-agreement", "claim:validation:legacy-original-fields-digest", "claim:validation:legacy-original-fields-amount-fields"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:legacy-original-fields", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778"},
+        {"obligation": "obligation:validation:legacy-original-fields", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13799-13813"},
+        {"obligation": "obligation:validation:legacy-original-fields", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059"},
+        {"obligation": "obligation:validation:legacy-original-fields", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14366"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Exact original bytes and typed record comparison, not hash correctness, arbitrary native parser fidelity, or consensus admission.",
+      "transaction_formats": [1, 2]
+    },
+    {
+      "id": "operation:validation:mixed-legacy-block-projection",
+      "rule": "rule:validation:mixed-legacy-block-projection",
+      "subject": "Complete typed historical block from a mixed original payload",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Derive every typed field and occurrence without supplied offsets. Restrict each original transaction independently before projecting or hashing; keep the three supplied digest roles distinct.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.SourceLegacyBlockFields"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.LegacyBlockProjection.check"}],
+      "claims": ["claim:validation:mixed-legacy-block-projection-prefix", "claim:validation:mixed-legacy-block-projection-exact", "claim:validation:mixed-legacy-block-projection-agreement", "claim:validation:mixed-legacy-block-projection-indexed", "claim:validation:mixed-legacy-block-projection-fingerprint", "claim:validation:mixed-legacy-block-projection-header-preimage", "claim:validation:mixed-legacy-block-projection-header-fields", "claim:validation:mixed-legacy-block-projection-transaction"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:mixed-legacy-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677"},
+        {"obligation": "obligation:validation:mixed-legacy-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation": "obligation:validation:mixed-legacy-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059"},
+        {"obligation": "obligation:validation:mixed-legacy-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13799-13813"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Exact original bytes and typed record comparison, not hash correctness, arbitrary native parser fidelity, or consensus admission.",
+      "transaction_formats": [1, 2]
     },
     {
       "id": "operation:header:raw-header-wire",
@@ -4840,6 +5120,20 @@
   ],
   "scenarios": [
     {
+      "id": "scenario:effective-v2-sprout-component",
+      "owner": "Zcash.Validation.Historical",
+      "mode": "control",
+      "gate": "effective-v2-sprout-component",
+      "domains": ["encoding", "transaction", "sprout", "validation"],
+      "upgrades": ["Genesis", "Sprout"],
+      "required_families": ["original-configured-sprout", "original-mainnet-mixed-v2", "asymmetric-multi-joinsplit", "zero-joinsplit-tail", "high-bit-amount-adapter", "unflagged-version-alias", "native-effective-v2-raw-observation", "effective-v2-full-record-disagreement", "effective-v2-wire-boundaries", "sprout-amount-and-proof-prefix"],
+      "expected": "Compare exact complete mixed-block fields and complete native-parsed Sprout fields with independent original configured Sprout, Mainnet, and synthetic fixtures. Require separately scoped amount observations, exact preimage and range bindings, and refusal of complete altered records. Native project stage only; no admission or proof verification.",
+      "anchors": [
+        {"path": "tools/historical_effective_v2_bytes.py", "anchor": "def run("},
+        {"path": "lean/Tests/WireEffectiveV2Native.lean", "anchor": "def main :="}
+      ]
+    },
+    {
       "id": "scenario:legacy-v1-block-framing-component",
       "owner": "Zcash.Validation.Historical",
       "mode": "control",
@@ -4966,7 +5260,8 @@
           "compact-exec-exponent-cap", "compact-coupled-exponent-cap",
           "funding-query-dependent-first-halving", "funding-unconditional-post-blossom-inverse",
           "wire-le-coupled-big-endian", "legacy-v1-projection-coupled-locktime",
-          "header-coupled-time-bits-order", "v1-block-projection-coupled-extent"
+          "header-coupled-time-bits-order", "v1-block-projection-coupled-extent",
+          "sprout-joinsplit-coupled-vpub-order", "effective-v2-coupled-unconditional-auth"
         ],
         "curated": [
           {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "positive", "cases": ["legacy-v1-wire-asymmetric", "legacy-v1-wire-prefix-tail"]},
