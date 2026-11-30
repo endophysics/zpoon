@@ -1,11 +1,13 @@
-// Full-state early-era provider for the pinned zcashd 2.0.7 source.  This
-// provider is authoritative for PHGR; it does not claim Sapling-era coverage.
+// Full-state early-era provider for the pinned zcashd 2.0.7 source. Its
+// verifier is authoritative for PHGR only; Sapling-era support here is raw
+// decoded-byte observation, not Sapling or Groth16 verification.
 #include "adapter_common.hpp"
 
 #include <array>
 #include <map>
 #include <set>
 
+#include <boost/variant/get.hpp>
 #include <libsnark/common/profiling.hpp>
 #include <sodium.h>
 
@@ -196,6 +198,16 @@ static UniValue UInt32Field(uint32_t value, const std::vector<unsigned char>& wi
     out.pushKV("wireHex", Hex(wire));
     return out;
 }
+static void CheckI64Wire(CAmount value, const std::vector<unsigned char>& wire, const char* label) {
+    if (wire.size() != 8) throw WireError(std::string("native serialized ") + label + " does not have i64 width");
+    uint64_t word = 0;
+    for (size_t i = 0; i < wire.size(); ++i) word |= static_cast<uint64_t>(wire[i]) << (8 * i);
+    const int64_t decoded = word <= static_cast<uint64_t>(INT64_MAX)
+        ? static_cast<int64_t>(word)
+        : -static_cast<int64_t>(~word) - 1;
+    if (decoded != static_cast<int64_t>(value))
+        throw WireError(std::string("native serialized ") + label + " does not match its native value");
+}
 static UniValue HashField(const uint256& value) {
     UniValue out = BytesField(EncodeWire(value));
     out.pushKV("displayHex", value.GetHex());
@@ -247,6 +259,225 @@ static UniValue ProjectJoinSplit(const JSDescription& description, uint32_t head
     out.pushKV("macs", HashFields(description.macs));
     out.pushKV("proof", BytesField(Slice(raw, 304, 296, "proof")));
     out.pushKV("ciphertexts", ByteFields(description.ciphertexts));
+    return out;
+}
+static UniValue ProjectGroth16JoinSplit(const JSDescription& description, uint32_t header, size_t index,
+                                        const std::vector<unsigned char>& transaction, size_t transaction_offset) {
+    const std::vector<unsigned char> raw = EncodeJoinSplit(description, header);
+    if (raw.size() != 1698) throw WireError("native JoinSplit serialization is not Groth16 width");
+    const libzcash::GrothProof* proof = boost::get<libzcash::GrothProof>(&description.proof);
+    if (proof == NULL) throw WireError("V4 JoinSplit does not hold a Groth16 proof");
+    const std::vector<unsigned char> proof_wire = EncodeWire(*proof);
+    if (proof_wire.size() != 192) throw WireError("native Groth16 JoinSplit proof does not have fixed width");
+    RequireSlice(raw, 0, EncodeWire(description.vpub_old), "Groth16 vpubOld");
+    RequireSlice(raw, 8, EncodeWire(description.vpub_new), "Groth16 vpubNew");
+    RequireSlice(raw, 16, EncodeWire(description.anchor), "Groth16 anchor");
+    RequireSlice(raw, 48, EncodeWire(description.nullifiers), "Groth16 nullifiers");
+    RequireSlice(raw, 112, EncodeWire(description.commitments), "Groth16 commitments");
+    RequireSlice(raw, 176, EncodeWire(description.ephemeralKey), "Groth16 ephemeralKey");
+    RequireSlice(raw, 208, EncodeWire(description.randomSeed), "Groth16 randomSeed");
+    RequireSlice(raw, 240, EncodeWire(description.macs), "Groth16 macs");
+    RequireSlice(raw, 304, proof_wire, "Groth16 proof");
+    RequireSlice(transaction, transaction_offset, raw, "V4 Groth16 JoinSplit");
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("index", Number(static_cast<uint64_t>(index)));
+    out.pushKV("wireHex", Hex(raw));
+    out.pushKV("wireSize", Number(static_cast<uint64_t>(raw.size())));
+    out.pushKV("vpubOld", AmountField(description.vpub_old));
+    out.pushKV("vpubNew", AmountField(description.vpub_new));
+    out.pushKV("anchor", HashField(description.anchor));
+    out.pushKV("nullifiers", HashFields(description.nullifiers));
+    out.pushKV("commitments", HashFields(description.commitments));
+    out.pushKV("ephemeralKey", HashField(description.ephemeralKey));
+    out.pushKV("randomSeed", HashField(description.randomSeed));
+    out.pushKV("macs", HashFields(description.macs));
+    out.pushKV("proof", BytesField(proof_wire));
+    out.pushKV("ciphertexts", ByteFields(description.ciphertexts));
+    return out;
+}
+static UniValue ProjectSaplingSpend(const SpendDescription& description, size_t index,
+                                    const std::vector<unsigned char>& transaction, size_t transaction_offset) {
+    const std::vector<unsigned char> raw = EncodeWire(description);
+    const std::vector<unsigned char> proof_wire = EncodeWire(description.zkproof);
+    const std::vector<unsigned char> signature_wire = EncodeWire(description.spendAuthSig);
+    if (raw.size() != 384) throw WireError("native Sapling spend serialization does not have fixed width");
+    if (proof_wire.size() != 192) throw WireError("native Sapling spend proof does not have fixed width");
+    if (signature_wire.size() != 64) throw WireError("native Sapling spend signature does not have fixed width");
+    RequireSlice(raw, 0, EncodeWire(description.cv), "Sapling spend cv");
+    RequireSlice(raw, 32, EncodeWire(description.anchor), "Sapling spend anchor");
+    RequireSlice(raw, 64, EncodeWire(description.nullifier), "Sapling spend nullifier");
+    RequireSlice(raw, 96, EncodeWire(description.rk), "Sapling spend rk");
+    RequireSlice(raw, 128, proof_wire, "Sapling spend proof");
+    RequireSlice(raw, 320, signature_wire, "Sapling spend authorization signature");
+    RequireSlice(transaction, transaction_offset, raw, "V4 Sapling spend");
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("index", Number(static_cast<uint64_t>(index)));
+    out.pushKV("wireHex", Hex(raw));
+    out.pushKV("wireSize", Number(static_cast<uint64_t>(raw.size())));
+    out.pushKV("cv", HashField(description.cv));
+    out.pushKV("anchor", HashField(description.anchor));
+    out.pushKV("nullifier", HashField(description.nullifier));
+    out.pushKV("rk", HashField(description.rk));
+    out.pushKV("proof", BytesField(proof_wire));
+    out.pushKV("spendAuthSig", BytesField(signature_wire));
+    return out;
+}
+static UniValue ProjectSaplingOutput(const OutputDescription& description, size_t index,
+                                     const std::vector<unsigned char>& transaction, size_t transaction_offset) {
+    const std::vector<unsigned char> raw = EncodeWire(description);
+    const std::vector<unsigned char> encrypted_wire = EncodeWire(description.encCiphertext);
+    const std::vector<unsigned char> outgoing_wire = EncodeWire(description.outCiphertext);
+    const std::vector<unsigned char> proof_wire = EncodeWire(description.zkproof);
+    if (raw.size() != 948) throw WireError("native Sapling output serialization does not have fixed width");
+    if (encrypted_wire.size() != 580) throw WireError("native Sapling encrypted ciphertext does not have fixed width");
+    if (outgoing_wire.size() != 80) throw WireError("native Sapling outgoing ciphertext does not have fixed width");
+    if (proof_wire.size() != 192) throw WireError("native Sapling output proof does not have fixed width");
+    RequireSlice(raw, 0, EncodeWire(description.cv), "Sapling output cv");
+    RequireSlice(raw, 32, EncodeWire(description.cm), "Sapling output cmu");
+    RequireSlice(raw, 64, EncodeWire(description.ephemeralKey), "Sapling output ephemeralKey");
+    RequireSlice(raw, 96, encrypted_wire, "Sapling output encrypted ciphertext");
+    RequireSlice(raw, 676, outgoing_wire, "Sapling output outgoing ciphertext");
+    RequireSlice(raw, 756, proof_wire, "Sapling output proof");
+    RequireSlice(transaction, transaction_offset, raw, "V4 Sapling output");
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("index", Number(static_cast<uint64_t>(index)));
+    out.pushKV("wireHex", Hex(raw));
+    out.pushKV("wireSize", Number(static_cast<uint64_t>(raw.size())));
+    out.pushKV("cv", HashField(description.cv));
+    out.pushKV("cmu", HashField(description.cm));
+    out.pushKV("ephemeralKey", HashField(description.ephemeralKey));
+    out.pushKV("encryptedCiphertext", BytesField(encrypted_wire));
+    out.pushKV("outCiphertext", BytesField(outgoing_wire));
+    out.pushKV("proof", BytesField(proof_wire));
+    return out;
+}
+static size_t RequireCompactSize(const std::vector<unsigned char>& raw, size_t start, uint64_t expected, const char* label) {
+    if (start == raw.size()) throw WireError(std::string("native serialized ") + label + " is truncated");
+    const unsigned char tag = raw[start];
+    size_t width = 1;
+    uint64_t value = tag;
+    if (tag == 253) {
+        width = 3;
+        if (raw.size() - start < width) throw WireError(std::string("native serialized ") + label + " is truncated");
+        value = static_cast<uint64_t>(raw[start + 1]) | (static_cast<uint64_t>(raw[start + 2]) << 8);
+        if (value < 253) throw WireError(std::string("native serialized ") + label + " is noncanonical");
+    } else if (tag == 254) {
+        width = 5;
+        if (raw.size() - start < width) throw WireError(std::string("native serialized ") + label + " is truncated");
+        value = static_cast<uint64_t>(raw[start + 1]) | (static_cast<uint64_t>(raw[start + 2]) << 8) |
+            (static_cast<uint64_t>(raw[start + 3]) << 16) | (static_cast<uint64_t>(raw[start + 4]) << 24);
+        if (value <= 0xffff) throw WireError(std::string("native serialized ") + label + " is noncanonical");
+    } else if (tag == 255) {
+        width = 9;
+        if (raw.size() - start < width) throw WireError(std::string("native serialized ") + label + " is truncated");
+        value = 0;
+        for (size_t i = 0; i < 8; ++i) value |= static_cast<uint64_t>(raw[start + i + 1]) << (8 * i);
+        if (value <= UINT32_MAX) throw WireError(std::string("native serialized ") + label + " is noncanonical");
+    }
+    if (value != expected) throw WireError(std::string("native serialized ") + label + " does not match native count");
+    return width;
+}
+static bool IsSupportedRawSaplingV4(const CTransaction& tx) {
+    return tx.fOverwintered && tx.nVersion == 4 && tx.nVersionGroupId == 0x892F2085;
+}
+static UniValue ProjectRawSaplingTransaction(const CTransaction& tx, size_t index) {
+    if (!IsSupportedRawSaplingV4(tx)) throw WireError("raw Sapling observation requires V4");
+    const std::vector<unsigned char> raw = Encode(tx);
+    const uint32_t header = tx.GetHeader();
+    const std::vector<unsigned char> version_wire = EncodeWire(header);
+    const std::vector<unsigned char> group_wire = EncodeWire(tx.nVersionGroupId);
+    const std::vector<unsigned char> inputs_wire = EncodeWire(tx.vin);
+    const std::vector<unsigned char> outputs_wire = EncodeWire(tx.vout);
+    const std::vector<unsigned char> lock_time_wire = EncodeWire(tx.nLockTime);
+    const std::vector<unsigned char> expiry_wire = EncodeWire(tx.nExpiryHeight);
+    const std::vector<unsigned char> balance_wire = EncodeWire(tx.valueBalance);
+    CheckI64Wire(tx.valueBalance, balance_wire, "Sapling balance");
+    size_t pos = 0;
+    RequireSlice(raw, pos, version_wire, "V4 transaction version word"); pos += version_wire.size();
+    RequireSlice(raw, pos, group_wire, "V4 group ID"); pos += group_wire.size();
+    RequireSlice(raw, pos, inputs_wire, "V4 transparent inputs"); pos += inputs_wire.size();
+    RequireSlice(raw, pos, outputs_wire, "V4 transparent outputs"); pos += outputs_wire.size();
+    RequireSlice(raw, pos, lock_time_wire, "V4 lock time"); pos += lock_time_wire.size();
+    RequireSlice(raw, pos, expiry_wire, "V4 expiry height"); pos += expiry_wire.size();
+    RequireSlice(raw, pos, balance_wire, "V4 Sapling balance"); pos += balance_wire.size();
+    pos += RequireCompactSize(raw, pos, static_cast<uint64_t>(tx.vShieldedSpend.size()), "V4 Sapling spend count");
+    const size_t spends_start = pos;
+    if (tx.vShieldedSpend.size() > (raw.size() - pos) / 384) throw WireError("native V4 Sapling spends have unexpected extent");
+    pos += 384 * tx.vShieldedSpend.size();
+    pos += RequireCompactSize(raw, pos, static_cast<uint64_t>(tx.vShieldedOutput.size()), "V4 Sapling output count");
+    const size_t outputs_start = pos;
+    if (tx.vShieldedOutput.size() > (raw.size() - pos) / 948) throw WireError("native V4 Sapling outputs have unexpected extent");
+    pos += 948 * tx.vShieldedOutput.size();
+    pos += RequireCompactSize(raw, pos, static_cast<uint64_t>(tx.vJoinSplit.size()), "V4 Groth16 JoinSplit count");
+    const size_t joinsplits_start = pos;
+    if (tx.vJoinSplit.size() > (raw.size() - pos) / 1698) throw WireError("native V4 Groth16 JoinSplits have unexpected extent");
+    pos += 1698 * tx.vJoinSplit.size();
+    UniValue authorization(UniValue::VOBJ);
+    authorization.pushKV("present", UniValue(!tx.vJoinSplit.empty()));
+    if (tx.vJoinSplit.empty()) {
+        authorization.pushKV("publicKey", UniValue());
+        authorization.pushKV("signatureWireHex", UniValue());
+    } else {
+        const std::vector<unsigned char> public_key_wire = EncodeWire(tx.joinSplitPubKey);
+        const std::vector<unsigned char> signature_wire = EncodeWire(tx.joinSplitSig);
+        if (public_key_wire.size() != 32 || signature_wire.size() != 64)
+            throw WireError("native V4 JoinSplit authorization does not have fixed widths");
+        RequireSlice(raw, pos, public_key_wire, "V4 JoinSplit public key"); pos += public_key_wire.size();
+        RequireSlice(raw, pos, signature_wire, "V4 JoinSplit signature"); pos += signature_wire.size();
+        authorization.pushKV("publicKey", HashField(tx.joinSplitPubKey));
+        authorization.pushKV("signatureWireHex", Hex(signature_wire));
+    }
+    const bool binding_present = !tx.vShieldedSpend.empty() || !tx.vShieldedOutput.empty();
+    UniValue binding_signature;
+    if (binding_present) {
+        const std::vector<unsigned char> binding_wire = EncodeWire(tx.bindingSig);
+        if (binding_wire.size() != 64) throw WireError("native V4 Sapling binding signature does not have fixed width");
+        RequireSlice(raw, pos, binding_wire, "V4 Sapling binding signature"); pos += binding_wire.size();
+        binding_signature = UniValue(Hex(binding_wire));
+    }
+    if (pos != raw.size()) throw WireError("native V4 transaction serialization has unexpected trailing bytes");
+    UniValue version(UniValue::VOBJ);
+    version.pushKV("rawWord", Number(static_cast<uint64_t>(header)));
+    version.pushKV("rawWordWireHex", Hex(version_wire));
+    version.pushKV("unflaggedVersion", Number(static_cast<uint64_t>(tx.nVersion)));
+    version.pushKV("overwintered", UniValue(tx.fOverwintered));
+    UniValue serialized(UniValue::VOBJ);
+    serialized.pushKV("rawHex", Hex(raw));
+    serialized.pushKV("rawSize", Number(static_cast<uint64_t>(raw.size())));
+    serialized.pushKV("transactionHashDisplay", tx.GetHash().GetHex());
+    UniValue spends(UniValue::VARR);
+    for (size_t i = 0; i < tx.vShieldedSpend.size(); ++i)
+        spends.push_back(ProjectSaplingSpend(tx.vShieldedSpend[i], i, raw, spends_start + 384 * i));
+    UniValue outputs(UniValue::VARR);
+    for (size_t i = 0; i < tx.vShieldedOutput.size(); ++i)
+        outputs.push_back(ProjectSaplingOutput(tx.vShieldedOutput[i], i, raw, outputs_start + 948 * i));
+    UniValue joinsplits(UniValue::VARR);
+    for (size_t i = 0; i < tx.vJoinSplit.size(); ++i)
+        joinsplits.push_back(ProjectGroth16JoinSplit(tx.vJoinSplit[i], header, i, raw, joinsplits_start + 1698 * i));
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("txIndex", Number(static_cast<uint64_t>(index)));
+    out.pushKV("version", version);
+    out.pushKV("groupId", UInt32Field(tx.nVersionGroupId, group_wire, "V4 group ID"));
+    out.pushKV("expiryHeight", UInt32Field(tx.nExpiryHeight, expiry_wire, "V4 expiry height"));
+    out.pushKV("lockTime", UInt32Field(tx.nLockTime, lock_time_wire, "V4 lock time"));
+    out.pushKV("saplingBalance", Number(static_cast<int64_t>(tx.valueBalance)));
+    out.pushKV("balanceBytes", Hex(balance_wire));
+    out.pushKV("transparentInputsCount", Number(static_cast<uint64_t>(tx.vin.size())));
+    out.pushKV("transparentOutputsCount", Number(static_cast<uint64_t>(tx.vout.size())));
+    out.pushKV("spends", spends);
+    out.pushKV("outputs", outputs);
+    out.pushKV("joinSplits", joinsplits);
+    out.pushKV("authorization", authorization);
+    out.pushKV("bindingSig", binding_signature);
+    out.pushKV("serialized", serialized);
+    out.pushKV("rawSize", Number(static_cast<uint64_t>(raw.size())));
+    return out;
+}
+static UniValue ProjectRawSaplingTransactions(const ParsedBlock& parsed) {
+    UniValue out(UniValue::VARR);
+    for (size_t i = 0; i < parsed.block.vtx.size(); ++i)
+        if (IsSupportedRawSaplingV4(parsed.block.vtx[i]))
+            out.push_back(ProjectRawSaplingTransaction(parsed.block.vtx[i], i));
     return out;
 }
 static bool IsSupportedRawSproutV3(const CTransaction& tx) {
@@ -337,17 +568,21 @@ public:
     UniValue Project(const UniValue& request) {
         const bool project_header = request.exists("projectHeader");
         const bool project_sprout_raw = request.exists("projectSproutRaw");
+        const bool project_sapling_raw = request.exists("projectSaplingRaw");
         std::set<std::string> expected = {"command", "rawBlock", "schemaVersion"};
         if (project_header) expected.insert("projectHeader");
         if (project_sprout_raw) expected.insert("projectSproutRaw");
+        if (project_sapling_raw) expected.insert("projectSaplingRaw");
         RequireKeys(request, expected);
         const bool include_header = project_header && Bool(Field(request, "projectHeader"), "projectHeader");
         const bool include_sprout_raw = project_sprout_raw && Bool(Field(request, "projectSproutRaw"), "projectSproutRaw");
+        const bool include_sapling_raw = project_sapling_raw && Bool(Field(request, "projectSaplingRaw"), "projectSaplingRaw");
         current = ParseBlock(Field(request, "rawBlock")); cached = true;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
         if (include_header) out.pushKV("header", ProjectHeader(current));
         if (include_sprout_raw) out.pushKV("rawSproutTransactions", ProjectRawSproutTransactions(current));
+        if (include_sapling_raw) out.pushKV("rawSaplingTransactions", ProjectRawSaplingTransactions(current));
         return out;
     }
     UniValue Execute(const UniValue& request) {

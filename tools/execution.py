@@ -11,6 +11,7 @@ import sys
 import time
 
 from observations import identity, seal_row, source_closure, write_report
+from envelope_dispatch import TARGET as ENVELOPE_PROBE
 from historical_nu5_evidence import (
     NU5_WRONG_HEIGHT, funded_sprout, nu5_controls, proof_provider_regression,
     zip212_coinbase,
@@ -42,6 +43,9 @@ from historical_v1_block_bytes import (
 from historical_v3_bytes import (
     FAMILIES as V3_FAMILIES, GATE as V3_GATE, TARGET as V3_PROBE, input_identities as v3_inputs,
 )
+from historical_v4_bytes import (
+    FAMILIES as V4_FAMILIES, GATE as V4_GATE, TARGET as V4_PROBE, input_identities as v4_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -54,6 +58,7 @@ BYTE_COMPONENTS = {
     V1_BLOCK_GATE: (V1_BLOCK_PROBE, v1_block_inputs),
     EFFECTIVE_V2_GATE: (EFFECTIVE_V2_PROBE, effective_v2_inputs),
     V3_GATE: (V3_PROBE, v3_inputs),
+    V4_GATE: (V4_PROBE, v4_inputs),
 }
 
 CONTROL_GATES = {
@@ -71,6 +76,7 @@ CONTROL_GATES = {
     V1_BLOCK_GATE: {"families": V1_BLOCK_FAMILIES},
     EFFECTIVE_V2_GATE: {"families": EFFECTIVE_V2_FAMILIES},
     V3_GATE: {"families": V3_FAMILIES},
+    V4_GATE: {"families": V4_FAMILIES},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -106,6 +112,14 @@ CONTROL_SCRIPTS = {
               "profiles/zcash-historical-mainnet-v2.json",
               "crates/historical-native/eras/legacy_era_adapter.cpp",
               "crates/historical-native/eras/transaction_projection.hpp"),
+    V4_GATE: ("tools/historical_v4_bytes.py", "tools/v4_cases.py", "tools/sprout_cases.py",
+              "tools/v3_cases.py", "tools/envelope_dispatch.py", "lean/Tests/WireEnvelopeDispatch.lean",
+              "lean/Tests/WireV4Native.lean", "lean/Tests/WireSproutNative.lean",
+              "lean/Tests/WireV4.lean", "lean/Tests/WireV4Coupled.lean",
+              "lean/Tests/WireSaplingV4Fields.lean", "lean/Tests/WireGroth16Sprout.lean",
+              "profiles/zcash-historical-mainnet-v2.json",
+              "crates/historical-native/eras/legacy_era_adapter.cpp",
+              "crates/historical-native/eras/transaction_projection.hpp"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
@@ -137,7 +151,7 @@ CONTROL_SCRIPTS = {
                                "lean/Tests/WireEndianCoupled.lean", "lean/Tests/WireV1ProjectionCoupled.lean",
                                "lean/Tests/WireHeaderCoupled.lean", "lean/Tests/WireV1BlockCoupled.lean",
                                "lean/Tests/WireSproutCoupled.lean", "lean/Tests/WireEffectiveV2Coupled.lean",
-                               "lean/Tests/WireV3Coupled.lean",
+                               "lean/Tests/WireV3Coupled.lean", "lean/Tests/WireV4Coupled.lean",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
 }
 
@@ -760,7 +774,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
     if control_scenarios is not None:
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
-                gates.append(({gate}, root / "lean", [lake, "build", probe], probe))
+                targets = [probe, ENVELOPE_PROBE] if gate in (V3_GATE, V4_GATE) else [probe]
+                gates.append(({gate}, root / "lean", [lake, "build", *targets], probe))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1246,6 +1261,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         if gate in BYTE_COMPONENTS:
             binaries.extend(identity(path, executable=True) for path in (
                 root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0], assets / "bin/historical-era-legacy"))
+            if gate in (V3_GATE, V4_GATE):
+                binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
         if gate == "historical-adversarial":
             if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
                 raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")

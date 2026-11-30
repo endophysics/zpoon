@@ -40,6 +40,7 @@ structure Format (BlockView TxView : Type) where
   version : TxView → Zcash.Transaction.VersionWord.Word
   inputs : TxView → List Zcash.Transaction.Transparent.Wire.InputView
   outputs : TxView → List Zcash.Transaction.Transparent.Wire.OutputView
+  /-- BCTV14-only JoinSplit observations. Non-BCTV14 union branches return `none`. -/
   joinSplits : TxView → Option (List JoinSplitView)
   authorization : TxView → Option AuthorizationView
   overwinterFields : TxView → Option OverwinterFields := fun _ => none
@@ -268,14 +269,14 @@ private def decodeRawSproutTransactions (json : Json) : Except String RawSproutT
 private def rawSproutTransactionsJson (records : RawSproutTransactions) : Json :=
   Json.arr records.entries.toArray
 
-private structure DigestExpectation where
+structure DigestExpectation where
   algorithm : String
   span : Nat × Nat
   digest : Hash32
   preimage : ByteArray
   deriving DecidableEq
 
-private def decodeDigestExpectation (json : Json) : Except String DigestExpectation := do
+def decodeDigestExpectation (json : Json) : Except String DigestExpectation := do
   let algorithm ← (← field json "algorithm").getStr?
   if algorithm.isEmpty then throw "empty digest algorithm"
   let span ← decodeSpan (← field json "span")
@@ -284,20 +285,20 @@ private def decodeDigestExpectation (json : Json) : Except String DigestExpectat
   let preimage ← decodeHex (← field json "preimageHex")
   pure ⟨algorithm, span, digest, preimage⟩
 
-private structure DigestDomains where
+structure DigestDomains where
   rawBlock : DigestExpectation
   header : DigestExpectation
   transactions : List DigestExpectation
   deriving DecidableEq
 
-private def decodeDigestDomains (json : Json) : Except String DigestDomains := do
+def decodeDigestDomains (json : Json) : Except String DigestDomains := do
   let transactions ← (← field json "transactions").getArr?
   pure {
     rawBlock := ← decodeDigestExpectation (← field json "rawBlock")
     header := ← decodeDigestExpectation (← field json "header")
     transactions := ← transactions.toList.mapM decodeDigestExpectation }
 
-private def digestMatches (bytes : ByteArray) (span : Span) (expectation : DigestExpectation) : Bool :=
+def digestMatches (bytes : ByteArray) (span : Span) (expectation : DigestExpectation) : Bool :=
   spanMatches span expectation.span && expectation.preimage == span.extract bytes
 
 private def transactionDomainsMatch (format : Format BlockView TxView) (bytes : ByteArray)
@@ -315,12 +316,12 @@ private def findDigest (fallback : Hash32) (domains : List DigestExpectation) (c
   | some expectation => expectation.digest
   | none => fallback
 
-private def makeDigests (domains : DigestDomains) : Zcash.Validation.Historical.BlockProjection.Digests := {
+def makeDigests (domains : DigestDomains) : Zcash.Validation.Historical.BlockProjection.Digests := {
   rawSha256 := findDigest rawSentinel [domains.rawBlock]
   headerId := findDigest headerSentinel [domains.header]
   transactionId := findDigest transactionSentinel domains.transactions }
 
-private def checkDigestDomains (format : Format BlockView TxView) (bytes : ByteArray) (view : BlockView)
+def checkDigestDomains (format : Format BlockView TxView) (bytes : ByteArray) (view : BlockView)
     (domains : DigestDomains) : Except String Unit := do
   unless digestMatches bytes ⟨0, bytes.size⟩ domains.rawBlock do
     throw "raw-block digest preimage differs from the original frame"

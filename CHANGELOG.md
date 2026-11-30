@@ -1,5 +1,17 @@
 # Changelog
 
+## Sapling V4 byte semantics
+
+- Read mixed V1, effective-V2, V3, and V4 blocks. Unflagged raw `4` still uses
+  effective V2; flagged V4 requires group `0x892f2085`.
+- Preserve the original signed Sapling balance, per-spend anchors, complete
+  Sapling descriptions, Groth16 JoinSplits, and both independent authorization
+  tails. Derive ordered historical Sapling fields and the entire original
+  transaction-ID preimage from an indexed block occurrence.
+- Check executed envelope dispatch and compare three original Sapling blocks
+  and independent synthetic fixtures through the pinned native project path.
+  V5/V6 bodies, signing, cryptographic verification, and admission remain separate.
+
 ## Overwinter V3 byte semantics
 
 - Read lossless envelopes and exact mixed V1, effective-V2, and V3 payloads.

@@ -1051,7 +1051,7 @@ class CatalogViews(unittest.TestCase):
             "linux-supervisor", "mainnet-preflight-fixtures",
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
-            "v3-overwinter-sprout-component",
+            "v3-overwinter-sprout-component", "v4-sapling-component",
         }
         gates = set()
         for scenario in self.catalog["scenarios"]:

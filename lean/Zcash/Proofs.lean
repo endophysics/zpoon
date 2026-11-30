@@ -13,6 +13,9 @@ import Zcash.Transaction.EffectiveV2.LayoutProofs
 import Zcash.Transaction.V3.LayoutProofs
 import Zcash.Transaction.V3.ValueReadbackProofs
 import Zcash.Transaction.V3.LocalityProofs
+import Zcash.Transaction.V4.LayoutProofs
+import Zcash.Transaction.V4.ValueReadbackProofs
+import Zcash.Transaction.V4.LocalityProofs
 import Zcash.Transaction.Legacy.ValueReadbackProofs
 import Zcash.Transaction.Supported.ValueReadbackProofs
 import Zcash.Transaction.Supported.LocalityProofs
@@ -28,6 +31,8 @@ import Zcash.Validation.Historical.LegacyBlockProjectionProofs
 import Zcash.Validation.Historical.SupportedProjectionProofs
 import Zcash.Validation.Historical.SupportedBlockProjectionProofs
 import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+import Zcash.Pools.Sprout.Groth16Wire.Proofs
+import Zcash.Pools.Sapling.WireV4.Proofs
 import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
 import Zcash.Transaction.ContextProofs
 import Zcash.Encoding.Fields.Proofs

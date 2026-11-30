@@ -83,5 +83,9 @@ name = "historical_v3_probe"
 root = "Tests.WireV3Native"
 
 [[lean_exe]]
+name = "historical_v4_probe"
+root = "Tests.WireV4Native"
+
+[[lean_exe]]
 name = "envelope_dispatch_probe"
 root = "Tests.WireEnvelopeDispatch"

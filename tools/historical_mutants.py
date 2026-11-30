@@ -896,10 +896,10 @@ where
              "  let (vpubNew, afterOld) ← readUInt64 cursor\n"
              "  let (vpubOld, afterNew) ← readUInt64 afterOld\n"),
         Edit("Zcash/Pools/Sprout/Wire/Exec.lean", "def append (",
-             "  let out := appendUInt64 out value.vpubOld\n"
-             "  let out := appendUInt64 out value.vpubNew\n",
-             "  let out := appendUInt64 out value.vpubNew\n"
-             "  let out := appendUInt64 out value.vpubOld\n"),),
+             "  let out := Zcash.Pools.Sprout.Fields.append out value.scalarFields\n",
+             "  let scalars := value.scalarFields\n"
+             "  let out := Zcash.Pools.Sprout.Fields.append out\n"
+             "    { scalars with vpubOld := scalars.vpubNew, vpubNew := scalars.vpubOld }\n"),),
         proof="Tests.WireSproutCoupled", proof_only=True, source_obligation="obligation:sprout:bctv14-wire",
         proof_rejection=ProofRejection("fixed_vpub_association", "Tests/WireSproutCoupled.lean:19:",
                                        "Tactic `decide` proved that the proposition",
@@ -952,4 +952,40 @@ where
         proof_rejection=ProofRejection("fixed_lock_expiry_association", "Tests/WireV3Coupled.lean:18:",
                                        "Tactic `decide` proved that the proposition",
                                        ("scalarAssociation = some (4660, 22136)",))),
+    Operator("v4-coupled-empty-sapling-balance", "transparent", "coupled-source-execution", "wire",
+             "fixed_empty_sapling_signed_balance", (
+        Edit("Zcash/Transaction/V4/Spec.lean", "def BodyWireSpec (",
+             "    I64Spec afterExpiry view.saplingBalance afterBalance ∧\n",
+             "    (∃ rawBalance, I64Spec afterExpiry rawBalance afterBalance ∧\n"
+             "      view.saplingBalance = if view.spends.isEmpty && view.saplingOutputs.isEmpty then 0 else rawBalance) ∧\n"),
+        Edit("Zcash/Transaction/V4/Exec.lean", "def readBody (",
+             "  pure ({ cursor := origin, span :=",
+             "  let saplingBalance := if spends.isEmpty && saplingOutputs.isEmpty then 0 else saplingBalance\n"
+             "  pure ({ cursor := origin, span :="),
+        Edit("Zcash/Transaction/V4/Exec.lean", "def append (",
+             "  let out := appendI64 out value.saplingBalance\n",
+             "  let balance := if value.spends.isEmpty && value.saplingOutputs.isEmpty then 0 else value.saplingBalance\n"
+             "  let out := appendI64 out balance\n"),),
+        proof="Tests.WireV4Coupled", proof_only=True, source_obligation="obligation:transaction:sapling-v4-wire",
+        proof_rejection=ProofRejection("fixed_empty_sapling_signed_balance", "Tests/WireV4Coupled.lean:20:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("observedBalance = some (-513, false)",))),
+    Operator("v4-coupled-binding-by-joinsplits", "transparent", "coupled-source-execution", "wire",
+             "fixed_independent_binding_authorization", (
+        Edit("Zcash/Transaction/V4/Spec.lean", "def BodyWireSpec (",
+             "    BindingWireSpec (decide (view.spends.length + view.saplingOutputs.length ≠ 0))\n",
+             "    BindingWireSpec (decide (view.joinSplits.length ≠ 0))\n"),
+        Edit("Zcash/Transaction/V4/Spec.lean", "def Value.WellFormed (",
+             "  BindingWellFormed (decide (value.spends.length + value.saplingOutputs.length ≠ 0)) value.bindingSig\n",
+             "  BindingWellFormed (decide (value.joinSplits.length ≠ 0)) value.bindingSig\n"),
+        Edit("Zcash/Transaction/V4/Exec.lean", "@[inline] def readTails (",
+             "  let (bindingSig, next) ← readBinding saplingPresent afterAuthorization\n",
+             "  let (bindingSig, next) ← readBinding (!joinSplits.isEmpty) afterAuthorization\n"),
+        Edit("Zcash/Transaction/V4/Exec.lean", "def append (",
+             "  appendBinding out value.bindingSig\n",
+             "  appendBinding out (if value.joinSplits.isEmpty then none else value.bindingSig)\n"),),
+        proof="Tests.WireV4Coupled", proof_only=True, source_obligation="obligation:transaction:sapling-v4-wire",
+        proof_rejection=ProofRejection("fixed_independent_binding_authorization", "Tests/WireV4Coupled.lean:36:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("authorizations true [] saplingTail", "authorizations false [()] sproutTail"))),
 )

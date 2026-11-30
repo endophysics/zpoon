@@ -19,6 +19,10 @@ import Tests.WireLegacyBlock
 import Tests.WireLegacyProjection
 import Tests.WireV3
 import Tests.WireV3Coupled
+import Tests.WireSaplingV4Fields
+import Tests.WireGroth16Sprout
+import Tests.WireV4
+import Tests.WireV4Coupled
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain

@@ -17,12 +17,15 @@ import Zcash.Transaction.Transparent.Wire.Exec
 import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.EffectiveV2.Exec
 import Zcash.Transaction.V3.Exec
+import Zcash.Transaction.V4.Exec
 import Zcash.Transaction.Legacy.Exec
 import Zcash.Transaction.Supported.Exec
 import Zcash.Transaction.ContextExec
 import Zcash.Accounting.Exec
 import Zcash.Accounting.OfflineExec
 import Zcash.Pools.Sprout.Wire.Exec
+import Zcash.Pools.Sprout.Groth16Wire.Exec
+import Zcash.Pools.Sapling.WireV4.Exec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.V1ProjectionExec

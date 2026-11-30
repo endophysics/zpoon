@@ -405,9 +405,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     import historical_v1_block_bytes
     import historical_v1_bytes
     import historical_v3_bytes
+    import historical_v4_bytes
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
-                      historical_v3_bytes):
+                      historical_v3_bytes, historical_v4_bytes):
         probe = subcommands.add_parser(component.GATE)
         probe.set_defaults(run_component=component.run)
         for field in ("worker", "inputs", "source-archives"):

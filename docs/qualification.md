@@ -216,29 +216,35 @@ Sprout fields, and exact digest preimages; synthetic version aliases are not
 historical observations. See the
 [mixed-block consumer](../examples/downstream/LegacySproutBlock.lean).
 
-### Supported blocks through Overwinter V3
+### Supported blocks through Sapling V4
 
 `Zcash.Transaction.Envelope` reads the four-byte version word and exactly
 one four-byte group if the flag is set. A complete unrecognized envelope
 keeps both original discriminators but gives no body endpoint. Unflagged
-raw `3` still selects effective V2. Only `0x80000003` plus `0x03c48270`
-selects V3.
+raw `3` and `4` still select effective V2. The exact flagged pairs
+`0x80000003` / `0x03c48270` and `0x80000004` / `0x892f2085` select V3 and V4,
+respectively. The required byte lanes execute the literal envelope inventory
+and reject both differing classifications and missing results.
 
-`Zcash.Block.Supported` extends the exact legacy framing to V3 with unchanged
-legacy extents, materialized values, and encodings. Each V3 body preserves
-lock time, raw UInt32 expiry, and the complete BCTV14 JoinSplit fields and
-conditional authorization. Expiry admission is a separate contextual check.
-The [Overwinter consumer](../examples/downstream/OverwinterBlock.lean)
-derives an indexed V3 record, its exact size and transaction-ID preimage from
-whole-payload decoding, without caller-supplied offsets.
+`Zcash.Block.Supported` frames mixed V1, effective-V2, V3, and V4 payloads.
+V3 keeps its BCTV14 JoinSplits; V4 adds signed i64 balance, complete Sapling
+descriptions, Groth16 JoinSplits, and two independent conditional tails.
+Raw expiry and balance are separate from contextual admission. The
+[Overwinter](../examples/downstream/OverwinterBlock.lean) and
+[Sapling](../examples/downstream/SaplingBlock.lean) consumers derive indexed
+records, exact sizes, and transaction-ID preimages from whole-payload decoding.
 
 `v3-overwinter-sprout-component` compares complete typed records, native
 reserialization, exact extents and each digest input domain on two original
 Overwinter Mainnet blocks and separately identified synthetic fixtures. A
 named kernel-checked control rejects a coupled swap of lock time and expiry.
-V4–V6 bodies and format-specific digests, ZIP-143 signing, hash correctness,
-universal native parser fidelity, cryptographic verification, Merkle
-authentication, contextual admission and accepted ancestry remain separate.
+`v4-sapling-component` compares all retained records and raw Sapling fields on
+the original Mainnet blocks at heights 419,200–419,202 and separately labeled
+synthetic payloads. Two named kernel controls catch normalization of a nonzero
+empty-Sapling balance and tying binding-signature presence to JoinSplit count.
+V5/V6 bodies, ZIP-143/243 signature hashes, hash correctness, universal native
+fidelity, cryptographic verification, Merkle authentication, contextual
+admission, and accepted ancestry remain separate.
 
 ## 2. Select the contract
 

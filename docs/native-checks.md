@@ -49,8 +49,13 @@ the original nonce and solution. The `effective-v2-sprout-component` and
 complete BCTV14 JoinSplit transactions. V3 adds native group and expiry words
 and their serialized bytes; the V2 response is unchanged. The V3 gate uses
 original Mainnet blocks 347,500 and 347,501 from pinned Zebra vectors, and
-separately labeled synthetic controls. The adapter runs `project` with the
-normal pinned parameters, not consensus admission or proof verification.
+separately labeled synthetic controls. The `v4-sapling-component` uses
+`projectSaplingRaw: true` for the original Mainnet blocks 419,200–419,202
+and independent fixtures. It observes signed balance, each Sapling
+description, Groth16 JoinSplits, and both authorization tails from
+decoded native values and their serialization. All byte lanes use the
+normal pinned parameters and `project` only. Observing Groth16 or Sapling
+proof bytes does not enable proof verification in the PHGR adapter.
 
 The optional `zpoon-bounded-corpora.tar.gz` release asset supplies the bounded
 `corpora/` tree. It does not contain adapter binaries, SDKs, source tarballs,

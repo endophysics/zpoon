@@ -22,12 +22,15 @@ import Zcash.Transaction.Transparent.Wire.Spec
 import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.EffectiveV2.Spec
 import Zcash.Transaction.V3.Spec
+import Zcash.Transaction.V4.Spec
 import Zcash.Transaction.Legacy.Spec
 import Zcash.Transaction.Supported.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline
 import Zcash.Pools.Sprout.Wire.Spec
+import Zcash.Pools.Sprout.Groth16Wire.Spec
+import Zcash.Pools.Sapling.WireV4.Spec
 import Zcash.Pools.Transparent.Spec
 import Zcash.Pools.Offline.Spec
 import Zcash.Commitments.Historical

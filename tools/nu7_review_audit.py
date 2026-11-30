@@ -40,6 +40,8 @@ BYTE_RULES = {"rule:encoding:scalar-wire", "rule:transaction:legacy-v1-wire",
               "rule:encoding:mixed-legacy-block-framing", "rule:validation:legacy-original-fields",
               "rule:validation:mixed-legacy-block-projection", "rule:transaction:lossless-envelope",
               "rule:sprout:joinsplit-authorization", "rule:transaction:overwinter-v3-wire",
+              "rule:sapling:spend-v4-wire", "rule:sapling:output-v4-wire",
+              "rule:sprout:groth16-wire", "rule:transaction:sapling-v4-wire",
               "rule:transaction:supported-wire", "rule:encoding:supported-block-framing",
               "rule:validation:supported-original-fields", "rule:validation:supported-block-projection"}
 BYTE_VERSION_WORD = "operation:transaction:raw-version-word"

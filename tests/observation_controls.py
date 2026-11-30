@@ -49,7 +49,7 @@ class ObservationControls(unittest.TestCase):
             "catalog-integrity", "lean-integrity", "historical-retention", "linux-supervisor", "mainnet-preflight-fixtures",
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
-            "v3-overwinter-sprout-component",
+            "v3-overwinter-sprout-component", "v4-sapling-component",
         }, set(CONTROL_GATES))
 
     def test_original_identity_is_checked_not_rebound(self):
