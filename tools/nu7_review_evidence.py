@@ -213,7 +213,13 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
             and all(item in sprout["executables"] for item in sprout_record["executables"])
             and all(item in sprout["inputs"] for item in sprout_record["boundInputs"]),
             "portable Sprout evidence does not bind its native stage, fixtures, and executables")
-    for name in ("native-requests.jsonl", "pinned-zcashd-effective-v2.stdout.log",
+    # The comparison binds stdin directly; the control receipt's artifact list
+    # contains the captured logs but not this native invocation input.
+    native_stdin = sprout_record["nativeInvocation"]["stdin"]
+    require(Path(native_stdin["path"]) == Path(sprout_binding["path"]).with_name("native-requests.jsonl"),
+            "Sprout native request did not originate in its component output")
+    _copy(output, "effective-v2-sprout/native-requests.jsonl", native_stdin, aliases)
+    for name in ("pinned-zcashd-effective-v2.stdout.log",
                  "pinned-zcashd-effective-v2.stderr.log",
                  *(f"ordinary-{row['family']}.{stream}.log" for row in sprout_record["ordinaryCompiles"]
                    for stream in ("stdout", "stderr"))):
