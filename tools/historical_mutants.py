@@ -901,9 +901,9 @@ where
              "  let out := appendUInt64 out value.vpubNew\n"
              "  let out := appendUInt64 out value.vpubOld\n"),),
         proof="Tests.WireSproutCoupled", proof_only=True, source_obligation="obligation:sprout:bctv14-wire",
-        proof_rejection=ProofRejection("fixed_vpub_association", "Tests/WireSproutCoupled.lean:18:",
-                                       "Expression", ("publicValues == some (4660, 22136)",
-                                                      "did not evaluate to `true`"))),
+        proof_rejection=ProofRejection("fixed_vpub_association", "Tests/WireSproutCoupled.lean:19:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("publicValues = some (4660, 22136)",))),
     Operator("effective-v2-coupled-unconditional-auth", "transparent", "coupled-source-execution", "wire",
              "fixed_zero_count_endpoint", (
         Edit("Zcash/Transaction/EffectiveV2/Spec.lean", "def AuthorizationOptionWireSpec (",
