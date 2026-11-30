@@ -25,6 +25,9 @@ import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs
 import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
 import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+import Zcash.Transaction.EffectiveV2.ValueReadbackProofs
+import Zcash.Transaction.EffectiveV2.LocalityProofs
+import Zcash.Transaction.EffectiveV2.LayoutProofs
 
 /-! Kernel-checked domain and composed claims. The native assumptions are
 explicit in the statements; ordinary imports print no diagnostics. -/

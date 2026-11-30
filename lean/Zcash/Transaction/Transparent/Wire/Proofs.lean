@@ -191,4 +191,25 @@ theorem OutputWireSpec.script_length {cursor : Cursor} {output : OutputView} {ne
   rcases scriptSpec with ⟨count, afterCount, compactSpec, bytesSpec⟩
   exact ⟨afterValue, count, afterCount, compactSpec, bytesSpec_length bytesSpec⟩
 
+theorem InputWireSpec.position_eq_wireLength {cursor next : Cursor} {input : InputView}
+    (wire : InputWireSpec cursor input next) :
+    next.position = cursor.position + input.wireLength := by
+  obtain ⟨_, _, _, ⟨_, hash, _⟩, ⟨_, index, _⟩, script, ⟨_, sequence, _⟩⟩ := wire
+  rw [sequence.1.position_eq, script.position_eq_width, index.1.position_eq, hash.1.position_eq]
+  unfold InputView.wireLength
+  omega
+
+theorem OutputWireSpec.position_eq_wireLength {cursor next : Cursor} {output : OutputView}
+    (wire : OutputWireSpec cursor output next) :
+    next.position = cursor.position + output.wireLength := by
+  change RawOutputSpec cursor ⟨output.value, output.scriptPubKey, next⟩ at wire
+  obtain ⟨afterValue, value, script⟩ := wire
+  have scriptEnd := VarBytesSpec.position_eq_width script
+  change next.position = afterValue.position + compactSizeWidth output.scriptPubKey.length +
+    output.scriptPubKey.length at scriptEnd
+  have valueEnd : afterValue.position = cursor.position + 8 := value.1.position_eq
+  rw [scriptEnd, valueEnd]
+  unfold OutputView.wireLength
+  omega
+
 end Zcash.Transaction.Transparent.Wire

@@ -31,6 +31,13 @@ structure OutputView where
   scriptPubKey : Span
 deriving DecidableEq
 
+def InputView.wireLength (input : InputView) : Nat :=
+  40 + compactSizeWidth input.scriptSig.length + input.scriptSig.length
+
+def OutputView.wireLength (output : OutputView) : Nat :=
+  8 + compactSizeWidth output.scriptPubKey.length + output.scriptPubKey.length
+
+
 def InputView.materialize (bytes : ByteArray) (input : InputView) : Input :=
   { previousOutput := input.previousOutput
     scriptSig := input.scriptSig.extract bytes
