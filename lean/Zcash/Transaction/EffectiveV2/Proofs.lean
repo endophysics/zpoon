@@ -20,6 +20,19 @@ theorem selectsEffectiveV2_iff (word : VersionWord.Word) :
   unfold selectsEffectiveV2 SelectsEffectiveV2
   simp
 
+/-- The wire selector agrees with historical effective version 2 on unflagged
+words. Flagged words may have that effective version without this layout. -/
+theorem selectsEffectiveV2_sourceEffective (word : VersionWord.Word) :
+    SelectsEffectiveV2 word ↔
+      word.overwintered = false ∧ VersionWord.SourceEffective word 2 := by
+  rw [SelectsEffectiveV2, VersionWord.sourceEffective_iff]
+  apply and_congr_right
+  intro unflagged
+  have layout : VersionWord.effectiveVersion word = min 2 (word.raw : Int) := by
+    simp [VersionWord.effectiveVersion, unflagged]
+  rw [layout, Int.min_def]
+  split <;> omega
+
 /-- The independent grammar exposes its body-selection premise directly for
 legacy dispatch without reinterpreting the retained original word. -/
 theorem ViewWireSpec.selected {cursor next : Cursor} {view : View}
