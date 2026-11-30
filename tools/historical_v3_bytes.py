@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 
+import envelope_dispatch
 import v3_cases as fixed
 from observations import identity
 from qualification import require, run_process
@@ -50,7 +51,6 @@ SOURCE_LOCATORS = [
 ORDINARY_MODULES = ("Tests.WireV3", "Tests.WireEnvelope")
 ORDINARY_FAMILY_EVIDENCE = {
     "v3-wire-boundaries": ("Tests.WireV3",),
-    "v3-pure-dispatch-matrix": ("Tests.WireV3", "Tests.WireEnvelope"),
     "v3-expiry-admission-separation": ("Tests.WireV3",),
     "v3-prefix-exact-locality": ("Tests.WireV3",),
     "v3-resource-refusal": ("Tests.WireV3",),
@@ -98,13 +98,20 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     cases, artifacts, compared, ordinary = [], [], [], []
     families = {family: 0 for family in FAMILIES}
     lake = os.environ.get("ZPOON_LAKE", "lake")
-    run_process(root / "lean", output, "ordinary-v3-wire-envelope", [lake, "build", *ORDINARY_MODULES], cases,
+    run_process(root / "lean", output, "ordinary-v3-wire-envelope",
+                [lake, "build", *ORDINARY_MODULES, envelope_dispatch.TARGET], cases,
                 timeout=120)
     cases[-1].update(executions=1, scope=SCOPE, observationLevel="ordinary", modules=list(ORDINARY_MODULES))
     ordinary_command = cases[-1]["command"]
     for family, modules in ORDINARY_FAMILY_EVIDENCE.items():
         families[family] += 1
         ordinary.append({"family": family, "modules": list(modules), "command": ordinary_command})
+    dispatch_evidence, dispatch_artifacts = envelope_dispatch.run(root, output, dispatch, cases)
+    dispatch_count = len(dispatch_evidence["rows"]) + len(dispatch_evidence["controls"])
+    families["v3-pure-dispatch-matrix"] = dispatch_count
+    cases[-1].update(executions=dispatch_count, scope="literal envelope prefix; no body required",
+                     observationLevel="component")
+    artifacts.extend(dispatch_artifacts)
 
     native_requests = output / "native-requests.jsonl"
     with native_requests.open("x", encoding="utf-8") as stream:
@@ -195,10 +202,10 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         "nativeInvocation": native_commands[0],
         "rawObservation": "projectSproutRaw derives V2 and exact tagged-V3 fields from decoded CTransaction/JSDescription objects and native reserialization; it does not echo request offsets or expected records.",
         "digestBindings": "Lean receives complete supplied raw-block/header/every-transaction preimages and ordered digest callbacks; the component does not make callbacks parse host spans.",
-        "pureDispatchMatrix": dispatch,
+        "pureDispatchMatrix": dispatch_evidence,
         "profile": identity(profile_path),
         "boundInputs": frozen,
-        "executables": [worker_id, native_id],
+        "executables": [worker_id, native_id, dispatch_evidence["executable"]],
         "ordinaryCompiles": ordinary,
         "observations": compared,
     })

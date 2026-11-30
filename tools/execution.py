@@ -100,6 +100,7 @@ CONTROL_SCRIPTS = {
                         "crates/historical-native/eras/legacy_era_adapter.cpp",
                         "crates/historical-native/eras/transaction_projection.hpp"),
     V3_GATE: ("tools/historical_v3_bytes.py", "tools/v3_cases.py", "tools/sprout_cases.py",
+              "tools/envelope_dispatch.py", "lean/Tests/WireEnvelopeDispatch.lean",
               "lean/Tests/WireV3Native.lean", "lean/Tests/WireSproutNative.lean",
               "lean/Tests/WireV3.lean", "lean/Tests/WireEnvelope.lean",
               "profiles/zcash-historical-mainnet-v2.json",
