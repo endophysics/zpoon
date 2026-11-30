@@ -15,7 +15,7 @@ whole raw `UInt64` domain. -/
 theorem nativeCAmount_eq_zero_iff (word : UInt64) :
     nativeCAmount word = 0 ↔ word = 0 := by
   constructor
-  · unfold nativeCAmount signedI64FromWord
+  · unfold nativeCAmount Zcash.Pools.Sprout.Fields.nativeCAmount signedI64FromWord
     by_cases below : word.toNat < 9_223_372_036_854_775_808
     · intro zero
       have rawZero : word.toNat = 0 := Int.ofNat_eq_zero.mp (by simpa [below] using zero)
@@ -31,7 +31,7 @@ theorem nativeCAmount_eq_zero_iff (word : UInt64) :
       omega
   · intro zero
     subst word
-    simp [nativeCAmount, signedI64FromWord]
+    simp [nativeCAmount, Zcash.Pools.Sprout.Fields.nativeCAmount, signedI64FromWord]
 
 
 private theorem uint64_spec_in_frame (out suffix frame : ByteArray) (word : UInt64)

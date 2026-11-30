@@ -395,11 +395,12 @@ theorem sourceAmount_eq_nativeCAmount_of_monetary (maxMoney : Int) (word : UInt6
     simpa [sourceMonetary] using money
   have wordBelowSign : word.toNat < 9_223_372_036_854_775_808 := by
     have wordBelowSignInt : (word.toNat : Int) < 9_223_372_036_854_775_808 := by
-      rw [sourceAmount] at sourceBound
+      rw [sourceAmount, Zcash.Pools.Sprout.Fields.sourceAmount] at sourceBound
       exact Int.lt_of_le_of_lt sourceBound maximumBelowSign
     change Int.ofNat word.toNat < Int.ofNat 9_223_372_036_854_775_808 at wordBelowSignInt
     exact Int.ofNat_lt.mp wordBelowSignInt
-  unfold sourceAmount nativeCAmount signedI64FromWord
+  unfold sourceAmount nativeCAmount Zcash.Pools.Sprout.Fields.sourceAmount
+    Zcash.Pools.Sprout.Fields.nativeCAmount signedI64FromWord
   simp [wordBelowSign]
 
 /-- With a monetary maximum below the sign bit, source and native checks have
@@ -412,23 +413,25 @@ theorem sourceMonetary_eq_nativeMonetary (maxMoney : Int)
   · intro source
     by_cases below : word.toNat < 9_223_372_036_854_775_808
     · have same : sourceAmount word = nativeCAmount word := by
-        unfold sourceAmount nativeCAmount signedI64FromWord
+        unfold sourceAmount nativeCAmount Zcash.Pools.Sprout.Fields.sourceAmount
+          Zcash.Pools.Sprout.Fields.nativeCAmount signedI64FromWord
         simp [below]
       unfold nativeMonetary
       rw [← same]
-      simpa [sourceMonetary, sourceAmount] using source
+      simpa [sourceMonetary, sourceAmount, Zcash.Pools.Sprout.Fields.sourceAmount] using source
     · have wordHigh : (9_223_372_036_854_775_808 : Int) ≤ Int.ofNat word.toNat := by
         change Int.ofNat 9_223_372_036_854_775_808 ≤ Int.ofNat word.toNat
         exact Int.ofNat_le.mpr (Nat.le_of_not_gt below)
       exfalso
       unfold sourceMonetary at source
       have sourceBound : sourceAmount word ≤ maxMoney := of_decide_eq_true source
-      unfold sourceAmount at sourceBound
+      unfold sourceAmount Zcash.Pools.Sprout.Fields.sourceAmount at sourceBound
       omega
   · intro native
     by_cases below : word.toNat < 9_223_372_036_854_775_808
     · have same : sourceAmount word = nativeCAmount word := by
-        unfold sourceAmount nativeCAmount signedI64FromWord
+        unfold sourceAmount nativeCAmount Zcash.Pools.Sprout.Fields.sourceAmount
+          Zcash.Pools.Sprout.Fields.nativeCAmount signedI64FromWord
         simp [below]
       unfold sourceMonetary
       rw [same]
@@ -437,7 +440,7 @@ theorem sourceMonetary_eq_nativeMonetary (maxMoney : Int)
     · have wordBound : word.toNat < 18_446_744_073_709_551_616 := by
         simpa only [UInt64.size] using word.toNat_lt_size
       have nativeNegative : nativeCAmount word < 0 := by
-        unfold nativeCAmount signedI64FromWord
+        unfold nativeCAmount Zcash.Pools.Sprout.Fields.nativeCAmount signedI64FromWord
         simp [below]
         have wordBoundInt : Int.ofNat word.toNat < 18_446_744_073_709_551_616 := by
           change Int.ofNat word.toNat < Int.ofNat 18_446_744_073_709_551_616

@@ -1,5 +1,6 @@
 import Zcash.Encoding.Fields.CompositionExec
 import Zcash.Encoding.Words.Exec
+import Zcash.Pools.Sprout.FieldsExec
 import Zcash.Pools.Sprout.Wire.Spec
 
 namespace Zcash.Pools.Sprout.Wire
@@ -58,17 +59,7 @@ def appendUInt64 (out : ByteArray) (value : UInt64) : ByteArray :=
 /-- Append one raw JoinSplit value to an accumulator; its caller checks the
 representation domain with `Value.WellFormed`. -/
 def append (out : ByteArray) (value : Value) : ByteArray :=
-  let out := appendUInt64 out value.vpubOld
-  let out := appendUInt64 out value.vpubNew
-  let out := value.anchor.appendWireBytes out
-  let out := value.nullifiers.1.appendWireBytes out
-  let out := value.nullifiers.2.appendWireBytes out
-  let out := value.commitments.1.appendWireBytes out
-  let out := value.commitments.2.appendWireBytes out
-  let out := value.ephemeralKey.appendWireBytes out
-  let out := value.randomSeed.appendWireBytes out
-  let out := value.macs.1.appendWireBytes out
-  let out := value.macs.2.appendWireBytes out
+  let out := Zcash.Pools.Sprout.Fields.append out value.scalarFields
   let out := out.fastAppend value.proof
   let out := out.fastAppend value.ciphertexts.1
   out.fastAppend value.ciphertexts.2

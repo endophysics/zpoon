@@ -1,22 +1,18 @@
 import Zcash.Encoding.Fields.ReconstructionProofs
+import Zcash.Pools.Sprout.FieldsProofs
 import Zcash.Pools.Sprout.Wire.Proofs
 
 namespace Zcash.Pools.Sprout.Wire
 
 open Zcash.Encoding.Fields Zcash.Encoding.Words Zcash.Types
 
-private theorem appendLE_prepend (prefixBytes out : ByteArray) (width value : Nat) :
-    appendLE (prefixBytes ++ out) width value = prefixBytes ++ appendLE out width value := by
-  rw [appendLE_prefix (prefixBytes ++ out), appendLE_prefix out, ByteArray.append_assoc]
 
 /-- Appending one record preserves the bytes already written. -/
 theorem append_prefix (out : ByteArray) (value : Value) :
     append out value = out ++ append ByteArray.empty value := by
-  calc
-    append out value = append (out ++ ByteArray.empty) value := by simp
-    _ = out ++ append ByteArray.empty value := by
-      simp only [append, appendUInt64, Hash32.appendWireBytes, appendLE_prepend,
-        ByteArray.fastAppend_eq, ByteArray.append_assoc]
+  unfold append
+  rw [Zcash.Pools.Sprout.Fields.append_prefix]
+  simp only [Value.scalarFields, ByteArray.fastAppend_eq, ByteArray.append_assoc]
 
 theorem encode_eq_some_iff (value : Value) (bytes : ByteArray) :
     encode value = some bytes ↔ value.WellFormed ∧ append ByteArray.empty value = bytes := by

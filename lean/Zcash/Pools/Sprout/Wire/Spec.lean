@@ -1,6 +1,7 @@
 import Zcash.Encoding.Fields.CompositionSpec
 import Zcash.Encoding.Words.Spec
 import Zcash.Pools.Sprout
+import Zcash.Pools.Sprout.Fields
 
 namespace Zcash.Pools.Sprout.Wire
 
@@ -33,6 +34,17 @@ structure Value where
   proof : ByteArray
   ciphertexts : ByteArray × ByteArray
   deriving DecidableEq
+/-- Shared scalar portion used by both BCTV14 and Groth16 Sprout encodings. -/
+def Value.scalarFields (value : Value) : Zcash.Pools.Sprout.Fields.Scalars :=
+  { vpubOld := value.vpubOld
+    vpubNew := value.vpubNew
+    anchor := value.anchor
+    nullifiers := value.nullifiers
+    commitments := value.commitments
+    ephemeralKey := value.ephemeralKey
+    randomSeed := value.randomSeed
+    macs := value.macs }
+
 
 /-- The fixed-width representation-domain conditions for a raw JoinSplit value. -/
 def Value.WellFormed (value : Value) : Prop :=
@@ -98,14 +110,13 @@ private def fieldsWithAmounts (view : View) (vpubOld vpubNew : Int) :
     nullifiers := view.nullifiers
     commitments := view.commitments }
 
-/-- Source amount projection before the native signed CAmount adapter. The wire
-word remains an unsigned mathematical integer at this source boundary. -/
+/-- Source amount projection shared with the Groth16 raw-word representation. -/
 def sourceAmount (word : UInt64) : Int :=
-  Int.ofNat word.toNat
+  Zcash.Pools.Sprout.Fields.sourceAmount word
 
-/-- Native CAmount interpretation of a raw uint64 word. -/
+/-- Native CAmount interpretation shared with the Groth16 raw-word representation. -/
 def nativeCAmount (word : UInt64) : Int :=
-  signedI64FromWord word.toNat
+  Zcash.Pools.Sprout.Fields.nativeCAmount word
 
 /-- Source projection of consensus-relevant JoinSplit fields from one raw view. -/
 def sourceFields (view : View) : Zcash.Pools.Sprout.JoinSplit :=
