@@ -110,6 +110,74 @@ Seven native field substitutions are refused after exact parsing. The
 independent coupled proof controls catch a shared wrong byte order and shared
 locktime normalization without counting either as a native rejection.
 
+### Raw headers and all-V1 block payloads
+
+Use `Zcash.Header.Wire` for the standalone header and `Zcash.Block.V1`
+for a block payload whose transaction bodies all select the original,
+unflagged version word `1`. The raw header keeps the version bits, signed
+int32 interpretation, internal-order hashes and commitment bytes, raw
+time and `nBits`, the nonce, and the canonical length-prefixed solution.
+The signed version rule is at least four, not exactly four, and is not
+a codec constraint. The commitment's era-specific meaning is separate.
+
+| Equihash parameters | Solution bytes | CompactSize bytes | Header bytes | Selected source |
+|---|---:|---:|---:|---|
+| `(200, 9)` | 1,344 | 3 | 1,487 | Protocol Mainnet/Testnet; [Canopy PoW](../profiles/zcash-historical-canopy-pow-regtest-v4.json) and the configured NU5–NU7 profiles |
+| `(48, 5)` | 36 | 1 | 177 | [Fixed Sprout](../profiles/zcash-historical-fixed-sprout-regtest-v1.json) and [historical eras](../profiles/zcash-historical-eras-regtest-v3.json) Regtest |
+
+`ExpectedSolutionLength` is a structural predicate on those parameters,
+not a test of Equihash or a rule selected by the word “Regtest.” The
+Equihash input is the first 108 bytes; the 32-byte nonce is separate. The
+header ID uses the *whole* header including the nonce, encoded solution
+length and solution, and excludes the following transaction count.
+
+The [protocol block-header section](../atlas/source/zcash-zips-source/protocol/protocol.tex#L14630-L14708)
+gives the layout, signed version and contextual conditions; it classifies
+transaction framing as P2P encoding. The
+[Equihash section](../atlas/source/zcash-zips-source/protocol/protocol.tex#L14862-L14894)
+and [difficulty filter](../atlas/source/zcash-zips-source/protocol/protocol.tex#L14988-L15001)
+specify obligations distinct from the wire decoder.
+The pinned zcashd [header serializer](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/block.h#L43-L51),
+[block vector](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/block.h#L103-L105),
+[Equihash input](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/block.h#L145-L164),
+[header hash](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/block.cpp#L13-L16),
+[CompactSize](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/serialize.h#L263-L317)
+and [vector serialization](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/serialize.h#L699-L753)
+anchor the counted payload. This is neither a disk or network wrapper
+nor a `headers` (`CountedHeader`) message.
+
+The [pinned Zebra parser](../vendor/zebra/zebra-chain/src/block/serialize.rs)
+applies version and block-size checks in deserialization and its
+[solution type](../vendor/zebra/zebra-chain/src/work/equihash.rs)
+accepts particular lengths. The pinned zcashd raw parser uses vectors
+and caps CompactSize at `MAX_SIZE`. These are native stage restrictions;
+the Lean relations use canonical full-u64 lengths fitting the supplied
+view, without silently inheriting either parser's rules. Zero transactions
+and ten-byte V1 bodies are representable, not admitted. Default count
+budgets follow from the positive V1 minimum; an explicit smaller budget
+can refuse work. Non-V1 results retain the original word and its index.
+
+The independent framing grammar covers the header, count, and ordered
+transactions with adjacent non-overlapping spans. Prefix locality needs
+agreement only on the consumed range at the same start and a valid
+replacement limit reaching the endpoint. Exact framing succeeds at
+that endpoint and rejects a proper suffix. The block projection checks
+each transaction on its own grammar-derived restricted cursor; no host
+offset or supplied `BlockFraming` predicate identifies the occurrence.
+The component derives the whole historical record and compares it with
+the supplied typed native record. The raw fingerprint takes the whole
+consumed payload; the header and transaction IDs take their separately
+proved original spans. None of these laws proves the digest callbacks.
+
+`legacy-v1-block-framing-component` checks complete native-decoded header
+fields (including nonce and solution), block and indexed V1 fields on
+original Mainnet genesis and an independent asymmetric multi-V1 payload.
+It binds the pre-Canopy `project` stage, not admission; known offsets
+are expectations, never parser inputs. `FaithfulBlockProjection` retains
+its native-return premise. V2–V6 bodies, PoW and Equihash validity,
+Merkle authentication, accepted ancestry, and contextual admission
+remain separate. See the [whole-block consumer](../examples/downstream/LegacyV1Block.lean).
+
 ## 2. Select the contract
 
 If the Lean upgrade identity source changed, run

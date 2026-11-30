@@ -48,6 +48,7 @@ class ObservationControls(unittest.TestCase):
         self.assertEqual({
             "catalog-integrity", "lean-integrity", "historical-retention", "linux-supervisor", "mainnet-preflight-fixtures",
             "historical-adversarial", "legacy-v1-byte-component",
+            "legacy-v1-block-framing-component",
         }, set(CONTROL_GATES))
 
     def test_original_identity_is_checked_not_rebound(self):

@@ -3,6 +3,9 @@ import Zcash.Encoding.Fields.Exec
 import Zcash.Encoding.Fields.CompositionExec
 import Zcash.Header.Historical.Exec
 import Zcash.Header.Offline.Exec
+import Zcash.Header.Wire.Exec
+import Zcash.Block.Framing.Exec
+import Zcash.Block.V1.Exec
 import Zcash.Transaction.Exec
 import Zcash.Transaction.VersionWord.Exec
 import Zcash.Transaction.V1.Exec
@@ -12,6 +15,7 @@ import Zcash.Accounting.OfflineExec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.V1ProjectionExec
+import Zcash.Validation.Historical.V1BlockProjectionExec
 import Zcash.Validation.Offline.Finalize
 import Zcash.Validation.Seeded.Exec
 import Zcash.Chain.Seeded.Exec

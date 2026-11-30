@@ -69,3 +69,7 @@ root = "Tests.HistoricalDifficultyVectorDriver"
 [[lean_exe]]
 name = "historical_v1_projection_probe"
 root = "Tests.WireV1Native"
+
+[[lean_exe]]
+name = "historical_v1_block_projection_probe"
+root = "Tests.WireV1BlockNative"

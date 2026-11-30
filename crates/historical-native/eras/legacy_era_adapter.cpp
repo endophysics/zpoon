@@ -39,6 +39,7 @@ using namespace historical_eras;
 static const char* const kSourcePin = "0512e9eb00f97172346e0fac854625d59771e4f7";
 struct ParsedBlock { CBlock block; std::vector<unsigned char> raw; std::string raw_sha256; };
 static std::vector<unsigned char> Encode(const CBlock& block) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << block; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+static std::vector<unsigned char> Encode(const CBlockHeader& header) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << header; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const SproutMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const SaplingMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static uint256 Hash32(const UniValue& value, const char* label) { const std::string text = String(value, label); if (!LowerHex(text, 32)) throw WireError(std::string(label) + " must be Hash32"); return uint256S(text); }
@@ -150,6 +151,24 @@ public:
     const CChainParams& chainparams() const { return Params(); }
 private: bool active; ECCVerifyHandle verify_handle;
 };
+static UniValue ProjectHeader(const ParsedBlock& parsed) {
+    const CBlockHeader header = parsed.block.GetBlockHeader();
+    const std::vector<unsigned char> raw = Encode(header);
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("rawVersion", Number(static_cast<uint64_t>(static_cast<uint32_t>(header.nVersion))));
+    out.pushKV("hash", header.GetHash().GetHex());
+    out.pushKV("parentHash", header.hashPrevBlock.GetHex());
+    out.pushKV("merkleRoot", header.hashMerkleRoot.GetHex());
+    out.pushKV("commitment", header.hashFinalSaplingRoot.GetHex());
+    out.pushKV("time", Number(static_cast<uint64_t>(header.nTime)));
+    out.pushKV("nBits", Number(static_cast<uint64_t>(header.nBits)));
+    out.pushKV("nonce", HexStr(header.nNonce.begin(), header.nNonce.end()));
+    out.pushKV("solution", Hex(header.nSolution));
+    out.pushKV("rawSize", Number(static_cast<uint64_t>(raw.size())));
+    out.pushKV("rawHex", Hex(raw));
+    return out;
+}
+
 static UniValue ProjectBlock(const ParsedBlock& parsed) { UniValue out(UniValue::VOBJ); out.pushKV("rawSha256", parsed.raw_sha256); out.pushKV("hash", parsed.block.GetHash().GetHex()); out.pushKV("parentHash", parsed.block.hashPrevBlock.GetHex()); out.pushKV("version", Number(static_cast<int64_t>(parsed.block.nVersion))); out.pushKV("time", Number(static_cast<uint64_t>(parsed.block.nTime))); out.pushKV("nBits", Number(static_cast<uint64_t>(parsed.block.nBits))); out.pushKV("merkleRoot", parsed.block.hashMerkleRoot.GetHex()); out.pushKV("commitment", parsed.block.hashFinalSaplingRoot.GetHex()); out.pushKV("rawSize", Number(static_cast<uint64_t>(parsed.raw.size()))); UniValue txs(UniValue::VARR); for (const CTransaction& tx : parsed.block.vtx) txs.push_back(ProjectTx(tx)); out.pushKV("transactions", txs); return out; }
 static void CheckFrontier(const std::vector<unsigned char>& raw) { size_t pos = 0; const auto option = [&]() { if (pos == raw.size() || raw[pos] > 1) throw WireError("invalid Sprout frontier option"); const unsigned char tag = raw[pos++]; if (tag && raw.size() - pos < 32) throw WireError("truncated Sprout frontier"); if (tag) pos += 32; }; option(); option(); if (pos == raw.size()) throw WireError("truncated Sprout parent count"); const unsigned char count = raw[pos++]; if (count >= INCREMENTAL_MERKLE_TREE_DEPTH) throw WireError("Sprout parent count outside depth"); for (unsigned char i = 0; i < count; ++i) option(); if (pos != raw.size()) throw WireError("trailing Sprout frontier"); }
 static SproutMerkleTree ReadSprout(const std::string& hex) { UniValue value(hex); std::vector<unsigned char> raw = HexBytes(value, "sproutFrontier", 4096, false); CheckFrontier(raw); CDataStream stream(raw, SER_NETWORK, PROTOCOL_VERSION); SproutMerkleTree tree; stream >> tree; if (!stream.empty() || Encode(tree) != raw) throw WireError("noncanonical Sprout frontier"); return tree; }
@@ -172,9 +191,18 @@ public:
         return out;
     }
     UniValue Project(const UniValue& request) {
-        RequireKeys(request, {"command", "rawBlock", "schemaVersion"});
+        bool project_header = false;
+        if (request.exists("projectHeader")) {
+            RequireKeys(request, {"command", "projectHeader", "rawBlock", "schemaVersion"});
+            project_header = Bool(Field(request, "projectHeader"), "projectHeader");
+        } else {
+            RequireKeys(request, {"command", "rawBlock", "schemaVersion"});
+        }
         current = ParseBlock(Field(request, "rawBlock")); cached = true;
-        UniValue out = Reply("ok"); out.pushKV("block", ProjectBlock(current)); return out;
+        UniValue out = Reply("ok");
+        out.pushKV("block", ProjectBlock(current));
+        if (project_header) out.pushKV("header", ProjectHeader(current));
+        return out;
     }
     UniValue Execute(const UniValue& request) {
         RequireKeys(request, {"command", "jobs", "schemaVersion"});

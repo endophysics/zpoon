@@ -42,6 +42,11 @@ adapters require their original configured SDKs and runtime libraries.
 Rust providers offline. Pass `--source-archives DIR` if the original tarballs
 live separately. The original 104-block Sprout regression ships in the checkout.
 
+Rebuild `historical-era-legacy` from the current checkout for the mandatory
+`legacy-v1-block-framing-component` lane. It uses `project` with
+`projectHeader: true` to observe the original nonce and solution alongside
+the regular block record. This component does not ask zcashd for admission.
+
 The optional `zpoon-bounded-corpora.tar.gz` release asset supplies the bounded
 `corpora/` tree. It does not contain adapter binaries, SDKs, source tarballs,
 or parameter files. The selected historical profiles list the exact source

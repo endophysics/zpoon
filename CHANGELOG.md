@@ -1,5 +1,17 @@
 # Changelog
 
+## Header and all-V1 block payloads
+
+- Prove independent raw header and counted all-V1 block codecs, including
+  original-byte reconstruction, ordered transaction extents and same-offset
+  locality. Keep header version and Equihash admission separate.
+- Derive the complete historical block record without supplied transaction
+  offsets. Bind the block fingerprint, header ID and each transaction ID to
+  their original byte ranges, and compare the whole typed native record.
+- Require original Mainnet genesis and asymmetric multi-transaction checks
+  against pinned pre-Canopy zcashd, including the native nonce and solution.
+  These are representation checks, not consensus admission.
+
 
 ## Legacy V1 byte semantics
 

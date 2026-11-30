@@ -243,7 +243,8 @@ theorem decodeTransactionProjection_preserves_version_header {json : Json} {tx :
   · simp only [boolean, Except.mapError] at flagDecoded
     split at flagDecoded <;> simp_all
 
-private def block (json : Json) : Decode Block := do
+/-- Decode the historical worker's complete block projection DTO. -/
+def decodeBlockProjection (json : Json) : Decode Block := do
   let object ← exactObject ["rawSha256", "hash", "parentHash", "version", "time", "nBits", "merkleRoot", "commitment", "rawSize", "transactions"] json
   pure {
     rawSha256 := ← hash32 (← required object "rawSha256")
@@ -535,13 +536,13 @@ private def decodeRequest (json : Json) : Decode Request := do
       let profileSha256 ← hex64 (← required exact "profileSha256")
       let consensus ← consensus (← required exact "consensus")
       let zebraCompatible ← boolean (← required exact "zebraCompatible")
-      let block ← block (← required exact "block")
+      let block ← decodeBlockProjection (← required exact "block")
       let receipt ← receipt (← required exact "receipt")
       pure (.initialize { profileId, profileSha256, consensus, zebraCompatible } block receipt)
   | "prepare" =>
       let exact ← exactObject ["schemaVersion", "command", "block", "receivedAt"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
-      .prepare <$> block (← required exact "block") <*> u64 (← required exact "receivedAt")
+      .prepare <$> decodeBlockProjection (← required exact "block") <*> u64 (← required exact "receivedAt")
   | "finalize" =>
       let exact ← exactObject ["schemaVersion", "command", "receipts"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"

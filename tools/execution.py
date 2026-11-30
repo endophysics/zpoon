@@ -31,12 +31,21 @@ from historical_pool_fold import LEAN_TARGET as POOL_FOLD_LEAN, ZEBRA_TARGET as 
 from historical_v1_bytes import (
     FAMILIES as V1_FAMILIES, GATE as V1_GATE, TARGET as V1_PROBE, input_identities as v1_inputs,
 )
+from historical_v1_block_bytes import (
+    FAMILIES as V1_BLOCK_FAMILIES, GATE as V1_BLOCK_GATE, TARGET as V1_BLOCK_PROBE,
+    input_identities as v1_block_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
 
 class InvalidObservation(ValueError):
     pass
+
+V1_COMPONENTS = {
+    V1_GATE: (V1_PROBE, v1_inputs),
+    V1_BLOCK_GATE: (V1_BLOCK_PROBE, v1_block_inputs),
+}
 
 CONTROL_GATES = {
     "catalog-integrity": {"families": {"catalog-structural"}},
@@ -50,6 +59,7 @@ CONTROL_GATES = {
                                            "zebra-v4-nullifier-uniqueness", "source-domain-mutations",
                                            "profile-validation-mutations", "compiled-difficulty-countermodels"}},
     V1_GATE: {"families": V1_FAMILIES},
+    V1_BLOCK_GATE: {"families": V1_BLOCK_FAMILIES},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -61,6 +71,12 @@ CONTROL_SCRIPTS = {
     V1_GATE: ("tools/historical_v1_bytes.py", "tools/legacy_v1_cases.py", "lean/Tests/WireV1Cases.lean",
               "lean/Tests/WireV1Native.lean", "crates/historical-native/eras/legacy_era_adapter.cpp",
               "crates/historical-native/eras/transaction_projection.hpp"),
+    V1_BLOCK_GATE: ("tools/historical_v1_block_bytes.py", "lean/Tests/WireV1BlockNative.lean",
+                    "tools/legacy_v1_block_cases.py", "tools/legacy_v1_cases.py",
+                    "profiles/zcash-historical-mainnet-v2.json",
+                    "profiles/zcash-historical-fixed-sprout-regtest-v1.json",
+                    "crates/historical-native/eras/legacy_era_adapter.cpp",
+                    "crates/historical-native/eras/transaction_projection.hpp"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
@@ -90,6 +106,7 @@ CONTROL_SCRIPTS = {
                                "tools/historical_nullifier_reference.py",
                                "tools/legacy_v1_cases.py", "lean/Tests/WireV1Cases.lean",
                                "lean/Tests/WireEndianCoupled.lean", "lean/Tests/WireV1ProjectionCoupled.lean",
+                               "lean/Tests/WireHeaderCoupled.lean", "lean/Tests/WireV1BlockCoupled.lean",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
 }
 
@@ -709,8 +726,10 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         if nu6_probes:
             targets.append(POOL_FOLD_LEAN)
         gates.append(({"historical"}, root / "lean", [lake, "build", *targets], "history-worker"))
-    if control_scenarios is not None and V1_GATE in control_scenarios:
-        gates.append(({V1_GATE}, root / "lean", [lake, "build", V1_PROBE], "legacy-v1-probe"))
+    if control_scenarios is not None:
+        for gate, (probe, _) in V1_COMPONENTS.items():
+            if gate in control_scenarios:
+                gates.append(({gate}, root / "lean", [lake, "build", probe], probe))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1139,8 +1158,8 @@ def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | 
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate])
     if gate == "historical-retention":
         inputs.extend(historical_control_inputs(root, assets, archives))
-    if gate == V1_GATE:
-        inputs.extend(v1_inputs(root, assets, archives))
+    if gate in V1_COMPONENTS:
+        inputs.extend(V1_COMPONENTS[gate][1](root, assets, archives))
     return inputs
 
 
@@ -1155,10 +1174,10 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
-    if gate == V1_GATE:
+    if gate in V1_COMPONENTS:
         if assets is None or archives is None:
-            raise FileNotFoundError(f"{V1_GATE} requires --inputs and --source-archives")
-        command += ["--worker", str(root / "lean/.lake/build/bin" / V1_PROBE), "--inputs", str(assets),
+            raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
+        command += ["--worker", str(root / "lean/.lake/build/bin" / V1_COMPONENTS[gate][0]), "--inputs", str(assets),
                     "--source-archives", str(archives)]
     if gate == "historical-adversarial":
         if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
@@ -1193,9 +1212,9 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         binaries = [identity(Path(sys.executable), executable=True)]
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
-        if gate == V1_GATE:
-            binaries.extend(identity(path, executable=True) for path in
-                            (root / "lean/.lake/build/bin" / V1_PROBE, assets / "bin/historical-era-legacy"))
+        if gate in V1_COMPONENTS:
+            binaries.extend(identity(path, executable=True) for path in (
+                root / "lean/.lake/build/bin" / V1_COMPONENTS[gate][0], assets / "bin/historical-era-legacy"))
         if gate == "historical-adversarial":
             if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
                 raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")

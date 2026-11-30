@@ -32,7 +32,8 @@ GENERIC_HISTORICAL_REFINEMENT_ROOTS = (
 )
 
 BYTE_RULES = {"rule:encoding:scalar-wire", "rule:transaction:legacy-v1-wire",
-              "rule:validation:legacy-v1-original-fields"}
+              "rule:validation:legacy-v1-original-fields", "rule:header:raw-wire",
+              "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection"}
 BYTE_VERSION_WORD = "operation:transaction:raw-version-word"
 REVIEW_SOURCE_RULES = BYTE_RULES | {"rule:transaction:historical-version-format",
                                   "rule:validation:historical-composition"}

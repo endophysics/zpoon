@@ -10,8 +10,10 @@ import catalog
 import historical_cases
 from execution import CONTROL_GATES, load_json
 from historical_adversarial import INDEPENDENT_RULE_PROOFS, _expect_results, required_operators, settings
+from historical_v1_block_bytes import FAMILIES as BLOCK_FAMILIES, GATE as BLOCK_GATE, SCOPE as BLOCK_SCOPE
 from historical_v1_bytes import FAMILIES as V1_FAMILIES, GATE as V1_GATE, SCOPE as V1_SCOPE
 from legacy_v1_cases import GENESIS_BLOCK_SHA, GENESIS_SLICE_SHA, GENESIS_START, GENESIS_STOP, GENESIS_TXID
+from legacy_v1_block_cases import GENESIS_TRANSACTION_SPANS
 from historical_review_capsule import export_nu7
 from integrity import read_contract
 from observations import canonical_hash, fresh_pass, identity, sha256, source_closure
@@ -179,6 +181,28 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
     emit(f"controls/{V1_GATE}.json", wire_receipt)
     emit("legacy-v1/v1-field-comparison.json", {"originalSha256": wire_binding["sha256"], "record": wire_record})
 
+    block = stages[BLOCK_GATE]
+    block_receipt = load_json(Path(block["receipt"]["path"]))
+    block_binding = _bound(block, "v1-block-framing-comparison.json")
+    block_record = load_json(Path(block_binding["path"]))
+    require(set(block_receipt["families"]) == BLOCK_FAMILIES and block_record["scope"] == BLOCK_SCOPE
+            and block_record["nativeStage"] == "project" and block_record["admission"] == "not-run"
+            and block_record["originalBlock"]["rawSha256"] == GENESIS_BLOCK_SHA
+            and all(item in block["executables"] for item in block_record["executables"]),
+            "portable V1 block results do not bind the original fixture and selected provider")
+    genesis_block = _one((row for row in block_record["observations"]
+                          if row["family"] == "original-v1-block-framing"), "original V1 block framing")
+    require(genesis_block["lean"]["transactionSpans"] == GENESIS_TRANSACTION_SPANS,
+            "portable V1 block evidence lost the derived genesis extent")
+    for name in ("native-requests.jsonl", "pinned-zcashd-block-framing.stdout.log",
+                 "pinned-zcashd-block-framing.stderr.log",
+                 *(f"{row['family']}{suffix}" for row in block_record["observations"]
+                   for suffix in (".blk", ".json", ".stdout.log"))):
+        _copy(output, f"legacy-v1-block/{name}", _bound(block, name), aliases)
+    emit(f"controls/{BLOCK_GATE}.json", block_receipt)
+    emit("legacy-v1-block/v1-block-framing-comparison.json",
+         {"originalSha256": block_binding["sha256"], "record": block_record})
+
     primary = stages["configured-regtest-nu7"]
     policy_observers = [item for item in primary["evidence"]
                         if Path(item["path"]).parent.name == "nu7-public-policy"]
@@ -236,7 +260,8 @@ def export(bounded: Path, fast: Path, output: Path) -> None:
         "boundedObservationSha256": sha256(bounded), "capsuleManifestSha256": capsule,
         "toolchains": portable_toolchains, "requiredLanes": report["requiredLanes"],
         "stages": [{key: row[key] for key in ("scenario", "status", "executions", "scenarios", "inputs",
-                                              "executables", "receipt")} for row in report["observations"]],
+                                              "executables", "receipt", "command")}
+                   for row in report["observations"]],
     })
 
 

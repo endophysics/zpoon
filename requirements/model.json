@@ -4,7 +4,7 @@
   "semantics_backlog": [
     {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings"], "gap": "Partial: scalar and slice codecs, the lossless version word, complete V1 syntax and exact re-encoding, and the original V1 field bridge are established. Other bodies, framing and provider assumptions remain open below."},
     {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format"], "gap": "Open: original-byte V2–V6 body grammars, including conditional JoinSplits and format-specific shielded fields and digest domains. A lossless version word is not a body codec."},
-    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:encoding:canonical-bytes", "rule:header:contextual-validity", "rule:validation:legacy-v1-original-fields"], "gap": "Open: complete original block/header framing, exact transaction extents and their authenticated indices. Supplying an exact V1 slice does not prove where it occurs in a block."},
+    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity"], "gap": "Partial: raw headers and all-V1 block framing established, with exact indexed extents and complete historical fields for that subset. Later transaction bodies, Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
     {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields"], "gap": "Open: original-block FaithfulBlockProjection remains partial; actual hash implementations, native cryptographic providers and authenticated ancestry still have explicit premises."},
     {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Define effecting and authorizing digest domains and consensus Script rules, separate inherited exceptions from policy, and state only cryptographic signature primitives externally."},
     {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection"], "gap": "Specify independent commitment and history effects and all proof public-input bindings. Check separate circuits, canonical representations and native/provider truth."},
@@ -12,6 +12,50 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodePrefix"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodePrefix"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodeExact"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.decodeExact"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-determinism", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-span-valid", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-opaque-spans", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-length", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-signed-version", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.signedVersion"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-equihash-input", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-common-profile-shape", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.ExpectedSolutionLength"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-small-profile-shape", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.ExpectedSolutionLength"], "executable_predicates": []},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-reconstruction", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Header.Wire.RawHeaderWireSpec"], "executable_predicates": ["Zcash.Header.Wire.encode"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Header.Wire.encode", "Zcash.Header.Wire.decodeExact"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-locality", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Header.Wire.decodePrefix"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-exact-restriction", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Header.Wire.decodePrefix", "Zcash.Header.Wire.decodeExact"]},
+    {"operation": "operation:header:raw-header-wire", "claim": "claim:header:raw-header-trailing", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Header.Wire.decodePrefix", "Zcash.Header.Wire.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodePrefix"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodePrefix"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-budgeted-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodeExactWithBudget"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-budgeted-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.decodeExactWithBudget"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-count", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec", "Zcash.Encoding.Fields.CompactSize64Spec"], "executable_predicates": []},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-coverage", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec", "Zcash.Block.Framing.Covers"], "executable_predicates": []},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-occurrence", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.Occurs"], "executable_predicates": ["Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-index-disjoint", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-framing-unique", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-reconstruction", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec"], "executable_predicates": ["Zcash.Block.V1.encode"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.V1.encode", "Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-locality", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec", "Zcash.Encoding.Fields.Cursor.Replacement"], "executable_predicates": []},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-exact-restriction", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.V1.decodePrefix", "Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:encoding:all-v1-block-framing", "claim": "claim:encoding:all-v1-trailing", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Block.V1.decodePrefix", "Zcash.Block.V1.decodeExact"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFieldsPrefix"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.decodePrefix"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFieldsPrefix"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.decodePrefix"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFields"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.decodeExact"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFields"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.decodeExact"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-agreement", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1Block"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.check"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-agreement", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1Block"], "executable_predicates": ["Zcash.Validation.Historical.V1BlockProjection.check"]},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-indexed-fields", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFields", "Zcash.Validation.Historical.V1Projection.AtBlockIndex", "Zcash.Block.V1.Occurs"], "executable_predicates": []},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-block-fingerprint", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFieldsPrefix", "Zcash.Validation.Historical.V1BlockProjection.originalBlockBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-header-preimage", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Block.V1.ViewWireSpec", "Zcash.Validation.Historical.V1BlockProjection.originalHeaderBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-header-id", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFieldsPrefix", "Zcash.Validation.Historical.V1BlockProjection.originalHeaderBytes"], "executable_predicates": []},
+    {"operation": "operation:validation:all-v1-block-projection", "claim": "claim:validation:all-v1-tx-preimage", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1BlockProjection.TransactionField", "Zcash.Validation.Historical.V1BlockProjection.restrictedCursor"], "executable_predicates": []},
     {"operation": "operation:validation:legacy-v1-field-projection", "claim": "claim:validation:legacy-v1-field-projection", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.decode"]},
     {"operation": "operation:validation:legacy-v1-field-projection", "claim": "claim:validation:legacy-v1-field-projection", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": ["Zcash.Validation.Historical.V1Projection.decode"]},
     {"operation": "operation:validation:legacy-v1-original-digest-input", "claim": "claim:validation:legacy-v1-original-digest-input", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V1Projection.DerivedFrom"], "executable_predicates": []},
@@ -340,6 +384,87 @@
     }
   ],
   "rules": [
+    {
+      "id": "rule:header:raw-wire",
+      "owner": "Zcash.Header",
+      "domain": "header",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:equihash"],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Header.Wire.RawHeaderWireSpec", "Zcash.Header.Wire.ExpectedSolutionLength", "Zcash.Header.Wire.VersionAtLeastFour"],
+      "exec": ["Zcash.Header.Wire.decodePrefix", "Zcash.Header.Wire.decodeExact", "Zcash.Header.Wire.encode"],
+      "claims": [
+        {"id": "claim:header:raw-header-prefix", "declaration": "Zcash.Header.Wire.decodePrefix_view_iff", "kind": "equivalence", "subject": "Raw header prefix refines the independent field grammar", "scope": "A bounded original cursor; the result stops before a following block count and retains the original backing view."},
+        {"id": "claim:header:raw-header-exact", "declaration": "Zcash.Header.Wire.decodeExact_view_iff", "kind": "equivalence", "subject": "Exact header consumes the supplied limit", "scope": "Same raw source grammar with its endpoint at the supplied limit. A P2P CountedHeader entry is not a standalone header."},
+        {"id": "claim:header:raw-header-determinism", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.unique", "kind": "property", "subject": "The raw header grammar determines the view and endpoint", "scope": "Two independent source derivations at the same bounded cursor; no profile or admission premise.", "properties": ["determinism"]},
+        {"id": "claim:header:raw-header-span-valid", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.span_valid", "kind": "property", "subject": "The consumed header fits its original backing bytes", "scope": "The exact span from the supplied start to the derived endpoint is valid for the original source.", "properties": ["exact-framing"]},
+        {"id": "claim:header:raw-header-opaque-spans", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.opaque_spans", "kind": "property", "subject": "Both opaque header spans are valid and within the header", "scope": "Nonces and complete solutions retain their original bounds, including an empty opaque solution.", "properties": ["exact-framing"]},
+        {"id": "claim:header:raw-header-length", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.header_length", "kind": "property", "subject": "Header width is fixed fields plus canonical solution framing", "scope": "An independent raw header relation fixes the extent: 140 bytes, the canonical CompactSize length field, and exactly the declared opaque solution bytes.", "properties": ["exact-wire-length"]},
+        {"id": "claim:header:raw-header-signed-version", "declaration": "Zcash.Header.Wire.signedVersion_lossless", "kind": "property", "subject": "Signed int32 interpretation retains every version word", "scope": "The full unsigned bits can be recovered from the signed interpretation. The separate admission threshold is signed version at least four, not exactly four.", "properties": ["raw-identity-preservation"]},
+        {"id": "claim:header:raw-header-equihash-input", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.equihash_input_prefix", "kind": "property", "subject": "Equihash input is the fixed prefix before the separate nonce", "scope": "For an independently framed header: 108 bytes end before the 32-byte nonce. This is neither the complete header identifier preimage nor Equihash verification.", "properties": ["original-preimage"]},
+        {"id": "claim:header:raw-header-common-profile-shape", "declaration": "Zcash.Header.Wire.expectedSolutionLength_200_9", "kind": "property", "subject": "The selected (200, 9) parameters use a 1,344-byte opaque solution", "scope": "Mainnet/Testnet and the configured profiles whose actual parameters are (200, 9). This predicate does not establish Equihash validity.", "properties": ["parameter-shape"]},
+        {"id": "claim:header:raw-header-small-profile-shape", "declaration": "Zcash.Header.Wire.expectedSolutionLength_48_5", "kind": "property", "subject": "The selected (48, 5) parameters use a 36-byte opaque solution", "scope": "Fixed Sprout and historical eras Regtest configurations; selected by the parameters, not the network label. This predicate does not establish Equihash validity.", "properties": ["parameter-shape"]},
+        {"id": "claim:header:raw-header-reconstruction", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec.encode_original", "kind": "property", "subject": "A raw header reconstructs its exact original consumed bytes", "scope": "Independent header grammar including the actual nonce, canonical length prefix and full solution. Does not reconstruct any following transaction count.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:header:raw-header-readback", "declaration": "Zcash.Header.Wire.decodeExact_of_encode", "kind": "property", "subject": "A checked header encoding decodes back to its materialized value", "scope": "Successful checked encoding requires a 32-byte nonce and a representable solution length. Neither version nor profile admission is required.", "properties": ["materialized-value-round-trip"]},
+        {"id": "claim:header:raw-header-locality", "declaration": "Zcash.Header.Wire.decodePrefix_locality", "kind": "property", "subject": "Raw header fields and endpoint are local to the consumed range", "scope": "Successful original prefix plus valid at-same-start replacement agreeing on the consumed interval. The new backing and limit belong to the replacement.", "properties": ["consumed-range-locality"]},
+        {"id": "claim:header:raw-header-exact-restriction", "declaration": "Zcash.Header.Wire.decodeExact_restrict_to_prefix", "kind": "property", "subject": "Cutting an agreeing header cursor to the prefix endpoint makes the parse exact", "scope": "Successful header prefix and a valid same-start agreeing cursor containing the endpoint. Protects original fields, nonce and solution.", "properties": ["exact-framing"]},
+        {"id": "claim:header:raw-header-trailing", "declaration": "Zcash.Header.Wire.decodeExact_rejects_trailing", "kind": "property", "subject": "Exact standalone header decoding refuses a trailing suffix", "scope": "A successful raw header prefix stops before the suffix, which may begin with a block count.", "properties": ["exact-framing"]}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:legacy-v1-block-framing-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Header representation only. Pinned pre-Canopy zcashd SerializeOp reads a vector; Zebra applies version and allowed solution-shape restrictions. None of these claims proves header admission."
+    },
+    {
+      "id": "rule:encoding:all-v1-block-framing",
+      "owner": "Zcash.Block",
+      "domain": "encoding",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:txnencoding"],
+      "depends_on": [{"rule": "rule:header:raw-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:legacy-v1-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Block.V1.ViewWireSpec", "Zcash.Block.V1.Occurs", "Zcash.Block.Framing.WireSpec", "Zcash.Block.Framing.Covers", "Zcash.Block.Framing.ElementSpan"],
+      "exec": ["Zcash.Block.V1.decodePrefix", "Zcash.Block.V1.decodeExact", "Zcash.Block.V1.decodeExactWithBudget", "Zcash.Block.V1.encode"],
+      "claims": [
+        {"id": "claim:encoding:all-v1-prefix", "declaration": "Zcash.Block.V1.decodePrefix_view_iff", "kind": "equivalence", "subject": "Default block payload prefix refines the independent all-V1 grammar", "scope": "Header followed by a canonical count and ordered V1 wire bodies; the default budget is adequate by the positive ten-byte syntactic minimum. Not block admission."},
+        {"id": "claim:encoding:all-v1-exact", "declaration": "Zcash.Block.V1.decodeExact_view_iff", "kind": "equivalence", "subject": "Exact all-V1 block framing consumes the bounded payload", "scope": "The independent all-V1 block source grammar ends at the supplied limit. An empty transaction list is representable; no Merkle, coinbase or ancestry condition is implied."},
+        {"id": "claim:encoding:all-v1-budgeted-exact", "declaration": "Zcash.Block.V1.decodeExactWithBudget_iff", "kind": "equivalence", "subject": "Exact block parsing exposes the operational transaction-count budget", "scope": "Independent exact framing plus transaction list length at most the explicit budget. A canonical feasible count is checked first; a resource refusal is not consensus invalidity."},
+        {"id": "claim:encoding:all-v1-count", "declaration": "Zcash.Block.V1.ViewWireSpec.count", "kind": "property", "subject": "The exact CompactSize count equals the ordered list length", "scope": "A source frame specifies the original count span, its canonical bytes and the number of ordered occurrences.", "properties": ["canonical-count"]},
+        {"id": "claim:encoding:all-v1-coverage", "declaration": "Zcash.Block.V1.ViewWireSpec.coverage", "kind": "property", "subject": "The header, count and V1 ranges partition the consumed payload", "scope": "Valid independent block grammar. Adjacent, ordered, strictly positive spans cover exactly the consumed interval.", "properties": ["contiguous-source-partition"]},
+        {"id": "claim:encoding:all-v1-occurrence", "declaration": "Zcash.Block.V1.occurs_iff_getElem?", "kind": "property", "subject": "An in-range decoded index selects the independent original occurrence", "scope": "An exact decode of the supplied entire payload; occurrence iff indexed source view and its span. Out-of-range indices have none. Equal values do not merge occurrences.", "properties": ["indexed-occurrence"]},
+        {"id": "claim:encoding:all-v1-index-disjoint", "declaration": "Zcash.Block.V1.ViewWireSpec.transactions_ordered", "kind": "property", "subject": "Distinct ordered indices have disjoint transaction extents", "scope": "Independent frame and two ordered in-range lookups. No distinctness premise on the materialized values.", "properties": ["disjoint-source-spans"]},
+        {"id": "claim:encoding:all-v1-framing-unique", "declaration": "Zcash.Block.V1.viewWireSpec_unique", "kind": "property", "subject": "Fixed bounded source determines one all-V1 view and endpoint", "scope": "Both independently specified views use the same original bounded cursor.", "properties": ["determinism"]},
+        {"id": "claim:encoding:all-v1-reconstruction", "declaration": "Zcash.Block.V1.ViewWireSpec.encode_original", "kind": "property", "subject": "Encoding recovers the exact header, count and transaction bytes", "scope": "Independent all-V1 grammar. Reconstructs the consumed interval, not enclosing prefix and suffix bytes.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:encoding:all-v1-readback", "declaration": "Zcash.Block.V1.decodeExact_of_encode", "kind": "property", "subject": "A representable all-V1 payload round-trips by materialized value", "scope": "A checked successful header/count/V1 list encoding. Does not equate backing-array or offset metadata.", "properties": ["materialized-value-round-trip"]},
+        {"id": "claim:encoding:all-v1-locality", "declaration": "Zcash.Block.V1.ViewWireSpec.replace_source", "kind": "property", "subject": "Fixed-start consumed interval agreement preserves source spans and values", "scope": "Independent frame and Cursor.Replacement. The new block and nested views use the replacement backing bytes and limit, while materialized fields and absolute coordinates remain equal.", "properties": ["consumed-range-locality"]},
+        {"id": "claim:encoding:all-v1-exact-restriction", "declaration": "Zcash.Block.V1.decodeExact_restrict_to_prefix", "kind": "property", "subject": "Restricting to a block prefix endpoint succeeds as an exact frame", "scope": "Successful default prefix and valid same-start agreeing replacement reaching the endpoint. Does not consume the following object.", "properties": ["exact-framing"]},
+        {"id": "claim:encoding:all-v1-trailing", "declaration": "Zcash.Block.V1.decodePrefix_locality_with_trailing", "kind": "property", "subject": "A proper trailing suffix preserves the prefix and fails exact framing", "scope": "Successful default prefix and a valid agreeing replacement at the same start whose limit exceeds the endpoint.", "properties": ["exact-framing", "consumed-range-locality"]}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:legacy-v1-block-framing-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "V2–V6 bodies are unsupported with their original word and index. The raw grammar does not inherit native caps or assert accepted ancestry."
+    },
+    {
+      "id": "rule:validation:all-v1-block-projection",
+      "owner": "Zcash.Validation.Historical",
+      "domain": "validation",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:txnidentifiers"],
+      "depends_on": [{"rule": "rule:encoding:all-v1-block-framing", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:legacy-v1-original-fields", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFields", "Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFieldsPrefix", "Zcash.Validation.Historical.V1BlockProjection.SourceV1Block", "Zcash.Validation.Historical.V1BlockProjection.TransactionField"],
+      "exec": ["Zcash.Validation.Historical.V1BlockProjection.decodePrefix", "Zcash.Validation.Historical.V1BlockProjection.decodeExact", "Zcash.Validation.Historical.V1BlockProjection.check"],
+      "claims": [
+        {"id": "claim:validation:all-v1-block-prefix", "declaration": "Zcash.Validation.Historical.V1BlockProjection.decodePrefix_iff", "kind": "equivalence", "subject": "Lean derives the complete historical record from a framed all-V1 prefix", "scope": "Independent bounded source frame and exact restricted transaction fields. The UInt32 output ordinal capacity and three supplied digest functions are explicit; no limit from native parsing."},
+        {"id": "claim:validation:all-v1-block-exact", "declaration": "Zcash.Validation.Historical.V1BlockProjection.decodeExact_iff", "kind": "equivalence", "subject": "Lean derives the complete historical record from an exact all-V1 payload", "scope": "Independent exact block grammar and each exact V1 slice and ordinal bound. No native parse or externally supplied framing predicate."},
+        {"id": "claim:validation:all-v1-block-agreement", "declaration": "Zcash.Validation.Historical.V1BlockProjection.check_iff", "kind": "equivalence", "subject": "The whole typed native record must equal the Lean-derived record", "scope": "Supply the native record and separately interpreted digest callbacks. Success returns the independently derived historical record, not the native value by assumption."},
+        {"id": "claim:validation:all-v1-block-indexed-fields", "declaration": "Zcash.Validation.Historical.V1BlockProjection.atBlockIndex_binding", "kind": "property", "subject": "The original V1 occurrence and historical transaction come from the same index", "scope": "Exact source derivation on the whole original payload and in-range source lookup; constructs V1Projection.AtBlockIndex with the derived Occurs relation and no supplied framing witness.", "properties": ["indexed-occurrence"]},
+        {"id": "claim:validation:all-v1-block-fingerprint", "declaration": "Zcash.Validation.Historical.V1BlockProjection.block_binding", "kind": "property", "subject": "Raw fingerprint and size cover just the consumed block payload", "scope": "Prefix source derivation at any position. The supplied SHA-256 fingerprint callback receives the original bytes including the count and every transaction; no hash correctness proof.", "properties": ["original-preimage", "raw-size"]},
+        {"id": "claim:validation:all-v1-header-preimage", "declaration": "Zcash.Validation.Historical.V1BlockProjection.header_preimage_binding", "kind": "property", "subject": "Header identifier span ends precisely before the block count", "scope": "An independent source frame binds the complete original header preimage (including nonce and solution) to the interval ending at the count start.", "properties": ["original-preimage"]},
+        {"id": "claim:validation:all-v1-header-id", "declaration": "Zcash.Validation.Historical.V1BlockProjection.header_binding", "kind": "property", "subject": "The header ID and every retained header field come from the original header", "scope": "Independent prefix source derivation; exact header preimage for the supplied header-ID callback. The commitment field is uninterpreted.", "properties": ["original-preimage", "field-preservation"]},
+        {"id": "claim:validation:all-v1-tx-preimage", "declaration": "Zcash.Validation.Historical.V1BlockProjection.transaction_binding", "kind": "property", "subject": "Each V1 ID and size use that transaction’s own exact original extent", "scope": "Source-derived transaction field relation on the restricted cursor. No later transaction or suffix enters the digest preimage.", "properties": ["original-preimage", "raw-size"]}
+      ],
+      "native_premises": ["Actual SHA-256 fingerprint, header-ID hash and transaction-ID hash interpretations are separately supplied; only their preimages are derived.", "The native comparison input is a complete typed record. Fresh pre-Canopy observations compare pinned zcashd project fields, not universal native parsing or FaithfulBlockProjection."],
+      "scenarios": ["scenario:legacy-v1-block-framing-component", "scenario:historical-adversarial"],
+      "incomplete_reason": "Component scope only. Does not establish native parser fidelity, Merkle authentication, accepted ancestry, contextual admission or interpreted cryptographic primitive truth."
+    },
     {
       "id": "rule:validation:legacy-v1-original-fields",
       "owner": "Zcash.Validation",
@@ -1410,6 +1535,44 @@
   ],
   "obligations": [
     {
+      "id": "obligation:header:raw-header-wire",
+      "subject": "Lossless header wire grammar and separately named version and solution-shape rules",
+      "scope": "The current raw header layout through its complete canonical solution, without hash, Equihash, target, time or version admission.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14642, "line_end": 14677, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677", "digest": "7fcd60a9f3acf8ae3ba3d484b600d3cee2944ff1c0a40e2845a13fdc9f778335"},
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14696, "line_end": 14702, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14696-14702", "digest": "2ee15030a10d4e221b2d32f7a103db8460730c4c0c91fa3c0e2820b710c97e95"},
+        {"container": "source:protocol:equihash", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14862, "line_end": 14894, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14862-14894", "digest": "cd82b698ee880b02d94cb9fd9fc2735b5f83ca59ca0a7055fd41966e6f49f75f"}
+      ],
+      "rules": ["rule:header:raw-wire"]
+    },
+    {
+      "id": "obligation:encoding:all-v1-block-framing",
+      "subject": "Original counted block payload framing in the all-V1 wire subset",
+      "scope": "A standalone raw header followed by a canonical CompactSize count of original unflagged V1 bodies, including the zero-count representation. Payload only; no wrapper, merkle authentication or era admission.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14682, "line_end": 14685, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685", "digest": "5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container": "source:protocol:txnencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13761, "line_end": 13778, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778", "digest": "b787c49ce5aacd5546d1627b9763de9eaa7ef7b8b99e323eb585050ba1c6ca67"}
+      ],
+      "rules": ["rule:encoding:all-v1-block-framing"]
+    },
+    {
+      "id": "obligation:validation:all-v1-block-projection",
+      "subject": "Complete historical fields from a supplied all-V1 block payload",
+      "scope": "Derive the complete record and original transaction occurrences from the independent block grammar. Restrict each transaction before deriving its historical fields. Keep the block fingerprint, header ID and transaction ID roles separate.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14642, "line_end": 14677, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677", "digest": "7fcd60a9f3acf8ae3ba3d484b600d3cee2944ff1c0a40e2845a13fdc9f778335"},
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14682, "line_end": 14685, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685", "digest": "5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container": "source:protocol:txnidentifiers", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14058, "line_end": 14059, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059", "digest": "d65d4ba5a106a6c98164869b1351b96b88274ab2c56ae5fb0cbff77f051938ae"}
+      ],
+      "rules": ["rule:validation:all-v1-block-projection"]
+    },
+    {
       "id": "obligation:validation:legacy-v1-field-projection",
       "subject": "derive the historical V1 transaction from exact original bytes",
       "scope": "From a supplied exact V1 slice, derive the retained raw version, flag, size, all ordered input and output fields and lockTime; specify every default/absent field. The historical output ordinal capacity is checked separately from wire syntax.",
@@ -2452,6 +2615,9 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:header:raw-header-wire",
+    "obligation:encoding:all-v1-block-framing",
+    "obligation:validation:all-v1-block-projection",
     "obligation:validation:legacy-v1-field-projection",
     "obligation:validation:legacy-v1-original-digest-input",
     "obligation:transaction:legacy-v1-body",
@@ -2552,6 +2718,64 @@
     "obligation:zip207:funding-address-period"
   ],
   "operations": [
+    {
+      "id": "operation:header:raw-header-wire",
+      "rule": "rule:header:raw-wire",
+      "subject": "Lossless header wire grammar and separately named version and solution-shape rules",
+      "revision": "raw-header-all-v1-block-payloads",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "The current raw header layout through its complete canonical solution, without hash, Equihash, target, time or version admission.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Header.Wire.RawHeaderWireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Header.Wire.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Header.Wire.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Header.Wire.encode"}],
+      "claims": ["claim:header:raw-header-prefix", "claim:header:raw-header-exact", "claim:header:raw-header-determinism", "claim:header:raw-header-span-valid", "claim:header:raw-header-opaque-spans", "claim:header:raw-header-length", "claim:header:raw-header-signed-version", "claim:header:raw-header-equihash-input", "claim:header:raw-header-common-profile-shape", "claim:header:raw-header-small-profile-shape", "claim:header:raw-header-reconstruction", "claim:header:raw-header-readback", "claim:header:raw-header-locality", "claim:header:raw-header-exact-restriction", "claim:header:raw-header-trailing"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:header:raw-header-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677"},
+        {"obligation": "obligation:header:raw-header-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14696-14702"},
+        {"obligation": "obligation:header:raw-header-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14862-14894"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Header representation only. Pinned pre-Canopy zcashd SerializeOp reads a vector; Zebra applies version and allowed solution-shape restrictions. None of these claims proves header admission."
+    },
+    {
+      "id": "operation:encoding:all-v1-block-framing",
+      "rule": "rule:encoding:all-v1-block-framing",
+      "subject": "Original counted block payload framing in the all-V1 wire subset",
+      "revision": "raw-header-all-v1-block-payloads",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "A standalone raw header followed by a canonical CompactSize count of original unflagged V1 bodies, including the zero-count representation. Payload only; no wrapper, merkle authentication or era admission.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Block.V1.ViewWireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Block.V1.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Block.V1.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Block.V1.decodeExactWithBudget"}, {"kind": "lean", "declaration": "Zcash.Block.V1.encode"}],
+      "claims": ["claim:encoding:all-v1-prefix", "claim:encoding:all-v1-exact", "claim:encoding:all-v1-budgeted-exact", "claim:encoding:all-v1-count", "claim:encoding:all-v1-coverage", "claim:encoding:all-v1-occurrence", "claim:encoding:all-v1-index-disjoint", "claim:encoding:all-v1-framing-unique", "claim:encoding:all-v1-reconstruction", "claim:encoding:all-v1-readback", "claim:encoding:all-v1-locality", "claim:encoding:all-v1-exact-restriction", "claim:encoding:all-v1-trailing"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:encoding:all-v1-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation": "obligation:encoding:all-v1-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13778"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "V2–V6 bodies are unsupported with their original word and index. The raw grammar does not inherit native caps or assert accepted ancestry.",
+      "transaction_formats": [1]
+    },
+    {
+      "id": "operation:validation:all-v1-block-projection",
+      "rule": "rule:validation:all-v1-block-projection",
+      "subject": "Complete historical fields from a supplied all-V1 block payload",
+      "revision": "raw-header-all-v1-block-payloads",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Derive the complete record and original transaction occurrences from the independent block grammar. Restrict each transaction before deriving its historical fields. Keep the block fingerprint, header ID and transaction ID roles separate.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1BlockProjection.SourceV1BlockFields"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.V1BlockProjection.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1BlockProjection.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.V1BlockProjection.check"}],
+      "claims": ["claim:validation:all-v1-block-prefix", "claim:validation:all-v1-block-exact", "claim:validation:all-v1-block-agreement", "claim:validation:all-v1-block-indexed-fields", "claim:validation:all-v1-block-fingerprint", "claim:validation:all-v1-header-preimage", "claim:validation:all-v1-header-id", "claim:validation:all-v1-tx-preimage"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:validation:all-v1-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677"},
+        {"obligation": "obligation:validation:all-v1-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation": "obligation:validation:all-v1-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14059"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Component scope only. Does not establish native parser fidelity, Merkle authentication, accepted ancestry, contextual admission or interpreted cryptographic primitive truth.",
+      "transaction_formats": [1]
+    },
     {
       "id": "operation:validation:legacy-v1-field-projection",
       "rule": "rule:validation:legacy-v1-original-fields",
@@ -4305,6 +4529,17 @@
   ],
   "scenarios": [
     {
+      "id": "scenario:legacy-v1-block-framing-component",
+      "owner": "Zcash.Validation.Historical",
+      "mode": "control",
+      "gate": "legacy-v1-block-framing-component",
+      "domains": ["header", "encoding", "transaction", "validation"],
+      "upgrades": ["Genesis", "Sprout"],
+      "required_families": ["original-v1-block-framing", "asymmetric-multi-v1-block-framing", "native-v1-block-header-observation", "native-v1-block-projection-mismatch"],
+      "expected": "Require exact whole-payload projection and complete native header observations from pinned pre-Canopy zcashd for original Mainnet genesis and an independent asymmetric, multi-transaction all-V1 payload. Compare independently expected header, count, transaction and script spans with Lean results, and refuse mismatching typed native fields after parsing. This is not admission.",
+      "anchors": [{"path": "tools/historical_v1_block_bytes.py", "anchor": "def run("}, {"path": "lean/Tests/WireV1BlockNative.lean", "anchor": "private def compare ("}]
+    },
+    {
       "id": "scenario:legacy-v1-byte-component",
       "owner": "Zcash.Validation.Historical",
       "mode": "control",
@@ -4419,7 +4654,8 @@
           "legacy-version-exec-cap", "legacy-version-coupled-cap",
           "compact-exec-exponent-cap", "compact-coupled-exponent-cap",
           "funding-query-dependent-first-halving", "funding-unconditional-post-blossom-inverse",
-          "wire-le-coupled-big-endian", "legacy-v1-projection-coupled-locktime"
+          "wire-le-coupled-big-endian", "legacy-v1-projection-coupled-locktime",
+          "header-coupled-time-bits-order", "v1-block-projection-coupled-extent"
         ],
         "curated": [
           {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "positive", "cases": ["legacy-v1-wire-asymmetric", "legacy-v1-wire-prefix-tail"]},

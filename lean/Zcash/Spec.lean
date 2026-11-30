@@ -8,6 +8,9 @@ import Zcash.Encoding.Fields.Spec
 import Zcash.Encoding.Fields.CompositionSpec
 import Zcash.Header.Historical.Spec
 import Zcash.Header.Offline.Spec
+import Zcash.Header.Wire.Spec
+import Zcash.Block.Framing.Spec
+import Zcash.Block.V1.Spec
 import Zcash.Transaction.Spec
 import Zcash.Transaction.VersionWord.Spec
 import Zcash.Transaction.V1.Spec
@@ -25,6 +28,7 @@ import Zcash.Validation.Historical.AdmissionSpec
 import Zcash.Validation.Historical.CompletionSpec
 import Zcash.Validation.Historical.NativeSpec
 import Zcash.Validation.Historical.V1ProjectionSpec
+import Zcash.Validation.Historical.V1BlockProjectionSpec
 import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Chain.Historical.Spec
 import Zcash.Chain.Historical.Domain

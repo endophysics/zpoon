@@ -5,6 +5,9 @@ import Zcash.Transaction.V1.SourceBytesProofs
 import Zcash.Transaction.V1.ValueReadbackProofs
 import Zcash.Transaction.V1.LocalityProofs
 import Zcash.Validation.Historical.V1ProjectionProofs
+import Zcash.Validation.Historical.V1BlockProjectionProofs
+import Zcash.Block.V1.LocalityProofs
+import Zcash.Block.V1.ValueProofs
 import Zcash.Transaction.ContextProofs
 import Zcash.Encoding.Fields.Proofs
 import Zcash.Encoding.Fields.CompositionProofs
@@ -13,6 +16,7 @@ import Zcash.Accounting.OfflineProofs
 import Zcash.Header.CompactProofs
 import Zcash.Header.Historical.Proofs
 import Zcash.Header.Offline.Proofs
+import Zcash.Header.Wire.Proofs
 import Zcash.Pools.Transparent.Proofs
 import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs

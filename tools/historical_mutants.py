@@ -852,4 +852,35 @@ where
         proof_rejection=ProofRejection("fixed_projected_locktime", "Tests/WireV1ProjectionCoupled.lean:24:",
                                        "Tactic `decide` proved that the proposition",
                                        ("lockTime = 305419896", "decodedLockTime = some 305419896"))),
+    Operator("header-coupled-time-bits-order", "transparent", "coupled-source-execution", "wire",
+             "fixed_asymmetric_header_words", (
+        Edit("Zcash/Header/Wire/Spec.lean", "def RawHeaderWireSpec (",
+             "    Zcash.Transaction.V1.UInt32WireSpec afterCommitment view.time afterTime ∧\n"
+             "    Zcash.Transaction.V1.UInt32WireSpec afterTime view.nBits afterBits ∧\n",
+             "    Zcash.Transaction.V1.UInt32WireSpec afterCommitment view.nBits afterTime ∧\n"
+             "    Zcash.Transaction.V1.UInt32WireSpec afterTime view.time afterBits ∧\n"),
+        Edit("Zcash/Header/Wire/Exec.lean", "def decodePrefix (",
+             "  let (time, afterTime) ← Zcash.Transaction.V1.readUInt32 afterCommitment\n"
+             "  let (nBits, afterBits) ← Zcash.Transaction.V1.readUInt32 afterTime\n",
+             "  let (nBits, afterTime) ← Zcash.Transaction.V1.readUInt32 afterCommitment\n"
+             "  let (time, afterBits) ← Zcash.Transaction.V1.readUInt32 afterTime\n"),
+        Edit("Zcash/Header/Wire/Exec.lean", "def append (",
+             "  let out := Zcash.Transaction.V1.appendUInt32 out value.time\n"
+             "  let out := Zcash.Transaction.V1.appendUInt32 out value.nBits\n",
+             "  let out := Zcash.Transaction.V1.appendUInt32 out value.nBits\n"
+             "  let out := Zcash.Transaction.V1.appendUInt32 out value.time\n"),),
+        proof="Tests.WireHeaderCoupled", proof_only=True, source_obligation="obligation:header:raw-header-wire",
+        proof_rejection=ProofRejection("fixed_asymmetric_header_words", "Tests/WireHeaderCoupled.lean:22:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("decodedTimeAndBits = some (305419896, 486604799)",))),
+    # Both the source field interpretation and the executor share this restriction.
+    Operator("v1-block-projection-coupled-extent", "transparent", "coupled-source-execution", "wire",
+             "fixed_block_tx_extents", (
+        Edit("Zcash/Validation/Historical/V1BlockProjectionSpec.lean", "def restrictedCursor (",
+             "  { view.cursor with limit := view.span.stop }\n", "  view.cursor\n"),),
+        proof="Tests.WireV1BlockCoupled", proof_only=True,
+        source_obligation="obligation:validation:all-v1-block-projection",
+        proof_rejection=ProofRejection("fixed_block_tx_extents", "Tests/WireV1BlockCoupled.lean:39:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("transactionBindings = some [(2578, 10), (2612, 10)]",))),
 )

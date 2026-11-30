@@ -4,6 +4,11 @@ import Tests.WireComposition
 import Tests.WireVersionWord
 import Tests.WireV1
 import Tests.WireV1Projection
+import Tests.WireHeader
+import Tests.WireV1Block
+import Tests.WireV1BlockProjection
+import Tests.WireHeaderCoupled
+import Tests.WireV1BlockCoupled
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
