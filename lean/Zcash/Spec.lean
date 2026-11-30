@@ -13,6 +13,7 @@ import Zcash.Header.Wire.Spec
 import Zcash.Block.Framing.Spec
 import Zcash.Block.V1.Spec
 import Zcash.Block.Legacy.Spec
+import Zcash.Block.Supported.Spec
 import Zcash.Transaction.Spec
 import Zcash.Transaction.VersionWord.Spec
 import Zcash.Transaction.Envelope.Spec
@@ -20,7 +21,9 @@ import Zcash.Transaction.JoinSplitAuthorization.Spec
 import Zcash.Transaction.Transparent.Wire.Spec
 import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.EffectiveV2.Spec
+import Zcash.Transaction.V3.Spec
 import Zcash.Transaction.Legacy.Spec
+import Zcash.Transaction.Supported.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline
@@ -39,6 +42,8 @@ import Zcash.Validation.Historical.V1ProjectionSpec
 import Zcash.Validation.Historical.V1BlockProjectionSpec
 import Zcash.Validation.Historical.LegacyProjectionSpec
 import Zcash.Validation.Historical.LegacyBlockProjectionSpec
+import Zcash.Validation.Historical.SupportedProjectionSpec
+import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Chain.Historical.Spec
 import Zcash.Chain.Historical.Domain

@@ -1,0 +1,67 @@
+import Zcash.Transaction.Envelope.Exec
+import Zcash.Transaction.EffectiveV2.Exec
+import Zcash.Transaction.Legacy.Exec
+import Zcash.Transaction.Supported.Spec
+import Zcash.Transaction.V1.Exec
+import Zcash.Transaction.V3.Exec
+
+namespace Zcash.Transaction.Supported
+
+open Zcash.Encoding.Fields (Cursor DecodeError)
+
+/-- Classify only complete envelopes.  No default group is supplied and no
+unrecognized envelope enters a body reader. -/
+def bodyFormat (envelope : Envelope.Value) : Option BodyFormat :=
+  match envelope.groupId with
+  | none =>
+    if V1.selectsV1 envelope.version then
+      some .v1
+    else if EffectiveV2.selectsEffectiveV2 envelope.version then
+      some .effectiveV2
+    else none
+  | some groupId =>
+    if V3.selectsV3 envelope.version groupId then some .v3 else none
+
+def wrapV1 : Except V1.Error (V1.View × Cursor) → Except Error (View × Cursor)
+  | .ok (body, next) => .ok (.legacy (.v1 body), next)
+  | .error error => .error (.v1 error)
+
+def wrapEffectiveV2 : Except EffectiveV2.Error (EffectiveV2.View × Cursor) → Except Error (View × Cursor)
+  | .ok (body, next) => .ok (.legacy (.effectiveV2 body), next)
+  | .error error => .error (.effectiveV2 error)
+
+def wrapV3 : Except V3.Error (V3.View × Cursor) → Except Error (View × Cursor)
+  | .ok (body, next) => .ok (.v3 body, next)
+  | .error error => .error (.v3 error)
+
+/-- Read the complete lossless envelope once before selecting a body.  Complete
+unsupported envelopes are reported without claiming a body endpoint. -/
+def decodePrefix (cursor : Cursor) : Except Error (View × Cursor) :=
+  match Envelope.read cursor with
+  | .error error => .error (.envelope error)
+  | .ok (envelope, afterEnvelope) =>
+    match bodyFormat envelope.value with
+    | none => .error (.unsupported envelope.value)
+    | some .v1 =>
+      wrapV1 (V1.decodeSelected (V1.Budget.forCursor cursor) cursor envelope.value.version afterEnvelope)
+    | some .effectiveV2 =>
+      wrapEffectiveV2 (EffectiveV2.decodeSelected (EffectiveV2.Budget.forCursor cursor) cursor
+        envelope.value.version afterEnvelope)
+    | some .v3 =>
+      match envelope.value.groupId with
+      | none => .error (.unsupported envelope.value)
+      | some groupId => wrapV3 (V3.decodeSelected (V3.Budget.forCursor cursor) cursor
+        envelope.value.version groupId afterEnvelope)
+
+def decodeExact (cursor : Cursor) : Except Error View := do
+  let (view, next) ← decodePrefix cursor
+  if next.position = cursor.limit then pure view else throw .trailingBytes
+
+def append (out : ByteArray) : Value → ByteArray
+  | .legacy body => Legacy.append out body
+  | .v3 body => V3.append out body
+
+def encode (value : Value) : Option ByteArray :=
+  if _ : value.WellFormed then some (append ByteArray.empty value) else none
+
+end Zcash.Transaction.Supported

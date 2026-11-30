@@ -38,24 +38,27 @@ def nativeJoinSplits : Zcash.Transaction.Legacy.View → List Zcash.Pools.Sprout
   | .v1 _ => []
   | .effectiveV2 view => view.joinSplits.map nativeJoinSplit
 
-/-- Common historical record construction. The caller supplies only the amount
-interpretation for the raw Sprout descriptions; all remaining fields have one
-source-derived construction. -/
-def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor) (view : Zcash.Transaction.Legacy.View)
-    (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (bounded : view.outputs.length ≤ UInt32.size) :
+/-- Common historical record construction for a transaction representation with
+transparent fields and Sprout JoinSplits.  The caller chooses the retained
+version/group/expiry source scalars and amount interpretation; no result is
+copied or repaired after construction. -/
+abbrev fieldsWithComponents (digest : Digest) (cursor : Cursor) (version : VersionWord.Word)
+    (versionGroupId expiryHeight : Nat) (lockTime : UInt32)
+    (inputs : List Transparent.Wire.InputView) (outputs : List Transparent.Wire.OutputView)
+    (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (bounded : outputs.length ≤ UInt32.size) :
     Transaction where
   hash := digest (originalBytes cursor)
-  version := Int.ofNat view.version.raw
-  overwintered := view.version.overwintered
-  versionGroupId := 0
-  expiryHeight := 0
+  version := Int.ofNat version.raw
+  overwintered := version.overwintered
+  versionGroupId
+  expiryHeight
   rawSize := cursor.limit - cursor.position
-  lockTime := view.lockTime.toNat
-  inputs := view.inputs.map fun input =>
+  lockTime := lockTime.toNat
+  inputs := inputs.map fun input =>
     { point := input.previousOutput
       sequence := input.sequence.toNat
       scriptSig := input.scriptSig.extract cursor.bytes }
-  outputs := view.outputs.map fun output =>
+  outputs := outputs.map fun output =>
     { value := output.value
       scriptPubKey := output.scriptPubKey.extract cursor.bytes }
   outputsBounded := by simpa using bounded
@@ -67,6 +70,15 @@ def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor) (view : Zcash.Trans
   authDigest := none
   orchard := none
   ironwood := none
+
+/-- Common historical record construction. The caller supplies only the amount
+interpretation for the raw Sprout descriptions; all remaining legacy fields
+have one source-derived construction. -/
+def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor) (view : Zcash.Transaction.Legacy.View)
+    (joinSplits : List Zcash.Pools.Sprout.JoinSplit) (bounded : view.outputs.length ≤ UInt32.size) :
+    Transaction :=
+  fieldsWithComponents digest cursor view.version 0 0 view.lockTime view.inputs view.outputs joinSplits
+    bounded
 
 /-- Historical fields with raw Sprout public values interpreted as unsigned
 source quantities. This record is not the C++ comparison projection. -/

@@ -1,0 +1,374 @@
+import Lean.Elab.Tactic.Omega
+import Zcash.Transaction.Envelope.Proofs
+import Zcash.Transaction.Legacy.Proofs
+import Zcash.Transaction.Supported.Exec
+import Zcash.Transaction.V3.Proofs
+
+namespace Zcash.Transaction.Supported
+
+open Zcash.Encoding.Fields
+
+attribute [local simp] bind pure Except.bind Except.pure
+
+private theorem v1_not_effective (word : VersionWord.Word) (selected : V1.SelectsV1 word) :
+    ¬ EffectiveV2.SelectsEffectiveV2 word := by
+  obtain ⟨_, rawOne⟩ := selected
+  rintro ⟨_, atLeastTwo⟩
+  omega
+
+/-- The executable classifier is exactly the three supported envelope/body
+relations.  In particular, unflagged raw three remains effective-V2. -/
+theorem bodyFormat_iff (envelope : Envelope.Value) (format : BodyFormat) :
+    bodyFormat envelope = some format ↔ format.Source envelope := by
+  cases present : envelope.groupId with
+  | none =>
+    cases format with
+    | v1 =>
+      constructor
+      · intro classified
+        have selected : V1.selectsV1 envelope.version = true := by
+          simpa [bodyFormat, present] using classified
+        exact ⟨present, (V1.selectsV1_iff _).1 selected⟩
+      · rintro ⟨_, selected⟩
+        simp [bodyFormat, present, (V1.selectsV1_iff _).2 selected]
+    | effectiveV2 =>
+      constructor
+      · intro classified
+        by_cases v1 : V1.selectsV1 envelope.version = true
+        · simp [bodyFormat, present, v1] at classified
+        · have selected : EffectiveV2.selectsEffectiveV2 envelope.version = true := by
+            simpa [bodyFormat, present, v1] using classified
+          exact ⟨present, (EffectiveV2.selectsEffectiveV2_iff _).1 selected⟩
+      · rintro ⟨_, selected⟩
+        have noV1 : V1.selectsV1 envelope.version = false := by
+          apply Bool.eq_false_iff.mpr
+          intro v1
+          exact v1_not_effective _ ((V1.selectsV1_iff _).1 v1) selected
+        simp [bodyFormat, present, noV1, (EffectiveV2.selectsEffectiveV2_iff _).2 selected]
+    | v3 =>
+      cases v1 : V1.selectsV1 envelope.version <;>
+        cases v2 : EffectiveV2.selectsEffectiveV2 envelope.version <;>
+        simp [bodyFormat, BodyFormat.Source, present, v1, v2]
+  | some groupId =>
+    cases format with
+    | v1 => simp [bodyFormat, BodyFormat.Source, present]
+    | effectiveV2 => simp [bodyFormat, BodyFormat.Source, present]
+    | v3 =>
+      constructor
+      · intro classified
+        have selected : V3.selectsV3 envelope.version groupId = true := by
+          simpa [bodyFormat, present] using classified
+        exact ⟨groupId, present, (V3.selectsV3_iff _ _).1 selected⟩
+      · rintro ⟨group, same, selected⟩
+        have groupEq : group = groupId := Option.some.inj (same.symm.trans present)
+        subst group
+        simp [bodyFormat, present, (V3.selectsV3_iff _ _).2 selected]
+
+private theorem wrapV1_ok {result : Except V1.Error (V1.View × Cursor)} {view : View} {next : Cursor} :
+    wrapV1 result = .ok (view, next) ↔
+      ∃ body, result = .ok (body, next) ∧ view = .legacy (.v1 body) := by
+  cases result with
+  | error => simp [wrapV1]
+  | ok pair =>
+    obtain ⟨body, endpoint⟩ := pair
+    simp only [wrapV1, Except.ok.injEq, Prod.mk.injEq]
+    constructor
+    · rintro ⟨rfl, rfl⟩
+      exact ⟨body, ⟨rfl, rfl⟩, rfl⟩
+    · rintro ⟨_, ⟨rfl, rfl⟩, rfl⟩
+      exact ⟨rfl, rfl⟩
+
+private theorem wrapEffectiveV2_ok {result : Except EffectiveV2.Error (EffectiveV2.View × Cursor)}
+    {view : View} {next : Cursor} :
+    wrapEffectiveV2 result = .ok (view, next) ↔
+      ∃ body, result = .ok (body, next) ∧ view = .legacy (.effectiveV2 body) := by
+  cases result with
+  | error => simp [wrapEffectiveV2]
+  | ok pair =>
+    obtain ⟨body, endpoint⟩ := pair
+    simp only [wrapEffectiveV2, Except.ok.injEq, Prod.mk.injEq]
+    constructor
+    · rintro ⟨rfl, rfl⟩
+      exact ⟨body, ⟨rfl, rfl⟩, rfl⟩
+    · rintro ⟨_, ⟨rfl, rfl⟩, rfl⟩
+      exact ⟨rfl, rfl⟩
+
+private theorem wrapV3_ok {result : Except V3.Error (V3.View × Cursor)} {view : View} {next : Cursor} :
+    wrapV3 result = .ok (view, next) ↔
+      ∃ body, result = .ok (body, next) ∧ view = .v3 body := by
+  cases result with
+  | error => simp [wrapV3]
+  | ok pair =>
+    obtain ⟨body, endpoint⟩ := pair
+    simp only [wrapV3, Except.ok.injEq, Prod.mk.injEq]
+    constructor
+    · rintro ⟨rfl, rfl⟩
+      exact ⟨body, ⟨rfl, rfl⟩, rfl⟩
+    · rintro ⟨_, ⟨rfl, rfl⟩, rfl⟩
+      exact ⟨rfl, rfl⟩
+
+private theorem wrapV1_not_unsupported (result : Except V1.Error (V1.View × Cursor))
+    (value : Envelope.Value) : wrapV1 result ≠ .error (.unsupported value) := by
+  cases result <;> simp [wrapV1]
+
+private theorem wrapEffectiveV2_not_unsupported
+    (result : Except EffectiveV2.Error (EffectiveV2.View × Cursor)) (value : Envelope.Value) :
+    wrapEffectiveV2 result ≠ .error (.unsupported value) := by
+  cases result <;> simp [wrapEffectiveV2]
+
+private theorem wrapV3_not_unsupported (result : Except V3.Error (V3.View × Cursor))
+    (value : Envelope.Value) : wrapV3 result ≠ .error (.unsupported value) := by
+  cases result <;> simp [wrapV3]
+
+private theorem onV1 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
+    (readEnvelope : Envelope.read cursor = .ok (envelope, afterEnvelope))
+    (formatted : bodyFormat envelope.value = some .v1) :
+    decodePrefix cursor = wrapV1 (V1.decodePrefix cursor) := by
+  have envelopeWire := (Envelope.read_iff _ _ _).1 readEnvelope
+  have source := (bodyFormat_iff _ _).1 formatted
+  obtain ⟨groupAbsent, selected⟩ := source
+  obtain ⟨_, _, afterWord, word, group⟩ := envelopeWire
+  have afterEq : afterEnvelope = afterWord := by
+    simpa [Envelope.GroupWireSpec, groupAbsent, selected.1] using group
+  have wordRead : VersionWord.read cursor = .ok (envelope.value.version, afterWord) :=
+    (VersionWord.read_iff _ _ _).2 word
+  have selectedBool : V1.selectsV1 envelope.value.version = true :=
+    (V1.selectsV1_iff _).2 selected
+  have handoff : V1.decodeSelected (V1.Budget.forCursor cursor) cursor envelope.value.version afterEnvelope =
+      V1.decodePrefix cursor := by
+    rw [afterEq]
+    simpa [V1.decodePrefix] using V1.decodeSelected_eq_decodePrefixWithBudget
+      (V1.Budget.forCursor cursor) cursor afterWord envelope.value.version wordRead selectedBool
+  simpa [decodePrefix, readEnvelope, formatted] using congrArg wrapV1 handoff
+
+private theorem onEffectiveV2 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
+    (readEnvelope : Envelope.read cursor = .ok (envelope, afterEnvelope))
+    (formatted : bodyFormat envelope.value = some .effectiveV2) :
+    decodePrefix cursor = wrapEffectiveV2 (EffectiveV2.decodePrefix cursor) := by
+  have envelopeWire := (Envelope.read_iff _ _ _).1 readEnvelope
+  have source := (bodyFormat_iff _ _).1 formatted
+  obtain ⟨groupAbsent, selected⟩ := source
+  obtain ⟨_, _, afterWord, word, group⟩ := envelopeWire
+  have afterEq : afterEnvelope = afterWord := by
+    simpa [Envelope.GroupWireSpec, groupAbsent, selected.1] using group
+  have wordRead : VersionWord.read cursor = .ok (envelope.value.version, afterWord) :=
+    (VersionWord.read_iff _ _ _).2 word
+  have selectedBool : EffectiveV2.selectsEffectiveV2 envelope.value.version = true :=
+    (EffectiveV2.selectsEffectiveV2_iff _).2 selected
+  have handoff : EffectiveV2.decodeSelected (EffectiveV2.Budget.forCursor cursor) cursor
+      envelope.value.version afterEnvelope = EffectiveV2.decodePrefix cursor := by
+    rw [afterEq]
+    simpa [EffectiveV2.decodePrefix] using EffectiveV2.decodeSelected_eq_decodePrefixWithBudget
+      (EffectiveV2.Budget.forCursor cursor) cursor afterWord envelope.value.version wordRead selectedBool
+  simpa [decodePrefix, readEnvelope, formatted] using congrArg wrapEffectiveV2 handoff
+
+private theorem onV3 {cursor afterEnvelope : Cursor} {envelope : Envelope.View}
+    (readEnvelope : Envelope.read cursor = .ok (envelope, afterEnvelope))
+    (formatted : bodyFormat envelope.value = some .v3) :
+    decodePrefix cursor = wrapV3 (V3.decodePrefix cursor) := by
+  obtain ⟨groupId, present, _⟩ := (bodyFormat_iff _ _).1 formatted
+  cases envelope with
+  | mk span value =>
+    cases value with
+    | mk version group =>
+      change group = some groupId at present
+      subst group
+      simp [decodePrefix, V3.decodePrefix, V3.decodePrefixWithBudget, readEnvelope, formatted,
+        Except.mapError]
+
+/-- Prefix execution reads the complete envelope before selecting exactly one
+supported grammar. -/
+theorem decodePrefix_view_iff (cursor : Cursor) (view : View) (next : Cursor) :
+    decodePrefix cursor = .ok (view, next) ↔ ViewWireSpec cursor view next := by
+  constructor
+  · intro decoded
+    cases envelopeRead : Envelope.read cursor with
+    | error error => simp [decodePrefix, envelopeRead] at decoded
+    | ok pair =>
+      obtain ⟨envelope, afterEnvelope⟩ := pair
+      cases formatted : bodyFormat envelope.value with
+      | none => simp [decodePrefix, envelopeRead, formatted] at decoded
+      | some format =>
+        cases format with
+        | v1 =>
+          rw [onV1 envelopeRead formatted, wrapV1_ok] at decoded
+          obtain ⟨body, child, rfl⟩ := decoded
+          exact (V1.decodePrefix_view_iff _ _ _).1 child
+        | effectiveV2 =>
+          rw [onEffectiveV2 envelopeRead formatted, wrapEffectiveV2_ok] at decoded
+          obtain ⟨body, child, rfl⟩ := decoded
+          exact (EffectiveV2.decodePrefix_view_iff _ _ _).1 child
+        | v3 =>
+          rw [onV3 envelopeRead formatted, wrapV3_ok] at decoded
+          obtain ⟨body, child, rfl⟩ := decoded
+          exact (V3.decodePrefix_view_iff _ _ _).1 child
+  · intro source
+    cases view with
+    | legacy body =>
+      cases body with
+      | v1 body =>
+        have child : V1.ViewWireSpec cursor body next := source
+        obtain ⟨afterWord, _, _, word, selected, _, _, _⟩ := child.2.2.2
+        let envelope : Envelope.View :=
+          ⟨⟨cursor.position, afterWord.position⟩, ⟨body.version, none⟩⟩
+        have envelopeWire : Envelope.ViewWireSpec cursor envelope afterWord := by
+          refine ⟨rfl, rfl, afterWord, word, ?_⟩
+          simp [envelope, Envelope.GroupWireSpec, selected.1]
+        have envelopeRead : Envelope.read cursor = .ok (envelope, afterWord) :=
+          (Envelope.read_iff _ _ _).2 envelopeWire
+        have formatted : bodyFormat envelope.value = some .v1 :=
+          (bodyFormat_iff _ _).2 ⟨rfl, selected⟩
+        rw [onV1 envelopeRead formatted, wrapV1_ok]
+        exact ⟨body, (V1.decodePrefix_view_iff _ _ _).2 child, rfl⟩
+      | effectiveV2 body =>
+        have child : EffectiveV2.ViewWireSpec cursor body next := source
+        obtain ⟨afterWord, word, selected⟩ := child.version_binding
+        let envelope : Envelope.View :=
+          ⟨⟨cursor.position, afterWord.position⟩, ⟨body.version, none⟩⟩
+        have envelopeWire : Envelope.ViewWireSpec cursor envelope afterWord := by
+          refine ⟨rfl, rfl, afterWord, word, ?_⟩
+          simp [envelope, Envelope.GroupWireSpec, selected.1]
+        have envelopeRead : Envelope.read cursor = .ok (envelope, afterWord) :=
+          (Envelope.read_iff _ _ _).2 envelopeWire
+        have formatted : bodyFormat envelope.value = some .effectiveV2 :=
+          (bodyFormat_iff _ _).2 ⟨rfl, selected⟩
+        rw [onEffectiveV2 envelopeRead formatted, wrapEffectiveV2_ok]
+        exact ⟨body, (EffectiveV2.decodePrefix_view_iff _ _ _).2 child, rfl⟩
+    | v3 body =>
+      have child : V3.ViewWireSpec cursor body next := source
+      obtain ⟨afterGroup, envelopeWire, selected⟩ := child.envelope_binding
+      let envelope : Envelope.View :=
+        ⟨⟨cursor.position, afterGroup.position⟩, ⟨body.version, some body.groupId⟩⟩
+      have matchedEnvelope : Envelope.ViewWireSpec cursor envelope afterGroup := by
+        simpa [envelope] using envelopeWire
+      have envelopeRead : Envelope.read cursor = .ok (envelope, afterGroup) :=
+        (Envelope.read_iff _ _ _).2 matchedEnvelope
+      have formatted : bodyFormat envelope.value = some .v3 :=
+        (bodyFormat_iff _ _).2 ⟨body.groupId, rfl, selected⟩
+      rw [onV3 envelopeRead formatted, wrapV3_ok]
+      exact ⟨body, (V3.decodePrefix_view_iff _ _ _).2 child, rfl⟩
+
+/-- An unsupported result is a complete envelope whose retained discriminators
+select no supported body; the result never fabricates a body endpoint. -/
+theorem decodePrefix_unsupported_iff (cursor : Cursor) (value : Envelope.Value) :
+    decodePrefix cursor = .error (.unsupported value) ↔
+      ∃ envelope afterEnvelope, Envelope.read cursor = .ok (envelope, afterEnvelope) ∧
+        envelope.value = value ∧ bodyFormat value = none := by
+  constructor
+  · intro decoded
+    cases envelopeRead : Envelope.read cursor with
+    | error error => simp [decodePrefix, envelopeRead] at decoded
+    | ok pair =>
+      obtain ⟨envelope, afterEnvelope⟩ := pair
+      cases formatted : bodyFormat envelope.value with
+      | none =>
+        have same : envelope.value = value := by
+          simpa [decodePrefix, envelopeRead, formatted] using decoded
+        subst value
+        exact ⟨envelope, afterEnvelope, rfl, rfl, formatted⟩
+      | some format =>
+        cases format with
+        | v1 =>
+          exact (wrapV1_not_unsupported
+            (V1.decodeSelected (V1.Budget.forCursor cursor) cursor envelope.value.version afterEnvelope)
+            value (by simpa [decodePrefix, envelopeRead, formatted] using decoded)).elim
+        | effectiveV2 =>
+          exact (wrapEffectiveV2_not_unsupported
+            (EffectiveV2.decodeSelected (EffectiveV2.Budget.forCursor cursor) cursor envelope.value.version
+              afterEnvelope)
+            value (by simpa [decodePrefix, envelopeRead, formatted] using decoded)).elim
+        | v3 =>
+          obtain ⟨groupId, present, _⟩ := (bodyFormat_iff _ _).1 formatted
+          exact (wrapV3_not_unsupported
+            (V3.decodeSelected (V3.Budget.forCursor cursor) cursor envelope.value.version groupId afterEnvelope)
+            value (by simpa [decodePrefix, envelopeRead, formatted, present] using decoded)).elim
+  · rintro ⟨envelope, afterEnvelope, envelopeRead, same, unselected⟩
+    subst value
+    simp [decodePrefix, envelopeRead, unselected]
+
+variable {cursor next replacement : Cursor} {view : View}
+
+theorem ViewWireSpec.cursor_eq (source : ViewWireSpec cursor view next) : view.cursor = cursor := by
+  cases view with
+  | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).cursor_eq
+  | v3 body => exact (show V3.ViewWireSpec cursor body next from source).1
+
+theorem ViewWireSpec.start_eq (source : ViewWireSpec cursor view next) : view.span.start = cursor.position := by
+  cases view with
+  | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).start_eq
+  | v3 body => exact (show V3.ViewWireSpec cursor body next from source).2.1
+
+theorem ViewWireSpec.stop_eq (source : ViewWireSpec cursor view next) : view.span.stop = next.position := by
+  cases view with
+  | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).stop_eq
+  | v3 body => exact (show V3.ViewWireSpec cursor body next from source).2.2.1
+
+theorem ViewWireSpec.next_eq (source : ViewWireSpec cursor view next) : view.next = next := by
+  cases view with
+  | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).next_eq
+  | v3 body => exact (show V3.ViewWireSpec cursor body next from source).next_eq
+
+/-- The V1 lower bound remains the union's lower bound. -/
+theorem ViewWireSpec.advances (source : ViewWireSpec cursor view next) : cursor.AdvancesAtLeast next 10 := by
+  cases view with
+  | legacy body => exact (show Legacy.ViewWireSpec cursor body next from source).advances
+  | v3 body =>
+    obtain ⟨valid, bytes, limit, minimum, stop⟩ :=
+      V3.elementMinimum (show V3.ViewWireSpec cursor body next from source)
+    exact ⟨valid, bytes, limit, by omega, stop⟩
+
+theorem elementMinimum : ElementMinimum 10 ViewWireSpec := fun source => source.advances
+
+theorem ViewWireSpec.version_binding (source : ViewWireSpec cursor view next) :
+    ∃ afterWord, VersionWord.WireSpec cursor view.version afterWord ∧
+      match view with
+      | .legacy body =>
+        match body with
+        | .v1 body => V1.SelectsV1 body.version
+        | .effectiveV2 body => EffectiveV2.SelectsEffectiveV2 body.version
+      | .v3 body => V3.SelectsV3 body.version body.groupId := by
+  cases view with
+  | legacy body =>
+    cases body with
+    | v1 body =>
+      have child : V1.ViewWireSpec cursor body next := source
+      obtain ⟨afterWord, _, _, word, selected, _, _, _⟩ := child.2.2.2
+      exact ⟨afterWord, word, selected⟩
+    | effectiveV2 body =>
+      obtain ⟨afterWord, word, selected⟩ :=
+        (show EffectiveV2.ViewWireSpec cursor body next from source).version_binding
+      exact ⟨afterWord, word, selected⟩
+  | v3 body =>
+    have child : V3.ViewWireSpec cursor body next := source
+    obtain ⟨afterWord, _, _, _, versionWire, _, _⟩ := child.scalar_bindings
+    obtain ⟨_, _, selected⟩ := child.envelope_binding
+    exact ⟨afterWord, versionWire, selected⟩
+
+/-- Exact decoding consumes exactly the supplied bounded source. -/
+theorem decodeExact_view_iff (cursor : Cursor) (view : View) :
+    decodeExact cursor = .ok view ↔ ViewWireSpec cursor view { cursor with position := cursor.limit } := by
+  constructor
+  · intro decoded
+    unfold decodeExact at decoded
+    cases parsed : decodePrefix cursor with
+    | error error => simp [parsed] at decoded
+    | ok pair =>
+      obtain ⟨child, endpoint⟩ := pair
+      by_cases last : endpoint.position = cursor.limit
+      · have equal : child = view := by simpa [parsed, last] using decoded
+        subst child
+        have source := (decodePrefix_view_iff _ _ _).1 parsed
+        have endpointEq : endpoint = { cursor with position := cursor.limit } := by
+          rw [← source.next_eq]
+          simp only [View.next, source.cursor_eq, source.stop_eq, last]
+        simpa only [endpointEq] using source
+      · simp [parsed, last, throw, throwThe, MonadExceptOf.throw] at decoded
+  · intro source
+    have parsed := (decodePrefix_view_iff _ _ _).2 source
+    simp [decodeExact, parsed]
+
+theorem decodeExact_rejects_trailing (decoded : decodePrefix cursor = .ok (view, next))
+    (trailing : next.position < cursor.limit) : decodeExact cursor = .error .trailingBytes := by
+  simp [decodeExact, decoded, Nat.ne_of_lt trailing, throw, throwThe, MonadExceptOf.throw]
+
+end Zcash.Transaction.Supported

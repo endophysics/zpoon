@@ -31,3 +31,12 @@ effective-V2 framing without normalizing the version word.
 
 This is representation and record agreement, not proof verification,
 consensus admission, or accepted history.
+
+## Supported payloads through Overwinter V3
+
+[`OverwinterBlock.lean`](OverwinterBlock.lean) starts with a whole original
+payload and an index. It derives the V3 occurrence and complete transaction
+record, including the parsed group and expiry, original byte size, and exact
+transaction-ID preimage. Run `lake build OverwinterBlock`. The block can
+contain V1, effective V2, or V3; framing does not determine height-specific
+admission. Supply digest functions, not transaction boundaries.

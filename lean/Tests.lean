@@ -17,6 +17,8 @@ import Tests.WireEffectiveV2Coupled
 import Tests.WireLegacy
 import Tests.WireLegacyBlock
 import Tests.WireLegacyProjection
+import Tests.WireV3
+import Tests.WireV3Coupled
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
