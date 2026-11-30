@@ -6,8 +6,10 @@ namespace Zcash.Validation.Historical.LegacyBlockProjection
 
 open Zcash.Encoding.Fields (Cursor)
 
-/-- Reuse the common roles so a caller cannot accidentally exchange a raw block,
-header, or transaction preimage callback across historical block formats. -/
+/-- Reuse the separately named raw-block, header, and transaction digest roles
+across historical projections. Callers supply the appropriate functions and
+assumptions about their correctness; the source bindings establish the original
+bytes passed to each role. -/
 abbrev Digests := Zcash.Validation.Historical.BlockProjection.Digests
 
 /-- Restrict a transaction prefix view to the endpoint independently established
