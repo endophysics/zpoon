@@ -44,16 +44,32 @@ def encodeCounted {α : Type} (out : ByteArray)
   if values.length ≤ maxCompactSize64 then .ok (appendCounted out appendElement values)
   else .error .outOfRange
 
-/-- Tail-recursive counted reader after feasibility and budget checks have completed. -/
-def readCountedLoop {α : Type} (count : Nat)
-    (readElement : Cursor → Except DecodeError (α × Cursor))
-    (cursor : Cursor) (reversed : List α) : Except DecodeError (List α × Cursor) :=
+/-- Tail-recursive counted reader. The error handler can identify the failed
+element from the accumulator, without tracking an extra index on success. -/
+def readCountedLoop {α ε δ : Type} (count : Nat)
+    (readElement : Cursor → Except ε (α × Cursor)) (onError : List α → ε → δ)
+    (cursor : Cursor) (reversed : List α) : Except δ (List α × Cursor) :=
   match count with
   | 0 => .ok (reversed.reverse, cursor)
   | count + 1 =>
       match readElement cursor with
-      | .error error => .error error
-      | .ok (value, next) => readCountedLoop count readElement next (value :: reversed)
+      | .error error => .error (onError reversed error)
+      | .ok (value, next) => readCountedLoop count readElement onError next (value :: reversed)
+
+/-- Check feasibility and the operational budget before traversing a count
+that the caller has already decoded. -/
+def readCountedBody {α ε δ : Type} (minimum budget count : Nat)
+    (readElement : Cursor → Except ε (α × Cursor)) (onError : List α → ε → δ)
+    (onFieldError : DecodeError → δ) (afterCount : Cursor) : Except δ (List α × Cursor) :=
+  if minimum = 0 then
+    .error (onFieldError .resourceRefused)
+  else if count * minimum ≤ afterCount.remaining then
+    if count ≤ budget then
+      readCountedLoop count readElement onError afterCount []
+    else
+      .error (onFieldError .resourceRefused)
+  else
+    .error (onFieldError .truncated)
 
 /-- Read a canonical count and its ordered elements.
 
@@ -64,15 +80,7 @@ def readCounted {α : Type} (minimum budget : Nat)
     (readElement : Cursor → Except DecodeError (α × Cursor))
     (cursor : Cursor) : Except DecodeError (List α × Cursor) := do
   let (count, afterCount) ← readCompactSize64 cursor
-  if minimum = 0 then
-    .error .resourceRefused
-  else if count * minimum ≤ afterCount.remaining then
-    if count ≤ budget then
-      readCountedLoop count readElement afterCount []
-    else
-      .error .resourceRefused
-  else
-    .error .truncated
+  readCountedBody minimum budget count readElement (fun _ error => error) id afterCount
 
 /-- Append one valid opaque source span with a direct source-to-destination copy. -/
 def appendOpaque (out : ByteArray) (span : Span) (bytes : ByteArray) : ByteArray :=

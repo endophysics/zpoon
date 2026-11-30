@@ -217,17 +217,6 @@ theorem readOutput_iff (cursor : Cursor) (output : OutputView) (next : Cursor) :
       (readRawOutput_iff cursor { value, script := scriptPubKey, next }).mpr specified
     simp [readOutput, rawDecoded]
 
-private theorem compactSizeWidth_positive (value : Nat) :
-    0 < compactSizeWidth value := by
-  unfold compactSizeWidth
-  by_cases tiny : value ≤ 252
-  · simp [tiny]
-  · by_cases short : value ≤ 65_535
-    · simp [tiny, short]
-    · by_cases medium : value ≤ 4_294_967_295
-      · simp [tiny, short, medium]
-      · simp [tiny, short, medium]
-
 private theorem varBytes_consumes (cursor : Cursor) (span : Span) (next : Cursor)
     (specified : VarBytesSpec cursor span next) :
     ∃ width count afterCount,

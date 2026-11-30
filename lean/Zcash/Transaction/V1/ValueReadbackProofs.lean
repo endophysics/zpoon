@@ -141,68 +141,6 @@ private theorem outputCounted_views {cursor next : Cursor} {outputs : List Outpu
     _ = outputs.length := congrArg List.length materializedAtCursor
     _ = count := lengthEq
 
-
-private theorem appendCounted_prefix {α : Type} (appendElement : ByteArray → α → ByteArray)
-    (encodeElement : α → ByteArray) (appends : AppendElementSpec appendElement encodeElement)
-    (out : ByteArray) (values : List α) :
-    appendCounted out appendElement values =
-      out ++ appendCounted ByteArray.empty appendElement values := by
-  calc
-    appendCounted out appendElement values =
-        appendElements appendElement (appendCompactSize64 out values.length) values := rfl
-    _ = appendCompactSize64 out values.length ++
-        appendElements appendElement ByteArray.empty values :=
-      appendElements_prefix appendElement encodeElement appends
-        (appendCompactSize64 out values.length) values
-    _ = (out ++ appendCompactSize64 ByteArray.empty values.length) ++
-        appendElements appendElement ByteArray.empty values := by rw [appendCompactSize64_prefix]
-    _ = out ++ (appendCompactSize64 ByteArray.empty values.length ++
-        appendElements appendElement ByteArray.empty values) := ByteArray.append_assoc
-    _ = out ++ appendCounted ByteArray.empty appendElement values := by
-      congr 1
-      exact (appendElements_prefix appendElement encodeElement appends
-        (appendCompactSize64 ByteArray.empty values.length) values).symm
-
-
-private theorem appendLE_spec_with_suffix (out : ByteArray) (width value : Nat)
-    (suffix : ByteArray) (bounded : value < 256 ^ width) :
-    LESpec width
-      { bytes := appendLE out width value ++ suffix
-        position := out.size
-        limit := (appendLE out width value).size + suffix.size }
-      value
-      { bytes := appendLE out width value ++ suffix
-        position := out.size + width
-        limit := (appendLE out width value).size + suffix.size } := by
-  let target : Cursor :=
-    { bytes := appendLE out width value ++ suffix
-      position := out.size
-      limit := (appendLE out width value).size + suffix.size }
-  have targetValid : target.Valid := by
-    constructor
-    · change out.size ≤ (appendLE out width value).size + suffix.size
-      rw [appendLE_size]
-      omega
-    · change (appendLE out width value).size + suffix.size ≤
-        (appendLE out width value ++ suffix).size
-      rw [ByteArray.size_append]
-      exact Nat.le_refl _
-  have targetFits : target.position + width ≤ target.limit := by
-    change out.size + width ≤ (appendLE out width value).size + suffix.size
-    rw [appendLE_size]
-    omega
-  have same : ∀ index, index < width →
-      byteAt (appendLE out width value) (out.size + index) =
-        byteAt (appendLE out width value ++ suffix) (out.size + index) := by
-    intro index within
-    symm
-    apply byteAt_append_prefix
-    change out.size + index < (appendLE out width value).size
-    rw [appendLE_size]
-    omega
-  simpa [target, Cursor.advance] using
-    (LESpec.relink (appendLE_spec out width value bounded) targetValid targetFits same)
-
 private theorem appendI64_spec_with_suffix (out : ByteArray) (value : Int)
     (suffix : ByteArray) (bounded : I64InRange value) :
     I64Spec
@@ -479,6 +417,111 @@ private theorem appendOutput_value_spec_with_suffix (leading suffix : ByteArray)
     rw [scriptSpanExpanded]
     simpa only [ByteArray.append_assoc] using extractRaw
 
+/-- V1 writes extend an existing accumulator without changing its prefix. -/
+theorem append_prefix (leading : ByteArray) (value : Value) :
+    append leading value = leading ++ append ByteArray.empty value := by
+  rcases value with ⟨version, inputs, outputs, lockTime⟩
+  let ver := VersionWord.append ByteArray.empty version
+  let ins := appendCounted ver appendInput inputs
+  let outs := appendCounted ins appendOutput outputs
+  have versionEq : VersionWord.append leading version = leading ++ ver :=
+    appendLE_prefix leading 4 version.original.toNat
+  have inputEq : appendCounted (leading ++ ver) appendInput inputs = leading ++ ins := by
+    rw [appendCounted_prefix appendInput _ appendInput_prefix (leading ++ ver)]
+    dsimp [ins]
+    rw [appendCounted_prefix appendInput _ appendInput_prefix ver, ByteArray.append_assoc]
+  have outputEq : appendCounted (leading ++ ins) appendOutput outputs = leading ++ outs := by
+    rw [appendCounted_prefix appendOutput _ appendOutput_prefix (leading ++ ins)]
+    dsimp [outs]
+    rw [appendCounted_prefix appendOutput _ appendOutput_prefix ins, ByteArray.append_assoc]
+  change appendUInt32 (appendCounted (appendCounted (VersionWord.append leading version)
+    appendInput inputs) appendOutput outputs) lockTime = leading ++ appendUInt32 outs lockTime
+  rw [versionEq, inputEq, outputEq]
+  rw [appendUInt32_prefix (leading ++ outs) lockTime, appendUInt32_prefix outs lockTime,
+    ByteArray.append_assoc]
+
+/-- A representable V1 value has its independent grammar at any position where
+the encoder appends it. The suffix is not part of the transaction. -/
+theorem wireSpec_append_with_suffix (leading suffix : ByteArray) (value : Value)
+    (wellFormed : value.WellFormed) :
+    let written := append leading value
+    let bytes := written ++ suffix
+    WireSpec ⟨bytes, leading.size, bytes.size⟩ value ⟨bytes, written.size, bytes.size⟩ := by
+  rcases value with ⟨version, inputs, outputs, lockTime⟩
+  rcases wellFormed with
+    ⟨selected, inputsBound, outputsBound, inputScriptsBound, outputFieldsBound⟩
+  let versionBytes := VersionWord.append leading version
+  let inputBytes := appendCounted versionBytes appendInput inputs
+  let outputBytes := appendCounted inputBytes appendOutput outputs
+  let lockBytes := appendUInt32 ByteArray.empty lockTime
+  let written := appendUInt32 outputBytes lockTime
+  let allBytes := written ++ suffix
+  have inputBytes_eq :
+      inputBytes = versionBytes ++ appendCounted ByteArray.empty appendInput inputs :=
+    appendCounted_prefix appendInput _ appendInput_prefix versionBytes inputs
+  have outputBytes_eq :
+      outputBytes = inputBytes ++ appendCounted ByteArray.empty appendOutput outputs :=
+    appendCounted_prefix appendOutput _ appendOutput_prefix inputBytes outputs
+  have allBytes_outputs : allBytes = outputBytes ++ (lockBytes ++ suffix) := by
+    simp only [allBytes, written, appendUInt32_prefix outputBytes lockTime, lockBytes,
+      ByteArray.append_assoc]
+  have allBytes_inputs :
+      allBytes = inputBytes ++
+        (appendCounted ByteArray.empty appendOutput outputs ++ (lockBytes ++ suffix)) := by
+    rw [allBytes_outputs, outputBytes_eq, ByteArray.append_assoc]
+  have allBytes_version :
+      allBytes = versionBytes ++
+        (appendCounted ByteArray.empty appendInput inputs ++
+          (appendCounted ByteArray.empty appendOutput outputs ++ (lockBytes ++ suffix))) := by
+    rw [allBytes_inputs, inputBytes_eq, ByteArray.append_assoc]
+  have inputSource : CountedSpec InputValueWireSpec
+      ⟨allBytes, versionBytes.size, allBytes.size⟩ inputs
+      ⟨allBytes, inputBytes.size, allBytes.size⟩ := by
+    rw [allBytes_inputs]
+    exact appendCounted_spec_with_suffix_of_mem InputValueWireSpec appendInput
+      _ appendInput_prefix versionBytes inputs
+      (appendCounted ByteArray.empty appendOutput outputs ++ (lockBytes ++ suffix))
+      (fun before after input member =>
+        appendInput_value_spec_with_suffix before after input (inputScriptsBound input member))
+      inputsBound
+  have outputSource : CountedSpec OutputValueWireSpec
+      ⟨allBytes, inputBytes.size, allBytes.size⟩ outputs
+      ⟨allBytes, outputBytes.size, allBytes.size⟩ := by
+    rw [allBytes_outputs]
+    exact appendCounted_spec_with_suffix_of_mem OutputValueWireSpec appendOutput
+      _ appendOutput_prefix inputBytes outputs (lockBytes ++ suffix)
+      (fun before after output member =>
+        appendOutput_value_spec_with_suffix before after output
+          (outputFieldsBound output member).1 (outputFieldsBound output member).2)
+      outputsBound
+  obtain ⟨inputViews, inputViewsSpec, inputMaterialized⟩ := inputCounted_views inputSource
+  obtain ⟨outputViews, outputViewsSpec, outputMaterialized⟩ := outputCounted_views outputSource
+  have versionBound : version.original.toNat < 256 ^ 4 := by
+    simpa [LEValueInRange] using VersionWord.original_in_LE_range version
+  have versionSpec : VersionWord.WireSpec
+      ⟨allBytes, leading.size, allBytes.size⟩ version
+      ⟨allBytes, versionBytes.size, allBytes.size⟩ := by
+    refine ⟨?_, VersionWord.split_exact version⟩
+    rw [allBytes_version]
+    simpa [versionBytes, VersionWord.append, ByteArray.size_append, appendLE_size] using
+      (appendLE_spec_with_suffix leading 4 version.original.toNat
+        (appendCounted ByteArray.empty appendInput inputs ++
+          (appendCounted ByteArray.empty appendOutput outputs ++ (lockBytes ++ suffix))) versionBound)
+  have lockBound : lockTime.toNat < 256 ^ 4 := by
+    simpa [UInt32.size] using lockTime.toNat_lt_size
+  have lockSpec : UInt32WireSpec
+      ⟨allBytes, outputBytes.size, allBytes.size⟩ lockTime
+      ⟨allBytes, written.size, allBytes.size⟩ := by
+    refine ⟨lockTime.toNat, ?_, UInt32.ofNat_toNat.symm⟩
+    simpa [allBytes, written, appendUInt32, ByteArray.size_append, appendLE_size] using
+      (appendLE_spec_with_suffix outputBytes 4 lockTime.toNat suffix lockBound)
+  let cursor : Cursor := ⟨allBytes, leading.size, allBytes.size⟩
+  let view : View := ⟨cursor, ⟨leading.size, written.size⟩, version, inputViews, outputViews, lockTime⟩
+  refine ⟨view, ⟨rfl, rfl, rfl, _, _, _, versionSpec, selected, inputViewsSpec, outputViewsSpec,
+    lockSpec⟩, ?_⟩
+  change (⟨version, inputViews.map (materializeInput allBytes),
+    outputViews.map (materializeOutput allBytes), lockTime⟩ : Value) = ⟨version, inputs, outputs, lockTime⟩
+  rw [inputMaterialized, outputMaterialized]
 
 theorem decode_encode (value : Value) (wellFormed : value.WellFormed) :
     ∃ view,
@@ -486,152 +529,8 @@ theorem decode_encode (value : Value) (wellFormed : value.WellFormed) :
         { bytes := append ByteArray.empty value, position := 0,
           limit := (append ByteArray.empty value).size } = .ok view ∧
         view.materialize = value := by
-  rcases value with ⟨version, inputs, outputs, lockTime⟩
-  rcases wellFormed with
-    ⟨selected, inputsBound, outputsBound, inputScriptsBound, outputFieldsBound⟩
-  let versionBytes := VersionWord.append ByteArray.empty version
-  let inputBytes := appendCounted versionBytes appendInput inputs
-  let outputBytes := appendCounted inputBytes appendOutput outputs
-  let lockBytes := appendUInt32 ByteArray.empty lockTime
-  let allBytes := outputBytes ++ lockBytes
-  have inputAppends : AppendElementSpec appendInput
-      (fun input => appendInput ByteArray.empty input) := by
-    intro out input
-    exact appendInput_prefix out input
-  have outputAppends : AppendElementSpec appendOutput
-      (fun output => appendOutput ByteArray.empty output) := by
-    intro out output
-    exact appendOutput_prefix out output
-  have inputBytes_eq :
-      inputBytes = versionBytes ++ appendCounted ByteArray.empty appendInput inputs :=
-    appendCounted_prefix appendInput (fun input => appendInput ByteArray.empty input)
-      inputAppends versionBytes inputs
-  have outputBytes_eq :
-      outputBytes = inputBytes ++ appendCounted ByteArray.empty appendOutput outputs :=
-    appendCounted_prefix appendOutput (fun output => appendOutput ByteArray.empty output)
-      outputAppends inputBytes outputs
-  have allBytes_inputs :
-      allBytes = inputBytes ++
-        (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes) := by
-    calc
-      allBytes = outputBytes ++ lockBytes := rfl
-      _ = (inputBytes ++ appendCounted ByteArray.empty appendOutput outputs) ++ lockBytes := by
-        rw [outputBytes_eq]
-      _ = inputBytes ++
-          (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes) :=
-        ByteArray.append_assoc
-  have allBytes_version :
-      allBytes = versionBytes ++
-        (appendCounted ByteArray.empty appendInput inputs ++
-          (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes)) := by
-    calc
-      allBytes = inputBytes ++
-          (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes) := allBytes_inputs
-      _ = (versionBytes ++ appendCounted ByteArray.empty appendInput inputs) ++
-          (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes) := by
-        rw [inputBytes_eq]
-      _ = versionBytes ++
-          (appendCounted ByteArray.empty appendInput inputs ++
-            (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes)) :=
-        ByteArray.append_assoc
-  have allBytes_lock : allBytes = appendUInt32 outputBytes lockTime := by
-    calc
-      allBytes = outputBytes ++ lockBytes := rfl
-      _ = outputBytes ++ appendUInt32 ByteArray.empty lockTime := rfl
-      _ = appendUInt32 outputBytes lockTime := (appendUInt32_prefix outputBytes lockTime).symm
-  have allBytes_eq : allBytes = append ByteArray.empty
-      { version, inputs, outputs, lockTime } := by
-    change outputBytes ++ appendUInt32 ByteArray.empty lockTime =
-      appendUInt32 outputBytes lockTime
-    exact (appendUInt32_prefix outputBytes lockTime).symm
-  have inputSource : CountedSpec InputValueWireSpec
-      { bytes := allBytes, position := versionBytes.size, limit := allBytes.size }
-      inputs
-      { bytes := allBytes, position := inputBytes.size, limit := allBytes.size } := by
-    rw [allBytes_inputs]
-    exact appendCounted_spec_with_suffix_of_mem InputValueWireSpec appendInput
-      (fun input => appendInput ByteArray.empty input) inputAppends versionBytes inputs
-      (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes)
-      (fun leading suffix input member =>
-        appendInput_value_spec_with_suffix leading suffix input
-          (inputScriptsBound input member))
-      inputsBound
-  have outputSource : CountedSpec OutputValueWireSpec
-      { bytes := allBytes, position := inputBytes.size, limit := allBytes.size }
-      outputs
-      { bytes := allBytes, position := outputBytes.size, limit := allBytes.size } := by
-    change CountedSpec OutputValueWireSpec
-      { bytes := outputBytes ++ lockBytes, position := inputBytes.size,
-        limit := (outputBytes ++ lockBytes).size }
-      outputs
-      { bytes := outputBytes ++ lockBytes, position := outputBytes.size,
-        limit := (outputBytes ++ lockBytes).size }
-    exact appendCounted_spec_with_suffix_of_mem OutputValueWireSpec appendOutput
-      (fun output => appendOutput ByteArray.empty output) outputAppends inputBytes outputs lockBytes
-      (fun leading suffix output member =>
-        appendOutput_value_spec_with_suffix leading suffix output
-          (outputFieldsBound output member).1 (outputFieldsBound output member).2)
-      outputsBound
-  rcases inputCounted_views inputSource with
-    ⟨inputViews, inputViewsSpec, inputMaterialized⟩
-  rcases outputCounted_views outputSource with
-    ⟨outputViews, outputViewsSpec, outputMaterialized⟩
-  have versionBound : version.original.toNat < 256 ^ 4 := by
-    simpa [LEValueInRange] using VersionWord.original_in_LE_range version
-  have versionSpec : VersionWord.WireSpec
-      { bytes := allBytes, position := 0, limit := allBytes.size }
-      version
-      { bytes := allBytes, position := versionBytes.size, limit := allBytes.size } := by
-    refine ⟨?_, VersionWord.split_exact version⟩
-    rw [allBytes_version]
-    simpa [versionBytes, VersionWord.append, ByteArray.size_append, appendLE_size] using
-      (appendLE_spec_with_suffix ByteArray.empty 4 version.original.toNat
-        (appendCounted ByteArray.empty appendInput inputs ++
-          (appendCounted ByteArray.empty appendOutput outputs ++ lockBytes)) versionBound)
-  have lockBound : lockTime.toNat < 256 ^ 4 := by
-    simpa [UInt32.size] using lockTime.toNat_lt_size
-  have lockSpec : UInt32WireSpec
-      { bytes := allBytes, position := outputBytes.size, limit := allBytes.size }
-      lockTime
-      { bytes := allBytes, position := allBytes.size, limit := allBytes.size } := by
-    refine ⟨lockTime.toNat, ?_, UInt32.ofNat_toNat.symm⟩
-    rw [allBytes_lock]
-    simpa [appendUInt32, ByteArray.size_append, appendLE_size] using
-      (appendLE_spec_with_suffix outputBytes 4 lockTime.toNat ByteArray.empty lockBound)
-  let cursor : Cursor := { bytes := allBytes, position := 0, limit := allBytes.size }
-  let view : View :=
-    { cursor
-      span := { start := 0, stop := allBytes.size }
-      version
-      inputs := inputViews
-      outputs := outputViews
-      lockTime }
-  have viewSpec : ViewWireSpec cursor view { cursor with position := cursor.limit } := by
-    refine ⟨rfl, rfl, rfl,
-      (show Cursor from
-        { bytes := allBytes, position := versionBytes.size, limit := allBytes.size }),
-      (show Cursor from
-        { bytes := allBytes, position := inputBytes.size, limit := allBytes.size }),
-      (show Cursor from
-        { bytes := allBytes, position := outputBytes.size, limit := allBytes.size }),
-      ?_, selected, ?_, ?_, ?_⟩
-    · simpa [cursor, view] using versionSpec
-    · simpa [cursor, view] using inputViewsSpec
-    · simpa [cursor, view] using outputViewsSpec
-    · simpa [cursor, view] using lockSpec
-  have decoded : decodeExact cursor = .ok view :=
-    (decodeExact_view_iff cursor view).mpr viewSpec
-  have materialized : view.materialize =
-      ({ version := version, inputs := inputs, outputs := outputs, lockTime := lockTime } : Value) := by
-    change
-      ({ version := version
-         inputs := inputViews.map (materializeInput allBytes)
-         outputs := outputViews.map (materializeOutput allBytes)
-         lockTime := lockTime } : Value) =
-        ({ version := version, inputs := inputs, outputs := outputs, lockTime := lockTime } : Value)
-    rw [inputMaterialized, outputMaterialized]
-  refine ⟨view, ?_, materialized⟩
-  simpa only [cursor, ← allBytes_eq] using decoded
+  obtain ⟨view, source, same⟩ := wireSpec_append_with_suffix ByteArray.empty ByteArray.empty value wellFormed
+  exact ⟨view, (decodeExact_view_iff _ _).mpr (by simpa using source), same⟩
 
 /-- Exact decoding of a successful checked encoding recovers its materialized value. -/
 theorem decodeExact_of_encode (value : Value) (bytes : ByteArray)

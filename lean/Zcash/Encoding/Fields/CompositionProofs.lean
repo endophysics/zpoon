@@ -377,6 +377,44 @@ theorem appendCounted_eq_elements {α : Type} (out : ByteArray)
     appendCounted out appendElement values =
       appendElements appendElement (appendCompactSize64 out values.length) values := rfl
 
+/-- Appending a fixed-width word gives its exact source relation even when
+more bytes follow it in the same bounded view. -/
+theorem appendLE_spec_with_suffix (out : ByteArray) (width value : Nat)
+    (suffix : ByteArray) (bounded : value < 256 ^ width) :
+    LESpec width
+      ⟨appendLE out width value ++ suffix, out.size, (appendLE out width value).size + suffix.size⟩
+      value
+      ⟨appendLE out width value ++ suffix, out.size + width,
+        (appendLE out width value).size + suffix.size⟩ := by
+  let target : Cursor :=
+    ⟨appendLE out width value ++ suffix, out.size, (appendLE out width value).size + suffix.size⟩
+  have fits : target.position + width ≤ target.limit := by
+    simp [target, appendLE_size]
+  have valid : target.Valid := by
+    exact ⟨Nat.le_trans (Nat.le_add_right _ _) fits, by simp [target, ByteArray.size_append]⟩
+  have same : ∀ index, index < width →
+      byteAt (appendLE out width value) (out.size + index) =
+        byteAt (appendLE out width value ++ suffix) (out.size + index) := by
+    intro index within
+    symm
+    apply byteAt_append_prefix
+    rw [appendLE_size]
+    omega
+  exact LESpec.relink (appendLE_spec out width value bounded) valid fits same
+
+/-- Appending a counted sequence preserves the supplied prefix bytes. -/
+theorem appendCounted_prefix {α : Type} (appendElement : ByteArray → α → ByteArray)
+    (encodeElement : α → ByteArray) (appends : AppendElementSpec appendElement encodeElement)
+    (out : ByteArray) (values : List α) :
+    appendCounted out appendElement values =
+      out ++ appendCounted ByteArray.empty appendElement values := by
+  simp only [appendCounted_eq_elements,
+    appendElements_prefix appendElement encodeElement appends
+      (appendCompactSize64 out values.length) values,
+    appendElements_prefix appendElement encodeElement appends
+      (appendCompactSize64 ByteArray.empty values.length) values]
+  rw [appendCompactSize64_prefix out values.length, ByteArray.append_assoc]
+
 /-- A canonical counted writer has the independent source specification in an arbitrary suffix. -/
 theorem appendCounted_spec_with_suffix {α : Type}
     (elementSpec : Cursor → α → Cursor → Prop)
@@ -675,6 +713,11 @@ theorem steps_minimum_remaining {α : Type} {elementSpec : Cursor → α → Cur
   dsimp [Cursor.remaining]
   omega
 
+/-- All four canonical CompactSize encodings consume at least one byte. -/
+theorem compactSizeWidth_positive (value : Nat) : 0 < compactSizeWidth value := by
+  unfold compactSizeWidth
+  split <;> (try split) <;> (try split) <;> omega
+
 /-- Canonical CompactSize endpoints preserve cursor validity. -/
 theorem compactSize64Spec_next_valid {cursor next : Cursor} {value : Nat}
     (spec : CompactSize64Spec cursor value next) : next.Valid := by
@@ -797,13 +840,13 @@ theorem readRawOutput_iff (cursor : Cursor) (output : RawOutput) :
     simp [readRawOutput, i64Decoded, bytesDecoded]
 
 /-- Tail-recursive element parsing preserves source order when its accumulator is reversed. -/
-theorem readCountedLoop_iff {α : Type} (count : Nat)
-    (readElement : Cursor → Except DecodeError (α × Cursor))
+theorem readCountedLoop_iff {α ε δ : Type} (count : Nat)
+    (readElement : Cursor → Except ε (α × Cursor)) (onError : List α → ε → δ)
     (elementSpec : Cursor → α → Cursor → Prop)
     (readerIff : ∀ cursor value next,
       readElement cursor = .ok (value, next) ↔ elementSpec cursor value next)
     (cursor : Cursor) (reversed values : List α) (next : Cursor) :
-    readCountedLoop count readElement cursor reversed = .ok (values, next) ↔
+    readCountedLoop count readElement onError cursor reversed = .ok (values, next) ↔
       ∃ suffix, values = reversed.reverse ++ suffix ∧
         Steps elementSpec count cursor suffix next := by
   induction count generalizing cursor reversed values next with
@@ -828,7 +871,7 @@ theorem readCountedLoop_iff {α : Type} (count : Nat)
             rcases result with ⟨value, after⟩
             have element := readerIff cursor value after |>.mp elementDecoded
             have loopDecoded :
-                readCountedLoop count readElement after (value :: reversed) = .ok (values, next) := by
+                readCountedLoop count readElement onError after (value :: reversed) = .ok (values, next) := by
               simpa [readCountedLoop, elementDecoded] using decoded
             rcases ih after (value :: reversed) values next |>.mp loopDecoded with
               ⟨suffix, valuesEq, tail⟩
@@ -840,10 +883,50 @@ theorem readCountedLoop_iff {α : Type} (count : Nat)
             have elementDecoded : readElement cursor = .ok (value, after) :=
               readerIff cursor value after |>.mpr element
             have loopDecoded :
-                readCountedLoop count readElement after (value :: reversed) = .ok (values, next) :=
+                readCountedLoop count readElement onError after (value :: reversed) = .ok (values, next) :=
               ih after (value :: reversed) values next |>.mpr
                 ⟨tailValues, by simpa [List.reverse_cons, List.append_assoc] using valuesEq, tail⟩
             simpa [readCountedLoop, elementDecoded] using loopDecoded
+
+/-- The successful counted-body result retains the exact element count and
+establishes the budget, regardless of how errors are reported by the caller. -/
+theorem readCountedBody_sound {α ε δ : Type} (minimum budget count : Nat)
+    (readElement : Cursor → Except ε (α × Cursor)) (onError : List α → ε → δ)
+    (onFieldError : DecodeError → δ) (elementSpec : Cursor → α → Cursor → Prop)
+    (readerIff : ∀ cursor value next,
+      readElement cursor = .ok (value, next) ↔ elementSpec cursor value next)
+    {afterCount next : Cursor} {values : List α}
+    (decoded : readCountedBody minimum budget count readElement onError onFieldError afterCount =
+      .ok (values, next)) :
+    Steps elementSpec count afterCount values next ∧ count ≤ budget := by
+  by_cases zero : minimum = 0
+  · simp [readCountedBody, zero] at decoded
+  by_cases feasible : count * minimum ≤ afterCount.remaining
+  · by_cases budgeted : count ≤ budget
+    · have loop : readCountedLoop count readElement onError afterCount [] = .ok (values, next) := by
+        simpa [readCountedBody, zero, feasible, budgeted] using decoded
+      obtain ⟨suffix, eq, steps⟩ :=
+        (readCountedLoop_iff count readElement onError elementSpec readerIff _ _ _ _).mp loop
+      simp only [List.reverse_nil, List.nil_append] at eq
+      exact ⟨eq.symm ▸ steps, budgeted⟩
+    · simp [readCountedBody, zero, feasible, budgeted] at decoded
+  · simp [readCountedBody, zero, feasible] at decoded
+
+/-- Positive element minima prove feasibility for an already decoded count. -/
+theorem readCountedBody_complete {α ε δ : Type} (minimum budget count : Nat)
+    (readElement : Cursor → Except ε (α × Cursor)) (onError : List α → ε → δ)
+    (onFieldError : DecodeError → δ) (elementSpec : Cursor → α → Cursor → Prop)
+    (readerIff : ∀ cursor value next,
+      readElement cursor = .ok (value, next) ↔ elementSpec cursor value next)
+    (positive : 0 < minimum) (minimumBound : ElementMinimum minimum elementSpec)
+    {afterCount next : Cursor} {values : List α} (valid : afterCount.Valid)
+    (steps : Steps elementSpec count afterCount values next) (budgeted : count ≤ budget) :
+    readCountedBody minimum budget count readElement onError onFieldError afterCount =
+      .ok (values, next) := by
+  have feasible := steps_minimum_remaining minimumBound valid steps
+  have loop := (readCountedLoop_iff count readElement onError elementSpec readerIff
+    afterCount [] values next).mpr ⟨values, by simp, steps⟩
+  simp [readCountedBody, Nat.ne_of_gt positive, feasible, budgeted, loop]
 
 /-- Successful counted parsing establishes the independent grammar and its operational budget. -/
 theorem readCounted_sound {α : Type} (minimum budget : Nat)
@@ -858,25 +941,14 @@ theorem readCounted_sound {α : Type} (minimum budget : Nat)
   | error error => simp [readCounted, compactDecoded] at decoded
   | ok compactResult =>
       rcases compactResult with ⟨count, afterCount⟩
-      by_cases zeroMinimum : minimum = 0
-      · simp [readCounted, compactDecoded, zeroMinimum] at decoded
-      · by_cases feasible : count * minimum ≤ afterCount.remaining
-        · by_cases budgeted : count ≤ budget
-          · have loopDecoded :
-                readCountedLoop count readElement afterCount [] = .ok (values, next) := by
-              simpa [readCounted, compactDecoded, zeroMinimum, feasible, budgeted] using decoded
-            rcases readCountedLoop_iff count readElement elementSpec readerIff afterCount [] values next |>.mp
-              loopDecoded with ⟨suffix, valuesEq, steps⟩
-            have valuesSuffix : values = suffix := by simpa using valuesEq
-            have source : CountedSpec elementSpec cursor suffix next :=
-              ⟨count, afterCount, (readCompactSize64_iff cursor count afterCount).mp compactDecoded,
-                Steps.length_eq steps, steps⟩
-            have suffixBudget : suffix.length ≤ budget := by
-              rw [Steps.length_eq steps]
-              exact budgeted
-            simpa [valuesSuffix] using And.intro source suffixBudget
-          · simp [readCounted, compactDecoded, zeroMinimum, feasible, budgeted] at decoded
-        · simp [readCounted, compactDecoded, zeroMinimum, feasible] at decoded
+      have bodyDecoded :
+          readCountedBody minimum budget count readElement (fun _ error => error) id afterCount =
+            .ok (values, next) := by
+        simpa [readCounted, compactDecoded] using decoded
+      obtain ⟨steps, budgeted⟩ := readCountedBody_sound minimum budget count readElement
+        (fun _ error => error) id elementSpec readerIff bodyDecoded
+      exact ⟨⟨count, afterCount, (readCompactSize64_iff cursor count afterCount).mp compactDecoded,
+        steps.length_eq, steps⟩, steps.length_eq ▸ budgeted⟩
 
 /-- Counted parsing is equivalent to its budget-free source grammar under a positive
 minimum-width proof and an explicit budget-adequacy hypothesis. -/
@@ -897,18 +969,10 @@ theorem readCounted_iff {α : Type} (minimum budget : Nat)
   · rintro ⟨count, afterCount, compactSpec, lengthEq, steps⟩
     have compactDecoded : readCompactSize64 cursor = .ok (count, afterCount) :=
       (readCompactSize64_iff cursor count afterCount).mpr compactSpec
-    have afterValid : afterCount.Valid := compactSize64Spec_next_valid compactSpec
-    have feasible : count * minimum ≤ afterCount.remaining :=
-      steps_minimum_remaining minimumBound afterValid steps
-    have nonzero : ¬ minimum = 0 := by omega
-    have budgeted : count ≤ budget := by
-      rw [← lengthEq]
-      exact budgetAdequate
-    have loopDecoded :
-        readCountedLoop count readElement afterCount [] = .ok (values, next) :=
-      readCountedLoop_iff count readElement elementSpec readerIff afterCount [] values next |>.mpr
-        ⟨values, by simp, steps⟩
-    simp [readCounted, compactDecoded, nonzero, feasible, budgeted, loopDecoded]
+    have bodyDecoded := readCountedBody_complete minimum budget count readElement
+      (fun _ error => error) id elementSpec readerIff minimumPositive minimumBound
+      (compactSize64Spec_next_valid compactSpec) steps (lengthEq ▸ budgetAdequate)
+    simp [readCounted, compactDecoded, bodyDecoded]
 
 /-- A deterministic executable counted parser has one value list and endpoint. -/
 theorem readCounted_deterministic {α : Type} {minimum budget : Nat}
