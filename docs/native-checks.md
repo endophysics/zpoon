@@ -44,11 +44,13 @@ live separately. The original 104-block Sprout regression ships in the checkout.
 
 Rebuild `historical-era-legacy` from the current checkout for the mandatory
 block byte components. The all-V1 lane uses `projectHeader: true` to observe
-the original nonce and solution. `effective-v2-sprout-component` uses
-`projectSproutRaw: true` to observe the complete decoded legacy Sprout fields,
-including native reserialization and the signed interpretation of the raw
-amount words. Both use `project` after normal parameter initialization.
-Neither asks zcashd for admission.
+the original nonce and solution. The `effective-v2-sprout-component` and
+`v3-overwinter-sprout-component` use `projectSproutRaw: true` to observe
+complete BCTV14 JoinSplit transactions. V3 adds native group and expiry words
+and their serialized bytes; the V2 response is unchanged. The V3 gate uses
+original Mainnet blocks 347,500 and 347,501 from pinned Zebra vectors, and
+separately labeled synthetic controls. The adapter runs `project` with the
+normal pinned parameters, not consensus admission or proof verification.
 
 The optional `zpoon-bounded-corpora.tar.gz` release asset supplies the bounded
 `corpora/` tree. It does not contain adapter binaries, SDKs, source tarballs,

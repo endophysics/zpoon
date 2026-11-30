@@ -925,4 +925,31 @@ where
         proof_rejection=ProofRejection("fixed_zero_count_endpoint", "Tests/WireEffectiveV2Coupled.lean:17:",
                                        "Tactic `decide` proved that the proposition",
                                        ("endsAfterZeroCount = true",))),
+    Operator("v3-coupled-lock-expiry-order", "transparent", "coupled-source-execution", "wire",
+             "fixed_lock_expiry_association", (
+        Edit("Zcash/Transaction/V3/Spec.lean", "def ViewWireSpec (",
+             "    Zcash.Encoding.Words.UInt32WireSpec afterOutputs view.lockTime afterLockTime ∧\n"
+             "    view.expiryStart = afterLockTime.position ∧\n"
+             "    Zcash.Encoding.Words.UInt32WireSpec afterLockTime view.expiryHeight afterExpiry ∧\n",
+             "    Zcash.Encoding.Words.UInt32WireSpec afterOutputs view.expiryHeight afterLockTime ∧\n"
+             "    view.expiryStart = afterOutputs.position ∧\n"
+             "    Zcash.Encoding.Words.UInt32WireSpec afterLockTime view.lockTime afterExpiry ∧\n"),
+        Edit("Zcash/Transaction/V3/Exec.lean", "def decodeSelected (",
+             "  let (lockTime, afterLockTime) ← liftFieldError (Words.readUInt32 afterOutputs)\n"
+             "  let (expiryHeight, afterExpiry) ← liftFieldError (Words.readUInt32 afterLockTime)\n",
+             "  let (expiryHeight, afterLockTime) ← liftFieldError (Words.readUInt32 afterOutputs)\n"
+             "  let (lockTime, afterExpiry) ← liftFieldError (Words.readUInt32 afterLockTime)\n"),
+        Edit("Zcash/Transaction/V3/Exec.lean", "def decodeSelected (",
+             "      expiryStart := afterLockTime.position\n",
+             "      expiryStart := afterOutputs.position\n"),
+        Edit("Zcash/Transaction/V3/Exec.lean", "def append (",
+             "  let out := Words.appendUInt32 out value.lockTime\n"
+             "  let out := Words.appendUInt32 out value.expiryHeight\n",
+             "  let out := Words.appendUInt32 out value.expiryHeight\n"
+             "  let out := Words.appendUInt32 out value.lockTime\n"),),
+        proof="Tests.WireV3Coupled", proof_only=True,
+        source_obligation="obligation:transaction:overwinter-v3-wire",
+        proof_rejection=ProofRejection("fixed_lock_expiry_association", "Tests/WireV3Coupled.lean:18:",
+                                       "Tactic `decide` proved that the proposition",
+                                       ("scalarAssociation = some (4660, 22136)",))),
 )

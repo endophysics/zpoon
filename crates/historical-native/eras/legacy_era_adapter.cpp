@@ -178,12 +178,22 @@ static std::vector<unsigned char> Slice(const std::vector<unsigned char>& raw, s
     return std::vector<unsigned char>(raw.begin() + start, raw.begin() + start + width);
 }
 static void RequireSlice(const std::vector<unsigned char>& raw, size_t start, const std::vector<unsigned char>& value, const char* label) {
-    if (Slice(raw, start, value.size(), label) != value) throw WireError(std::string("native serialized JoinSplit disagrees for ") + label);
+    if (Slice(raw, start, value.size(), label) != value) throw WireError(std::string("native serialized field disagrees for ") + label);
 }
 static UniValue BytesField(const std::vector<unsigned char>& value) {
     UniValue out(UniValue::VOBJ);
     out.pushKV("wireHex", Hex(value));
     out.pushKV("bytes", Number(static_cast<uint64_t>(value.size())));
+    return out;
+}
+static UniValue UInt32Field(uint32_t value, const std::vector<unsigned char>& wire, const char* label) {
+    if (wire.size() != 4) throw WireError(std::string("native serialized ") + label + " does not have UInt32 width");
+    const uint32_t decoded = static_cast<uint32_t>(wire[0]) | (static_cast<uint32_t>(wire[1]) << 8) |
+        (static_cast<uint32_t>(wire[2]) << 16) | (static_cast<uint32_t>(wire[3]) << 24);
+    if (decoded != value) throw WireError(std::string("native serialized ") + label + " does not match its native value");
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("value", Number(static_cast<uint64_t>(value)));
+    out.pushKV("wireHex", Hex(wire));
     return out;
 }
 static UniValue HashField(const uint256& value) {
@@ -239,13 +249,31 @@ static UniValue ProjectJoinSplit(const JSDescription& description, uint32_t head
     out.pushKV("ciphertexts", ByteFields(description.ciphertexts));
     return out;
 }
+static bool IsSupportedRawSproutV3(const CTransaction& tx) {
+    return tx.fOverwintered && tx.nVersion == 3 && tx.nVersionGroupId == 0x03C48270;
+}
 static UniValue ProjectRawSproutTransaction(const CTransaction& tx, size_t index) {
     const std::vector<unsigned char> raw = Encode(tx);
     const uint32_t header = tx.GetHeader();
-    RequireSlice(raw, 0, EncodeWire(header), "transaction version word");
+    const auto version_wire = EncodeWire(header);
+    RequireSlice(raw, 0, version_wire, "transaction version word");
+    // The caller has already checked the supported flagged pair.
+    const bool overwinter_v3 = tx.fOverwintered;
+    std::vector<unsigned char> group_wire, expiry_wire;
+    if (overwinter_v3) {
+        group_wire = EncodeWire(tx.nVersionGroupId);
+        RequireSlice(raw, 4, group_wire, "V3 group ID");
+        const size_t lock_offset = 4 + group_wire.size()
+            + ::GetSerializeSize(tx.vin, SER_NETWORK, PROTOCOL_VERSION)
+            + ::GetSerializeSize(tx.vout, SER_NETWORK, PROTOCOL_VERSION);
+        const std::vector<unsigned char> lock_time = EncodeWire(tx.nLockTime);
+        RequireSlice(raw, lock_offset, lock_time, "V3 lock time");
+        expiry_wire = EncodeWire(tx.nExpiryHeight);
+        RequireSlice(raw, lock_offset + lock_time.size(), expiry_wire, "V3 expiry height");
+    }
     UniValue version(UniValue::VOBJ);
     version.pushKV("rawWord", Number(static_cast<uint64_t>(header)));
-    version.pushKV("rawWordWireHex", Hex(EncodeWire(header)));
+    version.pushKV("rawWordWireHex", Hex(version_wire));
     version.pushKV("unflaggedVersion", Number(static_cast<uint64_t>(tx.nVersion)));
     version.pushKV("overwintered", UniValue(tx.fOverwintered));
     UniValue serialized(UniValue::VOBJ);
@@ -266,6 +294,10 @@ static UniValue ProjectRawSproutTransaction(const CTransaction& tx, size_t index
     UniValue out(UniValue::VOBJ);
     out.pushKV("txIndex", Number(static_cast<uint64_t>(index)));
     out.pushKV("version", version);
+    if (overwinter_v3) {
+        out.pushKV("groupId", UInt32Field(tx.nVersionGroupId, group_wire, "V3 group ID"));
+        out.pushKV("expiryHeight", UInt32Field(tx.nExpiryHeight, expiry_wire, "V3 expiry height"));
+    }
     out.pushKV("nativeSerialized", serialized);
     out.pushKV("joinSplits", joinsplits);
     out.pushKV("authorization", authorization);
@@ -275,7 +307,8 @@ static UniValue ProjectRawSproutTransactions(const ParsedBlock& parsed) {
     UniValue out(UniValue::VARR);
     for (size_t i = 0; i < parsed.block.vtx.size(); ++i) {
         const CTransaction& tx = parsed.block.vtx[i];
-        if (!tx.fOverwintered && tx.nVersion >= 2) out.push_back(ProjectRawSproutTransaction(tx, i));
+        if ((!tx.fOverwintered && tx.nVersion >= 2) || IsSupportedRawSproutV3(tx))
+            out.push_back(ProjectRawSproutTransaction(tx, i));
     }
     return out;
 }

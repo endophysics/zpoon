@@ -77,3 +77,7 @@ root = "Tests.WireV1BlockNative"
 [[lean_exe]]
 name = "historical_effective_v2_probe"
 root = "Tests.WireEffectiveV2Native"
+
+[[lean_exe]]
+name = "historical_v3_probe"
+root = "Tests.WireV3Native"

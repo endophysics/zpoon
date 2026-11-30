@@ -39,6 +39,9 @@ from historical_v1_block_bytes import (
     FAMILIES as V1_BLOCK_FAMILIES, GATE as V1_BLOCK_GATE, TARGET as V1_BLOCK_PROBE,
     input_identities as v1_block_inputs,
 )
+from historical_v3_bytes import (
+    FAMILIES as V3_FAMILIES, GATE as V3_GATE, TARGET as V3_PROBE, input_identities as v3_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -50,6 +53,7 @@ BYTE_COMPONENTS = {
     V1_GATE: (V1_PROBE, v1_inputs),
     V1_BLOCK_GATE: (V1_BLOCK_PROBE, v1_block_inputs),
     EFFECTIVE_V2_GATE: (EFFECTIVE_V2_PROBE, effective_v2_inputs),
+    V3_GATE: (V3_PROBE, v3_inputs),
 }
 
 CONTROL_GATES = {
@@ -66,6 +70,7 @@ CONTROL_GATES = {
     V1_GATE: {"families": V1_FAMILIES},
     V1_BLOCK_GATE: {"families": V1_BLOCK_FAMILIES},
     EFFECTIVE_V2_GATE: {"families": EFFECTIVE_V2_FAMILIES},
+    V3_GATE: {"families": V3_FAMILIES},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -84,7 +89,9 @@ CONTROL_SCRIPTS = {
                     "crates/historical-native/eras/legacy_era_adapter.cpp",
                     "crates/historical-native/eras/transaction_projection.hpp"),
     EFFECTIVE_V2_GATE: ("tools/historical_effective_v2_bytes.py", "tools/effective_v2_cases.py",
+                        "tools/sprout_cases.py",
                         "lean/Tests/WireEffectiveV2Native.lean",
+                        "lean/Tests/WireSproutNative.lean",
                         "lean/Tests/WireEffectiveV2.lean", "lean/Tests/WireSproutAmountAndProofPrefix.lean",
                         "lean/Tests/WireLegacy.lean", "lean/Tests/WireLegacyBlock.lean",
                         "lean/Tests/WireLegacyFixtures.lean", "lean/Tests/WireLegacyProjection.lean",
@@ -92,6 +99,12 @@ CONTROL_SCRIPTS = {
                         "profiles/zcash-historical-fixed-sprout-regtest-v1.json",
                         "crates/historical-native/eras/legacy_era_adapter.cpp",
                         "crates/historical-native/eras/transaction_projection.hpp"),
+    V3_GATE: ("tools/historical_v3_bytes.py", "tools/v3_cases.py", "tools/sprout_cases.py",
+              "lean/Tests/WireV3Native.lean", "lean/Tests/WireSproutNative.lean",
+              "lean/Tests/WireV3.lean", "lean/Tests/WireEnvelope.lean",
+              "profiles/zcash-historical-mainnet-v2.json",
+              "crates/historical-native/eras/legacy_era_adapter.cpp",
+              "crates/historical-native/eras/transaction_projection.hpp"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
@@ -123,6 +136,7 @@ CONTROL_SCRIPTS = {
                                "lean/Tests/WireEndianCoupled.lean", "lean/Tests/WireV1ProjectionCoupled.lean",
                                "lean/Tests/WireHeaderCoupled.lean", "lean/Tests/WireV1BlockCoupled.lean",
                                "lean/Tests/WireSproutCoupled.lean", "lean/Tests/WireEffectiveV2Coupled.lean",
+                               "lean/Tests/WireV3Coupled.lean",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
 }
 

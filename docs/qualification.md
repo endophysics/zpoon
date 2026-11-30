@@ -216,9 +216,29 @@ Sprout fields, and exact digest preimages; synthetic version aliases are not
 historical observations. See the
 [mixed-block consumer](../examples/downstream/LegacySproutBlock.lean).
 
-Original-byte V3–V6 bodies, signature-hash construction, digest correctness,
-native parser fidelity, proof/signature verification, Merkle authentication,
-admission, and accepted ancestry remain outside this component.
+### Supported blocks through Overwinter V3
+
+`Zcash.Transaction.Envelope` reads the four-byte version word and exactly
+one four-byte group if the flag is set. A complete unrecognized envelope
+keeps both original discriminators but gives no body endpoint. Unflagged
+raw `3` still selects effective V2. Only `0x80000003` plus `0x03c48270`
+selects V3.
+
+`Zcash.Block.Supported` extends the exact legacy framing to V3 with unchanged
+legacy extents, materialized values, and encodings. Each V3 body preserves
+lock time, raw UInt32 expiry, and the complete BCTV14 JoinSplit fields and
+conditional authorization. Expiry admission is a separate contextual check.
+The [Overwinter consumer](../examples/downstream/OverwinterBlock.lean)
+derives an indexed V3 record, its exact size and transaction-ID preimage from
+whole-payload decoding, without caller-supplied offsets.
+
+`v3-overwinter-sprout-component` compares complete typed records, native
+reserialization, exact extents and each digest input domain on two original
+Overwinter Mainnet blocks and separately identified synthetic fixtures. A
+named kernel-checked control rejects a coupled swap of lock time and expiry.
+V4–V6 bodies and format-specific digests, ZIP-143 signing, hash correctness,
+universal native parser fidelity, cryptographic verification, Merkle
+authentication, contextual admission and accepted ancestry remain separate.
 
 ## 2. Select the contract
 

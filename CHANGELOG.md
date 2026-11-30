@@ -1,5 +1,17 @@
 # Changelog
 
+## Overwinter V3 byte semantics
+
+- Read lossless envelopes and exact mixed V1, effective-V2, and V3 payloads.
+  Complete unsupported envelopes retain the original word and any group ID;
+  a truncated group is reported separately.
+- Derive historical V3 fields, indexed transaction sizes, and the original
+  preimages for block fingerprints, header IDs, and transaction IDs. Raw
+  expiry is retained independently of contextual admission.
+- Compare both original Overwinter Mainnet vectors and independent structural
+  fixtures with the pinned native parser. V4–V6 bodies, signature hashing,
+  cryptographic verification, and ancestry remain separate.
+
 ## Effective-V2 and Sprout byte semantics
 
 - Frame mixed legacy V1 and effective-V2 blocks from original bytes. Unflagged
