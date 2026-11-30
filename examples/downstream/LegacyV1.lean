@@ -1,5 +1,6 @@
 import Zcash.Spec
 import Zcash.Transaction.V1.SourceBytesProofs
+import Zcash.Transaction.V1.LocalityProofs
 import Zcash.Validation.Historical.V1ProjectionProofs
 
 namespace Downstream.LegacyV1
@@ -30,6 +31,14 @@ example (cursor next : Cursor) (view : V1.View)
     (parsed : V1.decodePrefix cursor = .ok (view, next)) :
     V1.encode view.materialize = some (view.span.extract view.bytes) :=
   V1.encode_original_of_decodePrefix cursor view next parsed
+
+example {cursor next replacement : Cursor} {view : V1.View}
+    (parsed : V1.decodePrefix cursor = .ok (view, next))
+    (frame : cursor.Replacement next replacement) :
+    let exactCursor := { replacement with limit := next.position }
+    V1.decodeExact exactCursor = .ok { view with cursor := exactCursor } ∧
+      ({ view with cursor := exactCursor } : V1.View).materialize = view.materialize :=
+  V1.decodeExact_restrict_to_prefix parsed frame
 
 example (hash : Digest) (cursor : Cursor) (tx : Transaction) (view : V1.View)
     (parsed : decode hash cursor = .ok (tx, view)) :

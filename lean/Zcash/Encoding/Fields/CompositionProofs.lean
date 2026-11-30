@@ -540,6 +540,21 @@ theorem Steps.length_eq {α : Type} {elementSpec : Cursor → α → Cursor → 
   | nil => rfl
   | cons _ _ ih => simpa using congrArg Nat.succ ih
 
+/-- Ordered steps preserve the backing bytes and limit and never move backwards. -/
+theorem steps_preserve_view {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
+    {minimum count : Nat} {cursor next : Cursor} {values : List α}
+    (minimumBound : ElementMinimum minimum elementSpec)
+    (steps : Steps elementSpec count cursor values next) :
+    next.bytes = cursor.bytes ∧ next.limit = cursor.limit ∧ cursor.position ≤ next.position := by
+  induction steps with
+  | nil =>
+      exact ⟨rfl, rfl, Nat.le_refl _⟩
+  | cons element tail induction =>
+      rcases minimumBound element with ⟨_, bytesEq, limitEq, positionBound, _⟩
+      rcases induction with ⟨tailBytes, tailLimit, tailPosition⟩
+      refine ⟨tailBytes.trans bytesEq, tailLimit.trans limitEq, ?_⟩
+      omega
+
 /-- Ordered element steps cannot move backwards relative to their positive-width bound. -/
 theorem steps_minimum_bound {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
     {minimum count : Nat} {cursor next : Cursor} {values : List α}

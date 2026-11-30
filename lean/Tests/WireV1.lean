@@ -1,4 +1,4 @@
-import Zcash.Transaction.V1.Proofs
+import Zcash.Transaction.V1.LocalityProofs
 
 namespace Tests.WireV1
 
@@ -89,7 +89,7 @@ private def prefixAndSuffix : ByteArray :=
     1,
     5, 0, 0, 0, 0, 0, 0, 0,
     2, 81, 172,
-    0, 0, 0, 0,
+    0x78, 0x56, 0x34, 0x12,
     153]
 
 private def prefixLocal : Bool :=
@@ -116,6 +116,56 @@ private def rejectsTrailingSuffix : Bool :=
   | _ => false
 
 #guard rejectsTrailingSuffix
+
+-- The same independently authored transaction occupies [3, 68) in both
+-- buffers. Bytes on both sides change, and the replacement hides some suffix
+-- bytes beyond its (different) limit.
+private def localitySource : Cursor :=
+  ⟨⟨#[0xde, 0xad, 0xbe]⟩ ++ prefixAndSuffix, 3, 69⟩
+
+private def localityReplacement : Cursor :=
+  ⟨⟨#[0x01, 0x23, 0x45]⟩ ++ prefixAndSuffix.extract 0 65 ++
+    ⟨#[0xe1, 0xf2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]⟩, 3, 80⟩
+
+private def localityView (source : Cursor) : View :=
+  { cursor := source
+    span := ⟨3, 68⟩
+    version := v1
+    inputs := [⟨⟨1, 2⟩, ⟨45, 48⟩, 0xffffffff⟩]
+    outputs := [⟨5, ⟨62, 64⟩⟩]
+    lockTime := 0x12345678 }
+
+private def localityValue : Value :=
+  { version := v1
+    inputs := [⟨⟨1, 2⟩, ⟨#[170, 187, 204]⟩, 0xffffffff⟩]
+    outputs := [⟨5, ⟨#[81, 172]⟩⟩]
+    lockTime := 0x12345678 }
+
+#guard match decodePrefix localitySource, decodePrefix localityReplacement with
+  | .ok (old, oldNext), .ok (replacement, next) =>
+    old == localityView localitySource && replacement == localityView localityReplacement &&
+      old.materialize == localityValue && replacement.materialize == localityValue &&
+      oldNext == { localitySource with position := 68 } &&
+      next == { localityReplacement with position := 68 }
+  | _, _ => false
+
+#guard
+  let restricted := { localityReplacement with limit := 68 }
+  match decodeExact restricted, decodeExact localityReplacement with
+  | .ok view, .error (.malformed .trailingBytes) =>
+    view == localityView restricted && view.materialize == localityValue
+  | _, _ => false
+
+example (parsed : decodePrefix localitySource =
+    .ok (localityView localitySource, { localitySource with position := 68 })) :
+    decodeExact { localityReplacement with limit := 68 } =
+      .ok (localityView { localityReplacement with limit := 68 }) := by
+  have frame : localitySource.Replacement { localitySource with position := 68 } localityReplacement := by
+    refine ⟨by decide, rfl, by decide, ?_⟩
+    exact (Span.agrees_iff_extract_eq (span := ⟨3, 68⟩)
+      (show 3 ≤ 68 ∧ 68 ≤ localitySource.bytes.size by decide)
+      (show 3 ≤ 68 ∧ 68 ≤ localityReplacement.bytes.size by decide)).2 (by decide)
+  exact (decodeExact_restrict_to_prefix parsed frame).1
 
 -- CompactSize count encodings must be canonical even for empty vectors.
 private def nonCanonicalCount : ByteArray :=

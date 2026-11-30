@@ -26,7 +26,21 @@ def ValidFor (span : Span) (bytes : ByteArray) : Prop :=
 def Within (span outer : Span) : Prop :=
   outer.start ≤ span.start ∧ span.stop ≤ outer.stop
 
+/-- The backing arrays agree at every coordinate in this half-open range.
+Use `ValidFor` or a bounded source relation to establish that the range fits. -/
+def Agrees (span : Span) (left right : ByteArray) : Prop :=
+  ∀ i, span.start ≤ i → i < span.stop → byteAt left i = byteAt right i
+
 end Span
+
+/-- A replacement view at the same start, with room for the original endpoint
+and the same bytes on the consumed interval. The original source relation
+establishes that its interval is ordered and in bounds. -/
+structure Cursor.Replacement (cursor next replacement : Cursor) : Prop where
+  valid : replacement.Valid
+  start_eq : replacement.position = cursor.position
+  fits : next.position ≤ replacement.limit
+  agrees : (⟨cursor.position, next.position⟩ : Span).Agrees cursor.bytes replacement.bytes
 
 /-- Exact meaning of a fixed-length opaque read. -/
 def BytesSpec (count : Nat) (cursor : Cursor) (span : Span) (next : Cursor) : Prop :=

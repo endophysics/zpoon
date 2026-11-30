@@ -378,20 +378,6 @@ private theorem remaining_le_of_consumes {cursor next : Cursor} {width : Nat}
   dsimp [Cursor.remaining, Cursor.advance]
   omega
 
-private theorem steps_preserve_view {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
-    {minimum count : Nat} {cursor next : Cursor} {values : List α}
-    (minimumBound : ElementMinimum minimum elementSpec)
-    (steps : Steps elementSpec count cursor values next) :
-    next.bytes = cursor.bytes ∧ next.limit = cursor.limit ∧ cursor.position ≤ next.position := by
-  induction steps with
-  | nil =>
-      exact ⟨rfl, rfl, Nat.le_refl _⟩
-  | cons element tail induction =>
-      rcases minimumBound element with ⟨_, bytesEq, limitEq, positionBound, _⟩
-      rcases induction with ⟨tailBytes, tailLimit, tailPosition⟩
-      refine ⟨tailBytes.trans bytesEq, tailLimit.trans limitEq, ?_⟩
-      omega
-
 private theorem counted_remaining_le {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
     {minimum : Nat} {cursor next : Cursor} {values : List α}
     (minimumBound : ElementMinimum minimum elementSpec)

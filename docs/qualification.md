@@ -74,6 +74,31 @@ legacy digest on the original slice. The caller still supplies which slice
 is transaction `i` in the block and the meaning of that digest. V2–V6
 bodies, block/header framing, and native cryptography are outside this proof.
 
+`Zcash.Transaction.V1.LocalityProofs` separates transaction bytes from
+their enclosing view. `ViewWireSpec.replace_source` transports the
+independent grammar to any valid replacement cursor at the same start
+whose limit reaches the endpoint and whose backing array agrees on the
+half-open consumed interval. `decodePrefix_locality` then preserves all
+materialized fields (including script bytes), script and transaction
+coordinates, and the consumed endpoint, but returns the replacement
+buffer and limit. The default budgets follow from the 41-byte input and
+9-byte output minima; arbitrary smaller explicit budgets are not covered.
+`decodeExact_restrict_to_prefix` succeeds at that endpoint and
+`decodePrefix_locality_with_trailing` rejects a proper suffix only in exact
+mode. The [downstream example](../examples/downstream/LegacyV1.lean) uses the
+restriction theorem; `Tests.WireV1` independently fixes the values and spans
+of a nonzero-offset transaction across two surrounding buffers.
+The same-start corollaries also cover replacing bytes before the start and
+replacing or appending a suffix. They do not relocate a transaction or
+preserve an enclosing block's hash, ancestry, or framing witness.
+
+The locality gate is the pure build (including the ordinary and downstream
+examples), config and coverage checks, and the fast adversarial tier.
+The bounded/native observations in `byte-semantics.tar.gz` are retained
+baseline evidence, not a rerun of this proof follow-up. They bind source
+`df8a728a29aaf86a883d1924c109a1b1bc9b42357b6d6fbd383137612a2e5d7d`
+and contract `3fe430bbeb573ba8cafecb355adb264e1a5afd0ddcbe9575d1dab69a29e68d18`.
+
 The mandatory `legacy-v1-byte-component` lane binds `inputs/corpora/mainnet`
 height zero and its first transaction at `[1488,1692)`. It compares every
 projected field and full script contents against independently fixed values

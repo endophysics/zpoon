@@ -9,6 +9,9 @@
 - Preserve every transaction version-word bit and select only unflagged raw
   `1` for the complete V1 body codec. V1 provides exact and prefix parsing,
   source spans, and exact byte and materialized-value round trips.
+- Prove V1 prefix locality when surrounding bytes or view limits change at
+  the same start. Restricting the limit to the consumed endpoint gives an
+  exact parse; a proper suffix still fails exact framing.
 - Derive the historical record from the bounded V1 bytes in Lean. Bind the
   supplied digest to the exact original slice and reject a mismatching native
   projection. Block framing and digest implementation remain external.
