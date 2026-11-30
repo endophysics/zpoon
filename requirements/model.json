@@ -3,7 +3,7 @@
   "historical_primitives": "requirements/historical-primitives.json",
   "semantics_backlog": [
     {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings"], "gap": "Partial: scalar and slice codecs, the lossless version word, complete V1 syntax and exact re-encoding, and the original V1 field bridge are established. Other bodies, framing and provider assumptions remain open below."},
-    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format"], "gap": "Open: original-byte V2–V6 body grammars, including conditional JoinSplits and format-specific shielded fields and digest domains. A lossless version word is not a body codec."},
+    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-prefix-shape", "rule:sprout:bctv14-wire", "rule:sprout:public-value-adapter"], "gap": "Partial: the complete BCTV14 JoinSplit wire and its amount and prefix-shape layers are established. Transaction body grammars V2–V6 and digest domains remain open."},
     {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity"], "gap": "Partial: raw headers and all-V1 block framing established, with exact indexed extents and complete historical fields for that subset. Later transaction bodies, Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
     {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields"], "gap": "Open: original-block FaithfulBlockProjection remains partial; actual hash implementations, native cryptographic providers and authenticated ancestry still have explicit premises."},
     {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Define effecting and authorizing digest domains and consensus Script rules, separate inherited exceptions from policy, and state only cryptographic signature primitives externally."},
@@ -12,6 +12,25 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-prefix", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.read"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-prefix", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.read"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.readExact"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.readExact"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-offsets", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-length", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-reconstruct", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.append"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-locality", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec", "Zcash.Encoding.Fields.Cursor.Replacement"], "executable_predicates": []},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-materialization", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec", "Zcash.Encoding.Fields.Cursor.Replacement"], "executable_predicates": []},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-readback", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Pools.Sprout.Wire.encode", "Zcash.Pools.Sprout.Wire.readExact"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-encoded", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.ViewWireSpec"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.encode"]},
+    {"operation": "operation:sprout:bctv14-wire", "claim": "claim:sprout:bctv14-wire-restriction", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Pools.Sprout.Wire.read", "Zcash.Pools.Sprout.Wire.readExact"]},
+    {"operation": "operation:sprout:bctv14-prefix-shape", "claim": "claim:sprout:bctv14-prefix-shape-iff", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.bctv14PrefixShape"]},
+    {"operation": "operation:sprout:bctv14-prefix-shape", "claim": "claim:sprout:bctv14-prefix-shape-iff", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.bctv14PrefixShape"]},
+    {"operation": "operation:sprout:public-value-adapter", "claim": "claim:sprout:public-value-adapter-within", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.sourceAmount", "Zcash.Pools.Sprout.Wire.nativeCAmount", "Zcash.Pools.Sprout.Wire.sourceMonetary"], "executable_predicates": []},
+    {"operation": "operation:sprout:public-value-adapter", "claim": "claim:sprout:public-value-adapter-fields", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.sourceFields", "Zcash.Pools.Sprout.Wire.nativeFields", "Zcash.Pools.Sprout.Wire.sourceMonetary"], "executable_predicates": []},
+    {"operation": "operation:sprout:public-value-adapter", "claim": "claim:sprout:public-value-adapter-native-range", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.nativeCAmount"], "executable_predicates": []},
+    {"operation": "operation:sprout:public-value-adapter", "claim": "claim:sprout:public-value-adapter-native-zero", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.nativeCAmount"], "executable_predicates": []},
+    {"operation": "operation:sprout:public-value-adapter", "claim": "claim:sprout:public-value-adapter-two-values", "role": "representation_property", "direction": "none", "source_predicates": ["Zcash.Pools.Sprout.Wire.sourceFields", "Zcash.Pools.Sprout.validJoinSplit"], "executable_predicates": ["Zcash.Pools.Sprout.Wire.nativeValidJoinSplit"]},
     {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
     {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-u32", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Encoding.Words.UInt32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readUInt32"]},
     {"operation": "operation:encoding:shared-wire-words", "claim": "claim:encoding:shared-wire-words-hash32", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Encoding.Words.Hash32WireSpec"], "executable_predicates": ["Zcash.Encoding.Words.readHash32"]},
@@ -389,6 +408,67 @@
     }
   ],
   "rules": [
+    {
+      "id": "rule:sprout:bctv14-wire",
+      "owner": "Zcash.Pools.Sprout.Wire",
+      "domain": "sprout",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:joinsplitencodingandconsensus", "source:protocol:concretezk"],
+      "depends_on": [{"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Pools.Sprout.Wire.ViewWireSpec", "Zcash.Pools.Sprout.Wire.WireSpec", "Zcash.Pools.Sprout.Wire.UInt64WireSpec"],
+      "exec": ["Zcash.Pools.Sprout.Wire.read", "Zcash.Pools.Sprout.Wire.readExact", "Zcash.Pools.Sprout.Wire.append", "Zcash.Pools.Sprout.Wire.encode"],
+      "claims": [
+        {"id": "claim:sprout:bctv14-wire-prefix", "declaration": "Zcash.Pools.Sprout.Wire.read_iff", "kind": "equivalence", "subject": "Read one complete JoinSplit from a bounded prefix", "scope": "Independent ordered source fields, not proof or monetary admission."},
+        {"id": "claim:sprout:bctv14-wire-exact", "declaration": "Zcash.Pools.Sprout.Wire.readExact_iff", "kind": "equivalence", "subject": "Require one JoinSplit to fill the supplied slice", "scope": "The source grammar ends at the supplied limit."},
+        {"id": "claim:sprout:bctv14-wire-offsets", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.fixedOffsets", "kind": "property", "subject": "Bind the proof and two ciphertexts to their fixed source ranges", "scope": "A complete independent source description determines the exact opaque field offsets and endpoint.", "properties": ["subrange-integrity"]},
+        {"id": "claim:sprout:bctv14-wire-length", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.span_length", "kind": "property", "subject": "Fix the JoinSplit representation width", "scope": "The whole consumed original span is 1,802 bytes.", "properties": ["exact-framing"]},
+        {"id": "claim:sprout:bctv14-wire-reconstruct", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.append_reconstruct", "kind": "property", "subject": "Reconstruct original JoinSplit bytes", "scope": "All raw bits and opaque fields in the consumed description; no point or amount normalization.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:sprout:bctv14-wire-locality", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.replace_source", "kind": "property", "subject": "Transport the independent source description", "scope": "Same-start valid replacement cursor agreeing with the consumed region.", "properties": ["consumed-range-locality"]},
+        {"id": "claim:sprout:bctv14-wire-materialization", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.materialize_replace_source", "kind": "property", "subject": "Preserve all materialized opaque fields across agreeing sources", "scope": "Only agreement on the consumed region is required.", "properties": ["materialized-value-locality"]},
+        {"id": "claim:sprout:bctv14-wire-readback", "declaration": "Zcash.Pools.Sprout.Wire.readExact_of_encode", "kind": "property", "subject": "Read back every checked raw JoinSplit value", "scope": "Exact typed uint64 and all opaque bytes preserved by materialization.", "properties": ["materialized-value-round-trip"]},
+        {"id": "claim:sprout:bctv14-wire-encoded", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec.encode_original", "kind": "property", "subject": "The checked encoder reproduces the exact consumed description", "scope": "The raw well-formed representation is sufficient; no native shape, proof or monetary premise.", "properties": ["original-byte-reconstruction"]},
+        {"id": "claim:sprout:bctv14-wire-restriction", "declaration": "Zcash.Pools.Sprout.Wire.readExact_restrict_to_prefix", "kind": "property", "subject": "Turn an independently read prefix into an exact record", "scope": "Restrict an agreeing same-start buffer to the consumed endpoint with unchanged materialization.", "properties": ["exact-framing"]}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:catalog-integrity"],
+      "incomplete_reason": "Raw framing does not recognize proof shape, prove any cryptographic property, or establish monetary validity. Native proof-tag and CompactSize restrictions do not define this grammar."
+    },
+    {
+      "id": "rule:sprout:bctv14-prefix-shape",
+      "owner": "Zcash.Pools.Sprout.Wire",
+      "domain": "sprout",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:concretezk"],
+      "depends_on": [{"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"],
+      "exec": ["Zcash.Pools.Sprout.Wire.bctv14PrefixShape"],
+      "claims": [
+        {"id": "claim:sprout:bctv14-prefix-shape-iff", "declaration": "Zcash.Pools.Sprout.Wire.bctv14PrefixShape_iff", "kind": "equivalence", "subject": "Check the BCTV14 lead bytes and proof span", "scope": "Only byte-tag membership at the prescribed positions. The shape is not a parser or proof requirement for raw framing."}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:catalog-integrity"],
+      "incomplete_reason": "No coordinate-range, decompression, point, subgroup, or proof validation; no universal native parser fidelity."
+    },
+    {
+      "id": "rule:sprout:public-value-adapter",
+      "owner": "Zcash.Pools.Sprout.Wire",
+      "domain": "sprout",
+      "upgrades": ["Genesis", "Sprout"],
+      "source_refs": ["source:protocol:joinsplitencodingandconsensus", "source:protocol:joinsplitdesc"],
+      "depends_on": [{"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Pools.Sprout.Wire.sourceAmount", "Zcash.Pools.Sprout.Wire.nativeCAmount", "Zcash.Pools.Sprout.Wire.sourceFields", "Zcash.Pools.Sprout.Wire.nativeFields", "Zcash.Pools.Sprout.Wire.sourceMonetary"],
+      "exec": ["Zcash.Pools.Sprout.Wire.nativeMonetary", "Zcash.Pools.Sprout.Wire.nativeValidJoinSplit"],
+      "claims": [
+        {"id": "claim:sprout:public-value-adapter-within", "declaration": "Zcash.Pools.Sprout.Wire.sourceAmount_eq_nativeCAmount_of_monetary", "kind": "property", "subject": "Admitted unsigned values have the same native interpretation", "scope": "A money bound below the sign bit and a source value within that bound. No raw high-bit equality.", "properties": ["admitted-amount-correspondence"]},
+        {"id": "claim:sprout:public-value-adapter-fields", "declaration": "Zcash.Pools.Sprout.Wire.sourceFields_eq_nativeFields_of_monetary", "kind": "property", "subject": "Both monetary-bounded raw words give the same retained JoinSplit", "scope": "Both checked raw words fit a bound below 2^63. The source projection does not imply validity of any other field.", "properties": ["admitted-projection-correspondence"]},
+        {"id": "claim:sprout:public-value-adapter-native-range", "declaration": "Zcash.Pools.Sprout.Wire.nativeCAmount_in_range_iff", "kind": "property", "subject": "Native nonnegative range equals the exact unsigned source domain", "scope": "Every UInt64 word with a natural money maximum below 2^63; includes high-bit and other out-of-range words.", "properties": ["monetary-equivalence"]},
+        {"id": "claim:sprout:public-value-adapter-native-zero", "declaration": "Zcash.Pools.Sprout.Wire.nativeCAmount_eq_zero_iff", "kind": "property", "subject": "The signed adapter preserves zero and nonzero", "scope": "All UInt64 words, including the full high-bit range.", "properties": ["zero-preservation"]},
+        {"id": "claim:sprout:public-value-adapter-two-values", "declaration": "Zcash.Pools.Sprout.Wire.validJoinSplit_eq_nativeValidJoinSplit", "kind": "property", "subject": "Source and native two-value admissibility agree", "scope": "Range for both words and at least one value zero, with a money limit below the sign bit. No unguarded state effect is equated.", "properties": ["monetary-equivalence"]}
+      ],
+      "native_premises": ["The pinned zcashd serializer stores public words as signed CAmount. The named adapter models that interpretation and the tested native projection, not arbitrary C++ correctness."],
+      "scenarios": ["scenario:catalog-integrity"],
+      "incomplete_reason": "No unconditional amount, projected record, unguarded delta, rejection-message, or consensus-equivalence claim."
+    },
     {
       "id": "rule:encoding:shared-wire-words",
       "owner": "Zcash.Encoding.Words",
@@ -1558,6 +1638,41 @@
   ],
   "obligations": [
     {
+      "id": "obligation:sprout:bctv14-wire",
+      "subject": "Complete raw BCTV14 JoinSplit wire layout",
+      "scope": "Raw 1,802-byte pre-Sapling descriptions, including unsigned public words, all ordered paired fields, a 296-byte proof span, and two ordered 601-byte ciphertext spans.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:joinsplitencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14362, "line_end": 14401, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14401", "digest": "37a41ccef8f7d99918f41ef0d3e9961a5922de15e97b6fe3773ccdc88d3de84a"},
+        {"container": "source:protocol:concretezk", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 12727, "line_end": 12769, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769", "digest": "af27682af5224860e99a38f25f0b302d760f6ce2ac868165f1b9ff820cdccce2"}
+      ],
+      "rules": ["rule:sprout:bctv14-wire"]
+    },
+    {
+      "id": "obligation:sprout:bctv14-prefix-shape",
+      "subject": "BCTV14 compressed-point lead-byte pattern",
+      "scope": "Recognize eight lead bytes on a valid 296-byte proof span. G2 is the third component (offset 66); the remaining seven components use G1 leads.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:concretezk", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 12727, "line_end": 12769, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769", "digest": "af27682af5224860e99a38f25f0b302d760f6ce2ac868165f1b9ff820cdccce2"}
+      ],
+      "rules": ["rule:sprout:bctv14-prefix-shape"]
+    },
+    {
+      "id": "obligation:sprout:public-value-adapter",
+      "subject": "Unsigned Sprout public values and native signed CAmount",
+      "scope": "Distinct source and native interpretations of the same UInt64 bits. Their amount predicates agree below a natural money limit strictly below 2^63.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container": "source:protocol:joinsplitencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14362, "line_end": 14366, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14366", "digest": "8c17c6b739188f3c7a74f642e3ebb852de60ac83338e57ce51c3f7fdc0fd68a6"},
+        {"container": "source:protocol:joinsplitdesc", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 6179, "line_end": 6187, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:6179-6187", "digest": "a31606d194f11d3d2bfc6cec6320b53c091ae2fac920deb412859e50fdff45c5"}
+      ],
+      "rules": ["rule:sprout:public-value-adapter"]
+    },
+    {
       "id": "obligation:encoding:shared-wire-words",
       "subject": "Fixed-width UInt32 and Hash32 wire codecs",
       "scope": "Shared four-byte little-endian UInt32 and exact 32-byte wire-order Hash32, with no transaction-specific import or display reversal.",
@@ -2649,6 +2764,9 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:sprout:bctv14-wire",
+    "obligation:sprout:bctv14-prefix-shape",
+    "obligation:sprout:public-value-adapter",
     "obligation:encoding:shared-wire-words",
     "obligation:header:raw-header-wire",
     "obligation:encoding:all-v1-block-framing",
@@ -2753,6 +2871,62 @@
     "obligation:zip207:funding-address-period"
   ],
   "operations": [
+    {
+      "id": "operation:sprout:bctv14-wire",
+      "rule": "rule:sprout:bctv14-wire",
+      "subject": "Complete raw BCTV14 JoinSplit wire layout",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Raw 1,802-byte pre-Sapling descriptions, including unsigned public words, all ordered paired fields, a 296-byte proof span, and two ordered 601-byte ciphertext spans.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.read"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.readExact"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.append"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.encode"}],
+      "claims": ["claim:sprout:bctv14-wire-prefix", "claim:sprout:bctv14-wire-exact", "claim:sprout:bctv14-wire-offsets", "claim:sprout:bctv14-wire-length", "claim:sprout:bctv14-wire-reconstruct", "claim:sprout:bctv14-wire-locality", "claim:sprout:bctv14-wire-materialization", "claim:sprout:bctv14-wire-readback", "claim:sprout:bctv14-wire-encoded", "claim:sprout:bctv14-wire-restriction"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:sprout:bctv14-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14401"},
+        {"obligation": "obligation:sprout:bctv14-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Raw framing does not recognize proof shape, prove any cryptographic property, or establish monetary validity. Native proof-tag and CompactSize restrictions do not define this grammar.",
+      "transaction_formats": [2]
+    },
+    {
+      "id": "operation:sprout:bctv14-prefix-shape",
+      "rule": "rule:sprout:bctv14-prefix-shape",
+      "subject": "BCTV14 compressed-point lead-byte pattern",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Recognize eight lead bytes on a valid 296-byte proof span. G2 is the third component (offset 66); the remaining seven components use G1 leads.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.bctv14PrefixShape"}],
+      "claims": ["claim:sprout:bctv14-prefix-shape-iff"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:sprout:bctv14-prefix-shape", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "No coordinate-range, decompression, point, subgroup, or proof validation; no universal native parser fidelity.",
+      "transaction_formats": [2]
+    },
+    {
+      "id": "operation:sprout:public-value-adapter",
+      "rule": "rule:sprout:public-value-adapter",
+      "subject": "Unsigned Sprout public values and native signed CAmount",
+      "revision": "effective-v2-sprout-bytes",
+      "upgrades": ["Genesis", "Sprout"],
+      "definition_scope": "Distinct source and native interpretations of the same UInt64 bits. Their amount predicates agree below a natural money limit strictly below 2^63.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.sourceAmount"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.nativeMonetary"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.nativeValidJoinSplit"}],
+      "claims": ["claim:sprout:public-value-adapter-within", "claim:sprout:public-value-adapter-fields", "claim:sprout:public-value-adapter-native-range", "claim:sprout:public-value-adapter-native-zero", "claim:sprout:public-value-adapter-two-values"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:sprout:public-value-adapter", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14362-14366"},
+        {"obligation": "obligation:sprout:public-value-adapter", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:6179-6187"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "No unconditional amount, projected record, unguarded delta, rejection-message, or consensus-equivalence claim.",
+      "transaction_formats": [2]
+    },
     {
       "id": "operation:encoding:shared-wire-words",
       "rule": "rule:encoding:shared-wire-words",

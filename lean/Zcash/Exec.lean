@@ -21,6 +21,7 @@ import Zcash.Validation.Historical.V1BlockProjectionExec
 import Zcash.Validation.Offline.Finalize
 import Zcash.Validation.Seeded.Exec
 import Zcash.Chain.Seeded.Exec
+import Zcash.Pools.Sprout.Wire.Exec
 
 /-! Pure executable checks with mode-specific genesis or imported-state
 entry conditions. Native primitive implementations are not included. -/

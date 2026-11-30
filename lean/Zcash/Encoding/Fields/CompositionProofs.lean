@@ -1358,4 +1358,66 @@ theorem CountedSpec.map_elements {α β : Type} {element : Cursor → α → Cur
   | nil => exact .nil _
   | cons head _ rest => exact .cons (source head) rest
 
+private theorem Steps.unmaterialize {α β : Type}
+    {element : Cursor → α → Cursor → Prop} {represented : Cursor → β → Cursor → Prop}
+    {minimum count : Nat} {cursor next : Cursor} {values : List β}
+    (wire : Steps represented count cursor values next) (materialize : ByteArray → α → β)
+    (elementMinimum : ElementMinimum minimum element)
+    (recover : ∀ {c n value}, represented c value n →
+      ∃ view, element c view n ∧ materialize c.bytes view = value) :
+    ∃ views, Steps element count cursor views next ∧ views.map (materialize cursor.bytes) = values := by
+  induction wire with
+  | nil => exact ⟨[], .nil _, rfl⟩
+  | cons head _ ih =>
+    obtain ⟨view, source, headEq⟩ := recover head
+    obtain ⟨views, rest, tailEq⟩ := ih
+    rw [(elementMinimum source).2.1] at tailEq
+    exact ⟨view :: views, .cons source rest, by simp only [List.map_cons, headEq, tailEq]⟩
+
+/-- Recover source views of materialized elements, all sharing the original
+counted cursor's backing bytes. -/
+theorem CountedSpec.unmaterialize {α β : Type}
+    {element : Cursor → α → Cursor → Prop} {represented : Cursor → β → Cursor → Prop}
+    {minimum : Nat} {cursor next : Cursor} {values : List β}
+    (wire : CountedSpec represented cursor values next) (materialize : ByteArray → α → β)
+    (elementMinimum : ElementMinimum minimum element)
+    (recover : ∀ {c n value}, represented c value n →
+      ∃ view, element c view n ∧ materialize c.bytes view = value) :
+    ∃ views, CountedSpec element cursor views next ∧ views.map (materialize cursor.bytes) = values := by
+  obtain ⟨count, _, field, _, steps⟩ := wire
+  obtain ⟨width, canonical, consumed⟩ := field
+  obtain ⟨views, framed, same⟩ := steps.unmaterialize materialize elementMinimum recover
+  rw [consumed.bytes_eq] at same
+  exact ⟨views, ⟨count, _, ⟨width, canonical, consumed⟩, framed.length_eq, framed⟩, same⟩
+
+/-- The canonical count occupies its actual minimal width. -/
+theorem CompactSize64Spec.position_eq_width {cursor next : Cursor} {value : Nat}
+    (field : CompactSize64Spec cursor value next) :
+    next.position = cursor.position + compactSizeWidth value := by
+  obtain ⟨width, canonical, consumed⟩ := field
+  rw [consumed.position_eq, canonical.1]
+
+/-- A length-prefixed opaque field occupies the actual count width and payload length. -/
+theorem VarBytesSpec.position_eq_width {cursor next : Cursor} {span : Span}
+    (field : VarBytesSpec cursor span next) :
+    next.position = cursor.position + compactSizeWidth span.length + span.length := by
+  obtain ⟨_, _, count, bytes⟩ := field
+  rw [bytes.1.position_eq, count.position_eq_width, bytesSpec_length bytes]
+
+/-- Sum the independent widths of a canonically counted ordered field. -/
+theorem CountedSpec.position_eq_width {α : Type} {element : Cursor → α → Cursor → Prop}
+    {cursor next : Cursor} {values : List α} (wire : CountedSpec element cursor values next)
+    (width : α → Nat)
+    (entryWidth : ∀ {c n x}, element c x n → n.position = c.position + width x) :
+    next.position = cursor.position + compactSizeWidth values.length + (values.map width).sum := by
+  have extent {count : Nat} {c n : Cursor} {items : List α}
+      (steps : Steps element count c items n) :
+      n.position = c.position + (items.map width).sum := by
+    induction steps with
+    | nil => simp
+    | cons first _ rest =>
+      simp only [List.map_cons, List.sum_cons, rest, entryWidth first, Nat.add_assoc]
+  obtain ⟨count, _, field, len, steps⟩ := wire
+  rw [extent steps, field.position_eq_width, len]
+
 end Zcash.Encoding.Fields

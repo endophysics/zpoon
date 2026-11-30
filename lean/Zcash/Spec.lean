@@ -38,6 +38,7 @@ import Zcash.Validation.Offline.Contracts
 import Zcash.Validation.Offline.Spec
 import Zcash.Validation.Seeded.Spec
 import Zcash.Chain.Seeded.Spec
+import Zcash.Pools.Sprout.Wire.Spec
 
 /-! Pure semantic vocabulary and relations. Neither executable validation nor
 worker transport is imported by this entry point. -/

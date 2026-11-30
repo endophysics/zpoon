@@ -23,6 +23,8 @@ import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs
 import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs
+import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
 
 /-! Kernel-checked domain and composed claims. The native assumptions are
 explicit in the statements; ordinary imports print no diagnostics. -/

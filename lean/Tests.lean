@@ -9,6 +9,7 @@ import Tests.WireV1Block
 import Tests.WireV1BlockProjection
 import Tests.WireHeaderCoupled
 import Tests.WireV1BlockCoupled
+import Tests.WireSproutAmountAndProofPrefix
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
