@@ -15,6 +15,8 @@ import Zcash.Block.V1.Spec
 import Zcash.Block.Legacy.Spec
 import Zcash.Transaction.Spec
 import Zcash.Transaction.VersionWord.Spec
+import Zcash.Transaction.Envelope.Spec
+import Zcash.Transaction.JoinSplitAuthorization.Spec
 import Zcash.Transaction.Transparent.Wire.Spec
 import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.EffectiveV2.Spec

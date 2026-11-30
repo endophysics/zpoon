@@ -3,6 +3,7 @@ import Zcash.Encoding.Fields.CompositionProofs
 import Zcash.Encoding.Words.Proofs
 import Zcash.Pools.Sprout.Wire.Proofs
 import Zcash.Transaction.EffectiveV2.Exec
+import Zcash.Transaction.JoinSplitAuthorization.Proofs
 import Zcash.Transaction.Transparent.Wire.Proofs
 import Zcash.Transaction.VersionWord.Proofs
 
@@ -10,6 +11,7 @@ namespace Zcash.Transaction.EffectiveV2
 
 open Zcash.Encoding.Fields
 open Zcash.Encoding
+open JoinSplitAuthorization
 
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure
 
@@ -42,74 +44,6 @@ theorem ViewWireSpec.selected {cursor next : Cursor} {view : View}
       afterJoinSplits, versionSpec, selectedSpec, inputSpec, outputSpec, lockTimeSpec,
       joinSplitsSpec, authorizationSpec⟩
   exact selectedSpec
-
-/-- The authorization reader is equivalent to the independently ordered two
-fixed-width source ranges. -/
-theorem readAuthorization_iff (cursor : Cursor) (authorization : AuthorizationView)
-    (next : Cursor) :
-    readAuthorization cursor = .ok (authorization, next) ↔
-      AuthorizationWireSpec cursor authorization next := by
-  constructor
-  · intro decoded
-    cases publicKeyDecoded : readBytes 32 cursor with
-    | error error => simp [readAuthorization, publicKeyDecoded] at decoded
-    | ok publicKeyResult =>
-      rcases publicKeyResult with ⟨publicKey, afterPublicKey⟩
-      cases signatureDecoded : readBytes 64 afterPublicKey with
-      | error error =>
-        simp [readAuthorization, publicKeyDecoded, signatureDecoded] at decoded
-      | ok signatureResult =>
-        rcases signatureResult with ⟨signature, afterSignature⟩
-        have result :
-            (({ publicKey, signature } : AuthorizationView), afterSignature) =
-              (authorization, next) := by
-          simpa [readAuthorization, publicKeyDecoded, signatureDecoded] using decoded
-        obtain ⟨authorizationEq, nextEq⟩ := Prod.mk.inj result
-        subst authorization
-        subst next
-        exact ⟨afterPublicKey,
-          (readBytes_iff 32 cursor publicKey afterPublicKey).mp publicKeyDecoded,
-          (readBytes_iff 64 afterPublicKey signature afterSignature).mp signatureDecoded⟩
-  · rintro ⟨afterPublicKey, publicKeySpec, signatureSpec⟩
-    have publicKeyDecoded : readBytes 32 cursor = .ok (authorization.publicKey, afterPublicKey) :=
-      (readBytes_iff 32 cursor authorization.publicKey afterPublicKey).mpr publicKeySpec
-    have signatureDecoded : readBytes 64 afterPublicKey = .ok (authorization.signature, next) :=
-      (readBytes_iff 64 afterPublicKey authorization.signature next).mpr signatureSpec
-    cases authorization
-    simp [readAuthorization, publicKeyDecoded, signatureDecoded]
-
-/-- A conditional authorization source grammar has the same 96-byte lower
-bound in its nonempty branch, and consumes no bytes in its empty branch. -/
-theorem authorizationOption_advances {cursor next : Cursor}
-    {joinSplits : List Pools.Sprout.Wire.View} {authorization : Option AuthorizationView}
-    (valid : cursor.Valid)
-    (specified : AuthorizationOptionWireSpec cursor joinSplits authorization next) :
-    cursor.AdvancesAtLeast next (if joinSplits.isEmpty then 0 else 96) := by
-  cases joinSplits with
-  | nil =>
-    cases authorization <;> simp [AuthorizationOptionWireSpec] at specified ⊢
-    subst next
-    exact ⟨valid, rfl, rfl, by omega, valid.1⟩
-  | cons head tail =>
-    cases authorization with
-    | none => simp [AuthorizationOptionWireSpec] at specified
-    | some authorization =>
-      rcases specified with ⟨afterPublicKey, publicKeySpec, signatureSpec⟩
-      have consumed := Cursor.Consumes.compose publicKeySpec.1 signatureSpec.1
-      refine ⟨consumed.1, consumed.bytes_eq, consumed.limit_eq, ?_, consumed.2.2⟩
-      change cursor.position + 96 ≤ next.position
-      rw [consumed.position_eq]
-      omega
-
-
-/-- The independent conditional-tail grammar makes authorization presence
-equivalent to a nonempty JoinSplit vector. -/
-theorem AuthorizationOptionWireSpec.present_iff_nonempty {cursor next : Cursor}
-    {joinSplits : List Pools.Sprout.Wire.View} {authorization : Option AuthorizationView}
-    (specified : AuthorizationOptionWireSpec cursor joinSplits authorization next) :
-    authorization.isSome ↔ joinSplits ≠ [] := by
-  cases joinSplits <;> cases authorization <;>
-    simp [AuthorizationOptionWireSpec] at specified ⊢
 
 /-- The complete grammar binds the lossless original version word to the
 leading four source bytes and exposes the effective-V2 selector separately. -/
@@ -174,87 +108,40 @@ theorem decodeSelected_sound (budget : Budget) (cursor : Cursor) (version : Vers
                 joinsDecoded, liftFieldError] at decoded
           | ok joinResult =>
             rcases joinResult with ⟨joinSplits, afterJoinSplits⟩
-            cases empty : joinSplits.isEmpty with
-            | true =>
-              have joinSplitsEmpty : joinSplits = [] := by
-                cases joinSplits <;> simp_all
-              subst joinSplits
+            cases authorizationDecoded : readAuthorizationOption joinSplits afterJoinSplits with
+            | error error =>
+              cases error <;>
+                simp [decodeSelected, selected, inputsDecoded, outputsDecoded, lockTimeDecoded,
+                  joinsDecoded, authorizationDecoded, liftFieldError] at decoded
+            | ok result =>
+              rcases result with ⟨authorization, afterAuthorization⟩
               let parsed : View :=
-                { cursor, span := { start := cursor.position, stop := afterJoinSplits.position },
-                  version, inputs, outputs, lockTime, joinSplits := [], authorization := none }
-              have result : (parsed, afterJoinSplits) = (view, next) := by
+                { cursor, span := { start := cursor.position, stop := afterAuthorization.position },
+                  version, inputs, outputs, lockTime, joinSplits, authorization }
+              have same : (parsed, afterAuthorization) = (view, next) := by
                 simpa [parsed, decodeSelected, selected, inputsDecoded, outputsDecoded,
-                  lockTimeDecoded, joinsDecoded, empty, liftFieldError] using decoded
-              obtain ⟨viewEq, nextEq⟩ := Prod.mk.inj result
+                  lockTimeDecoded, joinsDecoded, authorizationDecoded, liftFieldError] using decoded
+              obtain ⟨viewEq, nextEq⟩ := Prod.mk.inj same
               subst view
               subst next
               have inputSound :=
                 readCounted_sound 41 budget.inputs Transparent.Wire.readInput
-                  Transparent.Wire.InputWireSpec
-                  (fun before value after => Transparent.Wire.readInput_iff before value after)
+                  Transparent.Wire.InputWireSpec Transparent.Wire.readInput_iff
                   afterVersion inputs afterInputs inputsDecoded
               have outputSound :=
                 readCounted_sound 9 budget.outputs Transparent.Wire.readOutput
-                  Transparent.Wire.OutputWireSpec
-                  (fun before value after => Transparent.Wire.readOutput_iff before value after)
+                  Transparent.Wire.OutputWireSpec Transparent.Wire.readOutput_iff
                   afterInputs outputs afterOutputs outputsDecoded
               have joinsSound :=
                 readCounted_sound 1802 budget.joinSplits Pools.Sprout.Wire.read
-                  Pools.Sprout.Wire.ViewWireSpec
-                  (fun before value after => Zcash.Pools.Sprout.Wire.read_iff before value after)
-                  afterLockTime [] afterJoinSplits joinsDecoded
+                  Pools.Sprout.Wire.ViewWireSpec Pools.Sprout.Wire.read_iff
+                  afterLockTime joinSplits afterJoinSplits joinsDecoded
               refine ⟨?_, inputSound.2, outputSound.2, joinsSound.2⟩
-              refine ⟨rfl, rfl, rfl, afterVersion, afterInputs, afterOutputs, afterLockTime,
+              exact ⟨rfl, rfl, rfl, afterVersion, afterInputs, afterOutputs, afterLockTime,
                 afterJoinSplits, versionSpec, (selectsEffectiveV2_iff version).mp selected,
                 inputSound.1, outputSound.1,
                 (Words.readUInt32_iff afterOutputs lockTime afterLockTime).mp lockTimeDecoded,
-                joinsSound.1, rfl⟩
-            | false =>
-              cases authorizationDecoded : readAuthorization afterJoinSplits with
-              | error error =>
-                cases error <;>
-                  simp [decodeSelected, selected, inputsDecoded, outputsDecoded, lockTimeDecoded,
-                    joinsDecoded, empty, authorizationDecoded, liftFieldError] at decoded
-              | ok authorizationResult =>
-                rcases authorizationResult with ⟨authorization, afterAuthorization⟩
-                let parsed : View :=
-                  { cursor, span := { start := cursor.position, stop := afterAuthorization.position },
-                    version, inputs, outputs, lockTime, joinSplits, authorization := some authorization }
-                have result : (parsed, afterAuthorization) = (view, next) := by
-                  simpa [parsed, decodeSelected, selected, inputsDecoded, outputsDecoded,
-                    lockTimeDecoded, joinsDecoded, empty, authorizationDecoded, liftFieldError] using decoded
-                obtain ⟨viewEq, nextEq⟩ := Prod.mk.inj result
-                subst view
-                subst next
-                have joinSplitsNonempty : joinSplits ≠ [] := by
-                  intro joinSplitsEmpty
-                  simp [joinSplitsEmpty] at empty
-                have inputSound :=
-                  readCounted_sound 41 budget.inputs Transparent.Wire.readInput
-                    Transparent.Wire.InputWireSpec
-                    (fun before value after => Transparent.Wire.readInput_iff before value after)
-                    afterVersion inputs afterInputs inputsDecoded
-                have outputSound :=
-                  readCounted_sound 9 budget.outputs Transparent.Wire.readOutput
-                    Transparent.Wire.OutputWireSpec
-                    (fun before value after => Transparent.Wire.readOutput_iff before value after)
-                    afterInputs outputs afterOutputs outputsDecoded
-                have joinsSound :=
-                  readCounted_sound 1802 budget.joinSplits Pools.Sprout.Wire.read
-                    Pools.Sprout.Wire.ViewWireSpec
-                    (fun before value after => Zcash.Pools.Sprout.Wire.read_iff before value after)
-                    afterLockTime joinSplits afterJoinSplits joinsDecoded
-                refine ⟨?_, inputSound.2, outputSound.2, joinsSound.2⟩
-                refine ⟨rfl, rfl, rfl, afterVersion, afterInputs, afterOutputs, afterLockTime,
-                  afterJoinSplits, versionSpec, (selectsEffectiveV2_iff version).mp selected,
-                  inputSound.1, outputSound.1,
-                  (Words.readUInt32_iff afterOutputs lockTime afterLockTime).mp lockTimeDecoded,
-                  joinsSound.1, ?_⟩
-                cases joinSplits with
-                | nil => contradiction
-                | cons head tail =>
-                  exact (readAuthorization_iff afterJoinSplits authorization afterAuthorization).mp
-                    authorizationDecoded
+                joinsSound.1, (readAuthorizationOption_iff _ _ _ _).mp authorizationDecoded⟩
 
 /-- An independently specified selected body is executable under any adequate
 explicit budget. -/
@@ -309,23 +196,11 @@ theorem decodeSelected_complete (budget : Budget) (cursor : Cursor) (version : V
       (fun before value after => Zcash.Pools.Sprout.Wire.read_iff before value after) (by omega)
       Zcash.Pools.Sprout.Wire.elementMinimum afterLockTime joinSplits afterJoinSplits joinSplitsBudget).mpr
       joinSplitsSpec
-  cases joinSplits with
-  | nil =>
-    cases authorization with
-    | none =>
-      simp [AuthorizationOptionWireSpec] at authorizationSpec
-      subst next
-      simp [decodeSelected, selected, inputsDecoded, outputsDecoded, lockTimeDecoded,
-        joinSplitsDecoded, liftFieldError]
-    | some authorization => simp [AuthorizationOptionWireSpec] at authorizationSpec
-  | cons joinSplit joinSplits =>
-    cases authorization with
-    | none => simp [AuthorizationOptionWireSpec] at authorizationSpec
-    | some authorization =>
-      have authorizationDecoded : readAuthorization afterJoinSplits = .ok (authorization, next) :=
-        (readAuthorization_iff afterJoinSplits authorization next).mpr authorizationSpec
-      simp [decodeSelected, selected, inputsDecoded, outputsDecoded, lockTimeDecoded,
-        joinSplitsDecoded, authorizationDecoded, liftFieldError]
+  have authorizationDecoded :=
+    (readAuthorizationOption_iff _ _ _ _).mpr authorizationSpec
+  simp [decodeSelected, selected, inputsDecoded, outputsDecoded, lockTimeDecoded,
+    joinSplitsDecoded, authorizationDecoded, liftFieldError]
+
 /-- Parsing the version once and passing its selected result to `decodeSelected`
 is definitionally the same body parse as the public prefix decoder. -/
 theorem decodeSelected_eq_decodePrefixWithBudget (budget : Budget) (cursor afterVersion : Cursor)

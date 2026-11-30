@@ -3,15 +3,7 @@ import Zcash.Transaction.EffectiveV2.Proofs
 namespace Zcash.Transaction.EffectiveV2
 
 open Zcash.Encoding.Fields
-
-private theorem AuthorizationOptionWireSpec.position_eq {cursor next : Cursor}
-    {joins : List Zcash.Pools.Sprout.Wire.View} {tail : Option AuthorizationView}
-    (wire : AuthorizationOptionWireSpec cursor joins tail next) :
-    next.position = cursor.position + (if joins.isEmpty then 0 else 96) := by
-  cases joins <;> cases tail <;> simp [AuthorizationOptionWireSpec] at wire ⊢
-  · exact congrArg Cursor.position wire
-  · obtain ⟨_, key, signature⟩ := wire
-    rw [signature.1.position_eq, key.1.position_eq]
+open JoinSplitAuthorization
 
 private theorem sum_fixed {α : Type} (items : List α) (length : Nat) :
     (items.map (fun _ => length)).sum = items.length * length := by

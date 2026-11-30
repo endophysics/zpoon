@@ -104,7 +104,7 @@ private def joinSplitJsons (bytes : ByteArray) : Nat → List Zcash.Pools.Sprout
   | index, joinSplit :: joinSplits => joinSplitJson bytes index joinSplit :: joinSplitJsons bytes (index + 1) joinSplits
 
 private def authorizationJson (bytes : ByteArray)
-    (authorization : Option Zcash.Transaction.EffectiveV2.AuthorizationView) : Json :=
+    (authorization : Option Zcash.Transaction.JoinSplitAuthorization.AuthorizationView) : Json :=
   match authorization with
   | none => Json.mkObj [("present", toJson false), ("publicKey", Json.null), ("signatureWireHex", Json.null)]
   | some authorization =>

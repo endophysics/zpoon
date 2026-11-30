@@ -2,6 +2,7 @@ import Zcash.Encoding.Fields.CompositionExec
 import Zcash.Encoding.Words.Exec
 import Zcash.Pools.Sprout.Wire.Exec
 import Zcash.Transaction.EffectiveV2.Spec
+import Zcash.Transaction.JoinSplitAuthorization.Exec
 import Zcash.Transaction.Transparent.Wire.Exec
 import Zcash.Transaction.VersionWord.Exec
 
@@ -9,6 +10,7 @@ namespace Zcash.Transaction.EffectiveV2
 
 open Zcash.Encoding
 open Zcash.Encoding.Fields
+open JoinSplitAuthorization
 
 /-- Executable form of the unflagged raw-word effective-V2 selector. -/
 def selectsEffectiveV2 (word : VersionWord.Word) : Bool :=
@@ -20,13 +22,6 @@ def liftFieldError {α : Type} : Except DecodeError α → Except Error α
   | .ok value => .ok value
   | .error .resourceRefused => .error .resourceRefused
   | .error error => .error (.malformed error)
-
-/-- Read the transaction-level JoinSplit authorization tail as exact source
-ranges; no authorization is read by the zero-JoinSplit branch. -/
-def readAuthorization (cursor : Cursor) : Except DecodeError (AuthorizationView × Cursor) := do
-  let (publicKey, afterPublicKey) ← readBytes 32 cursor
-  let (signature, next) ← readBytes 64 afterPublicKey
-  pure ({ publicKey, signature }, next)
 
 /-- Continue after a successful `VersionWord.read cursor`, using its word
 and successor cursor unchanged. The caller establishes that handoff, and
@@ -42,12 +37,7 @@ def decodeSelected (budget : Budget) (cursor : Cursor) (version : VersionWord.Wo
   let (lockTime, afterLockTime) ← liftFieldError (Words.readUInt32 afterOutputs)
   let (joinSplits, afterJoinSplits) ←
     liftFieldError (readCounted 1802 budget.joinSplits Pools.Sprout.Wire.read afterLockTime)
-  let (authorization, next) ←
-    if joinSplits.isEmpty then
-      pure (none, afterJoinSplits)
-    else
-      let (tail, afterTail) ← liftFieldError (readAuthorization afterJoinSplits)
-      pure (some tail, afterTail)
+  let (authorization, next) ← liftFieldError (readAuthorizationOption joinSplits afterJoinSplits)
   let view : View :=
     { cursor
       span := { start := cursor.position, stop := next.position }
@@ -81,15 +71,6 @@ def decodeExactWithBudget (budget : Budget) (cursor : Cursor) : Except Error Vie
 /-- Decode exactly one effective-V2 transaction in its whole bounded view. -/
 def decodeExact (cursor : Cursor) : Except Error View :=
   decodeExactWithBudget (Budget.forCursor cursor) cursor
-
-/-- Append an authorization tail without altering already-written bytes. -/
-def appendAuthorization (out : ByteArray) (authorization : AuthorizationValue) : ByteArray :=
-  (out.fastAppend authorization.publicKey).fastAppend authorization.signature
-
-/-- Append the transaction-wide tail when its checked value supplies one. -/
-def appendAuthorizationOption (out : ByteArray) : Option AuthorizationValue → ByteArray
-  | none => out
-  | some authorization => appendAuthorization out authorization
 
 /-- Append a complete effective-V2 value in BCTV14 legacy field order.  The
 checked `encode` entry point enforces all representation-domain conditions. -/

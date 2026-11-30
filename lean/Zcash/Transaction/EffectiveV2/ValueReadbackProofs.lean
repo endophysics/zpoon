@@ -6,13 +6,7 @@ namespace Zcash.Transaction.EffectiveV2
 
 open Zcash.Encoding
 open Zcash.Encoding.Fields
-
-/-- A materialized authorization together with the exact source view that
-materializes it. -/
-def AuthorizationValueWireSpec (cursor : Cursor) (authorization : AuthorizationValue)
-    (next : Cursor) : Prop :=
-  ∃ source : AuthorizationView, AuthorizationWireSpec cursor source next ∧
-    source.materialize cursor.bytes = authorization
+open JoinSplitAuthorization
 
 /-- Materializing every source range in a complete grammar instance produces a
 value accepted by the checked effective-V2 encoder. -/
@@ -103,102 +97,6 @@ theorem ViewWireSpec.encode_original {cursor next : Cursor} {view : View}
   refine (encode_eq_some_iff _ _).mpr ⟨specified.materialize_wellFormed, ?_⟩
   simpa only [Span.extract, View.bytes, specified.1, specified.2.1, specified.2.2.1] using
     specified.append_reconstruct
-
-/-- A representation-domain-valid authorization writer has its independent
-source grammar in arbitrary leading and trailing bytes. -/
-theorem appendAuthorization_value_spec_with_suffix (leading suffix : ByteArray)
-    (authorization : AuthorizationValue) (wellFormed : authorization.WellFormed) :
-    AuthorizationValueWireSpec
-      { bytes := leading ++ appendAuthorization ByteArray.empty authorization ++ suffix
-        position := leading.size
-        limit := (leading ++ appendAuthorization ByteArray.empty authorization ++ suffix).size }
-      authorization
-      { bytes := leading ++ appendAuthorization ByteArray.empty authorization ++ suffix
-        position := leading.size + (appendAuthorization ByteArray.empty authorization).size
-        limit := (leading ++ appendAuthorization ByteArray.empty authorization ++ suffix).size } := by
-  rcases wellFormed with ⟨publicKeySize, signatureSize⟩
-  let bytes := leading ++ appendAuthorization ByteArray.empty authorization ++ suffix
-  let start : Cursor := { bytes, position := leading.size, limit := bytes.size }
-  let afterPublicKey : Cursor :=
-    { bytes, position := (appendBytes leading authorization.publicKey).size, limit := bytes.size }
-  let next : Cursor :=
-    { bytes, position := leading.size + (appendAuthorization ByteArray.empty authorization).size,
-      limit := bytes.size }
-  let source : AuthorizationView :=
-    { publicKey := { start := leading.size, stop := afterPublicKey.position }
-      signature := { start := afterPublicKey.position, stop := next.position } }
-  have publicKeySpecRaw :=
-    appendBytes_spec_with_suffix leading authorization.publicKey (authorization.signature ++ suffix)
-  have signatureSpecRaw :=
-    appendBytes_spec_with_suffix (appendBytes leading authorization.publicKey) authorization.signature suffix
-  have publicKeySpec : BytesSpec 32 start source.publicKey afterPublicKey := by
-    simpa [bytes, start, afterPublicKey, source, appendAuthorization, appendBytes,
-      ByteArray.fastAppend_eq, ByteArray.append_assoc, Nat.add_assoc, publicKeySize] using publicKeySpecRaw
-  have signatureSpec : BytesSpec 64 afterPublicKey source.signature next := by
-    simpa [bytes, afterPublicKey, next, source, appendAuthorization, appendBytes,
-      ByteArray.fastAppend_eq, ByteArray.append_assoc, Nat.add_assoc, signatureSize] using signatureSpecRaw
-  have publicKeyExtract : source.publicKey.extract bytes = authorization.publicKey := by
-    have split := ByteArray.extract_append_size_add
-      (a := leading) (b := authorization.publicKey ++ authorization.signature ++ suffix)
-      (i := 0) (j := authorization.publicKey.size)
-    calc
-      source.publicKey.extract bytes =
-          (authorization.publicKey ++ authorization.signature ++ suffix).extract 0
-            authorization.publicKey.size := by
-        simpa [Span.extract, bytes, source, afterPublicKey, appendAuthorization, appendBytes,
-          ByteArray.fastAppend_eq, ByteArray.append_assoc] using split
-      _ = authorization.publicKey := by
-        simpa [ByteArray.append_assoc] using
-          ByteArray.extract_append_eq_left (a := authorization.publicKey)
-            (b := authorization.signature ++ suffix) rfl
-  have signatureExtract : source.signature.extract bytes = authorization.signature := by
-    have split := ByteArray.extract_append_size_add
-      (a := leading ++ authorization.publicKey) (b := authorization.signature ++ suffix)
-      (i := 0) (j := authorization.signature.size)
-    calc
-      source.signature.extract bytes =
-          (authorization.signature ++ suffix).extract 0 authorization.signature.size := by
-        simpa [Span.extract, bytes, source, afterPublicKey, next, appendAuthorization, appendBytes,
-          ByteArray.fastAppend_eq, ByteArray.append_assoc, Nat.add_assoc] using split
-      _ = authorization.signature :=
-        ByteArray.extract_append_eq_left (a := authorization.signature) (b := suffix) rfl
-  change AuthorizationValueWireSpec start authorization next
-  refine ⟨source, ⟨afterPublicKey, publicKeySpec, signatureSpec⟩, ?_⟩
-  change AuthorizationValue.mk (source.publicKey.extract bytes)
-    (source.signature.extract bytes) = authorization
-  cases authorization
-  simp_all
-
-private theorem appendAuthorizationOption_views (leading suffix : ByteArray)
-    (joinSplits : List Pools.Sprout.Wire.View) (authorization : Option AuthorizationValue)
-    (valid : AuthorizationWellFormed joinSplits authorization) :
-    let written := appendAuthorizationOption leading authorization
-    let bytes := written ++ suffix
-    ∃ tail, AuthorizationOptionWireSpec ⟨bytes, leading.size, bytes.size⟩ joinSplits tail
-        ⟨bytes, written.size, bytes.size⟩ ∧
-      tail.map (AuthorizationView.materialize bytes) = authorization := by
-  cases joinSplits with
-  | nil =>
-    cases authorization with
-    | none => exact ⟨none, rfl, rfl⟩
-    | some _ => exact False.elim valid
-  | cons _ _ =>
-    cases authorization with
-    | none => exact False.elim valid
-    | some tail =>
-      obtain ⟨view, wire, same⟩ := appendAuthorization_value_spec_with_suffix leading suffix tail valid
-      refine ⟨some view, ?_, ?_⟩
-      · simpa only [AuthorizationOptionWireSpec, appendAuthorizationOption,
-          appendAuthorization_prefix leading tail, ByteArray.size_append] using wire
-      · simpa only [Option.map, appendAuthorizationOption, appendAuthorization_prefix leading tail] using
-          congrArg some same
-
-private theorem appendAuthorizationOption_prefix (leading : ByteArray) (authorization : Option AuthorizationValue) :
-    appendAuthorizationOption leading authorization =
-      leading ++ appendAuthorizationOption ByteArray.empty authorization := by
-  cases authorization with
-  | none => exact ByteArray.append_empty.symm
-  | some tail => exact appendAuthorization_prefix leading tail
 
 open Transparent.Wire in
 /-- A checked value has its independent wire grammar at its exact appended

@@ -12,6 +12,7 @@ import Tests.WireV1BlockCoupled
 import Tests.WireSproutCoupled
 import Tests.WireSproutAmountAndProofPrefix
 import Tests.WireEffectiveV2
+import Tests.WireEnvelope
 import Tests.WireEffectiveV2Coupled
 import Tests.WireLegacy
 import Tests.WireLegacyBlock

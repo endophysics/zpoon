@@ -906,21 +906,20 @@ where
                                        ("publicValues = some (4660, 22136)",))),
     Operator("effective-v2-coupled-unconditional-auth", "transparent", "coupled-source-execution", "wire",
              "fixed_zero_count_endpoint", (
-        Edit("Zcash/Transaction/EffectiveV2/Spec.lean", "def AuthorizationOptionWireSpec (",
+        Edit("Zcash/Transaction/JoinSplitAuthorization/Spec.lean", "def AuthorizationOptionWireSpec (",
              "  | [], none => next = cursor\n"
              "  | _ :: _, some tail => AuthorizationWireSpec cursor tail next\n"
              "  | _, _ => False\n",
              "  | [], some tail | _ :: _, some tail => AuthorizationWireSpec cursor tail next\n"
              "  | _, none => False\n"),
-        Edit("Zcash/Transaction/EffectiveV2/Exec.lean", "def decodeSelected (",
-             "  let (authorization, next) ←\n"
-             "    if joinSplits.isEmpty then\n"
-             "      pure (none, afterJoinSplits)\n"
-             "    else\n"
-             "      let (tail, afterTail) ← liftFieldError (readAuthorization afterJoinSplits)\n"
-             "      pure (some tail, afterTail)\n",
-             "  let (tail, next) ← liftFieldError (readAuthorization afterJoinSplits)\n"
-             "  let authorization := some tail\n"),),
+        Edit("Zcash/Transaction/JoinSplitAuthorization/Exec.lean", "def readAuthorizationOption (",
+             "  if joinSplits.isEmpty then\n"
+             "    pure (none, cursor)\n"
+             "  else\n"
+             "    let (tail, next) ← readAuthorization cursor\n"
+             "    pure (some tail, next)\n",
+             "  let (tail, next) ← readAuthorization cursor\n"
+             "  pure (some tail, next)\n"),),
         proof="Tests.WireEffectiveV2Coupled", proof_only=True,
         source_obligation="obligation:transaction:effective-v2-wire",
         proof_rejection=ProofRejection("fixed_zero_count_endpoint", "Tests/WireEffectiveV2Coupled.lean:17:",

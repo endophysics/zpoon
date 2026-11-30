@@ -6,78 +6,7 @@ namespace Zcash.Transaction.EffectiveV2
 
 open Zcash.Encoding
 open Zcash.Encoding.Fields
-
-/-- Appending an authorization tail preserves every supplied output byte. -/
-theorem appendAuthorization_prefix (out : ByteArray) (authorization : AuthorizationValue) :
-    appendAuthorization out authorization = out ++ appendAuthorization ByteArray.empty authorization := by
-  simp [appendAuthorization, ByteArray.fastAppend_eq, ByteArray.append_assoc]
-
-/-- A specified authorization materializes to its fixed protocol widths. -/
-theorem AuthorizationWireSpec.materialize_sizes {cursor next : Cursor}
-    {authorization : AuthorizationView}
-    (specified : AuthorizationWireSpec cursor authorization next) :
-    (AuthorizationView.materialize cursor.bytes authorization).publicKey.size = 32 ∧
-      (AuthorizationView.materialize cursor.bytes authorization).signature.size = 64 := by
-  rcases specified with ⟨afterPublicKey, publicKeySpec, signatureSpec⟩
-  have publicKeyValid := bytesSpec_span_valid publicKeySpec
-  have signatureValid := bytesSpec_span_valid signatureSpec
-  have afterPublicKeyBytes : afterPublicKey.bytes = cursor.bytes := publicKeySpec.1.bytes_eq
-  constructor
-  · change (authorization.publicKey.extract cursor.bytes).size = 32
-    rw [Span.extract_size publicKeyValid]
-    exact bytesSpec_length publicKeySpec
-  · change (authorization.signature.extract cursor.bytes).size = 64
-    rw [← afterPublicKeyBytes]
-    rw [Span.extract_size signatureValid]
-    exact bytesSpec_length signatureSpec
-
-/-- Re-encoding a specified authorization tail reproduces its exact original
-source interval, including both public key and signature bytes. -/
-theorem AuthorizationWireSpec.append_reconstruct {cursor next : Cursor}
-    {authorization : AuthorizationView}
-    (specified : AuthorizationWireSpec cursor authorization next) :
-    appendAuthorization ByteArray.empty (AuthorizationView.materialize cursor.bytes authorization) =
-      cursor.bytes.extract cursor.position next.position := by
-  rcases specified with ⟨afterPublicKey, publicKeySpec, signatureSpec⟩
-  have afterPublicKeyBytes : afterPublicKey.bytes = cursor.bytes := publicKeySpec.1.bytes_eq
-  have publicKeyExtract := bytesSpec_extract publicKeySpec
-  have signatureExtract :
-      authorization.signature.extract cursor.bytes =
-        cursor.bytes.extract afterPublicKey.position next.position := by
-    simpa only [afterPublicKeyBytes] using bytesSpec_extract signatureSpec
-  have publicKeyOrder : cursor.position ≤ afterPublicKey.position := by
-    rw [publicKeySpec.1.position_eq]
-    omega
-  have signatureOrder : afterPublicKey.position ≤ next.position := by
-    rw [signatureSpec.1.position_eq]
-    omega
-  have sourceSplit :
-      cursor.bytes.extract cursor.position next.position =
-        cursor.bytes.extract cursor.position afterPublicKey.position ++
-          cursor.bytes.extract afterPublicKey.position next.position :=
-    ByteArray.extract_eq_extract_append_extract afterPublicKey.position publicKeyOrder signatureOrder
-  calc
-    appendAuthorization ByteArray.empty (AuthorizationView.materialize cursor.bytes authorization) =
-        authorization.publicKey.extract cursor.bytes ++ authorization.signature.extract cursor.bytes := by
-      simp [appendAuthorization, AuthorizationView.materialize, ByteArray.fastAppend_eq]
-    _ = cursor.bytes.extract cursor.position afterPublicKey.position ++
-          cursor.bytes.extract afterPublicKey.position next.position := by
-      rw [publicKeyExtract, signatureExtract]
-    _ = cursor.bytes.extract cursor.position next.position := sourceSplit.symm
-
-/-- The optional writer consumes exactly the independently specified tail. -/
-private theorem appendAuthorizationOption_reconstruct (out base : ByteArray)
-    {cursor next : Cursor} {joinSplits : List Pools.Sprout.Wire.View}
-    {authorization : Option AuthorizationView}
-    (bytes : cursor.bytes = base)
-    (specified : AuthorizationOptionWireSpec cursor joinSplits authorization next) :
-    appendAuthorizationOption out (authorization.map (AuthorizationView.materialize base)) =
-      out ++ cursor.bytes.extract cursor.position next.position := by
-  subst base
-  cases joinSplits <;> cases authorization <;> simp [AuthorizationOptionWireSpec] at specified
-  · subst next
-    simp [appendAuthorizationOption]
-  · simp only [Option.map, appendAuthorizationOption, appendAuthorization_prefix out, specified.append_reconstruct]
+open JoinSplitAuthorization
 
 private theorem append_prepend {α : Type} (writer : ByteArray → α → ByteArray)
     (law : ∀ out value, writer out value = out ++ writer ByteArray.empty value)

@@ -10,6 +10,8 @@ import Zcash.Block.V1.Exec
 import Zcash.Block.Legacy.Exec
 import Zcash.Transaction.Exec
 import Zcash.Transaction.VersionWord.Exec
+import Zcash.Transaction.Envelope.Exec
+import Zcash.Transaction.JoinSplitAuthorization.Exec
 import Zcash.Transaction.Transparent.Wire.Exec
 import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.EffectiveV2.Exec

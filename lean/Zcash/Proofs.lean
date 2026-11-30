@@ -1,6 +1,8 @@
 import Zcash.Exec
 import Zcash.Transaction.Proofs
 import Zcash.Transaction.VersionWord.Proofs
+import Zcash.Transaction.Envelope.Proofs
+import Zcash.Transaction.JoinSplitAuthorization.Proofs
 import Zcash.Transaction.V1.SourceBytesProofs
 import Zcash.Transaction.V1.ValueReadbackProofs
 import Zcash.Transaction.V1.LocalityProofs
