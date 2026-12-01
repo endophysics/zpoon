@@ -146,6 +146,6 @@ theorem v4_identity_at
   simpa [Zcash.Validation.Historical.LegacyProjection.originalBytes,
     Zcash.Validation.Historical.SupportedBlockProjection.restrictedCursor,
     Zcash.Transaction.Supported.View.span, Zcash.Transaction.Supported.View.cursor,
-    Zcash.Encoding.Fields.Span.extract] using identity
+    Zcash.Encoding.Fields.Span.extract] using identity.2
 
 end Downstream.SaplingBlock

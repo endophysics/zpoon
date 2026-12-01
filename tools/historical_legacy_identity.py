@@ -304,7 +304,9 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
         require(isinstance(actual.get("trace"), list), f"transport {mode}: refusal omitted parsed trace")
         controls.append({"id": mode, "kind": kind, "code": code, "result": actual})
     too_large = {**_lean_block_request(case, 0), "job": 2 ** 64}
-    unsupported = (case["raw"][:case["headerSpan"][1]] + b"\x01" + bytes.fromhex("050000800a27a72600ff")).hex()
+    # A V6 envelope plus two sentinel bytes meets the block reader's minimum
+    # element width and reaches the unsupported-format branch without parsing a body.
+    unsupported = (case["raw"][:case["headerSpan"][1]] + b"\x01" + bytes.fromhex("0600008098b684d800ff")).hex()
     for name, request, kind, code in (
         ("job-limit", too_large, "resource", "jobLimit"),
         ("unsupported-representation", {"kind": "block", "job": 999, "bytes": unsupported}, "wire", "unsupported"),

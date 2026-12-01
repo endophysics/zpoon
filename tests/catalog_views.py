@@ -1232,7 +1232,7 @@ class CatalogViews(unittest.TestCase):
             "linux-supervisor", "mainnet-preflight-fixtures",
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
-            "v3-overwinter-sprout-component", "v4-sapling-component",
+            "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
             "historical-legacy-identity",
             "historical-v3-signature-digest",
             "historical-v4-signature-digest",

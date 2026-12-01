@@ -53,10 +53,11 @@ IMPLEMENTATION_EXPERIMENTS = {
     "replace-orchard-proof-prefix-with-formula": (
         ORCHARD / "Exec.lean", "  let (proofLength, afterProofLength) ← readCompactSize64 afterAnchor",
         "  let (_, afterProofLength) ← readCompactSize64 afterAnchor\n"
-        "  let proofLength := 2720 + 2272 * actionCount", ("proofExtentAndFlags",)),
+        "  let proofLength := 2720 + 2272 * actionCount",
+        ("proofExtentAndFlags", "disabledOrchardActionsRemain", "v5ReservedBitIsNotCrossAddress")),
     "normalize-orchard-reserved-flags": (
         ORCHARD / "Exec.lean", "flags := UInt8.ofNat rawFlags",
-        "flags := UInt8.ofNat (rawFlags % 4)", ("proofExtentAndFlags",)),
+        "flags := UInt8.ofNat (rawFlags % 4)", ("proofExtentAndFlags", "v5ReservedBitIsNotCrossAddress")),
     "project-different-anchor-at-later-spend": (
         SAPLING / "Spec.lean", "if index < view.spends.length then view.anchor else none",
         "if index == 0 then view.anchor else some (Zcash.Types.Hash32.zero, view.span)", ("indexedSaplingOrder",)),
