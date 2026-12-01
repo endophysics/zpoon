@@ -1,4 +1,5 @@
 import Zcash.Transaction.Supported.Spec
+import Zcash.Transaction.Identity.PreV5.Spec
 import Zcash.Validation.Historical.LegacyProjectionSpec
 
 namespace Zcash.Validation.Historical.SupportedProjection
@@ -15,19 +16,24 @@ def sourceJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Spr
   | .legacy view => Zcash.Validation.Historical.LegacyProjection.sourceJoinSplits view
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit
   | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.sourceFields
+  | .v5 _ => []
 
 /-- Retain Sprout public values using the named C++-compatible amount adapter. -/
 def nativeJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Sprout.JoinSplit
   | .legacy view => Zcash.Validation.Historical.LegacyProjection.nativeJoinSplits view
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit
   | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields
+  | .v5 _ => []
 
 
-/-- Common projection for every selected representation. Legacy and V3 supply
-their established empty Sapling components; V4 supplies its signed balance,
-ordered spends, and ordered commitments directly from the source view. -/
+/-- Common legacy-digest projection for every pre-V5 representation. Legacy
+and V3 supply their established empty Sapling components; V4 supplies its
+signed balance, ordered spends, and ordered commitments directly from the
+source view. -/
 def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor)
-    (view : Zcash.Transaction.Supported.View) (joinSplits : List Zcash.Pools.Sprout.JoinSplit)
+    (view : Zcash.Transaction.Supported.View)
+    (domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view)
+    (joinSplits : List Zcash.Pools.Sprout.JoinSplit)
     (bounded : view.outputs.length ≤ UInt32.size) : Transaction :=
   match view with
   | .legacy body =>
@@ -45,17 +51,20 @@ def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor)
           (body.spends.map fun spend => ⟨spend.anchor, spend.nullifier⟩)
           (body.saplingOutputs.map fun output => output.cmu)
           (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded)
+  | .v5 _ => False.elim domain
 
 /-- Historical fields with raw Sprout public values interpreted as unsigned
 source quantities.  This is independent of native record comparison. -/
 def sourceFields (digest : Digest) (cursor : Cursor) (view : Zcash.Transaction.Supported.View)
+    (domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view)
     (bounded : view.outputs.length ≤ UInt32.size) : Transaction :=
-  fieldsWithJoinSplits digest cursor view (sourceJoinSplits view) bounded
+  fieldsWithJoinSplits digest cursor view domain (sourceJoinSplits view) bounded
 
 /-- Historical fields with C++-compatible signed Sprout public amounts. -/
 def fields (digest : Digest) (cursor : Cursor) (view : Zcash.Transaction.Supported.View)
+    (domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view)
     (bounded : view.outputs.length ≤ UInt32.size) : Transaction :=
-  fieldsWithJoinSplits digest cursor view (nativeJoinSplits view) bounded
+  fieldsWithJoinSplits digest cursor view domain (nativeJoinSplits view) bounded
 
 /-- The source-money premise under which unsigned raw amounts and the named
 native-compatible amounts agree.  It is not imposed by parsing. -/
@@ -67,19 +76,22 @@ def AmountsWithin (maxMoney : Nat) : Zcash.Transaction.Supported.View → Prop
   | .v4 view =>
       ∀ joinSplit ∈ view.joinSplits,
         joinSplit.vpubOld.toNat ≤ maxMoney ∧ joinSplit.vpubNew.toNat ≤ maxMoney
+  | .v5 _ => True
 
 /-- Exact selected-format grammar and C++-compatible historical field
 interpretation for one supplied view. -/
 def DerivedFrom (digest : Digest) (cursor : Cursor) (tx : Transaction)
     (view : Zcash.Transaction.Supported.View) : Prop :=
-  Zcash.Transaction.Supported.ViewWireSpec cursor view { cursor with position := cursor.limit } ∧
-    ∃ bounded : view.outputs.length ≤ UInt32.size, tx = fields digest cursor view bounded
+  ∃ domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view,
+    Zcash.Transaction.Supported.ViewWireSpec cursor view { cursor with position := cursor.limit } ∧
+      ∃ bounded : view.outputs.length ≤ UInt32.size, tx = fields digest cursor view domain bounded
 
 /-- Exact selected-format grammar and unsigned-source historical interpretation. -/
 def SourceAmountDerivedFrom (digest : Digest) (cursor : Cursor) (tx : Transaction)
     (view : Zcash.Transaction.Supported.View) : Prop :=
-  Zcash.Transaction.Supported.ViewWireSpec cursor view { cursor with position := cursor.limit } ∧
-    ∃ bounded : view.outputs.length ≤ UInt32.size, tx = sourceFields digest cursor view bounded
+  ∃ domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view,
+    Zcash.Transaction.Supported.ViewWireSpec cursor view { cursor with position := cursor.limit } ∧
+      ∃ bounded : view.outputs.length ≤ UInt32.size, tx = sourceFields digest cursor view domain bounded
 
 /-- C++-compatible source property without retaining the parsed representation. -/
 def SourceFields (digest : Digest) (cursor : Cursor) (tx : Transaction) : Prop :=

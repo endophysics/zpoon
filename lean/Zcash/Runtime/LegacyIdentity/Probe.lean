@@ -53,6 +53,7 @@ private def merkleError : Zcash.Commitments.TransactionMerkle.BatchError → Rep
   | .levelLimit => ("resource", "levelLimit")
 
 private def blockError : Zcash.Block.Supported.Identity.BatchFailure → ReplyError
+  | .unsupportedIdentity => ("identity", "unsupportedIdentity")
   | .transactions error => shaError error
   | .merkle error => merkleError error
   | .wire (.transaction _ (.unsupported _)) => ("wire", "unsupported")
@@ -60,6 +61,7 @@ private def blockError : Zcash.Block.Supported.Identity.BatchFailure → ReplyEr
   | .wire (.transaction _ (.effectiveV2 .resourceRefused))
   | .wire (.transaction _ (.v3 .resourceRefused))
   | .wire (.transaction _ (.v4 .resourceRefused))
+  | .wire (.transaction _ (.v5 .resourceRefused))
   | .wire .resourceRefused => ("resource", "wireLimit")
   | .wire _ => ("wire", "malformed")
 

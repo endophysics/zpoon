@@ -2,6 +2,7 @@ import Zcash.Block.Framing.ValueProofs
 import Zcash.Block.Legacy.ValueProofs
 import Zcash.Block.Supported.Proofs
 import Zcash.Transaction.Supported.ValueReadbackProofs
+import Zcash.Transaction.V5.ValueReadbackProofs
 
 namespace Zcash.Block.Supported
 
@@ -123,6 +124,24 @@ theorem encode_includesV4 (value : Framing.Value Zcash.Transaction.V4.Value) (by
   have included := ViewWireSpec.fromV4 wire
   have original := ViewWireSpec.encode_original included
   rw [materialize_fromV4, same] at original
+  have start := included.2.1
+  have stop := included.2.2.1
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size, written] using original
+
+theorem encode_includesV5 (value : Framing.Value Zcash.Transaction.V5.Value) (bytes : ByteArray)
+    (valid : Framing.Value.WellFormed Zcash.Transaction.V5.Value.WellFormed value)
+    (written : Framing.append Zcash.Transaction.V5.append ByteArray.empty value = bytes) :
+    encode (Value.fromV5 value) = some bytes := by
+  obtain ⟨header, count, entries⟩ := valid
+  obtain ⟨view, wire, same⟩ := Framing.wireSpec_append_with_suffix
+    (elementSpec := Zcash.Transaction.V5.ViewWireSpec) Zcash.Transaction.V5.View.materialize
+    Zcash.Transaction.V5.append Zcash.Transaction.V5.append_prefix ByteArray.empty ByteArray.empty
+    value header count
+    (fun before after tx member => Zcash.Transaction.V5.wireSpec_append_with_suffix before after tx
+      (entries tx member))
+  have included := ViewWireSpec.fromV5 wire
+  have original := ViewWireSpec.encode_original included
+  rw [materialize_fromV5, same] at original
   have start := included.2.1
   have stop := included.2.2.1
   simpa [Span.extract, start, stop, ByteArray.extract_zero_size, written] using original

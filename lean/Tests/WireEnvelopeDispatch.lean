@@ -11,6 +11,7 @@ private def classification : Option Supported.BodyFormat → String
   | some .effectiveV2 => "effective-v2"
   | some .v3 => "v3"
   | some .v4 => "v4"
+  | some .v5 => "v5"
 
 private def observe (request : Json) : Except String Json := do
   let id ← request.getObjValAs? String "id"

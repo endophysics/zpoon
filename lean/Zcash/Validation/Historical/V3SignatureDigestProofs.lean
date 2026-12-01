@@ -166,7 +166,7 @@ theorem TransactionField.v3_inputs_binding {digests : Digests}
       { point := input.previousOutput
         sequence := input.sequence.toNat
         scriptSig := input.scriptSig.extract view.cursor.bytes }) := by
-  rcases field with ⟨_, bounded, equal⟩
+  rcases field with ⟨_, _, bounded, equal⟩
   simpa [restrictedCursor, Zcash.Transaction.Supported.View.cursor,
     Zcash.Validation.Historical.SupportedProjection.fields,
     Zcash.Validation.Historical.SupportedProjection.fieldsWithJoinSplits,
@@ -180,7 +180,7 @@ theorem TransactionField.v3_joinSplits_binding {digests : Digests}
     (field : TransactionField digests (.v3 view) transaction) :
     transaction.joinSplits =
       view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit := by
-  rcases field with ⟨_, bounded, equal⟩
+  rcases field with ⟨_, _, bounded, equal⟩
   simpa [Zcash.Validation.Historical.SupportedProjection.fields,
     Zcash.Validation.Historical.SupportedProjection.fieldsWithJoinSplits,
     Zcash.Validation.Historical.SupportedProjection.nativeJoinSplits,

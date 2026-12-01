@@ -23,18 +23,24 @@ def summarize (headerRoot : Hash32) (ids : List Hash32)
     matchesHeader := decide (tree.root = headerRoot)
     duplicateIds := Zcash.Commitments.TransactionMerkle.duplicateIds ids }
 
-/-- Compute transaction IDs from the original source spans, then reduce those
-ordered IDs with the transaction Merkle algorithm. -/
-def fromView (sha : Interpretation) (view : Zcash.Block.Supported.View) : Result :=
+/-- Compute transaction IDs from original source spans only after every
+framed representation has been admitted to the historical identity domain. -/
+def fromView (sha : Interpretation) (view : Zcash.Block.Supported.View)
+    (_ : IdentityDomain view.transactions) : Result :=
   let ids := (preimages view).map (Zcash.Transaction.Identity.PreV5.identify sha)
   summarize view.header.merkleRoot ids (Zcash.Commitments.TransactionMerkle.reduce sha ids)
 
 /-- Decode one exact supported payload and derive all transaction-tree
-observations from its original bytes. Unsupported transaction representations
-are refused by the supported decoder. -/
+observations only when every framed transaction has the pre-V5 identity
+representation. -/
 def decodeExact (sha : Interpretation) (cursor : Cursor) :
-    Except Zcash.Block.Supported.Error (Result × Zcash.Block.Supported.View) := do
-  let view ← Zcash.Block.Supported.decodeExact cursor
-  pure (fromView sha view, view)
+    Except Error (Result × Zcash.Block.Supported.View) :=
+  match Zcash.Block.Supported.decodeExact cursor with
+  | .error error => .error (.wire error)
+  | .ok view =>
+      if domain : IdentityDomain view.transactions then
+        .ok (fromView sha view domain, view)
+      else
+        .error .unsupportedIdentity
 
 end Zcash.Block.Supported.Identity

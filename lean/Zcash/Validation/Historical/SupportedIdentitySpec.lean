@@ -15,7 +15,6 @@ structure Callbacks where
   rawSha256 : ByteArray → Hash32
   headerId : ByteArray → Hash32
 
-
 /-- The pure pre-V5 transaction identity composition. It is definitionally the
 same two raw-digest applications and wire-order conversion as the executable
 `PreV5.identify`, without importing an execution module into this spec. -/

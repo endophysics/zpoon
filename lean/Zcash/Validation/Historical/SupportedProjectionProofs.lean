@@ -22,21 +22,27 @@ theorem decodeExact_iff (digest : Digest) (cursor : Cursor) (tx : Transaction)
   cases parsed : Zcash.Transaction.Supported.decodeExact cursor with
   | error error => simp
   | ok actual =>
-      by_cases bounded : actual.outputs.length ≤ UInt32.size
+      by_cases domain : Zcash.Transaction.Identity.PreV5.IdentityDomain actual
+      · by_cases bounded : actual.outputs.length ≤ UInt32.size
+        · constructor
+          · intro decoded
+            have equal : fields digest cursor actual domain bounded = tx ∧ actual = view := by
+              simpa [domain, bounded] using decoded
+            rcases equal with ⟨rfl, rfl⟩
+            exact ⟨domain, rfl, bounded, rfl⟩
+          · rintro ⟨foundDomain, equal, _, rfl⟩
+            cases equal
+            simp [domain, bounded]
+        · constructor
+          · simp [domain, bounded]
+          · rintro ⟨_, equal, found, _⟩
+            cases equal
+            exact (bounded found).elim
       · constructor
-        · intro decoded
-          have equal : fields digest cursor actual bounded = tx ∧ actual = view := by
-            simpa [bounded] using decoded
-          rcases equal with ⟨rfl, rfl⟩
-          exact ⟨rfl, bounded, rfl⟩
-        · rintro ⟨equal, _, rfl⟩
+        · simp [domain]
+        · rintro ⟨foundDomain, equal, _, _⟩
           cases equal
-          simp [bounded]
-      · constructor
-        · simp [bounded]
-        · rintro ⟨equal, found, _⟩
-          cases equal
-          exact (bounded found).elim
+          exact (domain foundDomain).elim
 
 /-- Native acceptance is exactly equality with a complete independently derived
 record; native fields never supply the returned record. -/
@@ -66,16 +72,32 @@ theorem original_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
         Zcash.Validation.Historical.LegacyProjection.originalBytes cursor ∧
       tx.hash = digest (Zcash.Validation.Historical.LegacyProjection.originalBytes cursor) ∧
       tx.rawSize = (Zcash.Validation.Historical.LegacyProjection.originalBytes cursor).size := by
-  rcases source with ⟨wire, bounded, rfl⟩
+  rcases source with ⟨domain, wire, bounded, rfl⟩
   have valid := wire.advances.1
   refine ⟨?_, ?_, ?_⟩
   · unfold Span.extract Zcash.Validation.Historical.LegacyProjection.originalBytes
     rw [wire.cursor_eq, wire.start_eq, wire.stop_eq]
-  · cases view <;> rfl
-  · cases view <;>
-      simp [fields, fieldsWithJoinSplits,
-        Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents,
-        Zcash.Validation.Historical.LegacyProjection.originalBytes, Nat.min_eq_left valid.2]
+  · cases view with
+    | legacy body => rfl
+    | v3 body => rfl
+    | v4 body => rfl
+    | v5 body =>
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+  · cases view with
+    | legacy body =>
+        simp [fields, fieldsWithJoinSplits,
+          Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents,
+          Zcash.Validation.Historical.LegacyProjection.originalBytes, Nat.min_eq_left valid.2]
+    | v3 body =>
+        simp [fields, fieldsWithJoinSplits,
+          Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents,
+          Zcash.Validation.Historical.LegacyProjection.originalBytes, Nat.min_eq_left valid.2]
+    | v4 body =>
+        simp [fields, fieldsWithJoinSplits,
+          Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents,
+          Zcash.Validation.Historical.LegacyProjection.originalBytes, Nat.min_eq_left valid.2]
+    | v5 body =>
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
 
 /-- Retained V3 discriminators and expiry are exactly the selected source
 fields; the projection does not synthesize a branch ID or authorization digest. -/
@@ -85,7 +107,7 @@ theorem v3_fields_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
     tx.version = Int.ofNat view.version.raw ∧ tx.overwintered = view.version.overwintered ∧
       tx.versionGroupId = view.groupId.toNat ∧ tx.expiryHeight = view.expiryHeight.toNat ∧
       tx.consensusBranchId = none ∧ tx.authDigest = none := by
-  rcases source with ⟨_, bounded, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Embedding either V1 or effective-V2 into the supported union leaves its
@@ -93,7 +115,8 @@ native-compatible historical projection unchanged. -/
 theorem legacy_fields_preserved (digest : Digest) (cursor : Cursor)
     (view : Zcash.Transaction.Legacy.View)
     (bounded : (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size) :
-    fields digest cursor (.legacy view) bounded =
+    fields digest cursor (.legacy view)
+      (by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain]) bounded =
       Zcash.Validation.Historical.LegacyProjection.fields digest cursor view
         (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := by
   cases view <;> rfl
@@ -103,7 +126,8 @@ projection unchanged. -/
 theorem legacy_sourceFields_preserved (digest : Digest) (cursor : Cursor)
     (view : Zcash.Transaction.Legacy.View)
     (bounded : (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size) :
-    sourceFields digest cursor (.legacy view) bounded =
+    sourceFields digest cursor (.legacy view)
+      (by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain]) bounded =
       Zcash.Validation.Historical.LegacyProjection.sourceFields digest cursor view
         (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded) := by
   cases view <;> rfl
@@ -113,7 +137,8 @@ with its established empty Sapling components. -/
 theorem v3_fields_preserved (digest : Digest) (cursor : Cursor)
     (view : Zcash.Transaction.V3.View)
     (bounded : (Zcash.Transaction.Supported.View.v3 view).outputs.length ≤ UInt32.size) :
-    fields digest cursor (.v3 view) bounded =
+    fields digest cursor (.v3 view)
+      (by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain]) bounded =
       Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor view.version
         view.groupId.toNat view.expiryHeight.toNat view.lockTime view.inputs view.outputs
         (view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit)
@@ -124,7 +149,8 @@ construction, differing only in the named Sprout amount adapter. -/
 theorem v3_sourceFields_preserved (digest : Digest) (cursor : Cursor)
     (view : Zcash.Transaction.V3.View)
     (bounded : (Zcash.Transaction.Supported.View.v3 view).outputs.length ≤ UInt32.size) :
-    sourceFields digest cursor (.v3 view) bounded =
+    sourceFields digest cursor (.v3 view)
+      (by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain]) bounded =
       Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digest cursor view.version
         view.groupId.toNat view.expiryHeight.toNat view.lockTime view.inputs view.outputs
         (view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit)
@@ -136,7 +162,7 @@ theorem legacy_fields_sapling_defaults {digest : Digest} {cursor : Cursor}
     {tx : Transaction} {view : Zcash.Transaction.Legacy.View}
     (source : DerivedFrom digest cursor tx (.legacy view)) :
     tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl⟩
 
 /-- V3's pre-Sapling record projection keeps the original empty Sapling
@@ -145,7 +171,7 @@ theorem v3_sapling_defaults {digest : Digest} {cursor : Cursor}
     {tx : Transaction} {view : Zcash.Transaction.V3.View}
     (source : DerivedFrom digest cursor tx (.v3 view)) :
     tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl⟩
 
 /-- The unsigned-source V1/effective-V2 projection has the same established
@@ -154,7 +180,7 @@ theorem legacy_sourceFields_sapling_defaults {digest : Digest} {cursor : Cursor}
     {tx : Transaction} {view : Zcash.Transaction.Legacy.View}
     (source : SourceAmountDerivedFrom digest cursor tx (.legacy view)) :
     tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl⟩
 
 /-- V3's unsigned-source projection also preserves the empty Sapling
@@ -163,7 +189,7 @@ theorem v3_sourceFields_sapling_defaults {digest : Digest} {cursor : Cursor}
     {tx : Transaction} {view : Zcash.Transaction.V3.View}
     (source : SourceAmountDerivedFrom digest cursor tx (.v3 view)) :
     tx.saplingBalance = 0 ∧ tx.saplingSpends = [] ∧ tx.saplingCommitments = [] := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl⟩
 
 /-- V4's native-compatible projection retains every consensus-relevant
@@ -187,7 +213,7 @@ theorem v4_fields_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
       tx.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) ∧
       tx.consensusBranchId = none ∧ tx.authDigest = none ∧
       tx.orchard = none ∧ tx.ironwood = none := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The V4 unsigned-source record differs from the native-compatible record
@@ -200,7 +226,7 @@ theorem v4_source_fields_binding {digest : Digest} {cursor : Cursor} {tx : Trans
       tx.saplingBalance = view.saplingBalance ∧
       tx.saplingSpends = view.spends.map (fun spend => ⟨spend.anchor, spend.nullifier⟩) ∧
       tx.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Each retained raw public value agrees with the named C++-compatible amount
@@ -245,14 +271,16 @@ theorem sourceJoinSplits_eq_nativeJoinSplits (maxMoney : Nat)
       simpa [sourceJoinSplits, nativeJoinSplits] using
         Zcash.Pools.Sprout.Groth16Wire.sourceFields_eq_nativeFields_of_monetary
           (Int.ofNat maxMoney) maximumBelowSignInt joinSplit oldMoney newMoney
+  | v5 _ => rfl
 
 /-- Under the source-money premise, the complete unsigned source record equals
 the C++-compatible record. -/
 theorem sourceFields_eq_fields (maxMoney : Nat)
     (maximumBelowSign : maxMoney < 9_223_372_036_854_775_808)
     (digest : Digest) (cursor : Cursor) (view : Zcash.Transaction.Supported.View)
+    (domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view)
     (bounded : view.outputs.length ≤ UInt32.size) (within : AmountsWithin maxMoney view) :
-    sourceFields digest cursor view bounded = fields digest cursor view bounded := by
+    sourceFields digest cursor view domain bounded = fields digest cursor view domain bounded := by
   unfold sourceFields fields
   rw [sourceJoinSplits_eq_nativeJoinSplits maxMoney maximumBelowSign view within]
 
@@ -263,12 +291,12 @@ theorem SourceAmountDerivedFrom.toDerivedFrom {digest : Digest} {cursor : Cursor
     (maximumBelowSign : maxMoney < 9_223_372_036_854_775_808)
     (within : AmountsWithin maxMoney view) (source : SourceAmountDerivedFrom digest cursor tx view) :
     DerivedFrom digest cursor tx view := by
-  rcases source with ⟨wire, bounded, equal⟩
-  refine ⟨wire, bounded, ?_⟩
+  rcases source with ⟨domain, wire, bounded, equal⟩
+  refine ⟨domain, wire, bounded, ?_⟩
   calc
-    tx = sourceFields digest cursor view bounded := equal
-    _ = fields digest cursor view bounded :=
-      sourceFields_eq_fields maxMoney maximumBelowSign digest cursor view bounded within
+    tx = sourceFields digest cursor view domain bounded := equal
+    _ = fields digest cursor view domain bounded :=
+      sourceFields_eq_fields maxMoney maximumBelowSign digest cursor view domain bounded within
 
 /-- Replacing an exact transaction slice by a block occurrence requires an
 explicit framing/index premise. -/

@@ -186,7 +186,7 @@ def dispatch_matrix() -> list[Json]:
         record("flagged-v3-v4-group", bytes.fromhex("0300008085202f89"), "unsupported"),
         record("flagged-v4-missing-group", bytes.fromhex("04000080"), "group-truncated"),
         record("flagged-v4-partial-group", bytes.fromhex("0400008085202f"), "group-truncated"),
-        record("flagged-v5", bytes.fromhex("050000800a27a726"), "unsupported"),
+        record("flagged-v5", bytes.fromhex("050000800a27a726"), "v5"),
         record("flagged-v6", bytes.fromhex("0600008098b684d8"), "unsupported"),
     ]
 

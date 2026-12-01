@@ -16,8 +16,9 @@ theorem decodeBatches_truthful (sha : Interpretation) (exchange : List Batch.Req
     (truth : ∀ requests, Batch.Truthful sha requests (exchange requests))
     (job : Nat) {cursor : Cursor} {view : Supported.View}
     (parsed : Supported.decodeExact cursor = .ok view)
+    (domain : IdentityDomain view.transactions)
     (within : Batch.WithinLimit (preimages view)) :
-    decodeBatchesM (m := Id) exchange job cursor = .ok (fromView sha view, view) := by
+    decodeBatchesM (m := Id) exchange job cursor = .ok (fromView sha view domain, view) := by
   have transactions : Batch.runDoubleM (m := Id) exchange job .transactions (preimages view) =
       .ok ((preimages view).map (identify sha)) :=
     Batch.runDouble_truthful sha exchange job .transactions _ within truth
@@ -27,6 +28,7 @@ theorem decodeBatches_truthful (sha : Interpretation) (exchange : List Batch.Req
     exact Zcash.Commitments.TransactionMerkle.reduceBatches_truthful sha exchange truth job ids
   unfold decodeBatchesM
   rw [parsed]
+  simp [domain]
   change (match Batch.runDoubleM (m := Id) exchange job .transactions (preimages view) with
     | .error error => .error (.transactions error)
     | .ok leaves =>
@@ -34,20 +36,21 @@ theorem decodeBatches_truthful (sha : Interpretation) (exchange : List Batch.Req
           exchange job leaves.length 0 false leaves with
       | .error error => .error (.merkle error)
       | .ok result => .ok (summarize view.header.merkleRoot leaves result, view)) =
-    (Except.ok (fromView sha view, view) : Except BatchFailure _)
+    (Except.ok (fromView sha view domain, view) : Except BatchFailure _)
   rw [transactions]
   change (match Zcash.Commitments.TransactionMerkle.reduceBatchesM (m := Id)
       exchange job ids.length 0 false ids with
     | .error error => .error (.merkle error)
     | .ok result => .ok (summarize view.header.merkleRoot ids result, view)) =
-    (Except.ok (fromView sha view, view) : Except BatchFailure _)
+    (Except.ok (fromView sha view domain, view) : Except BatchFailure _)
   rw [tree]
   rfl
 
 theorem decodeBatches_ideal (sha : Interpretation) (job : Nat)
     {cursor : Cursor} {view : Supported.View} (parsed : Supported.decodeExact cursor = .ok view)
+    (domain : IdentityDomain view.transactions)
     (within : Batch.WithinLimit (preimages view)) :
-    decodeBatchesM (m := Id) (Batch.ideal sha) job cursor = .ok (fromView sha view, view) :=
-  decodeBatches_truthful sha (Batch.ideal sha) (Batch.ideal_truthful sha) job parsed within
+    decodeBatchesM (m := Id) (Batch.ideal sha) job cursor = .ok (fromView sha view domain, view) :=
+  decodeBatches_truthful sha (Batch.ideal sha) (Batch.ideal_truthful sha) job parsed domain within
 
 end Zcash.Block.Supported.Identity

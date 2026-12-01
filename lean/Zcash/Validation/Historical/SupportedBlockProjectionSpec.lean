@@ -1,6 +1,7 @@
 import Zcash.Block.Supported.Spec
 import Zcash.Validation.Historical.BlockProjectionSpec
 import Zcash.Validation.Historical.SupportedProjectionSpec
+import Zcash.Transaction.Identity.PreV5.Spec
 
 namespace Zcash.Validation.Historical.SupportedBlockProjection
 
@@ -18,13 +19,14 @@ def restrictedCursor (view : Zcash.Transaction.Supported.View) : Cursor :=
 def restrictedView (view : Zcash.Transaction.Supported.View) : Zcash.Transaction.Supported.View :=
   view.withCursor (restrictedCursor view)
 
-/-- One pure per-transaction historical projection, retaining the explicit
-output-ordinal capacity outside the transaction grammar. -/
+/-- One pure per-transaction pre-V5 historical projection, retaining the
+explicit output-ordinal capacity outside the transaction grammar. -/
 def ProjectedTransaction (digests : Digests) (view : Zcash.Transaction.Supported.View)
     (transaction : Zcash.Validation.Historical.Transaction) : Prop :=
-  ∃ bounded : view.outputs.length ≤ UInt32.size,
-    transaction = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-      (restrictedCursor view) view bounded
+  ∃ domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view,
+    ∃ bounded : view.outputs.length ≤ UInt32.size,
+      transaction = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+        (restrictedCursor view) view domain bounded
 
 /-- Ordered execution-level projection branches before framing supplies the
 exact restricted source relation. -/

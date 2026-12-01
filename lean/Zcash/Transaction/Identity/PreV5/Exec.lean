@@ -14,11 +14,29 @@ def doubleDigest (sha : Interpretation) (bytes : ByteArray) : Digest :=
 def identify (sha : Interpretation) (bytes : ByteArray) : Hash32 :=
   (doubleDigest sha bytes).toHash32
 
-/-- Refuse representations outside the supported union. Framing establishes
-which complete interval to hash without using any reconstructed encoding. -/
+/-- Failures at the identity capability boundary are distinct from malformed
+or unsupported transaction wire input. -/
+inductive Error where
+  | wire (error : Supported.Error)
+  | unsupportedIdentity
+  deriving DecidableEq, Repr
+
+/-- Calculate a pre-V5 identity only after the caller has established the
+representation-based capability boundary. -/
+def fromView (sha : Interpretation) (view : Supported.View)
+    (_ : IdentityDomain view) : Hash32 :=
+  identify sha (view.span.extract view.cursor.bytes)
+
+/-- Decode one exact selected transaction, then reject representations outside
+the historical SHA-256d identity domain before exposing an identity. -/
 def decodeExact (sha : Interpretation) (cursor : Cursor) :
-    Except Supported.Error (Hash32 × Supported.View) := do
-  let view ← Supported.decodeExact cursor
-  pure (identify sha (originalBytes cursor), view)
+    Except Error (Hash32 × Supported.View) :=
+  match Supported.decodeExact cursor with
+  | .error error => .error (.wire error)
+  | .ok view =>
+      if domain : IdentityDomain view then
+        .ok (fromView sha view domain, view)
+      else
+        .error .unsupportedIdentity
 
 end Zcash.Transaction.Identity.PreV5

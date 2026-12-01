@@ -17,6 +17,15 @@ theorem Leaves.length {sha : Interpretation}
     (source : Leaves sha views ids) : ids.length = views.length := by
   induction source <;> simp_all
 
+/-- Every source leaf is in the representation-based historical identity
+domain. -/
+theorem Leaves.domain {sha : Interpretation}
+    {views : List Zcash.Transaction.Supported.View} {ids : List Hash32}
+    (source : Leaves sha views ids) : IdentityDomain views := by
+  induction source with
+  | nil => trivial
+  | cons domain _ leaves induction => exact ⟨domain, induction⟩
+
 /-- An indexed framed transaction selects the identity leaf at exactly the same
 index. -/
 theorem Leaves.at {sha : Interpretation}
@@ -24,51 +33,55 @@ theorem Leaves.at {sha : Interpretation}
     (source : Leaves sha views ids) {index : Nat} {view : Zcash.Transaction.Supported.View}
     (member : views[index]? = some view) :
     ∃ id, ids[index]? = some id ∧
+      Zcash.Transaction.Identity.PreV5.IdentityDomain view ∧
       Zcash.Transaction.Identity.PreV5.Identity sha (view.span.extract view.cursor.bytes) id := by
   induction source generalizing index with
   | nil => simp at member
-  | @cons sourceView sourceViews sourceId sourceIds identity leaves induction =>
+  | @cons sourceView sourceViews sourceId sourceIds domain identity leaves induction =>
       cases index with
       | zero =>
           have same : sourceView = view := by simpa using member
-          exact ⟨sourceId, by simp, same ▸ identity⟩
+          exact ⟨sourceId, by simp, same ▸ domain, same ▸ identity⟩
       | succ index =>
-          obtain ⟨id, found, source⟩ := induction (by simpa using member)
-          exact ⟨id, by simpa using found, source⟩
+          obtain ⟨id, found, domain, source⟩ := induction (by simpa using member)
+          exact ⟨id, by simpa using found, domain, source⟩
 
 /-- Relate the relational ordered leaves to the executable two-SHA identity
 calculation without defining the source relation by execution. -/
 theorem Leaves.identified_iff (sha : Interpretation)
     (views : List Zcash.Transaction.Supported.View) (ids : List Hash32) :
     Leaves sha views ids ↔
-      ids = views.map (fun view =>
+      IdentityDomain views ∧ ids = views.map (fun view =>
         Zcash.Transaction.Identity.PreV5.identify sha (view.span.extract view.cursor.bytes)) := by
   constructor
   · intro source
     induction source with
-    | nil => rfl
-    | cons identity leaves induction =>
-        have identified := (Zcash.Transaction.Identity.PreV5.identify_iff _ _ _).mpr identity
-        simp [identified, induction]
-  · intro equal
+    | nil => exact ⟨trivial, rfl⟩
+    | cons domain identity leaves induction =>
+        obtain ⟨domains, identified⟩ := induction
+        have head := (Zcash.Transaction.Identity.PreV5.identify_iff _ _ _).mpr identity
+        exact ⟨⟨domain, domains⟩, by simp [head, identified]⟩
+  · rintro ⟨domain, equal⟩
     subst ids
     induction views with
     | nil => exact .nil
     | cons view views induction =>
-        exact .cons ((Zcash.Transaction.Identity.PreV5.identify_iff _ _ _).mp rfl) induction
+        obtain ⟨head, tail⟩ := domain
+        exact .cons head ((Zcash.Transaction.Identity.PreV5.identify_iff _ _ _).mp rfl)
+          (induction tail)
 
 /-- `fromView` realizes the independent ordered-leaf and tree source relations
 whenever its view has an exact supported block framing witness. -/
 theorem fromView_source (sha : Interpretation) (cursor : Cursor)
-    (view : Zcash.Block.Supported.View)
+    (view : Zcash.Block.Supported.View) (domain : IdentityDomain view.transactions)
     (wire : Zcash.Block.Supported.ViewWireSpec cursor view
       { cursor with position := cursor.limit }) :
-    Source sha cursor (fromView sha view) view := by
+    Source sha cursor (fromView sha view domain) view := by
   unfold Source
   dsimp [fromView, summarize]
   refine ⟨wire, ?_, ?_, rfl, ?_⟩
   · apply (Leaves.identified_iff sha view.transactions _).mpr
-    simp [preimages]
+    exact ⟨domain, by simp [preimages]⟩
   · exact (Zcash.Commitments.TransactionMerkle.reduce_iff sha _ _).mpr rfl
   · exact Zcash.Commitments.TransactionMerkle.duplicateIds_iff_not_nodup _
 
@@ -78,15 +91,16 @@ private theorem bool_eq_of_true_iff {left right : Bool} (agree : left = true ↔
 
 /-- Every source result is the executable result for its source view. -/
 theorem Source.fromView_eq {sha : Interpretation} {cursor : Cursor} {result : Result}
-    {view : Zcash.Block.Supported.View} (source : Source sha cursor result view) :
-    fromView sha view = result := by
+    {view : Zcash.Block.Supported.View} (source : Source sha cursor result view)
+    (domain : IdentityDomain view.transactions) :
+    fromView sha view domain = result := by
   cases result with
   | mk ids root mutated matched duplicateIds =>
       obtain ⟨_, leaves, tree, headerMatch, duplicates⟩ := source
       have idsEq : ids = view.transactions.map (fun transaction =>
           Zcash.Transaction.Identity.PreV5.identify sha
             (transaction.span.extract transaction.cursor.bytes)) :=
-        (Leaves.identified_iff sha view.transactions ids).mp leaves
+        ((Leaves.identified_iff sha view.transactions ids).mp leaves).2
       subst ids
       let actualIds := view.transactions.map (fun transaction =>
         Zcash.Transaction.Identity.PreV5.identify sha
@@ -112,21 +126,23 @@ theorem decodeExact_iff (sha : Interpretation) (cursor : Cursor) (result : Resul
   constructor
   · intro decoded
     cases parsed : Zcash.Block.Supported.decodeExact cursor with
-    | error error => simp [decodeExact, parsed, Functor.map, Except.map] at decoded
+    | error error => simp [decodeExact, parsed] at decoded
     | ok actualView =>
-        have equal : (fromView sha actualView, actualView) = (result, view) := by
-          exact Except.ok.inj (by simpa only [decodeExact, parsed, Functor.map, Except.map,
-            bind, pure, Except.bind, Except.pure] using decoded)
-        obtain ⟨resultEq, viewEq⟩ := Prod.mk.inj equal
-        subst view
-        subst result
-        exact fromView_source sha cursor actualView
-          ((Zcash.Block.Supported.decodeExact_view_iff _ _).mp parsed)
+        by_cases domain : IdentityDomain actualView.transactions
+        · have equal : (fromView sha actualView domain, actualView) = (result, view) := by
+            simpa [decodeExact, parsed, domain] using decoded
+          obtain ⟨resultEq, viewEq⟩ := Prod.mk.inj equal
+          subst view
+          subst result
+          exact fromView_source sha cursor actualView domain
+            ((Zcash.Block.Supported.decodeExact_view_iff _ _).mp parsed)
+        · simp [decodeExact, parsed, domain] at decoded
   · intro source
     have parsed : Zcash.Block.Supported.decodeExact cursor = .ok view :=
       (Zcash.Block.Supported.decodeExact_view_iff _ _).mpr source.1
-    have resultEq := source.fromView_eq
-    simp [decodeExact, parsed, resultEq, Functor.map, Except.map]
+    have domain : IdentityDomain view.transactions := source.2.1.domain
+    have resultEq := source.fromView_eq domain
+    simp [decodeExact, parsed, domain, resultEq]
 
 /-- Header matching is exactly equality between the decoded header root and the
 source-derived transaction-tree root. -/
@@ -196,23 +212,26 @@ theorem Source.transaction_at {sha : Interpretation} {cursor : Cursor} {result :
       (transactionCursor transaction).bytes = cursor.bytes ∧
       Zcash.Transaction.Identity.PreV5.originalBytes (transactionCursor transaction) =
         transaction.span.extract cursor.bytes := by
-  obtain ⟨id, found, leaf⟩ := source.2.1.at member
+  obtain ⟨id, found, domain, leaf⟩ := source.2.1.at member
   obtain ⟨transactionWire, bytes, _, _⟩ := source.1.transaction_at member
   have restricted : Zcash.Transaction.Supported.ViewWireSpec
       (transactionCursor transaction) (transactionView transaction)
       { transactionCursor transaction with position := (transactionCursor transaction).limit } := by
     simpa only [transactionCursor, transactionView, Zcash.Transaction.Supported.View.next] using
       transactionWire.restrict_exact
+  have restrictedDomain :
+      Zcash.Transaction.Identity.PreV5.IdentityDomain (transactionView transaction) := by
+    simpa only [transactionView,
+      Zcash.Transaction.Identity.PreV5.identityDomain_withCursor] using domain
   have identity : Zcash.Transaction.Identity.PreV5.Identity sha
       (Zcash.Transaction.Identity.PreV5.originalBytes (transactionCursor transaction)) id := by
     simpa only [Zcash.Transaction.Identity.PreV5.originalBytes, transactionCursor, Span.extract,
       transactionWire.start_eq] using leaf
-  refine ⟨id, found, ⟨restricted, identity⟩, bytes, ?_⟩
+  refine ⟨id, found, ⟨restrictedDomain, restricted, identity⟩, bytes, ?_⟩
   calc
     Zcash.Transaction.Identity.PreV5.originalBytes (transactionCursor transaction) =
         transaction.span.extract transaction.cursor.bytes := by
           simp only [Zcash.Transaction.Identity.PreV5.originalBytes, transactionCursor, Span.extract,
             transactionWire.start_eq]
     _ = transaction.span.extract cursor.bytes := by rw [bytes]
-
 end Zcash.Block.Supported.Identity

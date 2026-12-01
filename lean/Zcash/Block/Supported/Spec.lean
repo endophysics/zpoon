@@ -32,6 +32,7 @@ def OldComponent : Transaction.Supported.View → Prop
   | .legacy _ => True
   | .v3 _ => True
   | .v4 _ => False
+  | .v5 _ => False
 
 /-- The exact source relation for one old component.  It deliberately reuses
 the retained legacy and V3 grammars instead of recreating an archived union. -/
@@ -41,6 +42,7 @@ def OldComponentWireSpec (cursor : Cursor) (view : Transaction.Supported.View)
   | .legacy body => Transaction.Legacy.ViewWireSpec cursor body next
   | .v3 body => Transaction.V3.ViewWireSpec cursor body next
   | .v4 _ => False
+  | .v5 _ => False
 
 /-- A generic Framing block made exclusively from retained pre-V4 components. -/
 abbrev OldViewWireSpec : Cursor → View → Cursor → Prop :=
@@ -79,6 +81,12 @@ def View.fromV4 (view : Framing.View Zcash.Transaction.V4.View) : View :=
 
 def Value.fromV4 (value : Framing.Value Zcash.Transaction.V4.Value) : Value :=
   value.mapElements Transaction.Supported.Value.fromV4
+
+def View.fromV5 (view : Framing.View Zcash.Transaction.V5.View) : View :=
+  view.mapElements Transaction.Supported.View.fromV5
+
+def Value.fromV5 (value : Framing.Value Zcash.Transaction.V5.Value) : Value :=
+  value.mapElements Transaction.Supported.Value.fromV5
 
 
 end Zcash.Block.Supported

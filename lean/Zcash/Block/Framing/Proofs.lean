@@ -223,27 +223,6 @@ theorem WireSpec.coverage (source : WireSpec elementSpec cursor view next)
   apply Covers.cons countIncreasing
   simpa only [countSpan] using steps_cover span spans positive minimumBound steps
 
-private theorem steps_at (minimumBound : ElementMinimum minimum elementSpec)
-    {count index : Nat} {values : List α} {value : α}
-    (steps : Steps elementSpec count cursor values next) (atIndex : values[index]? = some value) :
-    ∃ first last, elementSpec first value last ∧ first.bytes = cursor.bytes ∧
-      first.limit = cursor.limit ∧ cursor.position ≤ first.position ∧ last.position ≤ next.position := by
-  induction steps generalizing index with
-  | nil => simp at atIndex
-  | @cons _ start after _ head rest step steps ih =>
-      cases index with
-      | zero =>
-          have eq : head = value := by simpa using atIndex
-          subst head
-          exact ⟨start, after, step, rfl, rfl, Nat.le_refl _,
-            (steps_preserve_view minimumBound steps).2.2⟩
-      | succ index =>
-          obtain ⟨first, last, element, bytesEq, limitEq, firstPos, lastPos⟩ :=
-            ih (index := index) (by simpa using atIndex)
-          have advanced := minimumBound step
-          exact ⟨first, last, element, bytesEq.trans advanced.2.1, limitEq.trans advanced.2.2.1,
-            Nat.le_trans advanced.position_le firstPos, lastPos⟩
-
 /-- An in-range list lookup selects the original ordered element relation,
 within the enclosing block and with exactly its backing array and limit. -/
 theorem WireSpec.transaction_at (source : WireSpec elementSpec cursor view next)
@@ -252,15 +231,13 @@ theorem WireSpec.transaction_at (source : WireSpec elementSpec cursor view next)
     (atIndex : view.transactions[index]? = some value) :
     ∃ first last, elementSpec first value last ∧ first.bytes = cursor.bytes ∧
       first.limit = cursor.limit ∧ (span value).Within view.span := by
-  obtain ⟨_, header, ⟨_, _, count, _, steps⟩, _⟩ := source.2.2.2
+  obtain ⟨_, header, counted, _⟩ := source.2.2.2
   obtain ⟨first, last, element, bytesEq, limitEq, firstPos, lastPos⟩ :=
-    steps_at minimumBound steps atIndex
+    counted.at_index minimumBound atIndex
   have h := header.advances
-  have c := count.consumes.advances
   obtain ⟨startEq, stopEq⟩ := spans element
-  refine ⟨first, last, element, bytesEq.trans (c.2.1.trans h.2.1),
-    limitEq.trans (c.2.2.1.trans h.2.2.1), ?_⟩
-  exact ⟨source.2.1.symm ▸ startEq.symm ▸ Nat.le_trans h.position_le (Nat.le_trans c.position_le firstPos),
+  refine ⟨first, last, element, bytesEq.trans h.2.1, limitEq.trans h.2.2.1, ?_⟩
+  exact ⟨source.2.1.symm ▸ startEq.symm ▸ Nat.le_trans h.position_le firstPos,
     source.2.2.1.symm ▸ stopEq.symm ▸ lastPos⟩
 
 private theorem Covers.member_start {start stop : Nat} {spans : List Span} {span : Span}

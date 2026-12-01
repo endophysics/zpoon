@@ -8,20 +8,23 @@ open Zcash.Transaction
 
 inductive Error where
   | wire (error : Zcash.Transaction.Supported.Error)
+  | unsupportedIdentity
   | outputOrdinalRange
   | nativeMismatch
-  deriving DecidableEq, Repr
 
-/-- Derive a historical record and exact selected-format source view. The
-record is constructed in Lean with the explicit C++-compatible Sprout amount
-interpretation and V4's direct signed Sapling components. -/
+/-- Derive a historical record only for the pre-V5 identity domain, preserving
+the explicit C++-compatible Sprout amount interpretation and V4's direct
+signed Sapling components. -/
 def decodeExact (digest : Digest) (cursor : Cursor) :
     Except Error (Transaction × Zcash.Transaction.Supported.View) := do
   let view ← (Zcash.Transaction.Supported.decodeExact cursor).mapError Error.wire
-  if bounded : view.outputs.length ≤ UInt32.size then
-    pure (fields digest cursor view bounded, view)
+  if domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view then
+    if bounded : view.outputs.length ≤ UInt32.size then
+      pure (fields digest cursor view domain bounded, view)
+    else
+      throw .outputOrdinalRange
   else
-    throw .outputOrdinalRange
+    throw .unsupportedIdentity
 
 /-- Compare every retained native field against the independently derived
 record, returning that derived record on agreement. -/

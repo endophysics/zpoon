@@ -30,56 +30,88 @@ theorem projectTransactionsLoop_iff (digests : Digests) (index : Nat)
         cases source
         simpa [projectTransactionsLoop] using equal.symm
   | cons view views induction =>
-      by_cases bounded : view.outputs.length ≤ UInt32.size
-      · constructor
-        · intro decoded
-          let transaction := Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-            (restrictedCursor view) view bounded
-          have tail : projectTransactionsLoop digests (index + 1) views (transaction :: reversed) =
-              .ok transactions := by
-            simpa [projectTransactionsLoop, bounded, transaction] using decoded
-          obtain ⟨projected, source, equal⟩ :=
-            (induction (index + 1) (transaction :: reversed) transactions).mp tail
-          refine ⟨transaction :: projected, .cons ⟨bounded, rfl⟩ source, ?_⟩
-          simpa [List.reverse_cons, List.append_assoc] using equal
-        · rintro ⟨projected, source, equal⟩
-          cases source with
-          | cons head tail =>
-              obtain ⟨bounded', transactionEq⟩ := head
-              have tailResult :
-                  projectTransactionsLoop digests (index + 1) views
+      by_cases domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view
+      · by_cases bounded : view.outputs.length ≤ UInt32.size
+        · constructor
+          · intro decoded
+            let transaction := Zcash.Validation.Historical.SupportedProjection.fields
+              digests.transactionId (restrictedCursor view) view domain bounded
+            have tail : projectTransactionsLoop digests (index + 1) views (transaction :: reversed) =
+                .ok transactions := by
+              simpa [projectTransactionsLoop, domain, bounded, transaction] using decoded
+            obtain ⟨projected, source, equal⟩ :=
+              (induction (index + 1) (transaction :: reversed) transactions).mp tail
+            refine ⟨transaction :: projected, .cons ⟨domain, bounded, rfl⟩ source, ?_⟩
+            simpa [List.reverse_cons, List.append_assoc] using equal
+          · rintro ⟨projected, source, equal⟩
+            cases source with
+            | cons head tail =>
+                obtain ⟨_, bounded', transactionEq⟩ := head
+                have tailResult :
+                    projectTransactionsLoop digests (index + 1) views
+                      (Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+                        (restrictedCursor view) view domain bounded :: reversed) = .ok transactions := by
+                  apply (induction (index + 1)
                     (Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-                      (restrictedCursor view) view bounded :: reversed) = .ok transactions := by
-                apply (induction (index + 1)
-                  (Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-                    (restrictedCursor view) view bounded :: reversed) transactions).mpr
-                refine ⟨_, tail, ?_⟩
-                simpa [transactionEq, List.reverse_cons, List.append_assoc] using equal
-              simpa [projectTransactionsLoop, bounded] using tailResult
+                      (restrictedCursor view) view domain bounded :: reversed) transactions).mpr
+                  refine ⟨_, tail, ?_⟩
+                  simpa [transactionEq, List.reverse_cons, List.append_assoc] using equal
+                simpa [projectTransactionsLoop, domain, bounded] using tailResult
+        · constructor
+          · intro decoded
+            simp [projectTransactionsLoop, domain, bounded] at decoded
+          · rintro ⟨projected, source, equal⟩
+            cases source with
+            | cons head _ =>
+                obtain ⟨_, bound, _⟩ := head
+                exact (bounded bound).elim
       · constructor
         · intro decoded
-          simp [projectTransactionsLoop, bounded] at decoded
-        · rintro ⟨projected, source, equal⟩
+          simp [projectTransactionsLoop, domain] at decoded
+        · rintro ⟨projected, source, _⟩
           cases source with
           | cons head _ =>
-              obtain ⟨bound, _⟩ := head
-              exact (bounded bound).elim
+              obtain ⟨foundDomain, _, _⟩ := head
+              exact (domain foundDomain).elim
 
-/-- The execution wrapper begins with no reversed prefix. -/
+/-- A successful ordered projection establishes that the whole input list was
+inside the pre-V5 identity domain before any transaction digest was applied. -/
+theorem firstUnsupportedIdentity_none_of_projected {digests : Digests}
+    {views : List Zcash.Transaction.Supported.View}
+    {transactions : List Zcash.Validation.Historical.Transaction}
+    (index : Nat) (source : ProjectedTransactions digests views transactions) :
+    firstUnsupportedIdentity index views = none := by
+  induction source generalizing index with
+  | nil => rfl
+  | cons projection projections induction =>
+      obtain ⟨domain, _, _⟩ := projection
+      simp [firstUnsupportedIdentity, domain, induction (index + 1)]
+
+/-- The execution wrapper begins only after preflighting every transaction
+representation, then uses the tail-recursive projection with no byte copying. -/
 theorem projectTransactions_iff (digests : Digests) (index : Nat)
     (views : List Zcash.Transaction.Supported.View)
     (transactions : List Zcash.Validation.Historical.Transaction) :
     projectTransactions digests index views = .ok transactions ↔
       ProjectedTransactions digests views transactions := by
-  unfold projectTransactions
   constructor
   · intro decoded
-    obtain ⟨projected, source, equal⟩ :=
-      (projectTransactionsLoop_iff digests index views [] transactions).mp decoded
-    simpa using equal.symm ▸ source
+    cases scan : firstUnsupportedIdentity index views with
+    | some unsupported =>
+        simp [projectTransactions, scan] at decoded
+    | none =>
+        obtain ⟨projected, source, equal⟩ :=
+          (projectTransactionsLoop_iff digests index views [] transactions).mp
+            (by simpa [projectTransactions, scan] using decoded)
+        have same : transactions = projected := by
+          simpa using equal
+        cases same
+        exact source
   · intro source
-    exact (projectTransactionsLoop_iff digests index views [] transactions).mpr
+    have scan := firstUnsupportedIdentity_none_of_projected index source
+    have projected := (projectTransactionsLoop_iff digests index views [] transactions).mpr
       ⟨transactions, source, by simp⟩
+    simpa [projectTransactions, scan] using projected
 
 /-- Forgetting exact framing leaves exactly the execution-level projection. -/
 theorem TransactionFields.projected {digests : Digests}
@@ -114,7 +146,7 @@ theorem TransactionField.legacy_preserved {digests : Digests}
     TransactionField digests (.legacy view) transaction ↔
       Zcash.Validation.Historical.LegacyBlockProjection.TransactionField digests view transaction := by
   constructor
-  · rintro ⟨wire, bounded, equal⟩
+  · rintro ⟨wire, domain, bounded, equal⟩
     have boundedLegacy : view.outputs.length ≤ UInt32.size := by
       simpa [Zcash.Transaction.Supported.View.outputs] using bounded
     refine ⟨?_, ⟨boundedLegacy, ?_⟩⟩
@@ -127,7 +159,7 @@ theorem TransactionField.legacy_preserved {digests : Digests}
     · calc
         transaction =
             Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-              (restrictedCursor (.legacy view)) (.legacy view) bounded := equal
+              (restrictedCursor (.legacy view)) (.legacy view) domain bounded := equal
         _ = Zcash.Validation.Historical.LegacyProjection.fields digests.transactionId
               (Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor view)
               view boundedLegacy := by
@@ -140,7 +172,8 @@ theorem TransactionField.legacy_preserved {digests : Digests}
     have boundedSupported :
         (Zcash.Transaction.Supported.View.legacy view).outputs.length ≤ UInt32.size := by
       simpa [Zcash.Transaction.Supported.View.outputs] using bounded
-    refine ⟨?_, ⟨boundedSupported, ?_⟩⟩
+    refine ⟨?_, ⟨by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain],
+      boundedSupported, ?_⟩⟩
     · simpa [restrictedCursor, restrictedView,
         Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
         Zcash.Validation.Historical.LegacyBlockProjection.restrictedView,
@@ -152,7 +185,8 @@ theorem TransactionField.legacy_preserved {digests : Digests}
             (Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor view)
             view bounded := equal
         _ = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
-              (restrictedCursor (.legacy view)) (.legacy view) boundedSupported := by
+              (restrictedCursor (.legacy view)) (.legacy view)
+              (by simp [Zcash.Transaction.Identity.PreV5.IdentityDomain]) boundedSupported := by
               symm
               simpa [restrictedCursor,
                 Zcash.Validation.Historical.LegacyBlockProjection.restrictedCursor,
@@ -188,6 +222,42 @@ theorem ProjectedTransactions.withBlockSource {digests : Digests} {cursor next :
     exact restrictedView_wire_of_block wire
       (List.getElem?_eq_some_iff.mpr ⟨inside, equal⟩)
 
+/-- An already framed supported view is projected exactly when every retained
+transaction has both its pre-V5 domain witness and its exact restricted source
+derivation. -/
+theorem fromView_iff (digests : Digests) (cursor next : Cursor)
+    (block : Zcash.Primitives.Historical.Block) (view : Zcash.Block.Supported.View)
+    (wire : Zcash.Block.Supported.ViewWireSpec cursor view next) :
+    fromView digests view = .ok block ↔
+      TransactionFields digests view.transactions block.transactions ∧
+        block = Zcash.Validation.Historical.BlockProjection.fields digests view block.transactions := by
+  constructor
+  · intro decoded
+    cases projected : projectTransactions digests 0 view.transactions with
+    | error error => simp [fromView, projected] at decoded
+    | ok transactions =>
+        have equal :
+            Zcash.Validation.Historical.BlockProjection.fields digests view transactions = block := by
+          simpa [fromView, projected] using decoded
+        have fields : TransactionFields digests view.transactions transactions :=
+          ((projectTransactions_iff digests 0 view.transactions transactions).mp projected).withBlockSource
+            wire
+        have transactionsEq : block.transactions = transactions := by
+          simpa [Zcash.Validation.Historical.BlockProjection.fields] using
+            congrArg (fun result => result.transactions) equal.symm
+        refine ⟨?_, ?_⟩
+        · simpa [transactionsEq] using fields
+        · calc
+            block = Zcash.Validation.Historical.BlockProjection.fields digests view transactions :=
+              equal.symm
+            _ = Zcash.Validation.Historical.BlockProjection.fields digests view block.transactions := by
+              simp [transactionsEq]
+  · rintro ⟨fields, blockEq⟩
+    have projected : projectTransactions digests 0 view.transactions = .ok block.transactions :=
+      (projectTransactions_iff digests 0 _ _).mpr fields.projected
+    rw [blockEq]
+    simp [fromView, projected]
+
 /-- Prefix projection succeeds exactly for the independent supported block
 source relation and its complete per-transaction historical derivations. -/
 theorem decodePrefix_iff (digests : Digests) (cursor : Cursor)
@@ -200,37 +270,26 @@ theorem decodePrefix_iff (digests : Digests) (cursor : Cursor)
     | error error => simp [decodePrefix, framed] at decoded
     | ok pair =>
         obtain ⟨actualView, actualNext⟩ := pair
-        cases projected : projectTransactions digests 0 actualView.transactions with
-        | error error => simp [decodePrefix, framed, projected] at decoded
-        | ok actualTransactions =>
+        cases assembled : fromView digests actualView with
+        | error error => simp [decodePrefix, framed, assembled] at decoded
+        | ok actualBlock =>
             have equal :
-                ((Zcash.Validation.Historical.BlockProjection.fields digests actualView actualTransactions,
-                  actualView), actualNext) = ((block, view), next) := by
-              simpa [decodePrefix, framed, projected] using decoded
+                ((actualBlock, actualView), actualNext) = ((block, view), next) := by
+              simpa [decodePrefix, framed, assembled] using decoded
             obtain ⟨pairEq, nextEq⟩ := Prod.mk.inj equal
             obtain ⟨blockEq, viewEq⟩ := Prod.mk.inj pairEq
             cases viewEq
             cases nextEq
-            have fieldSources : TransactionFields digests view.transactions actualTransactions :=
-              ((projectTransactions_iff digests 0 view.transactions actualTransactions).mp projected).withBlockSource
-                ((Zcash.Block.Supported.decodePrefix_view_iff _ _ _).mp framed)
-            have transactionsEq : block.transactions = actualTransactions := by
-              simpa [Zcash.Validation.Historical.BlockProjection.fields] using
-                congrArg (fun result => result.transactions) blockEq.symm
-            refine ⟨(Zcash.Block.Supported.decodePrefix_view_iff _ _ _).mp framed, ?_, ?_⟩
-            · simpa [transactionsEq] using fieldSources
-            · calc
-                block = Zcash.Validation.Historical.BlockProjection.fields digests view actualTransactions :=
-                  blockEq.symm
-                _ = Zcash.Validation.Historical.BlockProjection.fields digests view block.transactions := by
-                  simp [transactionsEq]
+            cases blockEq
+            have wire := (Zcash.Block.Supported.decodePrefix_view_iff _ _ _).mp framed
+            have source := (fromView_iff digests cursor next block view wire).mp assembled
+            exact ⟨wire, source.1, source.2⟩
   · rintro ⟨wire, transactions, blockEq⟩
     have framed : Zcash.Block.Supported.decodePrefix cursor = .ok (view, next) :=
       (Zcash.Block.Supported.decodePrefix_view_iff _ _ _).mpr wire
-    have projected : projectTransactions digests 0 view.transactions = .ok block.transactions :=
-      (projectTransactions_iff digests 0 _ _).mpr transactions.projected
-    rw [blockEq]
-    simp [decodePrefix, framed, projected]
+    have assembled : fromView digests view = .ok block :=
+      (fromView_iff digests cursor next block view wire).mpr ⟨transactions, blockEq⟩
+    simp [decodePrefix, framed, assembled]
 
 /-- Exact projection has the same independent source meaning with the supplied
 cursor limit as its consumed endpoint. -/
@@ -243,35 +302,25 @@ theorem decodeExact_iff (digests : Digests) (cursor : Cursor)
     cases framed : Zcash.Block.Supported.decodeExact cursor with
     | error error => simp [decodeExact, framed] at decoded
     | ok actualView =>
-        cases projected : projectTransactions digests 0 actualView.transactions with
-        | error error => simp [decodeExact, framed, projected] at decoded
-        | ok actualTransactions =>
-            have equal :
-                (Zcash.Validation.Historical.BlockProjection.fields digests actualView actualTransactions,
-                  actualView) = (block, view) := by
-              simpa [decodeExact, framed, projected] using decoded
+        cases assembled : fromView digests actualView with
+        | error error => simp [decodeExact, framed, assembled] at decoded
+        | ok actualBlock =>
+            have equal : (actualBlock, actualView) = (block, view) := by
+              simpa [decodeExact, framed, assembled] using decoded
             obtain ⟨blockEq, viewEq⟩ := Prod.mk.inj equal
             cases viewEq
-            have fieldSources : TransactionFields digests view.transactions actualTransactions :=
-              ((projectTransactions_iff digests 0 view.transactions actualTransactions).mp projected).withBlockSource
-                ((Zcash.Block.Supported.decodeExact_view_iff _ _).mp framed)
-            have transactionsEq : block.transactions = actualTransactions := by
-              simpa [Zcash.Validation.Historical.BlockProjection.fields] using
-                congrArg (fun result => result.transactions) blockEq.symm
-            refine ⟨(Zcash.Block.Supported.decodeExact_view_iff _ _).mp framed, ?_, ?_⟩
-            · simpa [transactionsEq] using fieldSources
-            · calc
-                block = Zcash.Validation.Historical.BlockProjection.fields digests view actualTransactions :=
-                  blockEq.symm
-                _ = Zcash.Validation.Historical.BlockProjection.fields digests view block.transactions := by
-                  simp [transactionsEq]
+            cases blockEq
+            have wire := (Zcash.Block.Supported.decodeExact_view_iff _ _).mp framed
+            have source := (fromView_iff digests cursor
+              { cursor with position := cursor.limit } block view wire).mp assembled
+            exact ⟨wire, source.1, source.2⟩
   · rintro ⟨wire, transactions, blockEq⟩
     have framed : Zcash.Block.Supported.decodeExact cursor = .ok view :=
       (Zcash.Block.Supported.decodeExact_view_iff _ _).mpr wire
-    have projected : projectTransactions digests 0 view.transactions = .ok block.transactions :=
-      (projectTransactions_iff digests 0 _ _).mpr transactions.projected
-    rw [blockEq]
-    simp [decodeExact, framed, projected]
+    have assembled : fromView digests view = .ok block :=
+      (fromView_iff digests cursor { cursor with position := cursor.limit } block view wire).mpr
+        ⟨transactions, blockEq⟩
+    simp [decodeExact, framed, assembled]
 
 /-- Native acceptance is exactly equality with the complete independently
 source-derived record. -/
@@ -295,6 +344,37 @@ theorem check_iff (digests : Digests) (cursor : Cursor)
     have decoded := (decodeExact_iff digests cursor block view).mpr source
     simp [check, decoded, same]
 
+/-- Restriction preserves the transparent output list used by the explicit
+historical ordinal-capacity premise. -/
+theorem restrictedView_outputs (view : Zcash.Transaction.Supported.View) :
+    (restrictedView view).outputs = view.outputs := by
+  cases view with
+  | legacy body => cases body <;> rfl
+  | v3 body => rfl
+  | v4 body => rfl
+  | v5 body => rfl
+
+/-- Pure legacy-digest field construction is invariant under replacing a
+framed view's surrounding cursor with its exact occurrence cursor. -/
+theorem fields_restrictedView (digest : Zcash.Validation.Historical.SupportedProjection.Digest)
+    (view : Zcash.Transaction.Supported.View)
+    (domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view)
+    (bounded : view.outputs.length ≤ UInt32.size)
+    (restrictedDomain : Zcash.Transaction.Identity.PreV5.IdentityDomain (restrictedView view))
+    (restrictedBounded : (restrictedView view).outputs.length ≤ UInt32.size) :
+    Zcash.Validation.Historical.SupportedProjection.fields digest (restrictedCursor view)
+      (restrictedView view) restrictedDomain restrictedBounded =
+      Zcash.Validation.Historical.SupportedProjection.fields digest (restrictedCursor view)
+        view domain bounded := by
+  cases view with
+  | legacy body => cases body <;> rfl
+  | v3 body => rfl
+  | v4 body => rfl
+  | v5 body =>
+      have impossible : False := by
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+      exact impossible.elim
+
 /-- A single exact selected transaction field is an existing supported
 transaction projection derivation on the grammar-restricted cursor. -/
 theorem TransactionField.toSupportedProjection {digests : Digests}
@@ -303,54 +383,21 @@ theorem TransactionField.toSupportedProjection {digests : Digests}
     (source : TransactionField digests view transaction) :
     Zcash.Validation.Historical.SupportedProjection.DerivedFrom digests.transactionId
       (restrictedCursor view) transaction (restrictedView view) := by
-  obtain ⟨wire, bounded, equal⟩ := source
-  cases view with
-  | legacy body =>
-      cases body with
-      | v1 body =>
-          refine ⟨wire, ?_, ?_⟩
-          · change body.outputs.length ≤ UInt32.size
-            exact bounded
-          · change transaction =
-              Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
-                (restrictedCursor (.legacy (.v1 body))) body.version 0 0 body.lockTime body.inputs
-                body.outputs [] 0 [] [] bounded
-            exact equal
-      | effectiveV2 body =>
-          refine ⟨wire, ?_, ?_⟩
-          · change body.outputs.length ≤ UInt32.size
-            exact bounded
-          · change transaction =
-              Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
-                (restrictedCursor (.legacy (.effectiveV2 body))) body.version 0 0 body.lockTime
-                body.inputs body.outputs
-                (body.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit)
-                0 [] [] bounded
-            exact equal
-  | v3 body =>
-      refine ⟨wire,
-        by simpa [restrictedView, Zcash.Transaction.Supported.View.withCursor,
-          Zcash.Transaction.V3.View.replaceSource, Zcash.Transaction.Supported.View.outputs] using
-            bounded,
-        by simpa [restrictedView, Zcash.Transaction.Supported.View.withCursor,
-          Zcash.Transaction.V3.View.replaceSource, Zcash.Transaction.Supported.View.outputs,
-          Zcash.Validation.Historical.SupportedProjection.fields,
-          Zcash.Validation.Historical.SupportedProjection.fieldsWithJoinSplits,
-          Zcash.Validation.Historical.SupportedProjection.nativeJoinSplits] using equal⟩
-  | v4 body =>
-      refine ⟨wire, ?_, ?_⟩
-      · change body.outputs.length ≤ UInt32.size
-        exact bounded
-      · change transaction =
-          Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents digests.transactionId
-            (restrictedCursor (.v4 body)) body.version body.groupId.toNat body.expiryHeight.toNat
-            body.lockTime body.inputs body.outputs
-            (body.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields)
-            body.saplingBalance
-            (body.spends.map fun spend => ⟨spend.anchor, spend.nullifier⟩)
-            (body.saplingOutputs.map fun output => output.cmu)
-            bounded
-        exact equal
+  obtain ⟨wire, domain, bounded, equal⟩ := source
+  have restrictedDomain :
+      Zcash.Transaction.Identity.PreV5.IdentityDomain (restrictedView view) :=
+    (Zcash.Transaction.Identity.PreV5.identityDomain_withCursor view
+      (restrictedCursor view)).mpr domain
+  have restrictedBounded : (restrictedView view).outputs.length ≤ UInt32.size := by
+    simpa [restrictedView_outputs] using bounded
+  refine ⟨restrictedDomain, wire, restrictedBounded, ?_⟩
+  calc
+    transaction = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+        (restrictedCursor view) view domain bounded := equal
+    _ = Zcash.Validation.Historical.SupportedProjection.fields digests.transactionId
+        (restrictedCursor view) (restrictedView view) restrictedDomain restrictedBounded :=
+      (fields_restrictedView digests.transactionId view domain bounded restrictedDomain
+        restrictedBounded).symm
 
 /-- The recorded transaction digest preimage and raw size are exactly the
 restricted source interval, including V3/V4 group and expiry fields and both
@@ -404,7 +451,7 @@ theorem TransactionField.v4_fields_binding {digests : Digests}
       transaction.saplingCommitments = view.saplingOutputs.map (fun output => output.cmu) ∧
       transaction.consensusBranchId = none ∧ transaction.authDigest = none ∧
       transaction.orchard = none ∧ transaction.ironwood = none := by
-  rcases source with ⟨_, _, rfl⟩
+  rcases source with ⟨_, _, _, rfl⟩
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The whole-record source relation names the exact consumed block bytes and

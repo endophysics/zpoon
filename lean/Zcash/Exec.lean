@@ -22,6 +22,7 @@ import Zcash.Transaction.SignatureDigest.V3.Batches
 import Zcash.Transaction.SignatureDigest.V4.Exec
 import Zcash.Transaction.SignatureDigest.V4.Batches
 import Zcash.Transaction.V4.Exec
+import Zcash.Transaction.V5.Exec
 import Zcash.Transaction.Legacy.Exec
 import Zcash.Transaction.Supported.Exec
 import Zcash.Transaction.Identity.PreV5.Exec
@@ -37,6 +38,8 @@ import Zcash.Accounting.OfflineExec
 import Zcash.Pools.Sprout.Wire.Exec
 import Zcash.Pools.Sprout.Groth16Wire.Exec
 import Zcash.Pools.Sapling.WireV4.Exec
+import Zcash.Pools.Sapling.WireV5.Exec
+import Zcash.Pools.Orchard.WireV5.Exec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.V1ProjectionExec
@@ -45,6 +48,7 @@ import Zcash.Validation.Historical.LegacyProjectionExec
 import Zcash.Validation.Historical.LegacyBlockProjectionExec
 import Zcash.Validation.Historical.SupportedProjectionExec
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
+import Zcash.Validation.Historical.V5ProjectionExec
 import Zcash.Validation.Historical.SupportedIdentityExec
 import Zcash.Validation.Historical.V3SignatureDigestExec
 import Zcash.Validation.Historical.V4SignatureDigestExec

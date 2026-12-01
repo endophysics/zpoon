@@ -8,17 +8,42 @@ open Zcash.Encoding.Fields (Cursor)
 open Zcash.Primitives.Sha256 (Interpretation)
 open Zcash.Types (Hash32)
 
+/-- Historical identity composition distinguishes wire failures, a complete
+but unsupported identity representation, and failures in the retained
+pre-V5 DTO projection. -/
+inductive Error where
+  | wire (error : Zcash.Block.Supported.Error)
+  | unsupportedIdentity
+  | projection (error : Zcash.Validation.Historical.SupportedBlockProjection.Error)
+  deriving DecidableEq, Repr
+
 /-- Derive both the existing historical DTO and the supported-byte identity/tree
-result from one exact decoded source view. -/
-def decodeExact (sha : Interpretation) (callbacks : Callbacks) (cursor : Cursor) :
-    Except Zcash.Validation.Historical.SupportedBlockProjection.Error
-      (Zcash.Block.Supported.Identity.Result × Zcash.Primitives.Historical.Block ×
-        Zcash.Block.Supported.View) := do
-  let (block, view) ← Zcash.Validation.Historical.SupportedBlockProjection.decodeExact
-    (projectionDigests sha callbacks) cursor
+result from a previously framed, pre-V5 identity-domain block view. -/
+def fromView (sha : Interpretation) (callbacks : Callbacks)
+    (view : Zcash.Block.Supported.View)
+    (_ : Zcash.Block.Supported.Identity.IdentityDomain view.transactions) :
+    Except Error (Zcash.Block.Supported.Identity.Result × Zcash.Primitives.Historical.Block) := do
+  let block ← Zcash.Validation.Historical.SupportedBlockProjection.fromView
+    (projectionDigests sha callbacks) view |>.mapError Error.projection
   let ids := block.transactions.map (·.hash)
   let tree := Zcash.Commitments.TransactionMerkle.reduce sha ids
-  pure (Zcash.Block.Supported.Identity.summarize view.header.merkleRoot ids tree, block, view)
+  pure (Zcash.Block.Supported.Identity.summarize view.header.merkleRoot ids tree, block)
+
+/-- Frame the supported block exactly once, reject an unsupported identity
+representation before any DTO or transaction hash is built, then compose the
+retained pre-V5 projection from that same view. -/
+def decodeExact (sha : Interpretation) (callbacks : Callbacks) (cursor : Cursor) :
+    Except Error (Zcash.Block.Supported.Identity.Result × Zcash.Primitives.Historical.Block ×
+      Zcash.Block.Supported.View) :=
+  match Zcash.Block.Supported.decodeExact cursor with
+  | .error error => .error (.wire error)
+  | .ok view =>
+      if domain : Zcash.Block.Supported.Identity.IdentityDomain view.transactions then
+        match fromView sha callbacks view domain with
+        | .error error => .error error
+        | .ok (result, block) => .ok (result, block, view)
+      else
+        .error .unsupportedIdentity
 
 /-- A partial operation for the supported V1/effective-V2/V3/V4 domain. It
 needs no raw-block or header callback; malformed and unsupported input returns

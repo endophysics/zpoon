@@ -19,11 +19,41 @@ def transactionView (view : Zcash.Transaction.Supported.View) :
     Zcash.Transaction.Supported.View :=
   view.withCursor (transactionCursor view)
 
+/-- Every transaction occurrence must remain in the historical SHA-256d
+identity capability domain. -/
+def IdentityDomain : List Zcash.Transaction.Supported.View → Prop
+  | [] => True
+  | view :: views =>
+      Zcash.Transaction.Identity.PreV5.IdentityDomain view ∧ IdentityDomain views
+
+private def identityDomainDecidable :
+    (views : List Zcash.Transaction.Supported.View) → Decidable (IdentityDomain views)
+  | [] => .isTrue True.intro
+  | view :: views =>
+      match (inferInstance :
+          Decidable (Zcash.Transaction.Identity.PreV5.IdentityDomain view)),
+        identityDomainDecidable views with
+      | .isTrue head, .isTrue tail => .isTrue ⟨head, tail⟩
+      | .isFalse head, _ => .isFalse fun domain => head domain.1
+      | _, .isFalse tail => .isFalse fun domain => tail domain.2
+
+instance (views : List Zcash.Transaction.Supported.View) : Decidable (IdentityDomain views) :=
+  identityDomainDecidable views
+
+/-- Block identity errors distinguish malformed framing from a fully framed
+representation outside the historical transaction-identity domain. -/
+inductive Error where
+  | wire (error : Zcash.Block.Supported.Error)
+  | unsupportedIdentity
+  deriving DecidableEq, Repr
+
 /-- One identity witness per source transaction, in the original framed order.
-Each leaf is tied to the full original span of that occurrence. -/
+Each leaf is tied to the full original span of that occurrence and remains
+inside the historical identity domain. -/
 inductive Leaves (sha : Interpretation) : List Zcash.Transaction.Supported.View → List Hash32 → Prop where
   | nil : Leaves sha [] []
   | cons {view views id ids} :
+      Zcash.Transaction.Identity.PreV5.IdentityDomain view →
       Zcash.Transaction.Identity.PreV5.Identity sha (view.span.extract view.cursor.bytes) id →
       Leaves sha views ids →
       Leaves sha (view :: views) (id :: ids)
