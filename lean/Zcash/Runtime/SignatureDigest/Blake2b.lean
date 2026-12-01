@@ -14,6 +14,8 @@ def stageName : Stage → String
   | .sequence => "sequence"
   | .outputs => "outputs"
   | .joinSplits => "joinSplits"
+  | .saplingSpends => "saplingSpends"
+  | .saplingOutputs => "saplingOutputs"
   | .final => "final"
   | .primitive => "primitive"
 
@@ -23,6 +25,8 @@ def parseStage (name : String) : Except String Stage := do
     | "sequence" => pure .sequence
     | "outputs" => pure .outputs
     | "joinSplits" => pure .joinSplits
+    | "saplingSpends" => pure .saplingSpends
+    | "saplingOutputs" => pure .saplingOutputs
     | "final" => pure .final
     | "primitive" => pure .primitive
     | _ => throw "unknown BLAKE2b stage"

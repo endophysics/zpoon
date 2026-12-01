@@ -19,8 +19,10 @@ def planPrimitive (job occurrence : Nat)
     (messages : List (Personalization × ByteArray)) : List Request :=
   messages.mapIdx fun index message => request job occurrence index .primitive message.1 message.2
 
-def planWithin (requests : List Request) : Except Error (List Request) :=
-  if requests.all (fun request => decide (request.input.size ≤ maxInputBytes)) then
+def planWithin (requests : List Request) (limit : Nat := maxInputBytes) :
+    Except Error (List Request) :=
+  let bound := min limit maxInputBytes
+  if requests.all (fun request => decide (request.input.size ≤ bound)) then
     .ok requests
   else .error .inputLimit
 

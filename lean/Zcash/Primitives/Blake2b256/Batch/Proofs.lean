@@ -84,10 +84,11 @@ theorem check_ideal (hash : Interpretation) (requests : List Request) :
 
 /-- The executable limit gate accepts exactly a batch whose request inputs
 meet the operational per-message bound. -/
-theorem planWithin_ok (requests : List Request)
-    (within : WithinLimit (requests.map Request.input)) :
-    planWithin requests = .ok requests := by
-  have allowed : (requests.all (fun request => decide (request.input.size ≤ maxInputBytes))) = true := by
+theorem planWithin_ok (requests : List Request) {limit : Nat}
+    (within : WithinLimit (requests.map Request.input) limit) :
+    planWithin requests limit = .ok requests := by
+  have allowed : (requests.all (fun request => decide
+      (request.input.size ≤ min limit maxInputBytes))) = true := by
     simpa [WithinLimit, List.all_eq_true] using within
   simp [planWithin, allowed]
 

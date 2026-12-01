@@ -6,6 +6,7 @@ namespace Downstream.V3SignatureDigest
 
 open Zcash.Encoding.Fields (Cursor)
 open Zcash.Primitives.Blake2b256
+open Zcash.Transaction.SignatureDigest (Context)
 open Zcash.Transaction.SignatureDigest.V3
 
 /-- The caller supplies only an exact interval, signing context and a primitive

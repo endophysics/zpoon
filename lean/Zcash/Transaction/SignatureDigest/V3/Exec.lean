@@ -1,4 +1,5 @@
 import Zcash.Transaction.SignatureDigest.V3.Spec
+import Zcash.Transaction.SignatureDigest.Staged
 import Zcash.Transaction.V3.Exec
 
 namespace Zcash.Transaction.SignatureDigest.V3
@@ -104,13 +105,6 @@ def finalMessage (view : Zcash.Transaction.V3.View) (context : Context)
       let out := appendI64 out amount
       some (appendUInt32 out input.sequence)
 
-/-- The staged primitive work required for one ZIP 143 digest. Components are
-listed only when enabled, in ZIP order; `finalMessage` inserts literal zeros
-only for disabled components and rejects any wrong component cardinality. -/
-structure Plan where
-  componentMessages : List (Stage × Personalization × ByteArray)
-  finalMessage : List Digest → Option ByteArray
-  finalPerson : Personalization
 def componentMessages (view : Zcash.Transaction.V3.View) (context : Context) :
     List (Stage × Personalization × ByteArray) :=
   let prevouts := if anyoneCanPay context.rawHashType then []

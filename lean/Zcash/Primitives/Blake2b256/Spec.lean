@@ -12,7 +12,7 @@ abbrev Digest := { bytes : ByteArray // bytes.size = 32 }
 personalization. The algorithm and concrete implementation are not proved here. -/
 abbrev Interpretation := Personalization → ByteArray → Digest
 
-/-- ZIP 143 uses a literal zero digest for a disabled component, not a hash of
+/-- ZIP 143 and ZIP 243 use a literal zero digest for a disabled component, not a hash of
 an empty message and not a fallback for failed hashing. -/
 def zero : Digest := ⟨⟨Array.replicate 32 0⟩, by decide⟩
 

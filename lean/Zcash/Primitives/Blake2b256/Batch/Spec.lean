@@ -11,6 +11,8 @@ inductive Stage where
   | joinSplits
   | final
   | primitive
+  | saplingSpends
+  | saplingOutputs
   deriving DecidableEq, Repr
 
 /-- An exact primitive request. `occurrence` identifies the source transaction
@@ -34,8 +36,8 @@ structure Reply where
 /-- Operational provider limit, not a wire or consensus limit. -/
 def maxInputBytes : Nat := 16 * 1024 * 1024
 
-def WithinLimit (inputs : List ByteArray) : Prop :=
-  ∀ input ∈ inputs, input.size ≤ maxInputBytes
+def WithinLimit (inputs : List ByteArray) (limit : Nat := maxInputBytes) : Prop :=
+  ∀ input ∈ inputs, input.size ≤ min limit maxInputBytes
 
 inductive Error where
   | inputLimit

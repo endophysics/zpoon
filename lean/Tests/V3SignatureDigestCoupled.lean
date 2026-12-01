@@ -3,6 +3,7 @@ import Zcash.Transaction.SignatureDigest.V3.Exec
 namespace Tests.V3SignatureDigestCoupled
 
 open Zcash.Primitives.Blake2b256
+open Zcash.Transaction.SignatureDigest (Context)
 open Zcash.Transaction.SignatureDigest.V3
 
 private def emptyVectors : Zcash.Transaction.V3.View :=

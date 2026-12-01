@@ -24,6 +24,8 @@ enum Stage {
     Sequence,
     Outputs,
     JoinSplits,
+    SaplingSpends,
+    SaplingOutputs,
     Final,
     Primitive,
 }

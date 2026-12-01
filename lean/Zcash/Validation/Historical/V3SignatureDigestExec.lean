@@ -38,7 +38,7 @@ def restrictedV3View (view : Zcash.Transaction.V3.View) : Zcash.Transaction.V3.V
 signature byte is widened through `UInt32.ofNat`; it is never normalized to a
 smaller hash-type domain. -/
 def transparentContext (prepared : Prepared) (rawHashType : UInt8) (inputIndex : Nat)
-    (scriptCode : ByteArray) (resolved : Output) : Zcash.Transaction.SignatureDigest.V3.Context :=
+    (scriptCode : ByteArray) (resolved : Output) : Zcash.Transaction.SignatureDigest.Context :=
   { branchId := UInt32.ofNat (Zcash.Upgrades.Historical.branchId prepared.era)
     rawHashType := UInt32.ofNat rawHashType.toNat
     target := .transparent inputIndex scriptCode resolved.value }
