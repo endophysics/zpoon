@@ -5,28 +5,14 @@ import Zcash.Validation.Historical.V3SignatureDigestSpec
 namespace Zcash.Validation.Historical.V3SignatureDigest
 
 
-/-- The complete fold with which `prepareBlock` starts ordinary transactions
-after a candidate coinbase. This is intentionally local to the digest adapter:
-it records no admission result or global aggregate claim. -/
+/-- Reconstruct the starting ordinary fold for the local signing-context
+relation. This does not perform coinbase admission or anchor checks. -/
 def initialOrdinaryFold (state : State) (coinbase : Transaction) : Except RejectReason Fold := do
   let orchardNullifiers ← addOrchardNullifiers state.orchard.nullifiers coinbase.orchard
   let ironwoodNullifiers ← addOrchardNullifiers state.ironwood.nullifiers coinbase.ironwood
   let (utxos, added) := addOutputs coinbase (state.height + 1) true 0 state.utxos 0 coinbase.outputs
     (by simpa using coinbase.outputsBounded)
-  pure {
-    utxos
-    sproutNullifiers := state.sprout.nullifiers
-    saplingNullifiers := state.sapling.nullifiers
-    contextsRev := [[]]
-    fees := 0
-    sproutValueDelta := 0
-    saplingValueDelta := -coinbase.saplingBalance
-    transparentValueDelta := added
-    orchardNullifiers
-    orchardValueDelta := -Zcash.Pools.Orchard.Historical.balance coinbase.orchard
-    ironwoodNullifiers
-    ironwoodValueDelta := -Zcash.Pools.Orchard.Historical.balance coinbase.ironwood
-  }
+  pure (ordinaryFoldAfterCoinbase state coinbase utxos added orchardNullifiers ironwoodNullifiers)
 
 /-- A successful fold of exactly the ordinary transactions before the selected
 transaction from the same complete initialized fold used after the candidate

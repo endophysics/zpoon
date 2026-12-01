@@ -257,6 +257,23 @@ def buildJobs (state : State) (block : Block) (selected : Policy)
   header :: transactionJobs state block selected contexts 0 block.transactions ++ trace ++ [sproutAppend] ++
     saplingAppend ++ orchard ++ ironwood ++ commitment ++ history
 
+/-- The starting ordinary fold after coinbase insertion and the pool's
+nullifier checks. Callers perform validation before constructing this record. -/
+def ordinaryFoldAfterCoinbase (state : State) (coinbase : Transaction)
+    (utxos : UtxoTable) (added : Int) (orchardNullifiers ironwoodNullifiers : HashSet) : Fold :=
+  { utxos
+    sproutNullifiers := state.sprout.nullifiers
+    saplingNullifiers := state.sapling.nullifiers
+    contextsRev := [[]]
+    fees := 0
+    sproutValueDelta := 0
+    saplingValueDelta := -coinbase.saplingBalance
+    transparentValueDelta := added
+    orchardNullifiers
+    orchardValueDelta := -balance coinbase.orchard
+    ironwoodNullifiers
+    ironwoodValueDelta := -balance coinbase.ironwood }
+
 /-- Preparation is entirely pure and does not mutate `state`; append roots and
 cryptographic validity remain explicit per-job provider premises in finalization. -/
 def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except RuleError Prepared :=
@@ -292,20 +309,8 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
           (.rejected .prepare .unknownAnchor)
         let (coinbaseUtxos, coinbaseAdded) := addOutputs coinbase height true 0 state.utxos 0 coinbase.outputs
           (by simpa using coinbase.outputsBounded)
-        let start : Fold := {
-          utxos := coinbaseUtxos
-          sproutNullifiers := state.sprout.nullifiers
-          saplingNullifiers := state.sapling.nullifiers
-          contextsRev := [[]]
-          fees := 0
-          sproutValueDelta := 0
-          saplingValueDelta := -coinbase.saplingBalance
-          transparentValueDelta := coinbaseAdded
-          orchardNullifiers
-          orchardValueDelta := -balance coinbase.orchard
-          ironwoodNullifiers
-          ironwoodValueDelta := -balance coinbase.ironwood
-        }
+        let start := ordinaryFoldAfterCoinbase state coinbase coinbaseUtxos coinbaseAdded
+          orchardNullifiers ironwoodNullifiers
         require (blockPoolPrefixInRange state.profile height start.transparentValueDelta
           start.sproutValueDelta start.saplingValueDelta start.orchardValueDelta start.ironwoodValueDelta)
           (.rejected .prepare .amount)
