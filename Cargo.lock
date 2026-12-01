@@ -4000,6 +4000,7 @@ name = "zebra-oracle"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake2b_simd",
  "hex",
  "serde",
  "serde_json",
