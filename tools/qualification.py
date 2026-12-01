@@ -421,6 +421,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
             probe.add_argument("--zebra-merkle", type=Path, required=True)
         if component is historical_v3_signature_digest:
             probe.add_argument("--blake-backend", type=Path, required=True)
+            probe.add_argument("--zebra-zip143", type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

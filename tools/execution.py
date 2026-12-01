@@ -71,7 +71,7 @@ BYTE_COMPONENTS = {
 }
 COMPONENT_BACKENDS = {
     IDENTITY_GATE: {"sha-backend": "sha256-batch", "zebra-merkle": "zebra-merkle-observe"},
-    ZIP143_GATE: {"blake-backend": "blake2b256-batch"},
+    ZIP143_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip143": "zip143-zebra-observe"},
 }
 
 CONTROL_GATES = {
@@ -146,6 +146,7 @@ CONTROL_SCRIPTS = {
                   "tools/v3_cases.py", "tools/sprout_cases.py", "lean/Tests/V3SignatureDigestCoupled.lean",
                   "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
                   "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "crates/zebra-oracle/src/bin/zip143-zebra-observe.rs",
                   "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
                   "vendor/zebra/zebra-test/src/zip0143.rs"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",

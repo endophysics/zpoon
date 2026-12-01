@@ -367,14 +367,25 @@ admission. The ZIP 143 operations appear as active only in Overwinter;
 the library can analyze historical V3 bytes without asserting V3
 admission in later eras.
 
+The separate `fixtures/zip143/zip_0143_edge_cases.json` export covers all six
+canonical modes (including SINGLE at a nonzero in-range index) and script
+lengths 0, 252, and 253 on a transparent-only transaction with nonnegative
+amounts. It uses the seven-column `zcash-test-vectors` schema from base
+`78321beacb0e0477e33cd002b56585a107c2708c` without changing the ten
+original vectors. The gate checks its digest literals and runs the same
+bytes and contexts through Zebra's typed reader and `Transaction::sighash`
+(Zebra revision `534549fe6b4c851b4785515fd03380cbea9e1a23`,
+`zebra-chain` 16.0.0, `zcash_primitives` 0.31.0). The portable cases add
+coverage without replacing the wider raw-helper inputs.
+
 ```sh
 (cd lean && lake build historical_v3_signature_digest_probe)
-cargo build --locked --offline --release -p zebra-oracle --bin blake2b256-batch
+cargo build --locked --offline --release -p zebra-oracle --bin blake2b256-batch --bin zip143-zebra-observe
 backends=${CARGO_TARGET_DIR:-target}/release
 python3 -B tools/qualification.py --root . --output "$RUN/v3-signature-digest" historical-v3-signature-digest \
   --worker lean/.lake/build/bin/historical_v3_signature_digest_probe \
   --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
-  --blake-backend "$backends/blake2b256-batch"
+  --blake-backend "$backends/blake2b256-batch" --zebra-zip143 "$backends/zip143-zebra-observe"
 ```
 
 ## 2. Select the contract

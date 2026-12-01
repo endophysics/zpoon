@@ -28,6 +28,8 @@ TARGET = "historical_v3_signature_digest_probe"
 PROFILE = "profiles/zcash-historical-mainnet-v2.json"
 FAMILIES = {
     "zip143-literal-vectors",
+    fixed.PORTABLE_FAMILY,
+    "zip143-portable-zebra",
     "zip143-independent-reference",
     "zip143-all-raw-byte-tags",
     "zip143-upper-word-tags",
@@ -57,6 +59,7 @@ SCOPE = (
 SOURCE_LOCATORS = {
     "zip143": "https://zips.z.cash/zip-0143",
     "zebraVectors": "zebra-test/src/zip0143.rs",
+    "portableZebra": "Zebra 7.1.0 zebra-chain 16.0.0 Transaction::sighash using zcash_primitives 0.31.0",
     "zcashd": "src/script/interpreter.cpp:SignatureHash; src/primitives/transaction.h:CTransaction::SerializationOp; src/serialize.h:Serialize(int32_t); src/amount.h:CAmount",
     "primitive": "blake2b_simd::Params::hash_length(32).personal(exact16).hash(message)",
 }
@@ -284,6 +287,23 @@ def _run_native(root: Path, output: Path, assets: Path, cases: list[Json], comma
     ]
 
 
+def _run_portable_zebra(root: Path, output: Path, zebra: Path, cases: list[Json], commands: list[Json],
+                        artifacts: list[Json]) -> list[Json]:
+    # Pass only the raw transaction and signing context, never the literal digest.
+    requests = [{"id": case["id"], "tx": case["tx"].hex(), **_context(case)} for case in cases]
+    require(len(requests) == 9, "portable ZIP 143 typed comparison needs all nine fixtures")
+    actual = _run_json(root, output, "portable-zebra-zip143", [str(zebra)], requests, commands, artifacts)
+    require(isinstance(actual, list) and len(actual) == len(requests),
+            "portable ZIP 143 Zebra response count differs")
+    compared = []
+    for request, case, response in zip(requests, cases, actual, strict=True):
+        expected = {**request, "digest": case["literalDigest"], "typedReaderSuccess": True}
+        require(_exact(response, expected),
+                f"{case['id']}: Zebra typed import/context or ZIP 143 digest differs")
+        compared.append({"case": case["id"], "observation": response, "expected": expected})
+    return compared
+
+
 def _flip_hex(value: str) -> str:
     require(bool(value), "comparison control needs a nonempty hex field")
     return f"{int(value[0], 16) ^ 1:x}" + value[1:]
@@ -505,10 +525,12 @@ def input_identities(root: Path, assets: Path | None, archives: Path | None) -> 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     assets, archives = arguments.inputs, arguments.source_archives
     worker, backend = Path(arguments.worker), Path(arguments.blake_backend)
+    zebra = Path(arguments.zebra_zip143)
     frozen = input_identities(root, assets, archives)
     worker_id, backend_id = identity(worker, executable=True), identity(backend, executable=True)
     native = assets / "bin/historical-era-legacy"
     native_id = identity(native, executable=True)
+    zebra_id = identity(zebra, executable=True)
     fixed.static_check(root)
     positive = fixed.qualification_cases(root)
     primitives = fixed.primitive_cases()
@@ -522,8 +544,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     commands[-1].update(executions=1, modules=list(ORDINARY_MODULES), scope=SCOPE, observationLevel="ordinary")
     families["zip143-coupled-controls"] += 1
     static = output / "zip143-independent-reference.json"
-    _dump(static, {"vectorSource": identity(root / fixed.V3_VECTOR), "positiveCases": len(positive),
-                   "primitiveKnownAnswers": len(primitives), "reference": "direct V3 parser plus hashlib.blake2b"})
+    _dump(static, {"vectorSources": [identity(root / path) for path in (fixed.V3_VECTOR, fixed.PORTABLE_VECTOR)],
+                   "positiveCases": len(positive), "primitiveKnownAnswers": len(primitives),
+                   "reference": "direct V3 parser plus hashlib.blake2b"})
     artifacts.append(identity(static))
     families["zip143-independent-reference"] += len(positive) + len(primitives)
 
@@ -562,6 +585,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     native_compared, native_refused = _run_native(root, output, assets, positive, commands, artifacts)
     families["native-signaturehash-observations"] += len(native_compared)
     families["signature-digest-typed-refusals"] += len(native_refused)
+    portable = [case for case in positive if case["family"] == fixed.PORTABLE_FAMILY]
+    zebra_compared = _run_portable_zebra(root, output, zebra, portable, commands, artifacts)
+    families["zip143-portable-zebra"] += len(zebra_compared)
     lean_by_case = {row["case"]: row for row in compared}
     native_by_case = {row["case"]: row for row in native_compared}
     wrong = fixed.wrong_digest_constructions(positive)
@@ -589,12 +615,14 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
 
     for bound in frozen:
         require(identity(Path(bound["path"])) == bound, "a ZIP 143 input changed while qualifying")
-    for bound in (worker_id, backend_id, native_id):
+    for bound in (worker_id, backend_id, native_id, zebra_id):
         require(identity(Path(bound["path"]), executable=True) == bound,
                 "a ZIP 143 executable changed while qualifying")
     comparison = output / "historical-v3-signature-digest-comparison.json"
     _dump(comparison, {"schemaVersion": 1, "gate": GATE, "scope": SCOPE, "sourceLocators": SOURCE_LOCATORS,
-                       "boundInputs": frozen, "executables": [worker_id, backend_id, native_id],
+                       "boundInputs": frozen, "executables": [worker_id, backend_id, native_id, zebra_id],
+                       "portableVectors": portable[0]["provenance"], "portableZebraObservations": zebra_compared,
+                       "portableReference": {case["id"]: case["expected"] for case in portable},
                        "ordinaryModules": list(ORDINARY_MODULES), "observations": compared,
                        "nativeObservations": native_compared, "nativeRefusals": native_refused,
                        "comparisonControls": controls, "wrongDigestConstructions": wrong,

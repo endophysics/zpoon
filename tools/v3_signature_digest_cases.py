@@ -23,6 +23,16 @@ V3_WORD = 0x80000003
 V3_GROUP = 0x03C48270
 V3_VECTOR = Path("vendor/zebra/zebra-test/src/zip0143.rs")
 V3_VECTOR_SHA256 = "d79e6d55874c55f8f2840ba0de218197dc712292b5a7340d30d64303bdce2936"
+PORTABLE_VECTOR = Path("fixtures/zip143/zip_0143_edge_cases.json")
+PORTABLE_VECTOR_SHA256 = "945bfd2cdd5087ae6941088191e6383ab37132e6a49ecefd5abc19138fdcd44c"
+PORTABLE_UPSTREAM_BASE = "78321beacb0e0477e33cd002b56585a107c2708c"
+PORTABLE_GENERATOR_SHA256 = "f82e8f466872a2f0287281c30e9756fc1a937a58f81063d2ecfe42c517d48dd9"
+PORTABLE_FAMILY = "zip143-portable-vectors"
+_PORTABLE_COLUMNS = "tx, script_code, transparent_input, hash_type, amount, consensus_branch_id, sighash"
+_PORTABLE_PROVENANCE = ["From https://github.com/zcash/zcash-test-vectors/blob/master/zcash_test_vectors/zip_0143_edge_cases.py"]
+_PORTABLE_MODES = {1: "all", 2: "none", 3: "single", 0x81: "all-acp", 0x82: "none-acp", 0x83: "single-acp"}
+_PORTABLE_BOUNDARIES = {0: b"\x00", 252: b"\xfc", 253: b"\xfd\xfd\x00"}
+_MAX_MONEY = 21_000_000 * 100_000_000
 NATIVE_PIN = "0512e9eb00f97172346e0fac854625d59771e4f7"
 MAX_U32 = (1 << 32) - 1
 MIN_I64 = -(1 << 63)
@@ -57,8 +67,6 @@ PRIMITIVE_KATS = {
     "primitive-final-128": "6a9d442896b10348141c9e91047583b18974123a116b7d0473d1c51b0ca73368",
     "primitive-final-129": "797b129b5c296bde30ab516a8e5a9c1f66c8857d87e94749c522f417b9b01142",
 }
-
-
 
 
 class ReferenceError(ValueError):
@@ -414,7 +422,7 @@ def _case(identifier: str, family: str, raw: bytes, context: Json, *, provenance
           span: list[int] | None = None) -> Json:
     expected = reference(raw, context)
     if literal is not None and expected["digest"] != literal:
-        _fail(f"{identifier}: independent Python construction differs from literal Zebra digest")
+        _fail(f"{identifier}: independent Python construction differs from literal ZIP 143 digest")
     return {"id": identifier, "family": family, "tx": raw, "context": context, "expected": expected,
             "literalDigest": literal, "provenance": provenance, "block": block, "transactionIndex": tx_index,
             "span": span}
@@ -549,6 +557,84 @@ def _original_cases(first: Json, second: Json) -> list[Json]:
     return output
 
 
+def portable_vector_rows(document: object) -> list[tuple[str, bytes, Json, str]]:
+    """Check the semantic inventory of the upstream-compatible JSON export."""
+    if not isinstance(document, list) or document[:2] != [_PORTABLE_PROVENANCE, [_PORTABLE_COLUMNS]]:
+        _fail("portable corpus header differs from the upstream JSON schema")
+    naming = {(mode, 25): label for mode, label in _PORTABLE_MODES.items()} | {
+        (1, length): f"script-{length}" for length in _PORTABLE_BOUNDARIES}
+    seen = set()
+    common = set()
+    mode_scripts = set()
+    decoded: list[tuple[str, bytes, Json, str]] = []
+    for row in document[2:]:
+        if not isinstance(row, list) or len(row) != 7:
+            _fail("portable corpus needs seven fields per row")
+        tx, script, index, mode, amount, branch, literal = row
+        if not all(isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{2})*", value)
+                   for value in (tx, script, literal)) or len(literal) != 64:
+            _fail("portable transaction, raw script or raw32 digest is not lowercase wire hex")
+        if (any(type(value) is not int for value in (index, mode, amount, branch))
+                or not 0 <= amount <= _MAX_MONEY or branch != 0x5BA81B19):
+            _fail("portable context requires an Overwinter branch and typed nonnegative amount")
+        script_bytes = bytes.fromhex(script)
+        key = (mode, len(script_bytes))
+        if key not in naming or key in seen:
+            _fail(f"invalid or duplicate portable mode/script-length case: {key}")
+        seen.add(key)
+        common.add((tx, index, amount))
+        if key[1] == 25:
+            mode_scripts.add(script_bytes)
+        decoded.append((f"zip143-portable-{naming[key]}", bytes.fromhex(tx),
+                        transparent(branch, mode, index, script_bytes, amount), literal))
+    if seen != naming.keys():
+        _fail(f"portable mode/script-length inventory is incomplete: {sorted(naming.keys() - seen)}")
+    if len(common) != 1 or len(mode_scripts) != 1:
+        _fail("portable cases do not share an asymmetric transaction, target and six-mode script")
+    _, raw, context, _ = decoded[0]
+    tx = parse_transaction(raw)
+    index = context["target"]["index"]
+    if not (0 < index < min(len(tx.inputs), len(tx.outputs)) and not tx.join_splits):
+        _fail("portable SINGLE needs a nonzero in-range input and output on a transparent-only transaction")
+    output_values = [int.from_bytes(item.wire[:8], "little", signed=True) for item in tx.outputs]
+    if (any(item.outpoint == bytes(32) + b"\xff" * 4 for item in tx.inputs)
+            or len({item.outpoint for item in tx.inputs}) != len(tx.inputs)
+            or len({item.sequence for item in tx.inputs}) != len(tx.inputs)
+            or len({item.wire[8:] for item in tx.outputs}) != len(tx.outputs)
+            or len(set(output_values)) != len(tx.outputs)
+            or not all(0 <= value <= _MAX_MONEY for value in output_values)):
+        _fail("portable inputs, sequences and nonnegative outputs are not independently distinguishable")
+    return decoded
+
+
+def _portable_cases(root: Path, header: bytes) -> list[Json]:
+    exported = (root / PORTABLE_VECTOR).read_bytes()
+    if hashlib.sha256(exported).hexdigest() != PORTABLE_VECTOR_SHA256:
+        _fail("portable ZIP 143 export differs from the reviewed generator output")
+    provenance = {
+        "kind": "synthetic-portable-zip143-contribution",
+        "upstreamBase": PORTABLE_UPSTREAM_BASE,
+        "generator": "zcash_test_vectors/zip_0143_edge_cases.py",
+        "generatorSha256": PORTABLE_GENERATOR_SHA256,
+        "export": PORTABLE_VECTOR.as_posix(),
+        "exportSha256": PORTABLE_VECTOR_SHA256,
+    }
+    results = []
+    for identifier, raw, context, literal in portable_vector_rows(json.loads(exported)):
+        case = _case(identifier, PORTABLE_FAMILY, raw, context, provenance=provenance,
+                     literal=literal, block=_wrapper(header, raw))
+        target = context["target"]
+        script = bytes.fromhex(target["scriptCode"])
+        if len(script) in _PORTABLE_BOUNDARIES:
+            preimage = bytes.fromhex(case["expected"]["final"]["input"])
+            encoded = _PORTABLE_BOUNDARIES[len(script)] + script
+            script_start = 148 + 36  # fixed ZIP 143 fields, then the selected outpoint
+            if preimage[script_start:script_start + len(encoded)] != encoded:
+                _fail(f"{identifier}: independently built final message has the wrong CompactSize prefix")
+        results.append(case)
+    return results
+
+
 def qualification_cases(root: Path) -> list[Json]:
     """All positive final-digest cases, including the 256-tag sweep."""
     originals = [item for item in v3_cases.cases(root) if item["id"].startswith("original-overwinter-")]
@@ -563,7 +649,8 @@ def qualification_cases(root: Path) -> list[Json]:
                               literal=vector["literalDigest"], provenance=vector["provenance"],
                               block=_wrapper(header, vector["tx"])))
     return [*literals, *_mode_cases(header, descriptions), *_raw_tag_sweep(header, descriptions),
-            *_edge_cases(header, descriptions), *_joinsplit_cases(header, descriptions), *_original_cases(first, second)]
+            *_edge_cases(header, descriptions), *_joinsplit_cases(header, descriptions), *_original_cases(first, second),
+            *_portable_cases(root, header)]
 
 
 def primitive_cases() -> list[Json]:
@@ -721,5 +808,5 @@ def static_check(root: Path) -> None:
 
 
 def input_identities(root: Path, assets: Path | None, archives: Path | None) -> list[Json]:
-    """The same selected native/profile/block inputs plus the literal vector source."""
-    return [*v3_cases.input_identities(root, assets, archives), identity(root / V3_VECTOR)]
+    """The selected native/block inputs and both literal vector sources."""
+    return [*v3_cases.input_identities(root, assets, archives), identity(root / V3_VECTOR), identity(root / PORTABLE_VECTOR)]

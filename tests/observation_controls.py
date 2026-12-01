@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reject stale exact-input observations and suppressed required executions."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -100,6 +101,33 @@ class ObservationControls(unittest.TestCase):
         native = zip143._native_expected(case)
         return ({"case": case["id"], "actual": deepcopy(lean), "expected": lean},
                 {"case": case["id"], "observation": deepcopy(native), "expected": native})
+
+
+class PortableZip143Coverage(unittest.TestCase):
+    def setUp(self):
+        source = Path(__file__).resolve().parents[1] / zip143.fixed.PORTABLE_VECTOR
+        self.vectors = json.loads(source.read_bytes())
+
+    def test_portable_modes_cannot_be_removed_or_relabeled(self):
+        omitted = deepcopy(self.vectors)
+        omitted.pop(next(i for i, row in enumerate(omitted) if len(row) == 7 and row[3] == 0x82))
+        with self.assertRaisesRegex(zip143.fixed.ReferenceError, "inventory is incomplete"):
+            zip143.fixed.portable_vector_rows(omitted)
+        next(row for row in self.vectors if len(row) == 7 and row[3] == 0x81)[3] = 0x83
+        with self.assertRaisesRegex(zip143.fixed.ReferenceError, "duplicate portable mode"):
+            zip143.fixed.portable_vector_rows(self.vectors)
+
+    def test_portable_single_must_have_a_real_selected_output(self):
+        for row in self.vectors[2:]:
+            row[2] = 3  # same signing context throughout, but no matching output
+        with self.assertRaisesRegex(zip143.fixed.ReferenceError, "nonzero in-range input and output"):
+            zip143.fixed.portable_vector_rows(self.vectors)
+
+    def test_portable_boundary_checks_length_not_labels_or_row_count(self):
+        row = next(row for row in self.vectors[2:] if len(row[1]) == 2 * 253)
+        row[1] = row[1][:-2]
+        with self.assertRaisesRegex(zip143.fixed.ReferenceError, "duplicate portable mode/script-length"):
+            zip143.fixed.portable_vector_rows(self.vectors)
 
 
 if __name__ == "__main__":
