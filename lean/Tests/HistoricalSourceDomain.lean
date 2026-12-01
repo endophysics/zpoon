@@ -53,6 +53,12 @@ theorem configuredNu7Excluded : ¬ SourceSupportedNext configured 479 .nu6_3 ∧
   dsimp only [SourceSupportedNext, configured]
   decide
 
+-- This configured-Regtest boundary cannot license a V4 signing context at
+-- the first unsupported candidate, nor can the candidate reuse NU6.3's branch.
+example : (eraAt configured 479).map branchId = some (branchId .nu6_3) ∧
+    ¬ SourceSupportedNext configured 479 .nu6_3 ∧ ¬ SourceSupportedNext configured 479 .unsupportedNu7 := by
+  exact ⟨by decide, configuredNu7Excluded.1, configuredNu7Excluded.2.2⟩
+
 private def noNu7 : Consensus :=
   { configured with activations := { configured.activations with nu7 := none } }
 

@@ -1,6 +1,7 @@
 import Tests.HistoricalLegacyDifficulty
 import Zcash.Validation.Historical.Exec
 import Zcash.Accounting.Historical.Spec
+import Zcash.Validation.Historical.V4SignatureDigestExec
 
 namespace Tests.HistoricalPolicy
 
@@ -73,6 +74,19 @@ private def publicEra (network : Zcash.Network.Network) (height : Nat) : Option 
 #guard [3536499,3536500,3536501,4051999,4052000,4133999,4134000,4465025,4465026,4465027].map
   (publicEra .testnet) == [some .nu6, some .nu6_1, some .nu6_1, some .nu6_1, some .nu6_2,
     some .nu6_2, some .nu6_3, some .nu6_3, some .unsupportedNu7, some .unsupportedNu7]
+
+-- Cross the actual public activation coordinates, with no heights duplicated
+-- from the registry. A containing block selects the new V4 signing branch.
+private def v4PublicBranch (network : Zcash.Network.Network) (upgrade : Zcash.Network.Upgrade) : Bool :=
+  let height := (Zcash.Network.activationHeight network upgrade).toNat
+  let toBranch := fun era => UInt32.ofNat (branchId era)
+  let selected := (publicEra network height).map toBranch
+  selected == Zcash.Network.branchId upgrade &&
+    (publicEra network (height - 1)).map toBranch != selected
+
+#guard ([.mainnet, .testnet] : List Zcash.Network.Network).all fun network =>
+  ([.sapling, .blossom, .heartwood, .canopy, .nu5, .nu6, .nu6_1, .nu6_2, .nu6_3] :
+    List Zcash.Network.Upgrade).all (v4PublicBranch network)
 #guard [3363425,3363426,3364599,3364600].map
   (orchardActionsDisabled (publicDeployment .mainnet).consensus) == [false,true,true,false]
 #guard [4048499,4048500,4051999,4052000].map
@@ -136,6 +150,8 @@ private def rejection (result : Except RejectReason Unit) : Option RejectReason 
 #guard rejection (checks 4 { v3 with rawSize := Zcash.Types.maxTransactionBytes + 1 }) == some .transactionShape
 #guard (checks 5 { v4 with rawSize := Zcash.Types.maxTransactionBytes + 1 }).toOption.isSome
 #guard rejection (checks 5 { v4 with expiryHeight := 500_000_000 }) == some .timing
+#guard (checks 5 v4).toOption.isSome
+#guard rejection (checks 5 { v4 with saplingBalance := 1 }) == some .amount
 #guard rejection (checks 12 v5) == some .transactionVersion
 #guard (checks 13 v4).toOption.isSome && (checks 13 v5).toOption.isSome
 #guard rejection (checks 13 { v5 with consensusBranchId := some (branchId .canopy) }) == some .transactionVersion
@@ -339,6 +355,47 @@ private def nu5Prepared : Except RuleError Prepared :=
   (·.history) == some (some nextEpoch)
 #guard (nu5Prepared.toOption.bind fun p => p.jobs.find? (·.kind == .historyAppend)).map (·.history) ==
   some none
+
+-- This interpretation exposes only the input fields of the final request. It
+-- checks concrete ordered UTXO resolution; the separate gate checks BLAKE2b.
+private def zip243Coordinates : Zcash.Primitives.Blake2b256.Interpretation := fun person bytes =>
+  let coordinate (index : Fin 32) : UInt8 :=
+    match index.val with
+    | 0 => person.val[12]!
+    | 1 => bytes[216]!
+    | 2 => bytes[220]!
+    | 3 => bytes[257]!
+    | 4 => bytes[260]!
+    | _ => 0
+  ⟨⟨Array.ofFn coordinate⟩, by simp [ByteArray.size]⟩
+
+private def v4SigningSource : ByteArray :=
+  ⟨#[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89, 2]⟩ ++
+  ⟨Array.replicate 32 0x11⟩ ++ ⟨#[1, 0, 0, 0, 0, 0x21, 0, 0, 0]⟩ ++
+  ⟨Array.replicate 32 0x22⟩ ++ ⟨#[2, 0, 0, 0, 0, 0x32, 0, 0, 0]⟩ ++
+  ⟨Array.replicate 20 0⟩
+
+private def v4SigningContexts : Bool :=
+  match nu5Prepared, Zcash.Transaction.V4.decodeExact ⟨v4SigningSource, 0, v4SigningSource.size⟩ with
+  | .ok prepared, .ok view =>
+    match view.inputs with
+    | [a, b] =>
+      let aOut := a.previousOutput
+      let bOut := b.previousOutput
+      let dto := { v4 with inputs := [⟨aOut, 0x21, ByteArray.empty⟩, ⟨bOut, 0x32, ByteArray.empty⟩] }
+      let both := (∅ : UtxoTable).insert bOut ⟨bOut, ⟨43, recipientScript⟩, 0, false, 4⟩
+      let both := both.insert aOut ⟨aOut, ⟨31, recipientScript⟩, 0, false, 4⟩
+      let selected index table :=
+        V4SignatureDigest.transparentDigestAtSpend zip243Coordinates view prepared 0x83 index
+          ⟨#[0x53, 0xab, 0x65]⟩ deployment.consensus 13 dto table
+      let fields index := (selected index both).toOption.map (fun d => d.val.extract 0 5)
+      fields 0 == some ⟨#[0xb4, 0x83, 0x11, 0x53, 31]⟩ &&
+        fields 1 == some ⟨#[0xb4, 0x83, 0x22, 0x53, 43]⟩ &&
+        (match selected 1 (both.erase bOut) with | .error (.spend .missingUtxo) => true | _ => false)
+    | _ => false
+  | _, _ => false
+
+#guard v4SigningContexts
 
 private def authReceipt (job : Job) : Receipt :=
   { job, ok := true, code := .ok, sigops := 0, merkleRoot := none, mutated := false,

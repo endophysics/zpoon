@@ -20,6 +20,8 @@ import Tests.WireLegacyProjection
 import Tests.WireV3
 import Tests.WireV3Coupled
 import Tests.V3SignatureDigestCoupled
+import Tests.V4SignatureDigestCoupled
+import Tests.V4SignatureDigestContext
 import Tests.WireSaplingV4Fields
 import Tests.WireGroth16Sprout
 import Tests.WireV4

@@ -24,6 +24,7 @@ import Zcash.Transaction.V1.Spec
 import Zcash.Transaction.EffectiveV2.Spec
 import Zcash.Transaction.V3.Spec
 import Zcash.Transaction.SignatureDigest.V3.Spec
+import Zcash.Transaction.SignatureDigest.V4.Spec
 import Zcash.Transaction.V4.Spec
 import Zcash.Transaction.Legacy.Spec
 import Zcash.Transaction.Supported.Spec
@@ -47,6 +48,7 @@ import Zcash.Primitives.Offline.Contracts
 import Zcash.Primitives.Transparent
 import Zcash.Validation.Historical.Spec
 import Zcash.Validation.Historical.V3SignatureDigestSpec
+import Zcash.Validation.Historical.V4SignatureDigestSpec
 import Zcash.Validation.Historical.AdmissionSpec
 import Zcash.Validation.Historical.CompletionSpec
 import Zcash.Validation.Historical.NativeSpec
