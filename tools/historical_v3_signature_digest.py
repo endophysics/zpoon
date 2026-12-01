@@ -299,7 +299,9 @@ elif MODE == "digest-width":
 elif MODE == "false-digest":
     rows[0]["digest"] = "00" * 32
 elif MODE == "false-final-digest":
-    next(row for row in rows if row["stage"] == "final")["digest"] = "00" * 32
+    for row in rows:
+        if row["stage"] == "final":
+            row["digest"] = "00" * 32
 else:
     raise RuntimeError("unknown fault mode")
 sys.stdout.write(json.dumps(rows, separators=(",", ":")))
@@ -349,12 +351,10 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
                                _lean_request(literal, literal_job), commands, artifacts,
                                env={**os.environ, "ZPOON_BLAKE2B_FAULT": "false-final-digest"})
     literal_expected = _digest_expected(literal, literal_job)
-    literal_trace = literal_actual.get("trace") if isinstance(literal_actual, dict) else None
-    require(isinstance(literal_actual, dict) and literal_actual.get("status") == "ok"
-            and literal_actual.get("result", {}).get("digest") == "00" * 32
-            and isinstance(literal_trace, list) and literal_trace
-            and literal_trace[-1]["replies"][0]["digest"] == "00" * 32
-            and not _exact(literal_actual, literal_expected)
+    mutated_expected = deepcopy(literal_expected)
+    mutated_expected["result"]["digest"] = "00" * 32
+    mutated_expected["trace"][-1]["replies"][0]["digest"] = "00" * 32
+    require(_exact(literal_actual, mutated_expected) and not _exact(literal_actual, literal_expected)
             and literal["literalDigest"] == literal["expected"]["digest"],
             "false final digest was not accepted structurally then rejected by literal/Python/native comparison")
     controls.append({"id": "well-formed-false-final-literal", "outcome": "independentLiteralPythonNativeMismatch",
