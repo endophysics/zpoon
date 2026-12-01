@@ -350,6 +350,8 @@ correctly and contain exactly 32 bytes.
 `Batches.decodeExact_truthful_iff` binds the returned view and digest to
 the entire supplied interval under that premise; `Batches.decodeExact_ideal`
 derives completion from the wire grammar, raw context and primitive limits.
+`single_nonselected_outputs_irrelevant` preserves the digest relation
+when the selected optional output and other committed fields are unchanged.
 Bounds, bad signing contexts, mismatched replies, and process failures
 remain distinct failures, not zero digests or consensus verdicts.
 The existing primitive and reply boundary can also be used for a future

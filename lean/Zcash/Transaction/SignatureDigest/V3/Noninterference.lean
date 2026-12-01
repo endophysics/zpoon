@@ -437,7 +437,7 @@ theorem disabled_sequence_nonselected_irrelevant {hash : Interpretation}
 
 /-- SINGLE preserves exactly its optional ordinal output relation and does not
 request equality for nonselected outputs. -/
-theorem single_selected_output_irrelevant {hash : Interpretation}
+theorem single_nonselected_outputs_irrelevant {hash : Interpretation}
     {left right : Zcash.Transaction.V3.View} {context : Context} {digest : Digest}
     (_notNone : isNone context.rawHashType = false)
     (_singleMode : isSingle context.rawHashType = true)
