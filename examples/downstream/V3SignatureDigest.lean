@@ -1,4 +1,5 @@
 import Zcash.Transaction.SignatureDigest.V3.BatchProofs
+import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
 import Zcash.Transaction.SignatureDigest.V3.Noninterference
 
 namespace Downstream.V3SignatureDigest
@@ -35,6 +36,25 @@ theorem ideal_from_exact_bytes (hash : Interpretation) (cursor : Cursor) (contex
       DigestSpec hash view context digest := by
   obtain ⟨digest, specified, returned⟩ := Batches.decodeExact_ideal hash 0 0 cursor context view wire ready
   exact ⟨digest, returned, wire.2.1, wire.2.2.1, specified⟩
+
+/-- Compose the exact staged theorem with a normal output lookup. The selected
+bytes come from the supplied source, not a cursor or serialization supplied by
+the caller. -/
+theorem selected_output_from_exact_digest (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
+    (truth : ∀ requests, Batch.Truthful hash requests (exchange requests))
+    (cursor : Cursor) (context : Context) {view : Zcash.Transaction.V3.View} {digest : Digest}
+    (ready : Batches.ExactContextWithin hash view context)
+    (computed : Batches.decodeExact exchange 0 0 cursor context = .ok (digest, view))
+    {index : Nat} {output : Zcash.Transaction.Transparent.Wire.OutputView}
+    (selected : view.outputs[index]? = some output) :
+    ∃ (before after : Cursor),
+      Zcash.Transaction.Transparent.Wire.OutputWireSpec before output after ∧ before.bytes = cursor.bytes ∧
+      ∀ bytes, OutputBytes view output bytes ↔ bytes = cursor.bytes.extract before.position after.position := by
+  have wire := ((Batches.decodeExact_truthful_iff hash exchange truth 0 0 cursor context view digest ready).mp computed).1
+  have backing : view.bytes = cursor.bytes := congrArg Cursor.bytes wire.1
+  obtain ⟨_, _, _, before, after, _, _, _, entry, original, _, bytes⟩ :=
+    (exactWire_at_view wire).outputBytes_original_at selected
+  exact ⟨before, after, entry, original.trans backing, by simpa only [backing] using bytes⟩
 
 /-- For NONE the output digest slot is literal zero32, regardless of the
 outputs or even the chosen interpretation of BLAKE2b on an empty message. -/

@@ -27,6 +27,7 @@ import Zcash.Transaction.SignatureDigest.V3.Proofs
 import Zcash.Transaction.SignatureDigest.V3.ContextProofs
 import Zcash.Transaction.SignatureDigest.V3.Sizes
 import Zcash.Transaction.SignatureDigest.V3.SourceBytes
+import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
 import Zcash.Transaction.SignatureDigest.V3.Noninterference
 import Zcash.Transaction.SignatureDigest.V3.BatchProofs
 import Zcash.Commitments.TransactionMerkle.Proofs
