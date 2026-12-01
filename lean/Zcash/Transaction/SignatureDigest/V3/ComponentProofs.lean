@@ -74,6 +74,20 @@ theorem sequenceMessage_eq_iff (view : Zcash.Transaction.V3.View) (bytes : ByteA
     rw [encoded]
     exact ⟨_, map_sequenceFields view.inputs, orderedJoin_foldr _⟩
 
+/-- The two selected input fields are precisely their original byte ranges,
+separated by the uncommitted scriptSig. -/
+theorem input_signature_original {cursor next : Cursor} {input : InputView}
+    (wire : Zcash.Transaction.Transparent.Wire.InputWireSpec cursor input next) :
+    ∃ (afterIndex afterScript : Cursor),
+      OutPointBytes input.previousOutput (cursor.bytes.extract cursor.position afterIndex.position) ∧
+      UInt32Bytes input.sequence (cursor.bytes.extract afterScript.position next.position) := by
+  obtain ⟨_, afterIndex, afterScript, _, _, _, _, outpoint, sequence⟩ := wire.commitment_fields
+  refine ⟨afterIndex, afterScript, ?_, ?_⟩
+  · rw [outpoint, inputOutpointBytes, ← appendOutPoint_fields]
+    exact appendOutPoint_source input.previousOutput
+  · rw [sequence]
+    exact uint32Bytes_appendUInt32 input.sequence
+
 private theorem appendOutputView_fields (view : Zcash.Transaction.V3.View) (output : OutputView) :
     appendOutputView ByteArray.empty view output =
       (appendI64 ByteArray.empty output.value ++
@@ -82,30 +96,33 @@ private theorem appendOutputView_fields (view : Zcash.Transaction.V3.View) (outp
   unfold appendOutputView appendVarBytes
   rw [appendCompactSize64_prefix, ByteArray.fastAppend_eq]
 
+private theorem output_wire_bounds {cursor next : Cursor} {view : Zcash.Transaction.V3.View}
+    {output : OutputView} (wire : Zcash.Transaction.Transparent.Wire.OutputWireSpec cursor output next)
+    (backing : cursor.bytes = view.bytes) :
+    I64InRange output.value ∧ (output.scriptPubKey.extract view.bytes).size ≤ maxCompactSize64 := by
+  have amountWire := wire
+  obtain ⟨_, valueSource, _⟩ := amountWire
+  refine ⟨I64Spec_value_range valueSource, ?_⟩
+  obtain ⟨_, count, _, countSource, scriptLength⟩ :=
+    Zcash.Transaction.Transparent.Wire.OutputWireSpec.script_length wire
+  have valid := (Zcash.Transaction.Transparent.Wire.outputWireSpec_script_bounds wire).1
+  rw [backing] at valid
+  rw [Span.extract_size valid, scriptLength]
+  exact CompactSize64Spec_value_range countSource
+
 private theorem output_source_bounds {view : Zcash.Transaction.V3.View}
     (source : Zcash.Transaction.V3.ViewWireSpec view.cursor view view.next)
     {output : OutputView} (present : output ∈ view.outputs) :
-    I64InRange output.value ∧
-      (output.scriptPubKey.extract view.bytes).size ≤ maxCompactSize64 := by
-  rcases source with ⟨_, _, _, afterVersion, afterGroup, afterInputs, afterOutputs, _, _, _,
+    I64InRange output.value ∧ (output.scriptPubKey.extract view.bytes).size ≤ maxCompactSize64 := by
+  rcases source with ⟨_, _, _, afterVersion, afterGroup, afterInputs, _, _, _, _,
     version, group, _, inputs, outputs, _⟩
-  obtain ⟨_, _, outputSource, bytesEq, _, _, _⟩ :=
+  obtain ⟨_, _, outputWire, bytesEq, _, _, _⟩ :=
     outputs.member_range Zcash.Transaction.Transparent.Wire.outputWireMinimum present
-  have outputSourceCopy := outputSource
-  obtain ⟨_, valueSource, _⟩ := outputSource
-  refine ⟨I64Spec_value_range valueSource, ?_⟩
-  obtain ⟨_, count, _, countSource, scriptLength⟩ :=
-    Zcash.Transaction.Transparent.Wire.OutputWireSpec.script_length outputSourceCopy
-  have valid := Zcash.Transaction.Transparent.Wire.outputWireSpec_script_bounds outputSourceCopy |>.1
-  have afterVersionBytes : afterVersion.bytes = view.cursor.bytes := version.1.1.bytes_eq
   obtain ⟨_, groupLE, _⟩ := group.raw_eq_toNat
-  have afterGroupBytes : afterGroup.bytes = view.cursor.bytes := groupLE.1.bytes_eq.trans afterVersionBytes
-  have afterInputsBytes : afterInputs.bytes = view.cursor.bytes :=
-    (inputs.advances Zcash.Transaction.Transparent.Wire.inputWireMinimum).2.1.trans afterGroupBytes
-  rw [bytesEq, afterInputsBytes] at valid
-  change (output.scriptPubKey.extract view.cursor.bytes).size ≤ maxCompactSize64
-  rw [Span.extract_size valid, scriptLength]
-  exact CompactSize64Spec_value_range countSource
+  have afterInputsBytes : afterInputs.bytes = view.bytes :=
+    (inputs.advances Zcash.Transaction.Transparent.Wire.inputWireMinimum).2.1.trans
+      (groupLE.1.bytes_eq.trans version.1.1.bytes_eq)
+  exact output_wire_bounds outputWire (bytesEq.trans afterInputsBytes)
 
 private theorem outputBytes_eq_iff {view : Zcash.Transaction.V3.View} (output : OutputView)
     (bounds : I64InRange output.value ∧ (output.scriptPubKey.extract view.bytes).size ≤ maxCompactSize64)
@@ -125,6 +142,15 @@ private theorem outputBytes_eq_iff {view : Zcash.Transaction.V3.View} (output : 
       [appendI64 ByteArray.empty output.value,
         appendCompactSize64 ByteArray.empty (output.scriptPubKey.extract view.bytes).size,
         output.scriptPubKey.extract view.bytes]
+
+/-- The selected output message is the output's entire original interval,
+including the canonical script-length prefix, but not the vector count. -/
+theorem outputBytes_eq_original {cursor next : Cursor} {view : Zcash.Transaction.V3.View}
+    {output : OutputView} (wire : Zcash.Transaction.Transparent.Wire.OutputWireSpec cursor output next)
+    (backing : cursor.bytes = view.bytes) (bytes : ByteArray) :
+    OutputBytes view output bytes ↔ bytes = cursor.bytes.extract cursor.position next.position := by
+  rw [outputBytes_eq_iff output (output_wire_bounds wire backing)]
+  rw [wire.complete_original, backing] <;> rfl
 
 private theorem appendOutputView_prefix (out : ByteArray) (view : Zcash.Transaction.V3.View)
     (output : OutputView) :
