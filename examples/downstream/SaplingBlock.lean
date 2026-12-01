@@ -1,4 +1,4 @@
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+import Zcash.Validation.Historical.SupportedIdentityProofs
 
 namespace Downstream.SaplingBlock
 
@@ -96,5 +96,52 @@ theorem v4_occurrence_from_payload (digests : Digests) (raw : ByteArray)
   · simpa [cursorEq, Zcash.Transaction.Supported.View.span,
       Zcash.Validation.Historical.LegacyProjection.originalBytes,
       Zcash.Encoding.Fields.Span.extract] using binding.2.2
+
+
+set_option maxHeartbeats 600000 in
+/-- The public supported-byte path derives every transaction ID from its
+original serialization, reduces the ordered IDs, and compares that root to the
+decoded header. The caller supplies only the single-SHA interpretation plus
+the retained raw-block and header callbacks. -/
+theorem transaction_merkle_from_payload
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (callbacks : Zcash.Validation.Historical.SupportedIdentity.Callbacks) (raw : ByteArray)
+    (result : Zcash.Block.Supported.Identity.Result)
+    (block : Zcash.Primitives.Historical.Block) (view : Zcash.Block.Supported.View)
+    (decoded : Zcash.Validation.Historical.SupportedIdentity.decodeExact sha callbacks
+      ⟨raw, 0, raw.size⟩ = .ok (result, block, view)) :
+    result.ids.length = view.transactions.length ∧
+      (result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract 36 68) := by
+  have source := (Zcash.Validation.Historical.SupportedIdentity.decodeExact_iff
+    sha callbacks ⟨raw, 0, raw.size⟩ result block view).mp decoded
+  refine ⟨source.1.length, ?_⟩
+  have rootMatch := Zcash.Block.Supported.Identity.matchesHeader_wire_iff source.1
+  change result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract (0 + 36) (0 + 68) at rootMatch
+  simpa only [Nat.zero_add] using rootMatch
+
+/-- The projected V4 transaction and the Merkle leaf at the same original
+occurrence have the identical ID, computed from the exact selected interval. -/
+theorem v4_identity_at
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (callbacks : Zcash.Validation.Historical.SupportedIdentity.Callbacks) (raw : ByteArray)
+    (result : Zcash.Block.Supported.Identity.Result)
+    (block : Zcash.Primitives.Historical.Block) (view : Zcash.Block.Supported.View)
+    (index : Nat) (v4 : Zcash.Transaction.V4.View)
+    (decoded : Zcash.Validation.Historical.SupportedIdentity.decodeExact sha callbacks
+      ⟨raw, 0, raw.size⟩ = .ok (result, block, view))
+    (indexed : view.transactions[index]? = some (.v4 v4)) :
+    ∃ id transaction, result.ids[index]? = some id ∧
+      block.transactions[index]? = some transaction ∧ transaction.hash = id ∧
+      Zcash.Transaction.Identity.PreV5.Identity sha
+        (v4.cursor.bytes.extract v4.cursor.position v4.span.stop) id := by
+  have source := (Zcash.Validation.Historical.SupportedIdentity.decodeExact_iff
+    sha callbacks ⟨raw, 0, raw.size⟩ result block view).mp decoded
+  obtain ⟨id, transaction, leafAt, transactionAt, hash, _, _, identity⟩ :=
+    source.transaction_dto indexed
+  refine ⟨id, transaction, leafAt, transactionAt, hash, ?_⟩
+  simpa [Zcash.Validation.Historical.LegacyProjection.originalBytes,
+    Zcash.Validation.Historical.SupportedBlockProjection.restrictedCursor,
+    Zcash.Transaction.Supported.View.span, Zcash.Transaction.Supported.View.cursor,
+    Zcash.Encoding.Fields.Span.extract] using identity
 
 end Downstream.SaplingBlock

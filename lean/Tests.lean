@@ -23,6 +23,8 @@ import Tests.WireSaplingV4Fields
 import Tests.WireGroth16Sprout
 import Tests.WireV4
 import Tests.WireV4Coupled
+import Tests.WirePreV5IdentityCoupled
+import Tests.WireTransactionMerkleCoupled
 import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain

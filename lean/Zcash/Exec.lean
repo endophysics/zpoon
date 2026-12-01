@@ -20,6 +20,12 @@ import Zcash.Transaction.V3.Exec
 import Zcash.Transaction.V4.Exec
 import Zcash.Transaction.Legacy.Exec
 import Zcash.Transaction.Supported.Exec
+import Zcash.Transaction.Identity.PreV5.Exec
+import Zcash.Primitives.Sha256.Batch.Exec
+import Zcash.Commitments.TransactionMerkle.Exec
+import Zcash.Commitments.TransactionMerkle.Batches
+import Zcash.Block.Supported.Identity.Exec
+import Zcash.Block.Supported.Identity.Batches
 import Zcash.Transaction.ContextExec
 import Zcash.Accounting.Exec
 import Zcash.Accounting.OfflineExec
@@ -34,6 +40,7 @@ import Zcash.Validation.Historical.LegacyProjectionExec
 import Zcash.Validation.Historical.LegacyBlockProjectionExec
 import Zcash.Validation.Historical.SupportedProjectionExec
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
+import Zcash.Validation.Historical.SupportedIdentityExec
 import Zcash.Validation.Offline.Finalize
 import Zcash.Validation.Seeded.Exec
 import Zcash.Chain.Seeded.Exec

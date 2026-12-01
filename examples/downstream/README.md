@@ -48,5 +48,13 @@ successful exact whole-payload decoding. It retains the source discriminators,
 signed Sapling balance, spend nullifiers and anchors, output commitments,
 Groth16 Sprout fields, raw transaction-ID preimage, and exact size. Proof,
 ciphertext, and signature bytes remain available by materializing the indexed
-view from the original payload. This is a source/projection boundary, not
-native acceptance or height-specific admission. Run `lake build SaplingBlock`.
+view from the original payload.
+
+It also demonstrates the supported-byte identity path: a caller supplies one
+single-SHA interpretation plus only raw-block and header callbacks, while Lean
+derives ordered transaction IDs, the transaction Merkle root, pinned
+tail-mutation status, duplicate-ID status, and comparison with the original
+header root bytes. An indexed V4 transaction's historical DTO and Merkle leaf
+are bound to the same identity from the original interval. This is a
+source/projection boundary, not native acceptance or height-specific
+admission. Run `lake build SaplingBlock`.
