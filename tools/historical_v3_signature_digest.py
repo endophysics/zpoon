@@ -8,10 +8,11 @@ personalized BLAKE2b requests; the pinned zcashd observer only invokes its
 from __future__ import annotations
 
 from collections import defaultdict
-from copy import deepcopy
 from collections.abc import Callable
+from copy import deepcopy
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -39,6 +40,7 @@ FAMILIES = {
     "blake2b256-primitives",
     "original-v3-block-contexts",
     "lean-staged-digest-traces",
+    "blake2b256-parameterization-controls",
     "native-signaturehash-observations",
     "digest-comparison-controls",
     "zip143-wrong-constructions",
@@ -137,9 +139,9 @@ def _digest_expected(case: Json, job: int) -> Json:
             "trace": fixed.trace(job, case["transactionIndex"], case["tx"], case["context"])}
 
 
-def _primitive_request(case: Json, job: int, occurrence: int = 0) -> Json:
+def _primitive_batch_request(cases: list[Json], job: int, occurrence: int = 0) -> Json:
     return {"kind": "primitive", "job": job, "occurrence": occurrence,
-            "messages": [{"personalization": case["personalization"], "input": case["input"]}]}
+            "messages": [{"personalization": case["personalization"], "input": case["input"]} for case in cases]}
 
 
 def _primitive_batch_expected(cases: list[Json], job: int, occurrence: int = 0) -> Json:
@@ -328,8 +330,9 @@ def _isolated_comparison_controls(lean: Json, native: Json) -> list[Json]:
 
 
 def _fault_wrapper(path: Path, backend: Path) -> None:
-    """Wrap the actual narrow backend only to create malformed transport replies."""
+    """Keep the live process boundary while substituting deliberately bad replies."""
     script = f'''#!{sys.executable}
+import hashlib
 import json
 import os
 import subprocess
@@ -376,6 +379,15 @@ elif MODE == "false-final-digest":
     for row in rows:
         if row["stage"] == "final":
             row["digest"] = "00" * 32
+elif MODE in ("blake2b64-truncated", "blake2b-prefix-personalization"):
+    for row in rows:
+        person = bytes.fromhex(row["personalization"])
+        message = bytes.fromhex(row["input"])
+        if MODE == "blake2b64-truncated":
+            digest = hashlib.blake2b(message, digest_size=64, person=person).digest()[:32]
+        else:
+            digest = hashlib.blake2b(person + message, digest_size=32).digest()
+        row["digest"] = digest.hex()
 else:
     raise RuntimeError("unknown fault mode")
 sys.stdout.write(json.dumps(rows, separators=(",", ":")))
@@ -384,16 +396,10 @@ sys.stdout.write(json.dumps(rows, separators=(",", ":")))
     path.chmod(0o700)
 
 
-def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, commands: list[Json],
-                        artifacts: list[Json], literal: Json, native_literal: Json) -> tuple[list[Json], list[Json]]:
-    primitives = fixed.primitive_cases()[:2]
-    request = {"kind": "primitive", "job": 90_000, "occurrence": 7,
-               "messages": [{"personalization": item["personalization"], "input": item["input"]}
-                            for item in primitives]}
-    wrapper = output / "blake2b256-fault.py"
-    _fault_wrapper(wrapper, backend)
-    wrapper_id = identity(wrapper, executable=True)
-    artifacts.append(wrapper_id)
+def _transport_controls(root: Path, output: Path, worker: Path, wrapper: Path, commands: list[Json],
+                        artifacts: list[Json], primitives: list[Json], literal: Json,
+                        native_literal: Json) -> tuple[list[Json], list[Json]]:
+    request = _primitive_batch_request(primitives, 90_000, 7)
     expectations = {
         "omission": ("protocol", "wrongCardinality"), "duplicate": ("protocol", "requestMismatch"),
         "reordered": ("protocol", "requestMismatch"), "unexpected": ("protocol", "wrongCardinality"),
@@ -437,6 +443,33 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
                            "diagnostic": _expect_comparison_rejection(
                                validate_lean_digest, literal_actual, literal_expected, "well-formed-false-final-literal")})
     return controls, false_controls
+
+
+def _primitive_parameter_controls(root: Path, output: Path, worker: Path, wrapper: Path,
+                                  cases: list[Json], commands: list[Json], artifacts: list[Json]) -> list[Json]:
+    """Each wrong parameter setting passes association but disagrees with all fixed answers."""
+    controls = []
+    for job, mode in enumerate(("blake2b64-truncated", "blake2b-prefix-personalization"), 90_010):
+        request = _primitive_batch_request(cases, job)
+        expected = _primitive_batch_expected(cases, job)
+        actual = _run_json(root, output, mode, [str(worker), str(wrapper)], request, commands, artifacts,
+                           env={**os.environ, "ZPOON_BLAKE2B_FAULT": mode})
+        require(isinstance(actual, dict) and actual.get("status") == "ok" and isinstance(actual.get("result"), dict),
+                f"{mode}: wrong parameterization was not accepted structurally")
+        wrong = actual["result"].get("digests")
+        require(isinstance(wrong, list) and len(wrong) == len(cases) and all(
+            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) and digest != case["digest"]
+            for case, digest in zip(cases, wrong, strict=True)), f"{mode}: not a distinct raw32 for every known answer")
+        mutated = deepcopy(expected)
+        mutated["result"]["digests"] = wrong
+        for reply, digest in zip(mutated["trace"][0]["replies"], wrong, strict=True):
+            reply["digest"] = digest
+        require(_exact(actual, mutated), f"{mode}: more than digest bytes changed")
+        diagnostic = _expect_comparison_rejection(validate_primitive, actual, expected, mode)
+        controls.append({"id": mode, "outcome": "cryptographicDisagreement",
+                         "knownAnswers": len(cases), "actual": actual, "expected": expected,
+                         "diagnostic": diagnostic})
+    return controls
 
 
 def _typed_refusals(root: Path, output: Path, worker: Path, backend: Path, commands: list[Json],
@@ -520,7 +553,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     for number, case in enumerate(primitives):
         job = 20_000 + number
         actual = _run_json(root, output, f"lean-primitive-{number:02d}", [str(worker), str(backend)],
-                           _primitive_request(case, job), commands, artifacts)
+                           _primitive_batch_request([case], job), commands, artifacts)
         expected = _primitive_batch_expected([case], job)
         validate_primitive(actual, expected, case["id"])
         families["blake2b256-primitives"] += 1
@@ -542,10 +575,15 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     families["digest-comparison-controls"] += len(controls)
     families["zip143-wrong-constructions"] += len(wrong)
     literal = next(case for case in positive if case["literalDigest"] is not None)
-    transport, false = _transport_controls(root, output, worker, backend, commands, artifacts,
-                                            literal, native_by_case[literal["id"]]["observation"])
+    wrapper = output / "blake2b256-fault.py"
+    _fault_wrapper(wrapper, backend)
+    artifacts.append(identity(wrapper, executable=True))
+    transport, false = _transport_controls(root, output, worker, wrapper, commands, artifacts,
+                                           primitives[:2], literal, native_by_case[literal["id"]]["observation"])
     families["batch-transport-controls"] += len(transport)
     families["zip143-false-provider-comparisons"] += len(false)
+    parameters = _primitive_parameter_controls(root, output, worker, wrapper, primitives, commands, artifacts)
+    families["blake2b256-parameterization-controls"] += len(parameters)
     typed = _typed_refusals(root, output, worker, backend, commands, artifacts)
     families["signature-digest-typed-refusals"] += len(typed)
 
@@ -561,6 +599,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
                        "nativeObservations": native_compared, "nativeRefusals": native_refused,
                        "comparisonControls": controls, "wrongDigestConstructions": wrong,
                        "transportControls": transport, "falseProviderComparisons": false, "typedRefusals": typed,
+                       "blakeParameterizationControls": parameters,
                        "commands": commands})
     artifacts.append(identity(comparison))
     return families, commands, artifacts

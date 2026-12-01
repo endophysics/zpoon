@@ -344,6 +344,9 @@ Disabled components are literal zeroes; enabled empty messages are
 hashed. The proof assumes truthful personalized BLAKE2b-256 results for
 the exact requests. BLAKE2b is unkeyed, unsalted, and configured for
 32-byte output; personalization is a parameter, not prepended text.
+The primitive controls reject both truncating a 64-byte result and hashing
+the personalization as a message prefix, even when the replies associate
+correctly and contain exactly 32 bytes.
 Bounds, bad signing contexts, mismatched replies, and process failures
 remain distinct failures, not zero digests or consensus verdicts.
 The existing primitive and reply boundary can also be used for a future
