@@ -1104,6 +1104,17 @@ class CatalogViews(unittest.TestCase):
             self.assertTrue({namespace + name for name in (
                 "V4BlockOccurrence", "V4Preparation", "BlockBoundAuthorizationDigest", wrapper,
             )}.issubset(statement["statement_dependencies"]))
+        original, = [operation for operation in selected["operations"]
+                     if operation["id"] == "operation:transaction:v4-signature-original-fields"]
+        properties = {row["id"]: row["selected_statement"] for row in original["properties"]}
+        for claim, endpoint in (
+            ("component-byte-agreement", "Zcash.Transaction.SignatureDigest.V4.CommittedFieldsAgree"),
+            ("binding-edit-decodes", "Zcash.Transaction.V4.decodeExact"),
+            ("binding-edit-digest", "Zcash.Transaction.SignatureDigest.V4.digest"),
+        ):
+            statement = properties[f"claim:transaction:zip243-{claim}"]
+            self.assertEqual(statement["status"], "selected")
+            self.assertIn(endpoint, statement["statement_dependencies"])
 
     def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
