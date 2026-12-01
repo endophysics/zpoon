@@ -671,7 +671,7 @@
       "id": "rule:transaction:lossless-envelope",
       "owner": "Zcash.Transaction.Envelope",
       "domain": "transaction",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:zip:zip-0202-rst", "source:protocol:txnencoding"],
       "depends_on": [{"rule": "rule:transaction:historical-version-format", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.Envelope.ViewWireSpec", "Zcash.Transaction.Envelope.WireSpec", "Zcash.Transaction.Envelope.GroupWireSpec", "Zcash.Transaction.Envelope.Value.WellFormed", "Zcash.Transaction.Envelope.SelectsV3"],
@@ -697,9 +697,9 @@
       "id": "rule:sprout:joinsplit-authorization",
       "owner": "Zcash.Transaction.JoinSplitAuthorization",
       "domain": "sprout",
-      "upgrades": ["Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:txnencoding", "source:zip:zip-0202-rst"],
-      "depends_on": [{"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"}],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.JoinSplitAuthorization.AuthorizationOptionWireSpec", "Zcash.Transaction.JoinSplitAuthorization.AuthorizationWireSpec", "Zcash.Transaction.JoinSplitAuthorization.AuthorizationWellFormed"],
       "exec": ["Zcash.Transaction.JoinSplitAuthorization.readAuthorizationOption", "Zcash.Transaction.JoinSplitAuthorization.appendAuthorizationOption"],
       "claims": [
@@ -749,7 +749,7 @@
       "id": "rule:sapling:spend-v4-wire",
       "owner": "Zcash.Pools.Sapling.WireV4.Spend",
       "domain": "sapling",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:spendencodingandconsensus", "source:protocol:txnencoding"],
       "depends_on": [{"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sapling.WireV4.Spend.ViewWireSpec", "Zcash.Pools.Sapling.WireV4.Spend.WireSpec", "Zcash.Pools.Sapling.WireV4.Spend.Value.WellFormed"],
@@ -774,7 +774,7 @@
       "id": "rule:sapling:output-v4-wire",
       "owner": "Zcash.Pools.Sapling.WireV4.Output",
       "domain": "sapling",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:outputencodingandconsensus", "source:protocol:txnencoding"],
       "depends_on": [{"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sapling.WireV4.Output.ViewWireSpec", "Zcash.Pools.Sapling.WireV4.Output.WireSpec", "Zcash.Pools.Sapling.WireV4.Output.Value.WellFormed"],
@@ -799,9 +799,9 @@
       "id": "rule:sprout:groth16-wire",
       "owner": "Zcash.Pools.Sprout.Groth16Wire",
       "domain": "sprout",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:joinsplitencodingandconsensus", "source:protocol:txnencoding"],
-      "depends_on": [{"rule": "rule:sprout:public-value-adapter", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
+      "depends_on": [{"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sprout.Groth16Wire.ViewWireSpec", "Zcash.Pools.Sprout.Groth16Wire.WireSpec", "Zcash.Pools.Sprout.Groth16Wire.Value.WellFormed"],
       "exec": ["Zcash.Pools.Sprout.Groth16Wire.read", "Zcash.Pools.Sprout.Groth16Wire.readExact", "Zcash.Pools.Sprout.Groth16Wire.append", "Zcash.Pools.Sprout.Groth16Wire.encode"],
       "claims": [
@@ -824,7 +824,7 @@
       "id": "rule:transaction:sapling-v4-wire",
       "owner": "Zcash.Transaction.V4",
       "domain": "transaction",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:txnencoding", "source:protocol:txnconsensus", "source:zip:zip-0205-rst"],
       "depends_on": [{"rule": "rule:transaction:lossless-envelope", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:legacy-v1-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sapling:spend-v4-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sapling:output-v4-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sprout:groth16-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sprout:joinsplit-authorization", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.V4.SelectsV4", "Zcash.Transaction.V4.ViewWireSpec", "Zcash.Transaction.V4.BodyWireSpec", "Zcash.Transaction.V4.BindingWireSpec", "Zcash.Transaction.V4.WireSpec", "Zcash.Transaction.V4.Value.WellFormed"],
@@ -862,7 +862,7 @@
       "id": "rule:encoding:supported-block-framing",
       "owner": "Zcash.Block.Supported",
       "domain": "encoding",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:blockheader", "source:protocol:txnencoding", "source:zip:zip-0202-rst"],
       "depends_on": [{"rule": "rule:header:raw-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:mixed-legacy-block-framing", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:supported-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Block.Supported.ViewWireSpec", "Zcash.Block.Supported.Occurs", "Zcash.Block.Supported.Value.WellFormed"],
@@ -894,7 +894,7 @@
       "id": "rule:validation:supported-original-fields",
       "owner": "Zcash.Validation.Historical.SupportedProjection",
       "domain": "validation",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:zip:zip-0202-rst", "source:zip:zip-0203-rst", "source:zip:zip-0143-rst", "source:zip:zip-0243-rst", "source:protocol:txnidentifiers"],
       "depends_on": [{"rule": "rule:transaction:supported-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:sprout:public-value-adapter", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:legacy-original-fields", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Validation.Historical.SupportedProjection.DerivedFrom", "Zcash.Validation.Historical.SupportedProjection.SourceFields", "Zcash.Validation.Historical.SupportedProjection.SourceAmountDerivedFrom", "Zcash.Validation.Historical.SupportedProjection.SourceAmountFields", "Zcash.Validation.Historical.SupportedProjection.fields", "Zcash.Validation.Historical.SupportedProjection.sourceFields", "Zcash.Validation.Historical.SupportedProjection.AmountsWithin"],
@@ -916,7 +916,7 @@
       "id": "rule:transaction:supported-wire",
       "owner": "Zcash.Transaction.Supported",
       "domain": "transaction",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:txnencoding", "source:protocol:txnconsensus", "source:zip:zip-0202-rst"],
       "depends_on": [{"rule": "rule:transaction:lossless-envelope", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:legacy-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:overwinter-v3-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:transaction:sapling-v4-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.Supported.ViewWireSpec", "Zcash.Transaction.Supported.BodyFormat.Source", "Zcash.Transaction.Supported.WireSpec", "Zcash.Transaction.Supported.Value.WellFormed"],
@@ -939,7 +939,7 @@
       "id": "rule:validation:supported-block-projection",
       "owner": "Zcash.Validation.Historical.SupportedBlockProjection",
       "domain": "validation",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:blockheader", "source:zip:zip-0202-rst", "source:protocol:txnidentifiers"],
       "depends_on": [{"rule": "rule:encoding:supported-block-framing", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:supported-original-fields", "kind": "semantic", "status": "resolved"}, {"rule": "rule:validation:mixed-legacy-block-projection", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Validation.Historical.SupportedBlockProjection.SourceSupportedBlockFields", "Zcash.Validation.Historical.SupportedBlockProjection.SourceSupportedBlockFieldsPrefix", "Zcash.Validation.Historical.SupportedBlockProjection.SourceSupportedBlock", "Zcash.Validation.Historical.SupportedBlockProjection.TransactionField", "Zcash.Validation.Historical.SupportedBlockProjection.restrictedCursor"],
@@ -983,7 +983,7 @@
       "id": "rule:sprout:bctv14-wire",
       "owner": "Zcash.Pools.Sprout.Wire",
       "domain": "sprout",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "source_refs": ["source:protocol:joinsplitencodingandconsensus", "source:protocol:concretezk"],
       "depends_on": [{"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:scalar-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sprout.Wire.ViewWireSpec", "Zcash.Pools.Sprout.Wire.WireSpec", "Zcash.Pools.Sprout.Wire.UInt64WireSpec"],
@@ -1008,7 +1008,7 @@
       "id": "rule:sprout:bctv14-prefix-shape",
       "owner": "Zcash.Pools.Sprout.Wire",
       "domain": "sprout",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "source_refs": ["source:protocol:concretezk"],
       "depends_on": [{"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"],
@@ -1024,7 +1024,7 @@
       "id": "rule:sprout:public-value-adapter",
       "owner": "Zcash.Pools.Sprout.Wire",
       "domain": "sprout",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "source_refs": ["source:protocol:joinsplitencodingandconsensus", "source:protocol:joinsplitdesc"],
       "depends_on": [{"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Pools.Sprout.Wire.sourceAmount", "Zcash.Pools.Sprout.Wire.nativeCAmount", "Zcash.Pools.Sprout.Wire.sourceFields", "Zcash.Pools.Sprout.Wire.nativeFields", "Zcash.Pools.Sprout.Wire.sourceMonetary"],
@@ -1750,7 +1750,7 @@
     },
     {
       "id": "rule:transaction:pre-v5-identity",
-      "owner": "Zcash.Transaction.Identity.PreV5", "domain": "transaction", "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "owner": "Zcash.Transaction.Identity.PreV5", "domain": "transaction", "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "source_refs": ["source:protocol:txnidentifiers"],
       "depends_on": [
         {"rule": "rule:transaction:supported-wire", "kind": "semantic", "status": "resolved"},
@@ -1768,7 +1768,7 @@
       ],
       "native_premises": ["Each externally supplied batch reply is truthful for its exact one-round input under the supplied SHA-256 interpretation.", "Checked request association, transport decoding, and reply width do not establish FIPS 180-4 or backend implementation correctness."],
       "scenarios": ["scenario:historical-legacy-identity"],
-      "incomplete_reason": "Scoped to complete framed V1/effective-V2/V3/V4 transaction bytes and a supplied single-SHA interpretation. V5/V6, signature hashes, native parser fidelity, cryptographic implementation correctness, and transaction admission remain separate."
+      "incomplete_reason": "Scoped to complete framed V1/effective-V2/V3/V4 transaction bytes and a supplied single-SHA interpretation. Only V4 contributes active-format coverage from Sapling through NU6.3; see operation:transaction:historical-version-format for admission. V5/V6, signature hashes, native parser fidelity, and cryptographic implementation correctness remain separate."
     },
     {
       "id": "rule:inherited:block-merkle",
@@ -1803,7 +1803,7 @@
       "native_premises": ["The selected historical zcashd archive is pinned at 0512e9eb00f97172346e0fac854625d59771e4f7 with archive SHA-256 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f; its observation is a component authority locator, not an all-consensus result.", "The narrow SHA backend retains the explicit truthful-reply and SHA implementation assumptions from rule:transaction:pre-v5-identity.", "HistoricalPrimitives.merkle remains a global/all-era native primitive boundary and is not made the pre-V5 transaction-tree oracle."],
       "scenarios": ["scenario:historical-legacy-identity", "scenario:canopy-handoff"],
       "discrepancies": ["discrepancy:historical-transaction-merkle-authority"],
-      "incomplete_reason": "Implemented only for original supported V1/effective-V2/V3/V4 framing, supplied SHA interpretation, ordered transaction-ID reduction, historical tail mutation, separate duplicate-ID observation, and header-root comparison. It does not complete all-era block commitments, empty-block admission, note/history/authorization trees, proof verification, PoW, native admission, or accepted ancestry."
+      "incomplete_reason": "The original supported-byte operations contribute only V4 from Sapling through NU6.3 and no active format in NU7. The broader rule remains open: the scoped operations do not cover V5/V6 block decoding, empty-block admission, note/history/authorization trees, proof verification, PoW, native admission, or accepted ancestry."
     },
     {
       "id": "rule:inherited:pow-difficulty-work",
@@ -3898,7 +3898,7 @@
       "rule": "rule:transaction:lossless-envelope",
       "subject": "Lossless flag-dependent transaction envelope",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "The original four-byte word is followed by a four-byte group if and only if its flag is set; an unknown or zero group remains representable.",
       "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Envelope.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Envelope.read"}, {"kind": "lean", "declaration": "Zcash.Transaction.Envelope.readExact"}, {"kind": "lean", "declaration": "Zcash.Transaction.Envelope.encode"}, {"kind": "lean", "declaration": "Zcash.Transaction.Envelope.selectsV3"}],
@@ -3910,7 +3910,7 @@
         {"obligation": "obligation:transaction:lossless-envelope", "locator": "atlas/source/zcash-zips-source/zips/zip-0202.rst:180-193"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Framing the envelope does not admit a transaction, select an unknown body, or establish that any bytes after the envelope exist.",
+      "application_conditions": "This coverage is for the envelope of V1/effective-V2/V3/V4; only V4 contributes active-format coverage from Sapling through NU6.3. An envelope does not establish a body or decide admission; see operation:transaction:historical-version-format.",
       "transaction_formats": [1, 2, 3, 4]
     },
     {
@@ -3918,7 +3918,7 @@
       "rule": "rule:sprout:joinsplit-authorization",
       "subject": "One transaction-wide authorization after nonempty JoinSplits",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "A nonempty ordered JoinSplit vector is followed by one 32-byte public key and one 64-byte signature. An empty vector consumes no tail.",
       "definition": {"kind": "lean", "declaration": "Zcash.Transaction.JoinSplitAuthorization.AuthorizationOptionWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.JoinSplitAuthorization.readAuthorizationOption"}, {"kind": "lean", "declaration": "Zcash.Transaction.JoinSplitAuthorization.appendAuthorizationOption"}],
@@ -3929,7 +3929,7 @@
         {"obligation": "obligation:sprout:joinsplit-authorization", "locator": "atlas/source/zcash-zips-source/zips/zip-0202.rst:67-97"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Raw signature and key ranges are opaque. No signature verification, subgroup check or relation to a signing digest is specified.",
+      "application_conditions": "The same opaque tail layout follows effective-V2 and V3 BCTV14 JoinSplits or V4 Groth16 JoinSplits; from Sapling through NU6.3 only V4 contributes active-format coverage. No signature verification, subgroup check or relation to a signing digest is specified.",
       "transaction_formats": [2, 3, 4]
     },
     {
@@ -3959,7 +3959,7 @@
       "rule": "rule:sapling:spend-v4-wire",
       "subject": "Complete 384-byte Sapling V4 spend",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Original cv, per-spend anchor, nullifier, rk, Groth16 proof and spend authorization signature.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Spend.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Spend.read"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Spend.readExact"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Spend.append"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Spend.encode"}],
@@ -3970,7 +3970,7 @@
         {"obligation": "obligation:sapling:spend-v4-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "No point/field-element validation, proof or signature verification, or V5 anchor/proof-vector arrangement.",
+      "application_conditions": "V4 spends only. No point/field-element validation, proof or signature verification, or V5 anchor/proof-vector arrangement.",
       "transaction_formats": [4]
     },
     {
@@ -3978,7 +3978,7 @@
       "rule": "rule:sapling:output-v4-wire",
       "subject": "Complete 948-byte Sapling V4 output",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Original cv, cmu, ephemeral key, 580/80-byte ciphertexts and 192-byte Groth16 proof.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Output.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Output.read"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Output.readExact"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Output.append"}, {"kind": "lean", "declaration": "Zcash.Pools.Sapling.WireV4.Output.encode"}],
@@ -3989,7 +3989,7 @@
         {"obligation": "obligation:sapling:output-v4-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "No field-element reduction, proof verification, note decryption, or commitment validation.",
+      "application_conditions": "V4 outputs only. No field-element reduction, proof verification, note decryption, or commitment validation.",
       "transaction_formats": [4]
     },
     {
@@ -3997,7 +3997,7 @@
       "rule": "rule:sprout:groth16-wire",
       "subject": "Complete 1,698-byte Groth16 Sprout JoinSplit",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Unsigned on-wire vpub words and common non-proof fields, then a 192-byte Groth16 proof and two 601-byte ciphertexts.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Groth16Wire.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Groth16Wire.read"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Groth16Wire.readExact"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Groth16Wire.append"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Groth16Wire.encode"}],
@@ -4008,7 +4008,7 @@
         {"obligation": "obligation:sprout:groth16-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "No Groth16 verification. BCTV14 prefix shape does not apply; unsigned wire amounts and native signed values are distinct outside their common range.",
+      "application_conditions": "V4 JoinSplits only. No Groth16 verification. BCTV14 prefix shape does not apply; unsigned wire amounts and native signed values are distinct outside their common range.",
       "transaction_formats": [4]
     },
     {
@@ -4016,7 +4016,7 @@
       "rule": "rule:transaction:sapling-v4-wire",
       "subject": "Complete Sapling V4 wire transaction",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Sapling"],
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Exact tagged version four and group 0x892f2085, complete raw i64 balance, canonical counts, fixed Sapling and Groth16 descriptions, and independently conditional tails.",
       "definition": {"kind": "lean", "declaration": "Zcash.Transaction.V4.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.V4.selectsV4"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.decodePrefixWithBudget"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.decodeExactWithBudget"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.decodeSelected"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.append"}, {"kind": "lean", "declaration": "Zcash.Transaction.V4.encode"}],
@@ -4030,7 +4030,7 @@
         {"obligation": "obligation:transaction:sapling-v4-wire", "locator": "atlas/source/zcash-zips-source/zips/zip-0205.rst:42-64"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Raw expiry and signed balance remain structurally unrestricted within their widths. No admission, signing digest construction, cryptography, or universal native fidelity.",
+      "application_conditions": "V4 representation, not admission. See operation:transaction:historical-version-format, which selects format by height and retires V4 at NU7. Raw expiry and signed balance remain structurally unrestricted within their widths; there is no signing digest construction, cryptography, or universal native fidelity.",
       "transaction_formats": [4]
     },
     {
@@ -4038,7 +4038,7 @@
       "rule": "rule:encoding:supported-block-framing",
       "subject": "Original supported-format block payload",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Raw header and canonical count followed by structurally supported tagged bodies, with one original positive span for each indexed occurrence.",
       "definition": {"kind": "lean", "declaration": "Zcash.Block.Supported.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Block.Supported.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Block.Supported.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Block.Supported.decodeExactWithBudget"}, {"kind": "lean", "declaration": "Zcash.Block.Supported.encode"}],
@@ -4051,7 +4051,7 @@
         {"obligation": "obligation:encoding:supported-block-framing", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Byte framing may mix variants not jointly admitted at any particular height. No Merkle verification, proof of work, or ancestry.",
+      "application_conditions": "Byte framing may mix variants not jointly admitted at any height. From Sapling through NU6.3 only V4 contributes active-format coverage. All transactions must have supported representations: a block with any V5/V6 transaction is outside this decoder. See operation:transaction:historical-version-format for contextual admission. No Merkle verification, proof of work, or ancestry.",
       "transaction_formats": [1, 2, 3, 4]
     },
     {
@@ -4059,7 +4059,7 @@
       "rule": "rule:validation:supported-original-fields",
       "subject": "Complete historical transaction from exact original supported bytes",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Derive complete typed records from an exact supported source view with an independently checked UInt32 output-ordinal bound.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedProjection.DerivedFrom"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedProjection.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedProjection.check"}],
@@ -4073,7 +4073,7 @@
         {"obligation": "obligation:validation:supported-original-fields", "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-60"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Unsigned raw amounts and native signed CAmount agree under the money premise. No branch ID is invented; signature-hash construction, correctness of supplied digests, and native parse fidelity remain external.",
+      "application_conditions": "From Sapling through NU6.3 only V4 contributes active-format coverage; this projection takes no V5/V6 bytes. Unsigned raw amounts and native signed CAmount agree under the money premise. No branch ID is invented; signature-hash construction, correctness of supplied digests, and native parse fidelity remain external.",
       "transaction_formats": [1, 2, 3, 4]
     },
     {
@@ -4081,7 +4081,7 @@
       "rule": "rule:transaction:supported-wire",
       "subject": "Typed union of V1, effective V2, Overwinter V3, and Sapling V4",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Read the complete lossless envelope before deciding between the unflagged legacy union and the exact flagged V3 or V4 pairs.",
       "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Supported.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Supported.bodyFormat"}, {"kind": "lean", "declaration": "Zcash.Transaction.Supported.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Transaction.Supported.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Transaction.Supported.encode"}],
@@ -4094,7 +4094,7 @@
         {"obligation": "obligation:transaction:supported-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14081-14081"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Unflagged raw three and four remain effective V2. Other complete flagged pairs and unflagged zero are unsupported without a body endpoint. V5/V6 bodies are separate.",
+      "application_conditions": "From Sapling through NU6.3 only V4 contributes active-format coverage. Unflagged raw three and four remain effective V2, a representation fact, not later-era admission. Other complete flagged pairs and unflagged zero are unsupported without a body endpoint. V5/V6 bodies are separate. See operation:transaction:historical-version-format.",
       "transaction_formats": [1, 2, 3, 4]
     },
     {
@@ -4102,7 +4102,7 @@
       "rule": "rule:validation:supported-block-projection",
       "subject": "Whole supported original block and exact indexed historical projection",
       "revision": "sapling-v4-bytes",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "definition_scope": "Read the entire original block, restrict every child cursor to its own grammar-derived endpoint, and derive complete records and distinct block fingerprint, header ID and transaction-ID preimages.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedBlockProjection.SourceSupportedBlockFields"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedBlockProjection.decodePrefix"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedBlockProjection.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedBlockProjection.check"}],
@@ -4115,7 +4115,7 @@
         {"obligation": "obligation:validation:supported-block-projection", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Digest callbacks supply results for their own preimage domains. No hash correctness, signing, Merkle authentication, actual native parser fidelity, or accepted chain ancestry is established.",
+      "application_conditions": "Every transaction must be supported; any V5/V6 transaction puts the full block outside this projection. From Sapling through NU6.3 only V4 contributes active-format coverage. Digest callbacks supply results for their own preimage domains; no hash correctness, signing, Merkle authentication, actual native parser fidelity, or accepted chain ancestry is established.",
       "transaction_formats": [1, 2, 3, 4]
     },
     {
@@ -4140,7 +4140,7 @@
       "rule": "rule:sprout:bctv14-wire",
       "subject": "Complete raw BCTV14 JoinSplit wire layout",
       "revision": "effective-v2-sprout-bytes",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "definition_scope": "Raw 1,802-byte pre-Sapling descriptions, including unsigned public words, all ordered paired fields, a 296-byte proof span, and two ordered 601-byte ciphertext spans.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.ViewWireSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.read"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.readExact"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.append"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.encode"}],
@@ -4151,15 +4151,15 @@
         {"obligation": "obligation:sprout:bctv14-wire", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "Raw framing does not recognize proof shape, prove any cryptographic property, or establish monetary validity. Native proof-tag and CompactSize restrictions do not define this grammar.",
-      "transaction_formats": [2]
+      "application_conditions": "Used in effective-V2 and Overwinter V3; V4 uses separate Groth16 framing. Raw framing does not recognize proof shape, prove any cryptographic property, or establish monetary validity. Native proof-tag and CompactSize restrictions do not define this grammar.",
+      "transaction_formats": [2, 3]
     },
     {
       "id": "operation:sprout:bctv14-prefix-shape",
       "rule": "rule:sprout:bctv14-prefix-shape",
       "subject": "BCTV14 compressed-point lead-byte pattern",
       "revision": "effective-v2-sprout-bytes",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "definition_scope": "Recognize eight lead bytes on a valid 296-byte proof span. G2 is the third component (offset 66); the remaining seven components use G1 leads.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.bctv14PrefixShape"}],
@@ -4169,15 +4169,15 @@
         {"obligation": "obligation:sprout:bctv14-prefix-shape", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12727-12769"}
       ],
       "unknown_gaps": [],
-      "application_conditions": "No coordinate-range, decompression, point, subgroup, or proof validation; no universal native parser fidelity.",
-      "transaction_formats": [2]
+      "application_conditions": "The BCTV14 shape applies to effective-V2 and Overwinter V3 proofs, not V4 Groth16. No coordinate-range, decompression, point, subgroup, or proof validation; no universal native parser fidelity.",
+      "transaction_formats": [2, 3]
     },
     {
       "id": "operation:sprout:public-value-adapter",
       "rule": "rule:sprout:public-value-adapter",
       "subject": "Unsigned Sprout public values and native signed CAmount",
       "revision": "effective-v2-sprout-bytes",
-      "upgrades": ["Genesis", "Sprout"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter"],
       "definition_scope": "Distinct source and native interpretations of the same UInt64 bits. Their amount predicates agree below a natural money limit strictly below 2^63.",
       "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.sourceAmount"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.nativeMonetary"}, {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Wire.nativeValidJoinSplit"}],
@@ -4189,7 +4189,7 @@
       ],
       "unknown_gaps": [],
       "application_conditions": "No unconditional amount, projected record, unguarded delta, rejection-message, or consensus-equivalence claim.",
-      "transaction_formats": [2]
+      "transaction_formats": [2, 3]
     },
     {
       "id": "operation:transaction:effective-v2-wire",
@@ -6105,10 +6105,10 @@
       "rule": "rule:transaction:pre-v5-identity",
       "subject": "complete original pre-V5 transaction identity",
       "revision": "supported-pre-v5-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "A complete bounded V1, effective-V2, V3, or V4 transaction interval selected by the supported framing grammar. Identity is two ordered applications of the supplied single-SHA interpretation; the second raw 32-byte digest is the Hash32 wire value. No caller supplies an ID or digest preimage.",
-      "application_conditions": "The exact transaction frame and source bytes must already be available. This relation does not select activation height, parse V5/V6, calculate a signature hash, or decide transaction validity.",
+      "application_conditions": "The exact transaction frame and source bytes must already be available. From Sapling through NU6.3 only V4 contributes active-format coverage; see operation:transaction:historical-version-format for contextual admission. This relation does not parse V5/V6, calculate a signature hash, or decide transaction validity.",
       "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.ExactIdentity"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.identify"}, {"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.decodeExact"}],
       "claims": ["claim:transaction:pre-v5-exact-identity", "claim:transaction:pre-v5-identity", "claim:transaction:pre-v5-identity-wire"],
@@ -6121,10 +6121,10 @@
       "rule": "rule:transaction:pre-v5-identity",
       "subject": "occurrence-tagged two-round single-SHA batch exchange",
       "revision": "supported-pre-v5-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "A finite planned sequence of individual single-SHA requests and replies. Request association, stage, index, input and exactly-32-byte reply shape are checked; double-SHA is composed only by the planner, not delegated as an opaque hash primitive.",
-      "application_conditions": "The provider is available within the explicit request limits and each reply satisfies the supplied Truthful predicate. Failure, timeout, malformed transport, or an untruthful backend is operational rather than a transaction-invalidity result.",
+      "application_conditions": "Registered for the supported pre-V5 path only, with V4 the active contribution from Sapling through NU6.3; no V5/V6 identity claim. The provider is available within the explicit request limits and each reply satisfies the supplied single-SHA Truthful predicate. Failure, timeout, malformed transport, or an untruthful backend is operational rather than a transaction-invalidity result.",
       "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.Checked"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.check"}, {"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.runDouble"}],
       "claims": ["claim:primitives:sha256-batch-check", "claim:primitives:sha256-batch-truthful", "claim:primitives:sha256-batch-ideal"],
@@ -6137,10 +6137,10 @@
       "rule": "rule:inherited:block-merkle",
       "subject": "ordered pre-V5 transaction Merkle root construction",
       "revision": "historical-legacy-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "An ordered list of derived transaction IDs. Parent inputs are exactly left.toWireBytes ++ right.toWireBytes; each round preserves order and duplicates only an unpaired final node. Empty and singleton reduction have their explicit TreeSpec results.",
-      "application_conditions": "The leaves are independently derived pre-V5 identities and the supplied single-SHA interpretation is used for each parent double-SHA. Block nonemptiness and acceptance remain separate.",
+      "application_conditions": "Scoped to independently derived pre-V5 identities (only V4 contributes active-format coverage from Sapling through NU6.3), with the supplied single-SHA interpretation for each parent double-SHA. No V5/V6 block decoding. Block nonemptiness and admission remain separate.",
       "definition": {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.TreeSpec"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.parentInput"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.round"}],
       "claims": ["claim:commitments:transaction-merkle-parent-input", "claim:commitments:transaction-merkle-root", "claim:commitments:transaction-merkle-round-shrinks"],
@@ -6153,9 +6153,10 @@
       "rule": "rule:inherited:block-merkle",
       "subject": "historical final-real-pair transaction Merkle mutation event",
       "revision": "historical-legacy-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "Mutation is true when some real reduction level has an even number of at least two nodes with an equal final pair. Odd padding is not a real pair, and equality in an earlier pair is not this historical tail event.",
+      "application_conditions": "The pinned historical zcashd component observation is available on supported pre-V5 frames. From Sapling through NU6.3 only V4 contributes active-format coverage; this historical flag is not Zebra's post-Canopy duplicate-ID policy and does not cover V5/V6 bytes.",
       "definition": {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.LegacyTailMutation"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.mutationAt"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}],
       "claims": ["claim:commitments:historical-tail-mutation", "claim:commitments:historical-tail-mutation-tree"],
@@ -6168,9 +6169,10 @@
       "rule": "rule:inherited:block-merkle",
       "subject": "separate duplicate transaction-ID observation",
       "revision": "historical-legacy-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "Detect whether the ordered transaction-ID list has any repeated identity. This is intentionally independent of tree shape and the historical final-real-pair mutation event.",
+      "application_conditions": "Registered as an observation on leaves derived from supported pre-V5 bytes, not a native rejection verdict. From Sapling through NU6.3 only V4 contributes active-format coverage; no V5/V6 block decoding.",
       "definition": {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.Source"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.duplicateIds"}],
       "claims": ["claim:commitments:transaction-id-uniqueness", "claim:commitments:supported-pre-v5-duplicate-ids"],
@@ -6183,10 +6185,10 @@
       "rule": "rule:inherited:block-merkle",
       "subject": "complete supported-block identity, tree result, and header-root comparison",
       "revision": "historical-legacy-identity",
-      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [1, 2, 3, 4],
       "definition_scope": "From one original supported V1/effective-V2/V3/V4 block cursor, frame every transaction, derive every identity, reduce the ordered tree, retain the separate duplicate observation, and compare the resulting root with the decoded header root.",
-      "application_conditions": "The input must be a complete exact supported block framing under the supplied SHA interpretation. A true root comparison is not proof verification, PoW, full header validity, transaction admission, or accepted ancestry.",
+      "application_conditions": "Requires exact block framing and a supplied single-SHA interpretation. From Sapling through NU6.3 only V4 contributes active-format coverage; any V5/V6 transaction puts the entire block outside this decoder. For contextual admission see operation:transaction:historical-version-format. A true root comparison is not proof verification, PoW, full header validity, or accepted ancestry.",
       "definition": {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.Source"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.decodeBatchesM"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedIdentity.withSupportedMerkle"}],
       "claims": ["claim:commitments:supported-pre-v5-block-identity", "claim:commitments:supported-pre-v5-header-match", "claim:commitments:supported-pre-v5-leaf-count", "claim:commitments:supported-pre-v5-indexed-identity", "claim:commitments:supported-pre-v5-header-wire", "claim:commitments:supported-pre-v5-staged-completion", "claim:commitments:supported-pre-v5-dto-identity", "claim:commitments:supported-pre-v5-header-primitive-portion"],

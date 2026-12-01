@@ -32,7 +32,7 @@ Use `query --source`, `query --obligation`, or `query --missing` for provision-l
 | encoding | `rule:encoding:mixed-legacy-block-framing` | Genesis, Sprout | 1 scoped operations; see `query --domain encoding` |
 | encoding | `rule:encoding:scalar-wire` | all | 7 scoped operations; see `query --domain encoding` |
 | encoding | `rule:encoding:shared-wire-words` | all | 1 scoped operations; see `query --domain encoding` |
-| encoding | `rule:encoding:supported-block-framing` | Genesis, Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain encoding` |
+| encoding | `rule:encoding:supported-block-framing` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain encoding` |
 | encoding | `rule:encoding:zip256-production-decoder` | NU6.1, NU6.2 | 1 scoped operations; see `query --domain encoding` |
 | encoding | `rule:inherited:canonical-encodings` | all | 0 scoped operations; see `query --domain encoding` |
 | funding | `rule:funding:nu7-revisions` | NU7 | 1 scoped operations; see `query --domain funding` |
@@ -52,14 +52,14 @@ Use `query --source`, `query --obligation`, or `query --missing` for provision-l
 | policy-boundary | `rule:inherited:relay-policy-separation` | all | 0 scoped operations; see `query --domain policy-boundary` |
 | runtime | `rule:runtime:protocol-integrity` | all | 0 scoped operations; see `query --domain runtime` |
 | sapling | `rule:pool:sapling` | Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3, NU7 | 1 scoped operations; see `query --domain sapling` |
-| sapling | `rule:sapling:output-v4-wire` | Sapling | 1 scoped operations; see `query --domain sapling` |
-| sapling | `rule:sapling:spend-v4-wire` | Sapling | 1 scoped operations; see `query --domain sapling` |
+| sapling | `rule:sapling:output-v4-wire` | Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain sapling` |
+| sapling | `rule:sapling:spend-v4-wire` | Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain sapling` |
 | sprout | `rule:pool:sprout-historical` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1 | 0 scoped operations; see `query --domain sprout` |
-| sprout | `rule:sprout:bctv14-prefix-shape` | Genesis, Sprout | 1 scoped operations; see `query --domain sprout` |
-| sprout | `rule:sprout:bctv14-wire` | Genesis, Sprout | 1 scoped operations; see `query --domain sprout` |
-| sprout | `rule:sprout:groth16-wire` | Sapling | 1 scoped operations; see `query --domain sprout` |
-| sprout | `rule:sprout:joinsplit-authorization` | Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain sprout` |
-| sprout | `rule:sprout:public-value-adapter` | Genesis, Sprout | 1 scoped operations; see `query --domain sprout` |
+| sprout | `rule:sprout:bctv14-prefix-shape` | Genesis, Sprout, Overwinter | 1 scoped operations; see `query --domain sprout` |
+| sprout | `rule:sprout:bctv14-wire` | Genesis, Sprout, Overwinter | 1 scoped operations; see `query --domain sprout` |
+| sprout | `rule:sprout:groth16-wire` | Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain sprout` |
+| sprout | `rule:sprout:joinsplit-authorization` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain sprout` |
+| sprout | `rule:sprout:public-value-adapter` | Genesis, Sprout, Overwinter | 1 scoped operations; see `query --domain sprout` |
 | transaction | `rule:inherited:duplicates` | all | 0 scoped operations; see `query --domain transaction` |
 | transaction | `rule:inherited:locktime-sequence` | all | 0 scoped operations; see `query --domain transaction` |
 | transaction | `rule:inherited:transaction-structure-value` | all | 0 scoped operations; see `query --domain transaction` |
@@ -67,15 +67,15 @@ Use `query --source`, `query --obligation`, or `query --missing` for provision-l
 | transaction | `rule:transaction:historical-version-format` | all | 5 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:legacy-v1-wire` | Genesis, Sprout | 5 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:legacy-wire` | Genesis, Sprout | 1 scoped operations; see `query --domain transaction` |
-| transaction | `rule:transaction:lossless-envelope` | Genesis, Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain transaction` |
+| transaction | `rule:transaction:lossless-envelope` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:nu63-v6-digest-boundary` | NU6.3 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:nu63-v6-structure` | NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:nu7-v4-retirement-and-budgets` | NU7 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:overwinter-v3-wire` | Overwinter | 1 scoped operations; see `query --domain transaction` |
-| transaction | `rule:transaction:pre-v5-identity` | Genesis, Sprout, Overwinter, Sapling | 2 scoped operations; see `query --domain transaction` |
-| transaction | `rule:transaction:sapling-v4-wire` | Sapling | 1 scoped operations; see `query --domain transaction` |
+| transaction | `rule:transaction:pre-v5-identity` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 2 scoped operations; see `query --domain transaction` |
+| transaction | `rule:transaction:sapling-v4-wire` | Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:structure` | all | 0 scoped operations; see `query --domain transaction` |
-| transaction | `rule:transaction:supported-wire` | Genesis, Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain transaction` |
+| transaction | `rule:transaction:supported-wire` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transaction:timing-finality` | all | 2 scoped operations; see `query --domain transaction` |
 | transaction | `rule:transactions:nu7-shared-shielded-budget` | NU7 | 0 scoped operations; see `query --domain transaction` |
 | transparent | `rule:inherited:coinbase-maturity` | NU5 | 1 scoped operations; see `query --domain transparent` |
@@ -103,8 +103,8 @@ Use `query --source`, `query --obligation`, or `query --missing` for provision-l
 | validation | `rule:validation:legacy-v1-original-fields` | Genesis, Sprout | 3 scoped operations; see `query --domain validation` |
 | validation | `rule:validation:mixed-legacy-block-projection` | Genesis, Sprout | 1 scoped operations; see `query --domain validation` |
 | validation | `rule:validation:offline-composition` | NU5, NU6, NU7 | 4 scoped operations; see `query --domain validation` |
-| validation | `rule:validation:supported-block-projection` | Genesis, Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain validation` |
-| validation | `rule:validation:supported-original-fields` | Genesis, Sprout, Overwinter, Sapling | 1 scoped operations; see `query --domain validation` |
+| validation | `rule:validation:supported-block-projection` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain validation` |
+| validation | `rule:validation:supported-original-fields` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5, NU6, NU6.1, NU6.2, NU6.3 | 1 scoped operations; see `query --domain validation` |
 | wallet | `rule:wallet:nu63-guidance-boundary` | NU6.3 | 1 scoped operations; see `query --domain wallet` |
 
 ## Required scenarios
@@ -171,7 +171,7 @@ No observation is carried forward from a different input, source closure, or exe
 
 ## Semantics and refinement
 
-Use `query --semantics` with the usual filters for exact provisions, evidence deployments, operation applicability, selected-contract theorem binders, separately named application/primitive/evidence limits, and authored proof scopes. Era labels are not ancestry claims. A missing format annotation does not mean all formats are covered.
+Use `query --semantics` with the usual filters for exact provisions, evidence deployments, operation applicability, selected-contract theorem binders, separately named application/primitive/evidence limits, and authored proof scopes. Era labels and listed representation families do not assert that every listed format is admitted in every listed era. For contextual format admission, see `operation:transaction:historical-version-format`. A missing format annotation does not mean all formats are covered.
 
 Forward and converse columns come only from the operation-scoped role registry. A scoped equivalence can appear in both without establishing completeness of a larger transition. Source, executable, representation, and schedule properties remain in the final column. Required evidence is a plan, not a passing observation.
 

@@ -309,8 +309,10 @@ def render(model: dict) -> list[str]:
     lines = ["", "## Semantics and refinement", "",
              "Use `query --semantics` with the usual filters for exact provisions, evidence deployments, "
              "operation applicability, selected-contract theorem binders, separately named application/primitive/evidence "
-             "limits, and authored proof scopes. Era labels are not ancestry claims. A missing format annotation does "
-             "not mean all formats are covered.", "",
+             "limits, and authored proof scopes. Era labels and listed representation families do not assert that "
+             "every listed format is admitted in every listed era. For contextual format admission, see "
+             "`operation:transaction:historical-version-format`. A missing format annotation does not mean all "
+             "formats are covered.", "",
              "Forward and converse columns come only from the operation-scoped role registry. A scoped equivalence can "
              "appear in both without establishing completeness of a larger transition. Source, executable, "
              "representation, and schedule properties remain in the final column. Required evidence is a plan, "

@@ -959,6 +959,88 @@ class CatalogViews(unittest.TestCase):
             ))
             self.assertTrue(all(set(rule["scenarios"]) <= scenario_ids for rule in result["rules"]))
 
+    def test_pre_v5_coverage_stays_discoverable_while_v4_is_active(self) -> None:
+        identity = "operation:transaction:pre-v5-identity"
+        batch = "operation:primitives:sha256-batch"
+        root = "operation:commitments:historical-transaction-merkle-root"
+        mutation = "operation:commitments:historical-tail-mutation"
+        uniqueness = "operation:commitments:transaction-id-uniqueness"
+        header = "operation:commitments:supported-pre-v5-header-match"
+        framing = "operation:encoding:supported-block-framing"
+        projection = "operation:validation:supported-block-projection"
+        v4 = "operation:transaction:sapling-v4-wire"
+        formats = {
+            **dict.fromkeys((identity, batch, root, mutation, uniqueness, header, framing, projection,
+                             "operation:transaction:lossless-envelope", "operation:transaction:supported-wire",
+                             "operation:validation:supported-original-fields"), [1, 2, 3, 4]),
+            **dict.fromkeys((v4, "operation:sapling:spend-v4-wire", "operation:sapling:output-v4-wire",
+                             "operation:sprout:groth16-wire"), [4]),
+            "operation:sprout:joinsplit-authorization": [2, 3, 4],
+        }
+        active = ("Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3")
+        graph = {(edge["kind"], edge["source"], edge["target"]) for edge in catalog.graph(self.catalog)["edges"]}
+        for upgrade in active:
+            with self.subTest(upgrade=upgrade):
+                scope = catalog.view(self.catalog, upgrade=upgrade)
+                inventory = catalog.semantic_inventory.view(self.catalog, scope, selected_claims=self.selected_claims)
+                operations = {row["id"]: row for row in inventory["operations"]}
+                rules = {row["id"]: row for row in inventory["rules"]}
+                self.assertLessEqual(formats.keys(), operations.keys())
+                for operation_id, versions in formats.items():
+                    operation = operations[operation_id]
+                    applicability = operation["applicability"]
+                    self.assertEqual(applicability["transaction_formats"], {"kind": "listed", "versions": versions})
+                    self.assertIn(upgrade, rules[operation["rule"]]["applicable_eras"])
+                    self.assertTrue(operation["pin_locators"] and operation["provisions"], operation_id)
+                    claims = operation["properties"] + sum(
+                        (part["claims"] for part in operation["refinement"].values()), [],
+                    )
+                    self.assertTrue(claims, operation_id)
+                    self.assertTrue(all(claim["selected_statement"]["status"] == "selected" for claim in claims),
+                                    operation_id)
+                    self.assertIn(("operation_applicability", operation_id, f"upgrade:{upgrade}"), graph)
+                for name in (identity, batch, root, mutation, uniqueness, header):
+                    self.assertIn("V5/V6", operations[name]["applicability"]["conditions"])
+                self.assertIn("single-SHA Truthful", operations[batch]["premises"]["application"])
+                self.assertIn("not native parser evidence", " ".join(operations[identity]["remaining_work"]))
+                self.assertIn("native parser fidelity", operations[projection]["premises"]["application"])
+                self.assertIn("Zebra's post-Canopy duplicate-ID policy", operations[mutation]["premises"]["application"])
+                for name in (framing, header):
+                    conditions = operations[name]["applicability"]["conditions"]
+                    self.assertIn("only V4 contributes active-format coverage", conditions)
+                    self.assertIn("any V5/V6 transaction", conditions)
+                    self.assertIn("operation:transaction:historical-version-format", conditions)
+                self.assertTrue({
+                    "operation:transaction:overwinter-v3-wire", "operation:transaction:effective-v2-wire",
+                    "operation:sprout:bctv14-wire", "operation:sprout:bctv14-prefix-shape",
+                }.isdisjoint(operations))
+                if upgrade != "Sapling":
+                    self.assertNotIn("scenario:historical-legacy-identity", {row["id"] for row in scope["scenarios"]})
+
+        nu7 = catalog.view(self.catalog, upgrade="NU7")
+        nu7_ops = {row["id"] for row in nu7["operations"]}
+        self.assertTrue(formats.keys().isdisjoint(nu7_ops))
+        self.assertIn("operation:transaction:historical-version-format", nu7_ops)
+        self.assertTrue(all(("operation_applicability", name, "upgrade:NU7") not in graph for name in formats))
+
+    def test_overwinter_v3_keeps_its_bctv14_and_authorization_coverage(self) -> None:
+        scope = catalog.view(self.catalog, upgrade="Overwinter")
+        inventory = catalog.semantic_inventory.view(self.catalog, scope, selected_claims=self.selected_claims)
+        operations = {row["id"]: row for row in inventory["operations"]}
+        for name, declaration in (
+            ("bctv14-wire", "Zcash.Pools.Sprout.Wire.ViewWireSpec"),
+            ("bctv14-prefix-shape", "Zcash.Pools.Sprout.Wire.BCTV14PrefixShape"),
+        ):
+            operation = operations[f"operation:sprout:{name}"]
+            self.assertEqual(operation["semantics"]["declaration"], declaration)
+            self.assertEqual(operation["applicability"]["transaction_formats"]["versions"], [2, 3])
+            self.assertTrue(operation["provisions"])
+        self.assertIn("operation:sprout:joinsplit-authorization", operations)
+        self.assertNotIn("operation:sprout:groth16-wire", operations)
+        v3 = next(row for row in scope["rules"] if row["id"] == "rule:transaction:overwinter-v3-wire")
+        self.assertIn({"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"},
+                      v3["depends_on"])
+
     def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
             root = Path(directory)

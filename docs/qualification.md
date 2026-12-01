@@ -257,6 +257,17 @@ raw digest in `Hash32` wire order. This is a pre-V5 representation domain, not
 a height test: unflagged aliases retain their original version word, and V4
 remains in scope wherever its bytes occur.
 
+In the upgrade views this path covers the active V1/effective-V2 layouts in
+Genesis and Sprout, V3 in Overwinter, and only V4 from Sapling through
+NU6.3. A block containing any V5 or V6 transaction is outside its domain,
+even if the other transactions are supported. NU7 retires V4, but the
+library can still read historical V4 data. See
+`operation:transaction:historical-version-format` and
+[`Format.acceptsVersion`](../lean/Zcash/Transaction/Historical.lean) for
+contextual format admission. Later-era discovery does not extend the
+historical mutation flag to Zebra's duplicate-ID policy or change the
+fixture provenance below.
+
 The SHA backend accepts only occurrence-tagged one-round byte requests. Its
 checked protocol refuses missing, duplicate, stale, misassociated, or
 non-32-byte replies. `Checked` association is not a SHA proof: the required
