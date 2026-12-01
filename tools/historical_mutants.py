@@ -1067,4 +1067,75 @@ where
         source_obligation="obligation:transaction:v3-signature-original-fields",
         proof_rejection=ProofRejection("fixed_joinsplit_key", "Tests/V3SignatureDigestCoupled.lean:50:",
                                        "Tactic `decide` proved that the proposition", ("observedJoinSplitKey =",))),
+    Operator("zip243-coupled-spend-signature", "transparent", "coupled-source-execution", "wire",
+             "fixed_spend_commitment", (
+        Edit("Zcash/Transaction/SignatureDigest/V4/Spec.lean", "inductive SaplingSpendFields ",
+             "      bytes = view.bytes.extract spend.span.start (spend.span.stop - 64) →\n",
+             "      bytes = view.bytes.extract spend.span.start spend.span.stop →\n"),
+        Edit("Zcash/Transaction/SignatureDigest/V4/Exec.lean", "def saplingSpendsMessage (",
+             "    (view.bytes.extract spend.span.start (spend.span.stop - Zcash.Pools.Sapling.WireV4.Spend.spendAuthSigBytes)))\n",
+             "    (view.bytes.extract spend.span.start spend.span.stop))\n"),),
+        proof="Tests.V4SignatureDigestCoupled", proof_only=True,
+        source_obligation="obligation:transaction:v4-signature-original-fields",
+        proof_rejection=ProofRejection("fixed_spend_commitment", "Tests/V4SignatureDigestCoupled.lean:38:",
+                                       "Tactic `decide` proved that the proposition", ("observedSpend =",))),
+    Operator("zip243-coupled-shielded-mode", "transparent", "coupled-source-execution", "wire",
+             "fixed_shielded_under_none", (
+        Edit("Zcash/Transaction/SignatureDigest/V4/Spec.lean", "def ComponentSelection (",
+             "  (if view.joinSplits.isEmpty then joinSplits = zero\n"
+             "    else ∃ bytes, JoinSplitsMessage view bytes ∧ joinSplits = hash joinSplitsPersonalization bytes) ∧\n"
+             "  (if view.spends.isEmpty then saplingSpends = zero\n"
+             "    else ∃ bytes, SaplingSpendsMessage view bytes ∧\n"
+             "      saplingSpends = hash saplingSpendsPersonalization bytes) ∧\n"
+             "  (if view.saplingOutputs.isEmpty then saplingOutputs = zero\n",
+             "  (if view.joinSplits.isEmpty || isNone context.rawHashType then joinSplits = zero\n"
+             "    else ∃ bytes, JoinSplitsMessage view bytes ∧ joinSplits = hash joinSplitsPersonalization bytes) ∧\n"
+             "  (if view.spends.isEmpty || isNone context.rawHashType then saplingSpends = zero\n"
+             "    else ∃ bytes, SaplingSpendsMessage view bytes ∧\n"
+             "      saplingSpends = hash saplingSpendsPersonalization bytes) ∧\n"
+             "  (if view.saplingOutputs.isEmpty || isNone context.rawHashType then saplingOutputs = zero\n"),
+        Edit("Zcash/Transaction/SignatureDigest/V4/Exec.lean", "def componentMessages (",
+             "  let joinSplits := if view.joinSplits.isEmpty then []\n"
+             "    else [(.joinSplits, joinSplitsPersonalization, joinSplitsMessage view)]\n"
+             "  let spends := if view.spends.isEmpty then []\n"
+             "    else [(.saplingSpends, saplingSpendsPersonalization, saplingSpendsMessage view)]\n"
+             "  let saplingOutputs := if view.saplingOutputs.isEmpty then []\n",
+             "  let joinSplits := if view.joinSplits.isEmpty || isNone context.rawHashType then []\n"
+             "    else [(.joinSplits, joinSplitsPersonalization, joinSplitsMessage view)]\n"
+             "  let spends := if view.spends.isEmpty || isNone context.rawHashType then []\n"
+             "    else [(.saplingSpends, saplingSpendsPersonalization, saplingSpendsMessage view)]\n"
+             "  let saplingOutputs := if view.saplingOutputs.isEmpty || isNone context.rawHashType then []\n"),
+        Edit("Zcash/Transaction/SignatureDigest/V4/Exec.lean", "def assembleFinalMessage (",
+             "  let (joinSplits, remaining) ← takeComponent (!view.joinSplits.isEmpty) remaining\n"
+             "  let (spends, remaining) ← takeComponent (!view.spends.isEmpty) remaining\n"
+             "  let (saplingOutputs, remaining) ← takeComponent (!view.saplingOutputs.isEmpty) remaining\n",
+             "  let (joinSplits, remaining) ← takeComponent (!(view.joinSplits.isEmpty || isNone context.rawHashType)) remaining\n"
+             "  let (spends, remaining) ← takeComponent (!(view.spends.isEmpty || isNone context.rawHashType)) remaining\n"
+             "  let (saplingOutputs, remaining) ← takeComponent (!(view.saplingOutputs.isEmpty || isNone context.rawHashType)) remaining\n"),),
+        proof="Tests.V4SignatureDigestCoupled", proof_only=True,
+        source_obligation="obligation:transaction:v4-signature-digest",
+        proof_rejection=ProofRejection("fixed_shielded_under_none", "Tests/V4SignatureDigestCoupled.lean:53:",
+                                       "Tactic `decide` proved that the proposition", ("observedShielded =",))),
+    Operator("zip243-coupled-zero-balance", "transparent", "coupled-source-execution", "wire",
+             "fixed_signed_balance", (
+        Edit("Zcash/Transaction/SignatureDigest/V4/Spec.lean", "def FinalMessage (",
+             "      I64Bytes view.saplingBalance balance ∧\n", "      I64Bytes 0 balance ∧\n"),
+        Edit("Zcash/Transaction/SignatureDigest/V4/Exec.lean", "def finalPrefix (",
+             "  let out := appendI64 out view.saplingBalance\n", "  let out := appendI64 out 0\n"),),
+        proof="Tests.V4SignatureDigestCoupled", proof_only=True,
+        source_obligation="obligation:transaction:v4-signature-digest",
+        proof_rejection=ProofRejection("fixed_signed_balance", "Tests/V4SignatureDigestCoupled.lean:62:",
+                                       "Tactic `decide` proved that the proposition", ("observedBalance =",))),
+    Operator("zip243-coupled-joinsplit-key", "transparent", "coupled-source-execution", "wire",
+             "fixed_joinsplit_commitment", (
+        Edit("Zcash/Transaction/SignatureDigest/V4/Spec.lean", "def JoinSplitsMessage (",
+             "      OrderedJoin (descriptions ++ [publicKey]) bytes\n",
+             "      OrderedJoin descriptions bytes\n"),
+        Edit("Zcash/Transaction/SignatureDigest/V4/Exec.lean", "def joinSplitsMessage (",
+             "  | some authorization => descriptions.fastAppend (authorization.publicKey.extract view.bytes)\n",
+             "  | some _ => descriptions\n"),),
+        proof="Tests.V4SignatureDigestCoupled", proof_only=True,
+        source_obligation="obligation:transaction:v4-signature-original-fields",
+        proof_rejection=ProofRejection("fixed_joinsplit_commitment", "Tests/V4SignatureDigestCoupled.lean:67:",
+                                       "Tactic `decide` proved that the proposition", ("observedJoinSplit =",))),
 )

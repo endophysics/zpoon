@@ -190,4 +190,35 @@ def DigestSpec (hash : Interpretation) (view : Zcash.Transaction.V4.View)
       FinalMessage view context prevouts sequences outputs joinSplits saplingSpends saplingOutputs message ∧
       digest = hash finalPerson message
 
+/-- Only the retained outpoint and sequence of the selected transparent input.
+An omitted target has no such fields. -/
+def SelectedInputFieldsAgree (left right : Zcash.Transaction.V4.View) (context : Context) : Prop :=
+  match context.target with
+  | .noTransparentInput => True
+  | .transparent index _ _ =>
+    (left.inputs[index]?.map fun input => (input.previousOutput, input.sequence)) =
+      (right.inputs[index]?.map fun input => (input.previousOutput, input.sequence))
+
+/-- Equality of exactly the selected source fields; not equality of views,
+their backing storage, or any result of cryptography. Each shielded relation
+compares its committed payload only, not its associated signature. -/
+structure CommittedFieldsAgree (left right : Zcash.Transaction.V4.View) (context : Context) : Prop where
+  header : left.version.original = right.version.original
+  group : left.groupId = right.groupId
+  lock : left.lockTime = right.lockTime
+  expiry : left.expiryHeight = right.expiryHeight
+  balance : left.saplingBalance = right.saplingBalance
+  input : SelectedInputFieldsAgree left right context
+  prevouts : anyoneCanPay context.rawHashType = false →
+    ∀ bytes, PrevoutsMessage left bytes ↔ PrevoutsMessage right bytes
+  sequence : (anyoneCanPay context.rawHashType || isNone context.rawHashType || isSingle context.rawHashType) = false →
+    ∀ bytes, SequenceMessage left bytes ↔ SequenceMessage right bytes
+  outputs : ∀ bytes, SelectedOutputMessage left context bytes ↔ SelectedOutputMessage right context bytes
+  joinSplitPresence : left.joinSplits.isEmpty = right.joinSplits.isEmpty
+  joinSplits : ∀ bytes, JoinSplitsMessage left bytes ↔ JoinSplitsMessage right bytes
+  spendPresence : left.spends.isEmpty = right.spends.isEmpty
+  spends : ∀ bytes, SaplingSpendsMessage left bytes ↔ SaplingSpendsMessage right bytes
+  saplingOutputPresence : left.saplingOutputs.isEmpty = right.saplingOutputs.isEmpty
+  saplingOutputs : ∀ bytes, SaplingOutputsMessage left bytes ↔ SaplingOutputsMessage right bytes
+
 end Zcash.Transaction.SignatureDigest.V4

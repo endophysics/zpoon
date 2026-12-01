@@ -2,19 +2,24 @@ import Lean.Data.Json
 import Zcash.Block.Supported.Exec
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Transaction.SignatureDigest.V3.Batches
+import Zcash.Transaction.SignatureDigest.V4.Batches
 
 namespace Zcash.Runtime.SignatureDigest
 
 open Lean
-open Zcash.Encoding.Fields (Cursor)
+open Zcash.Encoding.Fields (Cursor Span)
 open Zcash.Primitives.Blake2b256
 open Zcash.Transaction.SignatureDigest
 
 private abbrev ReplyError := String × String
 
+inductive Format where
+  | v3
+  | v4 (limit : Nat)
+
 inductive Evaluation where
-  | digest (cursor : Cursor) (context : V3.Context)
-  | block (cursor : Cursor) (context : V3.Context)
+  | digest (format : Format) (cursor : Cursor) (context : Context)
+  | block (format : Format) (cursor : Cursor) (context : Context)
   | primitive (messages : List (Personalization × ByteArray))
 
 structure Input where
@@ -39,13 +44,13 @@ private def decodePersonalization (json : Json) :
   else
     throw "expected a 16-byte personalization"
 
-private def parseContext (json : Json) : Except String V3.Context := do
+private def parseContext (json : Json) : Except String Context := do
   let branchId ← boundedUInt32 json "branchId"
   let rawHashType ← boundedUInt32 json "rawHashType"
   let targetJson ← json.getObjVal? "target"
   let kind ← (← targetJson.getObjVal? "kind").getStr?
   let target ← match kind with
-    | "none" => pure V3.Target.noTransparentInput
+    | "none" => pure Target.noTransparentInput
     | "transparent" => do
       let index ← (← targetJson.getObjVal? "index").getNat?
       let scriptCode ← Zcash.Runtime.LegacyIdentity.decodeHex (← targetJson.getObjVal? "scriptCode")
@@ -75,13 +80,21 @@ private def parsePrimitiveMessage (json : Json) : Except String (Personalization
   let input ← Zcash.Runtime.LegacyIdentity.decodeHex (← json.getObjVal? "input")
   pure (personalization, input)
 
+private def parseFormat (json : Json) : Except String Format := do
+  match ← optionalNat json "version" 3 with
+  | 3 => return .v3
+  | 4 => return .v4 (← optionalNat json "maxInputBytes" Batch.maxInputBytes)
+  | _ => throw "unknown signature digest wire version"
+
 private def parseInput (json : Json) : Except String Input := do
   let job ← (← json.getObjVal? "job").getNat?
   let occurrence ← (← json.getObjVal? "occurrence").getNat?
   let kind ← (← json.getObjVal? "kind").getStr?
   let evaluation ← match kind with
-    | "digest" => pure (.digest (← boundedCursor json) (← parseContext (← json.getObjVal? "context")))
-    | "block" => pure (.block (← wholeBlockCursor json) (← parseContext (← json.getObjVal? "context")))
+    | "digest" =>
+      pure (.digest (← parseFormat json) (← boundedCursor json) (← parseContext (← json.getObjVal? "context")))
+    | "block" =>
+      pure (.block (← parseFormat json) (← wholeBlockCursor json) (← parseContext (← json.getObjVal? "context")))
     | "primitive" => do
       let messages ← (← json.getObjVal? "messages").getArr?
       pure (.primitive (← messages.mapM parsePrimitiveMessage).toList)
@@ -94,7 +107,7 @@ private def batchError : Batch.Error → ReplyError
   | .requestMismatch => ("protocol", "requestMismatch")
   | .digestWidth => ("protocol", "digestWidth")
 
-private def digestError : V3.Error → ReplyError
+private def v3DigestError : V3.Error → ReplyError
   | .wire .resourceRefused => ("resource", "wireLimit")
   | .wire (.unsupported _) => ("wire", "unsupported")
   | .wire _ => ("wire", "malformed")
@@ -103,8 +116,17 @@ private def digestError : V3.Error → ReplyError
   | .amountRange => ("context", "amountRange")
   | .missingAuthorization => ("context", "missingAuthorization")
 
-private def stagedError : V3.Batches.Error → ReplyError
-  | .digest error => digestError error
+private def v4DigestError : V4.Error → ReplyError
+  | .wire .resourceRefused => ("resource", "wireLimit")
+  | .wire (.unsupported _) => ("wire", "unsupported")
+  | .wire _ => ("wire", "malformed")
+  | .inputIndex => ("context", "inputIndex")
+  | .scriptLength => ("context", "scriptLength")
+  | .amountRange => ("context", "amountRange")
+  | .missingAuthorization => ("context", "missingAuthorization")
+
+private def stagedError (render : ε → ReplyError) : Staged.Error ε → ReplyError
+  | .digest error => render error
   | .batch error => batchError error
   | .finalCardinality => ("protocol", "finalCardinality")
 
@@ -118,12 +140,14 @@ private def blockError : Zcash.Block.Supported.Error → ReplyError
   | .resourceRefused => ("resource", "wireLimit")
   | .transaction _ (.v3 .resourceRefused) => ("resource", "wireLimit")
   | .transaction _ (.v3 (.unsupported _)) => ("wire", "unsupported")
+  | .transaction _ (.v4 .resourceRefused) => ("resource", "wireLimit")
+  | .transaction _ (.v4 (.unsupported _)) => ("wire", "unsupported")
   | _ => ("wire", "malformed")
 
-private def resultJson (digest : Digest) (view : Zcash.Transaction.V3.View) : Json :=
+private def resultJson (digest : Digest) (span : Span) : Json :=
   Json.mkObj [
     ("digest", toJson (Zcash.Runtime.LegacyIdentity.encodeHex digest.val)),
-    ("start", toJson view.span.start), ("stop", toJson view.span.stop)]
+    ("start", toJson span.start), ("stop", toJson span.stop)]
 
 private def primitiveResult (digests : List Digest) : Json :=
   Json.mkObj [("digests", toJson (digests.map fun digest =>
@@ -131,26 +155,37 @@ private def primitiveResult (digests : List Digest) : Json :=
 
 private def evaluateDigest
     (send : List Batch.Request → Transport (List Batch.Reply))
-    (job occurrence : Nat) (cursor : Cursor) (context : V3.Context) :
+    (job occurrence : Nat) (format : Format) (cursor : Cursor) (context : Context) :
     Transport (Except ReplyError Json) := do
-  match ← V3.Batches.decodeExactM send job occurrence cursor context with
-  | .error error => return .error (stagedError error)
-  | .ok (digest, view) => return .ok (resultJson digest view)
+  match format with
+  | .v3 =>
+    match ← V3.Batches.decodeExactM send job occurrence cursor context with
+    | .error error => return .error (stagedError v3DigestError error)
+    | .ok (digest, view) => return .ok (resultJson digest view.span)
+  | .v4 limit =>
+    match ← V4.Batches.decodeExactM send job occurrence cursor context limit with
+    | .error error => return .error (stagedError v4DigestError error)
+    | .ok (digest, view) => return .ok (resultJson digest view.span)
 
 private def evaluateBlock
     (send : List Batch.Request → Transport (List Batch.Reply))
-    (job occurrence : Nat) (cursor : Cursor) (context : V3.Context) :
+    (job occurrence : Nat) (format : Format) (cursor : Cursor) (context : Context) :
     Transport (Except ReplyError Json) := do
   match Zcash.Block.Supported.decodeExact cursor with
   | .error error => return .error (blockError error)
   | .ok block =>
-    match block.transactions[occurrence]? with
-    | none => return .error ("context", "occurrence")
-    | some (.v3 view) =>
+    match format, block.transactions[occurrence]? with
+    | _, none => return .error ("context", "occurrence")
+    | .v3, some (.v3 view) =>
       match ← V3.Batches.runM send job occurrence view context with
-      | .error error => return .error (stagedError error)
-      | .ok digest => return .ok (resultJson digest view)
-    | some _ => return .error ("wire", "notV3")
+      | .error error => return .error (stagedError v3DigestError error)
+      | .ok digest => return .ok (resultJson digest view.span)
+    | .v4 limit, some (.v4 view) =>
+      match ← V4.Batches.runM send job occurrence view context limit with
+      | .error error => return .error (stagedError v4DigestError error)
+      | .ok digest => return .ok (resultJson digest view.span)
+    | .v3, some _ => return .error ("wire", "notV3")
+    | .v4 _, some _ => return .error ("wire", "notV4")
 
 private def evaluatePrimitive
     (send : List Batch.Request → Transport (List Batch.Reply))
@@ -168,8 +203,8 @@ private def evaluate
     (send : List Batch.Request → Transport (List Batch.Reply)) (input : Input) :
     Transport (Except ReplyError Json) :=
   match input.evaluation with
-  | .digest cursor context => evaluateDigest send input.job input.occurrence cursor context
-  | .block cursor context => evaluateBlock send input.job input.occurrence cursor context
+  | .digest format cursor context => evaluateDigest send input.job input.occurrence format cursor context
+  | .block format cursor context => evaluateBlock send input.job input.occurrence format cursor context
   | .primitive messages => evaluatePrimitive send input.job input.occurrence messages
 
 private def report (result : Except ReplyError Json) (trace : List Json) : Json :=
@@ -210,5 +245,5 @@ def main (args : List String) : IO UInt32 := do
     Zcash.Runtime.SignatureDigest.run backend
     pure 0
   | _ => do
-    (← IO.getStderr).putStrLn "usage: historical_v3_signature_digest_probe BLAKE2B256_BATCH"
+    (← IO.getStderr).putStrLn "usage: historical_signature_digest_probe BLAKE2B256_BATCH"
     pure 2

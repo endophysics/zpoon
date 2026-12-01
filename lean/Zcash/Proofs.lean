@@ -33,7 +33,7 @@ import Zcash.Transaction.SignatureDigest.V3.BatchProofs
 import Zcash.Transaction.SignatureDigest.V4.BatchProofs
 import Zcash.Transaction.SignatureDigest.V4.Sizes
 import Zcash.Transaction.SignatureDigest.V4.SourceBytes
-import Zcash.Transaction.SignatureDigest.V4.Noninterference
+import Zcash.Transaction.SignatureDigest.V4.NoninterferenceProofs
 import Zcash.Commitments.TransactionMerkle.Proofs
 import Zcash.Commitments.TransactionMerkle.BatchProofs
 import Zcash.Block.Supported.Identity.Proofs

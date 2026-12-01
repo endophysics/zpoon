@@ -379,13 +379,64 @@ bytes and contexts through Zebra's typed reader and `Transaction::sighash`
 coverage without replacing the wider raw-helper inputs.
 
 ```sh
-(cd lean && lake build historical_v3_signature_digest_probe)
+(cd lean && lake build historical_signature_digest_probe)
 cargo build --locked --offline --release -p zebra-oracle --bin blake2b256-batch --bin zip143-zebra-observe
 backends=${CARGO_TARGET_DIR:-target}/release
 python3 -B tools/qualification.py --root . --output "$RUN/v3-signature-digest" historical-v3-signature-digest \
-  --worker lean/.lake/build/bin/historical_v3_signature_digest_probe \
+  --worker lean/.lake/build/bin/historical_signature_digest_probe \
   --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
   --blake-backend "$backends/blake2b256-batch" --zebra-zip143 "$backends/zip143-zebra-observe"
+```
+
+### Sapling V4 signature digests (ZIP 243)
+
+The raw endpoint consumes exactly one flagged V4 transaction with the Sapling
+group ID and canonical counts. It hashes the encoded signed `valueBalance`
+even when both Sapling action vectors are empty. This is representation
+support, not admission: the contextual Sapling balance check rejects a
+nonzero balance without either action vector. ZIP 256 distinguishes that
+original encoding from the zero to which some native readers normalized it;
+a native refusal or normalized read is not a successful comparison of the
+original digest.
+
+The same signed amount representation and unnormalized 32-bit hash word are
+available to raw callers. The transparent authorization wrapper instead uses
+the actual signature suffix byte and the value of the resolved previous output.
+A caller supplies `scriptCode` with the explicit script-fidelity premise; it
+need not equal that output's locking script. The transaction-wide JoinSplit,
+Spend, and binding message uses ALL with no transparent target.
+
+Contextual V4 selection uses the existing containing-block registry from
+Sapling through NU6.3. V4 and V5 coexist where the policy permits both; NU7
+does not admit V4. For NU5 the registry retains `0xc2d6d0b4`, as in ZIP 252
+and pinned Zebra, notwithstanding the conflicting literal in pinned protocol
+§4.10. Raw V4 analysis does not imply admission in a chosen epoch.
+
+The checked staged endpoint `V4.Batches.decodeExactM` issues up to six
+component requests and one dependent final request. It distinguishes wire,
+target/amount, resource, and provider protocol errors. The downstream
+`V4SignatureDigest` example applies the exact-byte theorem to a truthful
+exchange and recovers the original indexed output interval. Truthfulness is
+an explicit premise, not a result of judging response association.
+
+The pre-Canopy zcashd `SignatureHash` observer preserves a raw 32-bit hash
+word and signed `CAmount`; `NOT_AN_INPUT` is a distinct sentinel. The pinned
+Zebra reader requires exact typed V4 reserialization and a registered branch.
+It uses `Transaction::sighash` for canonical modes and `sighash_v4_raw` for
+other byte tags, refuses upper words and out-of-range nonnegative amounts,
+and observes no target using `None`. Its V4 sighash shares librustzcash;
+wrappers around that implementation do not count as separate authorities.
+
+The process gate runs the original pinned vectors, independent raw-parser
+transcripts, portable vectors, native observations, and live reply controls.
+After provisioning the adapters and building the probe and Rust consumers:
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip243" \
+  historical-v4-signature-digest --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
+  --worker lean/.lake/build/bin/historical_signature_digest_probe \
+  --blake-backend target/release/blake2b256-batch \
+  --zebra-zip243 target/release/zip243-zebra-observe
 ```
 
 ## 2. Select the contract

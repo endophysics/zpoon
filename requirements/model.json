@@ -6,7 +6,7 @@
     {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-wire", "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:validation:supported-original-fields", "rule:sprout:groth16-wire", "rule:sapling:spend-v4-wire", "rule:sapling:output-v4-wire", "rule:transaction:sapling-v4-wire"], "gap": "Partial: original fields and bounded native comparison through V4/Sapling are established. V5/V6 bodies and ZIP 243 and later digest construction remain open."},
     {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity", "rule:encoding:mixed-legacy-block-framing", "rule:validation:mixed-legacy-block-projection", "rule:encoding:supported-block-framing", "rule:validation:supported-block-projection"], "gap": "Partial: raw headers and mixed V1/effective-V2/V3/V4 framing establish indexed exact extents and complete historical fields. Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
     {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields", "rule:validation:supported-block-projection"], "gap": "Open: original-block FaithfulBlockProjection still needs the actual native parse return and faithful hash/primitive implementations. Neither structural projection nor bounded native observations authenticate ancestry or decide admission."},
-    {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:pre-v5-identity", "rule:transaction:v3-signature-digest", "rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Partial: pre-V5 identity and Overwinter signature digest semantics are independent components. Later digest domains, consensus Script rules, and composition with native authorization remain open."},
+    {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:pre-v5-identity", "rule:transaction:v3-signature-digest", "rule:transaction:v4-zip243-signature-digest", "rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence"], "gap": "Partial: pre-V5 identity and Overwinter V3 and Sapling V4 signature digests are independent components. V5/V6 digest domains, consensus Script rules, and composition with native authorization remain open."},
     {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection"], "gap": "Specify independent commitment and history effects and all proof public-input bindings. Check separate circuits, canonical representations and native/provider truth."},
     {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
@@ -601,6 +601,72 @@
     {"operation":"operation:transaction:v3-signature-digest-staged","claim":"claim:transaction:zip143-exact-staged-truthful","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V3.ViewWireSpec","Zcash.Transaction.SignatureDigest.V3.DigestSpec"],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.Batches.decodeExact"]},
     {"operation":"operation:transaction:v3-signature-digest-staged","claim":"claim:transaction:zip143-exact-staged-truthful","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V3.ViewWireSpec","Zcash.Transaction.SignatureDigest.V3.DigestSpec"],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.Batches.decodeExact"]},
     {"operation":"operation:transaction:v3-signature-digest-staged","claim":"claim:transaction:zip143-exact-staged-ideal","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.Batches.decodeExact"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-digest", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.digest"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-digest", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.digest"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-exact", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.decodeExact"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-exact", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.decodeExact"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-context", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.ContextValid"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.plan"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-context", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.ContextValid"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.plan"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-final-message", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.FinalMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-final-message", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.FinalMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-final-personalization", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.FinalPersonalization"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalPersonalization"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-final-personalization", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.FinalPersonalization"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalPersonalization"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-output-selection", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SelectedOutputMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-output-selection", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SelectedOutputMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-spend-commitment", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SaplingSpendsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-spend-commitment", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SaplingSpendsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-output-commitment", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SaplingOutputsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-output-commitment", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SaplingOutputsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-joinsplit-commitment", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.JoinSplitsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-joinsplit-commitment", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.JoinSplitsMessage"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-deterministic", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-prevouts-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.prevoutsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-sequence-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.sequenceMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-outputs-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.outputsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-single-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-joinsplits-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-spends-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-sapling-outputs-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-wide-final-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-transparent-final-size", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-full-word", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalPrefix"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-enabled-empty", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.ComponentSelection"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-acp-prevouts-zero", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.ComponentSelection"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-disabled-sequence", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.ComponentSelection"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-none-outputs", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SelectedOutputMessage"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-single-outputs", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.SelectedOutputMessage"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-joins-independent", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.componentMessages"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-spends-independent", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.componentMessages"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-sapling-outputs-independent", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.componentMessages"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-no-input-suffix", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.finalMessage"]},
+    {"operation": "operation:transaction:v4-signature-digest", "claim": "claim:transaction:zip243-refuse-input-index", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.plan"]},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-indexed-input", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-indexed-output", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-indexed-joinsplit", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-indexed-spend", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-indexed-sapling-output", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-original-scalars", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-original-balance", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-original-joinsplit-key", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:transaction:v4-signature-original-fields", "claim": "claim:transaction:zip243-excluded-signatures", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec", "Zcash.Transaction.SignatureDigest.V4.CommittedFieldsAgree"], "executable_predicates": []},
+    {"operation": "operation:validation:v4-signing-context", "claim": "claim:validation:zip243-transparent-ordinary-binding", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence", "Zcash.Validation.Historical.V4SignatureDigest.SourceSpentInputAt", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.transparentDigestAtOrdinary"]},
+    {"operation": "operation:validation:v4-signing-context", "claim": "claim:validation:zip243-original-occurrence", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence", "Zcash.Transaction.V4.ViewWireSpec"], "executable_predicates": []},
+    {"operation": "operation:validation:v4-signing-context", "claim": "claim:validation:zip243-absent-actions-balance", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence"], "executable_predicates": []},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-joinsplit", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealJoinSplitAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.joinSplitDigest"]},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-joinsplit", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealJoinSplitAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.joinSplitDigest"]},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-spend", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealSpendAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.spendAuthDigest"]},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-spend", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealSpendAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.spendAuthDigest"]},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-binding", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealBindingAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.bindingDigest"]},
+    {"operation": "operation:validation:v4-authorization-digest", "claim": "claim:validation:zip243-authorize-binding", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.RealBindingAuthorization", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Validation.Historical.V4SignatureDigest.bindingDigest"]},
+    {"operation": "operation:transaction:v4-signature-digest-staged", "claim": "claim:transaction:zip243-staged-truthful", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.Batches.runM"]},
+    {"operation": "operation:transaction:v4-signature-digest-staged", "claim": "claim:transaction:zip243-staged-truthful", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.Batches.runM"]},
+    {"operation": "operation:transaction:v4-signature-digest-staged", "claim": "claim:transaction:zip243-exact-staged-truthful", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact"]},
+    {"operation": "operation:transaction:v4-signature-digest-staged", "claim": "claim:transaction:zip243-exact-staged-truthful", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Transaction.V4.ViewWireSpec", "Zcash.Transaction.SignatureDigest.V4.DigestSpec"], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact"]},
+    {"operation": "operation:transaction:v4-signature-digest-staged", "claim": "claim:transaction:zip243-exact-staged-ideal", "role": "executable_property", "direction": "none", "source_predicates": [], "executable_predicates": ["Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact"]},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-batch-check", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Checked"], "executable_predicates": ["Zcash.Primitives.Blake2b256.Batch.check"]},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-batch-check", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Checked"], "executable_predicates": ["Zcash.Primitives.Blake2b256.Batch.check"]},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-truthful", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Truthful"], "executable_predicates": ["Zcash.Primitives.Blake2b256.Batch.check"]},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-ideal", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Truthful"], "executable_predicates": []},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-indexed-identity","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-header-wire","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-staged-completion","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Sha256.Batch.Truthful"],"executable_predicates":["Zcash.Block.Supported.Identity.decodeBatchesM"]},
@@ -1649,6 +1715,7 @@
                  {"id": "claim:upgrades:historical-nu5-interval", "declaration": "Zcash.Upgrades.Historical.selectAt_nu5_interval", "kind": "schedule-refinement", "subject": "historical NU5 selection in an ordered half-open activation plan", "scope": "An adjacent candidate in the valid deployment interval; public schedule selection is not a public replay."}],
       "native_premises": [],
       "scenarios": ["scenario:upgrade-boundaries", "scenario:nu5-historical-composition", "scenario:nu5-funded-sprout", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition", "scenario:nu63-historical-composition", "scenario:nu7-historical-composition", "scenario:nu7-funded-historical-composition"],
+      "discrepancies": ["discrepancy:protocol-nu5-branch-literal"],
       "incomplete_reason": "Scheduling an upgrade does not supply its required deployment parameters. An otherwise unsupported successor remains a capability boundary, and public parameter schedules do not establish accepted ancestry."
     },
     {
@@ -1892,6 +1959,179 @@
       "scenarios": ["scenario:historical-v3-signature-digest", "scenario:historical-adversarial"],
       "discrepancies": ["discrepancy:zip143-undefined-hash-type-bits"],
       "incomplete_reason": "Overwinter is the active V3 format interval. The historical library can also analyze exact V3 bytes later; no later-era V3 admission, V4/ZIP 243, script semantics, ECDSA, JoinSplit authorization verification, primitive/ABI fidelity, or whole-transaction admission is claimed."
+    },
+    {
+      "id": "rule:transaction:v4-zip243-signature-digest",
+      "owner": "Zcash.Transaction.SignatureDigest.V4",
+      "domain": "transaction",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "source_refs": [
+        "source:zip:zip-0243-rst",
+        "source:zip:zip-0143-rst",
+        "source:zip:zip-0252-rst",
+        "source:zip:zip-0256-md",
+        "source:protocol:sighash",
+        "source:protocol:txnencoding",
+        "source:protocol:sproutnonmalleability",
+        "source:protocol:spenddesc",
+        "source:protocol:outputdesc"
+      ],
+      "depends_on": [
+        {
+          "rule": "rule:transaction:sapling-v4-wire",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:transaction:v3-signature-digest",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:encoding:shared-wire-words",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:validation:supported-block-projection",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:upgrades:effective-selection",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:transaction:historical-version-format",
+          "kind": "semantic",
+          "status": "resolved"
+        },
+        {
+          "rule": "rule:transparent:state-transition",
+          "kind": "semantic",
+          "status": "resolved"
+        }
+      ],
+      "spec": [
+        "Zcash.Transaction.SignatureDigest.V4.DigestSpec",
+        "Zcash.Transaction.V4.ViewWireSpec",
+        "Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence",
+        "Zcash.Validation.Historical.V4SignatureDigest.RealBindingAuthorization",
+        "Zcash.Primitives.Blake2b256.Batch.Truthful",
+        "Zcash.Transaction.SignatureDigest.V4.ContextValid",
+        "Zcash.Transaction.SignatureDigest.V4.FinalMessage",
+        "Zcash.Transaction.SignatureDigest.V4.FinalPersonalization",
+        "Zcash.Transaction.SignatureDigest.V4.SelectedOutputMessage",
+        "Zcash.Transaction.SignatureDigest.V4.SaplingSpendsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.SaplingOutputsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.JoinSplitsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.ComponentSelection",
+        "Zcash.Transaction.SignatureDigest.V4.CommittedFieldsAgree",
+        "Zcash.Validation.Historical.V4SignatureDigest.SourceSpentInputAt",
+        "Zcash.Validation.Historical.V4SignatureDigest.RealJoinSplitAuthorization",
+        "Zcash.Validation.Historical.V4SignatureDigest.RealSpendAuthorization",
+        "Zcash.Primitives.Blake2b256.Batch.Checked"
+      ],
+      "exec": [
+        "Zcash.Transaction.SignatureDigest.V4.decodeExact",
+        "Zcash.Transaction.SignatureDigest.V4.digest",
+        "Zcash.Transaction.SignatureDigest.V4.plan",
+        "Zcash.Transaction.V4.decodeExact",
+        "Zcash.Validation.Historical.V4SignatureDigest.exactDigest",
+        "Zcash.Validation.Historical.V4SignatureDigest.transparentDigestAtOrdinary",
+        "Zcash.Validation.Historical.V4SignatureDigest.authorizationDigest",
+        "Zcash.Validation.Historical.V4SignatureDigest.joinSplitDigest",
+        "Zcash.Validation.Historical.V4SignatureDigest.spendAuthDigest",
+        "Zcash.Validation.Historical.V4SignatureDigest.bindingDigest",
+        "Zcash.Transaction.SignatureDigest.V4.Batches.runM",
+        "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExactM",
+        "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact",
+        "Zcash.Primitives.Blake2b256.Batch.check",
+        "Zcash.Transaction.SignatureDigest.V4.finalMessage",
+        "Zcash.Transaction.SignatureDigest.V4.finalPersonalization",
+        "Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage",
+        "Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.prevoutsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.sequenceMessage",
+        "Zcash.Transaction.SignatureDigest.V4.outputsMessage",
+        "Zcash.Transaction.SignatureDigest.V4.componentMessages"
+      ],
+      "claims": [
+        {"id": "claim:transaction:zip243-digest", "declaration": "Zcash.Transaction.SignatureDigest.V4.digest_iff", "kind": "equivalence", "subject": "V4 digest matches the independent ordered source relation", "scope": "Independent V4 wire witness, an explicit raw context, and supplied personalized hash interpretation."},
+        {"id": "claim:transaction:zip243-exact", "declaration": "Zcash.Transaction.SignatureDigest.V4.decodeExact_iff", "kind": "equivalence", "subject": "exact exhaustion and ZIP 243 agreement", "scope": "Original cursor bytes and their exact end; no reinterpretation of invalid targets."},
+        {"id": "claim:transaction:zip243-context", "declaration": "Zcash.Transaction.SignatureDigest.V4.plan_context_iff", "kind": "equivalence", "subject": "only a representable target and necessary JoinSplit key produce a plan", "scope": "Existing input, CompactSize script length, signed amount, and key for nonempty JoinSplits."},
+        {"id": "claim:transaction:zip243-final-message", "declaration": "Zcash.Transaction.SignatureDigest.V4.finalMessage_iff", "kind": "equivalence", "subject": "the final message is the exact ordered source concatenation", "scope": "Six raw digest slots and no suffix without a transparent target. Includes signed balance and amount and the full raw word."},
+        {"id": "claim:transaction:zip243-final-personalization", "declaration": "Zcash.Transaction.SignatureDigest.V4.finalPersonalization_iff", "kind": "equivalence", "subject": "final personalization is the exact prefix and LE32 branch", "scope": "Every unsigned 32-bit branch, independent of policy."},
+        {"id": "claim:transaction:zip243-output-selection", "declaration": "Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage_iff", "kind": "equivalence", "subject": "the selected transparent output preimage agrees with ordinal source serialization", "scope": "ALL-like can hash empty bytes; a missing SINGLE output and NONE disable the output slot."},
+        {"id": "claim:transaction:zip243-spend-commitment", "declaration": "Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage_eq_iff", "kind": "equivalence", "subject": "the Spend component includes the ordered scalars and proofs only", "scope": "Original V4 Spend intervals, without a vector count or any Spend authorization bytes."},
+        {"id": "claim:transaction:zip243-output-commitment", "declaration": "Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage_eq_iff", "kind": "equivalence", "subject": "the Sapling Output component is the complete ordered descriptions", "scope": "Includes both ciphertexts and proofs."},
+        {"id": "claim:transaction:zip243-joinsplit-commitment", "declaration": "Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage_eq_iff", "kind": "equivalence", "subject": "the JoinSplit component includes each entire Groth16 description and one public key", "scope": "A present authorization; excludes its signature while retaining the proof in every description."},
+        {"id": "claim:transaction:zip243-deterministic", "declaration": "Zcash.Transaction.SignatureDigest.V4.digestSpec_deterministic", "kind": "property", "subject": "the independent digest relation is deterministic", "scope": "The same view, context, and primitive interpretation.", "properties": ["determinism"]},
+        {"id": "claim:transaction:zip243-prevouts-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.prevoutsMessage_size", "kind": "property", "subject": "36 bytes per original outpoint", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-sequence-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.sequenceMessage_size", "kind": "property", "subject": "4 bytes per original input sequence", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-outputs-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.outputsMessage_size", "kind": "property", "subject": "8 plus canonical script length prefix and script bytes per transparent output", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-single-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.selectedOutputMessage_single_size", "kind": "property", "subject": "one complete corresponding transparent output for in-range SINGLE", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-joinsplits-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.joinSplitsMessage_size_of_wire", "kind": "property", "subject": "1698 bytes per original nonempty JoinSplit description plus one 32-byte key", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-spends-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.saplingSpendsMessage_size_of_wire", "kind": "property", "subject": "320 bytes per original V4 Sapling Spend", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-sapling-outputs-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.saplingOutputsMessage_size_of_wire", "kind": "property", "subject": "948 bytes per original V4 Sapling Output", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-wide-final-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.finalMessage_noTransparentInput_size", "kind": "property", "subject": "220 final bytes without a transparent input", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-transparent-final-size", "declaration": "Zcash.Transaction.SignatureDigest.V4.finalMessage_transparent_size", "kind": "property", "subject": "268 final bytes plus canonical script length prefix and script bytes", "scope": "Exact derived message size when the corresponding message is selected; not a new consensus limit.", "properties": ["exact-preimage-size"]},
+        {"id": "claim:transaction:zip243-full-word", "declaration": "Zcash.Transaction.SignatureDigest.V4.rawHashType_full_word", "kind": "property", "subject": "the final prefix retains every bit of the raw context word", "scope": "Bytes 216 through 219 are the original little-endian 32-bit hash-type word, including undefined bits.", "properties": ["raw-type-preservation"]},
+        {"id": "claim:transaction:zip243-enabled-empty", "declaration": "Zcash.Transaction.SignatureDigest.V4.enabled_empty_prevouts", "kind": "property", "subject": "enabled empty prevouts are hashed, not replaced with zero", "scope": "Prevouts are enabled and the original input vector is empty.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-acp-prevouts-zero", "declaration": "Zcash.Transaction.SignatureDigest.V4.componentSelection_prevouts_zero_of_anyoneCanPay", "kind": "property", "subject": "ANYONECANPAY disables the aggregate prevouts slot", "scope": "A selected final input still uses its own outpoint.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-disabled-sequence", "declaration": "Zcash.Transaction.SignatureDigest.V4.componentSelection_sequences_zero_of_none_or_single", "kind": "property", "subject": "NONE and SINGLE disable the aggregate sequence slot", "scope": "A selected final input still uses its own sequence.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-none-outputs", "declaration": "Zcash.Transaction.SignatureDigest.V4.none_outputs_irrelevant", "kind": "property", "subject": "NONE ignores all original outputs", "scope": "Matches any output vectors.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-single-outputs", "declaration": "Zcash.Transaction.SignatureDigest.V4.single_nonselected_outputs_irrelevant", "kind": "property", "subject": "SINGLE ignores nonselected outputs", "scope": "Only the optional output at the selected ordinal needs to agree.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-joins-independent", "declaration": "Zcash.Transaction.SignatureDigest.V4.componentMessages_joinSplits", "kind": "property", "subject": "all transparent modes retain nonempty JoinSplits", "scope": "Independent of transparent input and raw mode.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-spends-independent", "declaration": "Zcash.Transaction.SignatureDigest.V4.componentMessages_saplingSpends", "kind": "property", "subject": "all transparent modes retain nonempty Sapling spends", "scope": "Independent of transparent input and raw mode.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-sapling-outputs-independent", "declaration": "Zcash.Transaction.SignatureDigest.V4.componentMessages_saplingOutputs", "kind": "property", "subject": "all transparent modes retain nonempty Sapling outputs", "scope": "Independent of transparent input and raw mode.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-no-input-suffix", "declaration": "Zcash.Transaction.SignatureDigest.V4.finalMessage_noTransparentInput", "kind": "property", "subject": "a no-input target appends no input suffix", "scope": "Neither script nor amount is carried by this target.", "properties": ["selective-commitment"]},
+        {"id": "claim:transaction:zip243-refuse-input-index", "declaration": "Zcash.Transaction.SignatureDigest.V4.plan_refuses_inputIndex", "kind": "property", "subject": "a missing input is a typed error, not a missing SINGLE output", "scope": "Out-of-range selected input in any mode.", "properties": ["typed-context-refusal"]},
+        {"id": "claim:transaction:zip243-indexed-input", "declaration": "Zcash.Transaction.V4.ViewWireSpec.input_original_at", "kind": "property", "subject": "the indexed input retains the original outpoint, script and sequence intervals", "scope": "Independent ordinal replay, backing bytes and exact subrange in one valid source interval.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:transaction:zip243-indexed-output", "declaration": "Zcash.Transaction.V4.ViewWireSpec.output_original_at", "kind": "property", "subject": "the indexed output retains its complete original serialization", "scope": "Independent ordinal replay, backing bytes and exact subrange in one valid source interval.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:transaction:zip243-indexed-joinsplit", "declaration": "Zcash.Transaction.V4.ViewWireSpec.joinSplit_original_at", "kind": "property", "subject": "the indexed JoinSplit retains the complete original 1698-byte description", "scope": "Independent ordinal replay, backing bytes and exact subrange in one valid source interval.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:transaction:zip243-indexed-spend", "declaration": "Zcash.Transaction.V4.ViewWireSpec.saplingSpend_original_at", "kind": "property", "subject": "the indexed Spend retains the original committed 320-byte prefix and separate signature range", "scope": "Independent ordinal replay, backing bytes and exact subrange in one valid source interval.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:transaction:zip243-indexed-sapling-output", "declaration": "Zcash.Transaction.V4.ViewWireSpec.saplingOutput_original_at", "kind": "property", "subject": "the indexed Sapling Output retains its original full 948-byte description", "scope": "Independent ordinal replay, backing bytes and exact subrange in one valid source interval.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:transaction:zip243-original-scalars", "declaration": "Zcash.Transaction.V4.ViewWireSpec.raw_scalar_bytes", "kind": "property", "subject": "original header, group, lock, expiry and balance intervals", "scope": "The V4 wire grammar in source order.", "properties": ["selective-original-bytes"]},
+        {"id": "claim:transaction:zip243-original-balance", "declaration": "Zcash.Transaction.V4.ViewWireSpec.valueBalance_original", "kind": "property", "subject": "the original signed balance is retained exactly", "scope": "Includes a nonzero balance with no Sapling actions in the raw grammar.", "properties": ["selective-original-bytes"]},
+        {"id": "claim:transaction:zip243-original-joinsplit-key", "declaration": "Zcash.Transaction.V4.ViewWireSpec.joinSplit_public_key_source", "kind": "property", "subject": "one original JoinSplit public key follows the descriptions", "scope": "Only the original key, not the adjacent signature.", "properties": ["selective-original-bytes"]},
+        {"id": "claim:transaction:zip243-excluded-signatures", "declaration": "Zcash.Transaction.SignatureDigest.V4.excluded_signatures_irrelevant", "kind": "property", "subject": "excluded signatures and scriptSig do not change the digest if committed fields agree", "scope": "Valid views and representable context; source offsets may change. NONE, SINGLE and ANYONECANPAY require only the selected transparent fields.", "properties": ["selective-commitment"]},
+        {"id": "claim:validation:zip243-transparent-ordinary-binding", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.transparentDigest_block_ordinary_binding", "kind": "executable-refinement", "subject": "the same indexed original V4 input and resolved previous output bind the signed message", "scope": "Successful local preparation and ordinary prefix; source UTXO and explicit script fidelity, actual supplied UInt8 suffix.", "properties": ["local-binding"]},
+        {"id": "claim:validation:zip243-original-occurrence", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence.restricted_v4_wire", "kind": "property", "subject": "one exact V4 interval inside the original supported block", "scope": "Original block projection and exact transaction ordinal, not merely an equal transaction DTO.", "properties": ["indexed-original-subrange"]},
+        {"id": "claim:validation:zip243-absent-actions-balance", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence.zero_balance_of_no_sapling_actions", "kind": "property", "subject": "source acceptance excludes nonzero balance without either action vector", "scope": "The local contextual transaction check, distinct from raw analysis and typed native reader limits.", "properties": ["source-valuerange"]},
+        {"id": "claim:validation:zip243-authorize-joinsplit", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.joinSplitDigest_iff", "kind": "equivalence", "subject": "actual nonempty JoinSplit authorization", "scope": "Uses the shared transaction-wide ALL/no-input context; no signature validity conclusion."},
+        {"id": "claim:validation:zip243-authorize-spend", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.spendAuthDigest_iff", "kind": "equivalence", "subject": "actual indexed Sapling Spend authorization", "scope": "Uses the shared transaction-wide ALL/no-input context; no signature validity conclusion."},
+        {"id": "claim:validation:zip243-authorize-binding", "declaration": "Zcash.Validation.Historical.V4SignatureDigest.bindingDigest_iff", "kind": "equivalence", "subject": "actual Sapling binding authorization, including output-only", "scope": "Uses the shared transaction-wide ALL/no-input context; no signature validity conclusion."},
+        {"id": "claim:transaction:zip243-staged-truthful", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.runM_truthful_iff", "kind": "equivalence", "subject": "ZIP 243 staged source refinement", "scope": "Source-valid V4 view, checked context and budget, and each decoded response Truthful under the same interpretation."},
+        {"id": "claim:transaction:zip243-exact-staged-truthful", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact_truthful_iff", "kind": "equivalence", "subject": "ZIP 243 staged source refinement", "scope": "Exhausts the original cursor; exact source interval, representable context, applicable limit and truthful decoded replies."},
+        {"id": "claim:transaction:zip243-exact-staged-ideal", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact_ideal", "kind": "property", "subject": "ZIP 243 staged ideal completion", "scope": "Adequate resource limit and valid context; no external process or prior successful execution assumed.", "properties": ["ideal-staged-completion"]}
+      ],
+      "native_premises": [
+        "The intended primitive is unkeyed sequential BLAKE2b with digest length 32, no salt, and exactly the supplied 16-byte parameter-block personalization. Correctly decoded replies must be Truthful for their associated inputs; this is not proved for blake2b_simd 1.0.5.",
+        "Pre-Canopy native evidence invokes pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 SignatureHash. Post-Canopy authority is pinned Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 in its typed domain, sharing librustzcash; no second independent implementation is claimed.",
+        "Source state lineage, script context fidelity, native script, JoinSplit, Sapling proof and authorization checks, and operational resource/transport behavior remain explicit boundaries."
+      ],
+      "scenarios": [
+        "scenario:historical-v4-signature-digest",
+        "scenario:historical-adversarial"
+      ],
+      "discrepancies": [
+        "discrepancy:protocol-nu5-branch-literal"
+      ],
+      "incomplete_reason": "V4 digest representation is separate from admission. Active V4 coverage is Sapling through NU6.3 only. Exact V4 analysis may use arbitrary supplied UInt32 words; no complementary V5/V6 digest, Script or signature validity, acceptance of proof fixtures, or full Mainnet replay is claimed."
     },
     {
       "id": "rule:inherited:block-merkle",
@@ -3894,6 +4134,180 @@
       "rules": ["rule:transaction:v3-signature-digest"]
     },
     {
+      "id": "obligation:transaction:v4-signature-digest",
+      "subject": "Construct the six ZIP 243 component slots and signed final preimage",
+      "scope": "One original V4 interval with full raw UInt32 context and represented signed amount.",
+      "support": "partial",
+      "unknown_gaps": [
+        "No signature, proof, or format admission claim."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 43,
+          "line_end": 85,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85",
+          "digest": "941189ca35cc1bc64163b230c77ae47b9842e749ef6aa7c7f32da90227537679"
+        },
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 92,
+          "line_end": 134,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134",
+          "digest": "c598f9acfba6be9a42fca80b5eedc176ae8e4633ca26ace48b2a38bfb99ad8e8"
+        },
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 147,
+          "line_end": 222,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:147-222",
+          "digest": "7a66d976bd6ff7c0604b6f21d9afaff39d93dc7c57fbcda115928284bb88fd9a"
+        }
+      ],
+      "rules": [
+        "rule:transaction:v4-zip243-signature-digest"
+      ]
+    },
+    {
+      "id": "obligation:transaction:v4-signature-original-fields",
+      "subject": "Select every ZIP 243 payload from indexed original fields",
+      "scope": "Includes ordered Groth16 JoinSplit bytes and their one key, Sapling spends through proof but not their signatures, and complete Sapling outputs.",
+      "support": "partial",
+      "unknown_gaps": [
+        "No cryptographic injectivity or native parse fidelity theorem."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 92,
+          "line_end": 134,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134",
+          "digest": "c598f9acfba6be9a42fca80b5eedc176ae8e4633ca26ace48b2a38bfb99ad8e8"
+        },
+        {
+          "container": "source:zip:zip-0256-md",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0256.md",
+          "line_start": 191,
+          "line_end": 199,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:191-199",
+          "digest": "261451b33fba0142fa774e49b6ccabdf68104677e0d4f795974cbcbd2e7dac33"
+        }
+      ],
+      "rules": [
+        "rule:transaction:v4-zip243-signature-digest"
+      ]
+    },
+    {
+      "id": "obligation:validation:v4-signing-context",
+      "subject": "Bind the containing-block branch and ordered source previous output to the V4 digest",
+      "scope": "Explicit original transaction occurrence and prepared historical state, verified local input resolution, signature suffix byte and script-context fidelity.",
+      "support": "partial",
+      "unknown_gaps": [
+        "State ancestry, Script execution and signature verification remain separate."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 43,
+          "line_end": 85,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85",
+          "digest": "941189ca35cc1bc64163b230c77ae47b9842e749ef6aa7c7f32da90227537679"
+        },
+        {
+          "container": "source:zip:zip-0252-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0252.rst",
+          "line_start": 69,
+          "line_end": 79,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0252.rst:69-79",
+          "digest": "f091fd2095eefc70971923204aee9390c43a90c06f8f9378f838a5774c5c2d89"
+        },
+        {
+          "container": "source:zip:zip-0256-md",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0256.md",
+          "line_start": 191,
+          "line_end": 199,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:191-199",
+          "digest": "261451b33fba0142fa774e49b6ccabdf68104677e0d4f795974cbcbd2e7dac33"
+        }
+      ],
+      "rules": [
+        "rule:transaction:v4-zip243-signature-digest"
+      ]
+    },
+    {
+      "id": "obligation:validation:v4-authorization-digest",
+      "subject": "Select one ALL/no-transparent-input digest for each actual V4 shielded signature use",
+      "scope": "JoinSplit key/signature tail, an indexed Spend authorization, or spend/output-backed binding signature; none adds an index to the shared hash payload.",
+      "support": "partial",
+      "unknown_gaps": [
+        "Digest agreement is not a signature verdict."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 43,
+          "line_end": 85,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85",
+          "digest": "941189ca35cc1bc64163b230c77ae47b9842e749ef6aa7c7f32da90227537679"
+        },
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 92,
+          "line_end": 134,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134",
+          "digest": "c598f9acfba6be9a42fca80b5eedc176ae8e4633ca26ace48b2a38bfb99ad8e8"
+        },
+        {
+          "container": "source:protocol:sproutnonmalleability",
+          "path": "atlas/source/zcash-zips-source/protocol/protocol.tex",
+          "line_start": 7199,
+          "line_end": 7206,
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:7199-7206",
+          "digest": "c6b54fcdec20286a7b3fc2cfe3a7ae6efdb94a191e96295ad06a174d9d7859d9"
+        }
+      ],
+      "rules": [
+        "rule:transaction:v4-zip243-signature-digest"
+      ]
+    },
+    {
+      "id": "obligation:primitives:zip243-blake2b256",
+      "subject": "ZIP 243 uses BLAKE2b-256 with exact parameter-block personalization",
+      "scope": "Unkeyed sequential hashing, raw 32-byte digest, exact 16-byte personalization; checked response association is separate from Truthful.",
+      "support": "partial",
+      "unknown_gaps": [
+        "Concrete BLAKE2b, marshalling, ABI mapping, and process availability are not proved."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 43,
+          "line_end": 85,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85",
+          "digest": "941189ca35cc1bc64163b230c77ae47b9842e749ef6aa7c7f32da90227537679"
+        },
+        {
+          "container": "source:zip:zip-0243-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0243.rst",
+          "line_start": 147,
+          "line_end": 222,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:147-222",
+          "digest": "7a66d976bd6ff7c0604b6f21d9afaff39d93dc7c57fbcda115928284bb88fd9a"
+        }
+      ],
+      "rules": [
+        "rule:transaction:v4-zip243-signature-digest"
+      ]
+    },
+    {
       "id": "obligation:header:transaction-merkle-root",
       "subject": "the block header commits to the transaction Merkle root",
       "scope": "Header root field comparison only; it neither proves the tree construction nor admits a block.",
@@ -3924,7 +4338,7 @@
       "support": "partial",
       "unknown_gaps": ["The archive observation does not prove native parser fidelity, C++ SHA implementation correctness, later block validation, or the equivalence of mutation and duplicate IDs."],
       "provisions": [
-        {"container": "source:inherited:ibr-block-merkle:3", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "line_start": 731, "line_end": 759, "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:731-759", "digest": "2bf25b9619ff2f1006da750ec8f336bb71412bc328d7ebb9ff7e03c97396d0e7"}
+        {"container": "source:inherited:ibr-block-merkle:3", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "line_start": 796, "line_end": 824, "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:796-824", "digest": "2bf25b9619ff2f1006da750ec8f336bb71412bc328d7ebb9ff7e03c97396d0e7"}
       ],
       "rules": ["rule:inherited:block-merkle"]
     },
@@ -3941,6 +4355,11 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:transaction:v4-signature-digest",
+    "obligation:transaction:v4-signature-original-fields",
+    "obligation:validation:v4-signing-context",
+    "obligation:validation:v4-authorization-digest",
+    "obligation:primitives:zip243-blake2b256",
     "obligation:transaction:lossless-envelope",
     "obligation:sprout:joinsplit-authorization",
     "obligation:transaction:overwinter-v3-wire",
@@ -6341,7 +6760,7 @@
       "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.mutationAt"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}],
       "claims": ["claim:commitments:historical-tail-mutation", "claim:commitments:historical-tail-mutation-tree"],
       "support": "implemented",
-      "provisions": [{"obligation": "obligation:inherited:historical-tail-mutation", "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:731-759"}],
+      "provisions": [{"obligation": "obligation:inherited:historical-tail-mutation", "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:796-824"}],
       "unknown_gaps": ["The selected historical flag is not Zebra's duplicate-ID policy, the first-party Rust any-equal-sibling observation, a SHA collision theorem, or full block validity."]
     },
     {
@@ -6443,6 +6862,398 @@
       "unknown_gaps": ["Process calls, JSON marshalling, ABI mapping, and concrete Rust/C++ execution are bounded comparisons, not kernel theorems."]
     },
     {
+      "id": "operation:transaction:v4-signature-digest",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "Sapling V4 component selection and ordered final digest",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Assemble six ordered component slots; mask only transparent selection, preserve the full LE32 word and the original signed LE64 Sapling balance. Disabled components are literal zero; enabled empty messages are hashed.",
+      "application_conditions": "One whole bounded flagged V4/Sapling-group interval or an independent original view and an explicit raw branch, target and signed amount. Historical representation coverage; see operation:transaction:historical-version-format for admission. V4 is not admitted from NU7.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Transaction.SignatureDigest.V4.DigestSpec"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.decodeExact"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.digest"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.plan"
+        }
+      ],
+      "claims": [
+        "claim:transaction:zip243-digest",
+        "claim:transaction:zip243-exact",
+        "claim:transaction:zip243-context",
+        "claim:transaction:zip243-final-message",
+        "claim:transaction:zip243-final-personalization",
+        "claim:transaction:zip243-output-selection",
+        "claim:transaction:zip243-spend-commitment",
+        "claim:transaction:zip243-output-commitment",
+        "claim:transaction:zip243-joinsplit-commitment",
+        "claim:transaction:zip243-deterministic",
+        "claim:transaction:zip243-prevouts-size",
+        "claim:transaction:zip243-sequence-size",
+        "claim:transaction:zip243-outputs-size",
+        "claim:transaction:zip243-single-size",
+        "claim:transaction:zip243-joinsplits-size",
+        "claim:transaction:zip243-spends-size",
+        "claim:transaction:zip243-sapling-outputs-size",
+        "claim:transaction:zip243-wide-final-size",
+        "claim:transaction:zip243-transparent-final-size",
+        "claim:transaction:zip243-full-word",
+        "claim:transaction:zip243-enabled-empty",
+        "claim:transaction:zip243-acp-prevouts-zero",
+        "claim:transaction:zip243-disabled-sequence",
+        "claim:transaction:zip243-none-outputs",
+        "claim:transaction:zip243-single-outputs",
+        "claim:transaction:zip243-joins-independent",
+        "claim:transaction:zip243-spends-independent",
+        "claim:transaction:zip243-sapling-outputs-independent",
+        "claim:transaction:zip243-no-input-suffix",
+        "claim:transaction:zip243-refuse-input-index"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85"
+        },
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134"
+        },
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:147-222"
+        }
+      ],
+      "unknown_gaps": [
+        "Does not check scripts or signatures, establish later-format digests, or decide transaction admission."
+      ]
+    },
+    {
+      "id": "operation:transaction:v4-signature-original-fields",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "ZIP 243 indexed original commitment fields",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Tie inputs, outputs, JoinSplits, Sapling spends and Sapling outputs to their exact indexed original intervals. Preserve encoded valueBalance without substituting a zero for absent action vectors.",
+      "application_conditions": "Independent canonical V4 byte-source grammar and a successful ordinal lookup. Exclusion of signatures is equality of selected data, not a claim about hash collisions.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Transaction.V4.ViewWireSpec"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.V4.decodeExact"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.plan"
+        }
+      ],
+      "claims": [
+        "claim:transaction:zip243-indexed-input",
+        "claim:transaction:zip243-indexed-output",
+        "claim:transaction:zip243-indexed-joinsplit",
+        "claim:transaction:zip243-indexed-spend",
+        "claim:transaction:zip243-indexed-sapling-output",
+        "claim:transaction:zip243-original-scalars",
+        "claim:transaction:zip243-original-balance",
+        "claim:transaction:zip243-original-joinsplit-key",
+        "claim:transaction:zip243-excluded-signatures"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:transaction:v4-signature-original-fields",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134"
+        },
+        {
+          "obligation": "obligation:transaction:v4-signature-original-fields",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:191-199"
+        }
+      ],
+      "unknown_gaps": [
+        "Native parser and cryptographic fidelity do not follow from these source-byte facts."
+      ]
+    },
+    {
+      "id": "operation:validation:v4-signing-context",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "V4 containing-block branch, ordinal transparent input and spent amount",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Bind the original V4 occurrence to supported block projection and containing-block epoch. Select the corresponding resolved spent output and widen the raw suffix byte without masking.",
+      "application_conditions": "Requires an accepted local preparation, valid earlier prefix, actual indexed source UTXO and explicit ScriptContextFidelity; scriptCode is not assumed to be the locking script. Uses registry context through NU6.3, not NU7. See operation:transaction:historical-version-format for admission.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.V4SignatureDigest.V4BlockOccurrence"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.exactDigest"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.transparentDigestAtOrdinary"
+        }
+      ],
+      "claims": [
+        "claim:validation:zip243-transparent-ordinary-binding",
+        "claim:validation:zip243-original-occurrence",
+        "claim:validation:zip243-absent-actions-balance"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:validation:v4-signing-context",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85"
+        },
+        {
+          "obligation": "obligation:validation:v4-signing-context",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0252.rst:69-79"
+        },
+        {
+          "obligation": "obligation:validation:v4-signing-context",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0256.md:191-199"
+        }
+      ],
+      "unknown_gaps": [
+        "Source ancestry, Script/suffix extraction and actual cryptographic verification remain external."
+      ]
+    },
+    {
+      "id": "operation:validation:v4-authorization-digest",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "shared V4 message at three actual authorization use sites",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Use the same ALL/no-transparent-input ZIP 243 message for an actual JoinSplit, a selected Spend, or the binding signature of a spend- or output-backed bundle. The Spend ordinal selects an obligation, not a preimage field.",
+      "application_conditions": "An original V4 wire view and matching containing-block branch in the historical admission domain; nonempty appropriate action collection and retained authorization tail. Does not manufacture an obligation for a raw calculation.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.V4SignatureDigest.RealBindingAuthorization"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.authorizationDigest"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.joinSplitDigest"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.spendAuthDigest"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.V4SignatureDigest.bindingDigest"
+        }
+      ],
+      "claims": [
+        "claim:validation:zip243-authorize-joinsplit",
+        "claim:validation:zip243-authorize-spend",
+        "claim:validation:zip243-authorize-binding"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:validation:v4-authorization-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85"
+        },
+        {
+          "obligation": "obligation:validation:v4-authorization-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134"
+        },
+        {
+          "obligation": "obligation:validation:v4-authorization-digest",
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:7199-7206"
+        }
+      ],
+      "unknown_gaps": [
+        "Aggregate script, JoinSplit, and Sapling proof/signature checks remain native premises."
+      ]
+    },
+    {
+      "id": "operation:transaction:v4-signature-digest-staged",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "checked exact-byte execution of ZIP 243",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Send only active component messages, check all associations and widths, then send and check the final message. Source grammar, explicit selected limit, and Truthful responses give the exact-byte specification; the ideal exchange proves completion.",
+      "application_conditions": "The theorem ranges over decoded replies, with explicit primitive Truthful and applicable provider-byte budget premises. Runtime and native evidence qualify only the executed finite cases.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Transaction.SignatureDigest.V4.DigestSpec"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.runM"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExactM"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact"
+        }
+      ],
+      "claims": [
+        "claim:transaction:zip243-staged-truthful",
+        "claim:transaction:zip243-exact-staged-truthful",
+        "claim:transaction:zip243-exact-staged-ideal"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85"
+        },
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:92-134"
+        },
+        {
+          "obligation": "obligation:transaction:v4-signature-digest",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:147-222"
+        }
+      ],
+      "unknown_gaps": [
+        "No claim that external process transport, marshalling, concrete hash meaning or availability is proved."
+      ]
+    },
+    {
+      "id": "operation:primitives:zip243-personalized-blake2b256",
+      "rule": "rule:transaction:v4-zip243-signature-digest",
+      "subject": "ZIP 243 explicit personalized primitive assumptions",
+      "revision": "zip-243",
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "transaction_formats": [
+        4
+      ],
+      "definition_scope": "Interpret unkeyed sequential BLAKE2b-256 with exact parameter-block personalization. Check every job, occurrence, stage, index, personalization, payload and reply width before composing a result.",
+      "application_conditions": "Ordered response association is not cryptographic truth; Truthful is a separate premise under the supplied interpretation.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Primitives.Blake2b256.Batch.Truthful",
+        "meaning": "abstract-contract"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Primitives.Blake2b256.Batch.check"
+        }
+      ],
+      "claims": [
+        "claim:primitives:blake2b256-batch-check",
+        "claim:primitives:blake2b256-truthful",
+        "claim:primitives:blake2b256-ideal"
+      ],
+      "support": "implemented",
+      "provisions": [
+        {
+          "obligation": "obligation:primitives:zip243-blake2b256",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:43-85"
+        },
+        {
+          "obligation": "obligation:primitives:zip243-blake2b256",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0243.rst:147-222"
+        }
+      ],
+      "unknown_gaps": [
+        "Concrete Rust BLAKE2b and wire transport are finite observations, not theorems."
+      ]
+    },
+    {
       "id": "operation:commitments:supported-pre-v5-header-match",
       "rule": "rule:inherited:block-merkle",
       "subject": "complete supported-block identity, tree result, and header-root comparison",
@@ -6473,6 +7284,88 @@
       "required_families": ["zip143-literal-vectors", "zip143-portable-vectors", "zip143-portable-zebra", "zip143-independent-reference", "zip143-all-raw-byte-tags", "zip143-upper-word-tags", "zip143-mode-selection", "zip143-empty-components", "zip143-no-input-joinsplits", "zip143-script-compactsize", "zip143-signed-amounts", "zip143-joinsplit-selection", "blake2b256-primitives", "blake2b256-parameterization-controls", "original-v3-block-contexts", "lean-staged-digest-traces", "native-signaturehash-observations", "digest-comparison-controls", "zip143-wrong-constructions", "zip143-false-provider-comparisons", "batch-transport-controls", "zip143-coupled-controls", "signature-digest-typed-refusals"],
       "expected": "Compare the original and separate portable literal ZIP 143 vectors and independent Python message construction with the actual staged Lean/Rust exchange and pinned zcashd SignatureHash. Import and calculate all nine portable cases through pinned Zebra's typed reader and Transaction::sighash. Exercise the same validators on isolated Lean result/trace and native digest/context/serialization corruptions. Reject 64-byte truncation and prefix-style personalization through the primitive known-answer comparator. Count wrong constructions, well-formed false replies, and protocol refusals separately. Original block signing contexts are supplied and synthetic; no admission, script, or signature verification.",
       "anchors": [{"path": "tools/historical_v3_signature_digest.py", "anchor": "def run("}, {"path": "lean/Tests/V3SignatureDigestCoupled.lean", "anchor": "theorem fixed_full_raw_word"}, {"path": "lean/Tests/V3SignatureDigestCoupled.lean", "anchor": "theorem fixed_enabled_empty"}, {"path": "lean/Tests/V3SignatureDigestCoupled.lean", "anchor": "theorem fixed_joinsplit_key"}]
+    },
+    {
+      "id": "scenario:historical-v4-signature-digest",
+      "owner": "Zcash.Transaction.SignatureDigest.V4",
+      "mode": "control",
+      "gate": "historical-v4-signature-digest",
+      "domains": [
+        "transaction",
+        "encoding",
+        "validation",
+        "runtime"
+      ],
+      "upgrades": [
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3"
+      ],
+      "required_families": [
+        "v4-absent-sapling-balance",
+        "v4-blake2b-parameterization-controls",
+        "v4-blake2b-primitive-cases",
+        "v4-canonical-modes",
+        "v4-compiled-witnesses",
+        "v4-epochs",
+        "v4-excluded-signatures",
+        "v4-false-provider-comparisons",
+        "v4-included-fields",
+        "v4-isolated-comparison-controls",
+        "v4-joinsplits",
+        "v4-native-domain-refusals",
+        "v4-portable-vectors",
+        "v4-provider-protocol-refusals",
+        "v4-published-source-discrepancy",
+        "v4-raw-hash-types",
+        "v4-sapling-structure",
+        "v4-scripts",
+        "v4-signed-balance",
+        "v4-signed-spent-amounts",
+        "v4-single",
+        "v4-source-context",
+        "v4-staged-transcripts",
+        "v4-transaction-wide",
+        "v4-upper-word-tags",
+        "v4-wire-context-resource-refusals",
+        "v4-wrong-constructions",
+        "v4-zcashd-signaturehash",
+        "v4-zebra-typed-reader",
+        "zebra-zip243-literal"
+      ],
+      "expected": "Run exact-source ZIP 243 Lean/Rust transcripts against the independent parser, every selected Zebra literal and the separate portable export. Compare original serialization and context before accepting pre-Canopy zcashd and later pinned Zebra results; count typed capability/refusals separately. Compile local context and fixed construction witnesses. Exercise real comparisons with isolated corruptions, well-associated false hashes and invalid reply transport. No authorization verdict or admission is credited.",
+      "anchors": [
+        {
+          "path": "tools/historical_v4_signature_digest.py",
+          "anchor": "def run("
+        },
+        {
+          "path": "tools/v4_signature_digest_cases.py",
+          "anchor": "def qualification_cases("
+        },
+        {
+          "path": "lean/Tests/V4SignatureDigestCoupled.lean",
+          "anchor": "theorem fixed_spend_commitment"
+        },
+        {
+          "path": "lean/Tests/V4SignatureDigestCoupled.lean",
+          "anchor": "theorem fixed_shielded_under_none"
+        },
+        {
+          "path": "lean/Tests/V4SignatureDigestCoupled.lean",
+          "anchor": "theorem fixed_signed_balance"
+        },
+        {
+          "path": "lean/Tests/V4SignatureDigestCoupled.lean",
+          "anchor": "theorem fixed_joinsplit_commitment"
+        }
+      ]
     },
     {
       "id": "scenario:historical-legacy-identity",
@@ -6659,7 +7552,8 @@
           "v4-coupled-empty-sapling-balance", "v4-coupled-binding-by-joinsplits",
           "v4-coupled-binding-by-joinsplits-handoff", "pre-v5-coupled-single-sha",
           "transaction-merkle-coupled-early-pair",
-          "zip143-coupled-raw-word", "zip143-coupled-empty-component", "zip143-coupled-joinsplit-key"
+          "zip143-coupled-raw-word", "zip143-coupled-empty-component", "zip143-coupled-joinsplit-key",
+          "zip243-coupled-spend-signature", "zip243-coupled-shielded-mode", "zip243-coupled-zero-balance", "zip243-coupled-joinsplit-key"
         ],
         "curated": [
           {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "positive", "cases": ["legacy-v1-wire-asymmetric", "legacy-v1-wire-prefix-tail"]},
@@ -6918,6 +7812,7 @@
     {"id": "scenario:policy-separation", "owner": "Zcash.Transaction", "mode": "required", "domains": ["policy-boundary"], "upgrades": ["all"], "required_families": ["policy-not-consensus"], "expected": "Relay and mempool rejection cannot be reported as a consensus rejection; this is a classification obligation without a selected executable gate.", "anchors": [{"path": "requirements/inherited-bitcoin.json", "anchor": "IBR-RELAY-MEMPOOL-POLICY"}]}
   ],
   "discrepancies": [
+    {"id": "discrepancy:protocol-nu5-branch-literal", "owner": "Zcash.Upgrades", "status": "unresolved", "scope": "The NU5 containing-block epoch used for transaction signature personalization, including V4. The raw digest helper still accepts explicitly supplied arbitrary branch words.", "source": "atlas/source/zcash-zips-source/protocol/protocol.tex", "rationale": "Selected zips revision d8c8008515e3b2755072a2678f8bcabf3e4e84db, protocol §4.10 at lines 7183–7184, prints 0xF919A198 for the NU5 epoch and attributes it to ZIP 252. At the same revision ZIP 252 lines 69–79 says 0xc2d6d0b4; Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 maps Nu5 to 0xc2d6d0b4 and does not list 0xF919A198 in CONSENSUS_BRANCH_IDS. Preserve the existing implementation-backed Zcash.Network.branchId selection; do not infer a registry change from the conflicting publication."},
     {"id": "discrepancy:zip143-undefined-hash-type-bits", "owner": "Zcash.Transaction.SignatureDigest.V3", "status": "resolved", "scope": "Raw Overwinter V3 digest construction only; no script-encoding or later-era admission interpretation.", "source": "atlas/source/zcash-zips-source/zips/zip-0143.rst", "rationale": "protocol.tex:7162–7169 calls undefined bits ignored for earlier versions. ZIP 143:73–88 and :154–171 serialize the full LE32 word while masking component selection. Pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 src/script/interpreter.cpp:1175–1188 and :1234–1235 do the same, including when bit 31 is set. Ignore bits only for selection where their masks do not apply; the raw word remains in the final message. Undefined raw tags are not declared admissible script encodings."},
     {"id": "discrepancy:ironwood-coinbase-accounting", "owner": "Zcash.Accounting", "status": "resolved", "scope": "Canopy through configured NU7 selected accounting projection", "source": "decisions/ironwood-coinbase-accounting.json", "issue": "https://github.com/zcash/zips/issues/1456", "rationale": "Released v2026.9.1 source wording, ZIP 229, selected Zebra, and Lean accounting agree on the separate-Ironwood subtraction; supplied-context limits remain."},
     {"id": "discrepancy:historical-short-history-difficulty", "owner": "Zcash.Header", "status": "unresolved", "scope": "Canopy activation 10 exposes the pinned original-SDK versus Zebra partial-window difficulty disagreement; the separate Canopy 30 profile supplies complete 17+11 difficulty context.", "source": "decisions/historical-short-window.json", "issue": "decisions/historical-short-window.json", "rationale": "The current routing record preserves the unsupported early-overlap boundary and separate complete-context comparison without lifting archived observations into authority or a resolution."},

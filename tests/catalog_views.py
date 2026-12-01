@@ -1060,6 +1060,38 @@ class CatalogViews(unittest.TestCase):
                     self.assertTrue(all(operations[name]["transaction_formats"] == [3] for name in names))
                     self.assertIn("operation:transaction:historical-version-format", operations)
 
+    def test_zip243_queries_keep_original_bytes_context_and_provider_truth_separate(self) -> None:
+        rule = "rule:transaction:v4-zip243-signature-digest"
+        names = {operation["id"] for operation in self.catalog["operations"] if operation["rule"] == rule}
+        self.assertEqual(names, {
+            "operation:transaction:v4-signature-digest", "operation:transaction:v4-signature-original-fields",
+            "operation:transaction:v4-signature-digest-staged", "operation:validation:v4-signing-context",
+            "operation:validation:v4-authorization-digest", "operation:primitives:zip243-personalized-blake2b256",
+        })
+        active = ("Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3")
+        for upgrade in (*active, "Overwinter", "NU7"):
+            with self.subTest(upgrade=upgrade):
+                scope = catalog.view(self.catalog, upgrade=upgrade)
+                operations = {row["id"]: row for row in scope["operations"]}
+                scenarios = {row["id"] for row in scope["scenarios"]}
+                self.assertEqual(names & operations.keys(), names if upgrade in active else set())
+                self.assertEqual("scenario:historical-v4-signature-digest" in scenarios, upgrade in active)
+                if upgrade in active:
+                    self.assertTrue(all(operations[name]["transaction_formats"] == [4] for name in names))
+                    self.assertIn("historical-version-format", operations["operation:transaction:v4-signature-digest"][
+                        "application_conditions"])
+                    self.assertIn("Truthful", operations["operation:transaction:v4-signature-digest-staged"][
+                        "application_conditions"])
+        graph = {(edge["kind"], edge["source"], edge["target"]) for edge in catalog.graph(self.catalog)["edges"]}
+        for dependency in ("rule:transaction:sapling-v4-wire", "rule:transaction:v3-signature-digest",
+                           "rule:validation:supported-block-projection", "rule:upgrades:effective-selection",
+                           "rule:transparent:state-transition"):
+            self.assertIn(("semantic_dependency", rule, dependency), graph)
+        roles = self.catalog["theorem_roles"]
+        exact = [row for row in roles if row["claim"] == "claim:transaction:zip243-exact-staged-truthful"]
+        self.assertEqual({row["direction"] for row in exact}, {"forward", "converse"})
+        self.assertTrue(all("Zcash.Transaction.V4.ViewWireSpec" in row["source_predicates"] for row in exact))
+
     def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
             root = Path(directory)
@@ -1155,6 +1187,7 @@ class CatalogViews(unittest.TestCase):
             "v3-overwinter-sprout-component", "v4-sapling-component",
             "historical-legacy-identity",
             "historical-v3-signature-digest",
+            "historical-v4-signature-digest",
         }
         gates = set()
         for scenario in self.catalog["scenarios"]:

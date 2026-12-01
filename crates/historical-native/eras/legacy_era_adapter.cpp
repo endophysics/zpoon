@@ -40,10 +40,17 @@ extern ZCJoinSplit* pzcashParams;
 namespace {
 using namespace historical_eras;
 static const char* const kSourcePin = "0512e9eb00f97172346e0fac854625d59771e4f7";
-struct ParsedBlock { CBlock block; std::vector<unsigned char> raw; std::string raw_sha256; };
+struct ParsedBlock {
+    CBlock block;
+    std::vector<unsigned char> raw;
+    std::vector<std::pair<size_t, size_t> > transaction_spans;
+    std::string raw_sha256;
+};
 
 static const uint32_t kOverwinterV3Header = 0x80000003;
 static const uint32_t kOverwinterV3GroupId = 0x03C48270;
+static const uint32_t kSaplingV4Header = 0x80000004;
+static const uint32_t kSaplingV4GroupId = 0x892F2085;
 static const size_t kMaxSignatureDigestContexts = 4096;
 static const size_t kMaxSignatureDigestScript = 100000;
 
@@ -85,8 +92,49 @@ template <typename T>
 static std::vector<unsigned char> EncodeWire(const T& value, int version = PROTOCOL_VERSION) { CDataStream stream(SER_NETWORK, version); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> EncodeJoinSplit(const JSDescription& value, uint32_t header) { CDataStream stream(SER_NETWORK, static_cast<int>(header)); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static uint256 Hash32(const UniValue& value, const char* label) { const std::string text = String(value, label); if (!LowerHex(text, 32)) throw WireError(std::string(label) + " must be Hash32"); return uint256S(text); }
-static ParsedBlock ParseBlock(const UniValue& raw) { ParsedBlock out; out.raw = HexBytes(raw, "rawBlock", kMaxRawBlock, false); try { CDataStream stream(out.raw, SER_NETWORK, PROTOCOL_VERSION); stream >> out.block; if (!stream.empty() || Encode(out.block) != out.raw) throw WireError("rawBlock did not round-trip exactly"); } catch (const WireError&) { throw; } catch (const std::exception& error) { throw WireError(std::string("rawBlock parse failed: ") + error.what()); } out.raw_sha256 = Sha256(out.raw); return out; }
-static ParsedBlock ParseBlock(const CBlock& block) { ParsedBlock out; out.block = block; out.raw = Encode(block); out.raw_sha256 = Sha256(out.raw); return out; }
+static void ReadBlockWithTransactionSpans(CDataStream& stream, ParsedBlock& out) {
+    // Same header/count/transaction reader as CBlock::SerializationOp, but
+    // keep the consumed intervals to compare against the original encoding.
+    stream >> static_cast<CBlockHeader&>(out.block);
+    const uint64_t count = ReadCompactSize(stream);
+    if (count > stream.size() / 10) // Smallest native transaction encoding.
+        throw WireError("rawBlock transaction count exceeds remaining bytes");
+    out.block.vtx.resize(static_cast<size_t>(count));
+    out.transaction_spans.reserve(static_cast<size_t>(count));
+    for (CTransaction& transaction : out.block.vtx) {
+        const size_t start = out.raw.size() - stream.size();
+        stream >> transaction;
+        out.transaction_spans.emplace_back(start, out.raw.size() - stream.size());
+    }
+}
+static ParsedBlock ParseBlock(const UniValue& raw, bool require_exact_serialization = true) {
+    ParsedBlock out;
+    out.raw = HexBytes(raw, "rawBlock", kMaxRawBlock, false);
+    try {
+        CDataStream stream(out.raw, SER_NETWORK, PROTOCOL_VERSION);
+        if (require_exact_serialization)
+            stream >> out.block;
+        else
+            ReadBlockWithTransactionSpans(stream, out);
+        if (!stream.empty())
+            throw WireError("rawBlock has trailing bytes");
+        if (require_exact_serialization && Encode(out.block) != out.raw)
+            throw WireError("rawBlock did not round-trip exactly");
+    } catch (const WireError&) {
+        throw;
+    } catch (const std::exception& error) {
+        throw WireError(std::string("rawBlock parse failed: ") + error.what());
+    }
+    out.raw_sha256 = Sha256(out.raw);
+    return out;
+}
+static ParsedBlock ParseBlock(const CBlock& block) {
+    ParsedBlock out;
+    out.block = block;
+    out.raw = Encode(block);
+    out.raw_sha256 = Sha256(out.raw);
+    return out;
+}
 
 class ChainParamsAccess : public CChainParams {
 public:
@@ -580,12 +628,14 @@ static UniValue ProjectRawSproutTransactions(const ParsedBlock& parsed) {
     return out;
 }
 
-static UniValue SignatureDigestAuthority() {
+static UniValue SignatureDigestAuthority(uint32_t version) {
     UniValue out(UniValue::VOBJ);
     out.pushKV("sourcePin", kSourcePin);
     out.pushKV("sourceLocator",
         "src/script/interpreter.cpp:SignatureHash; src/primitives/transaction.h:CTransaction::SerializationOp; "
         "src/serialize.h:Serialize(int32_t); src/amount.h:CAmount");
+    if (version == 4)
+        out.pushKV("signatureDigestVersion", Number(static_cast<uint64_t>(4)));
     return out;
 }
 
@@ -636,7 +686,8 @@ static std::vector<unsigned char> SignatureDigestScriptCode(const UniValue& targ
     }
 }
 
-static UniValue ObserveSignatureDigest(const ParsedBlock& parsed, const UniValue& context) {
+static UniValue ObserveSignatureDigest(const ParsedBlock& parsed, const UniValue& context,
+                                       uint32_t version) {
     UniValue out(UniValue::VOBJ);
     try {
         out = SignatureDigestBinding(context);
@@ -649,11 +700,27 @@ static UniValue ObserveSignatureDigest(const ParsedBlock& parsed, const UniValue
             static_cast<uint64_t>(std::numeric_limits<size_t>::max()), "transaction-index");
         if (requested_transaction >= parsed.block.vtx.size())
             throw SignatureDigestRefusal("context", "transaction-index");
-        const CTransaction& tx = parsed.block.vtx[static_cast<size_t>(requested_transaction)];
-        if (tx.GetHeader() != kOverwinterV3Header)
+        const size_t transaction_index = static_cast<size_t>(requested_transaction);
+        const CTransaction& tx = parsed.block.vtx[transaction_index];
+        const uint32_t required_header = version == 4 ? kSaplingV4Header : kOverwinterV3Header;
+        const uint32_t required_group = version == 4 ? kSaplingV4GroupId : kOverwinterV3GroupId;
+        if (tx.GetHeader() != required_header)
             throw SignatureDigestRefusal("wire", "version");
-        if (tx.nVersionGroupId != kOverwinterV3GroupId)
+        if (tx.nVersionGroupId != required_group)
             throw SignatureDigestRefusal("wire", "group-id");
+
+        const std::vector<unsigned char> serialized = Encode(tx);
+        if (version == 4) {
+            if (transaction_index >= parsed.transaction_spans.size())
+                throw SignatureDigestRefusal("source", "transaction-serialization");
+            const auto& span = parsed.transaction_spans[transaction_index];
+            const bool raw_serialization_match = serialized.size() == span.second - span.first &&
+                std::equal(serialized.begin(), serialized.end(), parsed.raw.begin() + span.first);
+            out.pushKV("serialized", BytesField(serialized));
+            out.pushKV("rawSerializationMatch", UniValue(raw_serialization_match));
+            if (!raw_serialization_match)
+                throw SignatureDigestRefusal("source", "serialization-normalized");
+        }
 
         const uint32_t branch_id = static_cast<uint32_t>(SignatureDigestNatural(
             Field(context, "branchId"), "branchId", UINT32_MAX, "branch-id"));
@@ -714,10 +781,8 @@ static UniValue ObserveSignatureDigest(const ParsedBlock& parsed, const UniValue
         if (raw_digest.size() != 32)
             throw SignatureDigestRefusal("wire", "native-digest-width");
         out.pushKV("status", "ok");
-        // ParseBlock already checked the complete native serialization.
-        // The qualification caller compares this native transaction to its
-        // independently selected original block interval.
-        out.pushKV("serialized", BytesField(Encode(tx)));
+        if (version == 3)
+            out.pushKV("serialized", BytesField(serialized));
         out.pushKV("digest", Hex(raw_digest));
         return out;
     } catch (const SignatureDigestRefusal& refusal) {
@@ -785,12 +850,14 @@ public:
         const bool project_sapling_raw = request.exists("projectSaplingRaw");
         const bool observe_transaction_merkle = request.exists("observeTransactionMerkle");
         const bool signature_digest_contexts = request.exists("signatureDigestContexts");
+        const bool signature_digest_version = request.exists("signatureDigestVersion");
         std::set<std::string> expected = {"command", "rawBlock", "schemaVersion"};
         if (project_header) expected.insert("projectHeader");
         if (project_sprout_raw) expected.insert("projectSproutRaw");
         if (project_sapling_raw) expected.insert("projectSaplingRaw");
         if (observe_transaction_merkle) expected.insert("observeTransactionMerkle");
         if (signature_digest_contexts) expected.insert("signatureDigestContexts");
+        if (signature_digest_version) expected.insert("signatureDigestVersion");
         RequireKeys(request, expected);
         const bool include_header = project_header && Bool(Field(request, "projectHeader"), "projectHeader");
         const bool include_sprout_raw = project_sprout_raw && Bool(Field(request, "projectSproutRaw"), "projectSproutRaw");
@@ -801,7 +868,21 @@ public:
             (!Field(request, "signatureDigestContexts").isArray() ||
              Field(request, "signatureDigestContexts").size() > kMaxSignatureDigestContexts))
             throw WireError("signatureDigestContexts must be a bounded array");
-        current = ParseBlock(Field(request, "rawBlock")); cached = true;
+        if (signature_digest_version && !signature_digest_contexts)
+            throw WireError("signatureDigestVersion requires signatureDigestContexts");
+        uint32_t digest_version = 3;
+        if (signature_digest_version) {
+            const uint64_t requested_version =
+                Natural(Field(request, "signatureDigestVersion"), "signatureDigestVersion", 4);
+            if (requested_version != 4)
+                throw WireError("signatureDigestVersion must be 4");
+            digest_version = 4;
+        }
+        // V3 retains the historic exact block-reader contract. For an explicitly
+        // requested V4 observation, retain the source bytes long enough to report
+        // a typed transaction-serialization normalization instead of hashing it.
+        current = ParseBlock(Field(request, "rawBlock"), digest_version != 4);
+        cached = true;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
         if (include_header) out.pushKV("header", ProjectHeader(current));
@@ -812,8 +893,8 @@ public:
             UniValue observations(UniValue::VARR);
             const UniValue& contexts = Field(request, "signatureDigestContexts");
             for (size_t i = 0; i < contexts.size(); ++i)
-                observations.push_back(ObserveSignatureDigest(current, contexts[i]));
-            out.pushKV("signatureDigestAuthority", SignatureDigestAuthority());
+                observations.push_back(ObserveSignatureDigest(current, contexts[i], digest_version));
+            out.pushKV("signatureDigestAuthority", SignatureDigestAuthority(digest_version));
             out.pushKV("signatureDigests", observations);
         }
         return out;

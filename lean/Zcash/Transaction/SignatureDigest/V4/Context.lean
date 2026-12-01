@@ -1,4 +1,4 @@
-import Zcash.Transaction.SignatureDigest.Staged
+import Zcash.Transaction.SignatureDigest.Context
 import Zcash.Transaction.V4.Spec
 
 namespace Zcash.Transaction.SignatureDigest.V4

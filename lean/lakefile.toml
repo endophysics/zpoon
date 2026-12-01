@@ -95,5 +95,5 @@ name = "historical_legacy_identity_probe"
 root = "Zcash.Runtime.LegacyIdentity.Probe"
 
 [[lean_exe]]
-name = "historical_v3_signature_digest_probe"
+name = "historical_signature_digest_probe"
 root = "Zcash.Runtime.SignatureDigest.Probe"

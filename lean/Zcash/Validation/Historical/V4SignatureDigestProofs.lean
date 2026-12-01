@@ -426,7 +426,8 @@ theorem transparentDigest_block_ordinary_binding
     {digest : Zcash.Primitives.Blake2b256.Digest}
     (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
     (preparation : V4Preparation state block prepared)
-    (prefixSource : OrdinaryPrefix state block prepared transactionIndex before)
+    (prefixSource : Zcash.Validation.Historical.V3SignatureDigest.OrdinaryPrefix
+      state block prepared transactionIndex before)
     (tableIndexed : SourceUtxoIndex before.utxos)
     (wireSelected : view.inputs[inputIndex]? = some wireInput)
     (faithful : scriptFidelity transaction inputIndex scriptCode)

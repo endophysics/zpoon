@@ -1,7 +1,7 @@
 import Zcash.Transaction.SignatureDigest.V4.Context
 import Zcash.Validation.Historical.Spec
 import Zcash.Validation.Historical.SupportedBlockProjectionSpec
-import Zcash.Validation.Historical.V3SignatureDigestExec
+import Zcash.Validation.Historical.V3SignatureDigestSpec
 
 namespace Zcash.Validation.Historical.V4SignatureDigest
 
@@ -25,9 +25,6 @@ abbrev ScriptContextFidelity := Zcash.Validation.Historical.V3SignatureDigest.Sc
 
 /-- The ordered source-UTXO lookup relation is shared with the V3 adapter. -/
 abbrev SourceSpentInputAt := Zcash.Validation.Historical.V3SignatureDigest.SourceSpentInputAt
-
-/-- The pre-selected-transaction fold is shared with the V3 adapter. -/
-abbrev OrdinaryPrefix := Zcash.Validation.Historical.V3SignatureDigest.OrdinaryPrefix
 
 /-- A V4 JoinSplit authorization is present exactly with its nonempty
 JoinSplit vector. -/

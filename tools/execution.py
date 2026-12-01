@@ -53,6 +53,9 @@ from historical_v3_signature_digest import (
 from historical_v4_bytes import (
     FAMILIES as V4_FAMILIES, GATE as V4_GATE, TARGET as V4_PROBE, input_identities as v4_inputs,
 )
+from historical_v4_signature_digest import (
+    FAMILIES as ZIP243_FAMILIES, GATE as ZIP243_GATE, TARGET as ZIP243_PROBE, input_identities as zip243_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -68,10 +71,12 @@ BYTE_COMPONENTS = {
     V4_GATE: (V4_PROBE, v4_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
+    ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
 }
 COMPONENT_BACKENDS = {
     IDENTITY_GATE: {"sha-backend": "sha256-batch", "zebra-merkle": "zebra-merkle-observe"},
     ZIP143_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip143": "zip143-zebra-observe"},
+    ZIP243_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip243": "zip243-zebra-observe"},
 }
 
 CONTROL_GATES = {
@@ -92,6 +97,7 @@ CONTROL_GATES = {
     V4_GATE: {"families": V4_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
+    ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -143,12 +149,21 @@ CONTROL_SCRIPTS = {
                     "crates/historical-native/eras/legacy_era_adapter.cpp",
                     "profiles/zcash-historical-mainnet-v2.json"),
     ZIP143_GATE: ("tools/historical_v3_signature_digest.py", "tools/v3_signature_digest_cases.py",
+                  "tools/signature_digest_comparison.py",
                   "tools/v3_cases.py", "tools/sprout_cases.py", "lean/Tests/V3SignatureDigestCoupled.lean",
                   "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
                   "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
                   "crates/zebra-oracle/src/bin/zip143-zebra-observe.rs",
                   "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
                   "vendor/zebra/zebra-test/src/zip0143.rs"),
+    ZIP243_GATE: ("tools/historical_v4_signature_digest.py", "tools/v4_signature_digest_cases.py",
+                  "tools/signature_digest_comparison.py", "fixtures/zip243/zip_0243_edge_cases.json",
+                  "lean/Tests/V4SignatureDigestCoupled.lean", "lean/Tests/V4SignatureDigestContext.lean",
+                  "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "crates/zebra-oracle/src/bin/zip243-zebra-observe.rs",
+                  "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
+                  "vendor/zebra/zebra-test/src/zip0243.rs"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
@@ -182,7 +197,7 @@ CONTROL_SCRIPTS = {
                                "lean/Tests/WireSproutCoupled.lean", "lean/Tests/WireEffectiveV2Coupled.lean",
                                "lean/Tests/WireV3Coupled.lean", "lean/Tests/WireV4Coupled.lean",
                                "lean/Tests/WirePreV5IdentityCoupled.lean", "lean/Tests/WireTransactionMerkleCoupled.lean",
-                               "lean/Tests/V3SignatureDigestCoupled.lean",
+                               "lean/Tests/V3SignatureDigestCoupled.lean", "lean/Tests/V4SignatureDigestCoupled.lean",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
 }
 
@@ -803,10 +818,13 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             targets.append(POOL_FOLD_LEAN)
         gates.append(({"historical"}, root / "lean", [lake, "build", *targets], "history-worker"))
     if control_scenarios is not None:
+        probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
-                targets = [probe, ENVELOPE_PROBE] if gate in (V3_GATE, V4_GATE) else [probe]
-                gates.append(({gate}, root / "lean", [lake, "build", *targets], probe))
+                probe_groups.setdefault(probe, set()).add(gate)
+        for probe, group in probe_groups.items():
+            targets = [probe, ENVELOPE_PROBE] if group & {V3_GATE, V4_GATE} else [probe]
+            gates.append((group, root / "lean", [lake, "build", *targets], probe))
         for gate, backends in COMPONENT_BACKENDS.items():
             if gate in control_scenarios:
                 targets = [arg for binary in backends.values() for arg in ("--bin", binary)]
