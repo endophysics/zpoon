@@ -17,11 +17,14 @@ import Zcash.Transaction.Transparent.Wire.Exec
 import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.EffectiveV2.Exec
 import Zcash.Transaction.V3.Exec
+import Zcash.Transaction.SignatureDigest.V3.Exec
+import Zcash.Transaction.SignatureDigest.V3.Batches
 import Zcash.Transaction.V4.Exec
 import Zcash.Transaction.Legacy.Exec
 import Zcash.Transaction.Supported.Exec
 import Zcash.Transaction.Identity.PreV5.Exec
 import Zcash.Primitives.Sha256.Batch.Exec
+import Zcash.Primitives.Blake2b256.Batch.Exec
 import Zcash.Commitments.TransactionMerkle.Exec
 import Zcash.Commitments.TransactionMerkle.Batches
 import Zcash.Block.Supported.Identity.Exec
@@ -41,6 +44,7 @@ import Zcash.Validation.Historical.LegacyBlockProjectionExec
 import Zcash.Validation.Historical.SupportedProjectionExec
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
 import Zcash.Validation.Historical.SupportedIdentityExec
+import Zcash.Validation.Historical.V3SignatureDigestExec
 import Zcash.Validation.Offline.Finalize
 import Zcash.Validation.Seeded.Exec
 import Zcash.Chain.Seeded.Exec

@@ -1,5 +1,5 @@
 name = "consensusDownstream"
-defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock"]
+defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest"]
 
 [[require]]
 name = "zcashLean"
@@ -28,3 +28,6 @@ name = "OverwinterBlock"
 
 [[lean_lib]]
 name = "SaplingBlock"
+
+[[lean_lib]]
+name = "V3SignatureDigest"

@@ -1,5 +1,14 @@
 # Changelog
 
+## Overwinter V3 signature digests
+
+- Compute ZIP 143 digests from exact V3 bytes and explicit signing context.
+  Prove the selected preimages, original-field binding, and staged
+  personalized BLAKE2b composition under truthful primitive replies.
+- Bind historical transparent signing amounts to the selected spent output.
+  Keep script execution, signature checking, and transaction admission
+  separate. Compare the staged library with pinned vectors and zcashd.
+
 ## Sapling V4 byte semantics
 
 - Read mixed V1, effective-V2, V3, and V4 blocks. Unflagged raw `4` still uses

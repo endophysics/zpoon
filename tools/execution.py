@@ -47,6 +47,9 @@ from historical_v1_block_bytes import (
 from historical_v3_bytes import (
     FAMILIES as V3_FAMILIES, GATE as V3_GATE, TARGET as V3_PROBE, input_identities as v3_inputs,
 )
+from historical_v3_signature_digest import (
+    FAMILIES as ZIP143_FAMILIES, GATE as ZIP143_GATE, TARGET as ZIP143_PROBE, input_identities as zip143_inputs,
+)
 from historical_v4_bytes import (
     FAMILIES as V4_FAMILIES, GATE as V4_GATE, TARGET as V4_PROBE, input_identities as v4_inputs,
 )
@@ -64,8 +67,12 @@ BYTE_COMPONENTS = {
     V3_GATE: (V3_PROBE, v3_inputs),
     V4_GATE: (V4_PROBE, v4_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
+    ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
 }
-IDENTITY_BACKENDS = {"sha-backend": "sha256-batch", "zebra-merkle": "zebra-merkle-observe"}
+COMPONENT_BACKENDS = {
+    IDENTITY_GATE: {"sha-backend": "sha256-batch", "zebra-merkle": "zebra-merkle-observe"},
+    ZIP143_GATE: {"blake-backend": "blake2b256-batch"},
+}
 
 CONTROL_GATES = {
     "catalog-integrity": {"families": {"catalog-structural"}},
@@ -84,6 +91,7 @@ CONTROL_GATES = {
     V3_GATE: {"families": V3_FAMILIES},
     V4_GATE: {"families": V4_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
+    ZIP143_GATE: {"families": ZIP143_FAMILIES},
 }
 CONTROL_SCRIPTS = {
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
@@ -134,6 +142,12 @@ CONTROL_SCRIPTS = {
                     "crates/zebra-oracle/src/bin/sha256-batch.rs", "crates/zebra-oracle/src/bin/zebra-merkle-observe.rs",
                     "crates/historical-native/eras/legacy_era_adapter.cpp",
                     "profiles/zcash-historical-mainnet-v2.json"),
+    ZIP143_GATE: ("tools/historical_v3_signature_digest.py", "tools/v3_signature_digest_cases.py",
+                  "tools/v3_cases.py", "tools/sprout_cases.py", "lean/Tests/V3SignatureDigestCoupled.lean",
+                  "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
+                  "vendor/zebra/zebra-test/src/zip0143.rs"),
     "historical-adversarial": ("profiles/execution.json", "tools/historical_adversarial.py", "tools/historical_cases.py",
                                "tools/historical_mutants.py", "tools/historical_mutation.py",
                                "tools/historical_native_mutation.py", "tools/monetary_cases.py",
@@ -167,6 +181,7 @@ CONTROL_SCRIPTS = {
                                "lean/Tests/WireSproutCoupled.lean", "lean/Tests/WireEffectiveV2Coupled.lean",
                                "lean/Tests/WireV3Coupled.lean", "lean/Tests/WireV4Coupled.lean",
                                "lean/Tests/WirePreV5IdentityCoupled.lean", "lean/Tests/WireTransactionMerkleCoupled.lean",
+                               "lean/Tests/V3SignatureDigestCoupled.lean",
                                "tools/historical_evidence_controls.py", "requirements/model.json"),
 }
 
@@ -791,11 +806,12 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if gate in control_scenarios:
                 targets = [probe, ENVELOPE_PROBE] if gate in (V3_GATE, V4_GATE) else [probe]
                 gates.append(({gate}, root / "lean", [lake, "build", *targets], probe))
-        if IDENTITY_GATE in control_scenarios:
-            targets = [arg for binary in IDENTITY_BACKENDS.values() for arg in ("--bin", binary)]
-            gates.append(({IDENTITY_GATE}, root,
-                          [cargo, "build", "--offline", "--locked", "--release", "-p", "zebra-oracle", *targets],
-                          "legacy-identity-backends"))
+        for gate, backends in COMPONENT_BACKENDS.items():
+            if gate in control_scenarios:
+                targets = [arg for binary in backends.values() for arg in ("--bin", binary)]
+                gates.append(({gate}, root,
+                              [cargo, "build", "--offline", "--locked", "--release", "-p", "zebra-oracle", *targets],
+                              f"{gate}-backends"))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1245,9 +1261,8 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
         command += ["--worker", str(root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0]), "--inputs", str(assets),
                     "--source-archives", str(archives)]
-    if gate == IDENTITY_GATE:
-        for flag, binary in IDENTITY_BACKENDS.items():
-            command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
+    for flag, binary in COMPONENT_BACKENDS.get(gate, {}).items():
+        command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
     if gate == "historical-adversarial":
         if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
             raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
@@ -1286,9 +1301,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0], assets / "bin/historical-era-legacy"))
             if gate in (V3_GATE, V4_GATE):
                 binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
-            if gate == IDENTITY_GATE:
-                binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
-                                for binary in IDENTITY_BACKENDS.values())
+            binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
+                            for binary in COMPONENT_BACKENDS.get(gate, {}).values())
         if gate == "historical-adversarial":
             if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
                 raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")

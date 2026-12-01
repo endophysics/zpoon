@@ -242,9 +242,10 @@ named kernel-checked control rejects a coupled swap of lock time and expiry.
 the original Mainnet blocks at heights 419,200–419,202 and separately labeled
 synthetic payloads. Two named kernel controls catch normalization of a nonzero
 empty-Sapling balance and tying binding-signature presence to JoinSplit count.
-V5/V6 bodies, ZIP-143/243 signature hashes, hash correctness, universal native
-fidelity, cryptographic verification, Merkle authentication, contextual
-admission, and accepted ancestry remain separate.
+These byte lanes do not qualify signature digests; see
+[Overwinter V3 signature digests](#overwinter-v3-signature-digests).
+V5/V6 bodies, hash correctness, universal native fidelity, cryptographic
+verification, Merkle authentication, admission, and ancestry remain separate.
 
 ### Pre-V5 transaction identity and transaction Merkle root
 
@@ -316,6 +317,56 @@ python3 -B tools/qualification.py --root . --output "$RUN/legacy-identity" histo
   --worker lean/.lake/build/bin/historical_legacy_identity_probe \
   --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
   --sha-backend "$backends/sha256-batch" --zebra-merkle "$backends/zebra-merkle-observe"
+```
+
+### Overwinter V3 signature digests
+
+The [public example](../examples/downstream/V3SignatureDigest.lean) starts
+from an exact bounded V3 cursor and explicit signing context. The raw helper
+accepts any branch and any 32-bit hash-type word. Mode selection reads the
+low five bits and `ANYONECANPAY`; the final message retains all four bytes
+of the raw word, little-endian. The digest stays in raw byte order. A valid
+input with no matching SINGLE output still has a digest; an invalid input
+index is an error. No-input is a separate target, not a magic index, and
+does not imply there is a JoinSplit to authorize.
+
+The historical transparent adapter derives the Overwinter branch from
+selection and takes the amount from that input's resolved output in the
+immediately preceding transaction state. Its raw signature byte is
+zero-extended. The script being executed must be supplied with a
+script-context witness: a P2SH redeem script need not equal the spent
+output's `scriptPubKey`. The JoinSplit authorization adapter requires
+actual authorization and fixes ALL with no transparent input. Neither
+adapter verifies a signature or replaces an aggregate native check.
+
+Lean prepares the ZIP 143 component messages and then the final message.
+Disabled components are literal zeroes; enabled empty messages are
+hashed. The proof assumes truthful personalized BLAKE2b-256 results for
+the exact requests. BLAKE2b is unkeyed, unsalted, and configured for
+32-byte output; personalization is a parameter, not prepended text.
+Bounds, bad signing contexts, mismatched replies, and process failures
+remain distinct failures, not zero digests or consensus verdicts.
+The existing primitive and reply boundary can also be used for a future
+ZIP 243 implementation; V4 requires its own field relation and proofs.
+
+`historical-v3-signature-digest` compares the actual process path with
+independently constructed Python messages and literal ZIP 143 vectors,
+and with the pinned zcashd `SignatureHash` on the same serialization and
+signing context. The contexts supplied for the original Mainnet blocks
+347500 and 347501 are synthetic. These comparisons do not prove the
+BLAKE2b implementation, process marshalling, script execution, or
+admission. The ZIP 143 operations appear as active only in Overwinter;
+the library can analyze historical V3 bytes without asserting V3
+admission in later eras.
+
+```sh
+(cd lean && lake build historical_v3_signature_digest_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin blake2b256-batch
+backends=${CARGO_TARGET_DIR:-target}/release
+python3 -B tools/qualification.py --root . --output "$RUN/v3-signature-digest" historical-v3-signature-digest \
+  --worker lean/.lake/build/bin/historical_v3_signature_digest_probe \
+  --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
+  --blake-backend "$backends/blake2b256-batch"
 ```
 
 ## 2. Select the contract

@@ -136,7 +136,7 @@ theorem joinSplitsMessage_size_of_widths {view : Zcash.Transaction.V3.View}
 
 /-- On a valid nonempty V3 source, every complete BCTV14 record and the single
 transaction-level public key have their required exact lengths. -/
-theorem Zcash.Transaction.V3.ViewWireSpec.joinSplitsMessage_size
+theorem joinSplitsMessage_size_of_wire
     {cursor next : Cursor} {view : Zcash.Transaction.V3.View}
     (wire : Zcash.Transaction.V3.ViewWireSpec cursor view next)
     (nonempty : !view.joinSplits.isEmpty) :

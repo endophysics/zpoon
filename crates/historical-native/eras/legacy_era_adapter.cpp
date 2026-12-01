@@ -3,7 +3,8 @@
 // decoded-byte observation, not Sapling or Groth16 verification.
 #include "adapter_common.hpp"
 
-#include <array>
+#include <climits>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -40,6 +41,41 @@ namespace {
 using namespace historical_eras;
 static const char* const kSourcePin = "0512e9eb00f97172346e0fac854625d59771e4f7";
 struct ParsedBlock { CBlock block; std::vector<unsigned char> raw; std::string raw_sha256; };
+
+static const uint32_t kOverwinterV3Header = 0x80000003;
+static const uint32_t kOverwinterV3GroupId = 0x03C48270;
+static const size_t kMaxSignatureDigestContexts = 4096;
+static const size_t kMaxSignatureDigestScript = 100000;
+
+static_assert(sizeof(int) * CHAR_BIT == 32 && INT_MIN == (-2147483647 - 1) && INT_MAX == 2147483647,
+              "SignatureHash nHashType ABI must be a signed 32-bit int");
+static_assert(sizeof(unsigned int) * CHAR_BIT == 32 && UINT_MAX == UINT32_MAX,
+              "SignatureHash nIn ABI must be a 32-bit unsigned int");
+static_assert(sizeof(CAmount) * CHAR_BIT == 64 && std::numeric_limits<CAmount>::is_signed &&
+                  std::numeric_limits<CAmount>::min() == INT64_MIN &&
+                  std::numeric_limits<CAmount>::max() == INT64_MAX,
+              "SignatureHash amount ABI must be a signed 64-bit CAmount");
+
+class SignatureDigestRefusal : public std::runtime_error {
+public:
+    SignatureDigestRefusal(const std::string& kind, const std::string& code)
+        : std::runtime_error(code), kind(kind), code(code) {}
+    const std::string kind;
+    const std::string code;
+};
+
+static int NativeHashType(uint32_t raw) {
+    const int native = raw <= static_cast<uint32_t>(INT_MAX)
+        ? static_cast<int>(raw)
+        : INT_MIN + static_cast<int>(raw - 0x80000000u);
+    const uint32_t restored = native >= 0
+        ? static_cast<uint32_t>(native)
+        : native == INT_MIN
+            ? 0x80000000u
+            : 0x80000000u + static_cast<uint32_t>(native - INT_MIN);
+    if (restored != raw) throw SignatureDigestRefusal("context", "native-hash-type-abi");
+    return native;
+}
 static std::vector<unsigned char> Encode(const CBlock& block) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << block; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const CBlockHeader& header) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << header; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const CTransaction& tx) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tx; return std::vector<unsigned char>(stream.begin(), stream.end()); }
@@ -544,6 +580,153 @@ static UniValue ProjectRawSproutTransactions(const ParsedBlock& parsed) {
     return out;
 }
 
+static UniValue SignatureDigestAuthority() {
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("sourcePin", kSourcePin);
+    out.pushKV("sourceLocator",
+        "src/script/interpreter.cpp:SignatureHash; src/primitives/transaction.h:CTransaction::SerializationOp; "
+        "src/serialize.h:Serialize(int32_t); src/amount.h:CAmount");
+    return out;
+}
+
+static UniValue SignatureDigestBinding(const UniValue& context) {
+    RequireKeys(context, {"transactionIndex", "branchId", "rawHashType", "target"});
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("transactionIndex", Field(context, "transactionIndex"));
+    out.pushKV("branchId", Field(context, "branchId"));
+    out.pushKV("rawHashType", Field(context, "rawHashType"));
+    out.pushKV("target", Field(context, "target"));
+    return out;
+}
+
+static UniValue SignatureDigestRefused(UniValue out, const std::string& kind, const std::string& code) {
+    out.pushKV("status", "refused");
+    out.pushKV("kind", kind);
+    out.pushKV("code", code);
+    return out;
+}
+
+static uint64_t SignatureDigestNatural(const UniValue& value, const char* field, uint64_t maximum,
+                                       const char* code) {
+    try {
+        return Natural(value, field, maximum);
+    } catch (const std::exception&) {
+        throw SignatureDigestRefusal("context", code);
+    }
+}
+
+static int64_t SignatureDigestInteger(const UniValue& value, const char* field, const char* code) {
+    try {
+        return Integer(value, field);
+    } catch (const std::exception&) {
+        throw SignatureDigestRefusal("context", code);
+    }
+}
+
+static std::vector<unsigned char> SignatureDigestScriptCode(const UniValue& target) {
+    try {
+        const std::string script = String(Field(target, "scriptCode"), "scriptCode");
+        if (script.size() / 2 > kMaxSignatureDigestScript)
+            throw SignatureDigestRefusal("resource", "script-code-limit");
+        return HexBytes(Field(target, "scriptCode"), "scriptCode", kMaxSignatureDigestScript);
+    } catch (const SignatureDigestRefusal&) {
+        throw;
+    } catch (const std::exception&) {
+        throw SignatureDigestRefusal("context", "script-code");
+    }
+}
+
+static UniValue ObserveSignatureDigest(const ParsedBlock& parsed, const UniValue& context) {
+    UniValue out(UniValue::VOBJ);
+    try {
+        out = SignatureDigestBinding(context);
+    } catch (const std::exception&) {
+        return SignatureDigestRefused(out, "context", "shape");
+    }
+    try {
+        const uint64_t requested_transaction = SignatureDigestNatural(
+            Field(context, "transactionIndex"), "transactionIndex",
+            static_cast<uint64_t>(std::numeric_limits<size_t>::max()), "transaction-index");
+        if (requested_transaction >= parsed.block.vtx.size())
+            throw SignatureDigestRefusal("context", "transaction-index");
+        const CTransaction& tx = parsed.block.vtx[static_cast<size_t>(requested_transaction)];
+        if (tx.GetHeader() != kOverwinterV3Header)
+            throw SignatureDigestRefusal("wire", "version");
+        if (tx.nVersionGroupId != kOverwinterV3GroupId)
+            throw SignatureDigestRefusal("wire", "group-id");
+
+        const uint32_t branch_id = static_cast<uint32_t>(SignatureDigestNatural(
+            Field(context, "branchId"), "branchId", UINT32_MAX, "branch-id"));
+        const uint32_t raw_hash_type = static_cast<uint32_t>(SignatureDigestNatural(
+            Field(context, "rawHashType"), "rawHashType", UINT32_MAX, "raw-hash-type"));
+
+        const UniValue& target = Field(context, "target");
+        if (!target.isObject()) throw SignatureDigestRefusal("context", "target");
+        std::string target_kind;
+        try {
+            target_kind = String(Field(target, "kind"), "target.kind");
+        } catch (const std::exception&) {
+            throw SignatureDigestRefusal("context", "target");
+        }
+
+        unsigned int native_input = NOT_AN_INPUT;
+        CScript script_code;
+        CAmount amount = 0;
+        if (target_kind == "none") {
+            try {
+                RequireKeys(target, {"kind"});
+            } catch (const std::exception&) {
+                throw SignatureDigestRefusal("context", "target");
+            }
+        } else if (target_kind == "transparent") {
+            try {
+                RequireKeys(target, {"kind", "index", "scriptCode", "amount"});
+            } catch (const std::exception&) {
+                throw SignatureDigestRefusal("context", "target");
+            }
+            const uint64_t input_index = SignatureDigestNatural(
+                Field(target, "index"), "target.index", UINT64_MAX, "input-index");
+            if (input_index >= static_cast<uint64_t>(UINT_MAX))
+                throw SignatureDigestRefusal("context", "native-input-index");
+            if (input_index >= tx.vin.size())
+                throw SignatureDigestRefusal("context", "input-index");
+            const std::vector<unsigned char> script = SignatureDigestScriptCode(target);
+            script_code = CScript(script.begin(), script.end());
+            amount = static_cast<CAmount>(
+                SignatureDigestInteger(Field(target, "amount"), "target.amount", "amount"));
+            native_input = static_cast<unsigned int>(input_index);
+            if (native_input == NOT_AN_INPUT)
+                throw SignatureDigestRefusal("context", "native-input-index");
+        } else {
+            throw SignatureDigestRefusal("context", "target");
+        }
+
+        uint256 digest;
+        try {
+            digest = SignatureHash(script_code, tx, native_input, NativeHashType(raw_hash_type),
+                                   amount, branch_id);
+        } catch (const SignatureDigestRefusal&) {
+            throw;
+        } catch (const std::exception&) {
+            throw SignatureDigestRefusal("wire", "native-signature-hash");
+        }
+        const std::vector<unsigned char> raw_digest = EncodeWire(digest);
+        if (raw_digest.size() != 32)
+            throw SignatureDigestRefusal("wire", "native-digest-width");
+        out.pushKV("status", "ok");
+        // ParseBlock already checked the complete native serialization.
+        // The qualification caller compares this native transaction to its
+        // independently selected original block interval.
+        out.pushKV("serialized", BytesField(Encode(tx)));
+        out.pushKV("digest", Hex(raw_digest));
+        return out;
+    } catch (const SignatureDigestRefusal& refusal) {
+        return SignatureDigestRefused(out, refusal.kind, refusal.code);
+    } catch (const std::exception&) {
+        return SignatureDigestRefused(out, "context", "invalid");
+    }
+}
+
 static UniValue ProjectBlock(const ParsedBlock& parsed) { UniValue out(UniValue::VOBJ); out.pushKV("rawSha256", parsed.raw_sha256); out.pushKV("hash", parsed.block.GetHash().GetHex()); out.pushKV("parentHash", parsed.block.hashPrevBlock.GetHex()); out.pushKV("version", Number(static_cast<int64_t>(parsed.block.nVersion))); out.pushKV("time", Number(static_cast<uint64_t>(parsed.block.nTime))); out.pushKV("nBits", Number(static_cast<uint64_t>(parsed.block.nBits))); out.pushKV("merkleRoot", parsed.block.hashMerkleRoot.GetHex()); out.pushKV("commitment", parsed.block.hashFinalSaplingRoot.GetHex()); out.pushKV("rawSize", Number(static_cast<uint64_t>(parsed.raw.size()))); UniValue txs(UniValue::VARR); for (const CTransaction& tx : parsed.block.vtx) txs.push_back(ProjectTx(tx)); out.pushKV("transactions", txs); return out; }
 static UniValue ProjectTransactionMerkle(const ParsedBlock& parsed) {
     bool mutated = false;
@@ -601,17 +784,23 @@ public:
         const bool project_sprout_raw = request.exists("projectSproutRaw");
         const bool project_sapling_raw = request.exists("projectSaplingRaw");
         const bool observe_transaction_merkle = request.exists("observeTransactionMerkle");
+        const bool signature_digest_contexts = request.exists("signatureDigestContexts");
         std::set<std::string> expected = {"command", "rawBlock", "schemaVersion"};
         if (project_header) expected.insert("projectHeader");
         if (project_sprout_raw) expected.insert("projectSproutRaw");
         if (project_sapling_raw) expected.insert("projectSaplingRaw");
         if (observe_transaction_merkle) expected.insert("observeTransactionMerkle");
+        if (signature_digest_contexts) expected.insert("signatureDigestContexts");
         RequireKeys(request, expected);
         const bool include_header = project_header && Bool(Field(request, "projectHeader"), "projectHeader");
         const bool include_sprout_raw = project_sprout_raw && Bool(Field(request, "projectSproutRaw"), "projectSproutRaw");
         const bool include_sapling_raw = project_sapling_raw && Bool(Field(request, "projectSaplingRaw"), "projectSaplingRaw");
         const bool include_transaction_merkle = observe_transaction_merkle &&
             Bool(Field(request, "observeTransactionMerkle"), "observeTransactionMerkle");
+        if (signature_digest_contexts &&
+            (!Field(request, "signatureDigestContexts").isArray() ||
+             Field(request, "signatureDigestContexts").size() > kMaxSignatureDigestContexts))
+            throw WireError("signatureDigestContexts must be a bounded array");
         current = ParseBlock(Field(request, "rawBlock")); cached = true;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
@@ -619,6 +808,14 @@ public:
         if (include_sprout_raw) out.pushKV("rawSproutTransactions", ProjectRawSproutTransactions(current));
         if (include_sapling_raw) out.pushKV("rawSaplingTransactions", ProjectRawSaplingTransactions(current));
         if (include_transaction_merkle) out.pushKV("transactionMerkle", ProjectTransactionMerkle(current));
+        if (signature_digest_contexts) {
+            UniValue observations(UniValue::VARR);
+            const UniValue& contexts = Field(request, "signatureDigestContexts");
+            for (size_t i = 0; i < contexts.size(); ++i)
+                observations.push_back(ObserveSignatureDigest(current, contexts[i]));
+            out.pushKV("signatureDigestAuthority", SignatureDigestAuthority());
+            out.pushKV("signatureDigests", observations);
+        }
         return out;
     }
     UniValue Execute(const UniValue& request) {

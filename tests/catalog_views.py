@@ -1041,6 +1041,25 @@ class CatalogViews(unittest.TestCase):
         self.assertIn({"rule": "rule:sprout:bctv14-wire", "kind": "semantic", "status": "resolved"},
                       v3["depends_on"])
 
+    def test_zip143_is_a_historical_digest_not_later_format_admission(self) -> None:
+        names = {operation["id"] for operation in self.catalog["operations"]
+                 if operation["rule"] == "rule:transaction:v3-signature-digest"}
+        self.assertEqual(names, {
+            "operation:primitives:personalized-blake2b256", "operation:transaction:v3-signature-digest",
+            "operation:transaction:v3-signature-original-fields", "operation:validation:v3-signing-context",
+            "operation:transaction:v3-signature-digest-staged",
+        })
+        for era in ("Overwinter", "Sapling", "NU6.3", "NU7"):
+            with self.subTest(era=era):
+                scope = catalog.view(self.catalog, upgrade=era)
+                operations = {operation["id"]: operation for operation in scope["operations"]}
+                scenarios = {scenario["id"] for scenario in scope["scenarios"]}
+                self.assertEqual(names & operations.keys(), names if era == "Overwinter" else set())
+                self.assertEqual("scenario:historical-v3-signature-digest" in scenarios, era == "Overwinter")
+                if era == "Overwinter":
+                    self.assertTrue(all(operations[name]["transaction_formats"] == [3] for name in names))
+                    self.assertIn("operation:transaction:historical-version-format", operations)
+
     def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
             root = Path(directory)
@@ -1135,6 +1154,7 @@ class CatalogViews(unittest.TestCase):
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component",
             "historical-legacy-identity",
+            "historical-v3-signature-digest",
         }
         gates = set()
         for scenario in self.catalog["scenarios"]:

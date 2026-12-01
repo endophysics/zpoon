@@ -51,6 +51,7 @@ class ObservationControls(unittest.TestCase):
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component",
             "historical-legacy-identity",
+            "historical-v3-signature-digest",
         }, set(CONTROL_GATES))
 
     def test_original_identity_is_checked_not_rebound(self):
