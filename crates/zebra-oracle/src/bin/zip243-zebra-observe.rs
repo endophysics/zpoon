@@ -6,6 +6,7 @@
 //! raw_lowercase_hex,"amount": i64}}`. No request carries an expected digest.
 //! Every response echoes its request. A digest is returned only after Zebra's
 //! typed reader serializes exactly the supplied source transaction bytes.
+//! Zebra's no-input signing context is ALL-only; other raw types are refused.
 
 use std::{
     io::{self, Cursor, Read, Write},
@@ -201,6 +202,11 @@ fn observe_digest(request: &Request, transaction: &Transaction) -> std::result::
         .map_err(|_| Refusal::new("context", "branch-id"))?;
     let raw_hash_type = u8::try_from(request.raw_hash_type)
         .map_err(|_| Refusal::new("context", "raw-hash-type-word"))?;
+    // Both Zebra entry points map a missing transparent target to
+    // SignableInput::Shielded, which uses ALL regardless of the supplied byte.
+    if matches!(&request.target, Target::None) && raw_hash_type != 0x01 {
+        return Err(Refusal::new("context", "no-input-hash-type"));
+    }
     let (previous_outputs, signing_input) = signing_context(transaction, &request.target)?;
 
     let digest = match canonical_hash_type(raw_hash_type) {

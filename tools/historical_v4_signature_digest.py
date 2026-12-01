@@ -29,6 +29,7 @@ FAMILIES = {
     "v4-signed-spent-amounts",
     "v4-included-fields", "v4-excluded-signatures", "v4-joinsplits", "v4-scripts",
     "v4-transaction-wide", "v4-source-context", "v4-epochs", "v4-portable-vectors",
+    fixed.RAW_NO_INPUT_FAMILY,
     "v4-staged-transcripts", "v4-zcashd-signaturehash", "v4-zebra-typed-reader",
     "v4-native-domain-refusals", "v4-wire-context-resource-refusals",
     "v4-isolated-comparison-controls", "v4-provider-protocol-refusals",
@@ -182,6 +183,16 @@ def _isolated_controls(lean: Json, zcashd: Json, zebra: Json) -> list[Json]:
         controls.append(_changed_observation(f"{name}-source-acceptance", validate_native_digest,
             row["observation"], row["expected"], (flag,), lambda value: not value, case=row["case"]))
     return controls
+
+
+def _no_input_normalization_control(raw_case: Json, zebra_all: Json) -> Json:
+    request = {"id": raw_case["id"], "tx": raw_case["tx"].hex(), **raw_case["context"]}
+    # Test the success comparator too: even with identical source and
+    # requested context, reporting the ALL digest cannot qualify.
+    expected = _expect_native({**raw_case, "zebraPolicy": None}, request, "zebra")
+    return _changed_observation(
+        "zebra-no-input-normalized-all-digest", validate_native_digest, expected, expected,
+        ("digest",), lambda _: zebra_all["observation"]["digest"], case=raw_case["id"])
 
 
 _SLOT = {"prevouts": 8, "sequence": 40, "outputs": 72, "joinSplits": 104,
@@ -360,6 +371,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     all_case = next(case for case in canonical if case["context"]["rawHashType"] == 1)
     anchor = all_case["id"]
     isolated = _isolated_controls(compared[anchor], zcashd_by_case[anchor], zebra_by_case[anchor])
+    raw_none = next(case for case in cases if case["id"] == "v4-raw-no-input-with-transparent-inputs-02")
+    isolated.append(_no_input_normalization_control(raw_none,
+        zebra_by_case["v4-transaction-wide-with-transparent-inputs"]))
     protocols, parameters, false = _provider_controls(root, output, worker, backend, all_case, commands, artifacts)
     wrong = _wrong_constructions(cases, compared)
     require(len([row for row in zebra_rows if row["case"].startswith("zip243-portable-")

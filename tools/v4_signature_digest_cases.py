@@ -40,6 +40,7 @@ PORTABLE_VECTOR = Path("fixtures/zip243/zip_0243_edge_cases.json")
 PORTABLE_VECTOR_SHA256 = "e03bab5d7b61f25c508734bb4e449948048b81c7e8c4d7fda5b1eef8cd0a5bb5"
 PORTABLE_UPSTREAM_BASE = "78321beacb0e0477e33cd002b56585a107c2708c"
 PORTABLE_FAMILY = "v4-portable-vectors"
+RAW_NO_INPUT_FAMILY = "v4-raw-no-input-hash-types"
 PERSONALIZATIONS = {
     "prevouts": b"ZcashPrevoutHash",
     "sequence": b"ZcashSequencHash",
@@ -51,9 +52,8 @@ PERSONALIZATIONS = {
 FINAL_PREFIX = b"ZcashSigHash"
 COMPONENT_ORDER = tuple(PERSONALIZATIONS)
 
-# Native policies are attached only to a case with a representation-domain
-# refusal. Zebra's selected raw API accepts every low-byte SIGHASH value and
-# refuses only a word wider than that API's raw-byte parameter.
+# Keep wider raw contexts visible when Zebra's typed reader or signing API
+# cannot represent them. Its raw byte path requires a transparent target.
 FAMILY_METADATA: Json = {
     "zebra-zip243-literal": {"domain": "ordinary"},
     PORTABLE_FAMILY: {"domain": "ordinary"},
@@ -70,6 +70,7 @@ FAMILY_METADATA: Json = {
     "v4-joinsplits": {"domain": "ordinary"},
     "v4-scripts": {"domain": "ordinary"},
     "v4-transaction-wide": {"domain": "ordinary"},
+    RAW_NO_INPUT_FAMILY: {"domain": "broad-raw", "zebra": "all-only-without-target"},
     "v4-source-context": {"domain": "ordinary"},
     "v4-epochs": {"domain": "ordinary"},
     "v4-published-source-discrepancy": {"domain": "native-negative", "zebra": "branch-refusal"},
@@ -634,15 +635,16 @@ def _policy(raw: bytes, context: Json) -> tuple[Json | None, Json | None]:
     tx = parse_transaction(raw)
     raw_type = context["rawHashType"]
     target = context["target"]
-    zebra: Json | None = None
+    balance = int.from_bytes(tx.balance, "little", signed=True)
+    if abs(balance) > MAX_MONEY or (balance != 0 and not tx.spends and not tx.sapling_outputs):
+        return {"kind": "source", "code": "transaction-parse"}, None
     if raw_type > 0xFF:
-        zebra = {"kind": "context", "code": "raw-hash-type-word"}
-    elif target["kind"] == "transparent" and not 0 <= target["amount"] <= MAX_MONEY:
-        zebra = {"kind": "context", "code": "amount-range"}
-    elif (not tx.spends and not tx.sapling_outputs and int.from_bytes(tx.balance, "little", signed=True) != 0) or (
-            abs(int.from_bytes(tx.balance, "little", signed=True)) > MAX_MONEY):
-        zebra = {"kind": "source", "code": "transaction-parse"}
-    return zebra, None
+        return {"kind": "context", "code": "raw-hash-type-word"}, None
+    if target["kind"] == "none" and raw_type != 1:
+        return {"kind": "context", "code": "no-input-hash-type"}, None
+    if target["kind"] == "transparent" and not 0 <= target["amount"] <= MAX_MONEY:
+        return {"kind": "context", "code": "amount-range"}, None
+    return None, None
 
 
 def _case(identifier: str, family: str, raw: bytes, context: Json, *, provenance: Json,
@@ -852,10 +854,22 @@ def _transaction_wide_cases(root: Path, header: bytes) -> list[Json]:
     no_inputs = _portable_transaction(root, inputs=[], balance=1)
     rows = (("v4-transaction-wide-with-transparent-inputs", with_inputs),
             ("v4-transaction-wide-without-transparent-inputs", no_inputs))
-    return [_case(identifier, "v4-transaction-wide", raw, no_input(0x76B809BB, 1), header=header,
-                  provenance={"kind": "synthetic-v4-transaction-wide-source-slices", "sourceVectors": parts["sourceVectors"],
-                              "purpose": "no-input digest is independent of transparent script and amount context"})
-            for identifier, raw in rows]
+    ordinary = [_case(identifier, "v4-transaction-wide", raw, no_input(0x76B809BB, 1), header=header,
+                      provenance={"kind": "synthetic-v4-transaction-wide-source-slices",
+                                  "sourceVectors": parts["sourceVectors"],
+                                  "purpose": "no-input digest is independent of transparent script and amount context"})
+                for identifier, raw in rows]
+    directed = (
+        ("with-transparent-inputs", with_inputs, (0x02, 0x03, 0x41, 0x81, 0x82, 0x83, 0x101)),
+        ("without-transparent-inputs", no_inputs, (0x02, 0x41)),
+    )
+    return [*ordinary, *(
+        _case(f"v4-raw-no-input-{body}-{word:02x}", RAW_NO_INPUT_FAMILY, raw,
+              no_input(0x76B809BB, word), header=header,
+              provenance={"kind": "synthetic-v4-raw-no-input-source-slices", "sourceVectors": parts["sourceVectors"],
+                          "purpose": "keep the requested hash type without selecting a transparent input"})
+        for body, raw, words in directed for word in words
+    )]
 
 
 def _context_cases(root: Path, header: bytes) -> list[Json]:
@@ -1089,6 +1103,15 @@ def static_check(root: Path) -> None:
     sweep = [item for item in cases if item["family"] == "v4-raw-hash-types"]
     if {item["context"]["rawHashType"] for item in sweep} != set(range(256)):
         _fail("raw hash-type byte sweep is incomplete")
+    no_input_coverage = {
+        (bool(parse_transaction(item["tx"]).inputs), item["context"]["rawHashType"])
+        for item in cases if item["family"] == RAW_NO_INPUT_FAMILY and item["context"]["target"] == {"kind": "none"}
+    }
+    if no_input_coverage != {
+        (True, 0x02), (True, 0x03), (True, 0x41), (True, 0x81), (True, 0x82), (True, 0x83), (True, 0x101),
+        (False, 0x02), (False, 0x41),
+    }:
+        _fail("directed no-input hash types or transparent source coverage differs")
     if not all(reference(item["tx"], item["context"])["digest"] == item["expected"]["digest"] for item in cases):
         _fail("stored ZIP 243 reference result is not reproducible")
     if any(item["literalDigest"] != item["expected"]["digest"] for item in cases if item["literalDigest"] is not None):

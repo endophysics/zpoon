@@ -422,10 +422,15 @@ an explicit premise, not a result of judging response association.
 The pre-Canopy zcashd `SignatureHash` observer preserves a raw 32-bit hash
 word and signed `CAmount`; `NOT_AN_INPUT` is a distinct sentinel. The pinned
 Zebra reader requires exact typed V4 reserialization and a registered branch.
-It uses `Transaction::sighash` for canonical modes and `sighash_v4_raw` for
-other byte tags, refuses upper words and out-of-range nonnegative amounts,
-and observes no target using `None`. Its V4 sighash shares librustzcash;
-wrappers around that implementation do not count as separate authorities.
+For a transparent target it uses `Transaction::sighash` for canonical modes
+and `sighash_v4_raw` for other byte tags. It refuses words wider than one
+byte and amounts outside Zebra's nonnegative range. With no target, Zebra's
+authorization API uses ALL regardless of the supplied byte, so the observer
+requires raw type `0x01` exactly. After an exact source round trip it reports
+other byte tags as `context/no-input-hash-type` and upper words as
+`context/raw-hash-type-word`, without returning a digest. Lean and the
+zcashd raw helper retain the broader domain. Zebra's V4 sighash shares
+librustzcash; wrappers around it do not count as separate authorities.
 
 The process gate runs the original pinned vectors, independent raw-parser
 transcripts, portable vectors, native observations, and live reply controls.

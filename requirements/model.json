@@ -7324,6 +7324,7 @@
         "v4-provider-protocol-refusals",
         "v4-published-source-discrepancy",
         "v4-raw-hash-types",
+        "v4-raw-no-input-hash-types",
         "v4-sapling-structure",
         "v4-scripts",
         "v4-signed-balance",
@@ -7339,7 +7340,7 @@
         "v4-zebra-typed-reader",
         "zebra-zip243-literal"
       ],
-      "expected": "Run exact-source ZIP 243 Lean/Rust transcripts against the independent parser, every selected Zebra literal and the separate portable export. Compare original serialization and context before accepting pre-Canopy zcashd and later pinned Zebra results; count typed capability/refusals separately. Compile local context and fixed construction witnesses. Exercise real comparisons with isolated corruptions, well-associated false hashes and invalid reply transport. No authorization verdict or admission is credited.",
+      "expected": "Run exact-source ZIP 243 Lean/Rust transcripts against the independent parser, every selected Zebra literal and the separate portable export. Compare original serialization and context before accepting pre-Canopy zcashd and later pinned Zebra results; count typed capability/refusals separately, including non-ALL raw no-input contexts. Compile local context and fixed construction witnesses. Exercise real comparisons with isolated corruptions, well-associated false hashes and invalid reply transport. No authorization verdict or admission is credited.",
       "anchors": [
         {
           "path": "tools/historical_v4_signature_digest.py",
