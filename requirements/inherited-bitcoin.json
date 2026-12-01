@@ -32,10 +32,10 @@
       "item_id": "IBR-DUPLICATES",
       "family": "duplicate inputs and duplicate transaction identity handling",
       "disposition": "modified",
-      "consensus_scope": "Duplicate transaction hashes are checked with Merkle-root validity to mitigate inherited malleability. The per-transaction spend-conflicts check separates shielded nullifier namespaces; retained-state conflicts require contextual checks.",
+      "consensus_scope": "Pinned Zebra's merkle_root_validity first compares the ordered transaction Merkle root, then rejects any repeated transaction ID before later network-upgrade checks. That duplicate-ID policy is distinct from both the historical zcashd final-real-pair mutation flag and transparent or shielded spend-conflict checks.",
       "code_locations": [
         {"path": "vendor/zebra/zebra-consensus/src/block/check.rs", "symbol": "merkle_root_validity"},
-        {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "Root"},
+        {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "pub struct Root"},
         {"path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "pub fn spend_conflicts"},
         {"path": "vendor/zebra/zebra-consensus/src/transaction.rs", "symbol": "fn check_transaction_invariants"}
       ]
@@ -101,10 +101,13 @@
       "item_id": "IBR-BLOCK-MERKLE",
       "family": "block structure and Merkle checks",
       "disposition": "modified",
-      "consensus_scope": "The transaction Merkle tree is inherited, while header commitments change with network upgrade and later include Zcash-specific history/auth-data commitments.",
+      "consensus_scope": "The inherited transaction tree reduces ordered IDs by SHA-256d pairs, duplicating only an unpaired final node. Its root operation is distinct from the pinned historical zcashd final-real-pair mutation observation and Zebra's separate duplicate-ID policy; later Zcash header commitments, note trees, history, and authorization-data trees remain outside this item.",
       "code_locations": [
         {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "pub struct Root"},
-        {"path": "vendor/zebra/zebra-chain/src/block/commitment.rs", "symbol": "Commitment::from_bytes"}
+        {"path": "vendor/zebra/zebra-chain/src/block/commitment.rs", "symbol": "Commitment::from_bytes"},
+        {"path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "symbol": "fn reduce_merkle_root"},
+        {"path": "crates/historical-native/eras/legacy_era_adapter.cpp", "symbol": "static UniValue ProjectTransactionMerkle"},
+        {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn transaction_merkle_and_mutation"}
       ]
     },
     {

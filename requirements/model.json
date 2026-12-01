@@ -519,7 +519,35 @@
     {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-no-ironwood-before-nu63","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceTransaction"],"executable_predicates":[]},
     {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-version-header-projection","role":"representation_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.Protocol.decodeTransactionProjection"]},
     {"operation":"operation:transaction:context-timing","claim":"claim:transaction:context-timing-acceptance","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Context.TimingAccepted"],"executable_predicates":["Zcash.Transaction.Context.checkTiming"]},
-    {"operation":"operation:transaction:context-timing","claim":"claim:transaction:context-timing-acceptance","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Context.TimingAccepted"],"executable_predicates":["Zcash.Transaction.Context.checkTiming"]}
+    {"operation":"operation:transaction:context-timing","claim":"claim:transaction:context-timing-acceptance","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Context.TimingAccepted"],"executable_predicates":["Zcash.Transaction.Context.checkTiming"]},
+    {"operation":"operation:transaction:pre-v5-identity","claim":"claim:transaction:pre-v5-exact-identity","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Identity.PreV5.ExactIdentity"],"executable_predicates":["Zcash.Transaction.Identity.PreV5.decodeExact"]},
+    {"operation":"operation:transaction:pre-v5-identity","claim":"claim:transaction:pre-v5-exact-identity","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Identity.PreV5.ExactIdentity"],"executable_predicates":["Zcash.Transaction.Identity.PreV5.decodeExact"]},
+    {"operation":"operation:transaction:pre-v5-identity","claim":"claim:transaction:pre-v5-identity","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Identity.PreV5.Identity"],"executable_predicates":["Zcash.Transaction.Identity.PreV5.identify"]},
+    {"operation":"operation:transaction:pre-v5-identity","claim":"claim:transaction:pre-v5-identity","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Identity.PreV5.Identity"],"executable_predicates":["Zcash.Transaction.Identity.PreV5.identify"]},
+    {"operation":"operation:transaction:pre-v5-identity","claim":"claim:transaction:pre-v5-identity-wire","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Transaction.Identity.PreV5.identify"]},
+    {"operation":"operation:primitives:sha256-batch","claim":"claim:primitives:sha256-batch-check","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Sha256.Batch.Checked"],"executable_predicates":["Zcash.Primitives.Sha256.Batch.check"]},
+    {"operation":"operation:primitives:sha256-batch","claim":"claim:primitives:sha256-batch-check","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Sha256.Batch.Checked"],"executable_predicates":["Zcash.Primitives.Sha256.Batch.check"]},
+    {"operation":"operation:primitives:sha256-batch","claim":"claim:primitives:sha256-batch-truthful","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Sha256.Batch.Truthful"],"executable_predicates":["Zcash.Primitives.Sha256.Batch.runDouble"]},
+    {"operation":"operation:primitives:sha256-batch","claim":"claim:primitives:sha256-batch-ideal","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Primitives.Sha256.Batch.runDouble"]},
+    {"operation":"operation:commitments:historical-transaction-merkle-root","claim":"claim:commitments:transaction-merkle-parent-input","role":"representation_property","direction":"none","source_predicates":["Zcash.Commitments.TransactionMerkle.ParentInput"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.parentInput"]},
+    {"operation":"operation:commitments:historical-transaction-merkle-root","claim":"claim:commitments:transaction-merkle-root","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.TransactionMerkle.TreeSpec"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.reduce"]},
+    {"operation":"operation:commitments:historical-transaction-merkle-root","claim":"claim:commitments:transaction-merkle-root","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.TransactionMerkle.TreeSpec"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.reduce"]},
+    {"operation":"operation:commitments:historical-transaction-merkle-root","claim":"claim:commitments:transaction-merkle-round-shrinks","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Commitments.TransactionMerkle.round"]},
+    {"operation":"operation:commitments:historical-tail-mutation","claim":"claim:commitments:historical-tail-mutation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.TransactionMerkle.LegacyTailMutation"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.mutationAt"]},
+    {"operation":"operation:commitments:historical-tail-mutation","claim":"claim:commitments:historical-tail-mutation","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.TransactionMerkle.LegacyTailMutation"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.mutationAt"]},
+    {"operation":"operation:commitments:historical-tail-mutation","claim":"claim:commitments:historical-tail-mutation-tree","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.TransactionMerkle.LegacyTailMutationOccurs"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.reduce"]},
+    {"operation":"operation:commitments:historical-tail-mutation","claim":"claim:commitments:historical-tail-mutation-tree","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.TransactionMerkle.LegacyTailMutationOccurs"],"executable_predicates":["Zcash.Commitments.TransactionMerkle.reduce"]},
+    {"operation":"operation:commitments:transaction-id-uniqueness","claim":"claim:commitments:transaction-id-uniqueness","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Commitments.TransactionMerkle.duplicateIds"]},
+    {"operation":"operation:commitments:transaction-id-uniqueness","claim":"claim:commitments:supported-pre-v5-duplicate-ids","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-block-identity","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":["Zcash.Block.Supported.Identity.decodeExact"]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-block-identity","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":["Zcash.Block.Supported.Identity.decodeExact"]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-header-match","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-leaf-count","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-indexed-identity","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-header-wire","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-staged-completion","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Sha256.Batch.Truthful"],"executable_predicates":["Zcash.Block.Supported.Identity.decodeBatchesM"]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-dto-identity","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SupportedIdentity.Source"],"executable_predicates":[]},
+    {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-header-primitive-portion","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SupportedIdentity.Source"],"executable_predicates":[]}
   ],
   "sources": [
     {
@@ -1721,12 +1749,61 @@
       "incomplete_reason": "Whole transaction and field-element canonicality remain unresolved."
     },
     {
+      "id": "rule:transaction:pre-v5-identity",
+      "owner": "Zcash.Transaction.Identity.PreV5", "domain": "transaction", "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "source_refs": ["source:protocol:txnidentifiers"],
+      "depends_on": [
+        {"rule": "rule:transaction:supported-wire", "kind": "semantic", "status": "resolved"},
+        {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}
+      ],
+      "spec": ["Zcash.Transaction.Identity.PreV5.Identity", "Zcash.Transaction.Identity.PreV5.ExactIdentity", "Zcash.Primitives.Sha256.Batch.Checked", "Zcash.Primitives.Sha256.Batch.Truthful"],
+      "exec": ["Zcash.Transaction.Identity.PreV5.identify", "Zcash.Transaction.Identity.PreV5.decodeExact", "Zcash.Primitives.Sha256.Batch.check", "Zcash.Primitives.Sha256.Batch.runDouble"],
+      "claims": [
+        {"id": "claim:transaction:pre-v5-exact-identity", "declaration": "Zcash.Transaction.Identity.PreV5.decodeExact_iff", "kind": "equivalence", "subject": "exact bounded pre-V5 transaction identity", "scope": "One complete framed V1/effective-V2/V3/V4 transaction cursor and its exact source bytes under the supplied single-SHA interpretation."},
+        {"id": "claim:transaction:pre-v5-identity", "declaration": "Zcash.Transaction.Identity.PreV5.identify_iff", "kind": "equivalence", "subject": "two-stage transaction identity under the supplied single-SHA interpretation", "scope": "Any exact byte message; the pre-V5 framing operation is the caller that selects transaction bytes."},
+        {"id": "claim:transaction:pre-v5-identity-wire", "declaration": "Zcash.Transaction.Identity.PreV5.identify_wire", "kind": "property", "subject": "raw second-digest bytes are interpreted in Hash32 wire order", "scope": "The result of the second supplied single-SHA application only; no display-endian conversion or hash implementation theorem.", "properties": ["wire-digest-interpretation"]},
+        {"id": "claim:primitives:sha256-batch-check", "declaration": "Zcash.Primitives.Sha256.Batch.check_iff", "kind": "equivalence", "subject": "checked occurrence-tagged batch replies", "scope": "Finite planned request/reply exchange with exact occurrence association and reply width; no cryptographic truth premise is discharged."},
+        {"id": "claim:primitives:sha256-batch-truthful", "declaration": "Zcash.Primitives.Sha256.Batch.runDouble_truthful", "kind": "executable-refinement", "subject": "two planned SHA requests under explicit truthful replies", "scope": "Within the finite request limit and only assuming each reply satisfies Truthful for its exact input; failure and availability remain operational."},
+        {"id": "claim:primitives:sha256-batch-ideal", "declaration": "Zcash.Primitives.Sha256.Batch.runDouble_ideal", "kind": "property", "subject": "ideal finite completion of the planned two-round exchange", "scope": "The ideal finite exchange used by the executable model, not an external backend execution.", "properties": ["ideal-batch-completion"]}
+      ],
+      "native_premises": ["Each externally supplied batch reply is truthful for its exact one-round input under the supplied SHA-256 interpretation.", "Checked request association, transport decoding, and reply width do not establish FIPS 180-4 or backend implementation correctness."],
+      "scenarios": ["scenario:historical-legacy-identity"],
+      "incomplete_reason": "Scoped to complete framed V1/effective-V2/V3/V4 transaction bytes and a supplied single-SHA interpretation. V5/V6, signature hashes, native parser fidelity, cryptographic implementation correctness, and transaction admission remain separate."
+    },
+    {
       "id": "rule:inherited:block-merkle",
-      "owner": "Zcash.Commitments", "domain": "commitments", "upgrades": ["all"],
-      "source_refs": ["source:inherited:ibr-block-merkle:0", "source:inherited:ibr-block-merkle:1"],
-      "depends_on": [{"rule": "rule:commitments:merkle-and-history", "kind": "semantic", "status": "unresolved", "rationale": "Full block commitment composition remains unresolved."}],
-      "spec": [], "exec": [], "claims": [], "native_premises": ["Tree primitives are native assumptions."], "scenarios": ["scenario:canopy-handoff"],
-      "incomplete_reason": "No complete block commitment validation is registered."
+      "owner": "Zcash.Commitments.TransactionMerkle", "domain": "commitments", "upgrades": ["all"],
+      "source_refs": ["source:protocol:txnidentifiers", "source:protocol:blockheader", "source:inherited:ibr-block-merkle:0", "source:inherited:ibr-block-merkle:2", "source:inherited:ibr-block-merkle:3", "source:inherited:ibr-block-merkle:4", "source:inherited:ibr-duplicates:0"],
+      "depends_on": [
+        {"rule": "rule:transaction:pre-v5-identity", "kind": "semantic", "status": "resolved"},
+        {"rule": "rule:encoding:supported-block-framing", "kind": "semantic", "status": "resolved"},
+        {"rule": "rule:header:raw-wire", "kind": "semantic", "status": "resolved"},
+        {"rule": "rule:inherited:duplicates", "kind": "semantic", "status": "resolved"},
+        {"rule": "rule:commitments:merkle-and-history", "kind": "semantic", "status": "unresolved", "rationale": "The all-era note, history, and authorization commitment composition remains unresolved and is not supplied by this transaction-tree component."}
+      ],
+      "spec": ["Zcash.Commitments.TransactionMerkle.TreeSpec", "Zcash.Commitments.TransactionMerkle.LegacyTailMutation", "Zcash.Commitments.TransactionMerkle.LegacyTailMutationOccurs", "Zcash.Commitments.TransactionMerkle.Result", "Zcash.Block.Supported.Identity.Source", "Zcash.Block.Supported.Identity.Result", "Zcash.Validation.Historical.SupportedIdentity.Source", "Zcash.Validation.Historical.SupportedIdentity.SourceHeaderPrimitiveMerklePortion"],
+      "exec": ["Zcash.Commitments.TransactionMerkle.reduce", "Zcash.Commitments.TransactionMerkle.mutationAt", "Zcash.Commitments.TransactionMerkle.duplicateIds", "Zcash.Block.Supported.Identity.decodeExact", "Zcash.Block.Supported.Identity.decodeBatchesM", "Zcash.Validation.Historical.SupportedIdentity.withSupportedMerkle"],
+      "claims": [
+        {"id": "claim:commitments:transaction-merkle-parent-input", "declaration": "Zcash.Commitments.TransactionMerkle.parentInput_eq_ParentInput", "kind": "property", "subject": "ordered 64-byte parent preimage", "scope": "Exactly two Hash32 values in left/right tree order, serialized in wire order before the parent double-SHA.", "properties": ["ordered-64-byte-parent-preimage"]},
+        {"id": "claim:commitments:transaction-merkle-root", "declaration": "Zcash.Commitments.TransactionMerkle.reduce_iff", "kind": "equivalence", "subject": "ordered transaction Merkle root and mutation result", "scope": "Finite ordered identity list and supplied SHA interpretation, including the explicit empty and singleton TreeSpec outcomes."},
+        {"id": "claim:commitments:transaction-merkle-round-shrinks", "declaration": "Zcash.Commitments.TransactionMerkle.round_shrinks", "kind": "property", "subject": "non-singleton tree-round decrease", "scope": "A nonempty level with at least two nodes; it does not itself establish a root or block validity.", "properties": ["structural-round-decrease"]},
+        {"id": "claim:commitments:historical-tail-mutation", "declaration": "Zcash.Commitments.TransactionMerkle.mutationAt_iff", "kind": "equivalence", "subject": "equal final real pair at one reduction level", "scope": "One ordered level only: odd padding and equal earlier sibling pairs are excluded from this historical event."},
+        {"id": "claim:commitments:historical-tail-mutation-tree", "declaration": "Zcash.Commitments.TransactionMerkle.reduce_mutated_iff", "kind": "equivalence", "subject": "historical final-real-pair event in the reduced tree", "scope": "The reported flag is true exactly when the event occurs at some real computed level under the supplied SHA interpretation."},
+        {"id": "claim:commitments:transaction-id-uniqueness", "declaration": "Zcash.Commitments.TransactionMerkle.duplicateIds_iff_not_nodup", "kind": "property", "subject": "duplicate transaction identity observation", "scope": "A finite ordered list of already-derived identities; it says neither that duplicates imply the tail event nor that the tail event implies duplicates.", "properties": ["duplicate-id-classification"]},
+        {"id": "claim:commitments:supported-pre-v5-duplicate-ids", "declaration": "Zcash.Block.Supported.Identity.Source.duplicateIds_iff", "kind": "property", "subject": "independent supported-block duplicate-ID observation", "scope": "A Source-derived supported block result with independently framed and identified leaves; no Zebra rejection or full admission conclusion.", "properties": ["independent-duplicate-observation"]},
+        {"id": "claim:commitments:supported-pre-v5-block-identity", "declaration": "Zcash.Block.Supported.Identity.decodeExact_iff", "kind": "equivalence", "subject": "complete supported block identity/tree projection", "scope": "One exact original V1/effective-V2/V3/V4 block cursor under the supplied SHA interpretation; no proof, PoW, or contextual validation."},
+        {"id": "claim:commitments:supported-pre-v5-header-match", "declaration": "Zcash.Block.Supported.Identity.matchesHeader_iff", "kind": "property", "subject": "decoded transaction root versus decoded header root", "scope": "A Source-derived block result only; this Boolean comparison is not full header or block acceptance.", "properties": ["header-transaction-root-comparison"]},
+        {"id": "claim:commitments:supported-pre-v5-leaf-count", "declaration": "Zcash.Block.Supported.Identity.Source.length", "kind": "property", "subject": "one identity leaf per framed transaction", "scope": "The original supported block framing relation, preserving its transaction occurrence order.", "properties": ["transaction-leaf-cardinality"]},
+        {"id": "claim:commitments:supported-pre-v5-indexed-identity", "declaration": "Zcash.Block.Supported.Identity.Source.transaction_at", "kind": "property", "subject": "indexed original transaction interval identity", "scope": "Each index present in the source framed transaction list; no caller-selected transaction extent or ID is accepted.", "properties": ["indexed-original-byte-identity"]},
+        {"id": "claim:commitments:supported-pre-v5-header-wire", "declaration": "Zcash.Block.Supported.Identity.matchesHeader_wire_iff", "kind": "property", "subject": "computed root's wire bytes versus the original 32-byte header field", "scope": "Exact source framing at any bounded cursor start; no header acceptance claim.", "properties": ["header-wire-root-match"]},
+        {"id": "claim:commitments:supported-pre-v5-staged-completion", "declaration": "Zcash.Block.Supported.Identity.decodeBatches_truthful", "kind": "executable-refinement", "subject": "original supported payload staged hashing completion", "scope": "Successful supported framing, per-message operational bound, and truthful single-SHA replies imply the same result as pure composition; transport process availability is not proved."},
+        {"id": "claim:commitments:supported-pre-v5-dto-identity", "declaration": "Zcash.Validation.Historical.SupportedIdentity.Source.transaction_dto", "kind": "property", "subject": "an indexed historical DTO and ordered leaf share the same exact preimage identity", "scope": "Combined supported-byte source projection with independently supplied raw and header callbacks; no native parse fidelity premise.", "properties": ["dto-ordered-identity-binding"]},
+        {"id": "claim:commitments:supported-pre-v5-header-primitive-portion", "declaration": "Zcash.Validation.Historical.SupportedIdentity.withSupportedMerkle_portion_from_source", "kind": "property", "subject": "the Merkle part of the opt-in historical header primitive", "scope": "A supported source result matching the header with no historical mutation, and separately observed receipt fields. No native aggregate agreement, Equihash, target, PoW, or sigops conclusion.", "properties": ["scoped-header-primitive-portion"]}
+      ],
+      "native_premises": ["The selected historical zcashd archive is pinned at 0512e9eb00f97172346e0fac854625d59771e4f7 with archive SHA-256 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f; its observation is a component authority locator, not an all-consensus result.", "The narrow SHA backend retains the explicit truthful-reply and SHA implementation assumptions from rule:transaction:pre-v5-identity.", "HistoricalPrimitives.merkle remains a global/all-era native primitive boundary and is not made the pre-V5 transaction-tree oracle."],
+      "scenarios": ["scenario:historical-legacy-identity", "scenario:canopy-handoff"],
+      "discrepancies": ["discrepancy:historical-transaction-merkle-authority"],
+      "incomplete_reason": "Implemented only for original supported V1/effective-V2/V3/V4 framing, supplied SHA interpretation, ordered transaction-ID reduction, historical tail mutation, separate duplicate-ID observation, and header-root comparison. It does not complete all-era block commitments, empty-block admission, note/history/authorization trees, proof verification, PoW, native admission, or accepted ancestry."
     },
     {
       "id": "rule:inherited:pow-difficulty-work",
@@ -3628,6 +3705,63 @@
         {"container": "source:zip:zip-0207-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0207.rst", "line_start": 210, "line_end": 238, "locator": "atlas/source/zcash-zips-source/zips/zip-0207.rst:210-238", "digest": "618eccf1abe3a521accd4318be72797f2ad66b660013014ebafdd6435be70bf2"}
       ],
       "rules": ["rule:accounting:funding-address-period"]
+    },
+    {
+      "id": "obligation:transaction:pre-v5-identity",
+      "subject": "a pre-V5 transaction identifier is the double-SHA256 digest of the full serialized transaction",
+      "scope": "Original complete V1, effective-V2, V3, and V4 transaction bytes only. The source locator establishes the transaction-ID construction; batch response truth and SHA-256 implementation correctness remain external assumptions.",
+      "support": "partial",
+      "unknown_gaps": ["This does not establish V5/V6 identifiers, signature-hash semantics, native transaction parser fidelity, or consensus admission."],
+      "provisions": [
+        {"container": "source:protocol:txnidentifiers", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14056, "line_end": 14060, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14056-14060", "digest": "29e1401dd2044e637bcbc35504953f6c8215e37b959e4c9866a6f9039b7a3a33"}
+      ],
+      "rules": ["rule:transaction:pre-v5-identity"]
+    },
+    {
+      "id": "obligation:header:transaction-merkle-root",
+      "subject": "the block header commits to the transaction Merkle root",
+      "scope": "Header root field comparison only; it neither proves the tree construction nor admits a block.",
+      "support": "partial",
+      "unknown_gaps": ["Other header fields, proof of work, contextual block validity, and later commitment fields are outside this obligation."],
+      "provisions": [
+        {"container": "source:protocol:blockheader", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14650, "line_end": 14652, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14650-14652", "digest": "c4ee48e62fac568bc765db1414128e40a81bc4104ce7b12c63c41fd07275741c"}
+      ],
+      "rules": ["rule:inherited:block-merkle"]
+    },
+    {
+      "id": "obligation:inherited:transaction-merkle-root",
+      "subject": "the inherited ordered transaction Merkle reducer pairs transaction IDs, hashes each pair with SHA-256d, and pads an odd level by duplicating its final node",
+      "scope": "Pinned Zebra root-reduction implementation and its nonempty FromIterator construction. The source is an implementation locator for the common tree operation, not an all-era consensus or historical zcashd mutation-flag authority.",
+      "support": "partial",
+      "unknown_gaps": ["SHA-256d implementation correctness, empty-block admission, historical mutation semantics, duplicate-ID policy, and whole-block admission are separate."],
+      "provisions": [
+        {"container": "source:inherited:ibr-block-merkle:2", "path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "line_start": 142, "line_end": 147, "locator": "vendor/zebra/zebra-chain/src/block/merkle.rs:142-147", "digest": "b2d73019ce40a29530781b4cfc6f676d45651c4c632c10db39ac12a498c1c97f"},
+        {"container": "source:inherited:ibr-block-merkle:2", "path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "line_start": 165, "line_end": 192, "locator": "vendor/zebra/zebra-chain/src/block/merkle.rs:165-192", "digest": "b69c0b01ae28330307572d89b13484eaf8af597168ce414ba8eaaf9c1d312bc3"},
+        {"container": "source:inherited:ibr-block-merkle:0", "path": "vendor/zebra/zebra-chain/src/block/merkle.rs", "line_start": 242, "line_end": 253, "locator": "vendor/zebra/zebra-chain/src/block/merkle.rs:242-253", "digest": "176b2f5d4a5a37999f108bc4b6ff11d2b266beaa6f794b68915689dd50f6fbda"}
+      ],
+      "rules": ["rule:inherited:block-merkle"]
+    },
+    {
+      "id": "obligation:inherited:historical-tail-mutation",
+      "subject": "the selected historical zcashd CBlock::BuildMerkleTree mutation flag records an equal final real pair, separately from duplicate transaction IDs",
+      "scope": "Pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 archive, observed through the local adapter's actual BuildMerkleTree invocation. The archive SHA-256 is 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f. This is a component authority selection, not a general consensus verdict or a claim about the first-party Rust any-equal-sibling helper.",
+      "support": "partial",
+      "unknown_gaps": ["The archive observation does not prove native parser fidelity, C++ SHA implementation correctness, later block validation, or the equivalence of mutation and duplicate IDs."],
+      "provisions": [
+        {"container": "source:inherited:ibr-block-merkle:3", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "line_start": 548, "line_end": 576, "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:548-576", "digest": "2bf25b9619ff2f1006da750ec8f336bb71412bc328d7ebb9ff7e03c97396d0e7"}
+      ],
+      "rules": ["rule:inherited:block-merkle"]
+    },
+    {
+      "id": "obligation:inherited:transaction-id-uniqueness",
+      "subject": "Zebra rejects a block with duplicate transaction IDs after checking the Merkle root",
+      "scope": "Pinned Zebra merkle_root_validity component ordering only. This duplicate-ID check is separate from historical tail mutation, transparent spend conflicts, and full block validity.",
+      "support": "partial",
+      "unknown_gaps": ["No claim is made that any tree mutation implies duplicates, that duplicate IDs imply the historical tail event, or that this component is full consensus admission."],
+      "provisions": [
+        {"container": "source:inherited:ibr-duplicates:0", "path": "vendor/zebra/zebra-consensus/src/block/check.rs", "line_start": 230, "line_end": 264, "locator": "vendor/zebra/zebra-consensus/src/block/check.rs:230-264", "digest": "954060cfbde79ed46d1c96fa61f86f28ba61c65020ef3ab8a39a78471edba6c6"}
+      ],
+      "rules": ["rule:inherited:block-merkle"]
     }
   ],
   "reviewed_obligations": [
@@ -3751,7 +3885,12 @@
     "obligation:transaction:public-experimental-reservation",
     "obligation:transaction:modern-authorization-family",
     "obligation:zip207:first-halving-height",
-    "obligation:zip207:funding-address-period"
+    "obligation:zip207:funding-address-period",
+    "obligation:transaction:pre-v5-identity",
+    "obligation:header:transaction-merkle-root",
+    "obligation:inherited:transaction-merkle-root",
+    "obligation:inherited:historical-tail-mutation",
+    "obligation:inherited:transaction-id-uniqueness"
   ],
   "operations": [
     {
@@ -5960,9 +6099,117 @@
         {"obligation": "obligation:zip203:expiry-height-encoding", "locator": "atlas/source/zcash-zips-source/zips/zip-0203.rst:49-52"}
       ],
       "unknown_gaps": ["No historical full transaction sequence, complete inherited finality, or mempool policy claim is made."]
+    },
+    {
+      "id": "operation:transaction:pre-v5-identity",
+      "rule": "rule:transaction:pre-v5-identity",
+      "subject": "complete original pre-V5 transaction identity",
+      "revision": "supported-pre-v5-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "A complete bounded V1, effective-V2, V3, or V4 transaction interval selected by the supported framing grammar. Identity is two ordered applications of the supplied single-SHA interpretation; the second raw 32-byte digest is the Hash32 wire value. No caller supplies an ID or digest preimage.",
+      "application_conditions": "The exact transaction frame and source bytes must already be available. This relation does not select activation height, parse V5/V6, calculate a signature hash, or decide transaction validity.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.ExactIdentity"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.identify"}, {"kind": "lean", "declaration": "Zcash.Transaction.Identity.PreV5.decodeExact"}],
+      "claims": ["claim:transaction:pre-v5-exact-identity", "claim:transaction:pre-v5-identity", "claim:transaction:pre-v5-identity-wire"],
+      "support": "implemented",
+      "provisions": [{"obligation": "obligation:transaction:pre-v5-identity", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14056-14060"}],
+      "unknown_gaps": ["SHA-256 interpretation and implementation correctness are explicit external assumptions; this is not native parser evidence or transaction admission."]
+    },
+    {
+      "id": "operation:primitives:sha256-batch",
+      "rule": "rule:transaction:pre-v5-identity",
+      "subject": "occurrence-tagged two-round single-SHA batch exchange",
+      "revision": "supported-pre-v5-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "A finite planned sequence of individual single-SHA requests and replies. Request association, stage, index, input and exactly-32-byte reply shape are checked; double-SHA is composed only by the planner, not delegated as an opaque hash primitive.",
+      "application_conditions": "The provider is available within the explicit request limits and each reply satisfies the supplied Truthful predicate. Failure, timeout, malformed transport, or an untruthful backend is operational rather than a transaction-invalidity result.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.Checked"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.check"}, {"kind": "lean", "declaration": "Zcash.Primitives.Sha256.Batch.runDouble"}],
+      "claims": ["claim:primitives:sha256-batch-check", "claim:primitives:sha256-batch-truthful", "claim:primitives:sha256-batch-ideal"],
+      "support": "implemented",
+      "provisions": [{"obligation": "obligation:transaction:pre-v5-identity", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14056-14060"}],
+      "unknown_gaps": ["No theorem proves FIPS 180-4, the external backend, or availability; Checked and Truthful are intentionally distinct."]
+    },
+    {
+      "id": "operation:commitments:historical-transaction-merkle-root",
+      "rule": "rule:inherited:block-merkle",
+      "subject": "ordered pre-V5 transaction Merkle root construction",
+      "revision": "historical-legacy-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "An ordered list of derived transaction IDs. Parent inputs are exactly left.toWireBytes ++ right.toWireBytes; each round preserves order and duplicates only an unpaired final node. Empty and singleton reduction have their explicit TreeSpec results.",
+      "application_conditions": "The leaves are independently derived pre-V5 identities and the supplied single-SHA interpretation is used for each parent double-SHA. Block nonemptiness and acceptance remain separate.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.TreeSpec"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.parentInput"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.round"}],
+      "claims": ["claim:commitments:transaction-merkle-parent-input", "claim:commitments:transaction-merkle-root", "claim:commitments:transaction-merkle-round-shrinks"],
+      "support": "implemented",
+      "provisions": [{"obligation": "obligation:inherited:transaction-merkle-root", "locator": "vendor/zebra/zebra-chain/src/block/merkle.rs:165-192"}],
+      "unknown_gaps": ["The root relation does not select a historical mutation authority, reject duplicate IDs, verify a header, or establish block admission."]
+    },
+    {
+      "id": "operation:commitments:historical-tail-mutation",
+      "rule": "rule:inherited:block-merkle",
+      "subject": "historical final-real-pair transaction Merkle mutation event",
+      "revision": "historical-legacy-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "Mutation is true when some real reduction level has an even number of at least two nodes with an equal final pair. Odd padding is not a real pair, and equality in an earlier pair is not this historical tail event.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.LegacyTailMutation"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.mutationAt"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}],
+      "claims": ["claim:commitments:historical-tail-mutation", "claim:commitments:historical-tail-mutation-tree"],
+      "support": "implemented",
+      "provisions": [{"obligation": "obligation:inherited:historical-tail-mutation", "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:548-576"}],
+      "unknown_gaps": ["The selected historical flag is not Zebra's duplicate-ID policy, the first-party Rust any-equal-sibling observation, a SHA collision theorem, or full block validity."]
+    },
+    {
+      "id": "operation:commitments:transaction-id-uniqueness",
+      "rule": "rule:inherited:block-merkle",
+      "subject": "separate duplicate transaction-ID observation",
+      "revision": "historical-legacy-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "Detect whether the ordered transaction-ID list has any repeated identity. This is intentionally independent of tree shape and the historical final-real-pair mutation event.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.Source"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.duplicateIds"}],
+      "claims": ["claim:commitments:transaction-id-uniqueness", "claim:commitments:supported-pre-v5-duplicate-ids"],
+      "support": "implemented",
+      "provisions": [{"obligation": "obligation:inherited:transaction-id-uniqueness", "locator": "vendor/zebra/zebra-consensus/src/block/check.rs:230-264"}],
+      "unknown_gaps": ["It does not assert duplicate-ID rejection for every historical implementation, or either implication between duplicates and mutation."]
+    },
+    {
+      "id": "operation:commitments:supported-pre-v5-header-match",
+      "rule": "rule:inherited:block-merkle",
+      "subject": "complete supported-block identity, tree result, and header-root comparison",
+      "revision": "historical-legacy-identity",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "transaction_formats": [1, 2, 3, 4],
+      "definition_scope": "From one original supported V1/effective-V2/V3/V4 block cursor, frame every transaction, derive every identity, reduce the ordered tree, retain the separate duplicate observation, and compare the resulting root with the decoded header root.",
+      "application_conditions": "The input must be a complete exact supported block framing under the supplied SHA interpretation. A true root comparison is not proof verification, PoW, full header validity, transaction admission, or accepted ancestry.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.Source"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.decodeExact"}, {"kind": "lean", "declaration": "Zcash.Block.Supported.Identity.decodeBatchesM"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.SupportedIdentity.withSupportedMerkle"}],
+      "claims": ["claim:commitments:supported-pre-v5-block-identity", "claim:commitments:supported-pre-v5-header-match", "claim:commitments:supported-pre-v5-leaf-count", "claim:commitments:supported-pre-v5-indexed-identity", "claim:commitments:supported-pre-v5-header-wire", "claim:commitments:supported-pre-v5-staged-completion", "claim:commitments:supported-pre-v5-dto-identity", "claim:commitments:supported-pre-v5-header-primitive-portion"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation": "obligation:transaction:pre-v5-identity", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14056-14060"},
+        {"obligation": "obligation:header:transaction-merkle-root", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14650-14652"}
+      ],
+      "unknown_gaps": ["No generic all-era block decoder, header validity claim, native parser proof, or consensus-admission result is registered."]
     }
   ],
   "scenarios": [
+    {
+      "id": "scenario:historical-legacy-identity",
+      "owner": "Zcash.Commitments.TransactionMerkle",
+      "mode": "control",
+      "gate": "historical-legacy-identity",
+      "domains": ["encoding", "transaction", "commitments", "header", "runtime"],
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling"],
+      "required_families": ["original-supported-block", "synthetic-supported-representations", "synthetic-header-only", "synthetic-transaction-ordering", "synthetic-mutation-shape", "single-sha-primitives", "lean-complete-traces", "native-build-merkle-tree", "zebra-root-reduction", "tree-algorithm-vectors", "comparison-controls", "transport-controls"],
+      "expected": "Run target historical_legacy_identity_probe to derive identities, ordered roots, the selected historical tail-mutation event, separate duplicate-ID observation, and header-root comparison from original supported bytes. Retain independent expectations, actual single-SHA request/reply traces, pinned zcashd and Zebra component observations, Lean results, and typed refusal controls. This does not qualify full admission, PoW, proofs, ancestry, or SHA implementation correctness.",
+      "anchors": [{"path": "tools/historical_legacy_identity.py", "anchor": "def run("}, {"path": "tools/legacy_identity_cases.py", "anchor": "def originals_and_synthetics("}, {"path": "lean/Tests/WirePreV5IdentityCoupled.lean", "anchor": "theorem fixed_two_raw_sha_applications"}, {"path": "lean/Tests/WireTransactionMerkleCoupled.lean", "anchor": "theorem early_equal_siblings_not_mutation"}]
+    },
     {
       "id": "scenario:v4-sapling-component",
       "owner": "Zcash.Validation.Historical",
@@ -6134,7 +6381,9 @@
           "header-coupled-time-bits-order", "v1-block-projection-coupled-extent",
           "sprout-joinsplit-coupled-vpub-order", "effective-v2-coupled-unconditional-auth",
           "v3-coupled-lock-expiry-order",
-          "v4-coupled-empty-sapling-balance", "v4-coupled-binding-by-joinsplits"
+          "v4-coupled-empty-sapling-balance", "v4-coupled-binding-by-joinsplits",
+          "v4-coupled-binding-by-joinsplits-handoff", "pre-v5-coupled-single-sha",
+          "transaction-merkle-coupled-early-pair"
         ],
         "curated": [
           {"domain": "transparent", "obligation": "obligation:transaction:legacy-v1-body", "level": "component", "role": "positive", "cases": ["legacy-v1-wire-asymmetric", "legacy-v1-wire-prefix-tail"]},
@@ -6402,6 +6651,7 @@
     {"id": "discrepancy:nu62-proof-length-parser-stage", "owner": "Zcash.Pools.Orchard", "status": "resolved", "scope": "Wrong-length Orchard proofs framed with the NU6.2 wire branch", "source": "crates/offline-native/src/historical/nu5_primitives.rs", "rationale": "The pinned zcash_primitives 0.31.0 read_v5_bundle requires canonical length during NU6.2 bundle construction, before projection. The native projection endpoint and full Zebra reject the original bytes with the same length cause; the full endpoint wraps it as a commit rejection. Retain that guard without changing the parser or classifying generic parse errors as length evidence. Independently exercise contextual length checking on supplied projections and isolate the native layer with the historical lenient grammar; the wire branch never selects the Orchard verification key."},
     {"id": "discrepancy:nu61-predecessor-debit-order", "owner": "Zcash.Accounting", "status": "unresolved", "scope": "NU6.1 deferred-pool debit ordering for arbitrary configured states versus the accepted public-profile characterization", "source": "vendor/zebra/zebra-state/src/service/finalized_state.rs", "issue": "https://github.com/zcash/zips/issues/1418", "rationale": "The upstream wording issue was open at the 25 November 2026 review. ZIP 271 requires `D >= L` before adding `C`; the selected local behavior follows pinned Zebra: compute signed `C - L` and check the installed deferred balance. The component witness D=9, L=10, C=1 distinguishes them. The [maintainer explanation](https://github.com/zcash/zips/issues/1418#issuecomment-6469247120) notes public-network equivalence. Lean derives `D = L` at activation for interpreted genesis-derived histories under the Mainnet and Testnet schedules and their existing native premises; this is not a public replay or universal source/oracle equivalence."},
     {"id": "discrepancy:nu7-short-window-threshold", "owner": "Zcash.Header", "status": "unresolved", "scope": "A configured Testnet entering NU7 at or before its 102-block averaging-window height; the selected H480 histories and public activations are outside this scope.", "source": "vendor/zebra/zebra-state/src/service/check/difficulty.rs", "rationale": "Pinned protocol.tex defines Threshold as powLimit through the selected window height. In the supplied H102 component with 25-second-spaced ancestors at 0x03040000, pinned Zebra dampens a powLimit mean and returns 0x0303e946; source returns 0x03040000. The following H103 component agrees at 0x0303ebaa. Preserve the source threshold and report the native disagreement rather than promoting early configured compatibility. These components do not establish raw ancestry."},
-    {"id": "discrepancy:nu63-v5-input-output-presence", "owner": "Zcash.Transaction", "status": "unresolved", "scope": "V5 input and output presence applicability at NU6.3, distinct from the V6 Ironwood-expanded presence rules", "source": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "rationale": "ZIP 229 replacement text labels its V5 presence replacement `[NU5, pre-NU6.3]`, while consolidated protocol.tex:14094-14101 retains distinct V5 rules from NU5 onward and adds V6 rules from NU6.3 onward. Pinned Zebra `has_inputs_and_outputs` operationally retains the V5 branch and separately evaluates V6. The catalog preserves that operational disposition but leaves the conflicting ZIP replacement interval visible; no decision file or implementation support is implied."}
+    {"id": "discrepancy:nu63-v5-input-output-presence", "owner": "Zcash.Transaction", "status": "unresolved", "scope": "V5 input and output presence applicability at NU6.3, distinct from the V6 Ironwood-expanded presence rules", "source": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "rationale": "ZIP 229 replacement text labels its V5 presence replacement `[NU5, pre-NU6.3]`, while consolidated protocol.tex:14094-14101 retains distinct V5 rules from NU5 onward and adds V6 rules from NU6.3 onward. Pinned Zebra `has_inputs_and_outputs` operationally retains the V5 branch and separately evaluates V6. The catalog preserves that operational disposition but leaves the conflicting ZIP replacement interval visible; no decision file or implementation support is implied."},
+    {"id": "discrepancy:historical-transaction-merkle-authority", "owner": "Zcash.Commitments.TransactionMerkle", "status": "resolved", "scope": "Original supported V1/effective-V2/V3/V4 block-component observations only: transaction identities, ordered transaction tree reduction, the selected historical tail mutation event, separate duplicate-ID observation, and header-root comparison. No full block-admission, note-tree, history-tree, authorization-tree, PoW, or accepted-ancestry conclusion is selected.", "source": "crates/historical-native/eras/legacy_era_adapter.cpp", "rationale": "The selected historical zcashd authority is archive revision 0512e9eb00f97172346e0fac854625d59771e4f7, archive SHA-256 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f, and locator src/primitives/block.cpp:CBlock::BuildMerkleTree: its mutation output is the final equal real pair event. The first-party Rust locator crates/offline-native/src/historical/nu5_primitives.rs:transaction_merkle_and_mutation observes any equal real sibling. Pinned Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 uses zebra-chain/src/block/merkle.rs:reduce_merkle_root for the common root, while zebra-consensus/src/block/check.rs:merkle_root_validity compares that root before rejecting duplicate transaction IDs and performing later checks. Lean records tail mutation and duplicate IDs separately. This scoped authority selection records observable component-stage differences; it does not assert a consensus disagreement or a mutation/Nodup equivalence."}
   ]
 }

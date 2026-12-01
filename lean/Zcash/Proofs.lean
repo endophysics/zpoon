@@ -19,7 +19,7 @@ import Zcash.Transaction.V4.LocalityProofs
 import Zcash.Transaction.Legacy.ValueReadbackProofs
 import Zcash.Transaction.Supported.ValueReadbackProofs
 import Zcash.Transaction.Supported.LocalityProofs
-import Zcash.Types.Proofs
+import Zcash.Encoding.Words.Proofs
 import Zcash.Transaction.Identity.PreV5.Proofs
 import Zcash.Primitives.Sha256.Batch.Proofs
 import Zcash.Commitments.TransactionMerkle.Proofs

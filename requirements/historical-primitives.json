@@ -172,6 +172,31 @@
           ]
         }
       ]
+    },
+    {
+      "id": "provider:sha256-batch",
+      "implementation": "workspace sha256-batch single-SHA interpreter",
+      "availability": "The historical legacy-identity component's bounded one-round request domain. It receives only caller-planned raw request bytes and cannot parse transactions, choose Merkle pairs, or return a tree result.",
+      "entry_point": "zebra-oracle sha256-batch",
+      "dependencies": [
+        "workspace sha2 dependency 0.10.9 pinned in Cargo.lock",
+        "workspace serde/JSON transport and hexadecimal codec",
+        "historical legacy-identity request planner"
+      ],
+      "shared_dependency_note": "Each accepted reply must be the exactly 32-byte result of the supplied single-SHA interpretation on that exact request input (Zcash.Primitives.Sha256.Batch.Truthful). Checked association, digest width, ideal completion, and comparison with hashlib and pinned native observations do not prove this premise or sha2's implementation.",
+      "routes": [
+        {
+          "id": "route:sha256-batch:single",
+          "entry_point": "sha256-batch::run -> hash_request",
+          "field_refs": ["primitive:sha256"],
+          "job_refs": [],
+          "source_markers": [
+            {"path": "crates/zebra-oracle/src/bin/sha256-batch.rs", "contains": ["fn run() -> Result<()>", "fn hash_request(request: HashRequest)", "Sha256::digest(bytes)", "const MAX_MESSAGE_BYTES"]},
+            {"path": "crates/zebra-oracle/Cargo.toml", "contains": ["name = \"zebra-oracle\"", "sha2.workspace = true"]},
+            {"path": "Cargo.lock", "contains": ["name = \"sha2\"\nversion = \"0.10.9\""]}
+          ]
+        }
+      ]
     }
   ],
   "runner_routes": [
@@ -206,7 +231,7 @@
   ],
   "primitives": [
     {"id": "primitive:parse-block", "field": "parseBlock", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Parse the original bytes into the candidate block projection.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.parseBlock raw = some block"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
-    {"id": "primitive:sha256", "field": "sha256", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute SHA-256 of the original candidate bytes.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.sha256 raw = block.rawSha256"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
+    {"id": "primitive:sha256", "field": "sha256", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute one SHA-256 digest for an exact byte request. FaithfulBlockProjection specializes it to the original candidate bytes; the separately scoped batch lane retains a necessary truthful-reply premise for every planned request.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.sha256 raw = block.rawSha256"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection", "route:sha256-batch:single"]},
     {"id": "primitive:header-hash", "field": "headerHash", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute the candidate header hash from original bytes.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.headerHash raw = block.hash"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
     {"id": "primitive:equihash", "field": "equihash", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the context-bound Equihash solution.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:header"], "clause": "SourceHeaderPrimitive conjunct primitives.equihash context"}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},
     {"id": "primitive:merkle", "field": "merkle", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Compute the transaction Merkle root and mutation flag from candidate bytes.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:header"], "clause": "SourceHeaderPrimitive requires primitives.merkle context.raw = (block.merkleRoot, false)"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:jobs", "route:zcashd-modern:jobs", "route:zebra:jobs"]},

@@ -246,6 +246,67 @@ V5/V6 bodies, ZIP-143/243 signature hashes, hash correctness, universal native
 fidelity, cryptographic verification, Merkle authentication, contextual
 admission, and accepted ancestry remain separate.
 
+### Pre-V5 transaction identity and transaction Merkle root
+
+`historical-legacy-identity` is a focused component lane over original
+supported V1, effective-V2, V3, and V4 block bytes. It takes no transaction
+IDs, leaf lists, spans, or roots from its caller. Lean derives each complete
+original transaction interval, issues two ordered single-SHA requests, uses
+the first raw 32-byte digest as the second input, and interprets the second
+raw digest in `Hash32` wire order. This is a pre-V5 representation domain, not
+a height test: unflagged aliases retain their original version word, and V4
+remains in scope wherever its bytes occur.
+
+The SHA backend accepts only occurrence-tagged one-round byte requests. Its
+checked protocol refuses missing, duplicate, stale, misassociated, or
+non-32-byte replies. `Checked` association is not a SHA proof: the required
+`Truthful` premise remains the explicit boundary between the planner and an
+implementation of the single-SHA interpretation. Backend failure, input-size
+limits, and malformed transport are operational failures, not malformed
+transaction bytes or a block-validity verdict.
+
+The tree preserves leaf order, hashes exactly
+`left.toWireBytes ++ right.toWireBytes`, and duplicates an unpaired last node
+only while reducing a non-singleton level. Empty reduction is the historical
+zero-root/false helper result; block nonemptiness is separate. The reported
+historical mutation flag is narrower than duplicate detection: pinned zcashd
+[`CBlock::BuildMerkleTree`](https://github.com/zcash/zcash/blob/0512e9eb00f97172346e0fac854625d59771e4f7/src/primitives/block.cpp)
+sets it only for an equal final real pair at an even level. The first-party
+Rust observation's [`transaction_merkle_and_mutation`](../crates/offline-native/src/historical/nu5_primitives.rs#L1463) notices any real equal
+sibling, while pinned Zebra
+[`534549fe6b4c851b4785515fd03380cbea9e1a23`](https://github.com/ZcashFoundation/zebra/tree/534549fe6b4c851b4785515fd03380cbea9e1a23)
+[`merkle_root_validity`](https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-consensus/src/block/check.rs#L230-L264)
+first compares the root and then rejects any repeated transaction ID before
+later checks. These are deliberately separate component observations, not a
+claim of an all-consensus disagreement or an equivalence between mutation and
+`Nodup`.
+
+The lane verifies the actual
+[source archive](https://github.com/zcash/zcash/archive/0512e9eb00f97172346e0fac854625d59771e4f7.tar.gz)
+`zcash-0512e9eb00f97172346e0fac854625d59771e4f7.tar.gz` with SHA-256
+`715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f`,
+observes its `CTransaction::UpdateHash`/`CHash256`/`BuildMerkleTree` path,
+and compares nonempty roots with pinned Zebra
+[`reduce_merkle_root`](https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-chain/src/block/merkle.rs#L165-L192).
+It retains independent hashlib expectations, seven original blocks, synthetic
+representation and mutation shapes, actual request/reply traces, native
+observations, Lean results, and named comparison/transport refusals. Its
+registered runtime target is `historical_legacy_identity_probe`. It does
+not establish native parser fidelity, SHA-256 implementation correctness,
+proof verification, PoW, admission, or ancestry. To run just this lane on
+provisioned Linux, with `INPUTS` containing the legacy adapter and pinned
+parameter/source archives:
+
+```sh
+(cd lean && lake build historical_legacy_identity_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin sha256-batch --bin zebra-merkle-observe
+backends=${CARGO_TARGET_DIR:-target}/release
+python3 -B tools/qualification.py --root . --output "$RUN/legacy-identity" historical-legacy-identity \
+  --worker lean/.lake/build/bin/historical_legacy_identity_probe \
+  --inputs "$INPUTS" --source-archives "$INPUTS/sources" \
+  --sha-backend "$backends/sha256-batch" --zebra-merkle "$backends/zebra-merkle-observe"
+```
+
 ## 2. Select the contract
 
 If the Lean upgrade identity source changed, run

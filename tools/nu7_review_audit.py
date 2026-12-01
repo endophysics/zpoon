@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export a source- and contract-bound NU7 review audit from an extracted checkout."""
+"""Export a source- and contract-bound NU7 and legacy-identity review audit."""
 from __future__ import annotations
 
 import argparse
@@ -45,8 +45,14 @@ BYTE_RULES = {"rule:encoding:scalar-wire", "rule:transaction:legacy-v1-wire",
               "rule:transaction:supported-wire", "rule:encoding:supported-block-framing",
               "rule:validation:supported-original-fields", "rule:validation:supported-block-projection"}
 BYTE_VERSION_WORD = "operation:transaction:raw-version-word"
-REVIEW_SOURCE_RULES = BYTE_RULES | {"rule:transaction:historical-version-format",
-                                  "rule:validation:historical-composition"}
+LEGACY_IDENTITY_RULES = {
+    "rule:transaction:pre-v5-identity",
+    "rule:inherited:block-merkle",
+}
+REVIEW_SOURCE_RULES = BYTE_RULES | {
+    "rule:transaction:historical-version-format",
+    "rule:validation:historical-composition",
+} | LEGACY_IDENTITY_RULES
 POSITIVE_HISTORY_WITNESSES = {
     "Tests.HistoricalNu7SourceHistory.nu7_source_history_witness": (
         "synthetic source-model non-vacuity; native primitive meanings are supplied"
@@ -253,6 +259,20 @@ def main() -> int:
             "NU7 claim inventory differs from the registered source catalog")
     difficulty_claims = {claim["id"]: claims[claim["id"]] for rule in catalog["rules"]
                          if rule["id"] == "rule:header:contextual-validity" for claim in rule["claims"]}
+    legacy_identity_ids = {
+        claim_id
+        for operation in catalog["operations"] if operation["rule"] in LEGACY_IDENTITY_RULES
+        for claim_id in operation["claims"]
+    }
+    legacy_identity_claims = {claim_id: claims[claim_id] for claim_id in legacy_identity_ids}
+    registered_legacy_identity_claims = {
+        claim["id"]: claim["declaration"]
+        for rule in catalog["rules"] if rule["id"] in LEGACY_IDENTITY_RULES
+        for claim in rule["claims"]
+    }
+    require({name: row["declaration"] for name, row in legacy_identity_claims.items()}
+            == registered_legacy_identity_claims,
+            "legacy identity claim inventory differs from the registered source catalog")
     byte_ids = {claim for operation in catalog["operations"]
                 if operation["rule"] in BYTE_RULES or operation["id"] == BYTE_VERSION_WORD
                 for claim in operation["claims"]}
@@ -263,7 +283,7 @@ def main() -> int:
     )
     rows = _target_rows(export, source_names | set(GENERIC_HISTORICAL_REFINEMENT_ROOTS) |
                         {claim["declaration"] for claim in (*nu7_claims.values(), *difficulty_claims.values(),
-                                                             *byte_claims.values())})
+                                                             *legacy_identity_claims.values(), *byte_claims.values())})
     rows.update(_target_rows(witness_export, POSITIVE_HISTORY_WITNESSES))
     module_graph = integrity._module_graph(export)
     module_graph.update(integrity._module_graph(witness_export))
@@ -277,6 +297,8 @@ def main() -> int:
         targets[claim["declaration"]].append({"role": "nu7-claim", "claimId": claim_id})
     for claim_id, claim in sorted(difficulty_claims.items()):
         targets[claim["declaration"]].append({"role": "difficulty-semantics-claim", "claimId": claim_id})
+    for claim_id, claim in sorted(legacy_identity_claims.items()):
+        targets[claim["declaration"]].append({"role": "legacy-identity-claim", "claimId": claim_id})
     for claim_id, claim in sorted(byte_claims.items()):
         targets[claim["declaration"]].append({"role": "byte-semantics-claim", "claimId": claim_id})
     for name, scope in POSITIVE_HISTORY_WITNESSES.items():
@@ -293,7 +315,7 @@ def main() -> int:
                 f"compiled kernel record differs from the elaborated export for {name}")
 
     declared_contracts = {row["name_text"]: row for row in contract["declarations"]}
-    for claim_id, claim in {**nu7_claims, **difficulty_claims, **byte_claims}.items():
+    for claim_id, claim in {**nu7_claims, **difficulty_claims, **legacy_identity_claims, **byte_claims}.items():
         declaration = claim["declaration"]
         require(declared_contracts[declaration]["type_digest"] == integrity.digest(rows[declaration]["type"]),
                 f"selected contract type digest differs for {claim_id}")
@@ -307,7 +329,7 @@ def main() -> int:
     require(source_closure(root) == source, "source changed during the compiled audit")
 
     audit = {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "sourceSha256": source,
         "contractSha256": contract["digest"],
         "toolchain": export["toolchain"],
@@ -367,6 +389,10 @@ def main() -> int:
             "byteSemanticsClaims": [
                 {"id": claim_id, "declaration": claim["declaration"]}
                 for claim_id, claim in sorted(byte_claims.items())
+            ],
+            "legacyIdentityClaims": [
+                {"id": claim_id, "declaration": claim["declaration"]}
+                for claim_id, claim in sorted(legacy_identity_claims.items())
             ],
             "positiveHistoryWitnesses": [
                 {"declaration": name, "scope": scope}

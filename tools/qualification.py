@@ -402,17 +402,21 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     retention.add_argument("--source-archives", type=Path, required=True)
     retention.add_argument("--canopy-adapter", type=Path, required=True)
     import historical_effective_v2_bytes
+    import historical_legacy_identity
     import historical_v1_block_bytes
     import historical_v1_bytes
     import historical_v3_bytes
     import historical_v4_bytes
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
-                      historical_v3_bytes, historical_v4_bytes):
+                      historical_v3_bytes, historical_v4_bytes, historical_legacy_identity):
         probe = subcommands.add_parser(component.GATE)
         probe.set_defaults(run_component=component.run)
         for field in ("worker", "inputs", "source-archives"):
             probe.add_argument("--" + field, type=Path, required=True)
+        if component is historical_legacy_identity:
+            probe.add_argument("--sha-backend", type=Path, required=True)
+            probe.add_argument("--zebra-merkle", type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

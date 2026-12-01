@@ -1,6 +1,6 @@
 import Zcash.Commitments.TransactionMerkle.Exec
 import Zcash.Transaction.Identity.PreV5.Proofs
-import Zcash.Types.Proofs
+import Zcash.Encoding.Words.Proofs
 
 namespace Zcash.Commitments.TransactionMerkle
 
