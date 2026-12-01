@@ -186,6 +186,41 @@ theorem CountedSpec.replace_source {α : Type} {elementSpec : Cursor → α → 
   exact ⟨count, _, compact.replace_source countFrame, length,
     steps.replace_source minimumBound localElement itemsFrame⟩
 
+/-- Select the original ordered step, not just an arbitrary equal member. -/
+theorem Steps.at_index {α : Type} {element : Cursor → α → Cursor → Prop}
+    {minimum count index : Nat} {cursor next : Cursor} {values : List α} {value : α}
+    (steps : Steps element count cursor values next) (bound : ElementMinimum minimum element)
+    (indexed : values[index]? = some value) :
+    ∃ first last, element first value last ∧ first.bytes = cursor.bytes ∧
+      first.limit = cursor.limit ∧ cursor.position ≤ first.position ∧ last.position ≤ next.position := by
+  induction steps generalizing index with
+  | nil => simp at indexed
+  | @cons _ start after _ head rest step steps ih =>
+      cases index with
+      | zero =>
+          have eq : head = value := by simpa using indexed
+          subst head
+          exact ⟨start, after, step, rfl, rfl, Nat.le_refl _, (steps_preserve_view bound steps).2.2⟩
+      | succ index =>
+          obtain ⟨first, last, source, bytes, limit, lower, upper⟩ :=
+            ih (index := index) (by simpa using indexed)
+          have advanced := bound step
+          exact ⟨first, last, source, bytes.trans advanced.2.1, limit.trans advanced.2.2.1,
+            Nat.le_trans advanced.position_le lower, upper⟩
+
+/-- Bridge the original canonical count to the same-index source step. -/
+theorem CountedSpec.at_index {α : Type} {element : Cursor → α → Cursor → Prop}
+    {minimum index : Nat} {cursor next : Cursor} {values : List α} {value : α}
+    (wire : CountedSpec element cursor values next) (bound : ElementMinimum minimum element)
+    (indexed : values[index]? = some value) :
+    ∃ first last, element first value last ∧ first.bytes = cursor.bytes ∧
+      first.limit = cursor.limit ∧ cursor.position ≤ first.position ∧ last.position ≤ next.position := by
+  obtain ⟨_, _, count, _, steps⟩ := wire
+  obtain ⟨first, last, source, bytes, limit, lower, upper⟩ := steps.at_index bound indexed
+  have countAdvance := count.consumes.advances
+  exact ⟨first, last, source, bytes.trans countAdvance.2.1, limit.trans countAdvance.2.2.1,
+    Nat.le_trans countAdvance.position_le lower, upper⟩
+
 /-- Select one independently framed member along with its coordinates within the counted field. -/
 theorem CountedSpec.member_range {α : Type} {elementSpec : Cursor → α → Cursor → Prop}
     {minimum : Nat} {cursor next : Cursor} {values : List α} {value : α}
