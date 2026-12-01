@@ -1,4 +1,5 @@
 import Zcash.Encoding.Fields.LittleEndian
+import Zcash.Encoding.Fields.Spec
 
 namespace Zcash.Types
 
@@ -13,13 +14,13 @@ def zero : Hash32 := 0
 
 def value (hash : Hash32) : Nat := hash.toNat
 
+/-- Convert a width-checked sequence of raw digest bytes in wire order. -/
+def ofWireBytes32 (bytes : ByteArray) (_width : bytes.size = 32) : Hash32 :=
+  BitVec.ofNat 256 (Zcash.Encoding.Fields.littleEndianValue bytes 0 32)
+
 /-- Read exactly 32 bytes in little-endian wire order. -/
-def ofWireBytes (bytes : ByteArray) : Option Hash32 := do
-  if bytes.size != 32 then none else
-    let mut value := 0
-    for i in [:32] do
-      value := (value <<< 8) + bytes[31 - i]!.toNat
-    pure (BitVec.ofNat 256 value)
+def ofWireBytes (bytes : ByteArray) : Option Hash32 :=
+  if width : bytes.size = 32 then some (ofWireBytes32 bytes width) else none
 
 /-- Append the canonical little-endian representation without a separate slice. -/
 def appendWireBytes (out : ByteArray) (hash : Hash32) : ByteArray :=
