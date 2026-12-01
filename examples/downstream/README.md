@@ -55,6 +55,8 @@ single-SHA interpretation plus only raw-block and header callbacks, while Lean
 derives ordered transaction IDs, the transaction Merkle root, pinned
 tail-mutation status, duplicate-ID status, and comparison with the original
 header root bytes. An indexed V4 transaction's historical DTO and Merkle leaf
-are bound to the same identity from the original interval. This is a
-source/projection boundary, not native acceptance or height-specific
-admission. Run `lake build SaplingBlock`.
+are bound to the same identity from the original interval. For a round on
+`n` leaves it sizes the parent-message list as `(n + 1) / 2`; full reduction
+does not plan a round at a singleton root. This is a source/projection
+boundary, not native acceptance or height-specific admission. Run
+`lake build SaplingBlock`.

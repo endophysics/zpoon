@@ -1,3 +1,4 @@
+import Zcash.Commitments.TransactionMerkle.Proofs
 import Zcash.Validation.Historical.SupportedIdentityProofs
 
 namespace Downstream.SaplingBlock
@@ -101,8 +102,8 @@ theorem v4_occurrence_from_payload (digests : Digests) (raw : ByteArray)
 set_option maxHeartbeats 600000 in
 /-- The public supported-byte path derives every transaction ID from its
 original serialization, reduces the ordered IDs, and compares that root to the
-decoded header. The caller supplies only the single-SHA interpretation plus
-the retained raw-block and header callbacks. -/
+decoded header. This also sizes the parent-message list if a round is planned;
+the complete reducer does not plan a round for a singleton. -/
 theorem transaction_merkle_from_payload
     (sha : Zcash.Primitives.Sha256.Interpretation)
     (callbacks : Zcash.Validation.Historical.SupportedIdentity.Callbacks) (raw : ByteArray)
@@ -111,13 +112,16 @@ theorem transaction_merkle_from_payload
     (decoded : Zcash.Validation.Historical.SupportedIdentity.decodeExact sha callbacks
       ⟨raw, 0, raw.size⟩ = .ok (result, block, view)) :
     result.ids.length = view.transactions.length ∧
-      (result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract 36 68) := by
+      (result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract 36 68) ∧
+      (Zcash.Commitments.TransactionMerkle.parentInputs result.ids).length =
+        (view.transactions.length + 1) / 2 := by
   have source := (Zcash.Validation.Historical.SupportedIdentity.decodeExact_iff
     sha callbacks ⟨raw, 0, raw.size⟩ result block view).mp decoded
-  refine ⟨source.1.length, ?_⟩
-  have rootMatch := Zcash.Block.Supported.Identity.matchesHeader_wire_iff source.1
-  change result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract (0 + 36) (0 + 68) at rootMatch
-  simpa only [Nat.zero_add] using rootMatch
+  refine ⟨source.1.length, ?_, ?_⟩
+  · have rootMatch := Zcash.Block.Supported.Identity.matchesHeader_wire_iff source.1
+    change result.matchesHeader = true ↔ result.root.toWireBytes = raw.extract (0 + 36) (0 + 68) at rootMatch
+    simpa only [Nat.zero_add] using rootMatch
+  · rw [Zcash.Commitments.TransactionMerkle.parentInputs_length, source.1.length]
 
 /-- The projected V4 transaction and the Merkle leaf at the same original
 occurrence have the identical ID, computed from the exact selected interval. -/

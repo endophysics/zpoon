@@ -86,6 +86,28 @@ theorem Round.eq_round {sha : Interpretation} {nodes parents : List Hash32}
       simp only [round, parentInputs, List.map_cons, List.map_nil]
       rw [parentInput_eq_ParentInput, (parent_iff _ _ _ _).mp parentSource]
 
+/-- One parent per pair, with a final singleton padded within the round.
+Full reduction still stops without hashing at a singleton root. -/
+theorem Round.length_eq {sha : Interpretation} {nodes parents : List Hash32}
+    (source : Round sha nodes parents) : parents.length = (nodes.length + 1) / 2 := by
+  induction source with
+  | empty => rfl
+  | odd _ => simp only [List.length_cons, List.length_nil]
+  | pair _ _ ih =>
+      simp only [List.length_cons]
+      omega
+
+theorem round_length (sha : Interpretation) (nodes : List Hash32) :
+    (round sha nodes).length = (nodes.length + 1) / 2 :=
+  (round_source sha nodes).length_eq
+
+/-- Mapping parent hashes preserves the preimage count. The choice of
+interpretation witnesses the round but does not affect its length. -/
+theorem parentInputs_length (nodes : List Hash32) :
+    (parentInputs nodes).length = (nodes.length + 1) / 2 := by
+  let sha : Interpretation := fun _ => ⟨Hash32.zero.toWireBytes, Hash32.toWireBytes_size _⟩
+  simpa only [round, List.length_map] using round_length sha nodes
+
 /-- The executable level flag detects precisely the historical final-real-pair
 event and never regards odd padding as a real pair. -/
 theorem legacyTailMutationAt_iff (nodes : List Hash32) :
