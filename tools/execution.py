@@ -56,6 +56,9 @@ from historical_v4_bytes import (
 from historical_v4_signature_digest import (
     FAMILIES as ZIP243_FAMILIES, GATE as ZIP243_GATE, TARGET as ZIP243_PROBE, input_identities as zip243_inputs,
 )
+from historical_v5_bytes import (
+    FAMILIES as V5_FAMILIES, GATE as V5_GATE, TARGET as V5_PROBE, input_identities as v5_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -69,6 +72,7 @@ BYTE_COMPONENTS = {
     EFFECTIVE_V2_GATE: (EFFECTIVE_V2_PROBE, effective_v2_inputs),
     V3_GATE: (V3_PROBE, v3_inputs),
     V4_GATE: (V4_PROBE, v4_inputs),
+    V5_GATE: (V5_PROBE, v5_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
     ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
@@ -77,6 +81,7 @@ COMPONENT_BACKENDS = {
     IDENTITY_GATE: {"sha-backend": "sha256-batch", "zebra-merkle": "zebra-merkle-observe"},
     ZIP143_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip143": "zip143-zebra-observe"},
     ZIP243_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip243": "zip243-zebra-observe"},
+    V5_GATE: {"zebra-v5": "v5-zebra-observe", "sha-backend": "sha256-batch"},
 }
 
 CONTROL_GATES = {
@@ -95,6 +100,7 @@ CONTROL_GATES = {
     EFFECTIVE_V2_GATE: {"families": EFFECTIVE_V2_FAMILIES},
     V3_GATE: {"families": V3_FAMILIES},
     V4_GATE: {"families": V4_FAMILIES},
+    V5_GATE: {"families": V5_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
@@ -141,6 +147,13 @@ CONTROL_SCRIPTS = {
               "profiles/zcash-historical-mainnet-v2.json",
               "crates/historical-native/eras/legacy_era_adapter.cpp",
               "crates/historical-native/eras/transaction_projection.hpp"),
+    V5_GATE: ("tools/historical_v5_bytes.py", "tools/v5_cases.py", "tools/v5_wire_mutations.py",
+              "lean/Tests/WireV5Coupled.lean", "lean/Tests/WirePreV5IdentityDomain.lean",
+              "lean/Zcash/Runtime/WireV5/Probe.lean", "tests/v5_comparator_controls.py",
+              "crates/zebra-oracle/src/bin/v5-zebra-observe.rs", "Cargo.lock",
+              "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
+              "atlas/source/zcash-zips-source/zips/zip-0225.rst",
+              "atlas/source/zcash-zips-source/zips/zip-0257.md"),
     IDENTITY_GATE: ("tools/historical_legacy_identity.py", "tools/legacy_v1_block_cases.py",
                     "tools/legacy_identity_cases.py",
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
@@ -823,7 +836,11 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if gate in control_scenarios:
                 probe_groups.setdefault(probe, set()).add(gate)
         for probe, group in probe_groups.items():
-            targets = [probe, ENVELOPE_PROBE] if group & {V3_GATE, V4_GATE} else [probe]
+            targets = [probe]
+            if group & {V3_GATE, V4_GATE}:
+                targets.append(ENVELOPE_PROBE)
+            if V5_GATE in group:
+                targets.append(IDENTITY_PROBE)
             gates.append((group, root / "lean", [lake, "build", *targets], probe))
         for gate, backends in COMPONENT_BACKENDS.items():
             if gate in control_scenarios:
@@ -1275,7 +1292,7 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
-    if gate in BYTE_COMPONENTS:
+    if gate in BYTE_COMPONENTS and gate != V5_GATE:
         if assets is None or archives is None:
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
         command += ["--worker", str(root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0]), "--inputs", str(assets),
@@ -1316,8 +1333,14 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
         if gate in BYTE_COMPONENTS:
-            binaries.extend(identity(path, executable=True) for path in (
-                root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0], assets / "bin/historical-era-legacy"))
+            lean_bin = root / "lean/.lake/build/bin"
+            binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
+            if gate == V5_GATE:
+                binaries.append(identity(lean_bin / IDENTITY_PROBE, executable=True))
+            else:
+                if assets is None:
+                    raise FileNotFoundError(f"{gate} requires --inputs")
+                binaries.append(identity(assets / "bin/historical-era-legacy", executable=True))
             if gate in (V3_GATE, V4_GATE):
                 binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
             binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)

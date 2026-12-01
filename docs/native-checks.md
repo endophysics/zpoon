@@ -53,9 +53,16 @@ separately labeled synthetic controls. The `v4-sapling-component` uses
 `projectSaplingRaw: true` for the original Mainnet blocks 419,200–419,202
 and independent fixtures. It observes signed balance, each Sapling
 description, Groth16 JoinSplits, and both authorization tails from
-decoded native values and their serialization. All byte lanes use the
+decoded native values and their serialization. These pre-V5 byte lanes use the
 normal pinned parameters and `project` only. Observing Groth16 or Sapling
 proof bytes does not enable proof verification in the PHGR adapter.
+
+The `v5-nu5-component` instead calls pinned Zebra's production transaction
+reader and writer, including the locked `zcash_primitives` V5 reader. It
+needs neither the historical adapters nor proving parameters. Native success
+is compared at the actual bounded endpoint and against the original bytes;
+typed refusals do not narrow the raw ZIP 225 grammar. See the
+[V5 qualification command](qualification.md#nu5-v5-original-bytes).
 
 The optional `zpoon-bounded-corpora.tar.gz` release asset supplies the bounded
 `corpora/` tree. It does not contain adapter binaries, SDKs, source tarballs,

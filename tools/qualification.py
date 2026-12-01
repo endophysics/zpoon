@@ -409,6 +409,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     import historical_v3_signature_digest
     import historical_v4_bytes
     import historical_v4_signature_digest
+    import historical_v5_bytes
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
                       historical_v3_bytes, historical_v4_bytes, historical_legacy_identity,
@@ -426,6 +427,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
             probe.add_argument("--zebra-zip143", type=Path, required=True)
         if component is historical_v4_signature_digest:
             probe.add_argument("--zebra-zip243", type=Path, required=True)
+    v5 = subcommands.add_parser(historical_v5_bytes.GATE)
+    v5.set_defaults(run_component=historical_v5_bytes.run)
+    v5.add_argument("--zebra-v5", type=Path, required=True)
+    v5.add_argument("--sha-backend", type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

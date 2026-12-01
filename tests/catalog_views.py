@@ -970,9 +970,9 @@ class CatalogViews(unittest.TestCase):
         projection = "operation:validation:supported-block-projection"
         v4 = "operation:transaction:sapling-v4-wire"
         formats = {
-            **dict.fromkeys((identity, batch, root, mutation, uniqueness, header, framing, projection,
-                             "operation:transaction:lossless-envelope", "operation:transaction:supported-wire",
-                             "operation:validation:supported-original-fields"), [1, 2, 3, 4]),
+            **dict.fromkeys((identity, batch, root, mutation, uniqueness, header, projection,
+                             "operation:transaction:lossless-envelope", "operation:validation:supported-original-fields"), [1, 2, 3, 4]),
+            **dict.fromkeys((framing, "operation:transaction:supported-wire"), [1, 2, 3, 4, 5]),
             **dict.fromkeys((v4, "operation:sapling:spend-v4-wire", "operation:sapling:output-v4-wire",
                              "operation:sprout:groth16-wire"), [4]),
             "operation:sprout:joinsplit-authorization": [2, 3, 4],
@@ -1005,11 +1005,14 @@ class CatalogViews(unittest.TestCase):
                 self.assertIn("not native parser evidence", " ".join(operations[identity]["remaining_work"]))
                 self.assertIn("native parser fidelity", operations[projection]["premises"]["application"])
                 self.assertIn("Zebra's post-Canopy duplicate-ID policy", operations[mutation]["premises"]["application"])
-                for name in (framing, header):
-                    conditions = operations[name]["applicability"]["conditions"]
-                    self.assertIn("only V4 contributes active-format coverage", conditions)
-                    self.assertIn("any V5/V6 transaction", conditions)
-                    self.assertIn("operation:transaction:historical-version-format", conditions)
+                framing_conditions = operations[framing]["applicability"]["conditions"]
+                self.assertIn("structurally frames V1/effective-V2/V3/V4/V5", framing_conditions)
+                self.assertIn("V6", framing_conditions)
+                self.assertIn("operation:transaction:historical-version-format", framing_conditions)
+                header_conditions = operations[header]["applicability"]["conditions"]
+                self.assertIn("only V4 contributes active-format coverage", header_conditions)
+                self.assertIn("any V5/V6 transaction", header_conditions)
+                self.assertIn("operation:transaction:historical-version-format", header_conditions)
                 self.assertTrue({
                     "operation:transaction:overwinter-v3-wire", "operation:transaction:effective-v2-wire",
                     "operation:sprout:bctv14-wire", "operation:sprout:bctv14-prefix-shape",
@@ -1022,6 +1025,27 @@ class CatalogViews(unittest.TestCase):
         self.assertTrue(formats.keys().isdisjoint(nu7_ops))
         self.assertIn("operation:transaction:historical-version-format", nu7_ops)
         self.assertTrue(all(("operation_applicability", name, "upgrade:NU7") not in graph for name in formats))
+
+    def test_v5_byte_catalog_keeps_wire_projection_and_identity_boundaries_separate(self) -> None:
+        scenarios = {row["id"]: row for row in self.catalog["scenarios"]}
+        scenario = scenarios["scenario:v5-nu5-component"]
+        self.assertEqual(scenario["gate"], "v5-nu5-component")
+        self.assertEqual(scenario["required_families"], [
+            "v5-dispatch", "v5-presence", "v5-indexing", "v5-scalars", "v5-proof-length",
+            "v5-counts-bounds", "v5-framing", "v5-mixed-blocks", "v5-identity-boundary",
+            "v5-real-originals", "v5-lean-source-records", "v5-native-shared-domain",
+            "v5-native-grounded-refusals", "v5-comparison-integrity", "v5-identity-literals",
+            "v5-coupled-mutations", "v5-implementation-mutations",
+        ])
+        operations = {row["id"]: row for row in self.catalog["operations"]}
+        self.assertEqual(operations["operation:transaction:supported-wire"]["transaction_formats"], [1, 2, 3, 4, 5])
+        self.assertEqual(operations["operation:encoding:supported-block-framing"]["transaction_formats"], [1, 2, 3, 4, 5])
+        self.assertEqual(operations["operation:validation:supported-original-fields"]["transaction_formats"], [1, 2, 3, 4])
+        self.assertEqual(operations["operation:validation:supported-block-projection"]["transaction_formats"], [1, 2, 3, 4])
+        self.assertEqual(operations["operation:transaction:pre-v5-identity"]["transaction_formats"], [1, 2, 3, 4])
+        identity = next(row for row in self.catalog["rules"] if row["id"] == "rule:transaction:pre-v5-identity")
+        self.assertIn("Zcash.Transaction.Identity.PreV5.IdentityDomain", identity["spec"])
+        self.assertIn("IdentityDomain", operations["operation:transaction:pre-v5-identity"]["definition_scope"])
 
     def test_overwinter_v3_keeps_its_bctv14_and_authorization_coverage(self) -> None:
         scope = catalog.view(self.catalog, upgrade="Overwinter")

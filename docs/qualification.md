@@ -216,17 +216,18 @@ Sprout fields, and exact digest preimages; synthetic version aliases are not
 historical observations. See the
 [mixed-block consumer](../examples/downstream/LegacySproutBlock.lean).
 
-### Supported blocks through Sapling V4
+### Supported blocks through NU5 V5
 
 `Zcash.Transaction.Envelope` reads the four-byte version word and exactly
 one four-byte group if the flag is set. A complete unrecognized envelope
 keeps both original discriminators but gives no body endpoint. Unflagged
-raw `3` and `4` still select effective V2. The exact flagged pairs
-`0x80000003` / `0x03c48270` and `0x80000004` / `0x892f2085` select V3 and V4,
-respectively. The required byte lanes execute the literal envelope inventory
-and reject both differing classifications and missing results.
+raw `3`, `4`, and `5` still select effective V2. The exact flagged pairs
+`0x80000003` / `0x03c48270`, `0x80000004` / `0x892f2085`, and
+`0x80000005` / `0x26a7270a` select V3, V4, and V5, respectively. Unknown
+formats, including V6, have no fabricated extent. The byte lanes compare
+the literal envelope inventory and reject differing or missing results.
 
-`Zcash.Block.Supported` frames mixed V1, effective-V2, V3, and V4 payloads.
+`Zcash.Block.Supported` frames mixed V1, effective-V2, V3, V4, and V5 payloads.
 V3 keeps its BCTV14 JoinSplits; V4 adds signed i64 balance, complete Sapling
 descriptions, Groth16 JoinSplits, and two independent conditional tails.
 Raw expiry and balance are separate from contextual admission. The
@@ -244,8 +245,40 @@ synthetic payloads. Two named kernel controls catch normalization of a nonzero
 empty-Sapling balance and tying binding-signature presence to JoinSplit count.
 These byte lanes do not qualify signature digests; see
 [Overwinter V3 signature digests](#overwinter-v3-signature-digests).
-V5/V6 bodies, hash correctness, universal native fidelity, cryptographic
+V6 bytes, hash correctness, universal native fidelity, cryptographic
 verification, Merkle authentication, admission, and ancestry remain separate.
+
+### NU5 V5 original bytes
+
+The ZIP 225 codec retains every physical field, including separate Sapling
+effects and authorization arrays, one shared anchor, the entire Orchard flag
+byte, and one length-prefixed aggregate Orchard proof. The raw grammar keeps
+unknown embedded branch words and full signed balances. It consumes the actual
+proof length; the NU6.2 length rule is a separate contextual check.
+
+The [public block consumer](../examples/downstream/Nu5Block.lean) starts at
+the original mixed block payload, obtains a V5 occurrence and an indexed
+authorization slice, and derives its field data independently of identity.
+Historical assembly takes two explicitly external digest roles on the exact
+source occurrence. It requires a reserved-bit premise before converting the
+raw Orchard flags to the historical boolean record. No ZIP 244 digest or
+native projection fidelity is proved by that adapter.
+
+From the project root with the pinned toolchains and vendored Zebra:
+
+```sh
+(cd lean && lake build historical_v5_probe historical_legacy_identity_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin v5-zebra-observe --bin sha256-batch
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/v5" v5-nu5-component \
+  --zebra-v5 "${CARGO_TARGET_DIR:-target}/release/v5-zebra-observe" \
+  --sha-backend "${CARGO_TARGET_DIR:-target}/release/sha256-batch"
+```
+
+The component compares Lean to an independent reference on bounded originals
+and asymmetric literals, then compares pinned Zebra's typed reader and
+reserialization on their shared domain. Refusals, resource bounds, and
+observation-integrity controls are recorded separately from successful
+comparisons and compiled semantic mutations. No proving parameters are needed.
 
 ### Pre-V5 transaction identity and transaction Merkle root
 
@@ -268,6 +301,10 @@ library can still read historical V4 data. See
 contextual format admission. Later-era discovery does not extend the
 historical mutation flag to Zebra's duplicate-ID policy or change the
 fixture provenance below.
+
+V5 wire framing can succeed without enabling identity: the staged operation
+checks the whole block before requesting any hashes. The opt-in provider
+wrapper delegates the original bytes unchanged when that capability is absent.
 
 The SHA backend accepts only occurrence-tagged one-round byte requests. Its
 checked protocol refuses missing, duplicate, stale, misassociated, or

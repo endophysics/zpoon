@@ -87,6 +87,10 @@ name = "historical_v4_probe"
 root = "Tests.WireV4Native"
 
 [[lean_exe]]
+name = "historical_v5_probe"
+root = "Zcash.Runtime.WireV5.Probe"
+
+[[lean_exe]]
 name = "envelope_dispatch_probe"
 root = "Tests.WireEnvelopeDispatch"
 
