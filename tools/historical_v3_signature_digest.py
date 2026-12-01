@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import Any
 
 import v3_signature_digest_cases as fixed
 from observations import identity
-from qualification import require, run_process
+from qualification import QualificationError, require, run_process
 
 
 Json = dict[str, Any]
@@ -40,6 +41,8 @@ FAMILIES = {
     "lean-staged-digest-traces",
     "native-signaturehash-observations",
     "digest-comparison-controls",
+    "zip143-wrong-constructions",
+    "zip143-false-provider-comparisons",
     "batch-transport-controls",
     "zip143-coupled-controls",
     "signature-digest-typed-refusals",
@@ -68,6 +71,27 @@ def _exact(actual: object, expected: object) -> bool:
     return json.dumps(actual, sort_keys=True, separators=(",", ":")) == json.dumps(
         expected, sort_keys=True, separators=(",", ":")
     )
+
+
+def validate_lean_digest(actual: object, expected: Json, label: str) -> None:
+    require(_exact(actual, expected), f"{label}: Lean result or complete BLAKE2b transcript differs")
+
+
+def validate_primitive(actual: object, expected: Json, label: str) -> None:
+    require(_exact(actual, expected), f"{label}: primitive BLAKE2b known answer or trace differs")
+
+
+def validate_native_digest(actual: object, expected: Json, label: str) -> None:
+    require(_exact(actual, expected), f"{label}: native SignatureHash context, serialization, or digest differs")
+
+
+def _expect_comparison_rejection(validate: Callable[[object, Json, str], None], actual: Json,
+                                 expected: Json, label: str) -> str:
+    try:
+        validate(actual, expected, label)
+    except QualificationError as error:
+        return str(error)
+    raise QualificationError(f"{label}: comparator accepted the changed observation")
 
 
 def _parsed(path: Path, label: str) -> object:
@@ -118,11 +142,15 @@ def _primitive_request(case: Json, job: int, occurrence: int = 0) -> Json:
             "messages": [{"personalization": case["personalization"], "input": case["input"]}]}
 
 
-def _primitive_expected(case: Json, job: int, occurrence: int = 0) -> Json:
-    request = {"job": job, "occurrence": occurrence, "stage": "primitive", "index": 0,
-               "personalization": case["personalization"], "input": case["input"]}
-    return {"status": "ok", "result": {"digests": [case["digest"]]},
-            "trace": [{"requests": [request], "replies": [{**request, "digest": case["digest"]}]}]}
+def _primitive_batch_expected(cases: list[Json], job: int, occurrence: int = 0) -> Json:
+    requests = [{"job": job, "occurrence": occurrence, "stage": "primitive", "index": index,
+                 "personalization": case["personalization"], "input": case["input"]}
+                for index, case in enumerate(cases)]
+    digests = [case["digest"] for case in cases]
+    return {"status": "ok", "result": {"digests": digests},
+            "trace": [{"requests": requests,
+                       "replies": [{**request, "digest": digest}
+                                   for request, digest in zip(requests, digests, strict=True)]}]}
 
 
 def _native_context(case: Json) -> Json:
@@ -219,11 +247,12 @@ def _run_native(root: Path, output: Path, assets: Path, cases: list[Json], comma
     for group, observed in zip(ordered_groups, positive_projects, strict=True):
         require(observed.get("outcome") == "ok" and _exact(observed.get("signatureDigestAuthority"), _authority()),
                 "native ZIP 143 authority binding differs")
-        expected = [_native_expected(case) for case in group]
         actual = observed.get("signatureDigests")
-        require(_exact(actual, expected), "native SignatureHash result differs from independent context/serialization/digest")
-        compared.extend({"case": case["id"], "observation": item, "expected": wanted}
-                        for case, item, wanted in zip(group, actual, expected, strict=True))
+        require(isinstance(actual, list) and len(actual) == len(group), "native SignatureHash result count differs")
+        for case, item in zip(group, actual, strict=True):
+            expected = _native_expected(case)
+            validate_native_digest(item, expected, case["id"])
+            compared.append({"case": case["id"], "observation": item, "expected": expected})
     require(rejected.get("outcome") == "ok" and _exact(rejected.get("signatureDigestAuthority"), _authority()),
             "native ZIP 143 refusal authority binding differs")
     actual_refusals = rejected.get("signatureDigests")
@@ -251,6 +280,51 @@ def _run_native(root: Path, output: Path, assets: Path, cases: list[Json], comma
         {"id": "native-noncanonical-outer-wire", "actual": outer_wire,
          "expected": {"outcome": "operational", "scope": "outer-wire"}},
     ]
+
+
+def _flip_hex(value: str) -> str:
+    require(bool(value), "comparison control needs a nonempty hex field")
+    return f"{int(value[0], 16) ^ 1:x}" + value[1:]
+
+
+def _changed_observation(label: str, validate: Callable[[object, Json, str], None],
+                         observed: Json, expected: Json, path: tuple[str | int, ...],
+                         change: Callable, *, case: str) -> Json:
+    changed = deepcopy(observed)
+    parent = changed
+    for key in path[:-1]:
+        parent = parent[key]
+    old = parent[path[-1]]
+    replacement = change(old)
+    require(not _exact(old, replacement), f"{label}: control did not change its selected field")
+    parent[path[-1]] = replacement
+    diagnostic = _expect_comparison_rejection(validate, changed, expected, label)
+    return {"id": label, "case": case, "validator": validate.__name__, "field": list(path),
+            "original": old, "replacement": replacement, "outcome": "comparisonMismatch",
+            "diagnostic": diagnostic}
+
+
+def _isolated_comparison_controls(lean: Json, native: Json) -> list[Json]:
+    """Change one field in each already bound mode-all observation."""
+    validate_lean_digest(lean["actual"], lean["expected"], "unchanged Lean control")
+    validate_native_digest(native["observation"], native["expected"], "unchanged native control")
+    controls = []
+    for label, field in (
+        ("lean-returned-digest-only", ("result", "digest")),
+        ("lean-final-trace-digest-only", ("trace", -1, "replies", 0, "digest")),
+        ("lean-component-message-only", ("trace", 0, "requests", 0, "input")),
+        ("lean-component-personalization-only", ("trace", 0, "requests", 0, "personalization")),
+    ):
+        controls.append(_changed_observation(label, validate_lean_digest, lean["actual"], lean["expected"],
+                                             field, _flip_hex, case=lean["case"]))
+    for label, field, change in (
+        ("native-digest-only", ("digest",), _flip_hex),
+        ("native-context-only", ("branchId",), lambda branch: branch ^ 1),
+        ("native-serialization-only", ("serialized", "wireHex"), _flip_hex),
+    ):
+        controls.append(_changed_observation(label, validate_native_digest, native["observation"],
+                                             native["expected"], field, change, case=native["case"]))
+    return controls
 
 
 def _fault_wrapper(path: Path, backend: Path) -> None:
@@ -311,7 +385,7 @@ sys.stdout.write(json.dumps(rows, separators=(",", ":")))
 
 
 def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, commands: list[Json],
-                        artifacts: list[Json]) -> list[Json]:
+                        artifacts: list[Json], literal: Json, native_literal: Json) -> tuple[list[Json], list[Json]]:
     primitives = fixed.primitive_cases()[:2]
     request = {"kind": "primitive", "job": 90_000, "occurrence": 7,
                "messages": [{"personalization": item["personalization"], "input": item["input"]}
@@ -339,13 +413,14 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
         controls.append({"id": mode, "expected": {"kind": kind, "code": code}, "actual": actual})
     false = _run_json(root, output, "transport-false-digest", [str(worker), str(wrapper)], request, commands, artifacts,
                       env={**os.environ, "ZPOON_BLAKE2B_FAULT": "false-digest"})
-    baseline = {"status": "ok", "result": {"digests": [item["digest"] for item in primitives]}}
-    require(isinstance(false, dict) and false.get("status") == "ok"
-            and false.get("result", {}).get("digests", [None])[0] == "00" * 32
-            and not _exact({key: false[key] for key in baseline if key in false}, baseline),
-            "well-formed false primitive digest was not retained as a comparison mismatch")
-    controls.append({"id": "well-formed-false-digest", "outcome": "independentComparisonMismatch", "actual": false})
-    literal = next(case for case in fixed.qualification_cases(root) if case["literalDigest"] is not None)
+    baseline = _primitive_batch_expected(primitives, request["job"], request["occurrence"])
+    changed = deepcopy(baseline)
+    changed["result"]["digests"][0] = "00" * 32
+    changed["trace"][0]["replies"][0]["digest"] = "00" * 32
+    require(_exact(false, changed), "well-formed false primitive reply did not pass association with only its digest altered")
+    false_controls = [{"id": "well-formed-false-digest", "outcome": "independentComparisonMismatch",
+                       "actual": false, "diagnostic": _expect_comparison_rejection(
+                           validate_primitive, false, baseline, "well-formed-false-digest")}]
     literal_job = 90_001
     literal_actual = _run_json(root, output, "transport-false-final-literal", [str(worker), str(wrapper)],
                                _lean_request(literal, literal_job), commands, artifacts,
@@ -354,12 +429,14 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
     mutated_expected = deepcopy(literal_expected)
     mutated_expected["result"]["digest"] = "00" * 32
     mutated_expected["trace"][-1]["replies"][0]["digest"] = "00" * 32
-    require(_exact(literal_actual, mutated_expected) and not _exact(literal_actual, literal_expected)
-            and literal["literalDigest"] == literal["expected"]["digest"],
-            "false final digest was not accepted structurally then rejected by literal/Python/native comparison")
-    controls.append({"id": "well-formed-false-final-literal", "outcome": "independentLiteralPythonNativeMismatch",
-                     "literalDigest": literal["literalDigest"], "actual": literal_actual})
-    return controls
+    require(_exact(literal_actual, mutated_expected)
+            and literal["literalDigest"] == literal["expected"]["digest"] == native_literal["digest"],
+            "false final reply did not pass association with only its digest altered, or literal/native binding differs")
+    false_controls.append({"id": "well-formed-false-final-literal", "outcome": "independentLiteralPythonNativeMismatch",
+                           "literalDigest": literal["literalDigest"], "actual": literal_actual,
+                           "diagnostic": _expect_comparison_rejection(
+                               validate_lean_digest, literal_actual, literal_expected, "well-formed-false-final-literal")})
+    return controls, false_controls
 
 
 def _typed_refusals(root: Path, output: Path, worker: Path, backend: Path, commands: list[Json],
@@ -423,7 +500,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         actual = _run_json(root, output, f"lean-digest-{job:03d}", [str(worker), str(backend)],
                            _lean_request(case, job), commands, artifacts, timeout=120)
         expected = _digest_expected(case, job)
-        require(_exact(actual, expected), f"{case['id']}: Lean result or complete BLAKE2b transcript differs")
+        validate_lean_digest(actual, expected, case["id"])
         families[case["family"]] += 1
         families["lean-staged-digest-traces"] += 1
         compared.append({"case": case["id"], "actual": actual, "expected": expected})
@@ -432,7 +509,10 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     actual_sweep = _run_json(root, output, "lean-digest-all-raw-byte-tags", [str(worker), str(backend)],
                              [_lean_request(case, sweep_jobs[case["id"]]) for case in sweep], commands, artifacts, timeout=120)
     expected_sweep = [_digest_expected(case, sweep_jobs[case["id"]]) for case in sweep]
-    require(_exact(actual_sweep, expected_sweep), "all 256 raw hash-tag responses or traces differ")
+    require(isinstance(actual_sweep, list) and len(actual_sweep) == len(sweep),
+            "raw hash-tag response count differs")
+    for case, actual, expected in zip(sweep, actual_sweep, expected_sweep, strict=True):
+        validate_lean_digest(actual, expected, case["id"])
     families["zip143-all-raw-byte-tags"] += len(sweep)
     families["lean-staged-digest-traces"] += len(sweep)
     compared.append({"case": "all-raw-byte-tags", "actual": actual_sweep, "expected": expected_sweep})
@@ -441,19 +521,31 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         job = 20_000 + number
         actual = _run_json(root, output, f"lean-primitive-{number:02d}", [str(worker), str(backend)],
                            _primitive_request(case, job), commands, artifacts)
-        expected = _primitive_expected(case, job)
-        require(_exact(actual, expected), f"{case['id']}: primitive BLAKE2b known answer or trace differs")
+        expected = _primitive_batch_expected([case], job)
+        validate_primitive(actual, expected, case["id"])
         families["blake2b256-primitives"] += 1
         compared.append({"case": case["id"], "actual": actual, "expected": expected})
 
     native_compared, native_refused = _run_native(root, output, assets, positive, commands, artifacts)
     families["native-signaturehash-observations"] += len(native_compared)
     families["signature-digest-typed-refusals"] += len(native_refused)
-    controls = fixed.comparison_controls(root)
-    families["digest-comparison-controls"] += sum(item["family"] == "digest-comparison-controls" for item in controls)
-    families["zip143-coupled-controls"] += sum(item["family"] == "zip143-coupled-controls" for item in controls)
-    transport = _transport_controls(root, output, worker, backend, commands, artifacts)
+    lean_by_case = {row["case"]: row for row in compared}
+    native_by_case = {row["case"]: row for row in native_compared}
+    wrong = fixed.wrong_digest_constructions(positive)
+    require(len(wrong) == len({row["id"] for row in wrong}), "wrong-construction cases are not distinct")
+    controls = _isolated_comparison_controls(lean_by_case["mode-all"], native_by_case["mode-all"])
+    for item in wrong:
+        paired = lean_by_case[item["case"]]
+        controls.append(_changed_observation(item["id"], validate_lean_digest, paired["actual"],
+                                             paired["expected"], ("result", "digest"),
+                                             lambda _: item["candidateDigest"], case=item["case"]))
+    families["digest-comparison-controls"] += len(controls)
+    families["zip143-wrong-constructions"] += len(wrong)
+    literal = next(case for case in positive if case["literalDigest"] is not None)
+    transport, false = _transport_controls(root, output, worker, backend, commands, artifacts,
+                                            literal, native_by_case[literal["id"]]["observation"])
     families["batch-transport-controls"] += len(transport)
+    families["zip143-false-provider-comparisons"] += len(false)
     typed = _typed_refusals(root, output, worker, backend, commands, artifacts)
     families["signature-digest-typed-refusals"] += len(typed)
 
@@ -467,7 +559,8 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
                        "boundInputs": frozen, "executables": [worker_id, backend_id, native_id],
                        "ordinaryModules": list(ORDINARY_MODULES), "observations": compared,
                        "nativeObservations": native_compared, "nativeRefusals": native_refused,
-                       "comparisonControls": controls, "transportControls": transport, "typedRefusals": typed,
+                       "comparisonControls": controls, "wrongDigestConstructions": wrong,
+                       "transportControls": transport, "falseProviderComparisons": false, "typedRefusals": typed,
                        "commands": commands})
     artifacts.append(identity(comparison))
     return families, commands, artifacts

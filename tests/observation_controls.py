@@ -4,9 +4,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from execution import CONTROL_GATES, InvalidObservation, control_stage, scenario_receipts
+import historical_v3_signature_digest as zip143
 from observations import fresh_pass, identity, seal_row, write_report
 
 
@@ -66,6 +69,37 @@ class ObservationControls(unittest.TestCase):
         self.assertFalse(fresh_pass(previous, **{**self.binding, "source": "source-b"}))
         self.result.write_bytes(b'{"executions":0,"failures":0}\n')
         self.assertFalse(fresh_pass(previous, **self.binding))
+
+    def test_zip143_comparison_controls_reject_isolated_changes(self):
+        lean, native = self.zip143_baseline()
+        controls = zip143._isolated_comparison_controls(lean, native)
+        self.assertEqual({
+            "lean-returned-digest-only", "lean-final-trace-digest-only",
+            "lean-component-message-only", "lean-component-personalization-only",
+            "native-digest-only", "native-context-only", "native-serialization-only",
+        }, {item["id"] for item in controls})
+
+    def test_zip143_controls_fail_if_returned_digest_is_not_compared(self):
+        lean, native = self.zip143_baseline()
+        validate = zip143.validate_lean_digest
+
+        def ignores_returned_digest(actual, expected, label):
+            altered = deepcopy(actual)
+            altered["result"]["digest"] = expected["result"]["digest"]
+            validate(altered, expected, label)
+
+        with patch.object(zip143, "validate_lean_digest", ignores_returned_digest):
+            with self.assertRaisesRegex(ValueError, "lean-returned-digest-only: comparator accepted"):
+                zip143._isolated_comparison_controls(lean, native)
+
+    @staticmethod
+    def zip143_baseline():
+        root = Path(__file__).resolve().parents[1]
+        case = next(row for row in zip143.fixed.qualification_cases(root) if row["id"] == "mode-all")
+        lean = zip143._digest_expected(case, 7)
+        native = zip143._native_expected(case)
+        return ({"case": case["id"], "actual": deepcopy(lean), "expected": lean},
+                {"case": case["id"], "observation": deepcopy(native), "expected": native})
 
 
 if __name__ == "__main__":

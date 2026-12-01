@@ -657,8 +657,8 @@ def _mutant(raw: bytes, context: Json, kind: str) -> str:
     raise AssertionError(kind)
 
 
-def comparison_controls(root: Path) -> list[Json]:
-    cases = qualification_cases(root)
+def wrong_digest_constructions(cases: list[Json]) -> list[Json]:
+    """Distinguish incorrect ZIP 143 constructions without judging an observation."""
     asym = next(item for item in cases if item["id"] == "upper-word-80000001")
     empty = next(item for item in cases if item["id"] == "empty-enabled-components")
     joins = next(item for item in cases if item["id"] == "mode-all")
@@ -679,16 +679,8 @@ def comparison_controls(root: Path) -> list[Json]:
         digest = _mutant(case["tx"], case["context"], mutant)
         if digest == case["expected"]["digest"]:
             _fail(f"{identifier}: intentional independent control collided")
-        controls.append({"id": identifier, "family": "digest-comparison-controls", "case": case["id"],
-                         "candidateDigest": digest, "expectedDigest": case["expected"]["digest"],
-                         "outcome": "comparisonMismatch"})
-    # These fixed independent observations cover the same three failure shapes
-    # as the real Lean source/execution mutation operators.  They are not
-    # represented as executing those mutations; the fast mutation receipt is
-    # retained separately by the gate owner.
-    for control in controls[:3]:
-        controls.append({**control, "id": f"coupled-{control['id']}", "family": "zip143-coupled-controls",
-                         "outcome": "independentWitnessMismatch"})
+        controls.append({"id": identifier, "case": case["id"], "candidateDigest": digest,
+                         "expectedDigest": case["expected"]["digest"], "outcome": "distinctFromReference"})
     return controls
 
 
@@ -726,9 +718,6 @@ def static_check(root: Path) -> None:
     upper = by_id["upper-word-80000001"]["expected"]
     if bytes.fromhex(upper["final"]["input"])[144:148] != (0x80000001).to_bytes(4, "little"):
         _fail("full raw hash-type word is not retained at its final-message offset")
-    controls = comparison_controls(root)
-    if len({item["id"] for item in controls}) != len(controls):
-        _fail("comparison controls are not distinct")
 
 
 def input_identities(root: Path, assets: Path | None, archives: Path | None) -> list[Json]:
