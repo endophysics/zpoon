@@ -19,20 +19,55 @@ private def observedBalance : Option (Int × Bool) :=
 
 theorem fixed_empty_sapling_signed_balance : observedBalance = some (-513, false) := by decide
 
--- Independent tail bytes at the production post-vector handoff. The ordinary
--- wire cases also exercise these two shapes as complete transactions.
-private def saplingTail : ByteArray := ⟨Array.replicate 64 0x4d⟩
-private def sproutTail : ByteArray := ⟨Array.replicate 32 0xb1 ++ Array.replicate 64 0xa2⟩
+-- These complete serializations are authored directly from the ordered V4
+-- grammar, rather than from the production writer.  They reach the `readBody`
+-- handoff as well as the tail helper.
+private def completeSaplingOnly : ByteArray :=
+  let bytes := ByteArray.mk (Array.replicate 477 0)
+  let bytes := bytes.set! 0 4
+  let bytes := bytes.set! 3 0x80
+  let bytes := bytes.set! 4 0x85
+  let bytes := bytes.set! 5 0x20
+  let bytes := bytes.set! 6 0x2f
+  let bytes := bytes.set! 7 0x89
+  let bytes := bytes.set! 10 0x34
+  let bytes := bytes.set! 11 0x12
+  let bytes := bytes.set! 14 0x78
+  let bytes := bytes.set! 15 0x56
+  bytes.set! 26 1
 
-private def authorizations (hasSapling : Bool) (joins : List Unit)
-    (bytes : ByteArray) : Option (Bool × Bool) :=
-  match readTails hasSapling joins ⟨bytes, 0, bytes.size⟩ with
-  | .ok (joinSplit, binding, next) =>
-    if next.position = bytes.size then some (joinSplit.isSome, binding.isSome) else none
-  | .error _ => none
+private def completeJoinSplitOnly : ByteArray :=
+  let bytes := ByteArray.mk (Array.replicate 1823 0)
+  let bytes := bytes.set! 0 4
+  let bytes := bytes.set! 3 0x80
+  let bytes := bytes.set! 4 0x85
+  let bytes := bytes.set! 5 0x20
+  let bytes := bytes.set! 6 0x2f
+  let bytes := bytes.set! 7 0x89
+  let bytes := bytes.set! 10 0x34
+  let bytes := bytes.set! 11 0x12
+  let bytes := bytes.set! 14 0x78
+  let bytes := bytes.set! 15 0x56
+  bytes.set! 28 1
 
+private def completeSaplingAuthorization : Bool :=
+  match decodeExact ⟨completeSaplingOnly, 0, completeSaplingOnly.size⟩ with
+  | .ok sapling =>
+    sapling.spends.length == 1 && sapling.saplingOutputs.length == 0 &&
+      sapling.joinSplits.length == 0 && !sapling.authorization.isSome && sapling.bindingSig.isSome &&
+      sapling.span.stop == completeSaplingOnly.size
+  | .error _ => false
+
+private def completeJoinSplitAuthorization : Bool :=
+  match decodeExact ⟨completeJoinSplitOnly, 0, completeJoinSplitOnly.size⟩ with
+  | .ok joinSplit =>
+    joinSplit.spends.length == 0 && joinSplit.saplingOutputs.length == 0 &&
+      joinSplit.joinSplits.length == 1 && joinSplit.authorization.isSome && !joinSplit.bindingSig.isSome &&
+      joinSplit.span.stop == completeJoinSplitOnly.size
+  | .error _ => false
+
+set_option maxRecDepth 10000 in
 theorem fixed_independent_binding_authorization :
-    (authorizations true [] saplingTail, authorizations false [()] sproutTail) =
-      (some (false, true), some (true, false)) := by decide
+    completeSaplingAuthorization = true ∧ completeJoinSplitAuthorization = true := by decide
 
 end Tests.WireV4Coupled
