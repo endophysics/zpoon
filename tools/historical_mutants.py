@@ -1043,7 +1043,7 @@ where
              "  appendUInt32 out (rawHashType &&& 0x9f)\n"),),
         proof="Tests.V3SignatureDigestCoupled", proof_only=True,
         source_obligation="obligation:transaction:v3-signature-digest",
-        proof_rejection=ProofRejection("fixed_full_raw_word", "Tests/V3SignatureDigestCoupled.lean:28:",
+        proof_rejection=ProofRejection("fixed_full_raw_word", "Tests/V3SignatureDigestCoupled.lean:29:",
                                        "Tactic `decide` proved that the proposition", ("observedRawWord =",))),
     Operator("zip143-coupled-empty-component", "transparent", "coupled-source-execution", "wire",
              "fixed_enabled_empty", (
@@ -1053,7 +1053,7 @@ where
              "  else\n    true\n", "  else\n    !view.outputs.isEmpty\n"),),
         proof="Tests.V3SignatureDigestCoupled", proof_only=True,
         source_obligation="obligation:transaction:v3-signature-digest",
-        proof_rejection=ProofRejection("fixed_enabled_empty", "Tests/V3SignatureDigestCoupled.lean:35:",
+        proof_rejection=ProofRejection("fixed_enabled_empty", "Tests/V3SignatureDigestCoupled.lean:36:",
                                        "Tactic `decide` proved that the proposition", ("observedEnabledEmpty =",))),
     Operator("zip143-coupled-joinsplit-key", "transparent", "coupled-source-execution", "wire",
              "fixed_joinsplit_key", (
@@ -1065,7 +1065,7 @@ where
              "  | some _ => descriptions\n"),),
         proof="Tests.V3SignatureDigestCoupled", proof_only=True,
         source_obligation="obligation:transaction:v3-signature-original-fields",
-        proof_rejection=ProofRejection("fixed_joinsplit_key", "Tests/V3SignatureDigestCoupled.lean:50:",
+        proof_rejection=ProofRejection("fixed_joinsplit_key", "Tests/V3SignatureDigestCoupled.lean:51:",
                                        "Tactic `decide` proved that the proposition", ("observedJoinSplitKey =",))),
     Operator("zip243-coupled-spend-signature", "transparent", "coupled-source-execution", "wire",
              "fixed_spend_commitment", (
