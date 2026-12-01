@@ -684,24 +684,42 @@
     {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-output-effect","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Sapling.WireV5.Output.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Sapling.WireV5.Output.read"]},
     {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-output-effect","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Sapling.WireV5.Output.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Sapling.WireV5.Output.read"]},
     {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-counts-bounds","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-region","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Sapling.WireV5.read"]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-region","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Sapling.WireV5.read"]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-wire-size","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-indexed-spend","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-indexed-output","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:sapling:v5-wire","claim":"claim:sapling:v5-shared-anchor","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Sapling.WireV5.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-action","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Orchard.WireV5.Action.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Orchard.WireV5.Action.read"]},
     {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-action","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Orchard.WireV5.Action.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Orchard.WireV5.Action.read"]},
+    {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-region","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Orchard.WireV5.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Orchard.WireV5.read"]},
+    {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-region","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Orchard.WireV5.ViewWireSpec"],"executable_predicates":["Zcash.Pools.Orchard.WireV5.read"]},
     {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-proof-length","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.WireV5.Tail.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-indexed-signature","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.WireV5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:orchard:v5-wire","claim":"claim:orchard:v5-wire-size","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.WireV5.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-selector","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V5.SelectsV5"],"executable_predicates":["Zcash.Transaction.V5.selectsV5"]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-selector","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V5.SelectsV5"],"executable_predicates":["Zcash.Transaction.V5.selectsV5"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-prefix","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":["Zcash.Transaction.V5.decodePrefix"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":["Zcash.Transaction.V5.decodePrefix"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-budget","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V5.ViewWireSpec","Zcash.Transaction.V5.Budget.Allows"],"executable_predicates":["Zcash.Transaction.V5.decodePrefixWithBudget"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-budget","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V5.ViewWireSpec","Zcash.Transaction.V5.Budget.Allows"],"executable_predicates":["Zcash.Transaction.V5.decodePrefixWithBudget"]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-exact","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":["Zcash.Transaction.V5.decodeExact"]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-exact","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":["Zcash.Transaction.V5.decodeExact"]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-coverage","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-reconstruct","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-readback","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-roundtrip","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Transaction.V5.encode","Zcash.Transaction.V5.decodeExact"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-locality","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Transaction.V5.decodePrefix","Zcash.Transaction.V5.decodeExact"]},
+    {"operation":"operation:transaction:v5-zip225-wire","claim":"claim:transaction:v5-wire-unique","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.V5.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-exact","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.V5Projection.Body"],"executable_predicates":["Zcash.Validation.Historical.V5Projection.decodeExact"]},
     {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-exact","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.V5Projection.Body"],"executable_predicates":["Zcash.Validation.Historical.V5Projection.decodeExact"]},
     {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-digest-free-roles","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.V5Projection.Roles"],"executable_predicates":[]},
     {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-dto-admission","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.V5Projection.DTOAdmission"],"executable_predicates":[]},
+    {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-nu62-proof-length","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceTransactionContext"],"executable_predicates":[]},
     {"operation":"operation:validation:v5-original-fields","claim":"claim:validation:v5-projection-indexed-body","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.V5Projection.Body"],"executable_predicates":[]},
     {"operation":"operation:encoding:supported-block-framing","claim":"claim:encoding:supported-block-framing-v5-at-index","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.ViewWireSpec"],"executable_predicates":[]},
     {"operation":"operation:encoding:supported-block-framing","claim":"claim:encoding:supported-block-framing-v5-occurs","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Occurs"],"executable_predicates":[]},
-    {"operation":"operation:transaction:supported-wire","claim":"claim:transaction:supported-wire-v5-inclusion","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.Supported.ViewWireSpec"],"executable_predicates":[]}
+    {"operation":"operation:transaction:supported-wire","claim":"claim:transaction:supported-wire-v5-inclusion","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Transaction.V5.decodeExact","Zcash.Transaction.Supported.decodeExact"]}
   ],
   "sources": [
     {
@@ -2007,7 +2025,15 @@
       "depends_on": [{"rule": "rule:transaction:supported-wire", "kind": "semantic", "status": "resolved"}, {"rule": "rule:encoding:shared-wire-words", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Transaction.Identity.PreV5.IdentityDomain", "Zcash.Transaction.Identity.PreV5.Identity", "Zcash.Transaction.Identity.PreV5.ExactIdentity", "Zcash.Primitives.Sha256.Batch.Checked", "Zcash.Primitives.Sha256.Batch.Truthful"],
       "exec": ["Zcash.Transaction.Identity.PreV5.identify", "Zcash.Transaction.Identity.PreV5.fromView", "Zcash.Transaction.Identity.PreV5.decodeExact", "Zcash.Primitives.Sha256.Batch.check", "Zcash.Primitives.Sha256.Batch.runDouble"],
-      "claims": [{"id":"claim:transaction:pre-v5-exact-identity","declaration":"Zcash.Transaction.Identity.PreV5.decodeExact_iff","kind":"equivalence","subject":"exact bounded pre-V5 transaction identity","scope":"One complete framed V1/effective-V2/V3/V4 transaction cursor and its exact source bytes under the supplied single-SHA interpretation."},{"id":"claim:transaction:pre-v5-identity","declaration":"Zcash.Transaction.Identity.PreV5.identify_iff","kind":"equivalence","subject":"two-stage transaction identity under the supplied single-SHA interpretation","scope":"Any exact byte message; the pre-V5 framing operation is the caller that selects transaction bytes."},{"id":"claim:transaction:pre-v5-identity-wire","declaration":"Zcash.Transaction.Identity.PreV5.identify_wire","kind":"property","subject":"raw second-digest bytes are interpreted in Hash32 wire order","scope":"The result of the second supplied single-SHA application only; no display-endian conversion or hash implementation theorem.","properties":["wire-digest-interpretation"]},{"id":"claim:transaction:pre-v5-identity-domain","declaration":"Zcash.Transaction.Identity.PreV5.IdentityDomain","kind":"property","subject":"restrict historical identity to the pre-V5 domain","scope":"Domain admits V1, effective V2, V3, and V4 views only; a flagged V5 view is outside this identity relation even though unflagged raw five remains effective V2.","properties":["representation-domain"]},{"id":"claim:primitives:sha256-batch-check","declaration":"Zcash.Primitives.Sha256.Batch.check_iff","kind":"equivalence","subject":"checked occurrence-tagged batch replies","scope":"Finite planned request/reply exchange with exact occurrence association and reply width; no cryptographic truth premise is discharged."},{"id":"claim:primitives:sha256-batch-truthful","declaration":"Zcash.Primitives.Sha256.Batch.runDouble_truthful","kind":"executable-refinement","subject":"two planned SHA requests under explicit truthful replies","scope":"Within the finite request limit and only assuming each reply satisfies Truthful for its exact input; failure and availability remain operational."},{"id":"claim:primitives:sha256-batch-ideal","declaration":"Zcash.Primitives.Sha256.Batch.runDouble_ideal","kind":"property","subject":"ideal finite completion of the planned two-round exchange","scope":"The ideal finite exchange used by the executable model, not an external backend execution.","properties":["ideal-batch-completion"]}],
+      "claims": [
+        {"id":"claim:transaction:pre-v5-exact-identity","declaration":"Zcash.Transaction.Identity.PreV5.decodeExact_iff","kind":"equivalence","subject":"exact bounded pre-V5 transaction identity","scope":"One complete framed V1/effective-V2/V3/V4 transaction cursor and its exact source bytes under the supplied single-SHA interpretation."},
+        {"id":"claim:transaction:pre-v5-identity","declaration":"Zcash.Transaction.Identity.PreV5.identify_iff","kind":"equivalence","subject":"two-stage transaction identity under the supplied single-SHA interpretation","scope":"Any exact byte message; the pre-V5 framing operation is the caller that selects transaction bytes."},
+        {"id":"claim:transaction:pre-v5-identity-wire","declaration":"Zcash.Transaction.Identity.PreV5.identify_wire","kind":"property","subject":"raw second-digest bytes are interpreted in Hash32 wire order","scope":"The result of the second supplied single-SHA application only; no display-endian conversion or hash implementation theorem.","properties":["wire-digest-interpretation"]},
+        {"id":"claim:transaction:pre-v5-identity-domain","declaration":"Zcash.Transaction.Identity.PreV5.identityDomain_iff_not_v5","kind":"property","subject":"restrict historical identity to the pre-V5 domain","scope":"Domain admits V1, effective V2, V3, and V4 views only; a flagged V5 view is outside this identity relation even though unflagged raw five remains effective V2.","properties":["representation-domain"]},
+        {"id":"claim:primitives:sha256-batch-check","declaration":"Zcash.Primitives.Sha256.Batch.check_iff","kind":"equivalence","subject":"checked occurrence-tagged batch replies","scope":"Finite planned request/reply exchange with exact occurrence association and reply width; no cryptographic truth premise is discharged."},
+        {"id":"claim:primitives:sha256-batch-truthful","declaration":"Zcash.Primitives.Sha256.Batch.runDouble_truthful","kind":"executable-refinement","subject":"two planned SHA requests under explicit truthful replies","scope":"Within the finite request limit and only assuming each reply satisfies Truthful for its exact input; failure and availability remain operational."},
+        {"id":"claim:primitives:sha256-batch-ideal","declaration":"Zcash.Primitives.Sha256.Batch.runDouble_ideal","kind":"property","subject":"ideal finite completion of the planned two-round exchange","scope":"The ideal finite exchange used by the executable model, not an external backend execution.","properties":["ideal-batch-completion"]}
+      ],
       "native_premises": ["Each externally supplied batch reply is truthful for its exact one-round input under the supplied SHA-256 interpretation.", "Checked request association, transport decoding, and reply width do not establish FIPS 180-4 or backend implementation correctness."],
       "scenarios": ["scenario:historical-legacy-identity"],
       "incomplete_reason": "Scoped to IdentityDomain and complete framed V1/effective-V2/V3/V4 transaction bytes under a supplied single-SHA interpretation. Only V4 contributes active-format coverage from Sapling through NU6.3; see operation:transaction:historical-version-format for admission. Flagged V5/V6, signature hashes, native parser fidelity, and cryptographic implementation correctness remain separate."
@@ -4765,10 +4791,104 @@
       "application_conditions": "V4 representation, not admission. See operation:transaction:historical-version-format, which selects format by height and retires V4 at NU7. Raw expiry and signed balance remain structurally unrestricted within their widths; there is no signing digest construction, cryptography, or universal native fidelity.",
       "transaction_formats": [4]
     },
-    {"id":"operation:sapling:v5-wire","rule":"rule:sapling:v5-wire","subject":"Complete raw V5 Sapling effect and authorization layout","revision":"zip225-v5-bytes","upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],"definition_scope":"Counted 96-byte spends and 756-byte outputs, conditional balance/anchor/binding signature, and separately ordered proof and authorization arrays with their original shared index relation.","definition":{"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.ViewWireSpec"},"executors":[{"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.read"},{"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.Spend.read"},{"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.Output.read"}],"claims":["claim:sapling:v5-spend-effect","claim:sapling:v5-output-effect","claim:sapling:v5-counts-bounds"],"support":"implemented","provisions":[{"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:112-135"},{"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:165-183"},{"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:199-235"},{"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13892-13938"}],"unknown_gaps":[],"application_conditions":"Raw V5 representation only; no point validation, proof/signature verification, note decryption, monetary range, coinbase policy, signature-digest construction, or admission.","transaction_formats":[5]},
-    {"id":"operation:orchard:v5-wire","rule":"rule:orchard:v5-wire","subject":"Complete raw V5 Orchard action and authorization layout","revision":"zip225-v5-bytes","upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],"definition_scope":"Counted 820-byte actions, conditional tail flags/balance/anchor/proof/binding signature, and original index association for action signatures.","definition":{"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.ViewWireSpec"},"executors":[{"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.read"},{"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.Action.read"}],"claims":["claim:orchard:v5-action","claim:orchard:v5-proof-length","claim:orchard:v5-indexed-signature"],"support":"implemented","provisions":[{"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:137-188"},{"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:237-262"},{"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13952-14044"}],"unknown_gaps":[],"application_conditions":"Raw V5 representation only; no field validation, proof/signature verification, consensus proof-length formula, flag admission, note-tree validity, ZIP 244 digest construction, or admission.","transaction_formats":[5]},
-    {"id":"operation:transaction:v5-zip225-wire","rule":"rule:transaction:v5-zip225-wire","subject":"Complete raw ZIP 225 version 5 transaction","revision":"zip225-v5-bytes","upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],"definition_scope":"Exact flagged V5 and NU5 group selection, five retained words, ordered transparent, Sapling, and Orchard regions, and explicit byte-derived traversal bounds.","definition":{"kind":"lean","declaration":"Zcash.Transaction.V5.ViewWireSpec"},"executors":[{"kind":"lean","declaration":"Zcash.Transaction.V5.selectsV5"},{"kind":"lean","declaration":"Zcash.Transaction.V5.decodePrefix"},{"kind":"lean","declaration":"Zcash.Transaction.V5.decodeExact"},{"kind":"lean","declaration":"Zcash.Transaction.V5.decodeExactWithBudget"},{"kind":"lean","declaration":"Zcash.Transaction.V5.encode"},{"kind":"native","path":"crates/zebra-oracle/src/bin/v5-zebra-observe.rs","symbol":"fn observe("}],"claims":["claim:transaction:v5-wire-selector","claim:transaction:v5-wire-exact","claim:transaction:v5-wire-coverage","claim:transaction:v5-wire-reconstruct"],"support":"implemented","provisions":[{"obligation":"obligation:transaction:v5-zip225-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:76-197"},{"obligation":"obligation:transaction:v5-zip225-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13852-14044"}],"unknown_gaps":[],"application_conditions":"Raw ZIP 225 V5 only. The bounded native executor observes typed Zebra parsing and reserialization but is not a universal fidelity, digest, admission, proof, signature, branch-selection, or contextual-validity authority.","transaction_formats":[5]},
-    {"id":"operation:validation:v5-original-fields","rule":"rule:validation:v5-original-fields","subject":"Digest-free guarded V5 source assembly","revision":"zip225-v5-bytes","upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],"definition_scope":"Exact raw V5 source fields and indexed body assembly, with separate externally supplied TxId Digest, Signature Digest, and Authorizing Data Commitment roles and separately bound DTO-admission flags.","definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.Body"},"executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.decodeExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.assemble"},{"kind":"native","path":"crates/zebra-oracle/src/bin/v5-zebra-observe.rs","symbol":"fn observe("}],"claims":["claim:validation:v5-projection-exact","claim:validation:v5-projection-digest-free-roles","claim:validation:v5-projection-dto-admission","claim:validation:v5-projection-indexed-body"],"support":"partial","provisions":[{"obligation":"obligation:validation:v5-original-fields","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:36-38"},{"obligation":"obligation:validation:v5-original-fields","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14061"}],"unknown_gaps":["ZIP 244 digest construction and cryptographic correctness, proof and signature verification, contextual admission, faithful native projection, and accepted ancestry remain outside this assembly."],"application_conditions":"Assemble only from an exact raw V5 source slice and separately matched DTO flags. TxId Digest, Signature Digest, and Authorizing Data Commitment are external supplied roles; this operation neither derives nor validates them. The native executor covers bounded raw fields and extents only.","transaction_formats":[5]},
+    {
+      "id": "operation:sapling:v5-wire", "rule": "rule:sapling:v5-wire",
+      "subject": "Complete raw V5 Sapling effect and authorization layout", "revision": "zip225-v5-bytes",
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "definition_scope": "Counted 96-byte spends and 756-byte outputs, conditional balance, one shared anchor, binding signature, and separately ordered authorization arrays with their original shared index relation.",
+      "definition": {"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.ViewWireSpec"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.read"},
+        {"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.Spend.read"},
+        {"kind":"lean","declaration":"Zcash.Pools.Sapling.WireV5.Output.read"}
+      ],
+      "claims": ["claim:sapling:v5-spend-effect", "claim:sapling:v5-output-effect", "claim:sapling:v5-region",
+        "claim:sapling:v5-counts-bounds", "claim:sapling:v5-wire-size", "claim:sapling:v5-indexed-spend",
+        "claim:sapling:v5-indexed-output", "claim:sapling:v5-shared-anchor"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:112-135"},
+        {"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:165-183"},
+        {"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:199-235"},
+        {"obligation":"obligation:sapling:v5-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13892-13938"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Raw V5 representation only; no point validation, proof/signature verification, note decryption, monetary range, coinbase policy, signature-digest construction, or admission.",
+      "transaction_formats": [5]
+    },
+    {
+      "id": "operation:orchard:v5-wire", "rule": "rule:orchard:v5-wire",
+      "subject": "Complete raw V5 Orchard action and authorization layout", "revision": "zip225-v5-bytes",
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "definition_scope": "Counted 820-byte actions, conditional tail flags, balance, anchor, aggregate proof, binding signature, and same-index action signatures.",
+      "definition": {"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.ViewWireSpec"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.read"},
+        {"kind":"lean","declaration":"Zcash.Pools.Orchard.WireV5.Action.read"}
+      ],
+      "claims": ["claim:orchard:v5-action", "claim:orchard:v5-region", "claim:orchard:v5-proof-length",
+        "claim:orchard:v5-wire-size", "claim:orchard:v5-indexed-signature"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:137-188"},
+        {"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:237-262"},
+        {"obligation":"obligation:orchard:v5-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13952-14044"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Raw V5 representation only; no field validation, proof/signature verification, contextual proof-length or flag admission, note-tree validity, or ZIP 244 digest construction.",
+      "transaction_formats": [5]
+    },
+    {
+      "id": "operation:transaction:v5-zip225-wire", "rule": "rule:transaction:v5-zip225-wire",
+      "subject": "Complete raw ZIP 225 version 5 transaction", "revision": "zip225-v5-bytes",
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "definition_scope": "Flagged V5 and NU5 group selection, five retained words, ordered transparent, Sapling and Orchard regions, and explicit byte-derived traversal bounds.",
+      "definition": {"kind":"lean","declaration":"Zcash.Transaction.V5.ViewWireSpec"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.selectsV5"},
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.decodePrefix"},
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.decodePrefixWithBudget"},
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.decodeExact"},
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.decodeExactWithBudget"},
+        {"kind":"lean","declaration":"Zcash.Transaction.V5.encode"},
+        {"kind":"native","path":"crates/zebra-oracle/src/bin/v5-zebra-observe.rs","symbol":"fn observe("}
+      ],
+      "claims": ["claim:transaction:v5-wire-selector", "claim:transaction:v5-wire-prefix", "claim:transaction:v5-wire-exact",
+        "claim:transaction:v5-wire-budget", "claim:transaction:v5-wire-coverage", "claim:transaction:v5-wire-readback",
+        "claim:transaction:v5-wire-roundtrip", "claim:transaction:v5-wire-reconstruct", "claim:transaction:v5-wire-locality",
+        "claim:transaction:v5-wire-unique"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:transaction:v5-zip225-wire","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:76-197"},
+        {"obligation":"obligation:transaction:v5-zip225-wire","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13852-14044"}
+      ],
+      "unknown_gaps": [],
+      "application_conditions": "Raw V5 bytes only. The bounded native executor observes typed Zebra parsing and reserialization but is not a universal fidelity, digest, admission, proof, signature, branch-selection, or contextual-validity authority.",
+      "transaction_formats": [5]
+    },
+    {
+      "id": "operation:validation:v5-original-fields", "rule": "rule:validation:v5-original-fields",
+      "subject": "Digest-free guarded V5 source assembly", "revision": "zip225-v5-bytes",
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "definition_scope": "Exact raw source fields and indexed body assembly with separately supplied transaction identity and authorizing-data commitment roles, and separately checked DTO-admission flags.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.Body"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.decodeExact"},
+        {"kind":"lean","declaration":"Zcash.Validation.Historical.V5Projection.assemble"},
+        {"kind":"native","path":"crates/zebra-oracle/src/bin/v5-zebra-observe.rs","symbol":"fn observe("}
+      ],
+      "claims": ["claim:validation:v5-projection-exact", "claim:validation:v5-projection-digest-free-roles",
+        "claim:validation:v5-projection-dto-admission", "claim:validation:v5-projection-indexed-body",
+        "claim:validation:v5-projection-nu62-proof-length"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:validation:v5-original-fields","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:36-38"},
+        {"obligation":"obligation:validation:v5-original-fields","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14058-14061"}
+      ],
+      "unknown_gaps": ["ZIP 244 identity, authorizing-data and signature-digest construction, proof and signature verification, contextual admission, faithful native projection, and accepted ancestry remain outside this assembly."],
+      "application_conditions": "The two distinct external digest roles receive only the exact original V5 slice and its occurrence index. Reserved flag handling requires its own field premise. The native executor covers bounded raw fields and extents only.",
+      "transaction_formats": [5]
+    },
     {
       "id": "operation:encoding:supported-block-framing",
       "rule": "rule:encoding:supported-block-framing",

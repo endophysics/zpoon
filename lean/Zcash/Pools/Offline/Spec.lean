@@ -3,7 +3,7 @@ import Zcash.Header.Offline.Spec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline
 import Zcash.Pools.Sapling
-import Zcash.Pools.Orchard
+import Zcash.Pools.Orchard.Spec
 import Zcash.Pools.Ironwood
 
 namespace Zcash.Pools.Offline

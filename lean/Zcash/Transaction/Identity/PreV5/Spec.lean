@@ -35,6 +35,15 @@ instance (view : Supported.View) : Decidable (IdentityDomain view) := by
   | v4 _ => exact .isTrue True.intro
   | v5 _ => exact .isFalse False.elim
 
+/-- Every selected representation except a flagged V5 body has the pre-V5 identity role. -/
+theorem identityDomain_iff_not_v5 (view : Supported.View) :
+    IdentityDomain view ↔ ∀ body, view ≠ Supported.View.v5 body := by
+  cases view with
+  | legacy body => simp [IdentityDomain]
+  | v3 body => simp [IdentityDomain]
+  | v4 body => simp [IdentityDomain]
+  | v5 body => exact ⟨False.elim, fun excluded => excluded body rfl⟩
+
 @[simp] theorem identityDomain_withCursor (view : Supported.View) (replacement : Cursor) :
     IdentityDomain (view.withCursor replacement) ↔ IdentityDomain view := by
   cases view <;> simp [IdentityDomain, Supported.View.withCursor]
