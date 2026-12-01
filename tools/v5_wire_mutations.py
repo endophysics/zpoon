@@ -174,18 +174,18 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     lake = os.environ.get("ZPOON_LAKE", "lake")
     prefix = subprocess.check_output([lake, "env", "lean", "--print-prefix"], cwd=lean, text=True).strip()
     compiler = identity(Path(prefix) / "bin/lean", executable=True)
+    witnesses = {path: identity(lean / path) for path in (WITNESS, IDENTITY_WITNESS)}
     baseline_commands: list[dict] = []
     run_process(lean, baseline, "proof-build", [lake, "build", "Zcash.Transaction.V5.LayoutProofs",
                 "Zcash.Transaction.V5.LocalityProofs", "Tests.WireV5Coupled",
                 "Tests.WirePreV5IdentityDomain"], baseline_commands, timeout=90)
     build = lean / ".lake/build/lib/lean"
     env = os.environ | {"LEAN_PATH": str(build)}
-    for witness in (WITNESS, IDENTITY_WITNESS):
+    for witness in witnesses:
         run_process(lean, baseline, witness.stem, [compiler["path"], "--json", str(witness)],
                     baseline_commands, timeout=20, env=env)
     results = []
-    artifacts = [compiler, identity(lean / WITNESS), identity(lean / IDENTITY_WITNESS),
-                 *(step[stream] for step in baseline_commands for stream in ("stdout", "stderr"))]
+    artifacts = [step[stream] for step in baseline_commands for stream in ("stdout", "stderr")]
     for name, (directory, first, second, checks) in EXPERIMENTS.items():
         scope = {path.relative_to(lean) for path in (lean / directory).glob("*.lean")}
         rebuild = scope | {path.relative_to(lean) for path in (lean / V5).glob("*.lean")}
@@ -215,4 +215,9 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
                                             checks, "implementation-only")
         results.append(result)
         artifacts.extend(evidence)
+    # Executable and literal identities are inputs recorded in each mutation,
+    # not retained outputs belonging to the enclosing component receipt.
+    require(identity(Path(compiler["path"]), executable=True) == compiler
+            and all(identity(lean / path) == binding for path, binding in witnesses.items()),
+            "V5 mutation compiler or fixed literal changed during execution")
     return results, artifacts

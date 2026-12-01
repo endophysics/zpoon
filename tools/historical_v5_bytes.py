@@ -528,6 +528,7 @@ def _identity_controls(root: Path, output: Path, identity_probe: Path, sha_backe
         response_path = output / f"pre-v5-identity-{index}.response.json"
         _dump(response_path, response)
         artifacts.extend((identity(request_path), identity(response_path)))
+        artifacts.extend(commands[-1][stream] for stream in ("stdout", "stderr"))
         commands[-1].update(executions=1, scope=SCOPE, observationLevel="identity-boundary")
         observations.append({"case": case["id"], "request": request, "response": response})
     return observations
@@ -573,6 +574,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     lake = os.environ.get("ZPOON_LAKE", "lake")
     run_process(root / "lean", output, "ordinary-v5-identity-literals",
                 [lake, "build", "Tests.WirePreV5IdentityDomain"], commands, timeout=120)
+    artifacts.extend(commands[-1][stream] for stream in ("stdout", "stderr"))
     commands[-1].update(executions=1, scope=SCOPE, observationLevel="ordinary")
     families["v5-identity-literals"] += 1
 
