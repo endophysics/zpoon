@@ -93,6 +93,40 @@ private def wideOutputs : ByteArray :=
       view.expirySpan == ⟨2293, 2297⟩ && view.balanceSpan == ⟨2297, 2305⟩
   | _, _ => false
 
+-- Each newly introduced shielded vector has an independent operational budget.
+-- These complete bytes make structural framing feasible before the selected
+-- resource refusal is observed.
+#guard match
+    Zcash.Transaction.V4.decodeExactWithBudget
+      { Zcash.Transaction.V4.Budget.forCursor (exact spendOutputJoinSplit) with spends := 0 }
+      (exact spendOutputJoinSplit),
+    Zcash.Transaction.V4.decodeExactWithBudget
+      { Zcash.Transaction.V4.Budget.forCursor (exact spendOutputJoinSplit) with saplingOutputs := 0 }
+      (exact spendOutputJoinSplit),
+    Zcash.Transaction.V4.decodeExactWithBudget
+      { Zcash.Transaction.V4.Budget.forCursor (exact spendOutputJoinSplit) with joinSplits := 0 }
+      (exact spendOutputJoinSplit),
+    Zcash.Transaction.V4.decodeExactWithBudget
+      (Zcash.Transaction.V4.Budget.forCursor (exact spendOutputJoinSplit))
+      (exact spendOutputJoinSplit) with
+  | .error .resourceRefused, .error .resourceRefused, .error .resourceRefused, .ok view =>
+    view.spends.length == 1 && view.saplingOutputs.length == 1 && view.joinSplits.length == 1
+  | _, _, _, _ => false
+
+-- The three shielded count positions reject both noncanonical and incomplete
+-- CompactSize encodings after the preceding V4 fields have been framed.
+#guard match
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0xfd, 0xfc, 0]⟩),
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0, 0xfd, 0xfc, 0]⟩),
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0, 0, 0xfd, 0xfc, 0]⟩),
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0xfd]⟩),
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0, 0xfd]⟩),
+    Zcash.Transaction.V4.decodeExact (exact ⟨v4Head ++ #[0, 0, 0xfd]⟩) with
+  | .error (.malformed .nonCanonical), .error (.malformed .nonCanonical),
+      .error (.malformed .nonCanonical), .error (.malformed .truncated),
+      .error (.malformed .truncated), .error (.malformed .truncated) => true
+  | _, _, _, _, _, _ => false
+
 #guard match Zcash.Transaction.V4.decodePrefix (exact ⟨v4Envelope ++ #[0xfd, 0xfc, 0]⟩),
     Zcash.Transaction.V4.decodePrefix (exact ⟨v4Envelope ++ #[0xfe, 0xff, 0xff, 0, 0]⟩) with
   | .error (.malformed .nonCanonical), .error (.malformed .nonCanonical) => true
@@ -165,6 +199,43 @@ private def balanceIs (wire : Array UInt8) (value : Int) : Bool :=
       Zcash.Transaction.V4.encode { spend.materialize with bindingSig := none } == none &&
       Zcash.Transaction.V4.encode { joinSplit.materialize with authorization := none } == none
   | _, _, _, _, _ => false
+
+-- Full backing arrays with nonzero starts still reject a cursor limit inside
+-- each fixed-width record.  The direct Groth16 reader has the same 1,697-byte
+-- boundary before V4 wraps it as a body error.
+#guard (
+  let leading : ByteArray := ⟨#[0x41, 0x31]⟩
+  let groth16Record : ByteArray := ⟨groth16JoinSplit⟩
+  match Zcash.Transaction.V4.decodeExact
+      ⟨leading ++ spendOnly, leading.size, leading.size + 27 + 383⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ outputOnly, leading.size, leading.size + 28 + 947⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ joinSplitOnly, leading.size, leading.size + 29 + 1697⟩,
+      Zcash.Pools.Sprout.Groth16Wire.readExact
+        ⟨leading ++ groth16Record, leading.size, leading.size + 1697⟩ with
+  | .error (.malformed .truncated), .error (.malformed .truncated),
+      .error (.malformed .truncated), .error .truncated => true
+  | _, _, _, _ => false)
+
+-- Tails are read from full backing arrays under restricted nonzero-start
+-- cursors, so the limits end in the authorization component being tested.
+#guard (
+  let leading : ByteArray := ⟨#[0x41, 0x31]⟩
+  match Zcash.Transaction.V4.decodeExact
+      ⟨leading ++ spendOnly, leading.size, leading.size + 476⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ joinSplitOnly, leading.size, leading.size + 1822⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ spendOutputJoinSplit, leading.size, leading.size + 3154⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ spendOutputJoinSplit, leading.size, leading.size + 3155⟩,
+      Zcash.Transaction.V4.decodeExact
+        ⟨leading ++ spendOutputJoinSplit, leading.size, leading.size + 3218⟩ with
+  | .error (.malformed .truncated), .error (.malformed .truncated),
+      .error (.malformed .truncated), .error (.malformed .truncated),
+      .error (.malformed .truncated) => true
+  | _, _, _, _, _ => false)
 
 -- Views retain opaque fields by source span and are independent of surrounding
 -- bytes and a larger caller limit at a nonzero start.
