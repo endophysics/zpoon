@@ -1,5 +1,4 @@
-import Zcash.Transaction.SignatureDigest.V4.BatchProofs
-import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+import Zcash.Proofs
 
 namespace Downstream.V4SignatureDigest
 
@@ -7,6 +6,8 @@ open Zcash.Encoding.Fields (Cursor)
 open Zcash.Primitives.Blake2b256
 open Zcash.Transaction.SignatureDigest (Context)
 open Zcash.Transaction.SignatureDigest.V4
+open Zcash.Validation.Historical
+open Zcash.Validation.Historical.V4SignatureDigest
 
 /-- The caller supplies raw bytes and an explicit signing context. The checked
 exchange gets only BLAKE2b requests; successful transport does not establish
@@ -44,5 +45,26 @@ theorem output_from_exact_digest (hash : Interpretation) (exchange : List Batch.
   obtain ⟨_, _, _, before, after, _, _, _, entry, _, _, _, backing, _, _, _, _, _, original⟩ :=
     wire.output_original_at selected
   exact ⟨specified, before, after, entry, backing, original⟩
+
+/-- A public consumer can use the binding corollary for an output-only V4
+transaction: no Spend is required, while the exact block occurrence, selected
+branch, and ZIP 243 digest remain bound. -/
+theorem output_only_binding_block_bound
+    {digests : SupportedBlockProjection.Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared} {hash : Interpretation} {digest : Digest}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (preparation : V4Preparation state block prepared)
+    (outputOnly : (restrictedV4View view).spends = [] ∧
+      (restrictedV4View view).saplingOutputs ≠ [])
+    (executed : bindingDigest hash (restrictedV4View view) prepared = .ok digest) :
+    (restrictedV4View view).spends = [] ∧
+      BlockBoundAuthorizationDigest occurrence preparation hash digest := by
+  have authorization : RealBindingAuthorization (restrictedV4View view) :=
+    ViewWireSpec.real_binding_authorization (V4BlockOccurrence.restricted_v4_source occurrence)
+      (.inr outputOnly.2)
+  exact ⟨outputOnly.1,
+    (bindingDigest_block_binding occurrence preparation authorization executed).2⟩
 
 end Downstream.V4SignatureDigest

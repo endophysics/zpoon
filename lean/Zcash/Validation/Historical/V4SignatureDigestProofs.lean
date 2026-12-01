@@ -211,6 +211,19 @@ theorem V4BlockOccurrence.restricted_v4_wire {digests : Digests} {raw : ByteArra
     Zcash.Transaction.Supported.View.withCursor] using
     restrictedView_wire_of_block blockWire occurrence.indexed
 
+/-- Recast the occurrence's exact original interval in the source shape used
+by the transaction-wide authorization wrappers. -/
+theorem V4BlockOccurrence.restricted_v4_source {digests : Digests} {raw : ByteArray}
+    {block : Zcash.Primitives.Historical.Block} {blockView : Zcash.Block.Supported.View}
+    {transactionIndex : Nat} {view : Zcash.Transaction.V4.View} {transaction : Transaction}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction) :
+    Zcash.Transaction.V4.ViewWireSpec (restrictedV4View view).cursor (restrictedV4View view)
+      (restrictedV4View view).next := by
+  simpa [restrictedV4View, restrictedCursor, Zcash.Transaction.Supported.View.cursor,
+    Zcash.Transaction.Supported.View.span, Zcash.Transaction.V4.View.replaceSource,
+    Zcash.Transaction.V4.View.next] using V4BlockOccurrence.restricted_v4_wire occurrence
+
+
 /-- The projected transaction hash and size are tied to precisely the V4
 source interval used by the digest view. -/
 theorem V4BlockOccurrence.original_binding {digests : Digests} {raw : ByteArray}
@@ -411,6 +424,102 @@ theorem bindingDigest_iff (hash : Zcash.Primitives.Blake2b256.Interpretation)
       · simpa [era] using Zcash.Transaction.SignatureDigest.V4.digest_iff hash view
           (authorizationContext prepared) source digest
 
+/-- The common conclusion for a transaction-wide authorization digest: its
+source is one exact original V4 block occurrence and its branch is the one
+selected for that containing block. -/
+def BlockBoundAuthorizationDigest
+    {digests : Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared}
+    (_occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (_preparation : V4Preparation state block prepared)
+    (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    (digest : Zcash.Primitives.Blake2b256.Digest) : Prop :=
+  V4EraAllowed prepared ∧
+    prepared.era =
+      (Zcash.Upgrades.Historical.eraAt state.profile.consensus (state.height + 1)).getD .sprout ∧
+      Zcash.Validation.Historical.SupportedProjection.AtBlockIndex Zcash.Block.Supported.Occurs
+        digests.transactionId raw transactionIndex
+        (Zcash.Transaction.Supported.View.v4 view).span transaction ∧
+        Zcash.Transaction.V4.ViewWireSpec (restrictedCursor (.v4 view))
+          (view.replaceSource (restrictedCursor (.v4 view)))
+          { restrictedCursor (.v4 view) with position := (restrictedCursor (.v4 view)).limit } ∧
+          Zcash.Transaction.SignatureDigest.V4.DigestSpec hash (restrictedV4View view)
+            (authorizationContext prepared) digest
+
+/-- Package the common exact-occurrence, selected-branch, and ZIP 243 facts
+once the authorization wrapper has established its `DigestSpec`. -/
+theorem blockBoundAuthorizationDigest
+    {digests : Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared} {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {digest : Zcash.Primitives.Blake2b256.Digest}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (preparation : V4Preparation state block prepared)
+    (specified : Zcash.Transaction.SignatureDigest.V4.DigestSpec hash (restrictedV4View view)
+      (authorizationContext prepared) digest) :
+    BlockBoundAuthorizationDigest occurrence preparation hash digest := by
+  exact ⟨preparation.2, preparation.1.2.2.1, V4BlockOccurrence.atBlockIndex occurrence,
+    V4BlockOccurrence.restricted_v4_wire occurrence, specified⟩
+
+/-- A real JoinSplit authorization use and a successful wrapper return the
+transaction-wide digest for the exact original V4 block occurrence. -/
+theorem joinSplitDigest_block_binding
+    {digests : Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared} {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {digest : Zcash.Primitives.Blake2b256.Digest}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (preparation : V4Preparation state block prepared)
+    (authorization : RealJoinSplitAuthorization (restrictedV4View view))
+    (executed : joinSplitDigest hash (restrictedV4View view) prepared = .ok digest) :
+    RealJoinSplitAuthorization (restrictedV4View view) ∧
+      BlockBoundAuthorizationDigest occurrence preparation hash digest := by
+  refine ⟨authorization, blockBoundAuthorizationDigest occurrence preparation ?_⟩
+  exact ((joinSplitDigest_iff hash (restrictedV4View view) prepared
+    (V4BlockOccurrence.restricted_v4_source occurrence) digest).mp executed).2.2
+
+/-- A real indexed Spend authorization use and a successful wrapper return the
+transaction-wide digest for the exact original V4 block occurrence. -/
+theorem spendAuthDigest_block_binding
+    {digests : Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared} {spendIndex : Nat}
+    {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {digest : Zcash.Primitives.Blake2b256.Digest}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (preparation : V4Preparation state block prepared)
+    (authorization : RealSpendAuthorization (restrictedV4View view) spendIndex)
+    (executed : spendAuthDigest hash (restrictedV4View view) prepared spendIndex = .ok digest) :
+    RealSpendAuthorization (restrictedV4View view) spendIndex ∧
+      BlockBoundAuthorizationDigest occurrence preparation hash digest := by
+  refine ⟨authorization, blockBoundAuthorizationDigest occurrence preparation ?_⟩
+  exact ((spendAuthDigest_iff hash (restrictedV4View view) prepared spendIndex
+    (V4BlockOccurrence.restricted_v4_source occurrence) digest).mp executed).2.2
+
+/-- A real Sapling binding authorization use and a successful wrapper return
+the transaction-wide digest for the exact original V4 block occurrence. -/
+theorem bindingDigest_block_binding
+    {digests : Digests} {raw : ByteArray} {block : Zcash.Primitives.Historical.Block}
+    {blockView : Zcash.Block.Supported.View} {transactionIndex : Nat}
+    {view : Zcash.Transaction.V4.View} {transaction : Transaction} {state : State}
+    {prepared : Prepared} {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {digest : Zcash.Primitives.Blake2b256.Digest}
+    (occurrence : V4BlockOccurrence digests raw block blockView transactionIndex view transaction)
+    (preparation : V4Preparation state block prepared)
+    (authorization : RealBindingAuthorization (restrictedV4View view))
+    (executed : bindingDigest hash (restrictedV4View view) prepared = .ok digest) :
+    RealBindingAuthorization (restrictedV4View view) ∧
+      BlockBoundAuthorizationDigest occurrence preparation hash digest := by
+  refine ⟨authorization, blockBoundAuthorizationDigest occurrence preparation ?_⟩
+  exact ((bindingDigest_iff hash (restrictedV4View view) prepared
+    (V4BlockOccurrence.restricted_v4_source occurrence) digest).mp executed).2.2
+
+
 /-- The end-to-end transparent binding composes a tagged original V4 block
 occurrence, the selected policy branch, the preceding ordinary fold, ordered
 source UTXO resolution, and explicit script-context fidelity. -/
@@ -479,11 +588,8 @@ theorem transparentDigest_block_ordinary_binding
       state.profile.consensus (state.height + 1) transaction before.utxos after previous total spentCoinbase
       inputIndex dtoInput tableIndexed spent dtoSource.2.1
   have restrictedSource : Zcash.Transaction.V4.ViewWireSpec (restrictedV4View view).cursor
-      (restrictedV4View view) (restrictedV4View view).next := by
-    simpa [restrictedV4View, restrictedCursor, Zcash.Transaction.Supported.View.cursor,
-      Zcash.Transaction.Supported.View.span, Zcash.Transaction.V4.View.replaceSource,
-      Zcash.Transaction.V4.View.next] using
-      V4BlockOccurrence.restricted_v4_wire occurrence
+      (restrictedV4View view) (restrictedV4View view).next :=
+    V4BlockOccurrence.restricted_v4_source occurrence
   have direct : transparentDigest hash (restrictedV4View view) prepared rawHashType inputIndex scriptCode
       previous = .ok digest := by
     simpa [transparentDigestAtOrdinary, transparentDigestAtSpend, Except.mapError, spent] using executed

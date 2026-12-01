@@ -49,8 +49,10 @@ def exactDigest (hash : Zcash.Primitives.Blake2b256.Interpretation)
   requireV4Era prepared
   (Zcash.Transaction.SignatureDigest.V4.decodeExact hash cursor context).mapError .digest
 
-/-- Execute a transparent digest only after selecting the previous output at
-its matching input ordinal; callers cannot provide an unrelated amount. -/
+/-- Execute a transparent digest from a caller-supplied resolved-output list,
+selecting its entry at the requested input ordinal. This standalone function
+does not establish historical provenance: a caller can supply an unrelated
+list, while the historical theorems require a resolution premise. -/
 def transparentDigest (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (view : Zcash.Transaction.V4.View) (prepared : Prepared) (rawHashType : UInt8)
     (inputIndex : Nat) (scriptCode : ByteArray) (resolved : List Output) :
@@ -73,8 +75,9 @@ def transparentDigestAtSpend (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (spendInputs consensus height transaction table transaction.inputs).mapError .spend
   transparentDigest hash view prepared rawHashType inputIndex scriptCode resolved
 
-/-- Specialize source UTXO resolution to the fold immediately before the
-ordinary transaction. -/
+/-- Resolve source UTXOs from a caller-supplied fold immediately before an
+ordinary transaction. The fold's provenance as the actual block prefix is
+established by the premises of the corresponding historical theorem. -/
 def transparentDigestAtOrdinary (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (view : Zcash.Transaction.V4.View) (prepared : Prepared) (rawHashType : UInt8)
     (inputIndex : Nat) (scriptCode : ByteArray) (state : State) (before : Fold)

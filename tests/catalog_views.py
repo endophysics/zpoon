@@ -1091,6 +1091,19 @@ class CatalogViews(unittest.TestCase):
         exact = [row for row in roles if row["claim"] == "claim:transaction:zip243-exact-staged-truthful"]
         self.assertEqual({row["direction"] for row in exact}, {"forward", "converse"})
         self.assertTrue(all("Zcash.Transaction.V4.ViewWireSpec" in row["source_predicates"] for row in exact))
+        selected = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, upgrade="NU5"),
+                                                   selected_claims=self.selected_claims)
+        authorization, = [operation for operation in selected["operations"]
+                          if operation["id"] == "operation:validation:v4-authorization-digest"]
+        namespace = "Zcash.Validation.Historical.V4SignatureDigest."
+        forward = {row["id"]: row for row in authorization["refinement"]["forward"]["claims"]}
+        for use, wrapper in (("joinsplit", "joinSplitDigest"), ("spend", "spendAuthDigest"),
+                             ("binding", "bindingDigest")):
+            statement = forward[f"claim:validation:zip243-block-{use}-digest"]["selected_statement"]
+            self.assertEqual(statement["status"], "selected")
+            self.assertTrue({namespace + name for name in (
+                "V4BlockOccurrence", "V4Preparation", "BlockBoundAuthorizationDigest", wrapper,
+            )}.issubset(statement["statement_dependencies"]))
 
     def test_identity_projection_is_source_only_and_rejects_stale_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zpoon-identities-") as directory:
