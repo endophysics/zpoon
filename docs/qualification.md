@@ -347,6 +347,9 @@ the exact requests. BLAKE2b is unkeyed, unsalted, and configured for
 The primitive controls reject both truncating a 64-byte result and hashing
 the personalization as a message prefix, even when the replies associate
 correctly and contain exactly 32 bytes.
+`Batches.decodeExact_truthful_iff` binds the returned view and digest to
+the entire supplied interval under that premise; `Batches.decodeExact_ideal`
+derives completion from the wire grammar, raw context and primitive limits.
 Bounds, bad signing contexts, mismatched replies, and process failures
 remain distinct failures, not zero digests or consensus verdicts.
 The existing primitive and reply boundary can also be used for a future

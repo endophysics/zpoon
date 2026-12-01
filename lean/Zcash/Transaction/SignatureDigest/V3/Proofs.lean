@@ -208,7 +208,9 @@ theorem digestSpec_deterministic {hash : Interpretation} {view : Zcash.Transacti
   have bridge := digest_iff hash view context left.1
   exact Except.ok.inj ((bridge first).mpr left |>.symm.trans ((bridge second).mpr right))
 
-private theorem wire_at_view {cursor : Cursor} {view : Zcash.Transaction.V3.View}
+/-- The exact-interval wire witness is also the wire witness the returned
+view carries for view-based digest calculation. -/
+theorem exactWire_at_view {cursor : Cursor} {view : Zcash.Transaction.V3.View}
     (wire : Zcash.Transaction.V3.ViewWireSpec cursor view { cursor with position := cursor.limit }) :
     Zcash.Transaction.V3.ViewWireSpec view.cursor view view.next := by
   unfold Zcash.Transaction.V3.View.next
@@ -235,10 +237,10 @@ theorem decodeExact_iff (hash : Interpretation) (cursor : Cursor) (context : Con
         subst observed
         subst actual
         have wire := (Zcash.Transaction.V3.decodeExact_view_iff cursor view).mp decoded
-        exact ⟨wire, (digest_iff hash view context (wire_at_view wire) result).mp calculated⟩
+        exact ⟨wire, (digest_iff hash view context (exactWire_at_view wire) result).mp calculated⟩
   · rintro ⟨wire, specified⟩
     have decoded := (Zcash.Transaction.V3.decodeExact_view_iff cursor view).mpr wire
-    have calculated := (digest_iff hash view context (wire_at_view wire) result).mpr specified
+    have calculated := (digest_iff hash view context (exactWire_at_view wire) result).mpr specified
     simp [decodeExact, Except.mapError, decoded, calculated]
 
 end Zcash.Transaction.SignatureDigest.V3

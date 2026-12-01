@@ -24,6 +24,18 @@ def minimalNone (exchange : List Batch.Request → IO (List Batch.Reply)) :
     0, 0, 0, 0, 0, 0, 0, 0, 0]⟩
   calculate exchange 0 0 bytes 0 bytes.size ⟨0x5ba81b19, 2, .noTransparentInput⟩
 
+/-- Consumers can prove completion and the exact returned interval from the
+wire grammar and operational bounds, without assuming a digest or result. -/
+theorem ideal_from_exact_bytes (hash : Interpretation) (cursor : Cursor) (context : Context)
+    (view : Zcash.Transaction.V3.View)
+    (wire : Zcash.Transaction.V3.ViewWireSpec cursor view { cursor with position := cursor.limit })
+    (ready : Batches.ExactContextWithin hash view context) :
+    ∃ digest, Batches.decodeExact (Batch.ideal hash) 0 0 cursor context = .ok (digest, view) ∧
+      view.span.start = cursor.position ∧ view.span.stop = cursor.limit ∧
+      DigestSpec hash view context digest := by
+  obtain ⟨digest, specified, returned⟩ := Batches.decodeExact_ideal hash 0 0 cursor context view wire ready
+  exact ⟨digest, returned, wire.2.1, wire.2.2.1, specified⟩
+
 /-- For NONE the output digest slot is literal zero32, regardless of the
 outputs or even the chosen interpretation of BLAKE2b on an empty message. -/
 theorem none_output_slot (hash : Interpretation) (view : Zcash.Transaction.V3.View)
