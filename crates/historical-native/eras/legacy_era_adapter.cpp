@@ -545,6 +545,37 @@ static UniValue ProjectRawSproutTransactions(const ParsedBlock& parsed) {
 }
 
 static UniValue ProjectBlock(const ParsedBlock& parsed) { UniValue out(UniValue::VOBJ); out.pushKV("rawSha256", parsed.raw_sha256); out.pushKV("hash", parsed.block.GetHash().GetHex()); out.pushKV("parentHash", parsed.block.hashPrevBlock.GetHex()); out.pushKV("version", Number(static_cast<int64_t>(parsed.block.nVersion))); out.pushKV("time", Number(static_cast<uint64_t>(parsed.block.nTime))); out.pushKV("nBits", Number(static_cast<uint64_t>(parsed.block.nBits))); out.pushKV("merkleRoot", parsed.block.hashMerkleRoot.GetHex()); out.pushKV("commitment", parsed.block.hashFinalSaplingRoot.GetHex()); out.pushKV("rawSize", Number(static_cast<uint64_t>(parsed.raw.size()))); UniValue txs(UniValue::VARR); for (const CTransaction& tx : parsed.block.vtx) txs.push_back(ProjectTx(tx)); out.pushKV("transactions", txs); return out; }
+static UniValue ProjectTransactionMerkle(const ParsedBlock& parsed) {
+    bool mutated = false;
+    const uint256 computed_root = parsed.block.BuildMerkleTree(&mutated);
+    bool duplicate_ids = false;
+    std::set<uint256> seen_ids;
+    UniValue transactions(UniValue::VARR);
+    for (size_t i = 0; i < parsed.block.vtx.size(); ++i) {
+        const CTransaction& transaction = parsed.block.vtx[i];
+        const uint256 id = transaction.GetHash();
+        if (!seen_ids.insert(id).second) duplicate_ids = true;
+        UniValue item(UniValue::VOBJ);
+        item.pushKV("index", Number(static_cast<uint64_t>(i)));
+        item.pushKV("serialized", BytesField(Encode(transaction)));
+        item.pushKV("id", HashField(id));
+        transactions.push_back(item);
+    }
+    UniValue out(UniValue::VOBJ);
+    out.pushKV("sourcePin", kSourcePin);
+    out.pushKV("sourceLocator", "src/primitives/block.cpp:CBlock::BuildMerkleTree");
+    out.pushKV("transactionHashLocator", "src/primitives/transaction.cpp:CTransaction::UpdateHash");
+    out.pushKV("transactionHashSerializerLocator", "src/hash.h:SerializeHash");
+    out.pushKV("transactions", transactions);
+    out.pushKV("claimedRoot", HashField(parsed.block.hashMerkleRoot));
+    out.pushKV("computedRoot", HashField(computed_root));
+    out.pushKV("matchesClaimedRoot", UniValue(computed_root == parsed.block.hashMerkleRoot));
+    out.pushKV("mutated", UniValue(mutated));
+    out.pushKV("duplicateIds", UniValue(duplicate_ids));
+    out.pushKV("duplicateIdsDefinition", "any repeated transaction GetHash() value");
+    return out;
+}
+
 static void CheckFrontier(const std::vector<unsigned char>& raw) { size_t pos = 0; const auto option = [&]() { if (pos == raw.size() || raw[pos] > 1) throw WireError("invalid Sprout frontier option"); const unsigned char tag = raw[pos++]; if (tag && raw.size() - pos < 32) throw WireError("truncated Sprout frontier"); if (tag) pos += 32; }; option(); option(); if (pos == raw.size()) throw WireError("truncated Sprout parent count"); const unsigned char count = raw[pos++]; if (count >= INCREMENTAL_MERKLE_TREE_DEPTH) throw WireError("Sprout parent count outside depth"); for (unsigned char i = 0; i < count; ++i) option(); if (pos != raw.size()) throw WireError("trailing Sprout frontier"); }
 static SproutMerkleTree ReadSprout(const std::string& hex) { UniValue value(hex); std::vector<unsigned char> raw = HexBytes(value, "sproutFrontier", 4096, false); CheckFrontier(raw); CDataStream stream(raw, SER_NETWORK, PROTOCOL_VERSION); SproutMerkleTree tree; stream >> tree; if (!stream.empty() || Encode(tree) != raw) throw WireError("noncanonical Sprout frontier"); return tree; }
 
@@ -569,20 +600,25 @@ public:
         const bool project_header = request.exists("projectHeader");
         const bool project_sprout_raw = request.exists("projectSproutRaw");
         const bool project_sapling_raw = request.exists("projectSaplingRaw");
+        const bool observe_transaction_merkle = request.exists("observeTransactionMerkle");
         std::set<std::string> expected = {"command", "rawBlock", "schemaVersion"};
         if (project_header) expected.insert("projectHeader");
         if (project_sprout_raw) expected.insert("projectSproutRaw");
         if (project_sapling_raw) expected.insert("projectSaplingRaw");
+        if (observe_transaction_merkle) expected.insert("observeTransactionMerkle");
         RequireKeys(request, expected);
         const bool include_header = project_header && Bool(Field(request, "projectHeader"), "projectHeader");
         const bool include_sprout_raw = project_sprout_raw && Bool(Field(request, "projectSproutRaw"), "projectSproutRaw");
         const bool include_sapling_raw = project_sapling_raw && Bool(Field(request, "projectSaplingRaw"), "projectSaplingRaw");
+        const bool include_transaction_merkle = observe_transaction_merkle &&
+            Bool(Field(request, "observeTransactionMerkle"), "observeTransactionMerkle");
         current = ParseBlock(Field(request, "rawBlock")); cached = true;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
         if (include_header) out.pushKV("header", ProjectHeader(current));
         if (include_sprout_raw) out.pushKV("rawSproutTransactions", ProjectRawSproutTransactions(current));
         if (include_sapling_raw) out.pushKV("rawSaplingTransactions", ProjectRawSaplingTransactions(current));
+        if (include_transaction_merkle) out.pushKV("transactionMerkle", ProjectTransactionMerkle(current));
         return out;
     }
     UniValue Execute(const UniValue& request) {
