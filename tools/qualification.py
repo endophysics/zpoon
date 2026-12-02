@@ -60,6 +60,23 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "zip244_inventory_controls.py": {
+        "test_exact_independent_inventory_accepts_the_canonical_cases",
+        "test_omitted_frozen_slot_is_rejected",
+        "test_preserved_id_duplicate_literal_is_rejected",
+        "test_label_preserved_context_substitution_is_rejected",
+        "test_missing_shielded_context_subfamily_is_rejected",
+        "test_omitted_or_reversed_distinguishing_pair_is_rejected",
+        "test_generator_omission_fails_through_the_ordinary_gate_runner",
+        "test_comparator_omission_fails_through_the_ordinary_gate_runner",
+    },
+    "v5_zip244_reference.py": {
+        "test_compact_size_reader_accepts_exact_width_boundaries",
+        "test_zero_overlong_compact_reproductions_are_source_refusals",
+        "test_truncated_extended_compact_prefix_is_a_source_refusal",
+        "test_noncanonical_compact_cases_cover_all_v5_fields_and_live_operations",
+        "test_orchard_proof_length_remains_an_opaque_raw_source_field",
+    },
     "adversarial_controls.py": {
         "test_same_verdict_does_not_hide_changed_decoded_input",
         "test_changed_operator_commitment_refuses_to_run",

@@ -299,28 +299,48 @@ The shielded use relation distinguishes Sapling spends and bindings (including
 output-only bundles), and Orchard actions and bindings; those use-site indices
 locate authorization data only and never become transparent-input commitments.
 
-Historical composition selects the effective format before comparing the
-embedded branch. The prepared endpoints decode the original block and check the
-selected V5 DTO at its exact ordinal. They read the ordered previous outputs
-from actual preparation at that same ordinal, including earlier-in-block
-insertions, rather than taking a caller-supplied vector. The computed projection
+Historical signing uses the effective format and branch selected by actual
+preparation, not the transaction's encoded branch alone. Before preparation,
+the public endpoints check the selected V5 DTO and every earlier DTO against
+its original block occurrence: SHA-256d for pre-V5 identities, ZIP 244 for V5.
+The ordered vector attributes each spent output to the supplied parent or to
+that earlier original transaction and output ordinal. No caller-supplied
+previous-output vector is used by these endpoints. The computed projection
 installs the TxID in `hash` and the separate authorizing-data commitment in
-`authDigest`, without either role as a callback. See the [public Lean
-consumer](../examples/downstream/Zip244.lean). Fidelity of other supplied
-block DTOs and the parent state remains external, as do Script execution,
-signature/proof validity, transaction-Merkle inclusion, and block commitments.
+`authDigest`. See the [public Lean consumer](../examples/downstream/Zip244.lean).
+Header and later DTO fidelity, parent-state authenticity, Script execution,
+signature/proof validity, transaction-Merkle inclusion, and block commitments
+remain separate. The closed prepared-path cases use a supplied finite parent;
+their success does not establish consensus admission.
 
 The staged endpoint checks every derived BLAKE2b-256 request/reply
 association, including stage, node, occurrence, optional signing request,
 personalization, message and 32-byte reply. The statement requires a
 Truthful primitive interpretation; an associated reply is not by itself
 evidence that the helper computed BLAKE2b correctly.
+Controls poison leaf, intermediate, and root batches. An association failure
+stops before any dependent dispatch; a correctly echoed wrong digest is
+detected by comparison with the independent message tree, not by association.
+One replay uses the same original occurrence and input with a different
+signing-request ID.
+
+The Lean JSONL probe caps a request line at 16 MiB, the decoded source at
+2,000,000 bytes, and the previous-output vector at 48,780 entries. It caps a
+decoded previous script at 2,000,000 bytes and their aggregate at 4,000,000
+bytes. These are harness limits, not consensus rules. Requests are LF-delimited
+(CRLF also works); the probe flushes each response without waiting for EOF.
+A malformed or truncated line yields one protocol refusal; an overlong line
+yields one resource refusal and is drained through its next newline. Neither
+dispatches a primitive request. The streaming controls use reduced caps on
+the same compiled path. The Python reference checks canonical wire grammar,
+not JSONL transport. Zebra has an exact object schema, a larger backing
+source cap, and terminates on an overlong request instead of draining it.
 
 From the project root, build the bounded probe and both native helpers, then
 use a fresh `$RUN/zip244` directory:
 
 ```sh
-(cd lean && lake build historical_v5_digest_probe)
+(cd lean && lake build historical_v5_digest_probe Zcash.Validation.Historical.V5PreparedEndpointProofs)
 cargo build --locked --offline --release -p zebra-oracle --bin zip244-zebra-observe --bin blake2b256-batch
 python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244-digests \
   --zebra-zip244 "${CARGO_TARGET_DIR:-target}/release/zip244-zebra-observe" \
@@ -334,10 +354,11 @@ observer-precondition refusal, and operational failure are separately
 reported. In particular, an out-of-range `SINGLE` request must be refused by
 the checked endpoint. The lower-level SDK helper's empty-output `SINGLE`
 fallback is a case-specific helper behavior, not evidence of a valid signing
-context or a digest result. The gate also keeps frozen literals, component
-trees, signing modes, invalid contexts, source occurrence, branch/format,
-ordered outputs, shielded use sites, staged transport, native shared-domain
-and refusal cases, plus implementation and coupled mutations distinct.
+context or a digest result. Every applicable pinned `(vector, slot)` must
+match its exact original bytes and signing context. The gate rejects inventory
+omissions and substitutions, including missing distinguishing pairs. It
+reports noncanonical CompactSize refusals, successful public preparation,
+compiled mutations, and operational resource refusals separately.
 
 ### Pre-V5 transaction identity and transaction Merkle root
 

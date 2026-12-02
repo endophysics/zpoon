@@ -1096,10 +1096,11 @@ class CatalogViews(unittest.TestCase):
         scenario = scenarios["scenario:v5-zip244-digests"]
         self.assertEqual(scenario["gate"], "v5-zip244-digests")
         self.assertEqual(scenario["required_families"], [
-            "zip244-frozen-literals", "zip244-effect-tree", "zip244-authorization-tree",
+            "zip244-frozen-literals", "zip244-inventory-controls", "zip244-effect-tree", "zip244-authorization-tree",
             "zip244-signing-modes", "zip244-invalid-context", "zip244-source-occurrence",
-            "zip244-branch-format", "zip244-previous-outputs", "zip244-shielded-use-sites",
-            "zip244-context-binding", "zip244-staged-transport", "zip244-native-shared-domain",
+            "zip244-branch-format", "zip244-noncanonical-compact", "zip244-previous-outputs", "zip244-shielded-use-sites",
+            "zip244-context-binding", "zip244-prepared-success", "zip244-prepared-mutations",
+            "zip244-staged-transport", "zip244-probe-admission", "zip244-native-shared-domain",
             "zip244-native-refusals", "zip244-implementation-mutations", "zip244-coupled-mutations",
         ])
 
@@ -1109,7 +1110,7 @@ class CatalogViews(unittest.TestCase):
             "operation:transaction:v5-identity": "Zcash.Transaction.Identity.V5.DigestSpec",
             "operation:transaction:v5-authorization-commitment": "Zcash.Transaction.AuthorizationCommitment.V5.Spec",
             "operation:transaction:v5-signature-digest": "Zcash.Transaction.SignatureDigest.V5.DigestSpec",
-            "operation:validation:v5-signing-context": "Zcash.Validation.Historical.V5SignatureDigest.PreparedContextAt",
+            "operation:validation:v5-signing-context": "Zcash.Validation.Historical.V5SignatureDigest.PreparedOriginalContext",
             "operation:validation:v5-computed-projection": "Zcash.Validation.Historical.V5ComputedProjection.RawComputed",
             "operation:transaction:v5-digest-staged": "Zcash.Transaction.Digest.V5.Staged.WithinLimit",
         }
@@ -1117,6 +1118,18 @@ class CatalogViews(unittest.TestCase):
             with self.subTest(operation=operation_id):
                 self.assertEqual(operations[operation_id]["definition"]["declaration"], declaration)
                 self.assertEqual(operations[operation_id]["transaction_formats"], [5])
+
+        binding = "operation:validation:v5-signing-context"
+        signing_roles = {row["claim"]: row for row in self.catalog["theorem_roles"]
+                         if row["operation"] == binding and row["direction"] == "forward"}
+        resolution = signing_roles["claim:validation:zip244-v5-ordered-resolution"]
+        namespace = "Zcash.Validation.Historical.V5SignatureDigest."
+        self.assertIn(namespace + "OrderedOriginalOutputs", resolution["source_predicates"])
+        for kind, executor in (("transparent", "preparedTransparentAtRaw"), ("shielded", "preparedShieldedUseAtRaw")):
+            role = signing_roles[f"claim:validation:zip244-v5-prepared-{kind}"]
+            self.assertEqual(role["executable_predicates"], [namespace + executor])
+            self.assertIn(namespace + "PreparedOriginalContext", role["source_predicates"])
+            self.assertIn("Zcash.Transaction.SignatureDigest.V5.DigestSpec", role["source_predicates"])
 
         roles = [row for row in self.catalog["theorem_roles"]
                  if row["operation"] == "operation:transaction:v5-digest-staged"

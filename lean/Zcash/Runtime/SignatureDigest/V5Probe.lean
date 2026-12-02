@@ -18,6 +18,33 @@ private abbrev Failure := String × String
 private abbrev Signing := Zcash.Transaction.SignatureDigest.V5.Context
 private abbrev SigningTarget := Zcash.Transaction.SignatureDigest.V5.Target
 
+/-- Admission limits are checked before hexadecimal decoding.  Production
+limits are harness resource limits, not ZIP 244 validity rules. -/
+private structure Admission where
+  requestLineBytes : Nat
+  sourceHexBytes : Nat
+  previousOutputs : Nat
+  scriptBytes : Nat
+  contextScriptBytes : Nat
+
+private def productionAdmission : Admission := {
+  requestLineBytes := 16 * 1024 * 1024,
+  sourceHexBytes := 4_000_000,
+  previousOutputs := 48_780,
+  scriptBytes := 2_000_000,
+  contextScriptBytes := 4_000_000
+}
+
+/-- Small limits exercise the same incremental reader in seconds.  This option
+is test-only; normal invocations always use `productionAdmission`. -/
+private def controlAdmission : Admission := {
+  requestLineBytes := 65_536,
+  sourceHexBytes := 16_000,
+  previousOutputs := 4,
+  scriptBytes := 8_000,
+  contextScriptBytes := 16_000
+}
+
 private def protocol (value : Except String α) : Except Failure α :=
   value.mapError fun _ => ("protocol", "malformed-request")
 
@@ -34,12 +61,27 @@ private def isNull : Json → Bool
   | .null => true
   | _ => false
 
-private def parsePrevious (json : Json) : Except Failure Zcash.Transaction.Transparent.Wire.Output := do
+private def parsePrevious (admission : Admission) (json : Json) (remaining : Nat) :
+    Except Failure (Zcash.Transaction.Transparent.Wire.Output × Nat) := do
   let value ← protocol (← field json "value").getInt?
-  let scriptPubKey ← protocol (decodeHex (← field json "scriptPubKey"))
-  return ⟨value, scriptPubKey⟩
+  let supplied ← text json "scriptPubKey"
+  let encoded := supplied.utf8ByteSize
+  if 2 * admission.scriptBytes < encoded then throw ("resource", "script-length")
+  let materialized := encoded / 2
+  if remaining < materialized then throw ("resource", "script-total-length")
+  let scriptPubKey ← protocol (decodeHex (toJson supplied))
+  return (⟨value, scriptPubKey⟩, remaining - scriptPubKey.size)
 
-private def parseSigning (json : Json) : Except Failure Signing := do
+private def parsePreviousOutputs (admission : Admission) (previous : Array Json) :
+    Except Failure (List Zcash.Transaction.Transparent.Wire.Output) := do
+  if admission.previousOutputs < previous.size then throw ("resource", "previous-output-count")
+  let state ← previous.foldlM (init := (([] : List Zcash.Transaction.Transparent.Wire.Output),
+      admission.contextScriptBytes)) fun state item => do
+    let (output, remaining) ← parsePrevious admission item state.2
+    pure (output :: state.1, remaining)
+  pure state.1.reverse
+
+private def parseSigning (admission : Admission) (json : Json) : Except Failure Signing := do
   let ordinal ← field json "inputIndex"
   let mode ← field json "hashType"
   let target : SigningTarget ← match ← text json "target" with
@@ -51,7 +93,7 @@ private def parseSigning (json : Json) : Except Failure Signing := do
       pure (.transparent index hashType)
     | _ => throw ("context", "signing-context")
   let previous ← protocol (← field json "previousOutputs").getArr?
-  return ⟨target, (← previous.mapM parsePrevious).toList⟩
+  return ⟨target, ← parsePreviousOutputs admission previous⟩
 
 private def wireFailure : Zcash.Transaction.V5.Error → Failure
   | .envelope _ => ("wire", "envelope")
@@ -83,9 +125,9 @@ private def transportFailure : TransportError → Failure
   | .transportLimit => ("resource", "transport-limit")
   | .requestLimit => ("resource", "request-limit")
 
-private def source (json : Json) : Except Failure Cursor := do
+private def source (admission : Admission) (json : Json) : Except Failure Cursor := do
   let supplied ← text json "sourceHex"
-  if supplied.utf8ByteSize > 16 * 1024 * 1024 then throw ("resource", "source-length")
+  if admission.sourceHexBytes < supplied.utf8ByteSize then throw ("resource", "source-length")
   let bytes ← decodeHex (toJson supplied) |>.mapError fun _ => ("protocol", "source-hex")
   let start ← nat json "start"
   let limit ← nat json "limit"
@@ -103,14 +145,14 @@ private def selectView (cursor : Cursor) (occurrence : Nat) (fromBlock : Bool) :
     if view.span.start = cursor.position && view.span.stop = cursor.limit then pure view
     else throw ("occurrence", "source-interval")
 
-private def prepare (json : Json) (fromBlock : Bool) :
+private def prepare (admission : Admission) (json : Json) (fromBlock : Bool) :
     Except Failure (Zcash.Transaction.V5.View × Staged.Scope × Node) := do
   let _ ← text json "id"
   let job ← nat json "job"
   let occurrence ← nat json "occurrence"
   let serial ← field json "request"
   let signingRequest ← if isNull serial then pure none else some <$> protocol serial.getNat?
-  let cursor ← source json
+  let cursor ← source admission json
   let view ← selectView cursor occurrence fromBlock
   let signing ← field json "signing"
   let (index, node) ← match ← text json "operation" with
@@ -122,7 +164,7 @@ private def prepare (json : Json) (fromBlock : Bool) :
       pure (0, Zcash.Transaction.AuthorizationCommitment.V5.tree view)
     | "signature" => do
       if signingRequest.isNone then throw ("context", "signing-context")
-      let context ← parseSigning signing
+      let context ← parseSigning admission signing
       let index := match context.target with
         | .shielded => 0
         | .transparent index _ => index
@@ -154,8 +196,9 @@ private def response (request : Json) (status : String) (layers : List Json)
 private def refused (request : Json) (failure : Failure) (layers : List Json := []) : Json :=
   response request "refused" layers [("kind", toJson failure.1), ("code", toJson failure.2)]
 
-private def evaluate (backend : String) (limit : Nat) (fromBlock : Bool) (request : Json) : IO Json := do
-  match prepare request fromBlock with
+private def evaluate (admission : Admission) (backend : String) (limit : Nat) (fromBlock : Bool) (request : Json) :
+    IO Json := do
+  match prepare admission request fromBlock with
   | .error failure => pure (refused request failure)
   | .ok (view, scope, node) =>
     let trace ← IO.mkRef ([] : List Json)
@@ -174,16 +217,67 @@ private def evaluate (backend : String) (limit : Nat) (fromBlock : Bool) (reques
           ("wireHex", toJson (encodeHex (view.span.extract view.bytes)))]),
         ("tree", treeJson node), ("digest", toJson (encodeHex digest.val))])
 
-/-- JSONL admission and source/context checks precede any primitive exchange. -/
-def run (backend : String) (limit : Nat) (fromBlock : Bool := false) : IO Unit := do
-  let lines := (← (← IO.getStdin).readToEnd).splitOn "\n"
-  let output ← IO.getStdout
-  for line in lines do
-    unless line.isEmpty do
+/-- One-byte reads are deliberate: stdio chunk reads can wait past LF.  A line
+that exceeds the cap is refused immediately, then its suffix is drained before
+the next line is parsed, so no partial request can become a new request. -/
+private inductive Frame where
+  | eof
+  | line (text : String)
+  | refused (failure : Failure)
+  | overlong
+
+private def writeJson (stream : IO.FS.Stream) (json : Json) : IO Unit := do
+  stream.putStr (json.compress ++ "\n")
+  stream.flush
+
+private def discardOversizedLine (input : IO.FS.Stream) : IO Unit := do
+  while true do
+    let bytes ← input.read 1
+    if bytes.isEmpty || bytes.get! 0 == 10 then break
+
+private def readRequestBody (input : IO.FS.Stream) (body : ByteArray) (remaining : Nat) :
+    IO Frame := do
+  let bytes ← input.read 1
+  if bytes.isEmpty then
+    return if body.isEmpty then .eof else .refused ("protocol", "malformed-request")
+  let byte := bytes.get! 0
+  if byte == 10 then
+    match String.fromUTF8? body with
+    | some line => return .line line
+    | none => return .refused ("protocol", "request-utf8")
+  else
+    match remaining with
+    | 0 => return .overlong
+    | fuel + 1 => readRequestBody input (body.push byte) fuel
+termination_by structural remaining
+
+private def serve (admission : Admission) (input output : IO.FS.Stream) (backend : String)
+    (limit : Nat) (fromBlock : Bool) : IO Unit := do
+  while true do
+    match ← readRequestBody input ByteArray.empty admission.requestLineBytes with
+    | .eof => break
+    | .overlong =>
+      writeJson output (refused .null ("resource", "request-line-length"))
+      discardOversizedLine input
+    | .refused failure => writeJson output (refused .null failure)
+    | .line "" => pure ()
+    | .line line =>
       let result ← match Json.parse line with
         | .error _ => pure (refused .null ("protocol", "malformed-request"))
-        | .ok request => evaluate backend limit fromBlock request
-      output.putStrLn result.compress
+        | .ok request => evaluate admission backend limit fromBlock request
+      writeJson output result
+
+/-- JSONL admission is bounded before parsing.  Malformed UTF-8 and JSON frames
+are refused and the next LF-delimited frame is served; oversized frames are
+drained before that continuation. -/
+private def runWith (admission : Admission) (backend : String) (limit : Nat) (fromBlock : Bool) : IO Unit := do
+  serve admission (← IO.getStdin) (← IO.getStdout) backend limit fromBlock
+
+def run (backend : String) (limit : Nat) (fromBlock : Bool := false) : IO Unit :=
+  runWith productionAdmission backend limit fromBlock
+
+private def runControls (backend : String) (limit : Nat) : IO Unit :=
+  runWith controlAdmission backend limit false
 
 end Zcash.Runtime.Zip244
 
@@ -195,6 +289,9 @@ def main (args : List String) : IO UInt32 := do
   | [backend, "--block-source"] => do
     Zcash.Runtime.Zip244.run backend Zcash.Primitives.Blake2b256.Batch.maxInputBytes true
     pure 0
+  | [backend, "--admission-test-limits"] => do
+    Zcash.Runtime.Zip244.runControls backend Zcash.Primitives.Blake2b256.Batch.maxInputBytes
+    pure 0
   | [backend, "--max-input-bytes", limit] =>
     match limit.toNat? with
     | some limit => do
@@ -203,5 +300,5 @@ def main (args : List String) : IO UInt32 := do
     | none => pure 2
   | _ => do
     (← IO.getStderr).putStrLn
-      "usage: historical_v5_digest_probe BLAKE2B256_BATCH [--block-source | --max-input-bytes N]"
+      "usage: historical_v5_digest_probe BLAKE2B256_BATCH [--block-source | --admission-test-limits | --max-input-bytes N]"
     pure 2

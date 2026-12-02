@@ -1,12 +1,14 @@
 import Tests.HistoricalGenesisFixtures
 import Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import Zcash.Transaction.Digest.V5.EffectsExec
+import Zcash.Transaction.Identity.V5.Exec
 import Zcash.Transaction.SignatureDigest.V5.Exec
 import Zcash.Validation.Historical.V5SignatureDigestExec
 
 namespace Tests.Zip244Coupled
 
 open Zcash.Encoding.Fields
+open Zcash.Primitives.Blake2b256
 open Zcash.Transaction.Digest.V5
 open Zcash.Transaction.SignatureDigest.V5
 open Zcash.Validation.Historical
@@ -45,6 +47,8 @@ private def saplingCiphertext : ByteArray :=
 private def saplingOutput : ByteArray :=
   fill 32 0x44 ++ fill 32 0x45 ++ fill 32 0x46 ++ saplingCiphertext ++ fill 80 0x48
 
+/-- Two distinct spends and P0/P1/S0/S1 authorization fields distinguish
+per-spend interleaving from the required category grouping. -/
 private def saplingBytes : ByteArray :=
   ⟨#[2]⟩ ++ saplingSpend 0x21 0x22 0x23 ++ saplingSpend 0x31 0x32 0x33 ++
     ⟨#[1]⟩ ++ saplingOutput ++ ⟨#[0x10, 0, 0, 0, 0, 0, 0, 0]⟩ ++ fill 32 0x81 ++
@@ -89,6 +93,35 @@ private def emptyEffectLiteral : Bool :=
       | _ => false
 
 #guard emptyEffectLiteral
+
+
+/-- This interpretation makes the transparent empty child observable in the
+TxID root preimage; a constant-zero interpretation would not. -/
+private def distinguishingTag (message : ByteArray) : UInt8 :=
+  if message.isEmpty then 0x11 else if (message[32]?.getD 0) == 0 then 0x22 else 0x33
+
+private def distinguishingHash : Interpretation := fun _ message =>
+  ⟨⟨Array.replicate 32 (distinguishingTag message)⟩, by simp [ByteArray.size]⟩
+
+/-- The absent transparent component is its personalized empty hash, consumed
+as the second TxID child, rather than a pre-V5 literal-zero digest. -/
+private def transparentZeroDigestChildLiteral : Bool :=
+  match read emptySource with
+  | .error _ => false
+  | .ok view =>
+      let header := Node.eval distinguishingHash (headerNode view)
+      let transparent := Node.eval distinguishingHash (transparentNode view)
+      let sapling := Node.eval distinguishingHash (saplingNode view)
+      let orchard := Node.eval distinguishingHash (orchardNode view)
+      let canonical := message ByteArray.empty [header, transparent, sapling, orchard] ByteArray.empty
+      let zeroed := message ByteArray.empty [header, zero, sapling, orchard] ByteArray.empty
+      let root := branchDomain "ZcashTxHash_" view.branchId
+      transparent != zero && canonical != zeroed &&
+        distinguishingHash root canonical != distinguishingHash root zeroed &&
+          (Zcash.Transaction.Identity.V5.digest distinguishingHash view).raw ==
+            distinguishingHash root canonical
+
+#guard transparentZeroDigestChildLiteral
 
 private def saplingNoncompact : ByteArray :=
   fill 32 0x21 ++ fill 32 0x81 ++ fill 32 0x23 ++
@@ -162,6 +195,19 @@ private def authorizationFieldsLiteral : Bool :=
           Zcash.Transaction.Digest.V5.Fields.orchardAuthorizationMessage view == orchardAuthorization
 
 #guard authorizationFieldsLiteral
+
+
+/-- The source's two distinct spends use ZIP 244's grouped P0/P1/S0/S1
+authorization preimage, not P0/S0/P1/S1 records. -/
+private def saplingAuthorizationGroupingLiteral : Bool :=
+  match read richSource with
+  | .error _ => false
+  | .ok view =>
+      Zcash.Transaction.Digest.V5.Fields.saplingAuthorizationFields view == [
+        fill 192 0xa0, fill 192 0xa1, fill 64 0xb0, fill 64 0xb1,
+        fill 192 0xc0, fill 64 0xd0]
+
+#guard saplingAuthorizationGroupingLiteral
 
 private def resolvedOutputs : List Zcash.Validation.Historical.Output := [
   { value := 1, scriptPubKey := p2shOuter },

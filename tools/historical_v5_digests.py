@@ -1,7 +1,7 @@
 """Independent ZIP 244 qualification: bounded original bytes, full trees, and final native results."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import json
@@ -12,10 +12,12 @@ from typing import Any
 
 from historical_v5_bytes import _dump, _expect_refusal, _strict_equal, _strict_load
 from observations import identity, source_closure
-from qualification import require, run_process
+from qualification import require, run_process, run_unittest_controls
 import v5_cases
 import zip244_cases as fixed
+import zip244_inventory as inventory
 import zip244_reference as reference
+import zip244_transport_controls as transport
 from zip244_fault_backend import FAULTS
 
 Json = dict[str, Any]
@@ -26,11 +28,11 @@ FAMILIES = {
     "zip244-invalid-context", "zip244-source-occurrence", "zip244-branch-format", "zip244-previous-outputs",
     "zip244-shielded-use-sites", "zip244-context-binding", "zip244-staged-transport",
     "zip244-native-shared-domain", "zip244-native-refusals", "zip244-implementation-mutations",
-    "zip244-coupled-mutations",
+    "zip244-coupled-mutations", "zip244-inventory-controls", "zip244-noncanonical-compact",
+    "zip244-prepared-success", "zip244-prepared-mutations", "zip244-probe-admission",
 }
 SCOPE = ("V5 original effects, authorization fields and explicit signing context; independent messages, "
          "compiled Lean primitive calls and production Zebra final digests; not Script or consensus admission")
-LEGAL_TYPES = {1, 2, 3, 0x81, 0x82, 0x83}
 CONTEXT_CODES = {
     "undefined-hash-type": "hash-type", "hash-type-width": "hash-type",
     "single-missing-output": "single-output", "previous-output-count": "context-length",
@@ -265,6 +267,21 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     return extra, blocks, pairs, wrong
 
 
+def _comparator_control(cases: list[Json]) -> Json:
+    case = next(case for case in cases if case["id"] == "zip244-literal-00-txid")
+    expected = _reference(case)
+    require(isinstance(expected, dict), "frozen comparator control unexpectedly refused")
+    observed = {"layers": _layers(expected["tree"], case["request"]), "tree": _shape(expected["tree"]),
+                **{key: expected[key] for key in ("request", "status", "classification", "source", "digest")},
+                "provider": "lean-staged"}
+    observed["digest"] = "00" * 32
+    diagnostic = _expect_refusal(lambda: compare_lean(case["request"], observed, expected),
+                                 "lean-comparator-digest-binding")
+    require(diagnostic.endswith(".digest: JSON value differs"),
+            f"lean comparator control reached the wrong comparison: {diagnostic}")
+    return {"id": "lean-comparator-digest-binding", "outcome": "rejected", "diagnostic": diagnostic}
+
+
 _CASE_FAMILIES = {
     "zip244-frozen-literal": "zip244-frozen-literals",
     "zip244-raw-corpus": "zip244-effect-tree", "zip244-ciphertext-boundaries": "zip244-effect-tree",
@@ -275,35 +292,6 @@ _CASE_FAMILIES = {
     "zip244-context-substitution": "zip244-previous-outputs", "zip244-script-distinction": "zip244-previous-outputs",
     "zip244-previous-output-framing": "zip244-previous-outputs",
 }
-
-
-def _require_matrix(cases: list[Json]) -> None:
-    ids = {case["id"] for case in cases}
-    require(len(ids) == len(cases), "ZIP244 fixture IDs are not unique")
-    literals = [case for case in cases if case.get("literal")]
-    counted = Counter(case["request"]["operation"] if case["request"]["operation"] != "signature"
-                      else case["request"]["signing"]["hashType"] for case in literals)
-    require(counted == {"txid": 10, "authorization": 10, None: 10, 1: 6, 2: 6, 3: 3, 129: 6, 130: 6, 131: 3}
-            and {case["literal"]["vector"] for case in literals} == set(range(10)), "incomplete frozen ZIP244 digest inventory")
-    require(all(case["native"]["expectation"] == "success" for case in literals),
-            "a frozen result was omitted from production observation")
-    bad = [case["request"]["signing"]["hashType"] for case in cases if case["family"] == "zip244-invalid-hash-tags"]
-    require(len(bad) == 250 and set(bad) == set(range(256)) - LEGAL_TYPES, "incomplete invalid hash-type byte sweep")
-    single = {(case["metadata"]["vector"], case["request"]["signing"]["hashType"])
-              for case in cases if case["family"] == "zip244-invalid-single"}
-    require(single == {(v, t) for v in (0, 7, 8) for t in (3, 131)}, "incomplete six frozen SINGLE refusals")
-    modes = {case["request"]["signing"]["hashType"] for case in cases if case["family"] == "zip244-signing-modes"
-             and case["request"]["signing"]["inputIndex"] > 0}
-    require(modes == LEGAL_TYPES, "signing-mode coverage lacks a legal nonzero-input mode")
-    required = {f"zip244-{pool}-ciphertext-{offset:03d}" for pool in ("sapling", "orchard") for offset in (51, 52, 563, 564, 579)}
-    required |= {"zip244-previous-script-compact-252", "zip244-previous-script-compact-253", "zip244-p2sh-outer-scriptpubkey",
-                 "zip244-orchard-proof-length-excluded", "zip244-shielded-ordinary-with-transparent-inputs",
-                 "zip244-shielded-sapling-output-only", "zip244-shielded-orchard-action-binding",
-                 "zip244-shielded-coinbase-1", "outputs-only-shielded", "no-v5-digest-for-v4", "no-v5-digest-for-v6"}
-    required |= {f"zip244-raw-v5-presence-{shape}" for shape in ("all-absent", "sapling-spend-only",
-                 "sapling-output-only-zero-balance", "sapling-both", "orchard-only", "all-pools")}
-    require(required <= ids, f"ZIP244 is missing distinguishing fixtures: {sorted(required - ids)}")
-
 
 def _transport(root: Path, output: Path, worker: Path, backend: Path, target: Json, expected: Json,
                commands: list[Json], artifacts: list[Json]) -> list[Json]:
@@ -349,21 +337,31 @@ def _transport(root: Path, output: Path, worker: Path, backend: Path, target: Js
 
 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
+    fixtures = fixed.qualification_cases(root)
+    extra, blocks, pairs, wrong_blocks = _source_cases(root, fixtures)
+    raw_cases = fixtures + extra
+    cases = raw_cases + blocks
+    inventory_report = inventory.validate(root, cases, pairs, wrong_blocks)
+    inventory_controls = inventory.exercise_controls(root, cases, pairs, wrong_blocks)
+    comparator_controls = [_comparator_control(cases)]
+
     worker = root / "lean/.lake/build/bin" / TARGET
     backend = arguments.blake_backend.resolve(strict=True)
     zebra = arguments.zebra_zip244.resolve(strict=True)
     executable_bindings = [identity(path, executable=True) for path in (worker, backend, zebra)]
     inputs = input_identities(root, None, None)
     before = source_closure(root)
-    fixtures = fixed.qualification_cases(root)
-    extra, blocks, pairs, wrong_blocks = _source_cases(root, fixtures)
-    raw_cases = fixtures + extra
-    cases = raw_cases + blocks
-    _require_matrix(cases)
     for job, case in enumerate(raw_cases):
         case["request"]["job"] = job
     commands, artifacts = [], []
     counts = dict.fromkeys(FAMILIES, 0)
+    counts["zip244-inventory-controls"] = len(inventory_controls) + len(comparator_controls)
+    for family, script in (("zip244-inventory-controls", "zip244_inventory_controls.py"),
+                           ("zip244-noncanonical-compact", "v5_zip244_reference.py")):
+        results, recorded, files = run_unittest_controls(root, output, gate=GATE, tests=(script,), family=family)
+        counts[family] += results[family]
+        commands.extend(recorded)
+        artifacts.extend(files)
     expected = {case["id"]: _reference(case) for case in cases}
     actual = {}
     for label, batch, options in (("lean-zip244-exact", raw_cases, []),
@@ -414,22 +412,47 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
 
     witness = next(case for case in cases if case["id"] == "zip244-mode-nonzero-sighash-all")
     controls = _transport(root, output, worker, backend, witness["request"], expected[witness["id"]], commands, artifacts)
+    targeted = next(case for case in cases if case["id"] == transport.TRANSPORT_TARGET_ID)
+    later_controls = transport.run(root, output, worker, targeted["request"], expected[targeted["id"]],
+                                   commands, artifacts, jsonl=_jsonl, layers=_layers, compare_lean=compare_lean)
+    require(tuple(row["id"] for row in later_controls) == transport.MANDATORY_CONTROL_IDS,
+            "ZIP244 later dependency-layer experiments did not execute as required")
+    controls.extend(later_controls)
     counts["zip244-staged-transport"] = len(controls)
     lake = os.environ.get("ZPOON_LAKE", "lake")
     run_process(root / "lean", output, "zip244-historical-proof-build",
                 [lake, "build", "Zcash.Validation.Historical.V5PreparedEndpointProofs",
                  "Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs"], commands, timeout=120)
     commands[-1].update(executions=1, scope=SCOPE, observationLevel="component")
-    run_process(root / "lean", output, "zip244-historical-binding",
-                [lake, "env", "lean", "Tests/Zip244History.lean"], commands, timeout=30)
-    commands[-1].update(executions=1, scope=SCOPE, observationLevel="component")
-    counts["zip244-context-binding"] += 1
+    import zip244_prepared_controls as prepared
+    prepared_report, prepared_commands, prepared_files = prepared.run(root, output / "prepared")
+    require(prepared_report["successes"] == prepared.SUCCESS_FIXTURES and
+            prepared_report["contextChecks"] == prepared.CONTEXT_FIXTURES and
+            tuple(row["id"] for row in prepared_report["mutations"]) == prepared.MUTATION_IDS and
+            all(row["outcome"] == "semantic-mismatch" for row in prepared_report["mutations"]),
+            "ZIP244 public prepared signing controls were skipped or did not reach their intended boundary")
+    counts["zip244-prepared-success"] = len(prepared_report["successes"])
+    counts["zip244-context-binding"] += len(prepared_report["contextChecks"])
+    counts["zip244-prepared-mutations"] = len(prepared_report["mutations"])
+    commands.extend(prepared_commands)
+    artifacts.extend(prepared_files)
+
+    import zip244_admission_controls as admission
+    admission_dir = output / "admission"
+    admission_counts, admission_commands, admission_files = admission.run(root, admission_dir, backend, lake=lake)
+    require(admission_counts == {"zip244-admission": len(admission.CASE_IDS)}, "ZIP244 bounded admission omitted a control")
+    counts["zip244-probe-admission"] = admission_counts["zip244-admission"]
+    commands.extend(admission_commands)
+    artifacts.extend(admission_files)
 
     from zip244_mutations import COUPLED_IDS, IMPLEMENTATION_IDS, run as run_mutations
     mutations, evidence = run_mutations(root, output / "mutations")
-    require(len(COUPLED_IDS) >= 4 and len(IMPLEMENTATION_IDS) >= 8 and
+    specific_mutations = {"effect-empty-message-zero-byte", "effect-transparent-child-zero-digest",
+                          "authorization-sapling-arrays-swapped", "authorization-sapling-per-spend-interleaved"}
+    require(len(COUPLED_IDS) >= 4 and specific_mutations <= set(IMPLEMENTATION_IDS) and
             tuple(row["id"] for row in mutations) == COUPLED_IDS + IMPLEMENTATION_IDS and
-            all(row["outcome"] == "semantic-mismatch" and row["diagnostics"] for row in mutations),
+            all(row["outcome"] == "semantic-mismatch" and row["diagnostics"] for row in mutations) and
+            all(row["proofTargets"] and row["rebuildModules"] for row in mutations[:len(COUPLED_IDS)]),
             "ZIP244 semantic experiments were skipped or did not fail their frozen witnesses")
     counts["zip244-coupled-mutations"] = len(COUPLED_IDS)
     counts["zip244-implementation-mutations"] = len(IMPLEMENTATION_IDS)
@@ -441,8 +464,11 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     comparison = output / "zip244-comparison.json"
     _dump(comparison, {"schemaVersion": 1, "gate": GATE, "scope": SCOPE, "sourceSha256": before,
                        "boundInputs": inputs, "executables": executable_bindings, "families": counts,
-                       "fixtures": cases, "reference": expected, "lean": actual,
+                       "inventory": inventory_report, "inventoryControls": inventory_controls,
+                       "comparatorControls": comparator_controls, "fixtures": cases, "reference": expected, "lean": actual,
                        "zebra": native, "blockRefusals": refusals, "distinguishingPairs": pairs,
-                       "foreignOccurrenceControls": occurrence_controls, "transportControls": controls, "mutations": mutations})
+                       "foreignOccurrenceControls": occurrence_controls, "transportControls": controls,
+                       "prepared": prepared_report, "admission": identity(admission_dir / "report.json"),
+                       "mutations": mutations})
     artifacts.append(identity(comparison))
     return counts, commands, artifacts

@@ -161,7 +161,10 @@ CONTROL_SCRIPTS = {
               "atlas/source/zcash-zips-source/zips/zip-0225.rst",
               "atlas/source/zcash-zips-source/zips/zip-0257.md"),
     ZIP244_GATE: ("tools/historical_v5_digests.py", "tools/zip244_reference.py", "tools/zip244_cases.py",
-                  "tools/zip244_fault_backend.py", "tools/zip244_mutations.py", "tools/v5_cases.py",
+                  "tools/zip244_inventory.py", "tools/zip244_fault_backend.py", "tools/zip244_transport_controls.py",
+                  "tools/zip244_admission_controls.py", "tools/zip244_prepared_controls.py",
+                  "tools/zip244_mutations.py", "tools/v5_cases.py", "tests/zip244_inventory_controls.py",
+                  "tests/v5_zip244_reference.py",
                   "lean/Tests/Zip244History.lean", "lean/Tests/Zip244Coupled.lean",
                   "lean/Zcash/Runtime/SignatureDigest/V5Probe.lean",
                   "crates/zebra-oracle/src/bin/zip244-zebra-observe.rs",
@@ -855,6 +858,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 targets.append(ENVELOPE_PROBE)
             if V5_GATE in group:
                 targets.append(IDENTITY_PROBE)
+            if ZIP244_GATE in group:
+                targets.append("Zcash.Validation.Historical.V5PreparedEndpointProofs")
             gates.append((group, root / "lean", [lake, "build", *targets], probe))
         for gate, backends in COMPONENT_BACKENDS.items():
             if gate in control_scenarios:

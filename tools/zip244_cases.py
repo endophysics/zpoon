@@ -486,6 +486,66 @@ def trailing_refusal_cases(root: Path) -> list[Json]:
         _fail("raw V5 fixtures lack a trailing-byte control")
     return rows
 
+def _noncanonical_compact_source(field: str) -> bytes:
+    """Return a complete V5 source with only ``field`` encoded as ``fd 00 00``."""
+    header = (reference.V5_VERSION_WORD.to_bytes(4, "little")
+              + reference.V5_GROUP_ID.to_bytes(4, "little") + bytes(12))
+    overlong_zero = b"\xfd\x00\x00"
+    if field == "transparent-input-count":
+        return header + overlong_zero + bytes(4)
+    if field == "transparent-output-count":
+        return header + b"\x00" + overlong_zero + bytes(3)
+    if field == "transparent-input-script-length":
+        return header + b"\x01" + bytes(36) + overlong_zero + bytes(8)
+    if field == "transparent-output-script-length":
+        return header + b"\x00\x01" + bytes(8) + overlong_zero + bytes(3)
+    if field == "sapling-spend-count":
+        return header + bytes(2) + overlong_zero + bytes(2)
+    if field == "sapling-output-count":
+        return header + bytes(3) + overlong_zero + b"\x00"
+    if field == "orchard-action-count":
+        return header + bytes(4) + overlong_zero
+    if field == "orchard-proof-length":
+        return (header + bytes(4) + b"\x01" + bytes(820) + bytes(41) + overlong_zero
+                + bytes(128))
+    _fail(f"unknown noncanonical CompactSize field {field}")
+
+
+def noncanonical_compact_cases(root: Path) -> list[Json]:
+    """Static source refusals for every V5 CompactSize count or variable-length field."""
+    del root
+    fields = (
+        ("transparent-input-count", "txid"),
+        ("transparent-output-count", "authorization"),
+        ("transparent-input-script-length", "signature"),
+        ("transparent-output-script-length", "txid"),
+        ("sapling-spend-count", "authorization"),
+        ("sapling-output-count", "signature"),
+        ("orchard-action-count", "txid"),
+        ("orchard-proof-length", "authorization"),
+    )
+    rows = []
+    for index, (field, operation) in enumerate(fields):
+        identifier = f"zip244-noncanonical-compact-{field}"
+        signing = ({"target": "shielded", "inputIndex": None, "hashType": None, "previousOutputs": []}
+                   if operation == "signature" else None)
+        request = _base_request(identifier, _noncanonical_compact_source(field), operation, signing,
+                                job=60_000 + index,
+                                request=60_000 + index if signing is not None else None)
+        row = _fixture(
+            identifier, "zip244-noncanonical-compact", request,
+            expected_refusal={"kind": "source", "code": "noncanonical-compact"},
+            metadata={"compactField": field, "canonicalEncoding": "00",
+                      "noncanonicalEncoding": "fd0000",
+                      "leanReaderError": "nonCanonical",
+                      "leanProbeRefusal": {"kind": "wire", "code": "malformed"}},
+            native={"expectation": "inapplicable"})
+        # V5Probe maps V5.Error.malformed DecodeError.nonCanonical to this
+        # public source refusal before scheduling any primitive work.
+        row["leanRefusal"] = ("wire", "malformed")
+        rows.append(row)
+    return rows
+
 
 def _flip(source: bytes, offset: int) -> bytes:
     changed = bytearray(source)
@@ -618,7 +678,8 @@ def qualification_cases(root: Path) -> list[Json]:
     """Flat fixture API consumed by qualification: literals, refusals, raw and mutation families."""
     rows = literal_cases(root) + invalid_single_cases(root) + hash_type_cases(root) + context_refusal_cases(root)
     rows += signing_mode_cases(root) + previous_output_cases(root) + shielded_signature_cases(root)
-    rows += source_corpus(root) + trailing_refusal_cases(root) + mutation_cases(root) + typed_native_cases(root)
+    rows += (source_corpus(root) + trailing_refusal_cases(root) + noncanonical_compact_cases(root)
+             + mutation_cases(root) + typed_native_cases(root))
     identifiers = [item["id"] for item in rows]
     if len(identifiers) != len(set(identifiers)):
         _fail("ZIP 244 qualification fixture identifiers are not unique")

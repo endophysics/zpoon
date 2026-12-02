@@ -16,6 +16,7 @@ EFFECTS_EXEC = Path("Zcash/Transaction/Digest/V5/EffectsExec.lean")
 EFFECTS_TRANSPARENT_PROOFS = Path("Zcash/Transaction/Digest/V5/EffectsTransparentProofs.lean")
 EFFECTS_ORCHARD_PROOFS = Path("Zcash/Transaction/Digest/V5/EffectsOrchardProofs.lean")
 EFFECTS_PROOFS = Path("Zcash/Transaction/Digest/V5/EffectsProofs.lean")
+IDENTITY_EXEC = Path("Zcash/Transaction/Identity/V5/Exec.lean")
 AUTH_FIELDS = Path("Zcash/Transaction/AuthorizationCommitment/V5/Exec.lean")
 AUTH_SPEC = Path("Zcash/Transaction/AuthorizationCommitment/V5/Spec.lean")
 AUTH_EXEC = Path("Zcash/Transaction/AuthorizationCommitment/V5/Exec.lean")
@@ -37,16 +38,18 @@ COUPLED_IDS = (
     "historical-branch-hardcoded-coupled",
 )
 IMPLEMENTATION_IDS = (
-    "effect-empty-as-zero",
+    "effect-empty-message-zero-byte",
     "sapling-shared-anchor-omitted",
     "effect-ciphertext-offset",
-    "authorization-sapling-arrays-interleaved",
+    "authorization-sapling-arrays-swapped",
     "authorization-orchard-proof-length-prefixed",
     "signing-outer-script-erased",
     "signing-v4-sequence-suppression",
     "signing-unknown-hash-type-normalized",
     "signing-single-fallback-accepted",
     "historical-request-occurrence-zeroed",
+    "effect-transparent-child-zero-digest",
+    "authorization-sapling-per-spend-interleaved",
 )
 
 NORMAL_MODULES = (
@@ -59,6 +62,16 @@ NORMAL_MODULES = (
     "Zcash.Validation.Historical.V5SignatureDigestProofs",
     "Tests.Zip244Coupled",
 )
+
+# Each target is the first proof module that reconnects the altered independent
+# relation and executable constructor. The fixed literal is an independent
+# observation; this is intentionally a selected proof closure, not a library rebuild.
+COUPLED_PROOF_TARGETS = {
+    COUPLED_IDS[0]: (EFFECTS_PROOFS,),
+    COUPLED_IDS[1]: (AUTH_PROOFS,),
+    COUPLED_IDS[2]: (SIGNING_PROOFS,),
+    COUPLED_IDS[3]: (HISTORICAL_PROOFS,),
+}
 
 Mutation = dict[Path, Callable[[str], str]]
 
@@ -75,6 +88,14 @@ def substitutions(*edits: tuple[Path, str, str]) -> Mutation:
 
         mutations[path] = mutate
     return mutations
+
+
+def record_rebuild(row: dict, rebuild: set[Path], checks: tuple[str, ...],
+                   proof_targets: tuple[Path, ...] = ()) -> None:
+    """Record the selected proof closure separately from its independent kill."""
+    row["rebuildModules"] = [path.as_posix() for path in sorted(rebuild)]
+    row["proofTargets"] = [path.as_posix() for path in proof_targets]
+    row["independentWitnesses"] = list(checks)
 
 
 def auth_spec_root_order(text: str) -> str:
@@ -250,6 +271,22 @@ def implementation_experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[
             {HISTORICAL_SPEC, HISTORICAL_EXEC},
             ("requestOccurrenceLiteral",),
         ),
+        (
+            IMPLEMENTATION_IDS[10],
+            substitutions((IDENTITY_EXEC,
+                "def digest (hash : Interpretation) (view : Zcash.Transaction.V5.View) : TxId :=\n  ⟨Node.eval hash (tree view)⟩",
+                "def digest (hash : Interpretation) (view : Zcash.Transaction.V5.View) : TxId :=\n  let transparent :=\n    if view.inputs = [] ∧ view.outputs = [] then zero else Node.eval hash (transparentNode view)\n  ⟨hash (branchDomain \"ZcashTxHash_\" view.branchId)\n    (message ByteArray.empty\n      [Node.eval hash (headerNode view), transparent, Node.eval hash (saplingNode view),\n        Node.eval hash (orchardNode view)]\n      ByteArray.empty)⟩")),
+            {IDENTITY_EXEC},
+            ("transparentZeroDigestChildLiteral",),
+        ),
+        (
+            IMPLEMENTATION_IDS[11],
+            substitutions((AUTH_FIELDS,
+                "sapling.spendProofs.map (·.extract view.bytes) ++\n    sapling.spendAuthSigs.map (·.extract view.bytes) ++\n      sapling.outputProofs.map (·.extract view.bytes) ++\n        sapling.bindingSig.toList.map (·.extract view.bytes)",
+                "(sapling.spendProofs.zip sapling.spendAuthSigs).flatMap\n      (fun pair => [pair.1.extract view.bytes, pair.2.extract view.bytes]) ++\n    sapling.outputProofs.map (·.extract view.bytes) ++\n      sapling.bindingSig.toList.map (·.extract view.bytes)")),
+            {AUTH_EXEC},
+            ("authorizationFieldsLiteral", "saplingAuthorizationGroupingLiteral"),
+        ),
     )
 
 
@@ -275,11 +312,13 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     for identifier, mutations, rebuild, checks in coupled_experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS, mutations,
                                          rebuild, checks, "coupled-source-execution")
+        record_rebuild(row, rebuild, checks, COUPLED_PROOF_TARGETS[identifier])
         rows.append(row)
         artifacts.extend(evidence)
     for identifier, mutations, rebuild, checks in implementation_experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS, mutations,
                                          rebuild, checks, "implementation-only")
+        record_rebuild(row, rebuild, checks)
         rows.append(row)
         artifacts.extend(evidence)
 

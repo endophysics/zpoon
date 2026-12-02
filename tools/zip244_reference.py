@@ -151,7 +151,11 @@ class _Reader:
             return marker, lead
         width = {253: 2, 254: 4, 255: 8}[marker]
         tail = self.take(width, f"{label} CompactSize")
-        return int.from_bytes(tail, "little"), lead + tail
+        count = int.from_bytes(tail, "little")
+        if count < {2: 253, 4: 65_536, 8: 4_294_967_296}[width]:
+            raise ReferenceError("source", "noncanonical-compact",
+                                 f"noncanonical {label} CompactSize")
+        return count, lead + tail
 
     def count(self, label: str, minimum_width: int) -> int:
         count, _ = self.compact(label)

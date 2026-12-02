@@ -310,12 +310,16 @@ Query `NU6.3` or `NU7` for the supported interval and the capability boundary.
 ### V5 ZIP 244 digest observer
 
 Build the bounded V5 probe and native comparison helpers from the project
-root:
+root. For a source-only extraction, first provision the exact Zebra pin
+with `python3 -B tools/zpoon.py vendor zebra`; the gate checks the checksum
+of `zebra-test/src/zip0244.rs` before consuming its literals.
 
 ```sh
-(cd lean && lake build historical_v5_digest_probe)
+(cd lean && lake build historical_v5_digest_probe Zcash.Validation.Historical.V5PreparedEndpointProofs)
 cargo build --locked --offline --release -p zebra-oracle --bin zip244-zebra-observe --bin blake2b256-batch
-python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244-digests --zebra-zip244 "${CARGO_TARGET_DIR:-target}/release/zip244-zebra-observe" --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244-digests \
+  --zebra-zip244 "${CARGO_TARGET_DIR:-target}/release/zip244-zebra-observe" \
+  --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
 ```
 
 `zip244-zebra-observe` is a typed shared-domain comparison of final V5 TxID,
