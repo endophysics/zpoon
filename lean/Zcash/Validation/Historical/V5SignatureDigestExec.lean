@@ -2,6 +2,7 @@ import Zcash.Block.Supported.Exec
 import Zcash.Transaction.SignatureDigest.V5.Exec
 import Zcash.Validation.Historical.V5ComputedProjectionExec
 import Zcash.Validation.Historical.Exec
+import Zcash.Validation.Historical.V5PrefixExec
 import Zcash.Validation.Historical.V5SignatureDigestSpec
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
@@ -13,6 +14,7 @@ inductive Error where
   | digest (error : Zcash.Transaction.SignatureDigest.V5.Error)
   | block (error : Zcash.Block.Supported.Error)
   | projection (error : Zcash.Validation.Historical.V5ComputedProjection.Error)
+  | predecessor (error : PrefixError)
   | preparation (error : RuleError)
   | era
   | branch
@@ -133,11 +135,11 @@ def shieldedUseDigest (hash : Zcash.Primitives.Blake2b256.Interpretation)
       | some _ => shieldedDigest hash view prepared resolved
       | none => .error .missingAuthorization
 
-/-- Exact block decoding, selected DTO equality (including both computed digest
-roles), and selection from the actual prepared context at the same ordinal.
-The caller supplies the remaining historical block projection and parent state;
-this guard authenticates neither the block's other DTOs nor the parent's history. -/
-def preparedContextAtRaw (hash : Zcash.Primitives.Blake2b256.Interpretation)
+/-- Bind the selected DTO and every earlier occurrence before preparation.
+Header and later DTO fidelity, parent-state authenticity and Script execution
+remain external. Neither a preceding output's script nor its identity is
+trusted merely because it was installed by the fold. -/
+def preparedContextAtRaw (sha : LegacyHash) (hash : V5Hash)
     (raw : ByteArray) (state : State) (block : Zcash.Primitives.Historical.Block)
     (receivedAt transactionIndex : Nat) :
     Except Error (Zcash.Transaction.V5.View × Prepared × List Output) := do
@@ -152,6 +154,8 @@ def preparedContextAtRaw (hash : Zcash.Primitives.Blake2b256.Interpretation)
   let projected ← Zcash.Validation.Historical.V5ComputedProjection.fromView hash transactionIndex selected
     |>.mapError .projection
   if projected ≠ transaction then throw .projectionMismatch
+  checkPredecessors sha hash 0 transactionIndex blockView.transactions block.transactions
+    |>.mapError .predecessor
   let prepared ← prepareBlock state block receivedAt |>.mapError .preparation
   let resolved ← match prepared.scriptContexts[transactionIndex]? with
     | some outputs => pure outputs
@@ -159,20 +163,20 @@ def preparedContextAtRaw (hash : Zcash.Primitives.Blake2b256.Interpretation)
   pure (selected, prepared, resolved)
 
 /-- Take previous outputs only from `prepareBlock` at the matching raw ordinal. -/
-def preparedTransparentAtRaw (hash : Zcash.Primitives.Blake2b256.Interpretation)
+def preparedTransparentAtRaw (sha : LegacyHash) (hash : V5Hash)
     (raw : ByteArray) (state : State) (block : Zcash.Primitives.Historical.Block)
     (receivedAt transactionIndex : Nat) (request : TransparentRequest) :
     Except Error Zcash.Transaction.SignatureDigest.V5.Signature := do
-  let (selected, prepared, resolved) ← preparedContextAtRaw hash raw state block receivedAt transactionIndex
+  let (selected, prepared, resolved) ← preparedContextAtRaw sha hash raw state block receivedAt transactionIndex
   transparentDigest hash selected prepared request resolved
 
 /-- The shielded companion uses the same actual selected prepared context, so
 ordinary and coinbase uses cannot silently substitute a caller vector. -/
-def preparedShieldedUseAtRaw (hash : Zcash.Primitives.Blake2b256.Interpretation)
+def preparedShieldedUseAtRaw (sha : LegacyHash) (hash : V5Hash)
     (raw : ByteArray) (state : State) (block : Zcash.Primitives.Historical.Block)
     (receivedAt transactionIndex : Nat) (use : ShieldedUse) :
     Except Error Zcash.Transaction.SignatureDigest.V5.Signature := do
-  let (selected, prepared, resolved) ← preparedContextAtRaw hash raw state block receivedAt transactionIndex
+  let (selected, prepared, resolved) ← preparedContextAtRaw sha hash raw state block receivedAt transactionIndex
   shieldedUseDigest hash selected prepared use resolved
 
 end Zcash.Validation.Historical.V5SignatureDigest

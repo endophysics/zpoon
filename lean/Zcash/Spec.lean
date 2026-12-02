@@ -67,6 +67,7 @@ import Zcash.Validation.Historical.SupportedProjectionSpec
 import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionSpec
+import Zcash.Validation.Historical.V5PrefixSpec
 import Zcash.Validation.Historical.SupportedIdentitySpec
 import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Chain.Historical.Spec

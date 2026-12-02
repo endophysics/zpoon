@@ -83,4 +83,15 @@ theorem preparedContextAt_of_fold {state : State} {block : Zcash.Primitives.Hist
     · rw [contexts]
       simpa [sourceCoinbaseFold, Nat.add_comm] using contextAt
 
+/-- The actual recorded context at ordinal zero is the coinbase placeholder:
+each ordinary step only appends to it after reversal. -/
+theorem sourcePreparedFold_coinbase_context {state : State} {block : Zcash.Primitives.Historical.Block}
+    {prepared : Prepared} (fold : SourcePreparedFold state block prepared) :
+    prepared.scriptContexts[0]? = some [] := by
+  obtain ⟨coinbase, all, table, amount, orchard, ironwood, folded, _,
+    _, _, _, _, _, _, ordinaries, _, _, _, _, _, contexts, _⟩ := fold
+  obtain ⟨ordinaryContexts, reverse⟩ := context_suffix ordinaries
+  rw [contexts, reverse]
+  simp [sourceCoinbaseFold]
+
 end Zcash.Validation.Historical.V5SignatureDigest

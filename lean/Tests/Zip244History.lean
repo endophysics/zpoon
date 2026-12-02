@@ -11,11 +11,12 @@ open Zcash.Validation.Historical.V5SignatureDigest
 
 private def scriptA : ByteArray := ByteArray.mk #[0x51]
 private def scriptB : ByteArray := ByteArray.mk #[0x52, 0x53]
+private def scriptC : ByteArray := ByteArray.mk #[0x54, 0x55, 0x56]
+private def scriptSubstitution : ByteArray := ByteArray.mk #[0x6a]
 private def fill (size : Nat) (byte : UInt8) : ByteArray := ⟨Array.replicate size byte⟩
 
-/-- A deliberately small deployment used only to drive real historical context
-controls. It has NU5 active at the fixture height; it is not a native-chain
-or proof-verification fixture. -/
+/-- A finite deployment fixture. It supplies state and policy only; it is not
+an ancestry, Script-execution, signature, or proof-validity claim. -/
 private def profile : Profile :=
   { profileId := "zip244-history-context"
     profileSha256 := ""
@@ -26,8 +27,8 @@ private def profile : Profile :=
             emptySproutFrontier := ByteArray.empty, emptySaplingRoot := 0
             emptySaplingFrontier := ByteArray.empty }
         activations :=
-          { overwinter := none, sapling := none, blossom := none, heartwood := none, canopy := none
-            nu5 := some 1 }
+          { overwinter := some 1, sapling := some 2, blossom := some 3, heartwood := some 4
+            canopy := some 5, nu5 := some 6, nu6 := some 7 }
         pow :=
           { equihashN := 48, equihashK := 5, powLimit := 65535, averagingWindow := 17
             maxAdjustUp := 16, maxAdjustDown := 32, preBlossomSpacing := 150
@@ -42,11 +43,11 @@ private def profile : Profile :=
             zip209Enabled := false, sproutBalanceCheckpoint := none } } }
 
 private def block : Zcash.Primitives.Historical.Block :=
-  { rawSha256 := 0, hash := 1, parentHash := 0, version := 4, time := 0, nBits := 0
+  { rawSha256 := 0, hash := 0, parentHash := 0, version := 4, time := 0, nBits := 0
     merkleRoot := 0, commitment := 0, rawSize := 0, transactions := [] }
 
 private def state : State :=
-  { genesisState profile block 0 with height := 1, headers := #[] }
+  { genesisState profile block 0 with height := 5, headers := #[] }
 
 private def prepared : Prepared :=
   { block
@@ -181,56 +182,293 @@ private def sourceLookupControls : Bool :=
 
 #guard sourceLookupControls
 
+private def score (bytes : ByteArray) : Nat :=
+  bytes.data.foldl (fun total byte => (total * 17 + byte.toNat) % 251) 0
 
-private def testHash : Interpretation := fun _ _ =>
-  ⟨⟨Array.replicate 32 0⟩, by simp [ByteArray.size]⟩
+/-- This deliberately nonconstant oracle depends on both the parameter-block
+domain and the complete message. It distinguishes the witness contexts; it is
+not a claim to implement production BLAKE2b. -/
+private def discriminatingHash : Interpretation := fun person message =>
+  ⟨⟨Array.replicate 32 (UInt8.ofNat ((score person.1 + score message) % 256))⟩,
+    by simp only [ByteArray.size, Array.size_replicate]⟩
 
-/-- This structural block deliberately does not claim consensus admission.
-The exact V5 projection reaches preparation; a wrong DTO or ordinal cannot. -/
-private def rawSelectionControls : Bool :=
-  let rawBlock := fill 140 0 ++ ByteArray.mk #[0, 1] ++ emptyV5
-  match decodedBranch emptyV5 with
-  | none => false
-  | some view =>
-    match Zcash.Validation.Historical.V5ComputedProjection.fromView testHash 0 view with
-    | .error _ => false
-    | .ok projected =>
-      let supplied := { block with transactions := [projected] }
-      let wrong := { supplied with transactions := [{ projected with lockTime := 1 }] }
-      (match preparedContextAtRaw testHash rawBlock state wrong 0 0 with
-        | .error .projectionMismatch => true | _ => false) &&
-      (match preparedContextAtRaw testHash rawBlock state supplied 0 1 with
-        | .error .missingTransaction => true | _ => false) &&
-      (match preparedContextAtRaw testHash rawBlock state supplied 0 0 with
-        | .error (.preparation _) => true | _ => false)
+private def legacyHash : LegacyHash := fun bytes =>
+  ⟨⟨Array.replicate 32 (UInt8.ofNat (score bytes % 256))⟩,
+    by simp only [ByteArray.size, Array.size_replicate]⟩
 
-#guard rawSelectionControls
+private def parentFirst : OutPoint := { hash := 90, index := 0 }
+private def parentSecond : OutPoint := { hash := 91, index := 0 }
+private def parentFirstOutput : Output := historicalOutput 40 scriptA
+private def parentSecondOutput : Output := historicalOutput 50 scriptC
+private def predecessorOutput : Output := historicalOutput 29 scriptB
+private def selectedOutput : Output := historicalOutput 70 scriptA
 
+private def fixtureUtxos : UtxoTable :=
+  Std.TreeMap.insert
+    ((∅ : UtxoTable).insert parentFirst
+      { point := parentFirst, output := parentFirstOutput, originHeight := 0, coinbase := false, originVersion := 5 })
+    parentSecond
+    { point := parentSecond, output := parentSecondOutput, originHeight := 0, coinbase := false, originVersion := 5 }
+
+private def fixtureState : State := { state with utxos := fixtureUtxos }
+
+private def amountWire (value : UInt8) : ByteArray :=
+  ByteArray.mk #[value, 0, 0, 0, 0, 0, 0, 0]
+
+private def indexZero : ByteArray := ByteArray.mk #[0, 0, 0, 0]
+private def finalSequence : ByteArray := ByteArray.mk #[0xff, 0xff, 0xff, 0xff]
+
+private def wireInput (hash : Hash32) (script : ByteArray := ByteArray.empty) : ByteArray :=
+  hash.toWireBytes ++ indexZero ++ (ByteArray.empty.push (UInt8.ofNat script.size)) ++ script ++ finalSequence
+
+private def wireOutput (value : UInt8) (script : ByteArray) : ByteArray :=
+  amountWire value ++ (ByteArray.empty.push (UInt8.ofNat script.size)) ++ script
+
+private def coinbaseInput : ByteArray :=
+  Hash32.zero.toWireBytes ++ ByteArray.mk #[0xff, 0xff, 0xff, 0xff] ++
+    ByteArray.mk #[2, 0x56, 0] ++ finalSequence
 
 private def saplingOutput : ByteArray :=
   fill 32 0x44 ++ fill 32 0x45 ++ fill 32 0x46 ++ fill 580 0x47 ++ fill 80 0x48
 
 private def outputOnlySapling : ByteArray :=
-  common ++ ByteArray.mk #[0, 0, 0, 1] ++ saplingOutput ++ fill 8 0 ++ fill 192 0xc0 ++ fill 64 0xd0 ++
-    ByteArray.mk #[0]
+  ByteArray.mk #[0, 1] ++ saplingOutput ++ fill 8 0 ++ fill 192 0xc0 ++ fill 64 0xd0
 
 private def orchardAction : ByteArray := fill 820 0x50
-private def orchardUse : ByteArray :=
-  common ++ ByteArray.mk #[0, 0, 0, 0, 1] ++ orchardAction ++ ByteArray.mk #[0] ++ fill 8 0 ++
-    fill 32 0x59 ++ ByteArray.mk #[1, 0xac] ++ fill 64 0xe0 ++ fill 64 0xf0
+private def orchardOutputUse : ByteArray :=
+  ByteArray.mk #[1] ++ orchardAction ++ ByteArray.mk #[2] ++ fill 8 0 ++
+    Zcash.Pools.Orchard.Historical.emptyRoot.toWireBytes ++ ByteArray.mk #[1, 0xac] ++
+      fill 64 0xe0 ++ fill 64 0xf0
 
-/-- The historical endpoint admits only a real authorization occurrence:
-output-only Sapling binding and indexed Orchard action both use their actual
-source structure, while the shared shielded context has no transparent inputs. -/
+private def coinbaseCommon : ByteArray :=
+  common.set! 16 6
+
+private def coinbaseRaw : ByteArray :=
+  coinbaseCommon ++ ByteArray.mk #[1] ++ coinbaseInput ++ ByteArray.mk #[1] ++ wireOutput 20 scriptA ++
+    outputOnlySapling ++ ByteArray.mk #[0]
+
+private def predecessorRaw : ByteArray :=
+  common ++ ByteArray.mk #[1] ++ wireInput parentFirst.hash ++ ByteArray.mk #[1] ++
+    wireOutput 29 scriptB ++ ByteArray.mk #[0, 0, 0]
+
+private def predecessorHash : Hash32 :=
+  match Zcash.Transaction.V5.decodeExact ⟨predecessorRaw, 0, predecessorRaw.size⟩ with
+  | .ok view =>
+      match Zcash.Validation.Historical.V5ComputedProjection.fromView discriminatingHash 1 view with
+      | .ok transaction => transaction.hash
+      | .error _ => 0
+  | .error _ => 0
+
+private def selectedRaw : ByteArray :=
+  common ++ ByteArray.mk #[2] ++ wireInput parentSecond.hash ++ wireInput predecessorHash ++
+    ByteArray.mk #[1] ++ wireOutput 70 scriptA ++ outputOnlySapling ++ orchardOutputUse
+
+private def rawHeader : ByteArray :=
+  ByteArray.mk #[4, 0, 0, 0] ++ fill 32 0 ++ fill 32 0 ++ fill 32 0 ++
+    ByteArray.mk #[1, 0, 0, 0, 0xff, 0xff, 0, 3] ++ fill 32 0 ++ ByteArray.mk #[0]
+
+private def sourceRaw : ByteArray :=
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ predecessorRaw ++ selectedRaw
+
+/-- The header projection is deliberately a finite fixture separate from the
+V5 transaction projections. The public endpoint proves neither its raw digest
+roles nor any parent ancestry. -/
+private def headerProjection (rawSize : Nat) : Zcash.Primitives.Historical.Block :=
+  { rawSha256 := 41, hash := 42, parentHash := 0, version := 4, time := 1, nBits := 0x0300ffff
+    merkleRoot := 0, commitment := 0, rawSize, transactions := [] }
+
+private def projectV5s (index : Nat) :
+    List Zcash.Transaction.Supported.View → Option (List Transaction)
+  | [] => some []
+  | .v5 view :: rest =>
+      match Zcash.Validation.Historical.V5ComputedProjection.fromView discriminatingHash index view,
+          projectV5s (index + 1) rest with
+      | .ok transaction, some transactions => some (transaction :: transactions)
+      | _, _ => none
+  | _ :: _ => none
+
+private def blockFromRaw (raw : ByteArray) : Zcash.Primitives.Historical.Block :=
+  match Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ with
+  | .ok view =>
+      match projectV5s 0 view.transactions with
+      | some transactions => { headerProjection raw.size with transactions }
+      | none => headerProjection raw.size
+  | .error _ => headerProjection raw.size
+
+private def sourceBlock : Zcash.Primitives.Historical.Block := blockFromRaw sourceRaw
+
+private def requestAt (inputIndex : Nat) : TransparentRequest :=
+  { inputIndex
+    signature := ByteArray.mk #[0x30, 0x44]
+    hashType := 1
+    hashTypeByte := 1
+    signatureWithHashType := ByteArray.mk #[0x30, 0x44, 1] }
+
+private def selectedRequest : TransparentRequest := requestAt 1
+private def predecessorRequest : TransparentRequest := requestAt 0
+
+private def expectedSelectedInput : ByteArray :=
+  predecessorHash.toWireBytes ++ indexZero ++ wireOutput 29 scriptB ++ finalSequence
+
+private def expectedAmounts : ByteArray := amountWire 50 ++ amountWire 29
+private def expectedScripts : ByteArray :=
+  ByteArray.empty.push (UInt8.ofNat scriptC.size) ++ scriptC ++
+    ByteArray.empty.push (UInt8.ofNat scriptB.size) ++ scriptB
+
+private def alteredPredecessorBlock : Zcash.Primitives.Historical.Block :=
+  match sourceBlock.transactions with
+  | coinbase :: predecessor :: selected :: [] =>
+      { sourceBlock with transactions := [coinbase,
+        { predecessor with outputs := [historicalOutput 29 scriptSubstitution], outputsBounded := by decide },
+        selected] }
+  | _ => sourceBlock
+
+private def wrongPredecessorIdBlock : Zcash.Primitives.Historical.Block :=
+  match sourceBlock.transactions with
+  | coinbase :: predecessor :: selected :: [] =>
+      { sourceBlock with transactions := [coinbase, { predecessor with hash := predecessor.hash + 1 }, selected] }
+  | _ => sourceBlock
+
+private def reorderedPrefixBlock : Zcash.Primitives.Historical.Block :=
+  match sourceBlock.transactions with
+  | coinbase :: predecessor :: selected :: [] =>
+      { sourceBlock with transactions := [predecessor, coinbase, selected] }
+  | _ => sourceBlock
+
+private def forwardRaw : ByteArray :=
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ selectedRaw ++ predecessorRaw
+
+private def forwardBlock : Zcash.Primitives.Historical.Block := blockFromRaw forwardRaw
+
+/-- This retains the earlier raw-selection refusals under the prepared
+endpoints' `(sha, hash)` signature. -/
+private def rawSelectionControls : Bool :=
+  match sourceBlock.transactions with
+  | coinbase :: predecessor :: selected :: [] =>
+      let wrong := { sourceBlock with transactions := [coinbase, predecessor, { selected with lockTime := 1 }] }
+      (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState wrong 1 2 with
+        | .error .projectionMismatch => true | _ => false) &&
+      (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 3 with
+        | .error .missingTransaction => true | _ => false)
+  | _ => false
+
+#guard rawSelectionControls
+
+/-- The closed public-path witness has a coinbase placeholder, a predecessor
+spending one supplied parent output, and selected ordinal 2 spending a
+different parent output at input 0 plus predecessor output 0 at input 1.
+It checks concrete independent field messages and both computed DTO roles.
+Script request faithfulness, Script validity, and parent ancestry remain
+external to this finite supplied-state execution. -/
+private def preparedPathControls : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 with
+  | .ok (view, actualPrepared, resolved) =>
+      match sourceBlock.transactions[2]?,
+          preparedTransparentAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 selectedRequest,
+          preparedTransparentAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 (requestAt 0),
+          preparedTransparentAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 1 predecessorRequest,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 .saplingBinding,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 (.orchardAction 0),
+          preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 0 .saplingBinding with
+      | some selected, .ok transparent, .ok transparentAtZero, .ok sibling,
+          .ok sapling, .ok orchard, .ok _ =>
+          sourceBlock.parentHash == 0 && sourceBlock.version == 4 && sourceBlock.time == 1 &&
+            sourceBlock.nBits == 0x0300ffff && sourceBlock.rawSize == sourceRaw.size &&
+            resolved == [parentSecondOutput, predecessorOutput] &&
+            actualPrepared.scriptContexts == [[], [parentFirstOutput], [parentSecondOutput, predecessorOutput]] &&
+            selected.hash ==
+              Zcash.Validation.Historical.V5ComputedProjection.digestHash32
+                (Zcash.Transaction.Identity.V5.digest discriminatingHash view).raw &&
+            selected.authDigest == some
+              (Zcash.Validation.Historical.V5ComputedProjection.digestHash32
+                (Zcash.Transaction.AuthorizationCommitment.V5.digest discriminatingHash view).raw) &&
+            Zcash.Transaction.SignatureDigest.V5.selectedInputMessage view
+              (transparentContext selectedRequest resolved) 1 == some expectedSelectedInput &&
+            Zcash.Transaction.SignatureDigest.V5.amountsMessage
+              (transparentContext selectedRequest resolved).previousOutputs == expectedAmounts &&
+            Zcash.Transaction.SignatureDigest.V5.scriptPubKeysMessage
+              (transparentContext selectedRequest resolved).previousOutputs == expectedScripts &&
+            transparent.raw != transparentAtZero.raw && transparent.raw != sibling.raw &&
+              transparent.raw != sapling.raw && sapling.raw == orchard.raw &&
+              (match rawDigest discriminatingHash view actualPrepared
+                (transparentContext selectedRequest
+                  [parentSecondOutput, historicalOutput 29 scriptSubstitution]) with
+                | .ok altered => altered.raw != transparent.raw
+                | .error _ => false)
+      | _, _, _, _, _, _, _ => false
+  | .error _ => false
+
+#guard preparedPathControls
+
+/-- Prefix checks are executable refusals before preparation; the forward
+reference instead reaches preparation with original projections and fails
+because no earlier output exists. -/
+private def predecessorFidelityControls : Bool :=
+  match sourceBlock.transactions[1]? with
+  | some predecessor =>
+      predecessor.outputs == [predecessorOutput] &&
+        (match alteredPredecessorBlock.transactions[1]?,
+            preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState alteredPredecessorBlock 1 2 with
+          | some altered, .error (.predecessor (.mismatch 1)) =>
+              altered.hash == predecessor.hash &&
+                altered.outputs == [historicalOutput 29 scriptSubstitution]
+          | _, _ => false) &&
+        (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState wrongPredecessorIdBlock 1 2 with
+          | .error (.predecessor (.mismatch 1)) => true | _ => false) &&
+        (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState reorderedPrefixBlock 1 2 with
+          | .error (.predecessor (.mismatch 0)) => true | _ => false) &&
+        (match preparedContextAtRaw legacyHash discriminatingHash forwardRaw fixtureState forwardBlock 1 1 with
+          | .error (.preparation (.rejected .prepare .missingUtxo)) => true | _ => false)
+  | none => false
+
+#guard predecessorFidelityControls
+
+/-- In a mixed frame, the pre-V5 predecessor uses two SHA applications to
+its selected original interval, not the enclosing block or the V5 domains. -/
+private def legacyPrefixControls : Bool :=
+  let legacy := ByteArray.mk #[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89, 1] ++
+    wireInput parentFirst.hash ++ ByteArray.mk #[1] ++ wireOutput 29 scriptB ++
+    fill 16 0 ++ ByteArray.mk #[0, 0, 0]
+  let raw := rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ legacy ++ selectedRaw
+  let expected : Transaction := { created with
+    hash := (legacyHash (legacyHash legacy).val).toHash32
+    version := 4
+    versionGroupId := 0x892f2085
+    rawSize := legacy.size
+    inputs := [input parentFirst.hash]
+    consensusBranchId := none
+    authDigest := none }
+  match Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ with
+  | .error _ => false
+  | .ok blockView =>
+    match blockView.transactions with
+    | _ :: (.v4 view) :: _ =>
+      (checkPredecessors legacyHash discriminatingHash 1 1 [.v4 view] [expected]).isOk &&
+      (match checkPredecessors legacyHash discriminatingHash 1 1 [.v4 view]
+        [{ expected with hash := (legacyHash legacy).toHash32 }] with
+      | .error (.mismatch 1) => true
+      | _ => false)
+    | _ => false
+
+#guard legacyPrefixControls
+
+/-- The public witness above covers ordinary shielded use with transparent
+inputs, output-only Sapling binding, Orchard action authorization, and the
+coinbase placeholder. This helper retains direct wire-use coverage. -/
 private def realShieldedUses : Bool :=
   let context : Zcash.Transaction.SignatureDigest.V5.Context := { target := .shielded, previousOutputs := [] }
-  (match Zcash.Transaction.V5.decodeExact ⟨outputOnlySapling, 0, outputOnlySapling.size⟩ with
+  let outputOnly :=
+    common ++ ByteArray.mk #[0, 0, 0, 1] ++ saplingOutput ++ fill 8 0 ++ fill 192 0xc0 ++ fill 64 0xd0 ++
+      ByteArray.mk #[0]
+  let orchardOnly :=
+    common ++ ByteArray.mk #[0, 0, 0, 0] ++ orchardOutputUse
+  (match Zcash.Transaction.V5.decodeExact ⟨outputOnly, 0, outputOnly.size⟩ with
     | .ok view =>
-        (match shieldedUseDigest testHash view prepared .saplingBinding [] with | .ok _ => true | _ => false) &&
-          (match Zcash.Transaction.SignatureDigest.V5.digest testHash view context with | .ok _ => true | _ => false)
+        (match shieldedUseDigest discriminatingHash view prepared .saplingBinding [] with | .ok _ => true | _ => false) &&
+          (match Zcash.Transaction.SignatureDigest.V5.digest discriminatingHash view context with | .ok _ => true | _ => false)
     | .error _ => false) &&
-  (match Zcash.Transaction.V5.decodeExact ⟨orchardUse, 0, orchardUse.size⟩ with
-    | .ok view => match shieldedUseDigest testHash view prepared (.orchardAction 0) [] with
+  (match Zcash.Transaction.V5.decodeExact ⟨orchardOnly, 0, orchardOnly.size⟩ with
+    | .ok view => match shieldedUseDigest discriminatingHash view prepared (.orchardAction 0) [] with
       | .ok _ => true | _ => false
     | .error _ => false)
 
