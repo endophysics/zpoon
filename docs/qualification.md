@@ -285,6 +285,60 @@ multiple distinct V5 transactions in one block. It compares each V5 view with
 an independent parse of that occurrence's original byte interval and rejects
 cross-occurrence substitutions even with the coordinates corrected.
 
+### V5 ZIP 244 transaction digests
+
+`v5-zip244-digests` qualifies bounded V5 transaction-level constructions, not
+block admission. Its independent semantic roles are the T.1--T.4 effect tree,
+the transaction identity root, the separate A.1--A.3 authorizing-data
+commitment, and the signature digest. The latter takes an explicit legal
+hash-type, target or shielded use site, and a complete *ordered*
+previous-output vector. NONE, SINGLE, and ANYONECANPAY do not weaken that
+context relation; they only select the ZIP 244 component messages that are
+committed.
+The shielded use relation distinguishes Sapling spends and bindings (including
+output-only bundles), and Orchard actions and bindings; those use-site indices
+locate authorization data only and never become transparent-input commitments.
+
+Historical composition selects the effective format before comparing the
+embedded branch. The prepared endpoints decode the original block and check the
+selected V5 DTO at its exact ordinal. They read the ordered previous outputs
+from actual preparation at that same ordinal, including earlier-in-block
+insertions, rather than taking a caller-supplied vector. The computed projection
+installs the TxID in `hash` and the separate authorizing-data commitment in
+`authDigest`, without either role as a callback. See the [public Lean
+consumer](../examples/downstream/Zip244.lean). Fidelity of other supplied
+block DTOs and the parent state remains external, as do Script execution,
+signature/proof validity, transaction-Merkle inclusion, and block commitments.
+
+The staged endpoint checks every derived BLAKE2b-256 request/reply
+association, including stage, node, occurrence, optional signing request,
+personalization, message and 32-byte reply. The statement requires a
+Truthful primitive interpretation; an associated reply is not by itself
+evidence that the helper computed BLAKE2b correctly.
+
+From the project root, build the bounded probe and both native helpers, then
+use a fresh `$RUN/zip244` directory:
+
+```sh
+(cd lean && lake build historical_v5_digest_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin zip244-zebra-observe --bin blake2b256-batch
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244-digests \
+  --zebra-zip244 "${CARGO_TARGET_DIR:-target}/release/zip244-zebra-observe" \
+  --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
+```
+
+The native observer's scope is its typed shared V5 input domain: it compares
+final TxID, authorizing-data commitment, and requested signature digest, not
+consensus acceptance or an arbitrary helper call. A typed-reader refusal,
+observer-precondition refusal, and operational failure are separately
+reported. In particular, an out-of-range `SINGLE` request must be refused by
+the checked endpoint. The lower-level SDK helper's empty-output `SINGLE`
+fallback is a case-specific helper behavior, not evidence of a valid signing
+context or a digest result. The gate also keeps frozen literals, component
+trees, signing modes, invalid contexts, source occurrence, branch/format,
+ordered outputs, shielded use sites, staged transport, native shared-domain
+and refusal cases, plus implementation and coupled mutations distinct.
+
 ### Pre-V5 transaction identity and transaction Merkle root
 
 `historical-legacy-identity` is a focused component lane over original

@@ -27,6 +27,8 @@ import Tests.WireGroth16Sprout
 import Tests.WireV4
 import Tests.WireV4Coupled
 import Tests.WireV5Coupled
+import Tests.Zip244Coupled
+import Tests.Zip244History
 import Tests.WirePreV5IdentityCoupled
 import Tests.WirePreV5IdentityDomain
 import Tests.WireTransactionMerkleCoupled

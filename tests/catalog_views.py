@@ -1086,10 +1086,52 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("transaction identity and authorizing-data commitment", obligation["normative_scope"])
         self.assertNotIn("Signature Digest", obligation["normative_scope"])
         self.assertIn("Signature Digest construction and binding", " ".join(obligation["remaining_work"]))
-        backlog = next(row for row in selected["backlog"] if row["id"] == "identities-digests-script")
-        self.assertIn("transaction identity and authorizing-data commitment", backlog["gap"])
-        self.assertIn("Signature Digest construction and binding remain open", backlog["gap"])
+        backlog = next(row for row in self.catalog["semantics_backlog"] if row["id"] == "identities-digests-script")
+        self.assertIn("rule:transaction:v5-zip244-digests", backlog["rules"])
+        self.assertIn("rule:transaction:nu63-v6-digest-boundary", backlog["rules"])
 
+
+    def test_v5_zip244_digest_catalog_keeps_separate_semantic_roles_and_gate(self) -> None:
+        scenarios = {row["id"]: row for row in self.catalog["scenarios"]}
+        scenario = scenarios["scenario:v5-zip244-digests"]
+        self.assertEqual(scenario["gate"], "v5-zip244-digests")
+        self.assertEqual(scenario["required_families"], [
+            "zip244-frozen-literals", "zip244-effect-tree", "zip244-authorization-tree",
+            "zip244-signing-modes", "zip244-invalid-context", "zip244-source-occurrence",
+            "zip244-branch-format", "zip244-previous-outputs", "zip244-shielded-use-sites",
+            "zip244-context-binding", "zip244-staged-transport", "zip244-native-shared-domain",
+            "zip244-native-refusals", "zip244-implementation-mutations", "zip244-coupled-mutations",
+        ])
+
+        operations = {row["id"]: row for row in self.catalog["operations"]}
+        expected = {
+            "operation:transaction:v5-effect-components": "Zcash.Transaction.Digest.V5.ComponentsSpec",
+            "operation:transaction:v5-identity": "Zcash.Transaction.Identity.V5.DigestSpec",
+            "operation:transaction:v5-authorization-commitment": "Zcash.Transaction.AuthorizationCommitment.V5.Spec",
+            "operation:transaction:v5-signature-digest": "Zcash.Transaction.SignatureDigest.V5.DigestSpec",
+            "operation:validation:v5-signing-context": "Zcash.Validation.Historical.V5SignatureDigest.PreparedContextAt",
+            "operation:validation:v5-computed-projection": "Zcash.Validation.Historical.V5ComputedProjection.RawComputed",
+            "operation:transaction:v5-digest-staged": "Zcash.Transaction.Digest.V5.Staged.WithinLimit",
+        }
+        for operation_id, declaration in expected.items():
+            with self.subTest(operation=operation_id):
+                self.assertEqual(operations[operation_id]["definition"]["declaration"], declaration)
+                self.assertEqual(operations[operation_id]["transaction_formats"], [5])
+
+        roles = [row for row in self.catalog["theorem_roles"]
+                 if row["operation"] == "operation:transaction:v5-digest-staged"
+                 and row["claim"] == "claim:transaction:zip244-staged-truthful"]
+        self.assertEqual(roles, [{
+            "operation": "operation:transaction:v5-digest-staged",
+            "claim": "claim:transaction:zip244-staged-truthful",
+            "role": "executable_to_source",
+            "direction": "forward",
+            "source_predicates": [
+                "Zcash.Transaction.Digest.V5.Staged.WithinLimit",
+                "Zcash.Primitives.Blake2b256.Batch.Truthful",
+            ],
+            "executable_predicates": ["Zcash.Transaction.Digest.V5.Staged.runM"],
+        }])
     def test_overwinter_v3_keeps_its_bctv14_and_authorization_coverage(self) -> None:
         scope = catalog.view(self.catalog, upgrade="Overwinter")
         inventory = catalog.semantic_inventory.view(self.catalog, scope, selected_claims=self.selected_claims)
@@ -1276,6 +1318,7 @@ class CatalogViews(unittest.TestCase):
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
+            "v5-zip244-digests",
             "historical-legacy-identity",
             "historical-v3-signature-digest",
             "historical-v4-signature-digest",

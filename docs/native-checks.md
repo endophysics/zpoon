@@ -306,3 +306,28 @@ never runs the long Mainnet replay. Observations use a fresh directory beneath
 Catalog queries, `config check`, and `docs --check` also work from a complete
 source-only extraction; the vendored Zebra byte inventory must match its pin.
 Query `NU6.3` or `NU7` for the supported interval and the capability boundary.
+
+### V5 ZIP 244 digest observer
+
+Build the bounded V5 probe and native comparison helpers from the project
+root:
+
+```sh
+(cd lean && lake build historical_v5_digest_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin zip244-zebra-observe --bin blake2b256-batch
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244-digests --zebra-zip244 "${CARGO_TARGET_DIR:-target}/release/zip244-zebra-observe" --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
+```
+
+`zip244-zebra-observe` is a typed shared-domain comparison of final V5 TxID,
+authorizing-data commitment, and requested signature digest. It is not a
+block validator, Script executor, signature/proof verifier, RPC endpoint, or
+V6 implementation. Its reports distinguish typed-reader refusal,
+observer-precondition refusal, and operational failure; none is recast as a
+Lean contextual-admission result.
+
+For the out-of-range `SINGLE` case specifically, the observer-precondition
+refusal is the required native outcome. The SDK helper's separate
+empty-output `SINGLE` fallback is lower-level behavior, not a successful
+checked digest or evidence that the signing context is valid. The staged
+BLAKE helper comparison checks request/reply shape and finite observations;
+it does not discharge the Truthful primitive premise.

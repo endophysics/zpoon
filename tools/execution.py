@@ -59,6 +59,9 @@ from historical_v4_signature_digest import (
 from historical_v5_bytes import (
     FAMILIES as V5_FAMILIES, GATE as V5_GATE, TARGET as V5_PROBE, input_identities as v5_inputs,
 )
+from historical_v5_digests import (
+    FAMILIES as ZIP244_FAMILIES, GATE as ZIP244_GATE, TARGET as ZIP244_PROBE, input_identities as zip244_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -73,6 +76,7 @@ BYTE_COMPONENTS = {
     V3_GATE: (V3_PROBE, v3_inputs),
     V4_GATE: (V4_PROBE, v4_inputs),
     V5_GATE: (V5_PROBE, v5_inputs),
+    ZIP244_GATE: (ZIP244_PROBE, zip244_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
     ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
@@ -82,6 +86,7 @@ COMPONENT_BACKENDS = {
     ZIP143_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip143": "zip143-zebra-observe"},
     ZIP243_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip243": "zip243-zebra-observe"},
     V5_GATE: {"zebra-v5": "v5-zebra-observe", "sha-backend": "sha256-batch"},
+    ZIP244_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip244": "zip244-zebra-observe"},
 }
 
 CONTROL_GATES = {
@@ -101,6 +106,7 @@ CONTROL_GATES = {
     V3_GATE: {"families": V3_FAMILIES},
     V4_GATE: {"families": V4_FAMILIES},
     V5_GATE: {"families": V5_FAMILIES},
+    ZIP244_GATE: {"families": ZIP244_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
@@ -154,6 +160,14 @@ CONTROL_SCRIPTS = {
               "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
               "atlas/source/zcash-zips-source/zips/zip-0225.rst",
               "atlas/source/zcash-zips-source/zips/zip-0257.md"),
+    ZIP244_GATE: ("tools/historical_v5_digests.py", "tools/zip244_reference.py", "tools/zip244_cases.py",
+                  "tools/zip244_fault_backend.py", "tools/zip244_mutations.py", "tools/v5_cases.py",
+                  "lean/Tests/Zip244History.lean", "lean/Tests/Zip244Coupled.lean",
+                  "lean/Zcash/Runtime/SignatureDigest/V5Probe.lean",
+                  "crates/zebra-oracle/src/bin/zip244-zebra-observe.rs",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "Cargo.lock",
+                  "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
+                  "atlas/source/zcash-zips-source/zips/zip-0244.rst"),
     IDENTITY_GATE: ("tools/historical_legacy_identity.py", "tools/legacy_v1_block_cases.py",
                     "tools/legacy_identity_cases.py",
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
@@ -1292,7 +1306,7 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
-    if gate in BYTE_COMPONENTS and gate != V5_GATE:
+    if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE}:
         if assets is None or archives is None:
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
         command += ["--worker", str(root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0]), "--inputs", str(assets),
@@ -1337,7 +1351,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
             if gate == V5_GATE:
                 binaries.append(identity(lean_bin / IDENTITY_PROBE, executable=True))
-            else:
+            elif gate != ZIP244_GATE:
                 if assets is None:
                     raise FileNotFoundError(f"{gate} requires --inputs")
                 binaries.append(identity(assets / "bin/historical-era-legacy", executable=True))
