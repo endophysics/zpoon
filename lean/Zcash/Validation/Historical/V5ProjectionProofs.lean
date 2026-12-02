@@ -171,21 +171,29 @@ private theorem sapling_source_cursor {cursor next : Cursor} {view : V5.View}
     (source : V5.ViewWireSpec cursor view next) :
     ∃ saplingStart saplingNext,
       Zcash.Pools.Sapling.WireV5.ViewWireSpec saplingStart view.sapling saplingNext ∧
-        saplingStart.bytes = cursor.bytes ∧ saplingStart.limit = cursor.limit := by
+        saplingStart.bytes = cursor.bytes ∧ saplingStart.limit = cursor.limit ∧
+          cursor.position ≤ saplingStart.position ∧ saplingNext.position ≤ next.position := by
   obtain ⟨_, _, _, _, envelope, _, body⟩ := source
   obtain ⟨afterBranch, afterLock, afterExpiry, afterInputs, afterOutputs, afterSapling,
-    branch, lock, expiry, inputs, outputs, sapling, _⟩ := body
+    branch, lock, expiry, inputs, outputs, sapling, orchard⟩ := body
   have envelopeStep := envelope.advances
   have branchStep := (V5.wordConsumes branch).advances
   have lockStep := (V5.wordConsumes lock).advances
   have expiryStep := (V5.wordConsumes expiry).advances
   have inputStep := inputs.advances Zcash.Transaction.Transparent.Wire.inputWireMinimum
   have outputStep := outputs.advances Zcash.Transaction.Transparent.Wire.outputWireMinimum
+  have orchardStep := orchard.advances
   exact ⟨afterOutputs, afterSapling, sapling,
     outputStep.2.1.trans (inputStep.2.1.trans (expiryStep.2.1.trans
       (lockStep.2.1.trans (branchStep.2.1.trans envelopeStep.2.1)))),
     outputStep.2.2.1.trans (inputStep.2.2.1.trans (expiryStep.2.2.1.trans
-      (lockStep.2.2.1.trans (branchStep.2.2.1.trans envelopeStep.2.2.1))))⟩
+      (lockStep.2.2.1.trans (branchStep.2.2.1.trans envelopeStep.2.2.1)))),
+    Nat.le_trans envelopeStep.position_le
+      (Nat.le_trans branchStep.position_le
+        (Nat.le_trans lockStep.position_le
+          (Nat.le_trans expiryStep.position_le
+            (Nat.le_trans inputStep.position_le outputStep.position_le)))),
+    orchardStep.position_le⟩
 
 /-- A source-valid spend ordinal discovers, rather than trusts caller-supplied,
 the proof and authorization-signature spans at that same ordinal. -/
@@ -204,7 +212,7 @@ theorem fields_sapling_spend_proof_signature {cursor next : Cursor} {view : V5.V
                   signatureStart.bytes = cursor.bytes ∧ spendStart.limit = cursor.limit ∧
                     proofStart.limit = cursor.limit ∧ signatureStart.limit = cursor.limit := by
   change view.sapling.spends[index]? = some spend at spendAt
-  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit⟩ :=
+  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit, _, _⟩ :=
     sapling_source_cursor source
   obtain ⟨proof, signature, spendStart, spendNext, proofStart, proofNext,
     signatureStart, signatureNext, proofAt, signatureAt, spendWire, proofWire, signatureWire,
@@ -227,6 +235,274 @@ theorem fields_sapling_spend_proof_signature {cursor next : Cursor} {view : V5.V
       spendLimit.trans sourceLimit, proofLimit.trans sourceLimit, signatureLimit.trans sourceLimit⟩
   simpa [fields] using associated
 
+/-- The source-selected Sapling authorization signature stays within the
+selected V5 transaction as well as within its original backing cursor. -/
+theorem fields_sapling_spend_authorization_source {cursor next : Cursor} {view : V5.View}
+    {index : Nat} {spend : Zcash.Pools.Sapling.WireV5.Spend.View} {signature : Span}
+    (source : V5.ViewWireSpec cursor view next)
+    (spendAt : (fields view).sapling.spends[index]? = some spend)
+    (signatureAt : (fields view).sapling.spendAuthSigs[index]? = some signature) :
+    ∃ first last,
+      BytesSpec Zcash.Pools.Sapling.WireV5.spendAuthSigBytes first signature last ∧
+        first.bytes = cursor.bytes ∧ first.limit = cursor.limit ∧
+          (⟨first.position, last.position⟩ : Span).Within view.span := by
+  change view.sapling.spends[index]? = some spend at spendAt
+  change view.sapling.spendAuthSigs[index]? = some signature at signatureAt
+  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit,
+    saplingLower, saplingUpper⟩ := sapling_source_cursor source
+  have viewStart := source.start_eq
+  have viewStop := source.stop_eq
+  rcases saplingSource with ⟨_, _, afterSpends, afterOutputs, spends, outputs, tails⟩
+  cases hSpends : view.sapling.spends with
+  | nil => simp [hSpends] at spendAt
+  | cons first rest =>
+    have spendsNonempty : view.sapling.spends ≠ [] := by simp [hSpends]
+    simp only [hSpends] at tails
+    unfold Zcash.Pools.Sapling.WireV5.ActiveTailWireSpec at tails
+    rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+      balanceStart, balanceStop, body⟩
+    rw [ite_eq_right spendsNonempty] at body
+    rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorAt, anchorWire,
+      anchorStart, anchorStop, authorizations⟩
+    rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+      proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+      binding, bindingAt, bindingWire⟩
+    obtain ⟨signatureStart, signatureNext, signatureWire, signatureBytes, signatureLimit,
+      signatureLower, signatureUpper⟩ :=
+      signatureSteps.at_index (fun source => source.1.advances) signatureAt
+    have spendAdvance := spends.advances Zcash.Pools.Sapling.WireV5.Spend.elementMinimum
+    have outputAdvance := outputs.advances Zcash.Pools.Sapling.WireV5.Output.elementMinimum
+    have proofView := Zcash.Encoding.Fields.steps_preserve_view
+      (fun source => source.1.advances) proofSteps
+    have outputProofView := Zcash.Encoding.Fields.steps_preserve_view
+      (fun source => source.1.advances) outputSteps
+    obtain ⟨anchorRaw, anchorSpec, anchorValue⟩ := anchorWire
+    have anchorAdvance := anchorSpec.1.advances
+    have within : (⟨signatureStart.position, signatureNext.position⟩ : Span).Within view.span := by
+      change view.span.start ≤ signatureStart.position ∧ signatureNext.position ≤ view.span.stop
+      rw [viewStart, viewStop]
+      exact ⟨Nat.le_trans saplingLower
+        (Nat.le_trans spendAdvance.position_le
+          (Nat.le_trans outputAdvance.position_le
+            (Nat.le_trans balanceWire.1.advances.position_le
+              (Nat.le_trans anchorAdvance.position_le
+                (Nat.le_trans proofView.2.2 signatureLower))))),
+        Nat.le_trans signatureUpper
+          (Nat.le_trans outputProofView.2.2
+            (Nat.le_trans bindingWire.1.advances.position_le saplingUpper))⟩
+    exact ⟨signatureStart, signatureNext, signatureWire,
+      signatureBytes.trans (proofView.1.trans (anchorSpec.1.bytes_eq.trans
+        (balanceWire.1.bytes_eq.trans (outputAdvance.2.1.trans
+          (spendAdvance.2.1.trans sourceBytes))))),
+      signatureLimit.trans (proofView.2.1.trans (anchorSpec.1.limit_eq.trans
+        (balanceWire.1.limit_eq.trans (outputAdvance.2.2.1.trans
+          (spendAdvance.2.2.1.trans sourceLimit))))),
+      within⟩
+
+/-- A nonempty Sapling bundle's binding signature is its final fixed-width
+source field, not a separately supplied byte claim. -/
+theorem fields_sapling_binding_signature {cursor next : Cursor} {view : V5.View}
+    {signature : Span} (source : V5.ViewWireSpec cursor view next)
+    (active : (fields view).sapling.spends ≠ [] ∨ (fields view).sapling.outputs ≠ [])
+    (binding : (fields view).sapling.bindingSig = some signature) :
+    ∃ first last, BytesSpec Zcash.Pools.Sapling.WireV5.bindingSigBytes first signature last ∧
+      first.bytes = cursor.bytes ∧ first.limit = cursor.limit := by
+  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit, _, _⟩ :=
+    sapling_source_cursor source
+  change view.sapling.spends ≠ [] ∨ view.sapling.outputs ≠ [] at active
+  change view.sapling.bindingSig = some signature at binding
+  have sourceAdvance := saplingSource.consumes
+  rcases saplingSource with ⟨_, _, _, _, spends, outputs, tails⟩
+  cases hSpends : view.sapling.spends with
+  | nil =>
+    cases hOutputs : view.sapling.outputs with
+    | nil => simp [hSpends, hOutputs] at active
+    | cons output outputs =>
+      simp only [hSpends, hOutputs] at tails
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_left hSpends] at body
+      rcases body with ⟨anchorNone, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      exact ⟨afterOutputProofs, saplingNext, selectedWire,
+        selectedWire.1.bytes_eq.symm.trans (sourceAdvance.bytes_eq.trans sourceBytes),
+        selectedWire.1.limit_eq.symm.trans (sourceAdvance.limit_eq.trans sourceLimit)⟩
+  | cons spend spendTail =>
+    cases hOutputs : view.sapling.outputs with
+    | nil =>
+      simp only [hSpends, hOutputs] at tails
+      have nonempty : view.sapling.spends ≠ [] := by simp [hSpends]
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_right nonempty] at body
+      rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorAt, anchorWire,
+        anchorStart, anchorStop, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      exact ⟨afterOutputProofs, saplingNext, selectedWire,
+        selectedWire.1.bytes_eq.symm.trans (sourceAdvance.bytes_eq.trans sourceBytes),
+        selectedWire.1.limit_eq.symm.trans (sourceAdvance.limit_eq.trans sourceLimit)⟩
+    | cons output outputs =>
+      simp only [hSpends, hOutputs] at tails
+      have nonempty : view.sapling.spends ≠ [] := by simp [hSpends]
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_right nonempty] at body
+      rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorAt, anchorWire,
+        anchorStart, anchorStop, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      exact ⟨afterOutputProofs, saplingNext, selectedWire,
+        selectedWire.1.bytes_eq.symm.trans (sourceAdvance.bytes_eq.trans sourceBytes),
+        selectedWire.1.limit_eq.symm.trans (sourceAdvance.limit_eq.trans sourceLimit)⟩
+
+/-- A selected Sapling binding signature has both its exact source field and
+its selected-transaction interval, including output-only bundles. -/
+theorem fields_sapling_binding_signature_source {cursor next : Cursor} {view : V5.View}
+    {signature : Span} (source : V5.ViewWireSpec cursor view next)
+    (active : (fields view).sapling.spends ≠ [] ∨ (fields view).sapling.outputs ≠ [])
+    (binding : (fields view).sapling.bindingSig = some signature) :
+    ∃ first last, BytesSpec Zcash.Pools.Sapling.WireV5.bindingSigBytes first signature last ∧
+      first.bytes = cursor.bytes ∧ first.limit = cursor.limit ∧
+        (⟨first.position, last.position⟩ : Span).Within view.span := by
+  obtain ⟨first, last, sourceField, sourceBytes, sourceLimit⟩ :=
+    fields_sapling_binding_signature source active binding
+  change view.sapling.spends ≠ [] ∨ view.sapling.outputs ≠ [] at active
+  change view.sapling.bindingSig = some signature at binding
+  obtain ⟨saplingStart, saplingNext, saplingSource, saplingBytes, saplingLimit,
+    saplingLower, saplingUpper⟩ := sapling_source_cursor source
+  have viewStart := source.start_eq
+  have viewStop := source.stop_eq
+  rcases saplingSource with ⟨_, _, afterSpends, afterOutputs, spends, outputs, tails⟩
+  cases hSpends : view.sapling.spends with
+  | nil =>
+    cases hOutputs : view.sapling.outputs with
+    | nil => simp [hSpends, hOutputs] at active
+    | cons output outputTail =>
+      simp only [hSpends, hOutputs] at tails
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_left hSpends] at body
+      rcases body with ⟨anchorNone, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      have spendAdvance := spends.advances Zcash.Pools.Sapling.WireV5.Spend.elementMinimum
+      have outputAdvance := outputs.advances Zcash.Pools.Sapling.WireV5.Output.elementMinimum
+      have proofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) proofSteps
+      have signatureView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) signatureSteps
+      have outputProofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) outputSteps
+      have within : signature.Within view.span := by
+        constructor
+        · rw [selectedWire.2.1, viewStart]
+          exact Nat.le_trans saplingLower
+            (Nat.le_trans spendAdvance.position_le
+              (Nat.le_trans outputAdvance.position_le
+                (Nat.le_trans balanceWire.1.advances.position_le
+                  (Nat.le_trans proofView.2.2
+                    (Nat.le_trans signatureView.2.2 outputProofView.2.2)))))
+        · rw [selectedWire.2.2, viewStop]
+          exact saplingUpper
+      refine ⟨first, last, sourceField, sourceBytes, sourceLimit, ?_⟩
+      change view.span.start ≤ first.position ∧ last.position ≤ view.span.stop
+      rw [← sourceField.2.1, ← sourceField.2.2]
+      exact within
+  | cons spend spendTail =>
+    cases hOutputs : view.sapling.outputs with
+    | nil =>
+      simp only [hSpends, hOutputs] at tails
+      have nonempty : view.sapling.spends ≠ [] := by simp [hSpends]
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_right nonempty] at body
+      rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorAt, anchorWire,
+        anchorStart, anchorStop, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      have spendAdvance := spends.advances Zcash.Pools.Sapling.WireV5.Spend.elementMinimum
+      have outputAdvance := outputs.advances Zcash.Pools.Sapling.WireV5.Output.elementMinimum
+      have proofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) proofSteps
+      have signatureView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) signatureSteps
+      have outputProofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) outputSteps
+      obtain ⟨anchorRaw, anchorSpec, anchorValue⟩ := anchorWire
+      have anchorAdvance := anchorSpec.1.advances
+      have within : signature.Within view.span := by
+        constructor
+        · rw [selectedWire.2.1, viewStart]
+          exact Nat.le_trans saplingLower
+            (Nat.le_trans spendAdvance.position_le
+              (Nat.le_trans outputAdvance.position_le
+                (Nat.le_trans balanceWire.1.advances.position_le
+                  (Nat.le_trans anchorAdvance.position_le
+                    (Nat.le_trans proofView.2.2
+                      (Nat.le_trans signatureView.2.2 outputProofView.2.2))))))
+        · rw [selectedWire.2.2, viewStop]
+          exact saplingUpper
+      refine ⟨first, last, sourceField, sourceBytes, sourceLimit, ?_⟩
+      change view.span.start ≤ first.position ∧ last.position ≤ view.span.stop
+      rw [← sourceField.2.1, ← sourceField.2.2]
+      exact within
+    | cons output outputTail =>
+      simp only [hSpends, hOutputs] at tails
+      have nonempty : view.sapling.spends ≠ [] := by simp [hSpends]
+      rcases tails with ⟨balance, balanceSpan, afterBalance, balanceAt, balanceWire,
+        balanceStart, balanceStop, body⟩
+      rw [ite_eq_right nonempty] at body
+      rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorAt, anchorWire,
+        anchorStart, anchorStop, authorizations⟩
+      rcases authorizations with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
+        proofLength, proofSteps, signatureLength, signatureSteps, outputLength, outputSteps,
+        selected, selectedAt, selectedWire⟩
+      have selectedEq : selected = signature := Option.some.inj (selectedAt.symm.trans binding)
+      subst selected
+      have spendAdvance := spends.advances Zcash.Pools.Sapling.WireV5.Spend.elementMinimum
+      have outputAdvance := outputs.advances Zcash.Pools.Sapling.WireV5.Output.elementMinimum
+      have proofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) proofSteps
+      have signatureView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) signatureSteps
+      have outputProofView := Zcash.Encoding.Fields.steps_preserve_view
+        (fun source => source.1.advances) outputSteps
+      obtain ⟨anchorRaw, anchorSpec, anchorValue⟩ := anchorWire
+      have anchorAdvance := anchorSpec.1.advances
+      have within : signature.Within view.span := by
+        constructor
+        · rw [selectedWire.2.1, viewStart]
+          exact Nat.le_trans saplingLower
+            (Nat.le_trans spendAdvance.position_le
+              (Nat.le_trans outputAdvance.position_le
+                (Nat.le_trans balanceWire.1.advances.position_le
+                  (Nat.le_trans anchorAdvance.position_le
+                    (Nat.le_trans proofView.2.2
+                      (Nat.le_trans signatureView.2.2 outputProofView.2.2))))))
+        · rw [selectedWire.2.2, viewStop]
+          exact saplingUpper
+      refine ⟨first, last, sourceField, sourceBytes, sourceLimit, ?_⟩
+      change view.span.start ≤ first.position ∧ last.position ≤ view.span.stop
+      rw [← sourceField.2.1, ← sourceField.2.2]
+      exact within
+
 /-- Every valid spend ordinal names the physical shared anchor retained by the
 pool source; no independent per-spend anchor is invented. -/
 theorem fields_sapling_shared_anchor {cursor next : Cursor} {view : V5.View}
@@ -240,7 +516,7 @@ theorem fields_sapling_shared_anchor {cursor next : Cursor} {view : V5.View}
             anchorStart.bytes = cursor.bytes ∧ anchorStart.limit = cursor.limit ∧
               anchorSpan.start = anchorStart.position ∧ anchorSpan.stop = anchorNext.position := by
   change view.sapling.spends[index]? = some spend at spendAt
-  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit⟩ :=
+  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit, _, _⟩ :=
     sapling_source_cursor source
   obtain ⟨anchor, anchorSpan, anchorStart, anchorNext, anchorAt, spendAnchorAt, anchorWire,
     anchorBytes, anchorLimit, _, _, anchorStartEq, anchorStopEq⟩ :=
@@ -269,7 +545,7 @@ theorem fields_sapling_output_proof {cursor next : Cursor} {view : V5.View}
             outputStart.bytes = cursor.bytes ∧ proofStart.bytes = cursor.bytes ∧
               outputStart.limit = cursor.limit ∧ proofStart.limit = cursor.limit := by
   change view.sapling.outputs[index]? = some output at outputAt
-  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit⟩ :=
+  obtain ⟨saplingStart, saplingNext, saplingSource, sourceBytes, sourceLimit, _, _⟩ :=
     sapling_source_cursor source
   obtain ⟨proof, outputStart, outputNext, proofStart, proofNext, proofAt, outputWire, proofWire,
     outputBytes, proofBytes, outputLimit, proofLimit⟩ :=
@@ -289,7 +565,7 @@ theorem fields_sapling_output_proof {cursor next : Cursor} {view : V5.View}
 theorem fields_sapling_anchor_none_iff_spends_nil {cursor next : Cursor} {view : V5.View}
     (source : V5.ViewWireSpec cursor view next) :
     (fields view).sapling.anchor = none ↔ (fields view).sapling.spends = [] := by
-  obtain ⟨_, _, saplingSource, _, _⟩ := sapling_source_cursor source
+  obtain ⟨_, _, saplingSource, _, _, _, _⟩ := sapling_source_cursor source
   simpa [fields] using saplingSource.anchor_none_iff_spends_nil
 
 private theorem orchard_tail_of_source {cursor next : Cursor} {view : V5.View}
@@ -385,6 +661,75 @@ private theorem orchard_source_cursor {cursor next : Cursor} {view : V5.View}
             (Nat.le_trans inputStep.position_le
               (Nat.le_trans outputStep.position_le saplingStep.position_le)))))⟩
 
+
+/-- A present Orchard tail's binding signature is its final fixed-width source
+field, attached to the original transaction cursor. -/
+theorem fields_orchard_binding_signature {cursor next : Cursor} {view : V5.View}
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (source : V5.ViewWireSpec cursor view next)
+    (present : (fields view).orchard.tail = some tail) :
+    ∃ first last,
+      BytesSpec Zcash.Pools.Orchard.WireV5.Tail.bindingSigBytes first tail.bindingSig last ∧
+        first.bytes = cursor.bytes ∧ first.limit = cursor.limit := by
+  obtain ⟨orchardStart, orchardSource, sourceBytes, sourceLimit, sourceLower⟩ :=
+    orchard_source_cursor source
+  have sourceAdvance := orchardSource.advances
+  obtain ⟨afterActions, tailSource⟩ := orchard_tail_of_source source present
+  rcases tailSource with ⟨_, _, _, _, _, _, _, afterActionSigs, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, binding⟩
+  exact ⟨afterActionSigs, next, binding,
+    binding.1.bytes_eq.symm.trans (sourceAdvance.2.1.trans sourceBytes),
+    binding.1.limit_eq.symm.trans (sourceAdvance.2.2.1.trans sourceLimit)⟩
+
+/-- A present Orchard binding signature carries its exact source field and
+stays inside the selected V5 transaction interval. -/
+theorem fields_orchard_binding_signature_source {cursor next : Cursor} {view : V5.View}
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (source : V5.ViewWireSpec cursor view next)
+    (present : (fields view).orchard.tail = some tail) :
+    ∃ first last,
+      BytesSpec Zcash.Pools.Orchard.WireV5.Tail.bindingSigBytes first tail.bindingSig last ∧
+        first.bytes = cursor.bytes ∧ first.limit = cursor.limit ∧
+          (⟨first.position, last.position⟩ : Span).Within view.span := by
+  obtain ⟨first, last, sourceField, sourceBytes, sourceLimit⟩ :=
+    fields_orchard_binding_signature source present
+  change view.orchard.tail = some tail at present
+  obtain ⟨orchardStart, orchardSource, orchardBytes, orchardLimit, orchardLower⟩ :=
+    orchard_source_cursor source
+  have viewStart := source.start_eq
+  have viewStop := source.stop_eq
+  rcases orchardSource with ⟨_, _, afterActions, actions, tailSource⟩
+  cases hActions : view.orchard.actions with
+  | nil => simp [hActions, present] at tailSource
+  | cons action actionTail =>
+    have tailWire : Zcash.Pools.Orchard.WireV5.Tail.ViewWireSpec
+        view.orchard.actions.length afterActions tail next := by
+      simpa [hActions, present] using tailSource
+    rcases tailWire with ⟨_, _, afterFlags, afterBalance, afterAnchor, afterProofLength, afterProof,
+      afterActionSigs, flags, flagsStart, flagsStop, balance, balanceStart, balanceStop, anchor,
+      anchorStart, anchorStop, proofLength, lengthStart, lengthStop, proof, signatures, binding⟩
+    obtain ⟨rawFlags, flagsWire, flagsValue⟩ := flags
+    obtain ⟨rawAnchor, anchorWire, anchorValue⟩ := anchor
+    have beforeSignatures := Cursor.Consumes.trans
+      (Cursor.Consumes.trans
+        (Cursor.Consumes.trans
+          (Cursor.Consumes.trans flagsWire.1 balance.1) anchorWire.1) proofLength.consumes)
+        proof.1
+    have signatureView := Zcash.Encoding.Fields.steps_preserve_view
+      Zcash.Pools.Orchard.WireV5.Tail.actionSigMinimum signatures
+    have actionAdvance := actions.advances Zcash.Pools.Orchard.WireV5.Action.elementMinimum
+    have within : tail.bindingSig.Within view.span := by
+      constructor
+      · rw [binding.2.1, viewStart]
+        exact Nat.le_trans orchardLower
+          (Nat.le_trans actionAdvance.position_le
+            (Nat.le_trans beforeSignatures.advances.position_le signatureView.2.2))
+      · rw [binding.2.2, viewStop]
+        exact Nat.le_refl _
+    refine ⟨first, last, sourceField, sourceBytes, sourceLimit, ?_⟩
+    change view.span.start ≤ first.position ∧ last.position ≤ view.span.stop
+    rw [← sourceField.2.1, ← sourceField.2.2]
+    exact within
 /-- A source-valid Orchard action ordinal discovers its present tail and
 same-index authorization signature without trusting either lookup from a caller. -/
 theorem fields_orchard_action_signature_association {cursor next : Cursor} {view : V5.View}

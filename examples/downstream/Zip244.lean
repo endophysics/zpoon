@@ -97,4 +97,36 @@ def orchardActionAuthorizationBytes (sha : LegacyHash) (hash : V5Hash) (raw : By
   (preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt transactionIndex
     (.orchardAction actionIndex)).map (·.extract raw)
 
+/-- A successful Orchard authorization-byte request for any action ordinal
+comes from that ordinal's exact 64-byte field in the selected original
+transaction. No action lookup or field equality is supplied by the caller. -/
+theorem orchard_action_authorization_from_prepared_bytes {sha : LegacyHash} {hash : V5Hash}
+    {raw : ByteArray} {state : State} {block : Zcash.Primitives.Historical.Block}
+    {receivedAt transactionIndex actionIndex : Nat} {bytes : ByteArray}
+    (accepted : orchardActionAuthorizationBytes sha hash raw state block receivedAt transactionIndex
+      actionIndex = .ok bytes) :
+    ∃ view prepared previous blockView transaction first last span,
+      preparedContextAtRaw sha hash raw state block receivedAt transactionIndex =
+        .ok (view, prepared, previous) ∧
+        V5BlockOccurrence hash raw block blockView transactionIndex view transaction ∧
+          OriginalPrefix sha hash raw blockView block transactionIndex ∧
+            ShieldedAuthorizationAt view (.orchardAction actionIndex) span ∧
+              Zcash.Encoding.Fields.BytesSpec 64 first span last ∧
+                first.bytes = raw ∧ first.limit = raw.size ∧
+                  span.Within view.span ∧ span.ValidFor raw ∧ span.length = 64 ∧
+                    bytes = raw.extract first.position last.position := by
+  cases located : preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt
+      transactionIndex (.orchardAction actionIndex) with
+  | error error =>
+    simp only [orchardActionAuthorizationBytes, located, Except.map] at accepted
+    cases accepted
+  | ok span =>
+    simp only [orchardActionAuthorizationBytes, located, Except.map, Except.ok.injEq] at accepted
+    obtain ⟨view, prepared, previous, blockView, transaction, first, last, context, occurrence,
+      original, selected, source, sourceBytes, sourceLimit, within, valid, length, readback⟩ :=
+      preparedShieldedAuthorizationAtRaw_spec located
+    exact ⟨view, prepared, previous, blockView, transaction, first, last, span, context, occurrence,
+      original, selected, source, sourceBytes, sourceLimit, within, valid, length,
+      accepted.symm.trans readback⟩
+
 end Downstream.Zip244

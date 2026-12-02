@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -13,13 +14,22 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from observations import identity
 
 
 class QualificationError(ValueError):
     pass
+
+
+@dataclass
+class PartialQualification:
+    """Component-owned progress retained by the existing failed receipt."""
+
+    cases: list[dict[str, Any]] = field(default_factory=list)
+    artifacts: list[dict[str, Any]] = field(default_factory=list)
+    report: Callable[[], dict[str, Any]] | None = None
 
 
 class ProcessDeadline(QualificationError):
@@ -76,6 +86,8 @@ MANDATORY_CASES = {
         "test_native_applicability_suppression_fails_through_the_ordinary_gate_runner",
         "test_individual_native_applicability_cannot_be_suppressed",
         "test_post_validation_cull_fails_before_subprocess_dispatch",
+        "test_generated_lane_lineage_binds_jobs_source_context_and_exclusions",
+        "test_launched_failure_retains_raw_output_without_association",
         "test_native_response_omission_substitution_and_comparison_skip_are_distinct",
     },
     "zip244_semantic_obligations.py": {
@@ -87,6 +99,19 @@ MANDATORY_CASES = {
         "test_label_preserved_empty_source_substitutions_are_rejected",
         "test_same_length_and_wrong_class_shielded_substitutions_are_rejected",
         "test_typed_native_declarations_are_independently_bound",
+        "test_fresh_upstream_generator_preserves_independent_obligations",
+        "test_upstream_spend_only_equals_empty_is_rejected_before_dispatch",
+        "test_upstream_equalized_sapling_proof_order_is_rejected",
+        "test_upstream_sapling_scalar_boundary_mutation_is_rejected",
+        "test_upstream_bounded_surrounding_mutation_is_rejected",
+        "test_typed_native_source_qualification_precedes_eligibility",
+    },
+    "zip244_prepared_controls.py": {
+        "test_exact_compiled_context_rows_are_accepted",
+        "test_missing_context_record_is_rejected",
+        "test_duplicate_context_record_is_rejected",
+        "test_substituted_context_record_is_rejected",
+        "test_false_context_record_is_rejected",
     },
     "v5_zip244_reference.py": {
         "test_compact_size_reader_accepts_exact_width_boundaries",
@@ -94,6 +119,12 @@ MANDATORY_CASES = {
         "test_truncated_extended_compact_prefix_is_a_source_refusal",
         "test_noncanonical_compact_cases_cover_all_v5_fields_and_live_operations",
         "test_orchard_proof_length_remains_an_opaque_raw_source_field",
+        "test_signed_previous_outputs_cover_exact_i64_messages_and_native_domain",
+        "test_signed_negative_fixture_rejects_reference_range_narrowing",
+        "test_signed_malformed_json_translation_and_native_exclusion_are_input_derived",
+        "test_signed_acp_unselected_values_are_equal_only_after_actual_comparison",
+        "test_signed_obligation_registry_rejects_id_preserved_value_and_ordinal_substitutions",
+        "test_signed_validator_accepts_r3_job_normalization_but_not_noninteger_jobs",
     },
     "adversarial_controls.py": {
         "test_same_verdict_does_not_hide_changed_decoded_input",
@@ -492,6 +523,7 @@ def main() -> int:
     cases: list[dict[str, Any]] = []
     artifacts: list[dict[str, Any]] = []
     families: dict[str, int] = {}
+    partial = PartialQualification()
     failure = None
     try:
         if arguments.gate == "catalog-integrity":
@@ -504,12 +536,15 @@ def main() -> int:
         elif arguments.gate == "historical-adversarial":
             families, cases, artifacts = run_historical_adversarial(root, output, arguments)
         elif hasattr(arguments, "run_component"):
+            arguments.partial_qualification = partial
             families, cases, artifacts = arguments.run_component(root, output, arguments)
         else:
             families, cases, artifacts = run_unittest_controls(root, output, gate=arguments.gate,
                                                                 tests=(arguments.test,), family=arguments.family)
     except (OSError, QualificationError, ValueError, KeyError, IndexError, TypeError) as error:
         failure = str(error)
+        if partial.report is not None:
+            cases, artifacts = partial.cases, partial.artifacts
         if arguments.gate == "historical-adversarial":
             for report in (output / "campaign/adversarial.json", output / "campaign/experiments/case-mismatch.json"):
                 if report.is_file():
@@ -521,6 +556,8 @@ def main() -> int:
     receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
                "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
                "failure": failure}
+    if failure is not None and partial.report is not None:
+        receipt["progress"] = partial.report()
     with (output / "receipt.json").open("x", encoding="utf-8") as stream:
         json.dump(receipt, stream, indent=2, sort_keys=True)
         stream.write("\n")

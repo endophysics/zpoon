@@ -14,14 +14,15 @@ from typing import Any
 from historical_v5_bytes import _dump, _expect_refusal, _strict_equal, _strict_load
 from integrity import read_contract
 from observations import identity, source_closure
-from qualification import require, run_process, run_unittest_controls
+from qualification import PartialQualification, require, run_process, run_unittest_controls
 import v5_cases
 import zip244_cases as fixed
 import zip244_inventory as inventory
 import zip244_reference as reference
+import zip244_signed_values as signed
 import zip244_transport_controls as transport
 from zip244_fault_backend import FAULTS
-from zip244_observations import Binding, Lane, binding
+from zip244_observations import Binding, Lane, ObservationProgress, binding, reconcile_plan
 
 Json = dict[str, Any]
 GATE = "v5-zip244-digests"
@@ -29,11 +30,13 @@ TARGET = "historical_v5_digest_probe"
 FAMILIES = {
     "zip244-frozen-literals", "zip244-effect-tree", "zip244-authorization-tree", "zip244-signing-modes",
     "zip244-invalid-context", "zip244-source-occurrence", "zip244-branch-format", "zip244-previous-outputs",
+    "zip244-signed-previous-outputs",
     "zip244-shielded-source-shapes", "zip244-context-binding", "zip244-staged-transport",
     "zip244-native-shared-domain", "zip244-native-refusals", "zip244-implementation-mutations",
     "zip244-coupled-mutations", "zip244-inventory-controls", "zip244-noncanonical-compact",
     "zip244-native-comparator-controls",
     "zip244-prepared-success", "zip244-prepared-mutations", "zip244-probe-admission",
+    "zip244-prepared-context-omissions",
     "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals", "zip244-prepared-shielded-mutations",
 }
 SCOPE = ("V5 original effects, authorization fields and explicit signing context; independent messages, "
@@ -84,6 +87,8 @@ def _reference(case: Json) -> Json | tuple[str, str]:
         _strict_equal({"kind": refusal.kind, "code": refusal.code}, declared, f"{case['id']}.reference-refusal")
         key = (refusal.kind, refusal.code)
         require(key in _LEAN_REFUSALS, f"{case['id']}: no reviewed Lean refusal for {key}")
+        if key == ("context", "previous-output-value") and case["id"] in signed.SIGNED_VALUE_CASE_IDS:
+            return signed.lean_refusal(case, key)
         return _LEAN_REFUSALS[key]
     require("expectedRefusal" not in case, f"{case['id']}: reference accepted a declared refusal")
     if metadata := case.get("expected"):
@@ -160,7 +165,12 @@ def _native_requirement(case: Json, expected: Json | tuple[str, str], typed: dic
     refusal = None
     declaration: Json = {"expectation": "inapplicable"}
     basis = "raw-only witness; no production API comparison is claimed"
-    if identifier in typed:
+    if identifier in signed.SIGNED_VALUE_CASE_IDS:
+        policy = signed.native_policy_details(case, expected)
+        require(not policy.applicable or isinstance(expected, dict),
+                f"{identifier}: a typed signed-value case lies outside raw context validity")
+        declaration, refusal, basis = policy.declaration(), policy.refusal, policy.basis
+    elif identifier in typed:
         # The independent registry pins the bounded authored source and the
         # Zebra predicate for each of these reader-domain witnesses.
         declaration = typed[identifier]
@@ -234,20 +244,32 @@ def _jsonl(root: Path, output: Path, label: str, argv: list[str], requests: list
     with request_file.open("x", encoding="utf-8") as out:
         for request in requests:
             out.write(json.dumps(request, separators=(",", ":"), allow_nan=False) + "\n")
+    artifacts.append(identity(request_file))
     if lane is not None:
         # Audit what is actually on stdin, not an earlier in-memory list.
         with request_file.open(encoding="utf-8") as supplied:
-            lane.record_dispatch(_strict_load(line, label) for line in supplied)
+            lane.check_dispatch(_strict_load(line, label) for line in supplied)
     require(requests, f"{label}: empty evidence batch")
-    _, stdout, _ = run_process(root, output, label, argv, commands, stdin=request_file, timeout=180, env=env)
-    artifacts.append(identity(request_file))
-    commands[-1].update(executions=len(requests), scope=SCOPE, observationLevel="component")
-    rows = [_strict_load(line, label) for line in Path(stdout).read_text().splitlines()]
-    require(all(isinstance(row, dict) for row in rows), f"{label}: non-object response")
+    command_index = len(commands)
+    lines = []
+    try:
+        _, stdout, _ = run_process(root, output, label, argv, commands, stdin=request_file, timeout=180, env=env)
+    finally:
+        if lane is not None and len(commands) > command_index:
+            # run_process records launched invocations even if the child
+            # subsequently exits unsuccessfully or times out.
+            command = commands[command_index]
+            command["attemptedRequests"] = len(requests)
+            captured = command["stdout"]
+            lines = Path(captured["path"]).read_bytes().splitlines()
+            lane.record_execution(captured, len(lines))
     if lane is not None:
-        lane.record_return(rows)
+        rows = lane.record_return(_strict_load(line.decode("utf-8"), label) for line in lines)
     else:
-        require(len(rows) == len(requests), f"{label}: missing or surplus response")
+        rows = [_strict_load(line, label) for line in Path(stdout).read_text().splitlines()]
+        require(len(rows) == len(requests) and all(isinstance(row, dict) for row in rows),
+                f"{label}: missing, surplus, or non-object response")
+    commands[command_index].update(executions=len(rows), scope=SCOPE, observationLevel="component")
     return rows
 
 
@@ -482,19 +504,25 @@ def _transport(root: Path, output: Path, worker: Path, backend: Path, target: Js
 
 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
+    progress = ObservationProgress()
+    partial = getattr(arguments, "partial_qualification", None) or PartialQualification()
+    partial.report = progress.snapshot
+    commands, artifacts = partial.cases, partial.artifacts
     fixtures = fixed.qualification_cases(root)
     extra, blocks, pairs, wrong_blocks = _source_cases(root, fixtures)
     raw_cases = fixtures + extra
-    cases = raw_cases + blocks
-    inventory_report = inventory.validate(root, cases, pairs, wrong_blocks)
-    inventory_controls = inventory.exercise_controls(root, cases, pairs, wrong_blocks)
-    comparator_controls = [_comparator_control(cases), _refusal_override_control(cases)]
-    generated = [asdict(binding(request, "lean-staged")) for request in
-                 [case["request"] for case in cases] + [request for request, _ in wrong_blocks]]
-    require(len({entry["case"] for entry in generated}) == len(generated),
-            "ZIP244 generated identities are not unique across source lanes")
     for job, case in enumerate(raw_cases):
         case["request"] = {**case["request"], "job": job}
+    cases = raw_cases + blocks
+    progress.generated = tuple(binding(request, "lean-staged") for request in
+                               [case["request"] for case in cases] + [request for request, _ in wrong_blocks])
+    progress.last_established = "generated"
+    progress.phase = "inventory"
+    inventory_report = inventory.validate(root, cases, pairs, wrong_blocks)
+    progress.last_established = "inventory"
+    progress.phase = "provider-plan"
+    inventory_controls = inventory.exercise_controls(root, cases, pairs, wrong_blocks)
+    comparator_controls = [_comparator_control(cases), _refusal_override_control(cases)]
     by_id = {case["id"]: case for case in cases}
     required = set(inventory_report["requiredCases"])
     wrong_ids = inventory.required_wrong_block_ids()
@@ -504,7 +532,10 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     native_domain = {identifier: _native_requirement(case, expected[identifier], typed)
                      for identifier, case in by_id.items()}
     native_controls = _native_comparator_controls(by_id, expected, native_domain)
-    native_ids = {identifier for identifier, requirement in native_domain.items() if requirement.applicable}
+    native_domain.update({identifier: NativeRequirement(False, None, "original block occurrence refusal; no native lane")
+                          for identifier in wrong_ids})
+    applicability = {identifier: entry.applicable for identifier, entry in native_domain.items()}
+    native_ids = {identifier for identifier, eligible in applicability.items() if eligible}
     lanes = {
         "lean-zip244-exact": Lane("lean-zip244-exact", "lean-staged", required - block_ids - wrong_ids,
                                  (case["request"] for case in cases if case["id"] not in block_ids)),
@@ -515,6 +546,11 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         "zebra-zip244": Lane("zebra-zip244", "zebra-production", required & native_ids,
                              (case["request"] for case in cases if case["id"] in native_ids)),
     }
+    reconcile_plan(progress.generated, (lane for lane in lanes.values() if lane.provider == "lean-staged"),
+                   lanes["zebra-zip244"], applicability)
+    progress.lanes = lanes
+    progress.last_established = "reconciled-plan"
+    progress.phase = "controls-before-dispatch"
 
     worker = root / "lean/.lake/build/bin" / TARGET
     backend = arguments.blake_backend.resolve(strict=True)
@@ -526,21 +562,23 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     require(os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256", contract) == contract,
             "ZIP244 selected contract differs from the external expectation")
     inventory_report.update(sourceSha256=before, contractSha256=contract)
-    commands, artifacts = [], []
     counts = dict.fromkeys(FAMILIES, 0)
     counts["zip244-inventory-controls"] = len(inventory_controls) + len(comparator_controls)
     counts["zip244-native-comparator-controls"] = len(native_controls)
     for family, script in (("zip244-inventory-controls", "zip244_inventory_controls.py"),
                            ("zip244-inventory-controls", "zip244_semantic_obligations.py"),
+                           ("zip244-inventory-controls", "zip244_prepared_controls.py"),
                            ("zip244-noncanonical-compact", "v5_zip244_reference.py")):
         results, recorded, files = run_unittest_controls(root, output, gate=GATE, tests=(script,), family=family)
         counts[family] += results[family]
         commands.extend(recorded)
         artifacts.extend(files)
+    progress.phase = "workers"
     actual = {}
     for label, batch, options in (("lean-zip244-exact", raw_cases, []),
                                   ("lean-zip244-block", blocks, ["--block-source"])):
         lane = lanes[label]
+        progress.active_lane = lane
         responses = _jsonl(root, output, label, [str(worker), str(backend), *options],
                            [case["request"] for case in batch], commands, artifacts, lane=lane)
         for case, response in zip(batch, responses, strict=True):
@@ -552,6 +590,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             if family in counts:
                 counts[family] += 1
     label = "lean-zip244-block-refusals"
+    progress.active_lane = lanes[label]
     refusals = _jsonl(root, output, label, [str(worker), str(backend), "--block-source"],
                       [request for request, _ in wrong_blocks], commands, artifacts, lane=lanes[label])
     for (request, reason), observed in zip(wrong_blocks, refusals, strict=True):
@@ -560,6 +599,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     for left, right, preserved in pairs:
         require((actual[left]["digest"] == actual[right]["digest"]) is preserved,
                 f"{left}/{right}: original-field or context distinguishing relation failed")
+    signed.validate_actual_cases(actual)
     # Equal transaction bytes still have different source association. For
     # distinct bytes, repairing the transport coordinates also must not hide
     # a sibling's substituted interior messages and digests.
@@ -583,6 +623,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
 
     native_cases = [case for case in cases if case["id"] in native_ids]
     native_lane = lanes["zebra-zip244"]
+    progress.active_lane = native_lane
     native = _jsonl(root, output, native_lane.label, [str(zebra)], [case["request"] for case in native_cases],
                     commands, artifacts, lane=native_lane)
     for case, observed in zip(native_cases, native, strict=True):
@@ -592,6 +633,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         family = "zip244-native-shared-domain" if refusal is None else "zip244-native-refusals"
         counts[family] += 1
     lane_records = {label: lane.finish() for label, lane in lanes.items()}
+    progress.active_lane = None
+    progress.last_established = "worker-comparisons"
+    progress.phase = "transport-controls"
     native_by_boundary: dict[str, list[str]] = defaultdict(list)
     for row in lane_records[native_lane.label]["independentlyCompared"]:
         reason = native_domain[row["case"]].refusal
@@ -611,14 +655,28 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
                 [lake, "build", "Zcash.Validation.Historical.V5PreparedEndpointProofs",
                  "Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs"], commands, timeout=120)
     commands[-1].update(executions=1, scope=SCOPE, observationLevel="component")
+    progress.phase = "prepared-controls"
     import zip244_prepared_controls as prepared
     prepared_report, prepared_commands, prepared_files = prepared.run(root, output / "prepared")
-    require(prepared_report["contextChecks"] == prepared.CONTEXT_FIXTURES and
-            prepared_report["aggregateUseOverlap"] == ["zip244-prepared-coinbase-sapling-binding"] and
+    context_checks = prepared_report["contextChecks"]
+    require(len(context_checks) == len(prepared.CONTEXT_GUARDS) and
+            all(row == {"id": identifier, "expected": outcome, "outcome": outcome, "passed": True} and
+                row["passed"] is True
+                for row, (identifier, outcome) in zip(context_checks, prepared.CONTEXT_GUARDS, strict=True)),
+            "ZIP244 executable historical prefix outcomes differ")
+    context_omission = prepared_report["contextOmission"]
+    require(context_omission["id"] == prepared.CONTEXT_OMISSION_ID and
+            context_omission["outcome"] == "receipt-rejected" and context_omission["compiledModules"] == 1 and
+            len(context_omission["commands"]) == 2 and
+            all(step["exitCode"] == 0 for step in context_omission["commands"]) and
+            "context guard IDs do not match" in context_omission["diagnostic"],
+            "ZIP244 compiled prefix omission did not reach the receipt consumer")
+    counts["zip244-prepared-context-omissions"] = 1
+    require(prepared_report["aggregateUseOverlap"] == ["zip244-prepared-coinbase-sapling-binding"] and
             tuple(row["id"] for row in prepared_report["mutations"]) == prepared.MUTATION_IDS and
             all(row["outcome"] == "semantic-mismatch" for row in prepared_report["mutations"]),
             "ZIP244 public prepared signing controls were skipped or did not reach their intended boundary")
-    counts["zip244-context-binding"] += len(prepared_report["contextChecks"])
+    counts["zip244-context-binding"] += len(context_checks)
     counts["zip244-prepared-mutations"] = len(prepared.MUTATION_IDS) - len(prepared.PREPARED_USE_MUTATION_IDS)
     for field, names, expected_outcome, family in (
         ("successes", prepared.SUCCESS_FIXTURES, "accepted", "zip244-prepared-success"),
@@ -639,6 +697,8 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     counts["zip244-prepared-shielded-mutations"] = len(use_mutations)
     commands.extend(prepared_commands)
     artifacts.extend(prepared_files)
+    progress.last_established = "prepared-controls"
+    progress.phase = "admission-controls"
 
     import zip244_admission_controls as admission
     admission_dir = output / "admission"
@@ -647,11 +707,14 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     counts["zip244-probe-admission"] = admission_counts["zip244-admission"]
     commands.extend(admission_commands)
     artifacts.extend(admission_files)
+    progress.last_established = "admission-controls"
+    progress.phase = "digest-mutations"
 
     from zip244_mutations import COUPLED_IDS, IMPLEMENTATION_IDS, run as run_mutations
     mutations, evidence = run_mutations(root, output / "mutations")
     specific_mutations = {"effect-empty-message-zero-byte", "effect-transparent-child-zero-digest",
-                          "authorization-sapling-arrays-swapped", "authorization-sapling-per-spend-interleaved"}
+                          "authorization-sapling-arrays-swapped", "authorization-sapling-per-spend-interleaved",
+                          "signing-previous-output-range", "signing-previous-output-twos-complement"}
     require(len(COUPLED_IDS) >= 4 and specific_mutations <= set(IMPLEMENTATION_IDS) and
             tuple(row["id"] for row in mutations) == COUPLED_IDS + IMPLEMENTATION_IDS and
             all(row["outcome"] == "semantic-mismatch" and row["diagnostics"] for row in mutations) and
@@ -665,17 +728,19 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             [identity(path, executable=True) for path in (worker, backend, zebra)] == executable_bindings,
             "ZIP244 source, vectors, or executables changed during qualification")
     comparison = output / "zip244-comparison.json"
-    _dump(comparison, {"schemaVersion": 2, "gate": GATE, "scope": SCOPE,
+    _dump(comparison, {"schemaVersion": 3, "gate": GATE, "scope": SCOPE,
                        "sourceSha256": before, "contractSha256": contract,
                        "boundInputs": inputs, "executables": executable_bindings, "families": counts,
                        "inventory": inventory_report, "inventoryControls": inventory_controls,
-                       "observationPlan": {"generated": generated, "lanes": lane_records,
+                       "observationPlan": {"generated": [asdict(entry) for entry in progress.generated],
+                                           "lanes": lane_records,
                                            "nativeDomain": {identifier: asdict(entry)
                                                             for identifier, entry in native_domain.items()}},
                        "nativeComparisonsByBoundary": native_by_boundary,
                        "comparatorControls": comparator_controls, "nativeComparatorControls": native_controls,
                        "fixtures": cases, "reference": expected, "lean": actual,
                        "zebra": native, "blockRefusals": refusals, "distinguishingPairs": pairs,
+                       "signedValuePairs": signed.SIGNED_VALUE_PAIRS,
                        "foreignOccurrenceControls": occurrence_controls, "transportControls": controls,
                        "prepared": prepared_report, "admission": identity(admission_dir / "report.json"),
                        "mutations": mutations})

@@ -163,11 +163,15 @@ CONTROL_SCRIPTS = {
     ZIP244_GATE: ("tools/historical_v5_digests.py", "tools/zip244_reference.py", "tools/zip244_cases.py",
                   "tools/zip244_inventory.py", "tools/zip244_fault_backend.py", "tools/zip244_transport_controls.py",
                   "tools/zip244_observations.py",
+                  "tools/zip244_signed_values.py", "tools/zip244_source_obligations.py",
                   "tools/zip244_admission_controls.py", "tools/zip244_prepared_controls.py",
                   "tools/zip244_mutations.py", "tools/v5_cases.py", "tests/zip244_inventory_controls.py",
                   "tests/v5_zip244_reference.py",
                   "tests/zip244_semantic_obligations.py",
+                  "tests/zip244_prepared_controls.py",
                   "lean/Tests/Zip244History.lean", "lean/Tests/Zip244Coupled.lean",
+                  "lean/Zcash/Validation/Historical/V5SignatureDigestSpec.lean",
+                  "lean/Zcash/Validation/Historical/V5PreparedEndpointProofs.lean",
                   "lean/Zcash/Runtime/SignatureDigest/V5Probe.lean",
                   "crates/zebra-oracle/src/bin/zip244-zebra-observe.rs",
                   "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "Cargo.lock",
@@ -1430,6 +1434,10 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
     row["scenarios"] = scenario_counts
     if receipt is not None:
         detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
+        if gate == ZIP244_GATE and details.get("progress") is not None:
+            progress = details["progress"]
+            detail["progress"] = {**{key: progress[key] for key in ("phase", "lastEstablished", "generatedCount")},
+                                  "lanes": {label: lane["counts"] for label, lane in progress["lanes"].items()}}
         if gate == "historical-retention":
             detail["scope"] = next((case.get("scope") for case in details.get("cases") or [] if "scope" in case), None)
         row["detail"] = detail

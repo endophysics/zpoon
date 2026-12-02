@@ -50,6 +50,8 @@ IMPLEMENTATION_IDS = (
     "historical-request-occurrence-zeroed",
     "effect-transparent-child-zero-digest",
     "authorization-sapling-per-spend-interleaved",
+    "signing-previous-output-range",
+    "signing-previous-output-twos-complement",
 )
 
 NORMAL_MODULES = (
@@ -286,6 +288,27 @@ def implementation_experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[
                 "(sapling.spendProofs.zip sapling.spendAuthSigs).flatMap\n      (fun pair => [pair.1.extract view.bytes, pair.2.extract view.bytes]) ++\n    sapling.outputProofs.map (·.extract view.bytes) ++\n      sapling.bindingSig.toList.map (·.extract view.bytes)")),
             {AUTH_EXEC},
             ("authorizationFieldsLiteral", "saplingAuthorizationGroupingLiteral"),
+        ),
+        (
+            IMPLEMENTATION_IDS[12],
+            substitutions((SIGNING_EXEC,
+                "if _ : I64InRange output.value then",
+                "if 0 ≤ output.value then")),
+            {SIGNING_EXEC},
+            ("signedPreviousOutputRangeLiteral",),
+        ),
+        (
+            IMPLEMENTATION_IDS[13],
+            substitutions(
+                (SIGNING_EXEC,
+                 "outputs.foldl (fun out output => appendI64 out output.value) ByteArray.empty",
+                 "outputs.foldl (fun out output => appendLE out 8 output.value.toNat) ByteArray.empty"),
+                (SIGNING_EXEC,
+                 "let out := appendI64 out output.value",
+                 "let out := appendLE out 8 output.value.toNat"),
+            ),
+            {SIGNING_EXEC},
+            ("signedPreviousOutputEncodingLiteral",),
         ),
     )
 

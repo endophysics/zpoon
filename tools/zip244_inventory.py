@@ -12,6 +12,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import zip244_signed_values as signed
+import zip244_source_obligations as source_obligations
 import v5_cases as authored
 import zip244_cases as pinned
 import zip244_reference as reference
@@ -135,30 +137,8 @@ _CIPHERTEXT_CELLS = tuple(
     (pool, offset) for pool in ("sapling", "orchard") for offset in (51, 52, 563, 564, 579)
 )
 _CIPHERTEXT_IDS = tuple(f"zip244-{pool}-ciphertext-{offset:03d}" for pool, offset in _CIPHERTEXT_CELLS)
-_RAW_V5_KEYS = (
-    "v5-presence-all-absent", "v5-presence-transparent-only", "v5-presence-sapling-spend-only",
-    "v5-presence-sapling-output-only-zero-balance", "v5-presence-sapling-both",
-    "v5-presence-orchard-only", "v5-presence-all-pools", "v5-asymmetric-multi",
-    "v5-sapling-proof-order-swap", "v5-orchard-signature-order-swap",
-    "v5-orchard-proof-below-zero", "v5-orchard-proof-nu62-zero",
-    "v5-orchard-proof-at-canonical", "v5-orchard-proof-above", "v5-scalars-unknown-branch",
-    "v5-scalars-reserved-orchard-flags", "v5-scalars-sapling-int64-min",
-    "v5-scalars-orchard-int64-max", "v5-orchard-reserved-bit2-nu63",
-    "v5-orchard-disabled-spends-retain-actions", "v5-nonzero-start-bounded-prefix",
-    "v5-same-source-replaced-surroundings", "v5-prefix-preserves-selected-trailing",
-)
-_TYPED_NATIVE_V5_KEYS = (
-    "v5-original-mainnet-sapling", "v5-original-testnet-spend-orchard",
-    "v5-original-testnet-all-bundles", "v5-presence-all-absent",
-    "v5-presence-transparent-only", "v5-presence-sapling-spend-only",
-    "v5-presence-sapling-output-only-zero-balance", "v5-presence-sapling-both",
-    "v5-presence-orchard-only", "v5-presence-all-pools", "v5-asymmetric-multi",
-    "v5-orchard-proof-below-zero", "v5-orchard-proof-nu62-zero",
-    "v5-orchard-proof-at-canonical", "v5-orchard-proof-above", "v5-scalars-unknown-branch",
-    "v5-scalars-reserved-orchard-flags", "v5-scalars-sapling-int64-min",
-    "v5-scalars-orchard-int64-max", "v5-orchard-reserved-bit2-nu63",
-    "v5-nonzero-start-bounded-prefix",
-)
+_RAW_V5_KEYS = source_obligations.RAW_KEYS
+_TYPED_NATIVE_V5_KEYS = source_obligations.TYPED_NATIVE_KEYS
 TYPED_NATIVE_CASE_IDS = tuple(f"zip244-native-domain-{key}" for key in _TYPED_NATIVE_V5_KEYS)
 _TYPED_REFUSAL_V5_KEYS = {
     "v5-orchard-proof-nu62-zero", "v5-scalars-unknown-branch",
@@ -631,6 +611,15 @@ def _authored_v5_cases(root: Path) -> dict[str, Json]:
     return rows
 
 
+def _qualified_authored_v5_cases(root: Path) -> tuple[dict[str, Json], dict[str, source_obligations.QualifiedAnchor]]:
+    sources = _authored_v5_cases(root)
+    try:
+        qualified = source_obligations.validate_anchors(root, sources)
+    except source_obligations.SourceObligationError as error:
+        raise InventoryError(str(error)) from error
+    return sources, qualified
+
+
 def _previous_context(count: int, *, long_script: bool = False) -> list[Json]:
     scripts = [b"", b"\x51" * (253 if long_script else 3)]
     return [{"value": 41 + index * 10_000_003, "scriptPubKey": scripts[index % len(scripts)].hex()}
@@ -643,7 +632,7 @@ def required_case_ids(root: Path) -> set[str]:
         f"zip244-literal-{number:02d}-{'shielded' if slot == 'sighash-shielded' else slot}"
         for number, slot in applicable
     }
-    return frozen | set(_STATIC_REQUIRED_CASE_IDS)
+    return frozen | set(_STATIC_REQUIRED_CASE_IDS) | set(signed.SIGNED_VALUE_CASE_IDS)
 
 
 def required_wrong_block_ids() -> set[str]:
@@ -672,8 +661,9 @@ def _bound_request(case: Json, identifier: str, family: str, source: bytes, star
 
 
 def _ordinary_source(root: Path) -> tuple[bytes, int, int]:
-    case = _authored_v5_cases(root)["v5-asymmetric-multi"]
-    return case["raw"], case["input"]["start"], case["input"]["limit"]
+    _, qualified = _qualified_authored_v5_cases(root)
+    anchor = qualified["v5-asymmetric-multi"]
+    return anchor.raw, anchor.start, anchor.limit
 
 
 def _validate_hash_and_context(root: Path, by_id: dict[str, Json]) -> None:
@@ -746,27 +736,28 @@ def _validate_previous_output_framing(root: Path, by_id: dict[str, Json]) -> Non
 
 
 def _validate_raw_v5_cells(root: Path, by_id: dict[str, Json]) -> None:
-    sources = _authored_v5_cases(root)
+    sources, qualified = _qualified_authored_v5_cases(root)
     for key in _RAW_V5_KEYS:
         source_case = sources[key]
-        source, start, original_limit = source_case["raw"], source_case["input"]["start"], source_case["input"]["limit"]
-        limit = source_case["expected"]["source"]["stop"] if source_case["expected"]["classification"] == "trailing" else original_limit
+        anchor = qualified[key]
+        limit = anchor.stop if anchor.classification == "trailing" else anchor.limit
         identifier = f"zip244-raw-{key}"
-        _bound_request(by_id[identifier], identifier, "zip244-raw-corpus", source, start, limit, "txid", None)
+        _bound_request(by_id[identifier], identifier, "zip244-raw-corpus",
+                       anchor.raw, anchor.start, limit, "txid", None)
         _equal(by_id[identifier].get("metadata"),
-               {"v5Case": key, "sourceClassification": source_case["expected"]["classification"],
-                "originalLimit": original_limit, "provenance": source_case["provenance"]},
+               {"v5Case": key, "sourceClassification": anchor.classification,
+                "originalLimit": anchor.limit, "provenance": source_case["provenance"]},
                f"{identifier}.metadata")
     source_case = sources["v5-prefix-preserves-selected-trailing"]
+    anchor = qualified["v5-prefix-preserves-selected-trailing"]
     identifier = "zip244-trailing-v5-prefix-preserves-selected-trailing"
-    _bound_request(by_id[identifier], identifier, "zip244-trailing-source", source_case["raw"],
-                   source_case["input"]["start"], source_case["input"]["limit"], "txid", None)
+    _bound_request(by_id[identifier], identifier, "zip244-trailing-source",
+                   anchor.raw, anchor.start, anchor.limit, "txid", None)
     _equal(by_id[identifier].get("expectedRefusal"), {"kind": "wire", "code": "trailing-bytes"},
            f"{identifier}.expectedRefusal")
     _equal(by_id[identifier].get("metadata"),
            {"v5Case": "v5-prefix-preserves-selected-trailing",
-            "sourceStop": source_case["expected"]["source"]["stop"],
-            "originalLimit": source_case["input"]["limit"]}, f"{identifier}.metadata")
+            "sourceStop": anchor.stop, "originalLimit": anchor.limit}, f"{identifier}.metadata")
 
 
 def _flip(source: bytes, offset: int) -> bytes:
@@ -835,17 +826,8 @@ def _validate_mutation_cells(root: Path, by_id: dict[str, Json]) -> None:
 
 
 def _typed_native_declarations(root: Path) -> dict[str, Json]:
-    sources = _authored_v5_cases(root)
-    declarations = {}
-    for key in _TYPED_NATIVE_V5_KEYS:
-        native = sources[key].get("native")
-        _require(isinstance(native, dict) and native.get("expectation") in {"success", "refused"}
-                 and isinstance(native.get("basis"), str), f"{key}: reviewed native anchor differs")
-        declaration = {"expectation": native["expectation"], "predicate": native["basis"],
-                       "source": native.get("source")}
-        if native["expectation"] == "refused":
-            declaration["kind"] = "typed-reader"
-        declarations[f"zip244-native-domain-{key}"] = declaration
+    del root
+    declarations = source_obligations.native_declarations()
     refused = {identifier.removeprefix("zip244-native-domain-") for identifier, declaration in declarations.items()
                if declaration["expectation"] == "refused"}
     _require(refused == _TYPED_REFUSAL_V5_KEYS, "reviewed typed-native refusal anchors differ")
@@ -853,13 +835,15 @@ def _typed_native_declarations(root: Path) -> dict[str, Json]:
 
 
 def _validate_typed_native_cells(root: Path, by_id: dict[str, Json]) -> dict[str, Json]:
-    sources = _authored_v5_cases(root)
+    # Source qualification is intentionally before typed eligibility.  A typed
+    # reader outcome cannot bless a generator-erased raw distinction.
+    _, qualified = _qualified_authored_v5_cases(root)
     declarations = _typed_native_declarations(root)
     for identifier, declaration in declarations.items():
         key = identifier.removeprefix("zip244-native-domain-")
-        source_case = sources[key]
-        _bound_request(by_id[identifier], identifier, "zip244-native-domain", source_case["raw"],
-                       source_case["input"]["start"], source_case["input"]["limit"], "txid", None)
+        anchor = qualified[key]
+        _bound_request(by_id[identifier], identifier, "zip244-native-domain",
+                       anchor.raw, anchor.start, anchor.limit, "txid", None)
         _equal(by_id[identifier].get("native"), declaration, f"{identifier}.typed native declaration")
         _equal(by_id[identifier].get("metadata"),
                {"nativePredicate": declaration["predicate"], "nativeSource": declaration["source"], "v5Case": key},
@@ -920,6 +904,7 @@ def validate(root: Path, cases: list[Json], pairs: list[tuple[str, str, bool]],
     _require(all(type(identifier) is str and identifier for identifier in ids), "ZIP244 fixture lacks a stable ID")
     _require(len(ids) == len(set(ids)), "ZIP244 fixture IDs are not unique")
     by_id = {case["id"]: case for case in cases}
+    _qualified_authored_v5_cases(root)
     frozen_counts = _validate_frozen_cells(root, cases, by_id)
     _validate_invalid_single(root, cases)
     _validate_noncanonical_compact(by_id)
@@ -930,6 +915,10 @@ def validate(root: Path, cases: list[Json], pairs: list[tuple[str, str, bool]],
     _validate_hash_and_context(root, by_id)
     _validate_previous_output_framing(root, by_id)
     _validate_raw_v5_cells(root, by_id)
+    try:
+        signed_previous_outputs = signed.validate_signed_value_cases(root, by_id)
+    except signed.SignedValueError as error:
+        raise InventoryError(str(error)) from error
     _validate_mutation_cells(root, by_id)
     _validate_auxiliary_cells(root, by_id)
     shielded_shapes = _validate_shielded_use(root, by_id)
@@ -942,7 +931,7 @@ def validate(root: Path, cases: list[Json], pairs: list[tuple[str, str, bool]],
             "invalidSingleCells": len(_INVALID_SINGLE), "noncanonicalCompactCells": len(_NONCANONICAL_COMPACT),
             "sourceBindings": len(_MIXED_SPANS), "distinguishingPairs": len(REQUIRED_DISTINGUISHING_PAIRS),
             "requiredCases": required, "shieldedShapeEvidence": shielded_shapes,
-            "typedNativeCases": typed_native}
+            "typedNativeCases": typed_native, "signedPreviousOutputs": signed_previous_outputs}
 
 
 

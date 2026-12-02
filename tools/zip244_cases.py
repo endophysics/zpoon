@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 import zip244_reference as reference
-
+import zip244_signed_values as signed_values
 Json = dict[str, Any]
 ZEBRA_VECTOR = Path("vendor/zebra/zebra-test/src/zip0244.rs")
 ZEBRA_VECTOR_SHA256 = "9fde61fb10ecdf57f592a27163d9a6b073774a7dca223634be4b804e1592a3f4"
@@ -671,10 +671,17 @@ def typed_native_cases(root: Path) -> list[Json]:
     return rows
 
 
+
+def signed_previous_output_cases(root: Path) -> list[Json]:
+    """Signed i64 previous-output requirements with an independent obligation registry."""
+    return signed_values.signed_value_cases(root)
+
+
 def qualification_cases(root: Path) -> list[Json]:
     """Flat fixture API consumed by qualification: literals, refusals, raw and mutation families."""
     rows = literal_cases(root) + invalid_single_cases(root) + hash_type_cases(root) + context_refusal_cases(root)
     rows += signing_mode_cases(root) + previous_output_cases(root) + shielded_signature_cases(root)
+    rows += signed_previous_output_cases(root)
     rows += (source_corpus(root) + trailing_refusal_cases(root) + noncanonical_compact_cases(root)
              + mutation_cases(root) + typed_native_cases(root))
     identifiers = [item["id"] for item in rows]

@@ -267,6 +267,64 @@ private def missingSingleLiteral : Bool :=
 
 #guard missingSingleLiteral
 
+
+/-- Raw previous-output values are signed i64 wire words, independently of
+monetary admission in the production observer. -/
+private def signedOutput (value : Int) : SpentOutput :=
+  { value, scriptPubKey := ByteArray.empty }
+
+private def signedOutputs (unselected selected : Int) : List SpentOutput :=
+  [signedOutput unselected, signedOutput selected]
+
+private def signedContext (hashType unselected selected : Int) : Context :=
+  { target := .transparent 1 hashType, previousOutputs := signedOutputs unselected selected }
+
+private def signedAggregateMessage : ByteArray :=
+  ⟨#[0, 0, 0, 0, 0, 0, 0, 0x80]⟩ ++
+    ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]⟩ ++
+      fill 8 0xff ++ fill 8 0 ++ ⟨#[1, 0, 0, 0, 0, 0, 0, 0]⟩
+
+private def signedSelectedMessage : ByteArray :=
+  fill 32 0x12 ++ ⟨#[2, 0, 0, 0]⟩ ++ fill 8 0xff ++
+    ⟨#[0, 0x88, 0x77, 0x66, 0x55]⟩
+
+/-- Exact two's-complement i64 aggregate and selected-input encodings. -/
+private def signedPreviousOutputEncodingLiteral : Bool :=
+  amountsMessage [signedOutput minI64, signedOutput maxI64, signedOutput (-1),
+    signedOutput 0, signedOutput 1] == signedAggregateMessage &&
+    match read richSource with
+    | .error _ => false
+    | .ok view =>
+        selectedInputMessage view (signedContext 1 41 (-1)) 1 == some signedSelectedMessage
+
+#guard signedPreviousOutputEncodingLiteral
+
+private def acceptsSignedPreviousOutput (value : Int) : Bool :=
+  match checkPreviousOutputs (signedOutputs 41 value) with
+  | .ok () => true
+  | .error _ => false
+
+private def refusesSignedPreviousOutput (value : Int) : Bool :=
+  match checkPreviousOutputs (signedOutputs 41 value) with
+  | .error .previousOutputValue => true
+  | _ => false
+
+/-- Both signed endpoints are representable; the complete ACP vector is still
+checked before its unselected aggregate leaves are made empty. -/
+private def signedPreviousOutputRangeLiteral : Bool :=
+  acceptsSignedPreviousOutput minI64 && acceptsSignedPreviousOutput maxI64 &&
+    acceptsSignedPreviousOutput (-1) && acceptsSignedPreviousOutput 0 &&
+      acceptsSignedPreviousOutput 1 && refusesSignedPreviousOutput (minI64 - 1) &&
+        refusesSignedPreviousOutput (maxI64 + 1) &&
+          match read richSource with
+          | .error _ => false
+          | .ok view =>
+              match checkContext view (signedContext 0x81 (minI64 - 1) 1) with
+              | .error .previousOutputValue => true
+              | _ => false
+
+#guard signedPreviousOutputRangeLiteral
+
 private def branchPrepared : Prepared :=
   { block := controlBlock
     before := controlState

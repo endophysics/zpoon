@@ -6,7 +6,7 @@ import Zcash.Validation.Historical.V5SignatureDigestProofs
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 
-open Zcash.Encoding.Fields (Cursor)
+open Zcash.Encoding.Fields (Cursor Span BytesSpec)
 open Zcash.Transaction.SignatureDigest.V5 (DigestSpec LegalHashType digest_independent_iff)
 open Zcash.Validation.Historical.V5ComputedProjection (computedAt computedAt_success_blockComputed fromView)
 
@@ -160,6 +160,159 @@ theorem preparedShieldedUseAtRaw_context {sha : LegacyHash} {hash : V5Hash} {raw
     obtain ⟨view, prepared, previous⟩ := selected
     exact ⟨view, prepared, previous, rfl, by simpa [preparedShieldedUseAtRaw, observed] using accepted⟩
 
+
+/-- The public selector succeeds exactly for the requested source authorization
+span. It does not impose digest-admission guards. -/
+theorem shieldedUseAuthorization_ok_iff {view : Zcash.Transaction.V5.View} {use : ShieldedUse}
+    {span : Span} :
+    shieldedUseAuthorization view use = .ok span ↔ ShieldedAuthorizationAt view use span := by
+  cases use with
+  | saplingSpend index =>
+    cases spend : view.sapling.spends[index]? <;> cases signature : view.sapling.spendAuthSigs[index]? <;>
+      simp [shieldedUseAuthorization, ShieldedAuthorizationAt, spend, signature]
+  | saplingBinding =>
+    cases spends : view.sapling.spends <;> cases outputs : view.sapling.outputs <;>
+      cases signature : view.sapling.bindingSig <;>
+      simp [shieldedUseAuthorization, ShieldedAuthorizationAt, spends, outputs, signature]
+  | orchardAction index =>
+    cases action : view.orchard.actions[index]? with
+    | none => simp [shieldedUseAuthorization, ShieldedAuthorizationAt, action]
+    | some actionView =>
+      cases tail : view.orchard.tail with
+      | none => simp [shieldedUseAuthorization, ShieldedAuthorizationAt, action, tail]
+      | some tailView =>
+        cases signature : tailView.actionSigs[index]? <;>
+          simp [shieldedUseAuthorization, ShieldedAuthorizationAt, action, tail, signature]
+  | orchardBinding =>
+    cases tail : view.orchard.tail <;>
+      simp [shieldedUseAuthorization, ShieldedAuthorizationAt, tail]
+
+/-- A successful public authorization locator starts at the same prepared
+source occurrence as the digest endpoints, but performs no digest admission. -/
+theorem preparedShieldedAuthorizationAtRaw_context {sha : LegacyHash} {hash : V5Hash}
+    {raw : ByteArray} {state : State} {block : Zcash.Primitives.Historical.Block}
+    {receivedAt index : Nat} {use : ShieldedUse} {span : Span}
+    (accepted : preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt index use = .ok span) :
+    ∃ view prepared previous,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
+        shieldedUseAuthorization view use = .ok span := by
+  cases observed : preparedContextAtRaw sha hash raw state block receivedAt index with
+  | error error => simp [preparedShieldedAuthorizationAtRaw, observed] at accepted
+  | ok selected =>
+    obtain ⟨view, prepared, previous⟩ := selected
+    exact ⟨view, prepared, previous, rfl,
+      by simpa [preparedShieldedAuthorizationAtRaw, observed] using accepted⟩
+
+private theorem shieldedAuthorizationAt_source {hash : V5Hash} {raw : ByteArray}
+    {block : Zcash.Primitives.Historical.Block} {blockView : Zcash.Block.Supported.View}
+    {transactionIndex : Nat} {view : Zcash.Transaction.V5.View} {transaction : Transaction}
+    {use : ShieldedUse} {span : Span}
+    (occurrence : V5BlockOccurrence hash raw block blockView transactionIndex view transaction)
+    (selected : ShieldedAuthorizationAt view use span) :
+    ∃ first last, BytesSpec 64 first span last ∧
+      first.bytes = raw ∧ first.limit = raw.size ∧ span.Within view.span := by
+  obtain ⟨_, cursorBytes, cursorLimit, _⟩ :=
+    occurrence.source.v5_transaction_at occurrence.indexed
+  change view.cursor.bytes = raw at cursorBytes
+  change view.cursor.limit = raw.size at cursorLimit
+  cases use with
+  | saplingSpend index =>
+    obtain ⟨spend, spendAt, selectedAt⟩ := selected
+    obtain ⟨first, last, source, sourceBytes, sourceLimit, sourceWithin⟩ :=
+      Zcash.Validation.Historical.V5Projection.fields_sapling_spend_authorization_source
+        occurrence.v5_source
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using spendAt)
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using selectedAt)
+    have spanWithin : span.Within view.span := by
+      change view.span.start ≤ span.start ∧ span.stop ≤ view.span.stop
+      rw [source.2.1, source.2.2]
+      exact sourceWithin
+    exact ⟨first, last,
+      by simpa [Zcash.Pools.Sapling.WireV5.spendAuthSigBytes] using source,
+      sourceBytes.trans cursorBytes, sourceLimit.trans cursorLimit, spanWithin⟩
+  | saplingBinding =>
+    obtain ⟨active, selectedAt⟩ := selected
+    obtain ⟨first, last, source, sourceBytes, sourceLimit, sourceWithin⟩ :=
+      Zcash.Validation.Historical.V5Projection.fields_sapling_binding_signature_source
+        occurrence.v5_source
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using active)
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using selectedAt)
+    have spanWithin : span.Within view.span := by
+      change view.span.start ≤ span.start ∧ span.stop ≤ view.span.stop
+      rw [source.2.1, source.2.2]
+      exact sourceWithin
+    exact ⟨first, last,
+      by simpa [Zcash.Pools.Sapling.WireV5.bindingSigBytes] using source,
+      sourceBytes.trans cursorBytes, sourceLimit.trans cursorLimit, spanWithin⟩
+  | orchardAction index =>
+    obtain ⟨action, tail, actionAt, tailAt, selectedAt⟩ := selected
+    obtain ⟨sourceTail, signature, actionFirst, actionLast, afterActions, signatureFirst,
+      signatureLast, sourceTailAt, signatureAt, actionWire, tailWire, signatureWire,
+      actionBytes, signatureBytes, actionLimit, signatureLimit, actionLower,
+      actionBeforeSignature, signatureUpper⟩ :=
+      Zcash.Validation.Historical.V5Projection.fields_orchard_action_signature_association
+        occurrence.v5_source
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using actionAt)
+    have tailEq : sourceTail = tail := Option.some.inj (sourceTailAt.symm.trans tailAt)
+    subst sourceTail
+    have selectedEq : signature = span := Option.some.inj (signatureAt.symm.trans selectedAt)
+    subst signature
+    have spanWithin : span.Within view.span := by
+      change view.span.start ≤ span.start ∧ span.stop ≤ view.span.stop
+      rw [signatureWire.2.1, signatureWire.2.2, occurrence.v5_source.start_eq,
+        occurrence.v5_source.stop_eq]
+      exact ⟨Nat.le_trans actionLower
+        (Nat.le_trans actionWire.consumes.advances.position_le actionBeforeSignature),
+        signatureUpper⟩
+    exact ⟨signatureFirst, signatureLast,
+      by simpa [Zcash.Pools.Orchard.WireV5.Tail.actionSigBytes] using signatureWire,
+      signatureBytes.trans cursorBytes, signatureLimit.trans cursorLimit, spanWithin⟩
+  | orchardBinding =>
+    obtain ⟨tail, tailAt, selectedAt⟩ := selected
+    obtain ⟨first, last, source, sourceBytes, sourceLimit, sourceWithin⟩ :=
+      Zcash.Validation.Historical.V5Projection.fields_orchard_binding_signature_source
+        occurrence.v5_source
+          (by simpa [Zcash.Validation.Historical.V5Projection.fields] using tailAt)
+    have selectedEq : tail.bindingSig = span := selectedAt
+    subst span
+    have spanWithin : tail.bindingSig.Within view.span := by
+      change view.span.start ≤ tail.bindingSig.start ∧ tail.bindingSig.stop ≤ view.span.stop
+      rw [source.2.1, source.2.2]
+      exact sourceWithin
+    exact ⟨first, last,
+      by simpa [Zcash.Pools.Orchard.WireV5.Tail.bindingSigBytes] using source,
+      sourceBytes.trans cursorBytes, sourceLimit.trans cursorLimit, spanWithin⟩
+
+/-- Successful authorization-span location retains the prepared original
+occurrence, checked prefix, exact selected field, and its 64-byte source
+readback. This locator deliberately does not establish V5 era or branch
+admission; those are digest-endpoint guards. -/
+theorem preparedShieldedAuthorizationAtRaw_spec {sha : LegacyHash} {hash : V5Hash}
+    {raw : ByteArray} {state : State} {block : Zcash.Primitives.Historical.Block}
+    {receivedAt index : Nat} {use : ShieldedUse} {span : Span}
+    (accepted : preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt index use = .ok span) :
+    ∃ view prepared previous blockView transaction first last,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
+        V5BlockOccurrence hash raw block blockView index view transaction ∧
+          OriginalPrefix sha hash raw blockView block index ∧
+            ShieldedAuthorizationAt view use span ∧
+              BytesSpec 64 first span last ∧ first.bytes = raw ∧ first.limit = raw.size ∧
+                span.Within view.span ∧ span.ValidFor raw ∧ span.length = 64 ∧
+                  span.extract raw = raw.extract first.position last.position := by
+  obtain ⟨view, prepared, previous, context, authorization⟩ :=
+    preparedShieldedAuthorizationAtRaw_context accepted
+  obtain ⟨blockView, transaction, occurrence, original, preparation, indexed⟩ :=
+    preparedContextAtRaw_source context
+  have selected := shieldedUseAuthorization_ok_iff.mp authorization
+  obtain ⟨first, last, source, sourceBytes, sourceLimit, within⟩ :=
+    shieldedAuthorizationAt_source occurrence selected
+  have valid := Zcash.Encoding.Fields.bytesSpec_span_valid source
+  rw [sourceBytes] at valid
+  have length := Zcash.Encoding.Fields.bytesSpec_length source
+  have readback := Zcash.Encoding.Fields.bytesSpec_extract source
+  rw [sourceBytes] at readback
+  exact ⟨view, prepared, previous, blockView, transaction, first, last, context, occurrence,
+    original, selected, source, sourceBytes, sourceLimit, within, valid, length, readback⟩
 /-- Success for any shielded target establishes an actual authorization use
 and the one common contextual digest, not a proof of signature validity. -/
 theorem shieldedUseDigest_success {hash : V5Hash} {view : Zcash.Transaction.V5.View} {prepared : Prepared}

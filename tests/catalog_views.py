@@ -1099,8 +1099,9 @@ class CatalogViews(unittest.TestCase):
             "zip244-frozen-literals", "zip244-inventory-controls", "zip244-effect-tree", "zip244-authorization-tree",
             "zip244-signing-modes", "zip244-invalid-context", "zip244-source-occurrence",
             "zip244-branch-format", "zip244-noncanonical-compact", "zip244-previous-outputs",
-            "zip244-shielded-source-shapes", "zip244-context-binding", "zip244-prepared-success",
-            "zip244-prepared-mutations", "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals",
+            "zip244-signed-previous-outputs", "zip244-shielded-source-shapes", "zip244-context-binding",
+            "zip244-prepared-success", "zip244-prepared-mutations", "zip244-prepared-context-omissions",
+            "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals",
             "zip244-prepared-shielded-mutations", "zip244-staged-transport", "zip244-probe-admission",
             "zip244-native-shared-domain", "zip244-native-refusals", "zip244-native-comparator-controls",
             "zip244-implementation-mutations", "zip244-coupled-mutations",
@@ -1132,6 +1133,12 @@ class CatalogViews(unittest.TestCase):
             self.assertEqual(role["executable_predicates"], [namespace + executor])
             self.assertIn(namespace + "PreparedOriginalContext", role["source_predicates"])
             self.assertIn("Zcash.Transaction.SignatureDigest.V5.DigestSpec", role["source_predicates"])
+        locator = signing_roles["claim:validation:zip244-v5-prepared-authorization-span"]
+        self.assertEqual(locator["executable_predicates"], [namespace + "preparedShieldedAuthorizationAtRaw"])
+        self.assertEqual(locator["source_predicates"],
+                         [namespace + predicate for predicate in
+                          ("V5BlockOccurrence", "OriginalPrefix", "ShieldedAuthorizationAt")] +
+                         ["Zcash.Encoding.Fields.BytesSpec"])
 
         roles = [row for row in self.catalog["theorem_roles"]
                  if row["operation"] == "operation:transaction:v5-digest-staged"

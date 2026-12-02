@@ -318,6 +318,12 @@ including nonzero Sapling spend and Orchard action indices, and require
 nearby missing-authorization refusals. Output-only Sapling binding and
 coinbase binding are separate cases. Raw shielded digest observations
 establish decoded source shapes only; they do not execute use-site selection.
+The span-only locator theorem places the exact 64-byte authorization field
+inside the selected occurrence's interval and establishes readback from the
+original block bytes. The locator does not check signing-era admission or
+branch agreement. Compiled prefix controls report predecessor-output,
+identity and order refusals separately from a forward reference that
+reaches preparation and fails with a missing UTXO.
 
 The staged endpoint checks every derived BLAKE2b-256 request/reply
 association, including stage, node, occurrence, optional signing request,
@@ -353,13 +359,19 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244
   --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
 ```
 
-The gate requires a reviewed set of semantic cells, not a nonempty family
-or an aggregate count. This includes all 250 undefined byte tags, both
-pools' ciphertext boundaries, both previous-output script framing widths,
-and each applicable pinned vector slot at its exact source and context.
-The receipt records generated requests, provider applicability, dispatched
-requests, associated responses, and completed independent comparisons. A
-missing case or a response without a comparison cannot count as coverage.
+The gate requires independently stated decoded source conditions, not
+fixture labels, live fixture-generator output, or aggregate counts. This
+includes all 250 undefined byte tags, both ciphertext partitions, both
+previous-script framing widths, and the exact source and context of each
+applicable pinned vector slot. Signed previous-output amounts are checked at
+both i64 bounds and outside them, including the complete vector under ACP.
+Representability does not imply a monetary amount is allowed.
+
+The receipt binds generated and dispatched requests to the same jobs,
+occurrences, and contexts and distinguishes applicability, attempts, dispatch,
+raw worker output, associated responses, and independent comparisons. A failed
+run retains its last established stage and partial records without credit
+for passed obligations.
 
 Zebra compares final TxID, authorization commitment, and signature digest
 only in its reviewed typed V5 domain. The gate distinguishes typed-reader,

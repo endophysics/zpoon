@@ -2,9 +2,11 @@
 """Focused checks for the independent V5 ZIP-244 Python reference."""
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -12,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import historical_v5_digests
 import zip244_cases
 import zip244_reference as reference
+import zip244_signed_values as signed_values
 
 
 class Zip244ReferenceTests(unittest.TestCase):
@@ -149,5 +152,98 @@ class Zip244ReferenceTests(unittest.TestCase):
         self.assertEqual(native, {"success", "refused", "inapplicable"})
 
 
+
+    def test_signed_previous_outputs_cover_exact_i64_messages_and_native_domain(self) -> None:
+        rows = signed_values.signed_value_cases(ROOT)
+        by_id = {row["id"]: row for row in rows}
+        report = signed_values.validate_signed_value_cases(ROOT, by_id)
+        self.assertEqual(tuple(by_id), signed_values.SIGNED_VALUE_CASE_IDS)
+        self.assertEqual(len(rows), 31)
+        self.assertEqual(sum("expected" in row for row in rows), 21)
+        self.assertEqual(sum("expectedRefusal" in row for row in rows), 10)
+        native = {name: sum(row["native"]["expectation"] == name for row in rows)
+                  for name in ("success", "refused", "inapplicable")}
+        self.assertEqual(native, {"success": 9, "refused": 12, "inapplicable": 10})
+        selected = by_id["zip244-signed-all-selected-min"]
+        self.assertEqual(report[selected["id"]]["aggregate"],
+                         ((41).to_bytes(8, "little", signed=True)
+                          + signed_values.MIN_I64.to_bytes(8, "little", signed=True)).hex())
+        self.assertTrue(report[selected["id"]]["selected"].endswith("000000000000008002525300000000"))
+        for identifier in ("zip244-signed-all-unselected-below-min",
+                           "zip244-signed-acp-unselected-above-max"):
+            self.assertEqual(by_id[identifier]["expectedRefusal"],
+                             {"kind": "context", "code": "previous-output-value"})
+
+    def test_signed_validator_accepts_r3_job_normalization_but_not_noninteger_jobs(self) -> None:
+        rows = signed_values.signed_value_cases(ROOT)
+        by_id = {row["id"]: row for row in rows}
+        for job, row in enumerate(by_id.values()):
+            row["request"]["job"] = job
+        signed_values.validate_signed_value_cases(ROOT, by_id)
+        by_id = {row["id"]: row for row in signed_values.signed_value_cases(ROOT)}
+        by_id["zip244-signed-all-selected-min"]["request"]["job"] = True
+        with self.assertRaisesRegex(signed_values.SignedValueError, r"selected-min\.request\.job"):
+            signed_values.validate_signed_value_cases(ROOT, by_id)
+
+    def test_signed_negative_fixture_rejects_reference_range_narrowing(self) -> None:
+        case = next(row for row in signed_values.signed_value_cases(ROOT)
+                    if row["id"] == "zip244-signed-all-selected-negative-one")
+        expected = case["expected"]["digest"]
+        with patch.object(reference, "MIN_I64", 0):
+            with self.assertRaisesRegex(reference.ContextError, "context:previous-output-value"):
+                reference.evaluate(case["request"])
+        self.assertEqual(case["expected"]["digest"], expected)
+
+    def test_signed_malformed_json_translation_and_native_exclusion_are_input_derived(self) -> None:
+        rows = {row["id"]: row for row in signed_values.signed_value_cases(ROOT)}
+        for identifier in ("zip244-signed-json-boolean", "zip244-signed-json-fraction"):
+            with self.subTest(identifier=identifier):
+                with self.assertRaises(reference.ContextError) as raised:
+                    reference.evaluate(rows[identifier]["request"])
+                refusal = raised.exception.kind, raised.exception.code
+                self.assertEqual(refusal, ("context", "previous-output-value"))
+                self.assertEqual(signed_values.lean_refusal(rows[identifier], refusal),
+                                 ("protocol", "malformed-request"))
+                self.assertEqual(signed_values.native_policy(rows[identifier], refusal),
+                                 {"expectation": "inapplicable"})
+
+    def test_signed_acp_unselected_values_are_equal_only_after_actual_comparison(self) -> None:
+        rows = {row["id"]: row for row in signed_values.signed_value_cases(ROOT)}
+        actual = {identifier: reference.evaluate(rows[identifier]["request"])
+                  for pair in signed_values.SIGNED_VALUE_PAIRS for identifier in pair[:2]}
+        signed_values.validate_actual_cases(actual)
+        changed = signed_values.SIGNED_VALUE_PAIRS[0][1]
+        actual[changed] = {**actual[changed], "digest": "00" * 32}
+        with self.assertRaisesRegex(signed_values.SignedValueError, "ACP signed-value equality"):
+            signed_values.validate_actual_cases(actual)
+
+    def test_signed_obligation_registry_rejects_id_preserved_value_and_ordinal_substitutions(self) -> None:
+        rows = signed_values.signed_value_cases(ROOT)
+        by_id = {row["id"]: row for row in rows}
+        selected_min = deepcopy(by_id["zip244-signed-all-selected-min"])
+        selected_min["request"]["signing"]["previousOutputs"][1]["value"] = 0
+        answer = reference.evaluate(selected_min["request"])
+        selected_min["expected"] = {
+            "classification": answer["classification"],
+            "domain": {"rootStage": answer["tree"]["stage"], "personalization": answer["tree"]["personalization"]},
+            "digest": answer["digest"],
+        }
+        with self.assertRaisesRegex(signed_values.SignedValueError, r"selected-min\.request\.signing"):
+            signed_values.validate_signed_value_cases(ROOT,
+                                                      {**by_id, selected_min["id"]: selected_min})
+
+        selected_min = deepcopy(by_id["zip244-signed-all-selected-min"])
+        unselected_min = by_id["zip244-signed-all-unselected-min"]
+        selected_min["request"]["signing"] = deepcopy(unselected_min["request"]["signing"])
+        selected_min["metadata"] = deepcopy(unselected_min["metadata"])
+        answer = reference.evaluate(selected_min["request"])
+        selected_min["expected"] = {
+            "classification": answer["classification"],
+            "domain": {"rootStage": answer["tree"]["stage"], "personalization": answer["tree"]["personalization"]},
+            "digest": answer["digest"],
+        }
+        with self.assertRaisesRegex(signed_values.SignedValueError, r"selected-min\.request\.signing"):
+            signed_values.validate_signed_value_cases(ROOT,
+                                                      {**by_id, selected_min["id"]: selected_min})
 if __name__ == "__main__":
     unittest.main()

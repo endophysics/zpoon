@@ -1,18 +1,20 @@
 """Compile prepared-endpoint mutants against the closed historical witness."""
 from __future__ import annotations
 
-import os
+import difflib
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 import subprocess
 
 from observations import identity
 from qualification import require, run_process
-from v5_wire_mutations import check_experiment, substitute
+from v5_wire_mutations import check_experiment, seed_overlay, substitute
 
 
 HISTORICAL_EXEC = Path("Zcash/Validation/Historical/Exec.lean")
+PREFIX_EXEC = Path("Zcash/Validation/Historical/V5PrefixExec.lean")
 PREPARED_EXEC = Path("Zcash/Validation/Historical/V5SignatureDigestExec.lean")
 WITNESS = Path("Tests/Zip244History.lean")
 
@@ -23,7 +25,17 @@ SUCCESS_FIXTURES = (
     "zip244-prepared-ordinary-shielded-sapling-orchard",
     "zip244-prepared-coinbase-sapling-binding",
 )
-CONTEXT_FIXTURES = ("zip244-prepared-prefix-fidelity-refusals", "zip244-mixed-legacy-prefix")
+CONTEXT_GUARDS = (
+    ("zip244-prepared-prefix-altered-output-refusal", "predecessor-mismatch-1"),
+    ("zip244-prepared-prefix-identity-refusal", "predecessor-mismatch-1"),
+    ("zip244-prepared-prefix-reordered-refusal", "predecessor-mismatch-0"),
+    ("zip244-prepared-prefix-forward-missing-utxo", "preparation-missing-utxo"),
+    ("zip244-mixed-legacy-prefix-double-sha", "accepted"),
+    ("zip244-mixed-legacy-prefix-wrong-domain-refusal", "predecessor-mismatch-1"),
+)
+CONTEXT_FIXTURES = tuple(identifier for identifier, _ in CONTEXT_GUARDS)
+CONTEXT_OUTCOMES = tuple(outcome for _, outcome in CONTEXT_GUARDS)
+CONTEXT_OMISSION_ID = "prepared-context-record-omitted"
 
 PREPARED_USE_GUARDS = (
     "zip244-prepared-sapling-spend-index-1",
@@ -45,6 +57,7 @@ PREPARED_USE_MUTATION_IDS = (
     "prepared-orchard-binding-reject-all",
     "prepared-sapling-spend-wrong-index",
     "prepared-orchard-action-wrong-index",
+    "prepared-orchard-action-wrong-returned-span",
 )
 MUTATION_IDS = (
     "prepared-transparent-reject-all",
@@ -52,6 +65,10 @@ MUTATION_IDS = (
     "prepared-wrong-context-ordinal",
     "prepared-context-reversal-omitted",
     "prepared-sibling-vector-substitution",
+    "prepared-prefix-output-unchecked",
+    "prepared-prefix-identity-unchecked",
+    "prepared-prefix-order-unchecked",
+    "prepared-prefix-legacy-single-sha",
     *PREPARED_USE_MUTATION_IDS,
 )
 USE_GUARD_SYMBOLS = (
@@ -131,7 +148,42 @@ def _orchard_action_wrong_index(text: str) -> str:
     return substitute(text, old, new)
 
 
-def _guard_rows(stdout: str, key: str, identifiers: tuple[str, ...], outcome: str) -> list[dict]:
+def _orchard_action_wrong_returned_span(text: str) -> str:
+    old = """          match tail.actionSigs[index]? with
+          | some signature => pure signature"""
+    new = """          match tail.actionSigs[index]? with
+          | some signature => pure (tail.actionSigs[0]?.getD signature)"""
+    return substitute(text, old, new)
+
+
+def _unchecked_prefix_field(text: str, assignment: str) -> str:
+    return substitute(text, "if projected ≠ dto then throw (.mismatch ordinal)",
+                      f"if {{ projected with {assignment} }} ≠ dto then throw (.mismatch ordinal)")
+
+
+def _unchecked_prefix_order(text: str) -> str:
+    old = "    if projected ≠ dto then throw (.mismatch ordinal)"
+    new = """    if projected ≠ dto then
+      match ordinal, views, dtos with
+      | 0, nextView :: _, nextDto :: _ =>
+        let next ← projectPredecessor sha hash 1 nextView
+        if count == 1 && projected == nextDto && next == dto then return ()
+        throw (.mismatch ordinal)
+      | _, _, _ => throw (.mismatch ordinal)"""
+    return substitute(text, old, new)
+
+
+def _legacy_prefix_single_sha(text: str) -> str:
+    old = "  | .v4 view => projectLegacyPredecessor sha ordinal (.v4 view) True.intro"
+    new = """  | .v4 view =>
+    let cursor := SupportedBlockProjection.restrictedCursor (.v4 view)
+    let id := sha (Identity.PreV5.originalBytes cursor)
+    projectLegacyPredecessor (fun _ => id) ordinal (.v4 view) True.intro"""
+    return substitute(text, old, new)
+
+
+def _guard_rows(stdout: str, key: str, identifiers: tuple[str, ...],
+                expected_outcomes: str | tuple[str, ...]) -> list[dict]:
     reports = []
     for line in Path(stdout).read_text().splitlines():
         try:
@@ -147,14 +199,72 @@ def _guard_rows(stdout: str, key: str, identifiers: tuple[str, ...], outcome: st
     except json.JSONDecodeError as error:
         raise ValueError(f"prepared witness emitted malformed guard report: {error}") from error
     rows = report.get(key)
-    require(set(report) == {"aggregate", "uses", "refusals"} and isinstance(rows, list),
+    require(set(report) == {"aggregate", "uses", "refusals", "context"} and isinstance(rows, list),
             "prepared witness guard report changed its closed shape")
+    require(all(isinstance(row, dict) for row in rows),
+            f"prepared witness {key} guard records must be objects")
+    expected = ((expected_outcomes,) * len(identifiers) if isinstance(expected_outcomes, str)
+                else expected_outcomes)
+    require(len(expected) == len(identifiers),
+            f"prepared witness {key} expected outcomes do not match the closed control set")
     require(tuple(row.get("id") for row in rows) == identifiers,
             f"prepared witness {key} guard IDs do not match the closed control set")
-    require(all(set(row) == GUARD_REPORT_FIELDS and row["expected"] == outcome and row["outcome"] == outcome
-                and row["passed"] is True for row in rows),
+    require(all(set(row) == GUARD_REPORT_FIELDS and row["expected"] == expected_outcome and
+                row["outcome"] == expected_outcome and row["passed"] is True
+                for row, expected_outcome in zip(rows, expected, strict=True)),
             f"prepared witness {key} guard result did not reach its expected checked outcome")
     return rows
+
+
+def _omit_context_record(text: str) -> str:
+    return substitute(text,
+                      """  checkedContextResult "zip244-prepared-prefix-forward-missing-utxo" "preparation-missing-utxo"
+    forwardReferenceOutcome,
+""",
+                      "")
+
+
+def _context_omission_experiment(lean: Path, output: Path, compiler: dict, build: Path) -> tuple[dict, list[dict]]:
+    """A compiled witness may omit a context evaluation, but not a credited receipt."""
+    case = output / CONTEXT_OMISSION_ID
+    source = case / "source"
+    overlay = case / "oleans"
+    source.mkdir(parents=True)
+    overlay.mkdir()
+    seed_overlay(build, overlay, {WITNESS.with_suffix(".olean")})
+    witness = identity(lean / WITNESS)
+    original = (lean / WITNESS).read_text()
+    candidate = _omit_context_record(original)
+    target = source / WITNESS
+    target.parent.mkdir(parents=True)
+    target.write_text(candidate)
+    patch = case / "mutation.diff"
+    patch.write_text("".join(difflib.unified_diff(original.splitlines(keepends=True),
+                                                   candidate.splitlines(keepends=True),
+                                                   f"a/lean/{WITNESS}", f"b/lean/{WITNESS}")))
+    commands: list[dict] = []
+    environment = os.environ | {"LEAN_PATH": str(overlay)}
+    destination = (overlay / WITNESS).with_suffix(".olean")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    run_process(lean, case, "build-omitted-context-record",
+                [compiler["path"], "--root=" + str(source), "-o", str(destination), str(target)],
+                commands, timeout=35, env=environment)
+    _, stdout, _ = run_process(lean, case, "omitted-context-record-witness",
+                                [compiler["path"], "--json", "--root=" + str(source), str(target)],
+                                commands, timeout=20, env=environment)
+    try:
+        _guard_rows(stdout, "context", CONTEXT_FIXTURES, CONTEXT_OUTCOMES)
+    except ValueError as error:
+        diagnostic = str(error)
+    else:
+        raise ValueError("prepared context omission was credited by the receipt consumer")
+    require(identity(lean / WITNESS) == witness,
+            "prepared context omission changed the fixed witness")
+    row = {"id": CONTEXT_OMISSION_ID, "class": "prepared-context-receipt",
+           "outcome": "receipt-rejected", "witness": witness, "patch": identity(patch),
+           "compiler": compiler, "compiledModules": 1, "commands": commands,
+           "diagnostic": diagnostic}
+    return row, [row["patch"], *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
 
 
 def experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[str, ...]], ...]:
@@ -195,19 +305,30 @@ def experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[str, ...]], ...
             ("preparedPathControls", "preparedSaplingBindingUse", "preparedSaplingSpendUse",
              "preparedOrchardActionUse", "preparedOrchardBindingUse", *USE_NEGATIVE_GUARD_SYMBOLS),
         ),
-        (MUTATION_IDS[5], {PREPARED_EXEC: _sapling_spend_reject_all}, {PREPARED_EXEC},
+        (MUTATION_IDS[5],
+         {PREFIX_EXEC: lambda text: _unchecked_prefix_field(text, "outputs := dto.outputs, outputsBounded := dto.outputsBounded")},
+         {PREFIX_EXEC, PREPARED_EXEC}, ("checkedPredecessorOutput",)),
+        (MUTATION_IDS[6], {PREFIX_EXEC: lambda text: _unchecked_prefix_field(text, "hash := dto.hash")},
+         {PREFIX_EXEC, PREPARED_EXEC}, ("checkedPredecessorIdentity", "refusedLegacyPrefixWrongDomain")),
+        (MUTATION_IDS[7], {PREFIX_EXEC: _unchecked_prefix_order}, {PREFIX_EXEC, PREPARED_EXEC},
+         ("checkedPredecessorOrder",)),
+        (MUTATION_IDS[8], {PREFIX_EXEC: _legacy_prefix_single_sha}, {PREFIX_EXEC, PREPARED_EXEC},
+         ("checkedLegacyPrefixIdentity", "refusedLegacyPrefixWrongDomain")),
+        (PREPARED_USE_MUTATION_IDS[0], {PREPARED_EXEC: _sapling_spend_reject_all}, {PREPARED_EXEC},
          ("preparedSaplingSpendUse",)),
-        (MUTATION_IDS[6], {PREPARED_EXEC: _sapling_binding_reject_all}, {PREPARED_EXEC},
+        (PREPARED_USE_MUTATION_IDS[1], {PREPARED_EXEC: _sapling_binding_reject_all}, {PREPARED_EXEC},
          ("preparedPathControls", "preparedSaplingBindingUse", "preparedCoinbaseSaplingBindingUse",
           "realShieldedUses")),
-        (MUTATION_IDS[7], {PREPARED_EXEC: _orchard_action_reject_all}, {PREPARED_EXEC},
+        (PREPARED_USE_MUTATION_IDS[2], {PREPARED_EXEC: _orchard_action_reject_all}, {PREPARED_EXEC},
          ("preparedPathControls", "preparedOrchardActionUse", "realShieldedUses")),
-        (MUTATION_IDS[8], {PREPARED_EXEC: _orchard_binding_reject_all}, {PREPARED_EXEC},
+        (PREPARED_USE_MUTATION_IDS[3], {PREPARED_EXEC: _orchard_binding_reject_all}, {PREPARED_EXEC},
          ("preparedOrchardBindingUse",)),
-        (MUTATION_IDS[9], {PREPARED_EXEC: _sapling_spend_wrong_index}, {PREPARED_EXEC},
+        (PREPARED_USE_MUTATION_IDS[4], {PREPARED_EXEC: _sapling_spend_wrong_index}, {PREPARED_EXEC},
          ("preparedSaplingSpendUse", "preparedSaplingSpendMissingAuthorization")),
-        (MUTATION_IDS[10], {PREPARED_EXEC: _orchard_action_wrong_index}, {PREPARED_EXEC},
+        (PREPARED_USE_MUTATION_IDS[5], {PREPARED_EXEC: _orchard_action_wrong_index}, {PREPARED_EXEC},
          ("preparedOrchardActionUse", "preparedOrchardActionMissingAuthorization")),
+        (PREPARED_USE_MUTATION_IDS[6], {PREPARED_EXEC: _orchard_action_wrong_returned_span}, {PREPARED_EXEC},
+         ("preparedOrchardActionUse",)),
     )
 
 
@@ -235,15 +356,19 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
     use_guards = _guard_rows(witness_stdout, "uses", PREPARED_USE_GUARDS, "accepted")
     negative_guards = _guard_rows(witness_stdout, "refusals", PREPARED_USE_NEGATIVE_GUARDS,
                                   "missing-authorization")
+    context_guards = _guard_rows(witness_stdout, "context", CONTEXT_FIXTURES, CONTEXT_OUTCOMES)
     commands[-1].update(executions=len(aggregate_guards) + len(use_guards) + len(negative_guards) +
-                        len(CONTEXT_FIXTURES),
+                        len(context_guards),
                         fixtureIds=[*(row["id"] for row in aggregate_guards),
                                     *(row["id"] for row in use_guards),
-                                    *(row["id"] for row in negative_guards), *CONTEXT_FIXTURES],
+                                    *(row["id"] for row in negative_guards),
+                                    *(row["id"] for row in context_guards)],
                         observationLevel="component")
 
+    context_omission, context_omission_artifacts = _context_omission_experiment(lean, output, compiler, build)
     rows: list[dict] = []
     artifacts: list[dict] = [step[stream] for step in commands for stream in ("stdout", "stderr")]
+    artifacts.extend(context_omission_artifacts)
     for identifier, mutations, rebuild, checks in experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS,
                                          mutations, rebuild, checks, "prepared-public-path")
@@ -257,7 +382,8 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
             "prepared ZIP 244 compiler or fixed witness changed during execution")
     aggregate_ids = {row["id"] for row in aggregate_guards}
     use_mutations = [row for row in rows if row["id"] in PREPARED_USE_MUTATION_IDS]
-    return {"successes": aggregate_guards, "contextChecks": CONTEXT_FIXTURES, "useGuards": use_guards,
+    return {"successes": aggregate_guards, "contextChecks": context_guards,
+            "contextOmission": context_omission, "useGuards": use_guards,
             "useNegativeGuards": negative_guards, "useMutations": use_mutations,
             "aggregateUseOverlap": [row["id"] for row in use_guards if row["id"] in aggregate_ids],
             "mutations": rows, "witness": witness}, commands, artifacts

@@ -123,6 +123,24 @@ def RealShieldedUse (view : Zcash.Transaction.V5.View) : ShieldedUse → Prop
   | .orchardBinding =>
       ∃ tail, view.orchard.tail = some tail
 
+/-- The exact original span selected for one shielded authorization use.
+Spend and action forms retain their requested ordinal; bindings require their
+respective nonempty/present bundle. This is a locator relation only. -/
+def ShieldedAuthorizationAt (view : Zcash.Transaction.V5.View) (use : ShieldedUse)
+    (span : Span) : Prop :=
+  match use with
+  | .saplingSpend index =>
+      ∃ spend, view.sapling.spends[index]? = some spend ∧
+        view.sapling.spendAuthSigs[index]? = some span
+  | .saplingBinding =>
+      (view.sapling.spends ≠ [] ∨ view.sapling.outputs ≠ []) ∧
+        view.sapling.bindingSig = some span
+  | .orchardAction index =>
+      ∃ action tail, view.orchard.actions[index]? = some action ∧
+        view.orchard.tail = some tail ∧ tail.actionSigs[index]? = some span
+  | .orchardBinding =>
+      ∃ tail, view.orchard.tail = some tail ∧ tail.bindingSig = span
+
 /-- The whole ordered source result ties every DTO input to its same wire input
 and carries one resolved-output list in input order.  Parent UTXO fidelity is a
 separate visible premise: `SourceUtxoIndex` establishes lookup-key consistency,

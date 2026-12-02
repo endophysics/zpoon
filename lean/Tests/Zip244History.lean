@@ -614,6 +614,109 @@ private structure PreparedUseGuardResult where
   outcome : String
   passed : Bool
 
+private def preparedContextOutcome {α : Type} (result : Except Error α) : String :=
+  match result with
+  | .ok _ => "accepted"
+  | .error (.predecessor (.mismatch 0)) => "predecessor-mismatch-0"
+  | .error (.predecessor (.mismatch 1)) => "predecessor-mismatch-1"
+  | .error (.preparation (.rejected .prepare .missingUtxo)) => "preparation-missing-utxo"
+  | .error _ => "other-error"
+
+/-- Each prefix row evaluates one narrow endpoint outcome. The report is the
+only receipt consumed by the prepared-control host. -/
+private def alteredPredecessorOutputOutcome : String :=
+  match sourceBlock.transactions[1]?, alteredPredecessorBlock.transactions[1]? with
+  | some predecessor, some altered =>
+      if predecessor.outputs == [predecessorOutput] && altered.hash == predecessor.hash &&
+          altered.outputs == [historicalOutput 29 scriptSubstitution] then
+        preparedContextOutcome (preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState
+          alteredPredecessorBlock 1 2)
+      else "fixture-mismatch"
+  | _, _ => "fixture-mismatch"
+
+private def wrongPredecessorIdentityOutcome : String :=
+  match sourceBlock.transactions[1]?, wrongPredecessorIdBlock.transactions[1]? with
+  | some predecessor, some altered =>
+      if altered.hash == predecessor.hash + 1 && altered.outputs == predecessor.outputs then
+        preparedContextOutcome (preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState
+          wrongPredecessorIdBlock 1 2)
+      else "fixture-mismatch"
+  | _, _ => "fixture-mismatch"
+
+private def reorderedPrefixOutcome : String :=
+  match sourceBlock.transactions, reorderedPrefixBlock.transactions with
+  | coinbase :: predecessor :: selected :: [], first :: second :: reorderedSelected :: [] =>
+      if first.hash == predecessor.hash && second.hash == coinbase.hash && reorderedSelected.hash == selected.hash then
+        preparedContextOutcome (preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState
+          reorderedPrefixBlock 1 2)
+      else "fixture-mismatch"
+  | _, _ => "fixture-mismatch"
+
+/-- The selected V5 transaction occurs before its original predecessor, so
+preparation—not predecessor projection—must reach the real missing UTXO. -/
+private def forwardReferenceOutcome : String :=
+  preparedContextOutcome (preparedContextAtRaw legacyHash discriminatingHash forwardRaw fixtureState forwardBlock 1 1)
+
+private def mixedLegacyPrefix : ByteArray :=
+  ByteArray.mk #[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89, 1] ++
+    wireInput parentFirst.hash ++ ByteArray.mk #[1] ++ wireOutput 29 scriptB ++
+      fill 16 0 ++ ByteArray.mk #[0, 0, 0]
+
+private def mixedLegacyRaw : ByteArray :=
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ mixedLegacyPrefix ++ selectedRaw
+
+private def mixedLegacyExpected : Transaction := { created with
+  hash := (legacyHash (legacyHash mixedLegacyPrefix).val).toHash32
+  version := 4
+  versionGroupId := 0x892f2085
+  rawSize := mixedLegacyPrefix.size
+  inputs := [input parentFirst.hash]
+  consensusBranchId := none
+  authDigest := none }
+
+private def mixedLegacyPrefixOutcome (expected : Transaction) : String :=
+  match Zcash.Block.Supported.decodeExact ⟨mixedLegacyRaw, 0, mixedLegacyRaw.size⟩ with
+  | .error _ => "decode-error"
+  | .ok blockView =>
+    match blockView.transactions with
+    | _ :: (.v4 view) :: _ =>
+      match checkPredecessors legacyHash discriminatingHash 1 1 [.v4 view] [expected] with
+      | .ok _ => "accepted"
+      | .error (.mismatch 0) => "predecessor-mismatch-0"
+      | .error (.mismatch 1) => "predecessor-mismatch-1"
+      | .error _ => "other-error"
+    | _ => "fixture-mismatch"
+
+private def mixedLegacyDoubleShaOutcome : String :=
+  mixedLegacyPrefixOutcome mixedLegacyExpected
+
+private def mixedLegacyWrongDomainOutcome : String :=
+  mixedLegacyPrefixOutcome { mixedLegacyExpected with hash := (legacyHash mixedLegacyPrefix).toHash32 }
+
+private def checkedPredecessorOutput : Bool :=
+  alteredPredecessorOutputOutcome == "predecessor-mismatch-1"
+
+private def checkedPredecessorIdentity : Bool :=
+  wrongPredecessorIdentityOutcome == "predecessor-mismatch-1"
+
+private def checkedPredecessorOrder : Bool :=
+  reorderedPrefixOutcome == "predecessor-mismatch-0"
+
+private def checkedLegacyPrefixIdentity : Bool :=
+  mixedLegacyDoubleShaOutcome == "accepted"
+
+private def refusedLegacyPrefixWrongDomain : Bool :=
+  mixedLegacyWrongDomainOutcome == "predecessor-mismatch-1"
+
+#guard checkedPredecessorOutput
+#guard checkedPredecessorIdentity
+#guard checkedPredecessorOrder
+#guard checkedLegacyPrefixIdentity
+#guard refusedLegacyPrefixWrongDomain
+
+private def checkedContextResult (id expected outcome : String) : PreparedUseGuardResult :=
+  { id, expected, outcome, passed := outcome == expected }
+
 private def preparedSaplingSpendOutcome : String :=
   shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
     indexedSourceBlock 1 2 (.saplingSpend 1))
@@ -686,6 +789,20 @@ private def preparedUseNegativeGuardResults : List PreparedUseGuardResult := [
     expected := "missing-authorization", outcome := preparedOrchardBindingMissingAuthorizationOutcome,
     passed := preparedOrchardBindingMissingAuthorization }
 ]
+private def preparedContextGuardResults : List PreparedUseGuardResult := [
+  checkedContextResult "zip244-prepared-prefix-altered-output-refusal" "predecessor-mismatch-1"
+    alteredPredecessorOutputOutcome,
+  checkedContextResult "zip244-prepared-prefix-identity-refusal" "predecessor-mismatch-1"
+    wrongPredecessorIdentityOutcome,
+  checkedContextResult "zip244-prepared-prefix-reordered-refusal" "predecessor-mismatch-0"
+    reorderedPrefixOutcome,
+  checkedContextResult "zip244-prepared-prefix-forward-missing-utxo" "preparation-missing-utxo"
+    forwardReferenceOutcome,
+  checkedContextResult "zip244-mixed-legacy-prefix-double-sha" "accepted" mixedLegacyDoubleShaOutcome,
+  checkedContextResult "zip244-mixed-legacy-prefix-wrong-domain-refusal" "predecessor-mismatch-1"
+    mixedLegacyWrongDomainOutcome
+]
+
 
 private def preparedUseGuardResultJson (result : PreparedUseGuardResult) : String :=
   "{\"id\":\"" ++ result.id ++ "\",\"expected\":\"" ++ result.expected ++ "\",\"outcome\":\"" ++
@@ -697,61 +814,11 @@ private def preparedUseGuardResultsJson (results : List PreparedUseGuardResult) 
 private def preparedGuardReportJson : String :=
   "{\"aggregate\":[" ++ preparedUseGuardResultsJson preparedAggregateGuardResults ++ "],\"uses\":[" ++
     preparedUseGuardResultsJson preparedUseGuardResults ++ "],\"refusals\":[" ++
-      preparedUseGuardResultsJson preparedUseNegativeGuardResults ++ "]}"
+      preparedUseGuardResultsJson preparedUseNegativeGuardResults ++ "],\"context\":[" ++
+        preparedUseGuardResultsJson preparedContextGuardResults ++ "]}"
 
 #eval IO.println ("ZIP244_PREPARED_USE_GUARDS " ++ preparedGuardReportJson)
 
-/-- Prefix checks are executable refusals before preparation; the forward
-reference instead reaches preparation with original projections and fails
-because no earlier output exists. -/
-private def predecessorFidelityControls : Bool :=
-  match sourceBlock.transactions[1]? with
-  | some predecessor =>
-      predecessor.outputs == [predecessorOutput] &&
-        (match alteredPredecessorBlock.transactions[1]?,
-            preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState alteredPredecessorBlock 1 2 with
-          | some altered, .error (.predecessor (.mismatch 1)) =>
-              altered.hash == predecessor.hash &&
-                altered.outputs == [historicalOutput 29 scriptSubstitution]
-          | _, _ => false) &&
-        (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState wrongPredecessorIdBlock 1 2 with
-          | .error (.predecessor (.mismatch 1)) => true | _ => false) &&
-        (match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState reorderedPrefixBlock 1 2 with
-          | .error (.predecessor (.mismatch 0)) => true | _ => false) &&
-        (match preparedContextAtRaw legacyHash discriminatingHash forwardRaw fixtureState forwardBlock 1 1 with
-          | .error (.preparation (.rejected .prepare .missingUtxo)) => true | _ => false)
-  | none => false
-
-#guard predecessorFidelityControls
-
-/-- In a mixed frame, the pre-V5 predecessor uses two SHA applications to
-its selected original interval, not the enclosing block or the V5 domains. -/
-private def legacyPrefixControls : Bool :=
-  let legacy := ByteArray.mk #[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89, 1] ++
-    wireInput parentFirst.hash ++ ByteArray.mk #[1] ++ wireOutput 29 scriptB ++
-    fill 16 0 ++ ByteArray.mk #[0, 0, 0]
-  let raw := rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ legacy ++ selectedRaw
-  let expected : Transaction := { created with
-    hash := (legacyHash (legacyHash legacy).val).toHash32
-    version := 4
-    versionGroupId := 0x892f2085
-    rawSize := legacy.size
-    inputs := [input parentFirst.hash]
-    consensusBranchId := none
-    authDigest := none }
-  match Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ with
-  | .error _ => false
-  | .ok blockView =>
-    match blockView.transactions with
-    | _ :: (.v4 view) :: _ =>
-      (checkPredecessors legacyHash discriminatingHash 1 1 [.v4 view] [expected]).isOk &&
-      (match checkPredecessors legacyHash discriminatingHash 1 1 [.v4 view]
-        [{ expected with hash := (legacyHash legacy).toHash32 }] with
-      | .error (.mismatch 1) => true
-      | _ => false)
-    | _ => false
-
-#guard legacyPrefixControls
 
 /-- The public witness above covers ordinary shielded use with transparent
 inputs, output-only Sapling binding, Orchard action authorization, and the

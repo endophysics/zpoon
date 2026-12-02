@@ -19,7 +19,8 @@ import historical_v5_digests as historical
 import qualification
 import zip244_cases as fixed
 import zip244_inventory as inventory
-from zip244_observations import Lane
+import zip244_signed_values as signed
+from zip244_observations import Lane, binding, reconcile_plan
 
 
 class Zip244InventoryControls(unittest.TestCase):
@@ -171,6 +172,10 @@ class Zip244InventoryControls(unittest.TestCase):
         receipt = self.run_gate(fixture_patch=fixtures)
         self.assertEqual((receipt["gate"], receipt["status"]), ("v5-zip244-digests", "failed"))
         self.assertIn("frozen ZIP244 cell inventory differs", receipt["failure"])
+        progress = receipt["progress"]
+        self.assertEqual((progress["phase"], progress["lastEstablished"]), ("inventory", "generated"))
+        self.assertTrue(progress["generated"])
+        self.assertEqual((progress["lanes"], receipt["cases"]), ({}, []))
 
     def test_comparator_omission_fails_through_the_ordinary_gate_runner(self) -> None:
         receipt = self.run_gate(comparator_patch=lambda request, observed, expected: None)
@@ -193,7 +198,8 @@ class Zip244InventoryControls(unittest.TestCase):
         fixtures = fixed.qualification_cases(ROOT)
         removed = 0
         for case in fixtures:
-            if ("literal" not in case and case["family"] not in {"zip244-invalid-single", "zip244-signing-modes"}
+            if ("literal" not in case and case["family"] not in {"zip244-invalid-single", "zip244-signing-modes",
+                                                                "zip244-signed-previous-outputs"}
                     and case["native"]["expectation"] != "inapplicable"):
                 case["native"] = {"expectation": "inapplicable"}
                 removed += 1
@@ -217,7 +223,10 @@ class Zip244InventoryControls(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "native applicability"):
                     historical._native_requirement(suppressed, answer, typed)
             tested.add(identifier)
-        self.assertEqual(len(tested), 359)
+        required_signed = {case["id"] for case in self.cases if case["id"] in signed.SIGNED_VALUE_CASE_IDS
+                           and signed.native_policy_details(case, historical._reference(case)).applicable}
+        self.assertEqual(len(tested - required_signed), 359)
+        self.assertTrue(required_signed <= tested)
 
     def test_post_validation_cull_fails_before_subprocess_dispatch(self) -> None:
         requests = [case["request"] for case in self.cases
@@ -228,20 +237,81 @@ class Zip244InventoryControls(unittest.TestCase):
                 historical._jsonl(ROOT, Path(output), "lean-zip244-exact", ["unreached"],
                                   requests[:1], [], [], lane=lane)
             process.assert_not_called()
+        self.assertEqual(lane.progress()["counts"]["attempted"], 0)
+
+    def test_generated_lane_lineage_binds_jobs_source_context_and_exclusions(self) -> None:
+        cases = {case["id"]: case["request"] for case in self.cases}
+        shared = cases["zip244-mode-nonzero-sighash-all"]
+        raw_only = cases["zip244-hash-type-json-boolean"]
+        requests = [shared, raw_only]
+        generated = tuple(binding(request, "lean-staged") for request in requests)
+        applicable = {shared["id"]: True, raw_only["id"]: False}
+
+        def verify(lean, native, declared):
+            reconcile_plan(generated, [Lane("lean", "lean-staged", declared, lean)],
+                           Lane("zebra", "zebra-production", [shared["id"]], native), declared)
+
+        verify(requests, [shared], applicable)
+        for field in ("job", "sourceHex", "signing"):
+            altered = deepcopy(shared)
+            if field == "job":
+                altered["job"] += 1
+            elif field == "sourceHex":
+                altered["sourceHex"] = altered["sourceHex"][:-2] + (
+                    "01" if altered["sourceHex"][-2:] == "00" else "00")
+            else:
+                altered["signing"]["previousOutputs"][0]["value"] += 1
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "generated-to-Lean request bindings differ"):
+                    verify([altered, raw_only], [shared], applicable)
+                with self.assertRaisesRegex(ValueError, "generated-to-native request bindings or eligibility differ"):
+                    verify(requests, [altered], applicable)
+                lane = Lane("lean", "lean-staged", applicable, requests)
+                with self.assertRaisesRegex(ValueError, "dispatch differs.*substituted"):
+                    lane.check_dispatch([altered, raw_only])
+        with self.assertRaisesRegex(ValueError, "native eligibility does not cover all generated identities"):
+            verify(requests, [shared], {shared["id"]: True})
+        with self.assertRaisesRegex(ValueError, "generated-to-native request bindings or eligibility differ"):
+            verify(requests, requests, applicable)
+
+    def test_launched_failure_retains_raw_output_without_association(self) -> None:
+        request = next(case["request"] for case in self.cases if case["id"] == "zip244-literal-00-txid")
+        lane = Lane("exit-after-dispatch", "lean-staged", [request["id"]], [request])
+        with tempfile.TemporaryDirectory() as output:
+            commands, artifacts = [], []
+            with self.assertRaisesRegex(ValueError, "exited 7"):
+                historical._jsonl(ROOT, Path(output), lane.label,
+                                  [sys.executable, "-c", "print('{}'); raise SystemExit(7)"],
+                                  [request], commands, artifacts, lane=lane)
+            progress = lane.progress()
+            self.assertEqual(progress["lastEstablished"], "dispatched")
+            self.assertEqual(progress["rawOutput"], {"stdout": commands[0]["stdout"], "lines": 1})
+            self.assertEqual({name: progress["counts"][name] for name in
+                              ("attempted", "dispatched", "returned", "independentlyCompared")},
+                             {"attempted": 1, "dispatched": 1, "returned": 0, "independentlyCompared": 0})
 
     def test_native_response_omission_substitution_and_comparison_skip_are_distinct(self) -> None:
         cases = [case for case in self.cases if case["id"] in {
             "zip244-literal-00-txid", "zip244-literal-01-txid"}]
         requests = [case["request"] for case in cases]
-        lane = Lane("zebra-zip244", "zebra-production", (row["id"] for row in requests), requests)
-        lane.record_dispatch(requests)
+        def launched_lane() -> Lane:
+            lane = Lane("zebra-zip244", "zebra-production", (row["id"] for row in requests), requests)
+            lane.check_dispatch(requests)
+            lane.record_execution({"path": "unit-control.stdout.log"}, len(requests))
+            return lane
+
         expected = [historical._reference(case) for case in cases]
         responses = [{**{key: answer[key] for key in ("request", "status", "classification", "source", "digest")},
                       "provider": "zebra-production"} for answer in expected]
-        with self.assertRaisesRegex(ValueError, "returned observations differs.*zip244-literal-01-txid"):
-            lane.record_return(responses[:1])
-        with self.assertRaisesRegex(ValueError, "returned observations differs.*zip244-literal-01-txid"):
-            lane.record_return([responses[0], responses[0]])
+        for bad in (responses[:1], [responses[0], responses[0]]):
+            lane = launched_lane()
+            with self.assertRaisesRegex(ValueError, "returned observations.*applicable plan.*zip244-literal-01-txid"):
+                lane.record_return(bad)
+            progress = lane.progress()
+            self.assertEqual(progress["lastEstablished"], "partially-associated")
+            self.assertEqual((progress["counts"]["rawOutput"], progress["counts"]["returned"],
+                              progress["counts"]["independentlyCompared"]), (2, 1, 0))
+        lane = launched_lane()
         lane.record_return(responses)
         with self.assertRaisesRegex(ValueError, "comparator produced no comparison binding"):
             lane.record_comparison(None)
@@ -249,6 +319,9 @@ class Zip244InventoryControls(unittest.TestCase):
         lane.record_comparison(first)
         with self.assertRaisesRegex(ValueError, "omitted completed comparisons.*zip244-literal-01-txid"):
             lane.finish()
+        progress = lane.progress()
+        self.assertEqual(progress["lastEstablished"], "partially-compared")
+        self.assertEqual((progress["counts"]["returned"], progress["counts"]["independentlyCompared"]), (2, 1))
         second = historical.compare_native(requests[1], responses[1], expected[1], None)
         lane.record_comparison(second)
         result = lane.finish()
