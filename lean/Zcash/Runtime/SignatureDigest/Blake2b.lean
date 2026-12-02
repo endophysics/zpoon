@@ -18,6 +18,33 @@ def stageName : Stage → String
   | .saplingOutputs => "saplingOutputs"
   | .final => "final"
   | .primitive => "primitive"
+  | .v5Header => "v5Header"
+  | .v5Prevouts => "v5Prevouts"
+  | .v5Sequence => "v5Sequence"
+  | .v5Outputs => "v5Outputs"
+  | .v5Transparent => "v5Transparent"
+  | .v5SaplingSpendCompact => "v5SaplingSpendCompact"
+  | .v5SaplingSpendNoncompact => "v5SaplingSpendNoncompact"
+  | .v5SaplingSpends => "v5SaplingSpends"
+  | .v5SaplingOutputCompact => "v5SaplingOutputCompact"
+  | .v5SaplingOutputMemos => "v5SaplingOutputMemos"
+  | .v5SaplingOutputNoncompact => "v5SaplingOutputNoncompact"
+  | .v5SaplingOutputs => "v5SaplingOutputs"
+  | .v5Sapling => "v5Sapling"
+  | .v5OrchardCompact => "v5OrchardCompact"
+  | .v5OrchardMemos => "v5OrchardMemos"
+  | .v5OrchardNoncompact => "v5OrchardNoncompact"
+  | .v5Orchard => "v5Orchard"
+  | .v5TxId => "v5TxId"
+  | .v5AuthTransparent => "v5AuthTransparent"
+  | .v5AuthSapling => "v5AuthSapling"
+  | .v5AuthOrchard => "v5AuthOrchard"
+  | .v5Auth => "v5Auth"
+  | .v5Amounts => "v5Amounts"
+  | .v5ScriptPubKeys => "v5ScriptPubKeys"
+  | .v5SelectedInput => "v5SelectedInput"
+  | .v5TransparentSignature => "v5TransparentSignature"
+  | .v5Signature => "v5Signature"
 
 def parseStage (name : String) : Except String Stage := do
   let stage : Stage ← match name with
@@ -29,14 +56,45 @@ def parseStage (name : String) : Except String Stage := do
     | "saplingOutputs" => pure .saplingOutputs
     | "final" => pure .final
     | "primitive" => pure .primitive
+    | "v5Header" => pure .v5Header
+    | "v5Prevouts" => pure .v5Prevouts
+    | "v5Sequence" => pure .v5Sequence
+    | "v5Outputs" => pure .v5Outputs
+    | "v5Transparent" => pure .v5Transparent
+    | "v5SaplingSpendCompact" => pure .v5SaplingSpendCompact
+    | "v5SaplingSpendNoncompact" => pure .v5SaplingSpendNoncompact
+    | "v5SaplingSpends" => pure .v5SaplingSpends
+    | "v5SaplingOutputCompact" => pure .v5SaplingOutputCompact
+    | "v5SaplingOutputMemos" => pure .v5SaplingOutputMemos
+    | "v5SaplingOutputNoncompact" => pure .v5SaplingOutputNoncompact
+    | "v5SaplingOutputs" => pure .v5SaplingOutputs
+    | "v5Sapling" => pure .v5Sapling
+    | "v5OrchardCompact" => pure .v5OrchardCompact
+    | "v5OrchardMemos" => pure .v5OrchardMemos
+    | "v5OrchardNoncompact" => pure .v5OrchardNoncompact
+    | "v5Orchard" => pure .v5Orchard
+    | "v5TxId" => pure .v5TxId
+    | "v5AuthTransparent" => pure .v5AuthTransparent
+    | "v5AuthSapling" => pure .v5AuthSapling
+    | "v5AuthOrchard" => pure .v5AuthOrchard
+    | "v5Auth" => pure .v5Auth
+    | "v5Amounts" => pure .v5Amounts
+    | "v5ScriptPubKeys" => pure .v5ScriptPubKeys
+    | "v5SelectedInput" => pure .v5SelectedInput
+    | "v5TransparentSignature" => pure .v5TransparentSignature
+    | "v5Signature" => pure .v5Signature
     | _ => throw "unknown BLAKE2b stage"
   if stageName stage = name then pure stage else throw "noncanonical BLAKE2b stage"
 
-private def requestJson (request : Request) : Json := Json.mkObj [
-  ("job", toJson request.job), ("occurrence", toJson request.occurrence),
-  ("stage", toJson (stageName request.stage)), ("index", toJson request.index),
-  ("personalization", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.personalization.val)),
-  ("input", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.input))]
+private def requestJson (request : Request) : Json :=
+  let base := [
+    ("job", toJson request.job), ("occurrence", toJson request.occurrence),
+    ("stage", toJson (stageName request.stage)), ("index", toJson request.index),
+    ("personalization", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.personalization.val)),
+    ("input", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.input))]
+  Json.mkObj (match request.signingRequest with
+    | none => base
+    | some ordinal => ("request", toJson ordinal) :: base)
 
 private def decodePersonalization (json : Json) :
     Except String Zcash.Primitives.Blake2b256.Personalization := do
@@ -54,7 +112,10 @@ private def parseReply (value : Json) : Except String Reply := do
   let personalization ← decodePersonalization (← value.getObjVal? "personalization")
   let input ← Zcash.Runtime.LegacyIdentity.decodeHex (← value.getObjVal? "input")
   let digest ← Zcash.Runtime.LegacyIdentity.decodeHex (← value.getObjVal? "digest")
-  pure ⟨⟨job, occurrence, stage, index, personalization, input⟩, digest⟩
+  let signingRequest ← match value.getObjVal? "request" with
+    | .error _ => pure none
+    | .ok ordinal => some <$> ordinal.getNat?
+  pure ⟨⟨job, occurrence, stage, index, personalization, input, signingRequest⟩, digest⟩
 
 inductive TransportError where
   | processFailure
@@ -65,7 +126,8 @@ inductive TransportError where
 abbrev Transport := ExceptT TransportError IO
 
 private def requestInRange (request : Request) : Bool :=
-  request.job < 2 ^ 64 && request.occurrence < 2 ^ 64 && request.index < 2 ^ 64
+  request.job < 2 ^ 64 && request.occurrence < 2 ^ 64 && request.index < 2 ^ 64 &&
+    (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64))
 
 /-- One physical call records the exact request and returned JSON before any
 reply validation. Process and representation failures never become a digest. -/

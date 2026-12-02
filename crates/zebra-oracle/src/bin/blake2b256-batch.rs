@@ -2,8 +2,8 @@
 //!
 //! Stdin and stdout are each one JSON array. Each request binds its caller's
 //! `job` and source `occurrence`, semantic `stage`, selected `index`, exact
-//! 16-byte personalization, and input. Responses echo that complete identity
-//! and add a lowercase raw 32-byte digest.
+//! 16-byte personalization, input, and optional signing-request ordinal.
+//! Responses echo that complete identity and add a lowercase raw 32-byte digest.
 
 use std::{
     io::{self, Read, Write},
@@ -28,6 +28,33 @@ enum Stage {
     SaplingOutputs,
     Final,
     Primitive,
+    V5Header,
+    V5Prevouts,
+    V5Sequence,
+    V5Outputs,
+    V5Transparent,
+    V5SaplingSpendCompact,
+    V5SaplingSpendNoncompact,
+    V5SaplingSpends,
+    V5SaplingOutputCompact,
+    V5SaplingOutputMemos,
+    V5SaplingOutputNoncompact,
+    V5SaplingOutputs,
+    V5Sapling,
+    V5OrchardCompact,
+    V5OrchardMemos,
+    V5OrchardNoncompact,
+    V5Orchard,
+    V5TxId,
+    V5AuthTransparent,
+    V5AuthSapling,
+    V5AuthOrchard,
+    V5Auth,
+    V5Amounts,
+    V5ScriptPubKeys,
+    V5SelectedInput,
+    V5TransparentSignature,
+    V5Signature,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +64,7 @@ struct HashRequest {
     occurrence: u64,
     stage: Stage,
     index: u64,
+    request: Option<u64>,
     personalization: String,
     input: String,
 }
@@ -47,6 +75,8 @@ struct HashResponse {
     occurrence: u64,
     stage: Stage,
     index: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<u64>,
     personalization: String,
     input: String,
     digest: String,
@@ -114,6 +144,7 @@ fn hash_request(request: HashRequest) -> Result<HashResponse> {
         occurrence: request.occurrence,
         stage: request.stage,
         index: request.index,
+        request: request.request,
         personalization: request.personalization,
         input: request.input,
         digest: hex::encode(digest.as_bytes()),

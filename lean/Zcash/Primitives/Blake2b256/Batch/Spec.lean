@@ -13,10 +13,18 @@ inductive Stage where
   | primitive
   | saplingSpends
   | saplingOutputs
+  | v5Header | v5Prevouts | v5Sequence | v5Outputs | v5Transparent
+  | v5SaplingSpendCompact | v5SaplingSpendNoncompact | v5SaplingSpends
+  | v5SaplingOutputCompact | v5SaplingOutputMemos | v5SaplingOutputNoncompact | v5SaplingOutputs
+  | v5Sapling
+  | v5OrchardCompact | v5OrchardMemos | v5OrchardNoncompact | v5Orchard | v5TxId
+  | v5AuthTransparent | v5AuthSapling | v5AuthOrchard | v5Auth
+  | v5Amounts | v5ScriptPubKeys | v5SelectedInput | v5TransparentSignature | v5Signature
   deriving DecidableEq, Repr
 
 /-- An exact primitive request. `occurrence` identifies the source transaction
-within a caller's larger input, independently of the invocation `job`. -/
+within a caller's larger input independently of the invocation `job`.
+`signingRequest` distinguishes verification requests at the same input ordinal. -/
 structure Request where
   job : Nat
   occurrence : Nat
@@ -24,6 +32,7 @@ structure Request where
   index : Nat
   personalization : Personalization
   input : ByteArray
+  signingRequest : Option Nat := none
   deriving DecidableEq
 
 /-- The provider must echo the complete request. Raw output bytes are checked
