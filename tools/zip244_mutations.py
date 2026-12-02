@@ -221,7 +221,7 @@ def implementation_experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[
                 "sapling.spendProofs.map (·.extract view.bytes) ++\n    sapling.spendAuthSigs.map (·.extract view.bytes) ++",
                 "sapling.spendAuthSigs.map (·.extract view.bytes) ++\n    sapling.spendProofs.map (·.extract view.bytes) ++")),
             {AUTH_EXEC},
-            ("authorizationFieldsLiteral",),
+            ("authorizationFieldsLiteral", "saplingAuthorizationGroupingLiteral"),
         ),
         (
             IMPLEMENTATION_IDS[4],
