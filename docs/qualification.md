@@ -280,6 +280,11 @@ reserialization on their shared domain. Refusals, resource bounds, and
 observation-integrity controls are recorded separately from successful
 comparisons and compiled semantic mutations. No proving parameters are needed.
 
+The mixed-block lane requires V1, effective V2, V3, V4, and V5 coverage, including
+multiple distinct V5 transactions in one block. It compares each V5 view with
+an independent parse of that occurrence's original byte interval and rejects
+cross-occurrence substitutions even with the coordinates corrected.
+
 ### Pre-V5 transaction identity and transaction Merkle root
 
 `historical-legacy-identity` is a focused component lane over original

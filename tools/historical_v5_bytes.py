@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from observations import identity, source_closure
 from qualification import QualificationError, require, run_process
+from v5_cases import parse_v5
 
 
 Json = dict[str, Any]
@@ -331,6 +332,64 @@ def _block_request(case: Json) -> Json:
     return {"id": case["id"], "mode": "block", "bytes": raw.hex(), "start": 0, "limit": len(raw)}
 
 
+def _block_classification(wire: bytes) -> str:
+    if len(wire) < 4:
+        return "unsupported"
+    word = int.from_bytes(wire[:4], "little")
+    if word == 1:
+        return "v1"
+    if word == 5:
+        return "effective-v2"
+    if len(wire) < 8:
+        return "unsupported"
+    group = int.from_bytes(wire[4:8], "little")
+    return {
+        (0x80000003, 0x03C48270): "v3",
+        (0x80000004, 0x892F2085): "v4",
+        (0x80000005, 0x26A7270A): "v5",
+    }.get((word, group), "unsupported")
+
+
+def _block_v5_views(case: Json, records: list[Json], raw: bytes, identifier: str) -> dict[int, Json]:
+    provenance = case.get("provenance")
+    occurrences = case.get("v5Occurrences")
+    require(isinstance(provenance, dict) and isinstance(occurrences, list),
+            f"{identifier}: independent V5 occurrence provenance is absent")
+    _strict_equal(provenance.get("transactionRecords"), records,
+                  f"{identifier}.provenance.transactionRecords")
+    _strict_equal(provenance.get("v5Occurrences"), occurrences,
+                  f"{identifier}.provenance.v5Occurrences")
+    v5_records = {record["index"]: record for record in records if record["classification"] == "v5"}
+    require(v5_records and len(v5_records) == sum(record["classification"] == "v5" for record in records),
+            f"{identifier}: V5 occurrence indices are not unique")
+    views: dict[int, Json] = {}
+    for occurrence in occurrences:
+        require(isinstance(occurrence, dict) and set(occurrence) == {"index", "location", "wireHex", "source"},
+                f"{identifier}: independent V5 occurrence key set differs")
+        index = _typed_int(occurrence["index"], f"{identifier}: V5 occurrence index")
+        location = occurrence["location"]
+        wire_hex = _hex(occurrence["wireHex"], f"{identifier}: V5 occurrence wire bytes")
+        require(isinstance(location, list) and len(location) == 2 and all(type(value) is int for value in location),
+                f"{identifier}: V5 occurrence interval is not typed")
+        start, stop = location
+        record = v5_records.get(index)
+        require(record is not None and record["location"] == location and record["wireHex"] == wire_hex
+                and 0 <= start <= stop <= len(raw) and wire_hex == raw[start:stop].hex(),
+                f"{identifier}: V5 occurrence does not bind its original transaction interval")
+        source = occurrence["source"]
+        require(isinstance(source, dict), f"{identifier}: V5 occurrence source view is absent")
+        independent = parse_v5(raw, start, stop)
+        require((independent["start"], independent["limit"], independent["stop"],
+                 independent["source"]["location"], independent["source"]["wireHex"])
+                == (start, stop, stop, [start, stop], wire_hex),
+                f"{identifier}: independent V5 source view does not reconstruct the original occurrence")
+        _strict_equal(source, independent, f"{identifier}.provenance.v5Occurrences[{index}].source")
+        require(index not in views, f"{identifier}: duplicate independent V5 occurrence index")
+        views[index] = independent
+    require(set(views) == set(v5_records), f"{identifier}: V5 occurrence expectations differ from block records")
+    return views
+
+
 def _validate_block_batch(cases: list[Json], responses: list[Json]) -> list[Json]:
     require(len(responses) == len(cases), "Lean V5 block response count differs")
     expected_by_id = {case["id"]: case for case in cases}
@@ -347,26 +406,130 @@ def _validate_block_batch(cases: list[Json], responses: list[Json]) -> list[Json
         records = case.get("blockTransactions")
         require(isinstance(records, list) and records,
                 f"{identifier}: independent mixed-block transaction records are absent")
-        _strict_equal(case["provenance"].get("transactionRecords"), records,
-                      f"{identifier}.provenance.transactionRecords")
-        expected_transactions = []
+        checked_records = []
         for record in records:
             require(isinstance(record, dict) and set(record) == {"index", "classification", "location", "wireHex"},
                     f"{identifier}: independent block transaction record key set differs")
             index = _typed_int(record["index"], f"{identifier}: block transaction index")
+            classification = record["classification"]
             location = record["location"]
-            require(isinstance(location, list) and len(location) == 2
-                    and all(type(value) is int for value in location) and 0 <= location[0] <= location[1] <= len(raw)
-                    and record["wireHex"] == raw[location[0]:location[1]].hex(),
+            wire_hex = _hex(record["wireHex"], f"{identifier}: block transaction wire bytes")
+            require(type(classification) is str and isinstance(location, list) and len(location) == 2
+                    and all(type(value) is int for value in location),
+                    f"{identifier}: independent block transaction receipt is not typed")
+            start, stop = location
+            wire = raw[start:stop] if 0 <= start <= stop <= len(raw) else b""
+            require(0 <= start <= stop <= len(raw) and wire_hex == wire.hex()
+                    and classification == _block_classification(wire),
                     f"{identifier}: independent block transaction receipt differs")
-            expected_transactions.append({**record, "v5": case["expected"]["source"]
-                                          if record["classification"] == "v5" else None})
-            require(index == len(expected_transactions) - 1, f"{identifier}: block transaction indices are not ordered")
+            require(index == len(checked_records), f"{identifier}: block transaction indices are not ordered")
+            checked_records.append(record)
+        v5_views = _block_v5_views(case, checked_records, raw, identifier)
+        expected_transactions = [
+            {**record, "v5": v5_views.get(record["index"])}
+            for record in checked_records
+        ]
         expected = {"id": identifier, "status": "ok", "start": 0, "limit": len(raw), "stop": len(raw),
                     "serialized": raw.hex(), "view": {"transactions": expected_transactions}}
         _strict_equal(response, expected, f"{identifier}.block")
     require(seen == set(expected_by_id), "Lean V5 block response IDs differ")
     return responses
+
+
+def _rebase_v5_view(view: Json, target: Json) -> None:
+    source_start, source_limit, source_stop = (_typed_int(view[key], f"V5 source {key}")
+                                               for key in ("start", "limit", "stop"))
+    target_start, target_limit, target_stop = (_typed_int(target[key], f"V5 target {key}")
+                                               for key in ("start", "limit", "stop"))
+    require(source_stop - source_start == target_stop - target_start and source_limit - source_start
+            == target_limit - target_start, "V5 payload coordinate control requires equal source widths")
+    delta = target_start - source_start
+
+    def rebase(value: object) -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                if key == "location":
+                    require(isinstance(nested, list) and len(nested) == 2
+                            and all(type(item) is int for item in nested),
+                            "V5 payload coordinate control found an untyped location")
+                    value[key] = [nested[0] + delta, nested[1] + delta]
+                else:
+                    rebase(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                rebase(nested)
+
+    rebase(view)
+    view.update({"start": target_start, "limit": target_limit, "stop": target_stop})
+
+
+def _block_association_controls(cases: list[Json], observations: list[Json]) -> list[Json]:
+    """Run declared cross-occurrence poisons against accepted block observations."""
+    _validate_block_batch(cases, observations)
+    by_id = {observation["id"]: observation for observation in observations}
+    checked = []
+    supported = {
+        "v5-occurrence-copied-view",
+        "v5-occurrence-substituted-payload-corrected-coordinates",
+        "v5-occurrence-swapped-views",
+        "v5-occurrence-missing-index",
+        "v5-occurrence-duplicated-index",
+        "v5-occurrence-enclosing-raw-byte",
+    }
+    for case in cases:
+        declarations = case.get("blockControls")
+        require(isinstance(declarations, list), f"{case['id']}: block comparator controls are absent")
+        if not declarations:
+            continue
+        require(all(isinstance(control, dict) and set(control) == {"id", "outcome"}
+                    and control.get("id") in supported and control.get("outcome") == "comparisonMismatch"
+                    for control in declarations),
+                f"{case['id']}: block comparator control declaration differs")
+        observed = by_id[case["id"]]
+        transactions = observed["view"]["transactions"]
+        positions = {transaction["index"]: position for position, transaction in enumerate(transactions)}
+        v5_indices = [record["index"] for record in case["blockTransactions"]
+                      if record["classification"] == "v5"]
+        require(len(v5_indices) >= 2 and all(index in positions for index in v5_indices),
+                f"{case['id']}: block comparator controls lack V5 occurrences")
+        left_index, right_index = v5_indices[:2]
+        left_position, right_position = positions[left_index], positions[right_index]
+        require(transactions[left_position]["v5"] != transactions[right_position]["v5"],
+                f"{case['id']}: block comparator controls need distinguishable V5 views")
+
+        def record(identifier: str, mutate: Callable[[Json], None]) -> None:
+            changed = deepcopy(observed)
+            mutate(changed)
+            checked.append({"id": identifier, "case": case["id"], "outcome": "comparisonMismatch",
+                            "diagnostic": _expect_refusal(
+                                lambda: _validate_block_batch([case], [changed]), identifier)})
+
+        for control in declarations:
+            identifier = control["id"]
+            if identifier == "v5-occurrence-copied-view":
+                record(identifier, lambda changed: changed["view"]["transactions"][right_position].__setitem__(
+                    "v5", deepcopy(changed["view"]["transactions"][left_position]["v5"])))
+            elif identifier == "v5-occurrence-substituted-payload-corrected-coordinates":
+                def substitute_payload(changed: Json) -> None:
+                    replacement = deepcopy(changed["view"]["transactions"][left_position]["v5"])
+                    _rebase_v5_view(replacement, changed["view"]["transactions"][right_position]["v5"])
+                    changed["view"]["transactions"][right_position]["v5"] = replacement
+                record(identifier, substitute_payload)
+            elif identifier == "v5-occurrence-swapped-views":
+                def swap_views(changed: Json) -> None:
+                    left = changed["view"]["transactions"][left_position]
+                    right = changed["view"]["transactions"][right_position]
+                    left["v5"], right["v5"] = right["v5"], left["v5"]
+                record(identifier, swap_views)
+            elif identifier == "v5-occurrence-missing-index":
+                record(identifier, lambda changed: changed["view"]["transactions"].pop(right_position))
+            elif identifier == "v5-occurrence-duplicated-index":
+                record(identifier, lambda changed: changed["view"]["transactions"][right_position].__setitem__(
+                    "index", left_index))
+            else:
+                record(identifier, lambda changed: changed.__setitem__(
+                    "serialized", ("0" if changed["serialized"][0] != "0" else "1") + changed["serialized"][1:]))
+    return checked
 
 
 def _native_expected_fields(projection: Json) -> Json:
@@ -602,12 +765,35 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     _validate_dispatch_batch(dispatch_cases, dispatch)
 
     mixed = [case for case in fixtures if case["family"] == "mixed-format-framing"]
-    require(any(record["classification"] == "v4" for case in mixed for record in case.get("blockTransactions", []))
-            and {case["provenance"]["v5Index"] for case in mixed} >= {0, 1, 2},
-            "V5 mixed-block corpus lacks the required V4/V5 framing or V5 position coverage")
+    required_block_controls = {
+        "v5-occurrence-copied-view", "v5-occurrence-substituted-payload-corrected-coordinates",
+        "v5-occurrence-swapped-views", "v5-occurrence-missing-index",
+        "v5-occurrence-duplicated-index", "v5-occurrence-enclosing-raw-byte",
+    }
+    multi_v5 = [case for case in mixed if len(case.get("v5Occurrences", [])) >= 2]
+    classifications = {record["classification"] for case in mixed for record in case.get("blockTransactions", [])}
+    declared_block_controls = {
+        control["id"] for case in multi_v5 for control in case.get("blockControls", [])
+        if isinstance(control, dict) and control.get("outcome") == "comparisonMismatch"
+    }
+    require(multi_v5 and {"v1", "effective-v2", "v3", "v4", "v5"} <= classifications
+            and any(record["classification"] == "v4" for case in mixed for record in case["blockTransactions"])
+            and {case["provenance"]["v5Index"] for case in mixed} >= {0, 1, 2}
+            and required_block_controls <= declared_block_controls,
+            "V5 mixed-block corpus lacks required neighbor, multiple-occurrence, or comparator control coverage")
     block_responses = _run_batch(root, output, "lean-v5-mixed-blocks", [str(worker)],
                                  [_block_request(case) for case in mixed], commands, artifacts)
     _validate_block_batch(mixed, block_responses)
+    mixed_controls = _block_association_controls(mixed, block_responses)
+    require(required_block_controls <= {control["id"] for control in mixed_controls},
+            "V5 mixed-block comparator omitted a required cross-occurrence control")
+    mixed_coverage = [
+        {"case": case["id"], "classifications": [record["classification"] for record in case["blockTransactions"]],
+         "v5Occurrences": [{"index": occurrence["index"], "location": occurrence["location"],
+                            "wireHex": occurrence["wireHex"]} for occurrence in case["v5Occurrences"]],
+         "controls": [control["id"] for control in case["blockControls"]]}
+        for case in mixed
+    ]
     families["v5-lean-source-records"] += len(mixed)
 
     native_cases = [case for case in fixtures if isinstance(case.get("native"), dict)]
@@ -636,6 +822,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     controls = _integrity_controls(rich, rich_response, prefix_cases, prefix_responses)
     controls.extend(_native_integrity_controls(native_positive, native_positive_response))
     controls.extend(_association_controls(prefix_cases, prefix_responses))
+    controls.extend(mixed_controls)
     controls.extend(_binding_integrity_controls(root, worker, worker_id, before_source))
     families["v5-comparison-integrity"] += len(controls)
 
@@ -686,6 +873,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         "boundInputs": frozen, "executables": [worker_id, zebra_id, sha_id, identity_id],
         "families": families, "lean": {"prefix": prefix_responses, "exact": exact_responses,
                                        "mixedBlocks": block_responses, "dispatch": dispatch},
+        "mixedBlockCoverage": mixed_coverage,
         "native": native, "identity": identities, "comparisonControls": controls, "mutations": mutation_rows,
     })
     artifacts.append(identity(comparison))

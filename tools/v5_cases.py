@@ -23,6 +23,8 @@ V6_VERSION_WORD = 0x80000006
 V6_GROUP_ID = 0xD884B698
 V4_VERSION_WORD = 0x80000004
 V4_GROUP_ID = 0x892F2085
+V3_VERSION_WORD = 0x80000003
+V3_GROUP_ID = 0x03C48270
 ZEBRA_PIN = "534549fe6b4c851b4785515fd03380cbea9e1a23"
 ZCASH_PRIMITIVES_VERSION = "0.31.0"
 
@@ -489,6 +491,12 @@ def _v4_empty(lock_time: int, expiry_height: int) -> bytes:
             + _compact(0) + _compact(0) + _compact(0))
 
 
+def _v3_empty(lock_time: int, expiry_height: int) -> bytes:
+    return (V3_VERSION_WORD.to_bytes(4, "little") + V3_GROUP_ID.to_bytes(4, "little")
+            + _compact(0) + _compact(0) + lock_time.to_bytes(4, "little")
+            + expiry_height.to_bytes(4, "little") + _compact(0))
+
+
 def _block_header_and_transactions(block: bytes) -> tuple[bytes, int, list[tuple[int, int]]]:
     """Locate V5 transaction occurrences in a pinned all-V5 vector block."""
     if len(block) < 140:
@@ -714,7 +722,7 @@ def _synthetic_provenance(kind: str, samples: Json, **extra: Any) -> Json:
 
 
 def _mixed_case(identifier: str, header: bytes, transactions: list[bytes], v5_index: int,
-                provenance: Json) -> Json:
+                provenance: Json, *, comparison_controls: bool = False) -> Json:
     if not 0 <= v5_index < len(transactions):
         _fail("mixed framing V5 index is outside the transaction list")
     count_wire = _compact(len(transactions))
@@ -726,6 +734,7 @@ def _mixed_case(identifier: str, header: bytes, transactions: list[bytes], v5_in
         classification = {
             1: "v1",
             5: "effective-v2",
+            V3_VERSION_WORD: "v3",
             V4_VERSION_WORD: "v4",
             V5_VERSION_WORD: "v5",
         }.get(word, "unsupported")
@@ -734,13 +743,43 @@ def _mixed_case(identifier: str, header: bytes, transactions: list[bytes], v5_in
         offset += len(wire)
     if records[v5_index]["classification"] != "v5":
         _fail("mixed framing focus does not contain a V5 transaction")
+    v5_occurrences = []
+    for record in records:
+        if record["classification"] != "v5":
+            continue
+        start, stop = record["location"]
+        source = parse_v5(block, start, stop)
+        if (source["start"], source["limit"], source["stop"], source["source"]["location"],
+                source["source"]["wireHex"]) != (start, stop, stop, _span(start, stop), record["wireHex"]):
+            _fail("mixed framing V5 occurrence does not reconstruct its original interval")
+        v5_occurrences.append({"index": record["index"], "location": _span(start, stop),
+                               "wireHex": record["wireHex"], "source": source})
+    if not v5_occurrences:
+        _fail("mixed framing block has no V5 occurrence")
+    block_controls = []
+    if comparison_controls:
+        if len(v5_occurrences) < 2:
+            _fail("multiple-V5 comparator controls require two V5 occurrences")
+        block_controls = [
+            {"id": "v5-occurrence-copied-view", "outcome": "comparisonMismatch"},
+            {"id": "v5-occurrence-substituted-payload-corrected-coordinates", "outcome": "comparisonMismatch"},
+            {"id": "v5-occurrence-swapped-views", "outcome": "comparisonMismatch"},
+            {"id": "v5-occurrence-missing-index", "outcome": "comparisonMismatch"},
+            {"id": "v5-occurrence-duplicated-index", "outcome": "comparisonMismatch"},
+            {"id": "v5-occurrence-enclosing-raw-byte", "outcome": "comparisonMismatch"},
+        ]
     start, limit = records[v5_index]["location"]
     case = _case(identifier, "mixed-format-framing", block, start, limit, classification="prefix",
                  provenance={**provenance, "transactionCount": len(transactions), "v5Index": v5_index,
+                             "v5Indices": [item["index"] for item in v5_occurrences],
                              "v5Location": _span(start, limit),
                              "followingTransaction": v5_index + 1 < len(transactions),
-                             "transactionRecords": records}, native=None)
+                             "transactionRecords": records, "v5Occurrences": v5_occurrences,
+                             "blockControls": block_controls},
+                 native=None)
     case["blockTransactions"] = records
+    case["v5Occurrences"] = v5_occurrences
+    case["blockControls"] = block_controls
     if v5_index + 1 < len(records):
         case["negativeRecords"].append(_mutated_control(
             case["expected"]["source"], "following-transaction-consumed",
@@ -821,7 +860,43 @@ def _validate_cases(rows: list[Json]) -> None:
     }
     if not required_controls <= controls:
         _fail(f"fixture corpus lacks source-association/layout controls: {sorted(required_controls - controls)}")
-
+    mixed = [item for item in accepted if item["family"] == "mixed-format-framing"]
+    multi_v5 = [item for item in mixed if len(item.get("v5Occurrences", [])) >= 2]
+    required_block_controls = {
+        "v5-occurrence-copied-view", "v5-occurrence-substituted-payload-corrected-coordinates",
+        "v5-occurrence-swapped-views", "v5-occurrence-missing-index",
+        "v5-occurrence-duplicated-index", "v5-occurrence-enclosing-raw-byte",
+    }
+    if not multi_v5:
+        _fail("mixed framing corpus lacks a multiple-V5 occurrence case")
+    mixed_classifications = {
+        record["classification"] for item in mixed for record in item.get("blockTransactions", [])
+    }
+    if not {"v1", "effective-v2", "v3", "v4", "v5"} <= mixed_classifications:
+        _fail("mixed framing corpus lacks explicit V1/effective-V2/V3/V4/V5 neighbors")
+    scenarios = {item["provenance"].get("scenario") for item in multi_v5}
+    if not {"minimal-two-empty-v5-distinct-scalars", "rich-v3-neighbor-distinct-v5-shapes"} <= scenarios:
+        _fail("mixed framing corpus lacks minimal or rich multiple-V5 coverage")
+    for item in multi_v5:
+        occurrences = item.get("v5Occurrences")
+        if not (isinstance(occurrences, list) and all(
+                isinstance(occurrence, dict)
+                and set(occurrence) == {"index", "location", "wireHex", "source"}
+                and type(occurrence["index"]) is int
+                and isinstance(occurrence["location"], list) and len(occurrence["location"]) == 2
+                and all(type(value) is int for value in occurrence["location"])
+                and isinstance(occurrence["wireHex"], str)
+                and isinstance(occurrence["source"], dict)
+                for occurrence in occurrences)):
+            _fail(f"{item['id']}: multiple-V5 source occurrences are malformed")
+        if item["provenance"].get("v5Occurrences") != occurrences:
+            _fail(f"{item['id']}: multiple-V5 provenance differs from source occurrences")
+    declared_block_controls = {
+        control["id"] for item in multi_v5 for control in item.get("blockControls", [])
+        if isinstance(control, dict) and control.get("outcome") == "comparisonMismatch"
+    }
+    if not required_block_controls <= declared_block_controls:
+        _fail("mixed framing corpus lacks required V5 cross-occurrence comparator controls")
     budget_cases = [item for item in accepted if item["family"] == "budget"]
     if [item["expected"]["budget"]["outcome"] for item in budget_cases] != ["accepted", "resource-refused"]:
         _fail("fixture corpus lacks ordered source-fitting and insufficient budget controls")
@@ -1218,6 +1293,12 @@ def cases(root: Path) -> list[Json]:
     # The unchanged V5 literal above is its independent negative control: its source
     # order has both effect vectors before all proof/signature arrays.
 
+    minimal_v5_first = _v5_bytes(branch_id=branch, lock_time=7, expiry_height=0,
+                                  inputs=[], outputs=[], spends=[], sapling_outputs=[])
+    minimal_v5_second = _v5_bytes(branch_id=branch, lock_time=8, expiry_height=0,
+                                   inputs=[], outputs=[], spends=[], sapling_outputs=[])
+    if len(minimal_v5_first) != 25 or len(minimal_v5_second) != 25:
+        _fail("minimal multiple-V5 scalar witnesses are not 25 bytes")
     mixed_cases = [
         _mixed_case("v5-mixed-v5-first", main["header"], [combined, _legacy_v1_empty(1), _effective_v2_empty(5, 2)], 0,
                     _synthetic_provenance("synthetic-mixed-block", samples, legacyAliases=[1, 5])),
@@ -1228,6 +1309,20 @@ def cases(root: Path) -> list[Json]:
         _mixed_case("v5-mixed-v4-v5-effective-v2", main["header"],
                     [_v4_empty(0x01020304, 0x05060708), combined, _effective_v2_empty(5, 2)], 1,
                     _synthetic_provenance("synthetic-mixed-block", samples, legacyAliases=[5], includesV4=True)),
+        _mixed_case("v5-mixed-two-empty-v5-distinct-scalars", main["header"],
+                    [minimal_v5_first, minimal_v5_second], 0,
+                    _synthetic_provenance("synthetic-mixed-block", samples,
+                                          scenario="minimal-two-empty-v5-distinct-scalars",
+                                          v5LockTimes=[7, 8], v5OccurrenceCount=2),
+                    comparison_controls=True),
+        _mixed_case("v5-mixed-v1-effective-v2-v3-v4-two-v5", main["header"], [
+                    _legacy_v1_empty(1), _effective_v2_empty(5, 2), _v3_empty(3, 4), combined,
+                    _v4_empty(0x01020304, 0x05060708), orchard_only], 3,
+                    _synthetic_provenance("synthetic-mixed-block", samples,
+                                          scenario="rich-v3-neighbor-distinct-v5-shapes",
+                                          legacyAliases=[1, 5], includesV3=True, includesV4=True,
+                                          v5BundleShapes=["transparent-sapling-orchard", "orchard-only"],
+                                          v5OccurrenceCount=2)),
     ]
 
     rows = [*original_cases, *presence_cases, *indexing_cases, *proof_cases, *scalar_cases, *framing_cases,
