@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import struct
 from typing import Any
 
 from historical_v5_bytes import _dump, _expect_refusal, _strict_equal, _strict_load
+from integrity import read_contract
 from observations import identity, source_closure
 from qualification import require, run_process, run_unittest_controls
 import v5_cases
@@ -19,6 +21,7 @@ import zip244_inventory as inventory
 import zip244_reference as reference
 import zip244_transport_controls as transport
 from zip244_fault_backend import FAULTS
+from zip244_observations import Binding, Lane, binding
 
 Json = dict[str, Any]
 GATE = "v5-zip244-digests"
@@ -26,17 +29,31 @@ TARGET = "historical_v5_digest_probe"
 FAMILIES = {
     "zip244-frozen-literals", "zip244-effect-tree", "zip244-authorization-tree", "zip244-signing-modes",
     "zip244-invalid-context", "zip244-source-occurrence", "zip244-branch-format", "zip244-previous-outputs",
-    "zip244-shielded-use-sites", "zip244-context-binding", "zip244-staged-transport",
+    "zip244-shielded-source-shapes", "zip244-context-binding", "zip244-staged-transport",
     "zip244-native-shared-domain", "zip244-native-refusals", "zip244-implementation-mutations",
     "zip244-coupled-mutations", "zip244-inventory-controls", "zip244-noncanonical-compact",
+    "zip244-native-comparator-controls",
     "zip244-prepared-success", "zip244-prepared-mutations", "zip244-probe-admission",
+    "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals", "zip244-prepared-shielded-mutations",
 }
 SCOPE = ("V5 original effects, authorization fields and explicit signing context; independent messages, "
          "compiled Lean primitive calls and production Zebra final digests; not Script or consensus admission")
-CONTEXT_CODES = {
-    "undefined-hash-type": "hash-type", "hash-type-width": "hash-type",
-    "single-missing-output": "single-output", "previous-output-count": "context-length",
-    "previous-output-value": "previous-output-value", "input-index": "input-index",
+# The reference decodes the complete bounded V5 source before checking these
+# contextual prerequisites. Only the reviewed reference/interface pairs are
+# admissible; neither a source nor an operational error can stand in for one.
+_LEAN_REFUSALS = {
+    ("context", "undefined-hash-type"): ("context", "hash-type"),
+    ("context", "hash-type-width"): ("context", "hash-type"),
+    ("context", "single-missing-output"): ("context", "single-output"),
+    ("context", "previous-output-count"): ("context", "context-length"),
+    ("context", "input-index"): ("context", "input-index"),
+    ("context", "previous-output-value"): ("context", "previous-output-value"),
+    # The probe uses one error for both dummy-input and no-input targets.
+    ("context", "transparent-target"): ("context", "coinbase-target"),
+    # The exact reader reports source framing errors at its wire boundary.
+    ("source", "noncanonical-compact"): ("wire", "malformed"),
+    ("source", "not-v5"): ("wire", "not-v5"),
+    ("wire", "trailing-bytes"): ("wire", "trailing-bytes"),
 }
 
 
@@ -44,6 +61,7 @@ def input_identities(root: Path, assets: Path | None, archives: Path | None) -> 
     del assets, archives
     pin = fixed.pin_metadata()
     paths = (pin["path"], "Cargo.lock", "vendor/zebra/Cargo.lock", "requirements/vendor-zebra.json",
+             "requirements/current-contract.json",
              "atlas/source/zcash-zips-source/zips/zip-0244.rst", "atlas/source/zcash-zips-source/zips/zip-0225.rst",
              "atlas/source/zcash-zips-source/protocol/protocol.tex", "crates/offline-native/tests/nu63_digest_vectors.rs")
     found = [identity(root / path) for path in paths]
@@ -51,7 +69,12 @@ def input_identities(root: Path, assets: Path | None, archives: Path | None) -> 
     return found
 
 
+def _reject_fixture_refusal_override(case: Json) -> None:
+    require("leanRefusal" not in case, f"{case['id']}: fixture cannot set a Lean refusal")
+
+
 def _reference(case: Json) -> Json | tuple[str, str]:
+    _reject_fixture_refusal_override(case)
     request = case["request"]
     try:
         answer = reference.evaluate(request)
@@ -59,7 +82,9 @@ def _reference(case: Json) -> Json | tuple[str, str]:
         declared = case.get("expectedRefusal")
         require(isinstance(declared, dict), f"{case['id']}: reference refused a declared raw success: {refusal}")
         _strict_equal({"kind": refusal.kind, "code": refusal.code}, declared, f"{case['id']}.reference-refusal")
-        return case.get("leanRefusal", (refusal.kind, CONTEXT_CODES.get(refusal.code, refusal.code)))
+        key = (refusal.kind, refusal.code)
+        require(key in _LEAN_REFUSALS, f"{case['id']}: no reviewed Lean refusal for {key}")
+        return _LEAN_REFUSALS[key]
     require("expectedRefusal" not in case, f"{case['id']}: reference accepted a declared refusal")
     if metadata := case.get("expected"):
         _strict_equal({"classification": answer["classification"], "digest": answer["digest"],
@@ -105,7 +130,7 @@ def _refused(request: Json, provider: str, reason: tuple[str, str]) -> Json:
     return {"request": request, "provider": provider, "status": "refused", "kind": reason[0], "code": reason[1]}
 
 
-def compare_lean(request: Json, observed: Json, expected: Json | tuple[str, str]) -> None:
+def compare_lean(request: Json, observed: Json, expected: Json | tuple[str, str]) -> Binding:
     if isinstance(expected, tuple):
         required = {**_refused(request, "lean-staged", expected), "layers": []}
     else:
@@ -115,40 +140,114 @@ def compare_lean(request: Json, observed: Json, expected: Json | tuple[str, str]
                     **{key: expected[key] for key in ("request", "status", "classification", "source", "digest")},
                     "provider": "lean-staged"}
     _strict_equal(observed, required, f"{request['id']}.lean")
+    return binding(request, "lean-staged")
 
 
-def compare_native(case: Json, observed: Json, expected: Json | tuple[str, str]) -> None:
-    request, native = case["request"], case["native"]
+@dataclass(frozen=True)
+class NativeRequirement:
+    applicable: bool
+    refusal: tuple[str, str] | None
+    basis: str
+
+
+_EXTRA_SHARED = {"outputs-only-id", "outputs-only-shielded", "nu5-empty-id", "nu62-empty-id"}
+_SHARED_SIGNING = {"zip244-previous-script-compact-252", "zip244-previous-script-compact-253",
+                   "zip244-p2sh-outer-scriptpubkey"}
+
+
+def _native_requirement(case: Json, expected: Json | tuple[str, str], typed: dict[str, Json]) -> NativeRequirement:
+    identifier, request = case["id"], case["request"]
+    refusal = None
+    declaration: Json = {"expectation": "inapplicable"}
+    basis = "raw-only witness; no production API comparison is claimed"
+    if identifier in typed:
+        # The independent registry pins the bounded authored source and the
+        # Zebra predicate for each of these reader-domain witnesses.
+        declaration = typed[identifier]
+        require(isinstance(expected, dict), f"{identifier}: native reader witness did not decode as raw V5")
+        basis = declaration["predicate"]
+        if declaration["expectation"] == "refused":
+            refusal = ("typed-reader", "rejected")
+    elif identifier in _EXTRA_SHARED:
+        declaration = {"expectation": "success"}
+        basis = "reviewed original V5 presence or known-branch control"
+    elif ((isinstance(expected, dict) and identifier.startswith("zip244-literal-")) or
+          identifier.startswith("zip244-mode-nonzero-") or identifier in _SHARED_SIGNING):
+        declaration = {"expectation": "success", "kind": "zebra-production"}
+        basis = "pinned digest or reviewed signing-context witness on a typed source"
+    elif expected == ("wire", "trailing-bytes"):
+        refusal = ("source-fidelity", "trailing-bytes")
+        declaration = {"expectation": "refused", "kind": refusal[0], "code": refusal[1]}
+        basis = "bounded interval exceeds the independently decoded V5 stop"
+    elif isinstance(expected, tuple) and expected[0] == "context":
+        # The reference code was checked against independent evaluation.
+        # The actual JSON types determine Zebra typed request eligibility.
+        reference_code = case["expectedRefusal"]["code"]
+        signing = request["signing"]
+        if reference_code == "hash-type-width" and type(signing["hashType"]) is not int:
+            declaration["predicate"] = "JSON lexical/type edge"
+            basis = "boolean or fractional tag cannot be decoded as a Zebra integer"
+        elif reference_code == "input-index" and type(signing["inputIndex"]) is not int:
+            declaration["predicate"] = "JSON boolean is not an integer"
+            basis = "boolean index cannot be decoded as a Zebra integer"
+        elif reference_code in {"undefined-hash-type", "hash-type-width", "single-missing-output",
+                                "previous-output-count", "input-index", "transparent-target"}:
+            code = expected[1]
+            if reference_code == "transparent-target":
+                source = reference.parse(bytes.fromhex(request["sourceHex"]), request["start"], request["limit"])
+                code = "coinbase-target" if reference.classification(source) == "coinbase" else "signing-context"
+                reference_code = code
+            refusal = ("observer-precondition", code)
+            declaration = {"expectation": "refused", "kind": refusal[0], "code": reference_code}
+            basis = "well-formed bounded V5 source and typed request; intended observer guard"
+    elif identifier.startswith("mixed-"):
+        basis = "the native API consumes a transaction interval, not the original block occurrence"
+    elif expected in (("wire", "malformed"), ("wire", "not-v5")):
+        basis = "reviewed raw wire refusal; no typed V5 comparison is claimed"
+    _strict_equal(case.get("native"), declaration, f"{identifier}.native applicability")
+    return NativeRequirement(declaration["expectation"] != "inapplicable", refusal, basis)
+
+
+def _native_success(expected: Json) -> Json:
+    return {**{key: expected[key] for key in ("request", "status", "classification", "source", "digest")},
+            "provider": "zebra-production"}
+
+
+def compare_native(request: Json, observed: Json, expected: Json | tuple[str, str],
+                   refusal: tuple[str, str] | None) -> Binding:
     provider = "zebra-production"
-    if native["expectation"] == "success":
-        require(isinstance(expected, dict), f"{case['id']}: native success lies outside its raw domain")
-        required = {key: expected[key] for key in ("request", "status", "classification", "source", "digest")}
-        required["provider"] = provider
-    elif native["kind"] in {"observer-precondition", "source-fidelity"}:
-        code = CONTEXT_CODES.get(native["code"], native["code"]) if native["kind"] == "observer-precondition" else native["code"]
-        required = _refused(request, provider, (native["kind"], code))
+    label = f"{request['id']}.zebra"
+    if refusal is None:
+        require(isinstance(expected, dict), f"{label}: native success lies outside its raw domain")
+        required = _native_success(expected)
     else:
-        require(native["kind"] == "typed-reader" and native.get("predicate") and native.get("source")
-                and isinstance(expected, dict), f"{case['id']}: ungrounded native typed-reader exclusion")
-        # The pinned production reader uses one undifferentiated refusal here.
-        # Keep each separately anchored source predicate in the evidence.
-        required = _refused(request, provider, ("typed-reader", "rejected"))
-    _strict_equal(observed, required, f"{case['id']}.zebra")
+        required = _refused(request, provider, refusal)
+    _strict_equal(observed.get("status"), required["status"], f"{label}.status")
+    _strict_equal(observed, required, label)
+    return binding(request, provider)
 
 
 def _jsonl(root: Path, output: Path, label: str, argv: list[str], requests: list[Json],
-           commands: list[Json], artifacts: list[Json], *, env: dict[str, str] | None = None) -> list[Json]:
-    require(requests, f"{label}: empty evidence batch")
+           commands: list[Json], artifacts: list[Json], *, env: dict[str, str] | None = None,
+           lane: Lane | None = None) -> list[Json]:
     request_file = output / f"{label}.requests.jsonl"
     with request_file.open("x", encoding="utf-8") as out:
         for request in requests:
             out.write(json.dumps(request, separators=(",", ":"), allow_nan=False) + "\n")
+    if lane is not None:
+        # Audit what is actually on stdin, not an earlier in-memory list.
+        with request_file.open(encoding="utf-8") as supplied:
+            lane.record_dispatch(_strict_load(line, label) for line in supplied)
+    require(requests, f"{label}: empty evidence batch")
     _, stdout, _ = run_process(root, output, label, argv, commands, stdin=request_file, timeout=180, env=env)
     artifacts.append(identity(request_file))
     commands[-1].update(executions=len(requests), scope=SCOPE, observationLevel="component")
     rows = [_strict_load(line, label) for line in Path(stdout).read_text().splitlines()]
-    require(len(rows) == len(requests) and all(isinstance(row, dict) for row in rows),
-            f"{label}: missing, surplus, or non-object response")
+    require(all(isinstance(row, dict) for row in rows), f"{label}: non-object response")
+    if lane is not None:
+        lane.record_return(rows)
+    else:
+        require(len(rows) == len(requests), f"{label}: missing or surplus response")
     return rows
 
 
@@ -157,8 +256,11 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     old = {case["id"]: case for case in v5_cases.cases(root)}
     extra, blocks, pairs, wrong = [], [], [], []
     no_inputs = {"target": "shielded", "inputIndex": None, "hashType": None, "previousOutputs": []}
-    ordinary = next(row for row in rows if row["id"] == "zip244-shielded-ordinary-with-transparent-inputs")
-    shielded = ordinary["request"]["signing"]
+    asymmetric = old["v5-asymmetric-multi"]
+    orig_raw = asymmetric["raw"]
+    orig_start, orig_stop = asymmetric["input"]["start"], asymmetric["expected"]["source"]["stop"]
+    shielded = {**no_inputs, "previousOutputs": fixed._previous_context(
+        len(reference.parse(orig_raw, orig_start, orig_stop).inputs), long_script=True)}
 
     def add(out: list[Json], name: str, family: str, raw: bytes, *, start: int = 0, limit: int | None = None,
             op: str = "txid", signing: Json | None = None, occurrence: int = 0, native: bool = False) -> Json:
@@ -176,7 +278,7 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     # prevout/sequence children, then uses the TxID-equivalent shielded path.
     output_only = empty[:20] + b"\x00\x01" + struct.pack("<q", 73) + b"\x01\x51\0\0\0"
     add(extra, "outputs-only-id", "zip244-effect-tree", output_only, native=True)
-    add(extra, "outputs-only-shielded", "zip244-shielded-use-sites", output_only,
+    add(extra, "outputs-only-shielded", "zip244-shielded-source-shapes", output_only,
         op="signature", signing=no_inputs, native=True)
     pairs.append(("outputs-only-id", "outputs-only-shielded", True))
     add(extra, "nu5-empty-id", "zip244-branch-format", empty, native=True)
@@ -212,29 +314,21 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     v6 = struct.pack("<II", 0x80000006, 0xD884B698) + empty[8:]
     for fmt, raw in (("v4", txs[4]), ("v6", v6)):
         row = add(extra, f"no-v5-digest-for-{fmt}", "zip244-branch-format", raw)
-        try:
-            reference.evaluate(row["request"])
-        except reference.ReferenceError as error:
-            row["expectedRefusal"] = {"kind": error.kind, "code": error.code}
-            row["leanRefusal"] = ("wire", "not-v5")
-        else:
-            raise ValueError(f"reference admitted {fmt} to the ZIP244 grammar")
+        row["expectedRefusal"] = {"kind": "source", "code": "not-v5"}
 
-    asymmetric = old["v5-asymmetric-multi"]
-    orig_raw = asymmetric["raw"]
-    start, stop = asymmetric["input"]["start"], asymmetric["expected"]["source"]["stop"]
     for op, signing in (("txid", None), ("authorization", None), ("signature", shielded)):
-        add(extra, f"asymmetric-base-{op}", "zip244-authorization-tree", orig_raw, start=start,
-            limit=stop, op=op, signing=signing)
-    for case in rows:
-        if case["family"] not in {"zip244-auth-exclusions", "zip244-effect-inclusions"}:
+        add(extra, f"asymmetric-base-{op}", "zip244-authorization-tree", orig_raw, start=orig_start,
+            limit=orig_stop, op=op, signing=signing)
+    by_id = {row["id"]: row for row in rows}
+    for left, identifier, auth_only in inventory.REQUIRED_DISTINGUISHING_PAIRS:
+        if left != "asymmetric-base-txid" or identifier not in by_id:
             continue
-        auth_only = case["family"] == "zip244-auth-exclusions"
+        case = by_id[identifier]
         pairs.append(("asymmetric-base-txid", case["id"], auth_only))
         raw = bytes.fromhex(case["request"]["sourceHex"])
         for op, signing in (("authorization", None), ("signature", shielded)) if auth_only else (("authorization", None),):
             label = f"{case['id']}-{op}"
-            add(extra, label, "zip244-authorization-tree", raw, start=start, limit=stop, op=op, signing=signing)
+            add(extra, label, "zip244-authorization-tree", raw, start=orig_start, limit=orig_stop, op=op, signing=signing)
             pairs.append((f"asymmetric-base-{op}", label, auth_only == (op == "signature")))
     previous = shielded["previousOutputs"]
     changed_amount = [{**previous[0], "value": previous[0]["value"] + 1}, *previous[1:]]
@@ -244,26 +338,23 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     for label, inputs in (("reordered", list(reversed(previous))), ("duplicated", [previous[0]] * len(previous)),
                           ("unselected-amount", changed_amount), ("unselected-script", changed_script),
                           ("other-transaction", foreign_coins)):
-        add(extra, f"shielded-context-{label}", "zip244-previous-outputs", orig_raw, start=start, limit=stop,
+        add(extra, f"shielded-context-{label}", "zip244-previous-outputs", orig_raw, start=orig_start, limit=orig_stop,
             op="signature", signing={**shielded, "previousOutputs": inputs})
         pairs.append(("asymmetric-base-signature", f"shielded-context-{label}", False))
     # Use the same independently generated previous-output vector before the
     # substitution in each ACP/non-ACP pair, not a separately supplied selected output.
     for tag in (1, 0x81):
-        add(extra, f"context-base-{tag}", "zip244-previous-outputs", orig_raw, start=start, limit=stop, op="signature",
+        add(extra, f"context-base-{tag}", "zip244-previous-outputs", orig_raw, start=orig_start, limit=orig_stop, op="signature",
             signing={"target": "transparent", "inputIndex": 1, "hashType": tag, "previousOutputs": previous})
-    for row in rows:
-        if row["family"] == "zip244-context-substitution":
-            tag = row["request"]["signing"]["hashType"]
-            preserved = row["metadata"]["expectedRelation"] == "signature-preserves-unselected-ACP"
-            pairs.append((f"context-base-{tag}", row["id"], preserved))
+    for left, identifier, preserved in inventory.REQUIRED_DISTINGUISHING_PAIRS:
+        if left.startswith("context-base-") and identifier in by_id:
+            pairs.append((left, identifier, preserved))
     for label, raw in (("no-inputs", empty), ("coinbase", fixed.zebra_vectors(root)[1]["tx"])):
         target = {"target": "transparent", "inputIndex": 0, "hashType": 1, "previousOutputs": []}
         row = add(extra, f"transparent-refused-{label}", "zip244-invalid-context", raw, op="signature", signing=target)
         row["native"] = {"expectation": "refused", "kind": "observer-precondition",
                          "code": "coinbase-target" if label == "coinbase" else "signing-context"}
         row["expectedRefusal"] = {"kind": "context", "code": "transparent-target"}
-        row["leanRefusal"] = ("context", "coinbase-target")
     return extra, blocks, pairs, wrong
 
 
@@ -280,6 +371,60 @@ def _comparator_control(cases: list[Json]) -> Json:
     require(diagnostic.endswith(".digest: JSON value differs"),
             f"lean comparator control reached the wrong comparison: {diagnostic}")
     return {"id": "lean-comparator-digest-binding", "outcome": "rejected", "diagnostic": diagnostic}
+
+
+def _refusal_override_control(cases: list[Json]) -> Json:
+    identifier = "zip244-refusal-policy-override"
+    case = next(case for case in cases if case["id"] == "zip244-literal-00-invalid-single")
+    poison = {**case, "leanRefusal": ("wire", "malformed")}
+    try:
+        _reference(poison)
+    except ValueError as error:
+        require(str(error).endswith(": fixture cannot set a Lean refusal"),
+                f"{identifier}: wrong refusal boundary: {error}")
+        return {"id": identifier, "outcome": "rejected", "diagnostic": str(error)}
+    raise ValueError(f"{identifier}: expected refusal of fixture override")
+
+
+def _native_comparator_controls(cases: dict[str, Json], expected: dict, domain: dict[str, NativeRequirement]) -> list[Json]:
+    literal = "zip244-literal-00-txid"
+    signed = "zip244-mode-nonzero-sighash-all"
+    rejected = "zip244-literal-00-invalid-single"
+    proper = _native_success(expected[literal])
+    proper_signed = _native_success(expected[signed])
+    reason = domain[rejected].refusal
+    require(all(domain[identifier].applicable and domain[identifier].refusal is None for identifier in (literal, signed))
+            and domain[rejected].applicable and reason == ("observer-precondition", "single-output"),
+            "native comparator witnesses lack their reviewed domain")
+    refusal = _refused(cases[rejected]["request"], "zebra-production", reason)
+    context_changed = deepcopy(proper_signed["request"])
+    context_changed["signing"]["previousOutputs"][0]["value"] += 1
+    checks = (
+        ("digest-binding", literal, {**proper, "digest": "00" * 32}, ".digest"),
+        ("foreign-source-echo", literal,
+         {**proper, "request": cases["zip244-literal-01-txid"]["request"]}, ".request.id"),
+        ("foreign-context-echo", signed, {**proper_signed, "request": context_changed},
+         ".request.signing.previousOutputs[0].value"),
+        ("source-interval", literal, {**proper, "source": {**proper["source"], "stop": proper["source"]["stop"] - 1}},
+         ".source.stop"),
+        ("classification", literal, {**proper, "classification": "coinbase"}, ".classification"),
+        ("unexpected-success", rejected, {**proper, "request": refusal["request"]}, ".status"),
+        ("wrong-refusal-layer", rejected, {**refusal, "kind": "typed-reader", "code": "rejected"}, ".kind"),
+        ("unexpected-resource-limit", rejected, {**refusal, "kind": "resource", "code": "source-length"}, ".kind"),
+    )
+    controls = []
+    for name, identifier, changed, marker in checks:
+        label = f"native-comparator-{name}"
+        diagnostic = _expect_refusal(lambda: compare_native(cases[identifier]["request"], changed, expected[identifier],
+                                                            domain[identifier].refusal), label)
+        require(f".zebra{marker}" in diagnostic and diagnostic.endswith(": JSON value differs"),
+                f"{label}: wrong comparison boundary: {diagnostic}")
+        controls.append({"id": label, "outcome": "rejected", "diagnostic": diagnostic})
+    for identifier, observation in ((literal, proper), (signed, proper_signed), (rejected, refusal)):
+        request = cases[identifier]["request"]
+        compared = compare_native(request, observation, expected[identifier], domain[identifier].refusal)
+        require(compared == binding(request, "zebra-production"), f"{identifier}: truthful comparator control omitted")
+    return controls
 
 
 _CASE_FAMILIES = {
@@ -343,7 +488,33 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     cases = raw_cases + blocks
     inventory_report = inventory.validate(root, cases, pairs, wrong_blocks)
     inventory_controls = inventory.exercise_controls(root, cases, pairs, wrong_blocks)
-    comparator_controls = [_comparator_control(cases)]
+    comparator_controls = [_comparator_control(cases), _refusal_override_control(cases)]
+    generated = [asdict(binding(request, "lean-staged")) for request in
+                 [case["request"] for case in cases] + [request for request, _ in wrong_blocks]]
+    require(len({entry["case"] for entry in generated}) == len(generated),
+            "ZIP244 generated identities are not unique across source lanes")
+    for job, case in enumerate(raw_cases):
+        case["request"] = {**case["request"], "job": job}
+    by_id = {case["id"]: case for case in cases}
+    required = set(inventory_report["requiredCases"])
+    wrong_ids = inventory.required_wrong_block_ids()
+    block_ids = {identifier for identifier in required - wrong_ids if identifier.startswith("mixed-")}
+    expected = {identifier: _reference(case) for identifier, case in by_id.items()}
+    typed = inventory_report["typedNativeCases"]
+    native_domain = {identifier: _native_requirement(case, expected[identifier], typed)
+                     for identifier, case in by_id.items()}
+    native_controls = _native_comparator_controls(by_id, expected, native_domain)
+    native_ids = {identifier for identifier, requirement in native_domain.items() if requirement.applicable}
+    lanes = {
+        "lean-zip244-exact": Lane("lean-zip244-exact", "lean-staged", required - block_ids - wrong_ids,
+                                 (case["request"] for case in cases if case["id"] not in block_ids)),
+        "lean-zip244-block": Lane("lean-zip244-block", "lean-staged", block_ids,
+                                 (case["request"] for case in cases if case["id"] in block_ids)),
+        "lean-zip244-block-refusals": Lane("lean-zip244-block-refusals", "lean-staged", wrong_ids,
+                                          (request for request, _ in wrong_blocks)),
+        "zebra-zip244": Lane("zebra-zip244", "zebra-production", required & native_ids,
+                             (case["request"] for case in cases if case["id"] in native_ids)),
+    }
 
     worker = root / "lean/.lake/build/bin" / TARGET
     backend = arguments.blake_backend.resolve(strict=True)
@@ -351,32 +522,40 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     executable_bindings = [identity(path, executable=True) for path in (worker, backend, zebra)]
     inputs = input_identities(root, None, None)
     before = source_closure(root)
-    for job, case in enumerate(raw_cases):
-        case["request"]["job"] = job
+    contract = read_contract(root / "requirements/current-contract.json")["digest"]
+    require(os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256", contract) == contract,
+            "ZIP244 selected contract differs from the external expectation")
+    inventory_report.update(sourceSha256=before, contractSha256=contract)
     commands, artifacts = [], []
     counts = dict.fromkeys(FAMILIES, 0)
     counts["zip244-inventory-controls"] = len(inventory_controls) + len(comparator_controls)
+    counts["zip244-native-comparator-controls"] = len(native_controls)
     for family, script in (("zip244-inventory-controls", "zip244_inventory_controls.py"),
+                           ("zip244-inventory-controls", "zip244_semantic_obligations.py"),
                            ("zip244-noncanonical-compact", "v5_zip244_reference.py")):
         results, recorded, files = run_unittest_controls(root, output, gate=GATE, tests=(script,), family=family)
         counts[family] += results[family]
         commands.extend(recorded)
         artifacts.extend(files)
-    expected = {case["id"]: _reference(case) for case in cases}
     actual = {}
     for label, batch, options in (("lean-zip244-exact", raw_cases, []),
                                   ("lean-zip244-block", blocks, ["--block-source"])):
+        lane = lanes[label]
         responses = _jsonl(root, output, label, [str(worker), str(backend), *options],
-                           [case["request"] for case in batch], commands, artifacts)
+                           [case["request"] for case in batch], commands, artifacts, lane=lane)
         for case, response in zip(batch, responses, strict=True):
             identifier = case["id"]
-            compare_lean(case["request"], response, expected[identifier])
+            lane.record_comparison(compare_lean(case["request"], response, expected[identifier]))
             actual[identifier] = response
-            counts[_CASE_FAMILIES.get(case["family"], case["family"])] += 1
-    refusals = _jsonl(root, output, "lean-zip244-block-refusals", [str(worker), str(backend), "--block-source"],
-                      [request for request, _ in wrong_blocks], commands, artifacts)
+            family = _CASE_FAMILIES.get(case["family"], case["family"])
+            require(identifier not in required or family in counts, f"{identifier}: missing curated evidence family")
+            if family in counts:
+                counts[family] += 1
+    label = "lean-zip244-block-refusals"
+    refusals = _jsonl(root, output, label, [str(worker), str(backend), "--block-source"],
+                      [request for request, _ in wrong_blocks], commands, artifacts, lane=lanes[label])
     for (request, reason), observed in zip(wrong_blocks, refusals, strict=True):
-        compare_lean(request, observed, reason)
+        lanes[label].record_comparison(compare_lean(request, observed, reason))
         counts["zip244-source-occurrence"] += 1
     for left, right, preserved in pairs:
         require((actual[left]["digest"] == actual[right]["digest"]) is preserved,
@@ -402,13 +581,21 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         occurrence_controls.append({"id": recipient, "result": diagnostic})
     counts["zip244-source-occurrence"] += len(occurrence_controls)
 
-    native_cases = [case for case in cases if case["native"]["expectation"] != "inapplicable"]
-    native = _jsonl(root, output, "zebra-zip244", [str(zebra)], [case["request"] for case in native_cases],
-                    commands, artifacts)
+    native_cases = [case for case in cases if case["id"] in native_ids]
+    native_lane = lanes["zebra-zip244"]
+    native = _jsonl(root, output, native_lane.label, [str(zebra)], [case["request"] for case in native_cases],
+                    commands, artifacts, lane=native_lane)
     for case, observed in zip(native_cases, native, strict=True):
-        compare_native(case, observed, expected[case["id"]])
-        family = "zip244-native-shared-domain" if observed["status"] == "ok" else "zip244-native-refusals"
+        identifier = case["id"]
+        refusal = native_domain[identifier].refusal
+        native_lane.record_comparison(compare_native(case["request"], observed, expected[identifier], refusal))
+        family = "zip244-native-shared-domain" if refusal is None else "zip244-native-refusals"
         counts[family] += 1
+    lane_records = {label: lane.finish() for label, lane in lanes.items()}
+    native_by_boundary: dict[str, list[str]] = defaultdict(list)
+    for row in lane_records[native_lane.label]["independentlyCompared"]:
+        reason = native_domain[row["case"]].refusal
+        native_by_boundary["success" if reason is None else reason[0]].append(row["case"])
 
     witness = next(case for case in cases if case["id"] == "zip244-mode-nonzero-sighash-all")
     controls = _transport(root, output, worker, backend, witness["request"], expected[witness["id"]], commands, artifacts)
@@ -426,14 +613,30 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     commands[-1].update(executions=1, scope=SCOPE, observationLevel="component")
     import zip244_prepared_controls as prepared
     prepared_report, prepared_commands, prepared_files = prepared.run(root, output / "prepared")
-    require(prepared_report["successes"] == prepared.SUCCESS_FIXTURES and
-            prepared_report["contextChecks"] == prepared.CONTEXT_FIXTURES and
+    require(prepared_report["contextChecks"] == prepared.CONTEXT_FIXTURES and
+            prepared_report["aggregateUseOverlap"] == ["zip244-prepared-coinbase-sapling-binding"] and
             tuple(row["id"] for row in prepared_report["mutations"]) == prepared.MUTATION_IDS and
             all(row["outcome"] == "semantic-mismatch" for row in prepared_report["mutations"]),
             "ZIP244 public prepared signing controls were skipped or did not reach their intended boundary")
-    counts["zip244-prepared-success"] = len(prepared_report["successes"])
     counts["zip244-context-binding"] += len(prepared_report["contextChecks"])
-    counts["zip244-prepared-mutations"] = len(prepared_report["mutations"])
+    counts["zip244-prepared-mutations"] = len(prepared.MUTATION_IDS) - len(prepared.PREPARED_USE_MUTATION_IDS)
+    for field, names, expected_outcome, family in (
+        ("successes", prepared.SUCCESS_FIXTURES, "accepted", "zip244-prepared-success"),
+        ("useGuards", prepared.PREPARED_USE_GUARDS, "accepted", "zip244-prepared-shielded-uses"),
+        ("useNegativeGuards", prepared.PREPARED_USE_NEGATIVE_GUARDS, "missing-authorization",
+         "zip244-prepared-shielded-refusals"),
+    ):
+        rows = prepared_report[field]
+        require(tuple(row["id"] for row in rows) == tuple(names) and
+                all(row["passed"] is True and row["expected"] == row["outcome"] == expected_outcome for row in rows),
+                f"ZIP244 compiled prepared shielded evidence omitted or changed {field}")
+        counts[family] = len(rows)
+    counts["zip244-prepared-success"] -= len(prepared_report["aggregateUseOverlap"])
+    use_mutations = prepared_report["useMutations"]
+    require(tuple(row["id"] for row in use_mutations) == prepared.PREPARED_USE_MUTATION_IDS and
+            all(row["outcome"] == "semantic-mismatch" and row["checks"] and row["diagnostics"]
+                for row in use_mutations), "ZIP244 compiled shielded-use mutants were skipped or failed at the wrong boundary")
+    counts["zip244-prepared-shielded-mutations"] = len(use_mutations)
     commands.extend(prepared_commands)
     artifacts.extend(prepared_files)
 
@@ -462,10 +665,16 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             [identity(path, executable=True) for path in (worker, backend, zebra)] == executable_bindings,
             "ZIP244 source, vectors, or executables changed during qualification")
     comparison = output / "zip244-comparison.json"
-    _dump(comparison, {"schemaVersion": 1, "gate": GATE, "scope": SCOPE, "sourceSha256": before,
+    _dump(comparison, {"schemaVersion": 2, "gate": GATE, "scope": SCOPE,
+                       "sourceSha256": before, "contractSha256": contract,
                        "boundInputs": inputs, "executables": executable_bindings, "families": counts,
                        "inventory": inventory_report, "inventoryControls": inventory_controls,
-                       "comparatorControls": comparator_controls, "fixtures": cases, "reference": expected, "lean": actual,
+                       "observationPlan": {"generated": generated, "lanes": lane_records,
+                                           "nativeDomain": {identifier: asdict(entry)
+                                                            for identifier, entry in native_domain.items()}},
+                       "nativeComparisonsByBoundary": native_by_boundary,
+                       "comparatorControls": comparator_controls, "nativeComparatorControls": native_controls,
+                       "fixtures": cases, "reference": expected, "lean": actual,
                        "zebra": native, "blockRefusals": refusals, "distinguishingPairs": pairs,
                        "foreignOccurrenceControls": occurrence_controls, "transportControls": controls,
                        "prepared": prepared_report, "admission": identity(admission_dir / "report.json"),

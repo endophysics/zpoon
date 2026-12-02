@@ -169,23 +169,23 @@ theorem shieldedUseDigest_success {hash : V5Hash} {view : Zcash.Transaction.V5.V
   cases use with
   | saplingSpend index =>
     cases spend : view.sapling.spends[index]? <;> cases auth : view.sapling.spendAuthSigs[index]? <;>
-      simp [shieldedUseDigest, RealShieldedUse, shieldedDigest, spend, auth] at accepted ⊢ <;> exact accepted
+      simp [shieldedUseDigest, shieldedUseAuthorization, RealShieldedUse, shieldedDigest, spend, auth] at accepted ⊢ <;> exact accepted
   | saplingBinding =>
     cases spends : view.sapling.spends <;> cases outputs : view.sapling.outputs <;>
       cases auth : view.sapling.bindingSig <;>
-      simp [shieldedUseDigest, RealShieldedUse, shieldedDigest, spends, outputs, auth] at accepted ⊢ <;> exact accepted
+      simp [shieldedUseDigest, shieldedUseAuthorization, RealShieldedUse, shieldedDigest, spends, outputs, auth] at accepted ⊢ <;> exact accepted
   | orchardAction index =>
     cases action : view.orchard.actions[index]? with
-    | none => simp [shieldedUseDigest, action] at accepted
+    | none => simp [shieldedUseDigest, shieldedUseAuthorization, action] at accepted
     | some actionView =>
       cases bundle : view.orchard.tail with
-      | none => simp [shieldedUseDigest, action, bundle] at accepted
+      | none => simp [shieldedUseDigest, shieldedUseAuthorization, action, bundle] at accepted
       | some tail =>
         cases auth : tail.actionSigs[index]? <;>
-          simp [shieldedUseDigest, RealShieldedUse, shieldedDigest, action, bundle, auth] at accepted ⊢ <;> exact accepted
+          simp [shieldedUseDigest, shieldedUseAuthorization, RealShieldedUse, shieldedDigest, action, bundle, auth] at accepted ⊢ <;> exact accepted
   | orchardBinding =>
     cases bundle : view.orchard.tail <;>
-      simp [shieldedUseDigest, RealShieldedUse, shieldedDigest, bundle] at accepted ⊢ <;> exact accepted
+      simp [shieldedUseDigest, shieldedUseAuthorization, RealShieldedUse, shieldedDigest, bundle] at accepted ⊢ <;> exact accepted
 
 /-- A successful public transparent check has an independently specified
 digest from the actual original context. Script-request provenance is a

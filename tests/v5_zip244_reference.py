@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import historical_v5_digests
 import zip244_cases
 import zip244_reference as reference
 
@@ -91,7 +92,7 @@ class Zip244ReferenceTests(unittest.TestCase):
                                  ("source", "noncanonical-compact"))
                 self.assertEqual(row["expectedRefusal"],
                                  {"kind": "source", "code": "noncanonical-compact"})
-                self.assertEqual(row["leanRefusal"], ("wire", "malformed"))
+                self.assertEqual(historical_v5_digests._reference(row), ("wire", "malformed"))
                 self.assertEqual(row["metadata"]["leanProbeRefusal"],
                                  {"kind": "wire", "code": "malformed"})
                 self.assertEqual(row["native"], {"expectation": "inapplicable"})
@@ -140,7 +141,7 @@ class Zip244ReferenceTests(unittest.TestCase):
         families = {row["family"] for row in rows}
         self.assertTrue({"zip244-frozen-literal", "zip244-invalid-single", "zip244-invalid-hash-tags",
                          "zip244-invalid-context", "zip244-signing-modes", "zip244-previous-output-framing",
-                         "zip244-script-distinction", "zip244-shielded-use-sites",
+                         "zip244-script-distinction", "zip244-shielded-source-shapes",
                          "zip244-ciphertext-boundaries", "zip244-auth-exclusions", "zip244-auth-framing",
                          "zip244-context-substitution", "zip244-source-occurrence", "zip244-trailing-source",
                          "zip244-noncanonical-compact", "zip244-native-domain"} <= families)

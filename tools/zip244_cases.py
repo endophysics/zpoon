@@ -433,7 +433,7 @@ def shielded_signature_cases(root: Path) -> list[Json]:
         request = _base_request(identifier, source[start:limit], "signature", {
             "target": "shielded", "inputIndex": None, "hashType": None, "previousOutputs": previous,
         }, job=27_000 + len(rows), request=77, source=source, start=start, limit=limit)
-        rows.append(_fixture(identifier, "zip244-shielded-use-sites", request,
+        rows.append(_fixture(identifier, "zip244-shielded-source-shapes", request,
                              metadata={"useSite": target, "previousOutputCount": len(previous)}))
     for number in (1, 2, 3):
         vector = zebra_vectors(root)[number]
@@ -441,7 +441,7 @@ def shielded_signature_cases(root: Path) -> list[Json]:
         request = _base_request(identifier, vector["tx"], "signature", {
             "target": "shielded", "inputIndex": None, "hashType": None, "previousOutputs": [],
         }, job=27_100 + number, request=number)
-        rows.append(_fixture(identifier, "zip244-shielded-use-sites", request,
+        rows.append(_fixture(identifier, "zip244-shielded-source-shapes", request,
                              metadata={"useSite": "coinbase", "vector": number, "previousOutputCount": 0}))
     return rows
 
@@ -540,9 +540,6 @@ def noncanonical_compact_cases(root: Path) -> list[Json]:
                       "leanReaderError": "nonCanonical",
                       "leanProbeRefusal": {"kind": "wire", "code": "malformed"}},
             native={"expectation": "inapplicable"})
-        # V5Probe maps V5.Error.malformed DecodeError.nonCanonical to this
-        # public source refusal before scheduling any primitive work.
-        row["leanRefusal"] = ("wire", "malformed")
         rows.append(row)
     return rows
 

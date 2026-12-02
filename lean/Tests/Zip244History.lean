@@ -240,6 +240,24 @@ private def orchardOutputUse : ByteArray :=
     Zcash.Pools.Orchard.Historical.emptyRoot.toWireBytes ++ ByteArray.mk #[1, 0xac] ++
       fill 64 0xe0 ++ fill 64 0xf0
 
+/-- The two indexed authorization fixtures retain unequal source signatures so
+their source occurrence remains observable although ZIP 244 uses one common
+shielded digest. -/
+private def indexedSaplingSignature0 : ByteArray := fill 64 0x56
+private def indexedSaplingSignature1 : ByteArray := fill 64 0x57
+private def indexedOrchardSignature0 : ByteArray := fill 64 0x63
+private def indexedOrchardSignature1 : ByteArray := fill 64 0x64
+
+private def indexedSaplingUse : ByteArray :=
+  ByteArray.mk #[2] ++ fill 96 0x50 ++ fill 96 0x51 ++ ByteArray.mk #[0] ++
+    fill 8 0 ++ fill 32 0 ++ fill 192 0x53 ++ fill 192 0x54 ++
+      indexedSaplingSignature0 ++ indexedSaplingSignature1 ++ fill 64 0x58
+
+private def indexedOrchardUse : ByteArray :=
+  ByteArray.mk #[2] ++ fill 820 0x60 ++ fill 820 0x61 ++ ByteArray.mk #[2] ++
+    fill 8 0 ++ Zcash.Pools.Orchard.Historical.emptyRoot.toWireBytes ++ ByteArray.mk #[1, 0x62] ++
+      indexedOrchardSignature0 ++ indexedOrchardSignature1 ++ fill 64 0x65
+
 private def coinbaseCommon : ByteArray :=
   common.set! 16 6
 
@@ -270,6 +288,20 @@ private def rawHeader : ByteArray :=
 private def sourceRaw : ByteArray :=
   rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ predecessorRaw ++ selectedRaw
 
+private def indexedSelectedRaw : ByteArray :=
+  common ++ ByteArray.mk #[2] ++ wireInput parentSecond.hash ++ wireInput predecessorHash ++
+    ByteArray.mk #[1] ++ wireOutput 70 scriptA ++ indexedSaplingUse ++ indexedOrchardUse
+
+private def indexedSourceRaw : ByteArray :=
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ predecessorRaw ++ indexedSelectedRaw
+
+private def noAuthorizationSelectedRaw : ByteArray :=
+  common ++ ByteArray.mk #[2] ++ wireInput parentSecond.hash ++ wireInput predecessorHash ++
+    ByteArray.mk #[1] ++ wireOutput 70 scriptA ++ ByteArray.mk #[0, 0, 0]
+
+private def noAuthorizationRaw : ByteArray :=
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw ++ predecessorRaw ++ noAuthorizationSelectedRaw
+
 /-- The header projection is deliberately a finite fixture separate from the
 V5 transaction projections. The public endpoint proves neither its raw digest
 roles nor any parent ancestry. -/
@@ -296,6 +328,9 @@ private def blockFromRaw (raw : ByteArray) : Zcash.Primitives.Historical.Block :
   | .error _ => headerProjection raw.size
 
 private def sourceBlock : Zcash.Primitives.Historical.Block := blockFromRaw sourceRaw
+private def indexedSourceBlock : Zcash.Primitives.Historical.Block := blockFromRaw indexedSourceRaw
+private def noAuthorizationBlock : Zcash.Primitives.Historical.Block := blockFromRaw noAuthorizationRaw
+
 
 private def requestAt (inputIndex : Nat) : TransparentRequest :=
   { inputIndex
@@ -399,6 +434,272 @@ private def preparedPathControls : Bool :=
   | .error _ => false
 
 #guard preparedPathControls
+
+private def commonShieldedMatches (view : Zcash.Transaction.V5.View) (actualPrepared : Prepared)
+    (resolved : List Output) (signature : Zcash.Transaction.SignatureDigest.V5.Signature) : Bool :=
+  match rawDigest discriminatingHash view actualPrepared (shieldedContext resolved) with
+  | .ok expected => expected.raw == signature.raw
+  | .error _ => false
+
+/-- The output-only ordinary bundle is a real Sapling binding occurrence and
+retains the same resolved transparent context as the other ordinary uses. -/
+private def preparedSaplingBindingUse : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 with
+  | .ok (view, actualPrepared, resolved) =>
+      match view.sapling.bindingSig,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2
+            .saplingBinding,
+          preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2
+            .saplingBinding with
+      | some expected, .ok signature, .ok selected =>
+          resolved == [parentSecondOutput, predecessorOutput] && view.sapling.spends == [] &&
+            view.sapling.outputs != [] && selected == expected &&
+              selected.extract sourceRaw == fill 64 0xd0 &&
+                commonShieldedMatches view actualPrepared resolved signature
+      | _, _, _ => false
+  | .error _ => false
+
+#guard preparedSaplingBindingUse
+
+/-- Coinbase keeps its separate empty-context Sapling binding path. -/
+private def preparedCoinbaseSaplingBindingUse : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 0 with
+  | .ok (view, actualPrepared, resolved) =>
+      match view.sapling.bindingSig,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 0
+            .saplingBinding,
+          preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 0
+            .saplingBinding with
+      | some expected, .ok signature, .ok selected =>
+          Zcash.Transaction.SignatureDigest.V5.isCoinbase view && resolved == [] &&
+            view.sapling.spends == [] && view.sapling.outputs != [] && selected == expected &&
+              selected.extract sourceRaw == fill 64 0xd0 &&
+                commonShieldedMatches view actualPrepared resolved signature
+      | _, _, _ => false
+  | .error _ => false
+
+#guard preparedCoinbaseSaplingBindingUse
+
+/-- Index one chooses its own original Sapling authorization span while the
+digest remains the common shielded digest. -/
+private def preparedSaplingSpendUse : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2 with
+  | .ok (view, actualPrepared, resolved) =>
+      match view.sapling.spends[1]?, view.sapling.spendAuthSigs[0]?, view.sapling.spendAuthSigs[1]?,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2
+            (.saplingSpend 1),
+          preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 (.saplingSpend 1) with
+      | some _, some first, some second, .ok signature, .ok selected =>
+          resolved == [parentSecondOutput, predecessorOutput] && selected == second &&
+            first.extract indexedSourceRaw == indexedSaplingSignature0 &&
+              second.extract indexedSourceRaw == indexedSaplingSignature1 &&
+                selected.extract indexedSourceRaw == indexedSaplingSignature1 &&
+                  first.extract indexedSourceRaw != selected.extract indexedSourceRaw &&
+                    commonShieldedMatches view actualPrepared resolved signature
+      | _, _, _, _, _ => false
+  | .error _ => false
+
+#guard preparedSaplingSpendUse
+
+/-- Index one likewise chooses its own original Orchard authorization span,
+independently from the common shielded digest. -/
+private def preparedOrchardActionUse : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2 with
+  | .ok (view, actualPrepared, resolved) =>
+      match view.orchard.actions[1]?, view.orchard.tail with
+      | some _, some tail =>
+          match tail.actionSigs[0]?, tail.actionSigs[1]?,
+              preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+                indexedSourceBlock 1 2 (.orchardAction 1),
+              preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+                indexedSourceBlock 1 2 (.orchardAction 1) with
+          | some first, some second, .ok signature, .ok selected =>
+              resolved == [parentSecondOutput, predecessorOutput] && selected == second &&
+                first.extract indexedSourceRaw == indexedOrchardSignature0 &&
+                  second.extract indexedSourceRaw == indexedOrchardSignature1 &&
+                    selected.extract indexedSourceRaw == indexedOrchardSignature1 &&
+                      first.extract indexedSourceRaw != selected.extract indexedSourceRaw &&
+                        commonShieldedMatches view actualPrepared resolved signature
+          | _, _, _, _ => false
+      | _, _ => false
+  | .error _ => false
+
+#guard preparedOrchardActionUse
+
+private def preparedOrchardBindingUse : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2 with
+  | .ok (view, actualPrepared, resolved) =>
+      match view.orchard.tail,
+          preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2
+            .orchardBinding,
+          preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 .orchardBinding with
+      | some tail, .ok signature, .ok selected =>
+          resolved == [parentSecondOutput, predecessorOutput] && selected == tail.bindingSig &&
+            selected.extract indexedSourceRaw == fill 64 0x65 &&
+              commonShieldedMatches view actualPrepared resolved signature
+      | _, _, _ => false
+  | .error _ => false
+
+#guard preparedOrchardBindingUse
+
+private def preparedSaplingSpendMissingAuthorization : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2 with
+  | .ok (_, _, resolved) =>
+      resolved == [parentSecondOutput, predecessorOutput] &&
+        (match preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 (.saplingSpend 2) with
+          | .error .missingAuthorization => true | _ => false) &&
+          (match preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 (.saplingSpend 2) with
+            | .error .missingAuthorization => true | _ => false)
+  | .error _ => false
+
+#guard preparedSaplingSpendMissingAuthorization
+
+private def preparedSaplingBindingMissingAuthorization : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState noAuthorizationBlock 1 2 with
+  | .ok (view, _, resolved) =>
+      view.sapling.spends == [] && view.sapling.outputs == [] && view.sapling.bindingSig == none &&
+        resolved == [parentSecondOutput, predecessorOutput] &&
+          (match preparedShieldedUseAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+              noAuthorizationBlock 1 2 .saplingBinding with
+            | .error .missingAuthorization => true | _ => false) &&
+            (match preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+              noAuthorizationBlock 1 2 .saplingBinding with
+              | .error .missingAuthorization => true | _ => false)
+  | .error _ => false
+
+#guard preparedSaplingBindingMissingAuthorization
+
+private def preparedOrchardActionMissingAuthorization : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock 1 2 with
+  | .ok (_, _, resolved) =>
+      resolved == [parentSecondOutput, predecessorOutput] &&
+        (match preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 (.orchardAction 2) with
+          | .error .missingAuthorization => true | _ => false) &&
+          (match preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+            indexedSourceBlock 1 2 (.orchardAction 2) with
+            | .error .missingAuthorization => true | _ => false)
+  | .error _ => false
+
+#guard preparedOrchardActionMissingAuthorization
+
+private def preparedOrchardBindingMissingAuthorization : Bool :=
+  match preparedContextAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState noAuthorizationBlock 1 2 with
+  | .ok (view, _, resolved) =>
+      view.orchard.actions == [] && view.orchard.tail == none &&
+        resolved == [parentSecondOutput, predecessorOutput] &&
+          (match preparedShieldedUseAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+              noAuthorizationBlock 1 2 .orchardBinding with
+            | .error .missingAuthorization => true | _ => false) &&
+            (match preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+              noAuthorizationBlock 1 2 .orchardBinding with
+              | .error .missingAuthorization => true | _ => false)
+  | .error _ => false
+
+#guard preparedOrchardBindingMissingAuthorization
+
+private def shieldedUseOutcome {α : Type} (result : Except Error α) : String :=
+  match result with
+  | .ok _ => "accepted"
+  | .error .missingAuthorization => "missing-authorization"
+  | .error _ => "other-error"
+
+private structure PreparedUseGuardResult where
+  id : String
+  expected : String
+  outcome : String
+  passed : Bool
+
+private def preparedSaplingSpendOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+    indexedSourceBlock 1 2 (.saplingSpend 1))
+
+private def preparedSaplingBindingOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2
+    .saplingBinding)
+
+private def preparedOrchardActionOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+    indexedSourceBlock 1 2 (.orchardAction 1))
+
+private def preparedOrchardBindingOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+    indexedSourceBlock 1 2 .orchardBinding)
+
+private def preparedCoinbaseSaplingBindingOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 0
+    .saplingBinding)
+
+private def preparedSaplingSpendMissingAuthorizationOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+    indexedSourceBlock 1 2 (.saplingSpend 2))
+
+private def preparedSaplingBindingMissingAuthorizationOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+    noAuthorizationBlock 1 2 .saplingBinding)
+
+private def preparedOrchardActionMissingAuthorizationOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+    indexedSourceBlock 1 2 (.orchardAction 2))
+
+private def preparedOrchardBindingMissingAuthorizationOutcome : String :=
+  shieldedUseOutcome (preparedShieldedUseAtRaw legacyHash discriminatingHash noAuthorizationRaw fixtureState
+    noAuthorizationBlock 1 2 .orchardBinding)
+
+private def preparedAggregateGuardResults : List PreparedUseGuardResult := [
+  { id := "zip244-prepared-same-block-transparent-input-1", expected := "accepted",
+    outcome := if preparedPathControls then "accepted" else "rejected", passed := preparedPathControls },
+  { id := "zip244-prepared-ordinary-shielded-sapling-orchard", expected := "accepted",
+    outcome := if preparedPathControls then "accepted" else "rejected", passed := preparedPathControls },
+  { id := "zip244-prepared-coinbase-sapling-binding", expected := "accepted",
+    outcome := preparedCoinbaseSaplingBindingOutcome, passed := preparedCoinbaseSaplingBindingUse }
+]
+
+private def preparedUseGuardResults : List PreparedUseGuardResult := [
+  { id := "zip244-prepared-sapling-spend-index-1", expected := "accepted",
+    outcome := preparedSaplingSpendOutcome, passed := preparedSaplingSpendUse },
+  { id := "zip244-prepared-sapling-binding-output-only", expected := "accepted",
+    outcome := preparedSaplingBindingOutcome, passed := preparedSaplingBindingUse },
+  { id := "zip244-prepared-orchard-action-index-1", expected := "accepted",
+    outcome := preparedOrchardActionOutcome, passed := preparedOrchardActionUse },
+  { id := "zip244-prepared-orchard-binding", expected := "accepted",
+    outcome := preparedOrchardBindingOutcome, passed := preparedOrchardBindingUse },
+  { id := "zip244-prepared-coinbase-sapling-binding", expected := "accepted",
+    outcome := preparedCoinbaseSaplingBindingOutcome, passed := preparedCoinbaseSaplingBindingUse }
+]
+
+private def preparedUseNegativeGuardResults : List PreparedUseGuardResult := [
+  { id := "zip244-prepared-sapling-spend-index-2-missing-authorization",
+    expected := "missing-authorization", outcome := preparedSaplingSpendMissingAuthorizationOutcome,
+    passed := preparedSaplingSpendMissingAuthorization },
+  { id := "zip244-prepared-sapling-binding-absent-missing-authorization",
+    expected := "missing-authorization", outcome := preparedSaplingBindingMissingAuthorizationOutcome,
+    passed := preparedSaplingBindingMissingAuthorization },
+  { id := "zip244-prepared-orchard-action-index-2-missing-authorization",
+    expected := "missing-authorization", outcome := preparedOrchardActionMissingAuthorizationOutcome,
+    passed := preparedOrchardActionMissingAuthorization },
+  { id := "zip244-prepared-orchard-binding-absent-missing-authorization",
+    expected := "missing-authorization", outcome := preparedOrchardBindingMissingAuthorizationOutcome,
+    passed := preparedOrchardBindingMissingAuthorization }
+]
+
+private def preparedUseGuardResultJson (result : PreparedUseGuardResult) : String :=
+  "{\"id\":\"" ++ result.id ++ "\",\"expected\":\"" ++ result.expected ++ "\",\"outcome\":\"" ++
+    result.outcome ++ "\",\"passed\":" ++ (if result.passed then "true}" else "false}")
+
+private def preparedUseGuardResultsJson (results : List PreparedUseGuardResult) : String :=
+  String.intercalate "," (results.map preparedUseGuardResultJson)
+
+private def preparedGuardReportJson : String :=
+  "{\"aggregate\":[" ++ preparedUseGuardResultsJson preparedAggregateGuardResults ++ "],\"uses\":[" ++
+    preparedUseGuardResultsJson preparedUseGuardResults ++ "],\"refusals\":[" ++
+      preparedUseGuardResultsJson preparedUseNegativeGuardResults ++ "]}"
+
+#eval IO.println ("ZIP244_PREPARED_USE_GUARDS " ++ preparedGuardReportJson)
 
 /-- Prefix checks are executable refusals before preparation; the forward
 reference instead reaches preparation with original projections and fails

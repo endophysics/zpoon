@@ -87,4 +87,14 @@ theorem shielded_from_prepared_bytes {sha : LegacyHash} {hash : V5Hash} {raw : B
   cases actual
   exact nonempty transaction occurrence.projected inputList
 
+/-- The source-bound adapter locates the requested Orchard authorization
+field. Reading its original bytes does not verify the signature or put an
+action index into the common ZIP 244 digest. -/
+def orchardActionAuthorizationBytes (sha : LegacyHash) (hash : V5Hash) (raw : ByteArray)
+    (state : State) (block : Zcash.Primitives.Historical.Block)
+    (receivedAt transactionIndex actionIndex : Nat) :
+    Except Zcash.Validation.Historical.V5SignatureDigest.Error ByteArray :=
+  (preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt transactionIndex
+    (.orchardAction actionIndex)).map (·.extract raw)
+
 end Downstream.Zip244

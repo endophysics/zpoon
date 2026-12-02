@@ -312,6 +312,12 @@ Header and later DTO fidelity, parent-state authenticity, Script execution,
 signature/proof validity, transaction-Merkle inclusion, and block commitments
 remain separate. The closed prepared-path cases use a supplied finite parent;
 their success does not establish consensus admission.
+The prepared use-site tests run all four shielded constructors. They check
+the selected original authorization span independently of the common digest,
+including nonzero Sapling spend and Orchard action indices, and require
+nearby missing-authorization refusals. Output-only Sapling binding and
+coinbase binding are separate cases. Raw shielded digest observations
+establish decoded source shapes only; they do not execute use-site selection.
 
 The staged endpoint checks every derived BLAKE2b-256 request/reply
 association, including stage, node, occurrence, optional signing request,
@@ -347,18 +353,22 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip244" v5-zip244
   --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
 ```
 
-The native observer's scope is its typed shared V5 input domain: it compares
-final TxID, authorizing-data commitment, and requested signature digest, not
-consensus acceptance or an arbitrary helper call. A typed-reader refusal,
-observer-precondition refusal, and operational failure are separately
-reported. In particular, an out-of-range `SINGLE` request must be refused by
-the checked endpoint. The lower-level SDK helper's empty-output `SINGLE`
-fallback is a case-specific helper behavior, not evidence of a valid signing
-context or a digest result. Every applicable pinned `(vector, slot)` must
-match its exact original bytes and signing context. The gate rejects inventory
-omissions and substitutions, including missing distinguishing pairs. It
-reports noncanonical CompactSize refusals, successful public preparation,
-compiled mutations, and operational resource refusals separately.
+The gate requires a reviewed set of semantic cells, not a nonempty family
+or an aggregate count. This includes all 250 undefined byte tags, both
+pools' ciphertext boundaries, both previous-output script framing widths,
+and each applicable pinned vector slot at its exact source and context.
+The receipt records generated requests, provider applicability, dispatched
+requests, associated responses, and completed independent comparisons. A
+missing case or a response without a comparison cannot count as coverage.
+
+Zebra compares final TxID, authorization commitment, and signature digest
+only in its reviewed typed V5 domain. The gate distinguishes typed-reader,
+source-fidelity, and observer-precondition refusals from operational failures.
+For example, a well-formed `SINGLE` context with no corresponding output
+must reach the intended signing guard, not a wire or resource refusal. The
+SDK helper's empty-output fallback is not evidence of checked signing. Native
+comparator controls challenge digest values, source and context association,
+classification, and refusal boundaries separately from the Lean comparator.
 
 ### Pre-V5 transaction identity and transaction Merkle root
 

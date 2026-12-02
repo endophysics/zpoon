@@ -1098,10 +1098,12 @@ class CatalogViews(unittest.TestCase):
         self.assertEqual(scenario["required_families"], [
             "zip244-frozen-literals", "zip244-inventory-controls", "zip244-effect-tree", "zip244-authorization-tree",
             "zip244-signing-modes", "zip244-invalid-context", "zip244-source-occurrence",
-            "zip244-branch-format", "zip244-noncanonical-compact", "zip244-previous-outputs", "zip244-shielded-use-sites",
-            "zip244-context-binding", "zip244-prepared-success", "zip244-prepared-mutations",
-            "zip244-staged-transport", "zip244-probe-admission", "zip244-native-shared-domain",
-            "zip244-native-refusals", "zip244-implementation-mutations", "zip244-coupled-mutations",
+            "zip244-branch-format", "zip244-noncanonical-compact", "zip244-previous-outputs",
+            "zip244-shielded-source-shapes", "zip244-context-binding", "zip244-prepared-success",
+            "zip244-prepared-mutations", "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals",
+            "zip244-prepared-shielded-mutations", "zip244-staged-transport", "zip244-probe-admission",
+            "zip244-native-shared-domain", "zip244-native-refusals", "zip244-native-comparator-controls",
+            "zip244-implementation-mutations", "zip244-coupled-mutations",
         ])
 
         operations = {row["id"]: row for row in self.catalog["operations"]}

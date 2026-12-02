@@ -7,7 +7,7 @@ import Zcash.Validation.Historical.V5SignatureDigestSpec
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 
-open Zcash.Encoding.Fields (Cursor)
+open Zcash.Encoding.Fields (Cursor Span)
 open Zcash.Upgrades.Historical
 
 inductive Error where
@@ -107,33 +107,41 @@ def shieldedDigestAtTransaction (hash : Zcash.Primitives.Blake2b256.Interpretati
         |>.mapError .spend
     shieldedDigest hash view prepared resolved
 
-/-- Restrict shielded digest production to an actual indexed source
-authorization occurrence.  The use-site index is not inserted into the ZIP
-244 context. -/
-def shieldedUseDigest (hash : Zcash.Primitives.Blake2b256.Interpretation)
-    (view : Zcash.Transaction.V5.View) (prepared : Prepared) (use : ShieldedUse)
-    (resolved : List Output) : Except Error Zcash.Transaction.SignatureDigest.V5.Signature :=
+/-- Locate the exact original authorization occurrence for a public shielded
+use. The span is a source-use witness only; it is not an input to the common
+ZIP 244 shielded digest. -/
+def shieldedUseAuthorization (view : Zcash.Transaction.V5.View) (use : ShieldedUse) :
+    Except Error Span :=
   match use with
   | .saplingSpend index =>
       match view.sapling.spends[index]?, view.sapling.spendAuthSigs[index]? with
-      | some _, some _ => shieldedDigest hash view prepared resolved
+      | some _, some signature => pure signature
       | _, _ => .error .missingAuthorization
   | .saplingBinding =>
       match view.sapling.spends, view.sapling.outputs, view.sapling.bindingSig with
       | [], [], _ => .error .missingAuthorization
       | _, _, none => .error .missingAuthorization
-      | _, _, some _ => shieldedDigest hash view prepared resolved
+      | _, _, some signature => pure signature
   | .orchardAction index =>
       match view.orchard.actions[index]?, view.orchard.tail with
       | some _, some tail =>
           match tail.actionSigs[index]? with
-          | some _ => shieldedDigest hash view prepared resolved
+          | some signature => pure signature
           | none => .error .missingAuthorization
       | _, _ => .error .missingAuthorization
   | .orchardBinding =>
       match view.orchard.tail with
-      | some _ => shieldedDigest hash view prepared resolved
+      | some tail => pure tail.bindingSig
       | none => .error .missingAuthorization
+
+/-- Restrict shielded digest production to an actual indexed source
+authorization occurrence.  The use-site index is not inserted into the ZIP
+244 context. -/
+def shieldedUseDigest (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    (view : Zcash.Transaction.V5.View) (prepared : Prepared) (use : ShieldedUse)
+    (resolved : List Output) : Except Error Zcash.Transaction.SignatureDigest.V5.Signature := do
+  let _ ← shieldedUseAuthorization view use
+  shieldedDigest hash view prepared resolved
 
 /-- Bind the selected DTO and every earlier occurrence before preparation.
 Header and later DTO fidelity, parent-state authenticity and Script execution
@@ -161,6 +169,14 @@ def preparedContextAtRaw (sha : LegacyHash) (hash : V5Hash)
     | some outputs => pure outputs
     | none => throw .missingContext
   pure (selected, prepared, resolved)
+
+/-- Return the exact original authorization span from the same source-bound
+prepared occurrence used by the public shielded digest endpoint. -/
+def preparedShieldedAuthorizationAtRaw (sha : LegacyHash) (hash : V5Hash)
+    (raw : ByteArray) (state : State) (block : Zcash.Primitives.Historical.Block)
+    (receivedAt transactionIndex : Nat) (use : ShieldedUse) : Except Error Span := do
+  let (selected, _, _) ← preparedContextAtRaw sha hash raw state block receivedAt transactionIndex
+  shieldedUseAuthorization selected use
 
 /-- Take previous outputs only from `prepareBlock` at the matching raw ordinal. -/
 def preparedTransparentAtRaw (sha : LegacyHash) (hash : V5Hash)
