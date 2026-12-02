@@ -2,7 +2,9 @@
 """Focused anti-false-pass controls for the reviewed ZIP 244 inventory."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 from copy import deepcopy
+from io import StringIO
 import json
 from pathlib import Path
 import sys
@@ -115,7 +117,7 @@ class Zip244InventoryControls(unittest.TestCase):
                 patches.append(patch.object(fixed, "qualification_cases", return_value=fixture_patch))
             if comparator_patch is not None:
                 patches.append(patch.object(historical, "compare_lean", comparator_patch))
-            with patch.object(sys, "argv", argv):
+            with patch.object(sys, "argv", argv), redirect_stderr(StringIO()) as diagnostic:
                 for item in patches:
                     item.start()
                 try:
@@ -123,7 +125,9 @@ class Zip244InventoryControls(unittest.TestCase):
                 finally:
                     for item in reversed(patches):
                         item.stop()
-            return json.loads((output / "receipt.json").read_text())
+            receipt = json.loads((output / "receipt.json").read_text())
+            self.assertIn(receipt["failure"], diagnostic.getvalue())
+            return receipt
 
     def test_generator_omission_fails_through_the_ordinary_gate_runner(self) -> None:
         fixtures = [case for case in fixed.qualification_cases(ROOT) if case["id"] != "zip244-literal-00-txid"]
