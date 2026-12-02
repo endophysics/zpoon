@@ -1047,6 +1047,49 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("Zcash.Transaction.Identity.PreV5.IdentityDomain", identity["spec"])
         self.assertIn("IdentityDomain", operations["operation:transaction:pre-v5-identity"]["definition_scope"])
 
+        selected = catalog.semantic_inventory.view(
+            self.catalog, catalog.view(self.catalog, domain="validation"),
+            selected_claims=self.selected_claims,
+        )
+        projection, = [row for row in selected["operations"] if row["id"] == "operation:validation:v5-original-fields"]
+        namespace = "Zcash.Validation.Historical.V5Projection."
+        source = namespace + "ExactSource"
+        self.assertEqual(projection["semantics"]["declaration"], source)
+        for direction in ("forward", "converse"):
+            proof, = projection["refinement"][direction]["claims"]
+            self.assertEqual(proof["declaration"], namespace + "decodeExact_iff")
+            self.assertEqual(proof["role"]["source_predicates"], [source])
+            self.assertEqual(proof["selected_statement"]["status"], "selected")
+            self.assertIn(source, proof["selected_statement"]["statement_dependencies"])
+
+        properties = {row["id"]: row for row in projection["properties"]}
+        indexed = properties["claim:validation:v5-projection-indexed-body"]
+        block_source = "Zcash.Block.Supported.ViewWireSpec"
+        self.assertEqual(indexed["declaration"], namespace + "bodyAt_v5_exact_slice")
+        self.assertEqual(indexed["role"]["source_predicates"], [block_source])
+        self.assertEqual(indexed["selected_statement"]["status"], "selected")
+        self.assertIn(block_source, indexed["selected_statement"]["statement_dependencies"])
+        self.assertIn("prefix of a larger buffer", indexed["scope"])
+
+        roles = properties["claim:validation:v5-projection-digest-free-roles"]
+        scope_bound = namespace + "Scope.FromBody"
+        self.assertEqual(roles["declaration"], namespace + "assemble_roles")
+        self.assertEqual(roles["role"]["source_predicates"], [scope_bound])
+        role_dependencies = roles["selected_statement"]["statement_dependencies"]
+        self.assertIn(scope_bound, role_dependencies)
+        self.assertNotIn(block_source, role_dependencies)
+        self.assertIn("supplied scope index and byte slice", roles["scope"])
+        self.assertIn("bodyAt_v5_exact_slice", projection["premises"]["application"])
+
+        obligation, = [row for row in selected["obligations"] if row["id"] == "obligation:validation:v5-original-fields"]
+        self.assertIn("two externally supplied roles", obligation["normative_scope"])
+        self.assertIn("transaction identity and authorizing-data commitment", obligation["normative_scope"])
+        self.assertNotIn("Signature Digest", obligation["normative_scope"])
+        self.assertIn("Signature Digest construction and binding", " ".join(obligation["remaining_work"]))
+        backlog = next(row for row in selected["backlog"] if row["id"] == "identities-digests-script")
+        self.assertIn("transaction identity and authorizing-data commitment", backlog["gap"])
+        self.assertIn("Signature Digest construction and binding remain open", backlog["gap"])
+
     def test_overwinter_v3_keeps_its_bctv14_and_authorization_coverage(self) -> None:
         scope = catalog.view(self.catalog, upgrade="Overwinter")
         inventory = catalog.semantic_inventory.view(self.catalog, scope, selected_claims=self.selected_claims)
