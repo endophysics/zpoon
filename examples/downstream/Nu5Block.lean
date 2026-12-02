@@ -68,4 +68,41 @@ theorem sapling_authorization_from_original_block
   · change some (roles.authorizationDigest index scope.extract) = _
     rw [scopeBytes]
 
+/-- From exact original block bytes, a selected Orchard action discovers its
+source tail and same-index authorization signature. The aggregate proof stays a
+bundle-level opaque field; this makes no proof-validity or authorization claim. -/
+theorem orchard_authorization_from_original_block
+    (raw : ByteArray) (block : Zcash.Block.Supported.View) (index : Nat)
+    (v5 : Zcash.Transaction.V5.View) (actionIndex : Nat)
+    (action : Zcash.Pools.Orchard.WireV5.Action.View)
+    (decoded : Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ = .ok block)
+    (selected : block.transactions[index]? = some (.v5 v5))
+    (actionAt : v5.orchard.actions[actionIndex]? = some action) :
+    ∃ tail signature actionFirst actionLast afterActions signatureFirst signatureLast,
+      v5.orchard.tail = some tail ∧
+        tail.actionSigs[actionIndex]? = some signature ∧
+          Zcash.Pools.Orchard.WireV5.Action.ViewWireSpec actionFirst action actionLast ∧
+            Zcash.Pools.Orchard.WireV5.Tail.ViewWireSpec
+              v5.orchard.actions.length afterActions tail v5.next ∧
+              BytesSpec Zcash.Pools.Orchard.WireV5.Tail.actionSigBytes
+                signatureFirst signature signatureLast ∧
+                actionFirst.bytes = raw ∧ signatureFirst.bytes = raw ∧
+                  actionFirst.limit = raw.size ∧ signatureFirst.limit = raw.size ∧
+                    v5.cursor.position ≤ actionFirst.position ∧
+                      actionLast.position ≤ signatureFirst.position ∧
+                        signatureLast.position ≤ v5.next.position := by
+  have blockSource :=
+    (Zcash.Block.Supported.decodeExact_view_iff ⟨raw, 0, raw.size⟩ block).mp decoded
+  obtain ⟨v5Source, sourceBytes, sourceLimit, _⟩ :=
+    blockSource.v5_transaction_at selected
+  obtain ⟨tail, signature, actionFirst, actionLast, afterActions, signatureFirst, signatureLast,
+    tailPresent, signatureAt, actionWire, tailWire, signatureWire, actionBytes, signatureBytes,
+    actionLimit, signatureLimit, actionLower, actionBeforeSignature, signatureUpper⟩ :=
+      fields_orchard_action_signature_association v5Source actionAt
+  exact ⟨tail, signature, actionFirst, actionLast, afterActions, signatureFirst, signatureLast,
+    tailPresent, signatureAt, actionWire, tailWire, signatureWire,
+    actionBytes.trans sourceBytes, signatureBytes.trans sourceBytes,
+    actionLimit.trans sourceLimit, signatureLimit.trans sourceLimit,
+    actionLower, actionBeforeSignature, signatureUpper⟩
+
 end Downstream.Nu5Block

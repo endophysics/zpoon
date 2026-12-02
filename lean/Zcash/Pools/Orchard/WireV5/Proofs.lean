@@ -432,6 +432,76 @@ theorem ViewWireSpec.counts_fit {cursor : Cursor} {view : View} {next : Cursor}
       unfold Cursor.remaining
       omega
 
+/-- A specified tail has exactly the externally counted number of action signatures. -/
+theorem Tail.ViewWireSpec.actionSigs_length {actionCount : Nat} {cursor : Cursor}
+    {view : Tail.View} {next : Cursor} (source : Tail.ViewWireSpec actionCount cursor view next) :
+    view.actionSigs.length = actionCount := by
+  rcases source with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, sigs, _⟩
+  exact sigs.length_eq
+
+private theorem index_lt_length {α : Type} {values : List α} {index : Nat} {value : α}
+    (indexed : values[index]? = some value) : index < values.length := by
+  induction values generalizing index with
+  | nil => simp at indexed
+  | cons head tail ih =>
+      cases index with
+      | zero => simp
+      | succ index => simpa using ih (by simpa using indexed)
+
+private theorem exists_indexed {α : Type} (values : List α) (index : Nat)
+    (bound : index < values.length) : ∃ value, values[index]? = some value := by
+  induction values generalizing index with
+  | nil => simp at bound
+  | cons head tail ih =>
+      cases index with
+      | zero => exact ⟨head, rfl⟩
+      | succ index => exact ih index (by simpa using bound)
+
+/-- A source-valid action lookup constructively discovers the present tail and
+its same-index authorization signature in the original bounded source view. -/
+theorem ViewWireSpec.action_signature_association {cursor : Cursor} {view : View} {next : Cursor}
+    {index : Nat} {action : Action.View} (source : ViewWireSpec cursor view next)
+    (actionIndexed : view.actions[index]? = some action) :
+    ∃ tail signature actionStart actionNext afterActions signatureStart signatureNext,
+      view.tail = some tail ∧
+        tail.actionSigs[index]? = some signature ∧
+          Action.ViewWireSpec actionStart action actionNext ∧
+            Tail.ViewWireSpec view.actions.length afterActions tail next ∧
+              BytesSpec Tail.actionSigBytes signatureStart signature signatureNext ∧
+                actionStart.bytes = cursor.bytes ∧ signatureStart.bytes = cursor.bytes ∧
+                  actionStart.limit = cursor.limit ∧ signatureStart.limit = cursor.limit ∧
+                    cursor.position ≤ actionStart.position ∧
+                      actionNext.position ≤ signatureStart.position ∧
+                        signatureNext.position ≤ next.position := by
+  rcases view with ⟨viewSpan, actionsList, tailOption⟩
+  rcases source with ⟨spanStart, spanStop, afterActions, actions, body⟩
+  cases actionsList with
+  | nil => simp at actionIndexed
+  | cons first rest =>
+      cases tailOption with
+      | none => simp at body
+      | some tail =>
+          have tailSource : Tail.ViewWireSpec (first :: rest).length afterActions tail next := by
+            simpa using body
+          have actionBound : index < (first :: rest).length := index_lt_length actionIndexed
+          have signatureBound : index < tail.actionSigs.length := by
+            rw [tailSource.actionSigs_length]
+            exact actionBound
+          obtain ⟨signature, signatureIndexed⟩ :=
+            exists_indexed tail.actionSigs index signatureBound
+          obtain ⟨actionStart, actionNext, actionSource, actionBytes, actionLimit, actionLower,
+            actionUpper⟩ := actions.at_index Action.elementMinimum actionIndexed
+          obtain ⟨signatureStart, signatureNext, signatureSource, signatureBytes, signatureLimit,
+            signatureLower, signatureUpper⟩ :=
+            Tail.ViewWireSpec.actionSig_at_index tailSource signatureIndexed
+          have actionsAdvance := actions.advances Action.elementMinimum
+          exact ⟨tail, signature, actionStart, actionNext, afterActions, signatureStart,
+            signatureNext, rfl, signatureIndexed, actionSource, tailSource, signatureSource,
+            actionBytes, signatureBytes.trans actionsAdvance.2.1, actionLimit,
+            signatureLimit.trans actionsAdvance.2.2.1, actionLower,
+            Nat.le_trans actionUpper signatureLower, signatureUpper⟩
+
+
 /-- A valid action index and signature index are witnessed at their actual same
 source index; the aggregate proof remains outside this per-action relation. -/
 theorem ViewWireSpec.indexed_action_signature {cursor : Cursor} {view : View} {next : Cursor}

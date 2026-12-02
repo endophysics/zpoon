@@ -356,6 +356,67 @@ theorem fields_orchard_action_signature_at {cursor next : Cursor} {view : V5.Vie
   exact ⟨actionFirst, actionLast, afterActions, signatureFirst, signatureLast,
     actionWire, tailWire, signatureWire⟩
 
+private theorem orchard_source_cursor {cursor next : Cursor} {view : V5.View}
+    (source : V5.ViewWireSpec cursor view next) :
+    ∃ orchardStart, Zcash.Pools.Orchard.WireV5.ViewWireSpec orchardStart view.orchard next ∧
+      orchardStart.bytes = cursor.bytes ∧ orchardStart.limit = cursor.limit ∧
+        cursor.position ≤ orchardStart.position := by
+  obtain ⟨_, _, _, afterEnvelope, envelope, _, body⟩ := source
+  obtain ⟨afterBranch, afterLock, afterExpiry, afterInputs, afterOutputs, afterSapling,
+    branch, lock, expiry, inputs, outputs, sapling, orchard⟩ := body
+  have envelopeStep := envelope.advances
+  have branchStep := (V5.wordConsumes branch).advances
+  have lockStep := (V5.wordConsumes lock).advances
+  have expiryStep := (V5.wordConsumes expiry).advances
+  have inputStep := inputs.advances Zcash.Transaction.Transparent.Wire.inputWireMinimum
+  have outputStep := outputs.advances Zcash.Transaction.Transparent.Wire.outputWireMinimum
+  have saplingStep := sapling.advances
+  exact ⟨afterSapling, orchard,
+    saplingStep.2.1.trans (outputStep.2.1.trans
+      (inputStep.2.1.trans (expiryStep.2.1.trans (lockStep.2.1.trans
+        (branchStep.2.1.trans envelopeStep.2.1))))),
+    saplingStep.2.2.1.trans (outputStep.2.2.1.trans
+      (inputStep.2.2.1.trans (expiryStep.2.2.1.trans (lockStep.2.2.1.trans
+        (branchStep.2.2.1.trans envelopeStep.2.2.1))))),
+    Nat.le_trans envelopeStep.position_le
+      (Nat.le_trans branchStep.position_le
+        (Nat.le_trans lockStep.position_le
+          (Nat.le_trans expiryStep.position_le
+            (Nat.le_trans inputStep.position_le
+              (Nat.le_trans outputStep.position_le saplingStep.position_le)))))⟩
+
+/-- A source-valid Orchard action ordinal discovers its present tail and
+same-index authorization signature without trusting either lookup from a caller. -/
+theorem fields_orchard_action_signature_association {cursor next : Cursor} {view : V5.View}
+    (source : V5.ViewWireSpec cursor view next) {index : Nat}
+    {action : Zcash.Pools.Orchard.WireV5.Action.View}
+    (actionAt : (fields view).orchard.actions[index]? = some action) :
+    ∃ tail signature actionFirst actionLast afterActions signatureFirst signatureLast,
+      (fields view).orchard.tail = some tail ∧
+        tail.actionSigs[index]? = some signature ∧
+          Zcash.Pools.Orchard.WireV5.Action.ViewWireSpec actionFirst action actionLast ∧
+            Zcash.Pools.Orchard.WireV5.Tail.ViewWireSpec
+              (fields view).orchard.actions.length afterActions tail next ∧
+              BytesSpec Zcash.Pools.Orchard.WireV5.Tail.actionSigBytes
+                signatureFirst signature signatureLast ∧
+                actionFirst.bytes = cursor.bytes ∧ signatureFirst.bytes = cursor.bytes ∧
+                  actionFirst.limit = cursor.limit ∧ signatureFirst.limit = cursor.limit ∧
+                    cursor.position ≤ actionFirst.position ∧
+                      actionLast.position ≤ signatureFirst.position ∧
+                        signatureLast.position ≤ next.position := by
+  change view.orchard.actions[index]? = some action at actionAt
+  obtain ⟨orchardStart, orchardSource, orchardBytes, orchardLimit, orchardLower⟩ :=
+    orchard_source_cursor source
+  obtain ⟨tail, signature, actionFirst, actionLast, afterActions, signatureFirst, signatureLast,
+    tailPresent, signatureAt, actionWire, tailWire, signatureWire, actionBytes, signatureBytes,
+    actionLimit, signatureLimit, actionLower, actionBeforeSignature, signatureUpper⟩ :=
+      orchardSource.action_signature_association actionAt
+  exact ⟨tail, signature, actionFirst, actionLast, afterActions, signatureFirst, signatureLast,
+    by simpa [fields] using tailPresent, signatureAt, actionWire, by simpa [fields] using tailWire,
+    signatureWire, actionBytes.trans orchardBytes, signatureBytes.trans orchardBytes,
+    actionLimit.trans orchardLimit, signatureLimit.trans orchardLimit,
+    Nat.le_trans orchardLower actionLower, actionBeforeSignature, signatureUpper⟩
+
 theorem fields_orchard_proof_extent_and_length {cursor next : Cursor} {view : V5.View}
     (source : V5.ViewWireSpec cursor view next)
     {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
