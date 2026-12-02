@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +20,6 @@ import zip244_inventory as inventory
 import zip244_reference as reference
 import zip244_signed_values as signed
 import zip244_transport_controls as transport
-from zip244_fault_backend import FAULTS
 from zip244_observations import Binding, Lane, ObservationProgress, binding, reconcile_plan
 
 Json = dict[str, Any]
@@ -460,46 +458,18 @@ _CASE_FAMILIES = {
     "zip244-previous-output-framing": "zip244-previous-outputs",
 }
 
-def _transport(root: Path, output: Path, worker: Path, backend: Path, target: Json, expected: Json,
-               commands: list[Json], artifacts: list[Json]) -> list[Json]:
-    controls = []
-    fault_provider = root / "tools/zip244_fault_backend.py"
-    for fault, code in FAULTS.items():
-        observed, = _jsonl(root, output, f"transport-{fault}", [str(worker), str(fault_provider)],
-                           [target], commands, artifacts, env=os.environ | {"ZPOON_ZIP244_TRANSPORT_FAULT": fault})
-        if fault == "exact-echo-wrong-digest":
-            require(observed.get("status") == "ok" and observed["digest"] != expected["digest"]
-                    and len(observed["layers"]) >= 3, "false digest did not propagate through checked associations")
-            diagnostic = _expect_refusal(lambda: compare_lean(target, observed, expected), fault)
-            require(".layers[0].replies[0].digest" in diagnostic, "wrong digest not detected by independent leaf comparison")
-        else:
-            trace = observed.get("layers")
-            require(isinstance(trace, list) and len(trace) == 1, f"{fault}: made a dependent call after a bad batch")
-            _strict_equal(observed, {**_refused(target, "lean-staged", ("transport", code)), "layers": trace}, fault)
-            _strict_equal(trace[0]["requests"], _layers(expected["tree"], target)[0]["requests"], f"{fault}.first-batch")
-            diagnostic = code
-        controls.append({"id": fault, "outcome": diagnostic})
-    limited, = _jsonl(root, output, "transport-message-budget", [str(worker), str(backend), "--max-input-bytes", "0"],
-                      [target], commands, artifacts)
-    compare_lean(target, limited, ("resource", "input-limit"))
-    controls.append({"id": "message-budget", "outcome": "resource-before-exchange"})
-
-    person, raw = b"ZTxIdHeadersHash", bytes.fromhex("15770080ff")
-    request = {"job": 98, "occurrence": 17, "stage": "primitive", "index": 0,
-               "personalization": person.hex(), "input": raw.hex()}
-    request_file = output / "primitive-parameters.request.json"
-    _dump(request_file, [request])
-    _, stdout, _ = run_process(root, output, "primitive-parameters", [str(backend)], commands, timeout=20, stdin=request_file)
-    commands[-1].update(executions=1, scope=SCOPE, observationLevel="component")
-    artifacts.append(identity(request_file))
-    expected_bytes = hashlib.blake2b(raw, digest_size=32, person=person).digest()
-    _strict_equal(_strict_load(Path(stdout).read_text(), "primitive-parameters"),
-                  [{**request, "digest": expected_bytes.hex()}], "primitive-parameters")
-    wrong = {"blake2b-512-truncation": hashlib.blake2b(raw, digest_size=64, person=person).digest()[:32],
-             "personalization-as-prefix": hashlib.blake2b(person + raw, digest_size=32).digest(),
-             "display-order": expected_bytes[::-1]}
-    require(expected_bytes not in wrong.values(), "primitive parameter witness does not distinguish an incorrect construction")
-    controls.extend({"id": key, "outcome": "distinguished"} for key in wrong)
+def _transport_campaign(root: Path, output: Path, worker: Path, backend: Path, cases: dict[str, Json],
+                        expected: dict[str, Json | tuple[str, str]], commands: list[Json],
+                        artifacts: list[Json]) -> list[Json]:
+    leaf, later = transport.LEAF_TARGET_ID, transport.LATER_TARGET_ID
+    leaf_expected, later_expected = expected[leaf], expected[later]
+    require(isinstance(leaf_expected, dict) and isinstance(later_expected, dict),
+            "ZIP244 transport targets must have successful reference trees")
+    controls = transport.run_original(root, output, worker, backend, cases[leaf]["request"], leaf_expected,
+                                      commands, artifacts, jsonl=_jsonl, layers=_layers, compare_lean=compare_lean)
+    controls.extend(transport.run_later(root, output, worker, cases[later]["request"], later_expected,
+                                        commands, artifacts, jsonl=_jsonl, layers=_layers, compare_lean=compare_lean))
+    transport.validate_coverage(controls, commands)
     return controls
 
 
@@ -568,6 +538,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     for family, script in (("zip244-inventory-controls", "zip244_inventory_controls.py"),
                            ("zip244-inventory-controls", "zip244_semantic_obligations.py"),
                            ("zip244-inventory-controls", "zip244_prepared_controls.py"),
+                           ("zip244-inventory-controls", "zip244_transport_controls.py"),
                            ("zip244-noncanonical-compact", "v5_zip244_reference.py")):
         results, recorded, files = run_unittest_controls(root, output, gate=GATE, tests=(script,), family=family)
         counts[family] += results[family]
@@ -641,15 +612,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
         reason = native_domain[row["case"]].refusal
         native_by_boundary["success" if reason is None else reason[0]].append(row["case"])
 
-    witness = next(case for case in cases if case["id"] == "zip244-mode-nonzero-sighash-all")
-    controls = _transport(root, output, worker, backend, witness["request"], expected[witness["id"]], commands, artifacts)
-    targeted = next(case for case in cases if case["id"] == transport.TRANSPORT_TARGET_ID)
-    later_controls = transport.run(root, output, worker, targeted["request"], expected[targeted["id"]],
-                                   commands, artifacts, jsonl=_jsonl, layers=_layers, compare_lean=compare_lean)
-    require(tuple(row["id"] for row in later_controls) == transport.MANDATORY_CONTROL_IDS,
-            "ZIP244 later dependency-layer experiments did not execute as required")
-    controls.extend(later_controls)
+    controls = _transport_campaign(root, output, worker, backend, by_id, expected, commands, artifacts)
     counts["zip244-staged-transport"] = len(controls)
+    progress.last_established = "transport-controls"
     lake = os.environ.get("ZPOON_LAKE", "lake")
     run_process(root / "lean", output, "zip244-historical-proof-build",
                 [lake, "build", "Zcash.Validation.Historical.V5PreparedEndpointProofs",
@@ -728,7 +693,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             [identity(path, executable=True) for path in (worker, backend, zebra)] == executable_bindings,
             "ZIP244 source, vectors, or executables changed during qualification")
     comparison = output / "zip244-comparison.json"
-    _dump(comparison, {"schemaVersion": 3, "gate": GATE, "scope": SCOPE,
+    _dump(comparison, {"schemaVersion": 4, "gate": GATE, "scope": SCOPE,
                        "sourceSha256": before, "contractSha256": contract,
                        "boundInputs": inputs, "executables": executable_bindings, "families": counts,
                        "inventory": inventory_report, "inventoryControls": inventory_controls,

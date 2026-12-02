@@ -7,8 +7,7 @@ import os
 import sys
 
 
-# Kept for the original leaf controls while the gate migrates to targeted
-# intermediate/final controls.
+# First-layer batch edits use the header selector and their original ordinals.
 FAULTS = {
     'job': 'request-mismatch', 'occurrence': 'request-mismatch',
     'request': 'request-mismatch', 'index': 'request-mismatch',

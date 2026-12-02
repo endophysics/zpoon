@@ -330,11 +330,14 @@ association, including stage, node, occurrence, optional signing request,
 personalization, message and 32-byte reply. The statement requires a
 Truthful primitive interpretation; an associated reply is not by itself
 evidence that the helper computed BLAKE2b correctly.
-Controls poison leaf, intermediate, and root batches. An association failure
-stops before any dependent dispatch; a correctly echoed wrong digest is
-detected by comparison with the independent message tree, not by association.
-One replay uses the same original occurrence and input with a different
-signing-request ID.
+The gate requires every reviewed leaf, intermediate, root, budget, and
+primitive-parameter control; a positive family count cannot cover an
+omitted experiment. It checks the complete poisoned batch against the
+independently expected edit, including unchanged siblings and prior batches.
+An association failure stops before dependent dispatch. An isolated false
+digest with the correct echo must pass association and fail independent
+comparison at the poisoned node. One replay keeps the original occurrence
+and input but changes the signing-request ID.
 
 The Lean JSONL probe caps a request line at 16 MiB, the decoded source at
 2,000,000 bytes, and the previous-output vector at 48,780 entries. It caps a

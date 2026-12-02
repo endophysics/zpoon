@@ -169,6 +169,7 @@ CONTROL_SCRIPTS = {
                   "tests/v5_zip244_reference.py",
                   "tests/zip244_semantic_obligations.py",
                   "tests/zip244_prepared_controls.py",
+                  "tests/zip244_transport_controls.py",
                   "lean/Tests/Zip244History.lean", "lean/Tests/Zip244Coupled.lean",
                   "lean/Zcash/Validation/Historical/V5SignatureDigestSpec.lean",
                   "lean/Zcash/Validation/Historical/V5PreparedEndpointProofs.lean",

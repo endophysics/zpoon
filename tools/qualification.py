@@ -113,6 +113,17 @@ MANDATORY_CASES = {
         "test_substituted_context_record_is_rejected",
         "test_false_context_record_is_rejected",
     },
+    "zip244_transport_controls.py": {
+        "test_complete_campaign_pairs_obligations_to_invocations",
+        "test_gate_rejects_omitted_original_campaign_after_later_checks",
+        "test_one_leaf_or_primitive_obligation_cannot_disappear",
+        "test_duplicate_and_count_preserving_substitution_are_rejected",
+        "test_id_does_not_cover_foreign_selector_outcome_or_command",
+        "test_missing_command_is_not_completion",
+        "test_job_trace_cannot_earn_other_same_code_credits",
+        "test_earlier_sibling_cannot_mask_targeted_association",
+        "test_exact_echo_must_isolate_one_false_digest",
+    },
     "v5_zip244_reference.py": {
         "test_compact_size_reader_accepts_exact_width_boundaries",
         "test_zero_overlong_compact_reproductions_are_source_refusals",
