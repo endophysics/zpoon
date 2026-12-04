@@ -62,7 +62,7 @@
   "dependency_locks": [
     {
       "path": "Cargo.lock",
-      "sha256": "4e9f52d0bc005150abbdab0dee04805e7436e90bd104c3d65ea8abe7e464b514",
+      "sha256": "38318598a08cae20f6320227d93d50b56fcc54f99db48932b9c76b221f7470bd",
       "scope": "layout host/oracle dependency resolution"
     },
     {

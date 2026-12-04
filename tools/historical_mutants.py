@@ -706,7 +706,7 @@ NU63_COINBASE_COUPLED = Operator(
           "    (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)\n",
           "  pure orchard\n")),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:313:",
+    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:319:",
                                    "Tactic `decide` proved that the proposition",
                                    ("sourceCoinbaseOutputValue configured exactIronwoodClaim", "is false")),
 )
