@@ -766,3 +766,32 @@ python3 -B tools/nu7_review_audit.py "$RUN/lean-audit.json"
 python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
   "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
+
+### Mixed V1–V5 block commitments
+
+The bounded `mixed-v1-v5-block-commitments` gate derives the complete historical
+record, original intervals, and both ordered trees from each exact payload.
+Pre-V5 transactions use SHA-256d and contribute `ff` leaves only to the
+authorization tree; flagged V5 transactions contribute their separate ZIP 244
+TxID and authorizing-data commitment. Authorization leaves are padded once
+with zero leaves. The transaction tree retains the historical final-real-pair
+and duplicate-ID observations without equating either to modern admission.
+
+The compiled validation path uses the derived DTO for preparation and checks
+the original header's transaction root. Where the next-height policy selects
+the combined commitment, it uses the actual retained parent history root,
+compares the computed header and native receipt values, and only then permits
+completion and history installation. The configured NU5 V4/V5 original is
+an admission witness with genuine unrelated receipts. Structural all-format
+mixtures, supplied-parent comparisons, and header-component negatives do
+not count as admission. See the [pure downstream example](../examples/downstream/MixedBlockCommitments.lean).
+
+The mixed staged probe caps the block at 2,000,000 bytes, backing input at
+2,100,000 bytes, and the authorization tree at 262,144 padded leaves. The
+primitive interfaces cap a message at 16 MiB and a serialized batch at 64 MiB.
+Those are resource boundaries, not consensus rules. The gate separately
+compares the full original-byte transcript and the pinned Zebra complete DTO
+and final roots on its typed shared domain. An exact-width wrong digest with
+an exact echo fails independent comparison, not reply association. Neither
+evidence source proves concrete primitive truth, parent-history construction,
+or accepted ancestry.

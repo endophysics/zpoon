@@ -7,6 +7,13 @@ open Zcash.Encoding.Fields (Cursor)
 open Zcash.Primitives.Sha256 (Digest Interpretation)
 open Zcash.Types (Hash32)
 
+/-- Neither a reversal nor a text encoding sits between the two hash calls. -/
+def doubleDigest (sha : Interpretation) (bytes : ByteArray) : Digest :=
+  sha (sha bytes).val
+
+def identify (sha : Interpretation) (bytes : ByteArray) : Hash32 :=
+  (doubleDigest sha bytes).toHash32
+
 /-- Two single-SHA applications. The second input is the first digest's raw
 bytes; the final bytes are interpreted as a `uint256` in wire order. -/
 def Identity (sha : Interpretation) (bytes : ByteArray) (id : Hash32) : Prop :=
@@ -21,7 +28,7 @@ def originalBytes (cursor : Cursor) : ByteArray :=
 /-- The representations whose transaction identifier is the historical
 double-SHA construction. This is intentionally a representation predicate:
 an unflagged raw version 5 remains in the legacy/effective-V2 branch. Flagged
-V5 is explicitly excluded pending ZIP 244 identity construction. -/
+V5 has its separate ZIP 244 identity construction. -/
 def IdentityDomain : Supported.View → Prop
   | .legacy _ => True
   | .v3 _ => True

@@ -4,15 +4,8 @@ import Zcash.Transaction.Supported.Exec
 namespace Zcash.Transaction.Identity.PreV5
 
 open Zcash.Encoding.Fields (Cursor)
-open Zcash.Primitives.Sha256 (Digest Interpretation)
+open Zcash.Primitives.Sha256 (Interpretation)
 open Zcash.Types (Hash32)
-
-/-- Neither a reversal nor a text encoding sits between the two hash calls. -/
-def doubleDigest (sha : Interpretation) (bytes : ByteArray) : Digest :=
-  sha (sha bytes).val
-
-def identify (sha : Interpretation) (bytes : ByteArray) : Hash32 :=
-  (doubleDigest sha bytes).toHash32
 
 /-- Failures at the identity capability boundary are distinct from malformed
 or unsupported transaction wire input. -/

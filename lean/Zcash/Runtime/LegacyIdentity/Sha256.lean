@@ -33,16 +33,22 @@ def decodeHex (json : Json) : Except String ByteArray := do
 
 private def stageName : Stage → String
   | .primitive => "primitive"
+  | .blockFingerprint => "blockFingerprint"
   | .first .transactions => "transactions:first"
   | .second .transactions => "transactions:second"
+  | .first .blockHeader => "blockHeader:first"
+  | .second .blockHeader => "blockHeader:second"
   | .first (.merkle level) => s!"merkle:{level}:first"
   | .second (.merkle level) => s!"merkle:{level}:second"
 
 private def parseStage (name : String) : Except String Stage := do
   let stage : Stage ← match name.splitOn ":" with
     | ["primitive"] => pure .primitive
+    | ["blockFingerprint"] => pure .blockFingerprint
     | ["transactions", "first"] => pure (.first .transactions)
     | ["transactions", "second"] => pure (.second .transactions)
+    | ["blockHeader", "first"] => pure (.first .blockHeader)
+    | ["blockHeader", "second"] => pure (.second .blockHeader)
     | ["merkle", level, "first"] =>
         let some level := level.toNat? | throw "invalid Merkle level"
         pure (.first (.merkle level))

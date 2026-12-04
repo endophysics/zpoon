@@ -45,6 +45,8 @@ import Zcash.Pools.Transparent.Spec
 import Zcash.Pools.Offline.Spec
 import Zcash.Commitments.Historical
 import Zcash.Commitments.TransactionMerkle.Spec
+import Zcash.Commitments.AuthorizationMerkle.Spec
+import Zcash.Commitments.HistoryAuthorization.Spec
 import Zcash.Primitives.Historical
 import Zcash.Primitives.Sha256.Spec
 import Zcash.Primitives.Sha256.Batch.Spec
@@ -67,6 +69,10 @@ import Zcash.Validation.Historical.SupportedProjectionSpec
 import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionSpec
+import Zcash.Validation.Historical.MixedBlockProjectionSpec
+import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
+import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
+import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.V5PrefixSpec
 import Zcash.Validation.Historical.SupportedIdentitySpec
 import Zcash.Validation.Historical.StateInvariantSpec

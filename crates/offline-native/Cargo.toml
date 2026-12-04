@@ -32,6 +32,10 @@ name = "historical-nu5-fixture"
 path = "src/historical/nu5_fixture.rs"
 required-features = ["fixture-factory"]
 
+[[bin]]
+name = "mixed-block-zebra-observe"
+path = "src/bin/mixed-block-zebra-observe.rs"
+
 [dependencies]
 bellman = "=0.15.0"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }

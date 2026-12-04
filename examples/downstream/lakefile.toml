@@ -1,5 +1,5 @@
 name = "consensusDownstream"
-defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Zip244"]
+defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Zip244", "MixedBlockCommitments"]
 
 [[require]]
 name = "zcashLean"
@@ -40,3 +40,6 @@ name = "Nu5Block"
 
 [[lean_lib]]
 name = "Zip244"
+
+[[lean_lib]]
+name = "MixedBlockCommitments"

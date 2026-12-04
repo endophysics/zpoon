@@ -46,6 +46,9 @@ import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
 import Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs
 import Zcash.Commitments.TransactionMerkle.Proofs
 import Zcash.Commitments.TransactionMerkle.BatchProofs
+import Zcash.Commitments.AuthorizationMerkle.Proofs
+import Zcash.Commitments.AuthorizationMerkle.BatchProofs
+import Zcash.Commitments.HistoryAuthorization.Proofs
 import Zcash.Block.Supported.Identity.Proofs
 import Zcash.Block.Supported.Identity.BatchProofs
 import Zcash.Validation.Historical.V1ProjectionProofs
@@ -61,6 +64,10 @@ import Zcash.Validation.Historical.SupportedProjectionProofs
 import Zcash.Validation.Historical.SupportedBlockProjectionProofs
 import Zcash.Validation.Historical.V5ProjectionProofs
 import Zcash.Validation.Historical.V5ComputedProjectionProofs
+import Zcash.Validation.Historical.MixedBlockProjectionProofs
+import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
+import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
+import Zcash.Validation.Historical.MixedBlockValidationProofs
 import Zcash.Validation.Historical.SupportedIdentityProofs
 import Zcash.Validation.Historical.V3SignatureDigestProofs
 import Zcash.Validation.Historical.V4SignatureDigestProofs

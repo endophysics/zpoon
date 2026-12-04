@@ -136,11 +136,12 @@
       "routes": [
         {
           "id": "route:zebra:projection",
-          "entry_point": "Session::project -> Block::zcash_deserialize -> project_block",
+          "entry_point": "Session::project -> Block::zcash_deserialize -> project_historical_block",
           "field_refs": ["primitive:parse-block", "primitive:sha256", "primitive:header-hash"],
           "job_refs": [],
           "source_markers": [
-            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["pub(super) fn project(", "Block::zcash_deserialize", "fn project_block("]},
+            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["pub(super) fn project(", "Block::zcash_deserialize", "project_historical_block("]},
+            {"path": "crates/offline-native/src/projection.rs", "contains": ["pub fn project_historical_block(", "fn project_historical_transaction("]},
             {"path": "crates/offline-native/src/historical/main.rs", "contains": ["historical-canopy-reference", "fn run_primitives(", "\"project\""]}
           ]
         },

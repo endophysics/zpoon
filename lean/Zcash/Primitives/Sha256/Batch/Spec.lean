@@ -4,11 +4,13 @@ namespace Zcash.Primitives.Sha256.Batch
 
 inductive Domain where
   | transactions
+  | blockHeader
   | merkle (level : Nat)
   deriving DecidableEq, Repr
 
 inductive Stage where
   | primitive
+  | blockFingerprint
   | first (domain : Domain)
   | second (domain : Domain)
   deriving DecidableEq, Repr
@@ -32,6 +34,9 @@ def maxInputBytes : Nat := 16 * 1024 * 1024
 
 def WithinLimit (inputs : List ByteArray) : Prop :=
   ∀ input ∈ inputs, input.size ≤ maxInputBytes
+
+def IndexedWithinLimit (inputs : List (Nat × ByteArray)) : Prop :=
+  ∀ input ∈ inputs, input.2.size ≤ maxInputBytes
 
 inductive Error where
   | inputLimit

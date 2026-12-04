@@ -1013,7 +1013,7 @@ where
         Edit("Zcash/Transaction/Identity/PreV5/Spec.lean", "def Identity (",
              "    first = sha bytes ∧ second = sha first.val ∧ Hash32.ofWireBytes second.val = some id\n",
              "    first = sha bytes ∧ second = first ∧ Hash32.ofWireBytes second.val = some id\n"),
-        Edit("Zcash/Transaction/Identity/PreV5/Exec.lean", "def doubleDigest (",
+        Edit("Zcash/Transaction/Identity/PreV5/Spec.lean", "def doubleDigest (",
              "  sha (sha bytes).val\n", "  sha bytes\n"),),
         proof="Tests.WirePreV5IdentityCoupled", proof_only=True, source_obligation="obligation:transaction:pre-v5-identity",
         proof_rejection=ProofRejection("fixed_two_raw_sha_applications", "Tests/WirePreV5IdentityCoupled.lean:18:",

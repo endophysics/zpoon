@@ -20,6 +20,7 @@ inductive Stage where
   | v5OrchardCompact | v5OrchardMemos | v5OrchardNoncompact | v5Orchard | v5TxId
   | v5AuthTransparent | v5AuthSapling | v5AuthOrchard | v5Auth
   | v5Amounts | v5ScriptPubKeys | v5SelectedInput | v5TransparentSignature | v5Signature
+  | blockAuthParent | blockCommitment
   deriving DecidableEq, Repr
 
 /-- An exact primitive request. `occurrence` identifies the source transaction

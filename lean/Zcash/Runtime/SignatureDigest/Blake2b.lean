@@ -45,6 +45,8 @@ def stageName : Stage → String
   | .v5SelectedInput => "v5SelectedInput"
   | .v5TransparentSignature => "v5TransparentSignature"
   | .v5Signature => "v5Signature"
+  | .blockAuthParent => "blockAuthParent"
+  | .blockCommitment => "blockCommitment"
 
 def parseStage (name : String) : Except String Stage := do
   let stage : Stage ← match name with
@@ -83,6 +85,8 @@ def parseStage (name : String) : Except String Stage := do
     | "v5SelectedInput" => pure .v5SelectedInput
     | "v5TransparentSignature" => pure .v5TransparentSignature
     | "v5Signature" => pure .v5Signature
+    | "blockAuthParent" => pure .blockAuthParent
+    | "blockCommitment" => pure .blockCommitment
     | _ => throw "unknown BLAKE2b stage"
   if stageName stage = name then pure stage else throw "noncanonical BLAKE2b stage"
 

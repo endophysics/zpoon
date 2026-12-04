@@ -1,0 +1,92 @@
+import Zcash.Validation.Historical.CompletionSpec
+import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
+import Zcash.Commitments.HistoryAuthorization.Spec
+
+namespace Zcash.Validation.Historical.MixedBlockValidation
+
+open Zcash.Types
+open Zcash.Network.Historical
+open Zcash.Upgrades.Historical
+open Zcash.Commitments.Historical
+open Zcash.Primitives.Historical
+
+
+/-- A contextual preparation whose block was constructed from the mixed
+commitment result. `prepareFromResult` creates this value; it is not an
+independent certificate of source authenticity. -/
+structure Prepared where
+  commitments : MixedBlockCommitments.Result
+  selected : Policy
+  prepared : Zcash.Validation.Historical.Prepared
+
+/-- The history-and-authorization header component checked before receipt
+completion. `combined = none` records that the selected pre-NU5 rule does not
+have this component. -/
+structure HeaderChecked where
+  scope : Prepared
+  combined : Option Hash32
+
+/-- The source-bound route returns every constructed value only after the
+unchanged receipt fold and `acceptPrepared` have accepted the same plan. -/
+structure Accepted where
+  checked : HeaderChecked
+  receipts : List Receipt
+  completion : Completion
+  after : State
+
+/-- The full source-derived commitment construction carried by an accepted
+route result. -/
+def Accepted.commitments (accepted : Accepted) : MixedBlockCommitments.Result :=
+  accepted.checked.scope.commitments
+
+/-- The existing validator preparation consumed by the exact receipt plan. -/
+def Accepted.prepared (accepted : Accepted) : Zcash.Validation.Historical.Prepared :=
+  accepted.checked.scope.prepared
+
+/-- The precise candidate context derived from the retained state. -/
+def candidate (state : State) : CandidateContext :=
+  ⟨⟨state.height⟩, state.height + 1⟩
+
+/-- Source meaning for a scope preparation. This relation separately binds the
+original exact block construction, transaction-root header check, deployment
+selection, and existing validator preparation; it does not treat a supplied
+`Result` as authentic and makes no claim that a foreign/native parser agrees.
+The supplied parent state remains a contextual premise, not an ancestry proof. -/
+def PreparedSource (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (_receivedAt : Nat) (scope : Prepared) : Prop :=
+  MixedBlockCommitments.Source sha blake cursor scope.commitments ∧
+    scope.commitments.transactionTree.root = scope.commitments.projection.block.merkleRoot ∧
+      selectPolicy state.profile (candidate state) = .selected scope.selected ∧
+        PreparationBinding state scope.commitments.projection.block scope.prepared ∧
+          scope.prepared.effective = scope.selected
+
+/-- Source meaning for the header component. `PreparedSource` includes the
+existing `PreparationBinding`, whose `prepared.before = state` equality makes
+this retained parent the actual invocation state, not a supplied snapshot. In
+the modern policy it is read before any completion or epoch installation. -/
+def HeaderSource (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (checked : HeaderChecked) : Prop :=
+  match checked.scope.selected.headerRoot with
+  | .historyAndAuthorization =>
+      ∃ parent combined, checked.scope.prepared.before.history = some parent ∧
+        checked.combined = some combined ∧
+          Zcash.Commitments.HistoryAuthorization.Spec blake parent.root
+            checked.scope.commitments.authorizationRoot combined ∧
+            checked.scope.prepared.block.commitment = combined
+  | _ => checked.combined = none
+
+/-- Independent source relation for the complete adapter. Receipt validity is
+intentionally not manufactured here: `SourceReceiptCompletion` establishes
+only exact association and shape, while any cryptographic meaning of unrelated
+receipt jobs remains an explicit provider premise of a caller. -/
+def Source (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (accepted : Accepted) : Prop :=
+  PreparedSource sha blake state cursor receivedAt accepted.checked.scope ∧
+    HeaderSource blake accepted.checked ∧
+      SourceReceiptCompletion accepted.checked.scope.prepared
+        accepted.checked.scope.prepared.jobs accepted.receipts 0 accepted.completion ∧
+        SourceCompletionRules accepted.checked.scope.prepared accepted.completion accepted.after
+
+end Zcash.Validation.Historical.MixedBlockValidation

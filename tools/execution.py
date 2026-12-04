@@ -62,6 +62,10 @@ from historical_v5_bytes import (
 from historical_v5_digests import (
     FAMILIES as ZIP244_FAMILIES, GATE as ZIP244_GATE, TARGET as ZIP244_PROBE, input_identities as zip244_inputs,
 )
+from historical_mixed_block_commitments import (
+    FAMILIES as MIXED_FAMILIES, GATE as MIXED_GATE, TARGET as MIXED_PROBE, ZEBRA_TARGET as MIXED_ZEBRA,
+    input_identities as mixed_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -77,6 +81,7 @@ BYTE_COMPONENTS = {
     V4_GATE: (V4_PROBE, v4_inputs),
     V5_GATE: (V5_PROBE, v5_inputs),
     ZIP244_GATE: (ZIP244_PROBE, zip244_inputs),
+    MIXED_GATE: (MIXED_PROBE, mixed_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
     ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
@@ -87,6 +92,7 @@ COMPONENT_BACKENDS = {
     ZIP243_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip243": "zip243-zebra-observe"},
     V5_GATE: {"zebra-v5": "v5-zebra-observe", "sha-backend": "sha256-batch"},
     ZIP244_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip244": "zip244-zebra-observe"},
+    MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
 
 CONTROL_GATES = {
@@ -107,6 +113,7 @@ CONTROL_GATES = {
     V4_GATE: {"families": V4_FAMILIES},
     V5_GATE: {"families": V5_FAMILIES},
     ZIP244_GATE: {"families": ZIP244_FAMILIES},
+    MIXED_GATE: {"families": MIXED_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
@@ -178,6 +185,13 @@ CONTROL_SCRIPTS = {
                   "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "Cargo.lock",
                   "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
                   "atlas/source/zcash-zips-source/zips/zip-0244.rst"),
+    MIXED_GATE: ("tools/historical_mixed_block_commitments.py", "tools/mixed_block_cases.py",
+                 "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
+                 "tools/mixed_block_mutations.py", "tools/zip244_reference.py", "tests/mixed_block_reference.py",
+                 "tests/mixed_block_integrity.py", "lean/Tests/MixedAuthorizationTrees.lean",
+                 "lean/Tests/MixedBlockMutations.lean",
+                 "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
+                 "crates/offline-native/src/bin/mixed-block-zebra-observe.rs"),
     IDENTITY_GATE: ("tools/historical_legacy_identity.py", "tools/legacy_v1_block_cases.py",
                     "tools/legacy_identity_cases.py",
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
@@ -874,6 +888,10 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 gates.append(({gate}, root,
                               [cargo, "build", "--offline", "--locked", "--release", "-p", "zebra-oracle", *targets],
                               f"{gate}-backends"))
+        if MIXED_GATE in control_scenarios:
+            gates.append(({MIXED_GATE}, root,
+                          [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                           str(package / "Cargo.toml"), "--bin", MIXED_ZEBRA], f"{MIXED_GATE}-zebra"))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1136,10 +1154,11 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             if spec.get("corpus") in ("nu6", "nu62", "nu63", "nu7", "nu7-funding") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-modern-primitives.stdin.raw", "frames/primary-modern-primitives.jsonl"))
-            if spec.get("corpus") in ("nu63", "nu7", "nu7-funding") and full:
+            if spec.get("corpus") in ("nu5", "nu6", "nu63", "nu7", "nu7-funding") and full and replay is None:
                 evidence.extend(identity(runtime / path) for path in (
-                    "inputs/corpus/controls.index.jsonl", "logs/primary-lean.stdin.raw",
-                    "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
+                    "logs/primary-lean.stdin.raw", "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
+            if spec.get("corpus") in ("nu63", "nu7", "nu7-funding") and full:
+                evidence.append(identity(runtime / "inputs/corpus/controls.index.jsonl"))
             if nu7_historical:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-canopy.stdin.raw", "logs/primary-canopy.stdout.raw", "frames/primary-canopy.jsonl"))
@@ -1309,7 +1328,8 @@ def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | 
 
 def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: Path | None,
                     archives: Path | None, canopy: Path, worker: Path, nu6_evidence: Path | None,
-                    nu62_evidence: Path | None, nu63_evidence: Path | None, nu7_evidence: Path | None) -> list[str]:
+                    nu62_evidence: Path | None, nu63_evidence: Path | None, nu7_evidence: Path | None,
+                    nu5_evidence: Path | None) -> list[str]:
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
@@ -1318,13 +1338,19 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
-    if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE}:
+    if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE, MIXED_GATE}:
         if assets is None or archives is None:
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
         command += ["--worker", str(root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0]), "--inputs", str(assets),
                     "--source-archives", str(archives)]
     for flag, binary in COMPONENT_BACKENDS.get(gate, {}).items():
         command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
+    if gate == MIXED_GATE:
+        if assets is None or nu5_evidence is None or nu6_evidence is None:
+            raise FileNotFoundError(f"{MIXED_GATE} requires current configured NU5 and NU6 observations and --inputs")
+        command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
+                    "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
+                    "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence)]
     if gate == "historical-adversarial":
         if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
             raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
@@ -1339,7 +1365,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                   assets: Path | None, archives: Path | None, prerequisite: str | None, contract: str,
                   source: str, toolchains: dict, nu6_evidence: Path | None = None,
                   nu62_evidence: Path | None = None, nu63_evidence: Path | None = None,
-                  nu7_evidence: Path | None = None) -> dict:
+                  nu7_evidence: Path | None = None, nu5_evidence: Path | None = None) -> dict:
     inputs, binaries, argv, evidence = [], [], [], []
     receipt = None
     executed = 0
@@ -1363,7 +1389,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
             if gate == V5_GATE:
                 binaries.append(identity(lean_bin / IDENTITY_PROBE, executable=True))
-            elif gate != ZIP244_GATE:
+            elif gate not in {ZIP244_GATE, MIXED_GATE}:
                 if assets is None:
                     raise FileNotFoundError(f"{gate} requires --inputs")
                 binaries.append(identity(assets / "bin/historical-era-legacy", executable=True))
@@ -1371,6 +1397,11 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
             binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
                             for binary in COMPONENT_BACKENDS.get(gate, {}).values())
+        if gate == MIXED_GATE:
+            if nu5_evidence is None or nu6_evidence is None:
+                raise FileNotFoundError(f"{MIXED_GATE} lacks a current NU5 or NU6 observation")
+            inputs.extend(identity(path) for path in (nu5_evidence, nu6_evidence))
+            binaries.append(identity(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA, executable=True))
         if gate == "historical-adversarial":
             if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
                 raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
@@ -1378,8 +1409,9 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(target_dir(root / "crates/offline-native") / f"release/{POOL_FOLD_ZEBRA}", executable=True))
             binaries.append(identity(canopy, executable=True))
         argv = control_command(root, work, gate, runner=runner, assets=assets, archives=archives, canopy=canopy,
-                               worker=worker, nu6_evidence=nu6_evidence, nu62_evidence=nu62_evidence,
-                               nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence)
+                               worker=worker, nu6_evidence=nu6_evidence,
+                               nu62_evidence=nu62_evidence, nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence,
+                               nu5_evidence=nu5_evidence)
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
@@ -1466,7 +1498,7 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                     contract=contract, source=source, toolchains=toolchains)
         rows.append(row)
         if replay is None and row["status"] == "passed" and name in {
-                "configured-regtest-nu6", "configured-regtest-nu62", "configured-regtest-nu63",
+                "configured-regtest-nu5", "configured-regtest-nu6", "configured-regtest-nu62", "configured-regtest-nu63",
                 PRIMARY_PROFILE, FUNDING_PROFILE}:
             observed = directory / "stage-observation.json"
             with observed.open("x", encoding="utf-8") as stream:
@@ -1485,7 +1517,8 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                                 nu6_evidence=native_observations.get("configured-regtest-nu6"),
                                 nu62_evidence=native_observations.get("configured-regtest-nu62"),
                                 nu63_evidence=native_observations.get("configured-regtest-nu63"),
-                                nu7_evidence=native_observations.get(PRIMARY_PROFILE))
+                                nu7_evidence=native_observations.get(PRIMARY_PROFILE),
+                                nu5_evidence=native_observations.get("configured-regtest-nu5"))
             rows.append(row)
             diagnostic = f" — {row['failure']}" if row["failure"] else ""
             print(f"{gate}: {row['status']}, {row['executions']} executions{diagnostic}", flush=True)

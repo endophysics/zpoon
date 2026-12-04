@@ -1341,6 +1341,7 @@ class CatalogViews(unittest.TestCase):
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
             "v5-zip244-digests",
+            "mixed-v1-v5-block-commitments",
             "historical-legacy-identity",
             "historical-v3-signature-digest",
             "historical-v4-signature-digest",

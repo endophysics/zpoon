@@ -70,6 +70,33 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "mixed_block_reference.py": {
+        "test_static_identity_set_and_semantic_boundaries",
+        "test_frozen_whole_block_anchors_match_complete_observations",
+        "test_every_positive_has_exact_complete_occurrences_and_dto_fields",
+        "test_header_identity_and_raw_fingerprint_use_different_hex_conventions",
+        "test_effective_v2_raw_word_five_is_not_v5",
+        "test_positive_orchard_bundle_uses_the_admitted_flag_subset",
+        "test_authorization_tree_uses_ff_placeholders_leaf_padding_and_raw_child_order",
+        "test_tree_shapes_repetition_and_named_observations_are_distinct",
+        "test_non_tail_duplicate_is_not_the_historical_tail_mutation",
+        "test_auth_only_change_preserves_effect_root_but_changes_authorization_root",
+        "test_parent_context_and_zero_terminator_are_bound_to_the_combined_message",
+        "test_offset_exact_binds_original_spans",
+        "test_refusals_are_prehash_and_modelled_individually",
+        "test_trace_is_grouped_raw_and_reuses_a_computed_observation",
+        "test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission",
+    },
+    "mixed_block_integrity.py": {
+        "test_intact_observations_are_accepted",
+        "test_missing_and_count_preserving_duplicate_cases_are_rejected",
+        "test_missing_tree_and_combined_layers_are_rejected",
+        "test_coordinate_corrected_donor_is_rejected",
+        "test_foreign_header_and_suffix_are_rejected",
+        "test_header_negatives_cannot_be_credited_before_combination",
+        "test_native_record_comparison_is_complete",
+        "test_stale_source_profile_contract_or_provider_is_rejected",
+    },
     "zip244_inventory_controls.py": {
         "test_exact_independent_inventory_accepts_the_canonical_cases",
         "test_omitted_frozen_slot_is_rejected",
@@ -488,6 +515,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     import historical_v4_signature_digest
     import historical_v5_bytes
     import historical_v5_digests
+    import historical_mixed_block_commitments
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
                       historical_v3_bytes, historical_v4_bytes, historical_legacy_identity,
@@ -513,6 +541,11 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     zip244.set_defaults(run_component=historical_v5_digests.run)
     zip244.add_argument("--zebra-zip244", type=Path, required=True)
     zip244.add_argument("--blake-backend", type=Path, required=True)
+    mixed = subcommands.add_parser(historical_mixed_block_commitments.GATE)
+    mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
+    for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
+                  "inputs", "nu5-observation", "nu6-observation"):
+        mixed.add_argument("--" + field, type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

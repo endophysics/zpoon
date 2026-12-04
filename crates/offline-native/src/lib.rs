@@ -28,7 +28,8 @@ pub use validation_core::offline::types::OfflineSeedDto;
 
 pub use primitives::{CanonicalOfflineInput, PreparedOfflineInput};
 pub use projection::{
-    project_block, project_parsed_block, project_transaction, sha256, ProjectionError,
+    project_block, project_historical_block, project_parsed_block, project_transaction, sha256,
+    ProjectionError,
 };
 pub use validator::{
     OfflineAcceptedValidation, OfflineLeanReasonCode, OfflineOperationalClass, OfflineOperationalFailure,

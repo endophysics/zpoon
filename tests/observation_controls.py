@@ -57,7 +57,7 @@ class ObservationControls(unittest.TestCase):
             "historical-legacy-identity",
             "historical-v3-signature-digest",
             "historical-v4-signature-digest",
-            "v5-nu5-component", "v5-zip244-digests",
+            "v5-nu5-component", "v5-zip244-digests", "mixed-v1-v5-block-commitments",
         }, set(CONTROL_GATES))
 
     def test_original_identity_is_checked_not_rebound(self):

@@ -105,3 +105,7 @@ root = "Zcash.Runtime.SignatureDigest.Probe"
 [[lean_exe]]
 name = "historical_v5_digest_probe"
 root = "Zcash.Runtime.SignatureDigest.V5Probe"
+
+[[lean_exe]]
+name = "mixed_block_commitments_probe"
+root = "Zcash.Runtime.Historical.MixedBlockProbe"

@@ -55,6 +55,8 @@ enum Stage {
     V5SelectedInput,
     V5TransparentSignature,
     V5Signature,
+    BlockAuthParent,
+    BlockCommitment,
 }
 
 #[derive(Deserialize)]

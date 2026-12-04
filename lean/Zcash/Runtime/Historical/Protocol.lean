@@ -562,6 +562,13 @@ private def decodeLine (line : String) : Decode Request := do
   let json ← Json.parse line |>.mapError (fun _ => .malformed "malformed JSON")
   decodeRequest json
 
+/-- Decode a retained finalize frame with the same association and shape
+inputs used by the historical worker. This does not certify its receipts. -/
+def decodeFinalizeFrame (line : String) : Decode (List Receipt) := do
+  match ← decodeLine line with
+  | .finalize receipts => pure receipts
+  | _ => fail "expected finalize request"
+
 private def nibbleChar : Nat → Char
   | 0 => '0' | 1 => '1' | 2 => '2' | 3 => '3' | 4 => '4' | 5 => '5' | 6 => '6' | 7 => '7'
   | 8 => '8' | 9 => '9' | 10 => 'a' | 11 => 'b' | 12 => 'c' | 13 => 'd' | 14 => 'e' | _ => 'f'
@@ -606,7 +613,7 @@ private def transactionJson (value : Transaction) : Json := Json.mkObj (([
   optionalJsonField "orchard" actionBundleJson value.orchard ++
   optionalJsonField "ironwood" actionBundleJson value.ironwood)
 
-private def blockJson (value : Block) : Json := Json.mkObj [
+def encodeBlockProjection (value : Block) : Json := Json.mkObj [
   ("rawSha256", hashText value.rawSha256), ("hash", hashText value.hash), ("parentHash", hashText value.parentHash), ("version", value.version),
   ("time", value.time), ("nBits", value.nBits), ("merkleRoot", hashText value.merkleRoot), ("commitment", hashText value.commitment),
   ("rawSize", value.rawSize), ("transactions", .arr (value.transactions.toArray.map transactionJson))]

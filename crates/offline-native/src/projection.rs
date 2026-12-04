@@ -6,6 +6,8 @@
 use std::{error::Error, fmt};
 
 use sha2::{Digest, Sha256};
+use serde_json::{json, Value};
+
 use validation_core::offline::types::{
     Hash32, OfflineActionBundleDto, OfflineActionDto, OfflineBlockDto, OfflineHeaderDto, OfflineOutPointDto,
     OfflineProfileBinding, OfflineProjectionReceipt, OfflineSaplingBundleDto, OfflineSaplingOutputDto,
@@ -379,4 +381,148 @@ pub fn canonicalize_state(state: &mut OfflineStateDto) {
         pool.anchors.sort_unstable();
         pool.nullifiers.sort_unstable();
     }
+}
+
+/// Projects an already source-bound Zebra block into the historical protocol DTO.
+///
+/// Callers must establish parsing and exact source round-trip before invoking this
+/// function. This projection does not perform consensus, deployment, or ancestry checks.
+pub fn project_historical_block(raw_block: &[u8], block: &Block) -> Result<Value, String> {
+    let header = block.header.as_ref();
+    let transactions = block
+        .transactions
+        .iter()
+        .map(|transaction| project_historical_transaction(transaction))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({
+        "rawSha256": hex::encode(Sha256::digest(raw_block)),
+        "hash": historical_display_hash(block.hash().0),
+        "parentHash": historical_display_hash(header.previous_block_hash.0),
+        "version": header.version,
+        "time": header.time.timestamp(),
+        "nBits": u32::from_be_bytes(header.difficulty_threshold.bytes_in_display_order()),
+        "merkleRoot": historical_display_hash(header.merkle_root.0),
+        "commitment": historical_display_hash(header.commitment_bytes.0),
+        "rawSize": raw_block.len(),
+        "transactions": transactions,
+    }))
+}
+
+fn project_historical_transaction(transaction: &Transaction) -> Result<Value, String> {
+    let inputs = transaction
+        .inputs()
+        .into_iter()
+        .map(|input| match input {
+            transparent::Input::PrevOut {
+                outpoint,
+                unlock_script,
+                sequence,
+            } => Ok(json!({
+                "prevHash": historical_display_hash(outpoint.hash.0),
+                "index": outpoint.index,
+                "sequence": sequence,
+                "scriptSig": hex::encode(unlock_script.as_raw_bytes()),
+            })),
+            transparent::Input::Coinbase { sequence, .. } => Ok(json!({
+                "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                "index": u32::MAX,
+                "sequence": sequence,
+                "scriptSig": hex::encode(input.coinbase_script().ok_or_else(|| "coinbase script is not canonical".to_owned())?),
+            })),
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let outputs = transaction
+        .outputs()
+        .iter()
+        .map(|output| {
+            let value = i64::try_from(output.value.zatoshis())
+                .map_err(|_| "transparent output value exceeds i64".to_owned())?;
+            Ok(json!({
+                "value": value,
+                "scriptPubKey": hex::encode(output.lock_script.as_raw_bytes()),
+            }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let joinsplits = transaction
+        .sprout_joinsplit_descriptions()
+        .map(|joinsplit| {
+            json!({
+                "vpubOld": i64::from(joinsplit.vpub_old()),
+                "vpubNew": i64::from(joinsplit.vpub_new()),
+                "anchor": historical_display_hash(*joinsplit.anchor()),
+                "nullifiers": joinsplit.nullifiers().iter().map(|value| historical_display_hash(*value)).collect::<Vec<_>>(),
+                "commitments": joinsplit.commitments().iter().map(|value| historical_display_hash(*value)).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let sapling_spends = transaction
+        .sapling_spends()
+        .map(|spend| {
+            json!({
+                "anchor": historical_display_hash(spend.anchor().to_bytes()),
+                "nullifier": historical_display_hash(spend.nullifier().0),
+            })
+        })
+        .collect::<Vec<_>>();
+    let sapling_commitments = transaction
+        .sapling_note_commitments()
+        .map(|commitment| historical_display_hash(commitment.to_bytes()))
+        .collect::<Vec<_>>();
+    let project_bundle = |bundle: &orchard::Bundle<
+        orchard::bundle::Authorized,
+        zcash_protocol::value::ZatBalance,
+    >| {
+        let proof_length = u32::try_from(bundle.authorization().proof().as_ref().len())
+            .map_err(|_| "serialized Action proof field exceeds u32".to_owned())?;
+        Ok::<_, String>(json!({
+            "enableSpends": bundle.flags().spends_enabled(),
+            "enableOutputs": bundle.flags().outputs_enabled(),
+            "enableCrossAddress": bundle.flag_byte() & 4 != 0,
+            "valueBalance": i64::from(*bundle.value_balance()),
+            "anchor": historical_display_hash(bundle.anchor().to_bytes()),
+            "actions": bundle.actions().iter().map(|action| json!({
+                "nullifier": historical_display_hash(action.nullifier().to_bytes()),
+                "commitment": historical_orchard_commitment_display(action.cmx().to_bytes()),
+            })).collect::<Vec<_>>(),
+            "proofLength": proof_length,
+        }))
+    };
+    let orchard = transaction.orchard_bundle().map(project_bundle).transpose()?;
+    let ironwood = transaction.ironwood_bundle().map(project_bundle).transpose()?;
+    let consensus_branch_id = match transaction.tx_version() {
+        TxVersion::V5 | TxVersion::V6 => Some(u32::from(transaction.consensus_branch_id())),
+        _ => None,
+    };
+    let auth_digest = transaction
+        .auth_digest()
+        .map(|digest| historical_display_hash(digest.0));
+    Ok(json!({
+        "hash": historical_display_hash(transaction.hash().0),
+        "version": transaction.version(),
+        "overwintered": transaction.is_overwintered(),
+        "versionGroupId": transaction.version_group_id(),
+        "expiryHeight": transaction.expiry_height().map(u32::from).unwrap_or(0),
+        "saplingBalance": i64::from(transaction.sapling_value_balance().sapling_amount()),
+        "rawSize": transaction.zcash_serialized_size(),
+        "lockTime": transaction.raw_lock_time(),
+        "inputs": inputs,
+        "outputs": outputs,
+        "joinSplits": joinsplits,
+        "saplingSpends": sapling_spends,
+        "saplingCommitments": sapling_commitments,
+        "consensusBranchId": consensus_branch_id,
+        "authDigest": auth_digest,
+        "orchard": orchard,
+        "ironwood": ironwood,
+    }))
+}
+
+fn historical_display_hash(mut bytes: [u8; 32]) -> String {
+    bytes.reverse();
+    hex::encode(bytes)
+}
+
+fn historical_orchard_commitment_display(mut bytes: [u8; 32]) -> String {
+    bytes.reverse();
+    hex::encode(bytes)
 }

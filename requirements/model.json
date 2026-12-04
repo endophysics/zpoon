@@ -2,12 +2,12 @@
   "schema_version": 1,
   "historical_primitives": "requirements/historical-primitives.json",
   "semantics_backlog": [
-    {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings", "rule:encoding:shared-wire-words", "rule:sprout:bctv14-wire", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:transaction:supported-wire", "rule:validation:supported-original-fields", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire", "rule:validation:v5-original-fields"], "gap": "Partial: lossless envelopes, complete bodies through V5, and historical V1–V4 projections are established. V6 and faithful provider premises remain open."},
-    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-wire", "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:validation:supported-original-fields", "rule:sprout:groth16-wire", "rule:sapling:spend-v4-wire", "rule:sapling:output-v4-wire", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire"], "gap": "Partial: original fields and bounded native comparison through V4/Sapling, and ZIP 243 construction, are established. V5 raw bodies are established without ZIP 244 digest construction; V6 bodies remain open."},
-    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity", "rule:encoding:mixed-legacy-block-framing", "rule:validation:mixed-legacy-block-projection", "rule:encoding:supported-block-framing", "rule:validation:supported-block-projection", "rule:validation:v5-original-fields"], "gap": "Partial: raw headers and mixed V1/effective-V2/V3/V4/V5 framing establish indexed exact extents. Historical legacy projection remains V1–V4; V5 assembly is digest-free and guarded. Merkle authentication, cryptographic header interpretation and accepted ancestry remain separate."},
-    {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields", "rule:validation:supported-block-projection", "rule:validation:v5-original-fields"], "gap": "Open: original-block FaithfulBlockProjection still needs the actual native parse return and faithful hash/primitive implementations. Neither structural projection nor bounded native observations authenticate ancestry or decide admission."},
-    {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:pre-v5-identity", "rule:transaction:v3-signature-digest", "rule:transaction:v4-zip243-signature-digest", "rule:transaction:v5-zip244-digests", "rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence", "rule:validation:v5-original-fields"], "gap": "Partial: pre-V5 identity, Overwinter V3 and Sapling V4 signature digests, and the V5 ZIP 244 transaction identity, authorizing-data commitment, explicit signing construction, and bounded source/context composition are registered separately. V6 digest domains, consensus Script rules, signature/proof verification, native primitive fidelity, block authorization commitments, and accepted ancestry remain open."},
-    {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection"], "gap": "Specify independent commitment and history effects and all proof public-input bindings. Check separate circuits, canonical representations and native/provider truth."},
+    {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings", "rule:encoding:shared-wire-words", "rule:sprout:bctv14-wire", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:transaction:supported-wire", "rule:validation:supported-original-fields", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire", "rule:validation:v5-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: lossless envelopes, complete bodies through V5, and source-bound mixed V1–V5 historical projections are established. V6, faithful native provider premises, and accepted ancestry remain open."},
+    {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-wire", "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:validation:supported-original-fields", "rule:sprout:groth16-wire", "rule:sapling:spend-v4-wire", "rule:sapling:output-v4-wire", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire", "rule:transaction:v5-zip244-digests"], "gap": "Partial: selected exact V1–V5 original bodies are modeled, including the V5 ZIP 244 effect, authorization, and signing constructions. Original V6 bodies and a scoped V6 digest composition remain open."},
+    {"id": "original-block-header-framing", "depends_on": ["original-bytes"], "rules": ["rule:header:raw-wire", "rule:encoding:all-v1-block-framing", "rule:validation:all-v1-block-projection", "rule:header:contextual-validity", "rule:encoding:mixed-legacy-block-framing", "rule:validation:mixed-legacy-block-projection", "rule:encoding:supported-block-framing", "rule:validation:supported-block-projection", "rule:validation:v5-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: exact mixed V1–V5 framing, whole historical records, and both ordered trees now share the same source. Construction, contextual checking, bounded configured admission, primitive truth, and accepted ancestry remain distinct."},
+    {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields", "rule:validation:supported-block-projection", "rule:validation:v5-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: the mixed original-block route derives its own record and commitments without a native DTO premise. The unchanged historical FaithfulBlockProjection still needs the actual native parse return and faithful hash and primitive implementations. Bounded native comparisons do not prove parser fidelity or ancestry."},
+    {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:pre-v5-identity", "rule:transaction:v3-signature-digest", "rule:transaction:v4-zip243-signature-digest", "rule:transaction:v5-zip244-digests", "rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence", "rule:validation:v5-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: transaction-level digests and source-bound mixed block commitments have distinct scopes. V6, consensus Script rules, signature/proof verification, native primitive fidelity, and accepted ancestry remain open."},
+    {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection", "rule:commitments:mixed-block-commitments"], "gap": "Partial: ordered transaction and authorization trees and the combined header check against a retained parent are separate from constructing the history MMR, note commitments, and proof inputs. The parent history root remains a premise."},
     {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
@@ -765,7 +765,24 @@
     {"operation":"operation:validation:v5-computed-projection","claim":"claim:validation:zip244-computed-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.V5ComputedProjection.RawComputed"],"executable_predicates":["Zcash.Validation.Historical.V5ComputedProjection.decodeExact"]},
     {"operation":"operation:validation:v5-computed-projection","claim":"claim:validation:zip244-computed-original-slice","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.V5ComputedProjection.BlockComputed"],"executable_predicates":[]},
     {"operation":"operation:transaction:v5-digest-staged","claim":"claim:transaction:zip244-staged-truthful","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V5.Staged.WithinLimit","Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":["Zcash.Transaction.Digest.V5.Staged.runM"]},
-    {"operation":"operation:transaction:v5-digest-staged","claim":"claim:transaction:zip244-staged-ideal","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V5.Staged.WithinLimit"],"executable_predicates":["Zcash.Transaction.Digest.V5.Staged.runM"]}
+    {"operation":"operation:transaction:v5-digest-staged","claim":"claim:transaction:zip244-staged-ideal","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V5.Staged.WithinLimit"],"executable_predicates":["Zcash.Transaction.Digest.V5.Staged.runM"]},
+    {"operation":"operation:validation:mixed-block-projection","claim":"claim:validation:mixed-block-projection-exact","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockProjection.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockProjection.decodeExact"]},
+    {"operation":"operation:validation:mixed-block-projection","claim":"claim:validation:mixed-block-projection-exact","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.MixedBlockProjection.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockProjection.decodeExact"]},
+    {"operation":"operation:validation:mixed-block-projection","claim":"claim:validation:mixed-block-occurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.MixedBlockProjection.Source"],"executable_predicates":[]},
+    {"operation":"operation:validation:mixed-block-projection","claim":"claim:validation:mixed-block-complete-comparison","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.compareProjection"]},
+    {"operation":"operation:commitments:mixed-block-roots","claim":"claim:commitments:mixed-block-roots","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.decodeExact"]},
+    {"operation":"operation:commitments:mixed-block-roots","claim":"claim:commitments:mixed-block-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.ConstructionDomain"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.decodeExact"]},
+    {"operation":"operation:commitments:mixed-block-roots","claim":"claim:commitments:mixed-block-pre-v5","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Source","Zcash.Block.Supported.Identity.IdentityDomain"],"executable_predicates":["Zcash.Validation.Historical.SupportedIdentity.decodeExact"]},
+    {"operation":"operation:commitments:mixed-block-roots","claim":"claim:commitments:mixed-block-auth-invariance","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Source","Zcash.Validation.Historical.MixedBlockCommitments.AuthorizationOnlySource"],"executable_predicates":[]},
+    {"operation":"operation:commitments:zip244-block-authorization-tree","claim":"claim:commitments:block-authorization-tree-refinement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.AuthorizationMerkle.TreeSpec"],"executable_predicates":["Zcash.Commitments.AuthorizationMerkle.reduce"]},
+    {"operation":"operation:commitments:zip244-block-authorization-tree","claim":"claim:commitments:block-authorization-tree-completion","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.AuthorizationMerkle.TreeSpec"],"executable_predicates":["Zcash.Commitments.AuthorizationMerkle.reduce"]},
+    {"operation":"operation:commitments:zip244-block-authorization-tree","claim":"claim:commitments:block-authorization-padding","role":"source_property","direction":"none","source_predicates":["Zcash.Commitments.AuthorizationMerkle.Padding"],"executable_predicates":[]},
+    {"operation":"operation:commitments:zip244-parent-history-authorization","claim":"claim:commitments:zip244-combined-construction","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.HistoryAuthorization.Spec"],"executable_predicates":["Zcash.Commitments.HistoryAuthorization.combine"]},
+    {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-preparation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockValidation.PreparedSource"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepare"]},
+    {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-completion","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockValidation.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.validateExact"]},
+    {"operation":"operation:commitments:mixed-block-staged","claim":"claim:commitments:mixed-block-staged-truthful","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Staged.ResourceBound","Zcash.Primitives.Sha256.Batch.Truthful","Zcash.Primitives.Blake2b256.Batch.Truthful","Zcash.Validation.Historical.MixedBlockCommitments.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM"]},
+    {"operation":"operation:commitments:mixed-block-staged","claim":"claim:commitments:mixed-block-staged-ideal","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Block.Supported.ViewWireSpec","Zcash.Validation.Historical.MixedBlockCommitments.Staged.ResourceBound","Zcash.Validation.Historical.MixedBlockCommitments.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM"]},
+    {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-staged-completion","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockValidation.Source"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]}
   ],
   "sources": [
     {
@@ -858,7 +875,7 @@
         "zip-0225.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "ZIP 225 supplies the exact raw V5 fields, ordering, and conditional presence used by the separately catalogued ZIP 244 transaction digest constructions; contextual admission, proof and signature verification remain separate."},
         "zip-0229.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V6 format, authorization-digest, and Ironwood-pool obligations are catalogued for NU6.3; the reviewed implementation only has the released accounting correction and does not execute this interval."},
         "zip-0236.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6 exact coinbase claim changes the consensus equation while preserving the pre-NU6 underclaim rule."},
-        "zip-0244.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V5 ZIP 244 TxID, authorizing-data commitment, signature-digest, and explicit source/context bindings are catalogued. Block authorization trees, combined header commitments, V6, Script execution, primitive fidelity, and accepted ancestry remain separate."},
+        "zip-0244.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V5 transaction digest constructions and source-bound mixed V1–V5 transaction trees, authorization trees and selected combined header checks are independently catalogued. History construction, primitive fidelity, Script, verification of authorization, V6 and accepted ancestry remain outside these claims."},
         "zip-0252.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The published NU5 schedule and v4/v5 acceptance are represented by bounded configured lanes, not a public-network deployment."},
         "zip-0253.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6 deployment, branch context, and retained v4/v5 formats are scoped consensus obligations."},
         "zip-0255.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6.1 deployment, branch identity, activation, and inherited activation semantics are scoped for the bounded configured lane; ZIP 201 peer management remains excluded."},
@@ -3032,6 +3049,45 @@
       ],
       "scenarios": ["scenario:v5-zip244-digests"],
       "incomplete_reason": "The bounded package specifies V5 transaction-level T/S/A construction and explicit local context composition. It does not prove BLAKE2b, Zebra fidelity, Script execution, signature/proof validity, parent-state history, block-level authorization commitments, V6, or consensus acceptance."
+    },
+    {
+      "id": "rule:commitments:mixed-block-commitments",
+      "owner": "Zcash.Validation.Historical.MixedBlockCommitments",
+      "domain": "commitments",
+      "upgrades": ["Genesis", "Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "source_refs": ["source:protocol:blockheader", "source:protocol:txnidentifiers", "source:zip:zip-0244-rst", "source:zip:zip-0221-rst", "source:zip:zip-0252-rst"],
+      "depends_on": [
+        {"rule":"rule:encoding:supported-block-framing","kind":"semantic","status":"resolved"},
+        {"rule":"rule:validation:supported-block-projection","kind":"semantic","status":"resolved"},
+        {"rule":"rule:transaction:v5-zip244-digests","kind":"semantic","status":"resolved"},
+        {"rule":"rule:inherited:block-merkle","kind":"semantic","status":"resolved"},
+        {"rule":"rule:upgrades:effective-selection","kind":"semantic","status":"resolved"},
+        {"rule":"rule:validation:historical-composition","kind":"composition","status":"unresolved","rationale":"Scoped completion uses existing receipts; unrelated native checks and parent provenance remain external."}
+      ],
+      "spec": ["Zcash.Validation.Historical.MixedBlockProjection.Source", "Zcash.Validation.Historical.MixedBlockProjection.TransactionSource", "Zcash.Validation.Historical.MixedBlockCommitments.Source", "Zcash.Validation.Historical.MixedBlockCommitments.ConstructionDomain", "Zcash.Validation.Historical.MixedBlockCommitments.AuthorizationOnlySource", "Zcash.Commitments.AuthorizationMerkle.TreeSpec", "Zcash.Commitments.AuthorizationMerkle.Padding", "Zcash.Commitments.HistoryAuthorization.Spec", "Zcash.Validation.Historical.MixedBlockValidation.PreparedSource", "Zcash.Validation.Historical.MixedBlockValidation.Source"],
+      "exec": ["Zcash.Validation.Historical.MixedBlockProjection.decodeExact", "Zcash.Validation.Historical.MixedBlockCommitments.decodeExact", "Zcash.Validation.Historical.MixedBlockCommitments.compareProjection", "Zcash.Commitments.AuthorizationMerkle.reduce", "Zcash.Commitments.HistoryAuthorization.combine", "Zcash.Validation.Historical.MixedBlockValidation.prepare", "Zcash.Validation.Historical.MixedBlockValidation.validateExact", "Zcash.Validation.Historical.MixedBlockValidation.prepareExactM", "Zcash.Validation.Historical.MixedBlockValidation.finishM", "Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM"],
+      "claims": [
+        {"id":"claim:validation:mixed-block-projection-exact","declaration":"Zcash.Validation.Historical.MixedBlockProjection.decodeExact_iff","kind":"equivalence","subject":"complete source-derived historical block projection","scope":"Exact header, count, complete suffix, all DTO fields and per-occurrence roles under interpreted hashes. Fingerprint and header identity bind different preimages and transport conventions."},
+        {"id":"claim:validation:mixed-block-occurrence","declaration":"Zcash.Validation.Historical.MixedBlockProjection.Source.leaves_at","kind":"property","properties":["whole-source-same-ordinal-projection"],"subject":"every original framed occurrence has its DTO and tree leaves at the same ordinal","scope":"The singleton role derivation uses the selected occurrence's original representation. Equal bytes do not collapse indices."},
+        {"id":"claim:validation:mixed-block-complete-comparison","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.compareProjection_iff","kind":"property","properties":["complete-native-record-agreement"],"subject":"agreement compares each DTO field and retains only the derived result","scope":"No claim that any foreign provider supplies an agreeing record."},
+        {"id":"claim:commitments:mixed-block-roots","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.decodeExact_sound","kind":"soundness","subject":"both tree relations use leaves derived from the same exact whole block","scope":"Constructs from its own ordered roles; does not assert header equality or admission."},
+        {"id":"claim:commitments:mixed-block-complete","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.decodeExact_complete","kind":"completeness","subject":"independently framed guarded sources within the nonempty tree bounds can construct commitments","scope":"Two interpreted hashes and DTO/ordinal bounds, not successful construction, provider availability, or admitted headers."},
+        {"id":"claim:commitments:mixed-block-pre-v5","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.preV5_preserves","kind":"executable-refinement","subject":"the old exact route returns the same record, ordered TxIDs, root, tail event and duplicate-ID observation on the old domain","scope":"The pre-V5 representation domain excludes flagged V5. No modern sibling-mutation equivalence is inferred."},
+        {"id":"claim:commitments:mixed-block-auth-invariance","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.source_transactionTree_eq_of_authorizationOnly","kind":"property","properties":["block-txid-authorization-invariance"],"subject":"authorization-only V5 changes preserve the ordered TxIDs and transaction tree","scope":"Two exact sources with the same ordered effect payloads and unchanged pre-V5 bytes. No invariance or universal inequality for the authorization root, block header identity, raw fingerprint or admission."},
+        {"id":"claim:commitments:block-authorization-tree-refinement","declaration":"Zcash.Commitments.AuthorizationMerkle.reduce_sound","kind":"soundness","subject":"bounded execution produces the independent nonempty BLAKE2b authorization tree","scope":"Ordered child bytes, singleton identity, and minimal zero-leaf padding. Concrete hash truth remains external."},
+        {"id":"claim:commitments:block-authorization-tree-completion","declaration":"Zcash.Commitments.AuthorizationMerkle.reduce_complete","kind":"completeness","subject":"nonempty authorization leaves within the padded bound reduce successfully","scope":"The resource cap restricts execution, not the independent ZIP 244 relation."},
+        {"id":"claim:commitments:block-authorization-padding","declaration":"Zcash.Commitments.AuthorizationMerkle.padding_paddedLeaves","kind":"property","properties":["least-power-of-two-zero-leaf-padding"],"subject":"one literal zero-leaf suffix at the least sufficient power-of-two width","scope":"No duplication of the last real leaf or literal interior-level padding."},
+        {"id":"claim:commitments:zip244-combined-construction","declaration":"Zcash.Commitments.HistoryAuthorization.combine_sound","kind":"soundness","subject":"the exact 96-byte combined commitment satisfies the independent relation","scope":"Raw parent root, raw authorization root, zero32, and ZcashBlockCommit personalization; no selectable terminator."},
+        {"id":"claim:validation:mixed-block-preparation","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepare_success_source","kind":"soundness","subject":"preparation uses the source-derived block and the actual parent profile's next-height policy","scope":"Checks the computed transaction root against the original header before existing preparation."},
+        {"id":"claim:validation:mixed-block-completion","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact_success_source","kind":"soundness","subject":"checked raw validation retains the same block, actual parent, selected header rules and complete receipt plan","scope":"Checks the computed combined header value and associated native combined receipt before epoch installation. Parent-history fidelity, Sapling-root fidelity and unrelated primitive truth remain external."},
+        {"id":"claim:commitments:mixed-block-staged-truthful","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM_source","kind":"soundness","subject":"truthful staged execution establishes the same independent mixed-block construction as the pure path","scope":"Bounded original plan and pure exchanges satisfying both truthful-reply relations. Association and width are checked separately from digest truth and availability."},
+        {"id":"claim:commitments:mixed-block-staged-ideal","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM_ideal","kind":"completeness","subject":"ideal providers complete independently framed blocks within declared bounds","scope":"Exact source framing, DTO guards, nonempty bounded leaves and bounded primitive messages, not an already successful decode or a consensus acceptance result."},
+        {"id":"claim:validation:mixed-block-staged-completion","declaration":"Zcash.Validation.Historical.MixedBlockValidation.staged_success_source","kind":"soundness","subject":"the actual staged preparation and completion establish the source and retained-parent header relation","scope":"Both primitive exchanges are truthful; the same prepared scope and associated receipts reach acceptance. Parent history and unrelated native primitive fidelity remain external."}
+      ],
+      "native_premises": ["Single SHA-256 and personalized BLAKE2b-256 are interpreted operations; exact reply echo, width and order do not imply their truth.", "Production Zebra comparison covers exact shared typed-reader projection and final roots, not intermediate transcripts or equivalent mutation indicators.", "Contextual completion uses the actual retained parent history record and unrelated native receipts. Finite configured witnesses do not establish history-MMR construction, proof validity, or accepted ancestry."],
+      "scenarios": ["scenario:mixed-v1-v5-block-commitments"],
+      "discrepancies": ["discrepancy:historical-transaction-merkle-authority"],
+      "incomplete_reason": "V6, general native projections, primitive algorithm correctness, parent history and note-tree construction, Script and proof verification, and accepted-chain provenance are excluded."
     }
   ],
   "obligations": [
@@ -4729,6 +4785,41 @@
         {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":152,"line_end":168,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:152-168","digest":"94c615e7bbd3359589ccd80d01462f5ae1c2e624d2fd7e1cf2b909a1934f1943"}
       ],
       "rules": ["rule:transaction:v5-zip244-digests"]
+    },
+    {
+      "id": "obligation:validation:mixed-block-exact-projection",
+      "subject": "Original mixed V1–V5 historical block projection and ordered TxID roles",
+      "scope": "Derive complete header and ordered DTOs from exact framing; use SHA-256d for the header and pre-V5 transactions, and ZIP 244 effect-tree IDs for flagged V5 transactions.",
+      "support": "partial",
+      "unknown_gaps": ["Native projection fidelity, V6, proof of work and contextual admission remain separate."],
+      "provisions": [
+        {"container":"source:protocol:blockheader","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14642,"line_end":14677,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677","digest":"7fcd60a9f3acf8ae3ba3d484b600d3cee2944ff1c0a40e2845a13fdc9f778335"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":747,"line_end":751,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:747-751","digest":"281e0f2fbf46317106fc26fdde24cb80e8f5b603b098ca621aba1f569d413345"}
+      ],
+      "rules": ["rule:commitments:mixed-block-commitments"]
+    },
+    {
+      "id": "obligation:commitments:zip244-block-authorization-tree",
+      "subject": "Same-order block authorization leaves and nonempty padded tree",
+      "scope": "Pre-V5 contributes 32 FF bytes only to the tree. Flagged V5 contributes the authorizing-data commitment at the same ordinal as its TxID. Pad the leaf level to the smallest power of two with zero32, reducing ordered raw pairs with ZcashAuthDatHash.",
+      "support": "partial",
+      "unknown_gaps": ["Tree construction is not signature/proof verification, a proof of BLAKE2b, or full block admission."],
+      "provisions": [
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":652,"line_end":669,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-669","digest":"4867af833c34b25090e22a03aad5f0dd5fdc4c4e259ca339cb7121a1434a404c"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":753,"line_end":769,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769","digest":"2ebeaeeb2d9154b2a699dcf92154e3451ec870e3d9392b57229f010a15f6ee9c"}
+      ],
+      "rules": ["rule:commitments:mixed-block-commitments"]
+    },
+    {
+      "id": "obligation:commitments:zip244-combined-header",
+      "subject": "Selected ZIP 244 combined header commitment",
+      "scope": "Use retained parent history and the derived authorization root followed by a fixed zero terminator, under the activated history-and-authorization policy. Check the original header and retained receipt before installing a reset or extended history.",
+      "support": "partial",
+      "unknown_gaps": ["The parent history root is a premise; light-client terminators and future formats are outside scope."],
+      "provisions": [
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":771,"line_end":800,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800","digest":"dd76d4cd38b484ff5ea3033f095bc3df619f8a6a8a404ccf4f32b26232371ab7"}
+      ],
+      "rules": ["rule:commitments:mixed-block-commitments"]
     }
   ],
   "reviewed_obligations": [
@@ -4738,6 +4829,9 @@
     "obligation:transaction:zip244-signature-digest",
     "obligation:validation:zip244-signing-context",
     "obligation:primitives:zip244-staged-blake2b256",
+    "obligation:validation:mixed-block-exact-projection",
+    "obligation:commitments:zip244-block-authorization-tree",
+    "obligation:commitments:zip244-combined-header",
     "obligation:transaction:v4-signature-digest",
     "obligation:transaction:v4-signature-original-fields",
     "obligation:validation:v4-signing-context",
@@ -6989,7 +7083,7 @@
       "transaction_formats": [4, 5, 6],
       "definition_scope": "Use the consolidated V5 rule and distinct V6 rule; retain the ZIP 229 discrepancy and preserve V4 applicability.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceTransaction"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn project_transaction("}, {"kind": "native", "path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "fn has_inputs_and_outputs"}],
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}, {"kind": "native", "path": "crates/offline-native/src/projection.rs", "symbol": "fn project_historical_transaction("}, {"kind": "native", "path": "vendor/zebra/zebra-consensus/src/transaction/check.rs", "symbol": "fn has_inputs_and_outputs"}],
       "claims": ["claim:historical:nu63-accepted-transaction-format"],
       "support": "partial",
       "unknown_gaps": ["Canonical byte parsing and faithful raw projection remain native premises."]
@@ -7864,6 +7958,84 @@
       "support": "partial",
       "provisions": [{"obligation":"obligation:primitives:zip244-staged-blake2b256","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:152-168"}],
       "unknown_gaps": ["A checked response association does not establish BLAKE2b truth, helper availability, process transport, or native interoperability."]
+    },
+    {
+      "id":"operation:validation:mixed-block-projection","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Exact whole-block projection and optional complete native comparison","revision":"mixed-v1-v5-source",
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3"],"transaction_formats":[1,2,3,4,5],
+      "definition_scope":"Exact grammar, complete header/DTO, original intervals, distinct hash byte conventions and transaction-role derivation.",
+      "application_conditions":"Selected representation and all output-ordinal and V5 DTO guards. Comparison retains the computed result and never fills fields from the observer.",
+      "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockProjection.Source"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockProjection.decodeExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.compareProjection"}],
+      "claims":["claim:validation:mixed-block-projection-exact","claim:validation:mixed-block-occurrence","claim:validation:mixed-block-complete-comparison"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:validation:mixed-block-exact-projection","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14642-14677"}],
+      "unknown_gaps":["The complete derived DTO and bounded native comparison are not native-reader fidelity, proof-of-work or admission results."]
+    },
+    {
+      "id":"operation:commitments:mixed-block-roots","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Ordered source-derived transaction and authorization roots","revision":"mixed-v1-v5-source",
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3"],"transaction_formats":[1,2,3,4,5],
+      "definition_scope":"Two independent tree relations use one exact projection, not two caller-chosen lists.",
+      "application_conditions":"Nonempty guarded source. Bounded construction, not validated history or contextual header acceptance.",
+      "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.Source"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.decodeExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.SupportedIdentity.decodeExact"}],
+      "claims":["claim:commitments:mixed-block-roots","claim:commitments:mixed-block-complete","claim:commitments:mixed-block-pre-v5","claim:commitments:mixed-block-auth-invariance"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:validation:mixed-block-exact-projection","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:747-751"},{"obligation":"obligation:commitments:zip244-block-authorization-tree","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769"}],
+      "unknown_gaps":["Historical final-real-pair and duplicate-ID observations remain distinct; no modern admission equivalence."]
+    },
+    {
+      "id":"operation:commitments:zip244-block-authorization-tree","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Nonempty minimally leaf-padded authorization tree","revision":"zip244-block-authorization",
+      "upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],"transaction_formats":[1,2,3,4,5],
+      "definition_scope":"Ordered 64-byte parents under ZcashAuthDatHash, literal zero leaf padding, and no hash for a singleton.",
+      "application_conditions":"The route refuses empty trees and enforces an operational cap on padded leaves.",
+      "definition":{"kind":"lean","declaration":"Zcash.Commitments.AuthorizationMerkle.TreeSpec"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Commitments.AuthorizationMerkle.reduce"}],
+      "claims":["claim:commitments:block-authorization-tree-refinement","claim:commitments:block-authorization-tree-completion","claim:commitments:block-authorization-padding"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:commitments:zip244-block-authorization-tree","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769"}],
+      "unknown_gaps":["Use of the BLAKE2b parameter block is specified; primitive implementations remain external."]
+    },
+    {
+      "id":"operation:commitments:zip244-parent-history-authorization","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Combined header commitment from parent history and authorization","revision":"zip244-block-authorization",
+      "upgrades":["NU5","NU6","NU6.1","NU6.2","NU6.3"],
+      "definition_scope":"Exactly parent root, authorization root and the zero32 terminator in wire order under ZcashBlockCommit.",
+      "application_conditions":"The containing candidate's next-height policy determines applicability, not the transaction versions alone.",
+      "definition":{"kind":"lean","declaration":"Zcash.Commitments.HistoryAuthorization.Spec"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Commitments.HistoryAuthorization.combine"}],
+      "claims":["claim:commitments:zip244-combined-construction"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"}],
+      "unknown_gaps":["This constructor neither selects policy nor proves the premise about the retained parent history root."]
+    },
+    {
+      "id":"operation:validation:mixed-block-context","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Scoped raw candidate preparation and checked header completion","revision":"mixed-v1-v5-source",
+      "upgrades":["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3"],"transaction_formats":[1,2,3,4,5],
+      "definition_scope":"Actual parent, selected next policy, original header comparison, and checked complete receipts. The modern combined check uses old history before append/reset installation.",
+      "application_conditions":"Only original representations allowed by the actual selected policy; the all-format structural witness is not admitted.",
+      "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.Source"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepare"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishM"}],
+      "claims":["claim:validation:mixed-block-preparation","claim:validation:mixed-block-completion","claim:validation:mixed-block-staged-completion"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"}],
+      "unknown_gaps":["Bounded configured V4/V5 admission is not a proof of cryptographic validity or accepted ancestry."]
+    },
+    {
+      "id":"operation:commitments:mixed-block-staged","rule":"rule:commitments:mixed-block-commitments",
+      "subject":"Checked staged single-SHA and personalized BLAKE2b execution","revision":"mixed-v1-v5-source",
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3"],"transaction_formats":[1,2,3,4,5],
+      "definition_scope":"Complete source and resource preflight precede primitive calls. Ordered phases retain job, occurrence, role, level, ordinal, personalization and complete message.",
+      "application_conditions":"Bounded raw payload and padded tree; exact checked replies precede dependent work. Wrong digest with an exact echo is an independent-comparison failure, not an association error.",
+      "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.Staged.ResourceBound"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM"}],
+      "claims":["claim:commitments:mixed-block-staged-truthful","claim:commitments:mixed-block-staged-ideal"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:commitments:zip244-block-authorization-tree","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769"}],
+      "unknown_gaps":["Truthful cryptographic replies are separate assumptions; no process availability or support beyond the caps."]
     }
   ],
   "scenarios": [
@@ -8415,6 +8587,14 @@
       "required_families": ["zip244-frozen-literals", "zip244-inventory-controls", "zip244-effect-tree", "zip244-authorization-tree", "zip244-signing-modes", "zip244-invalid-context", "zip244-source-occurrence", "zip244-branch-format", "zip244-noncanonical-compact", "zip244-previous-outputs", "zip244-signed-previous-outputs", "zip244-shielded-source-shapes", "zip244-context-binding", "zip244-prepared-success", "zip244-prepared-mutations", "zip244-prepared-context-omissions", "zip244-prepared-shielded-uses", "zip244-prepared-shielded-refusals", "zip244-prepared-shielded-mutations", "zip244-staged-transport", "zip244-probe-admission", "zip244-native-shared-domain", "zip244-native-refusals", "zip244-native-comparator-controls", "zip244-implementation-mutations", "zip244-coupled-mutations"],
       "expected": "Require decoded source predicates independent of fixture generation, signed previous-output boundaries, all undefined byte tags, and source-bound literals and distinctions. Reconcile generated and dispatched request identities, associated returns, and independently completed comparisons; preserve partial progress in failed receipts without crediting it as a pass. Require compiled historical-prefix records and reject an omitted check. Separate all four prepared authorization uses and exact span readback from raw shielded shapes. Require every reviewed leaf, intermediate, root, pre-exchange budget, and primitive-parameter transport control; bind credit to its recorded invocation and exact isolated fault evidence. Preserve bounded admission and compiled semantic controls.",
       "anchors": [{"path":"tools/zip244_inventory.py","anchor":"def validate("},{"path":"tools/zip244_observations.py","anchor":"class Lane:"},{"path":"tools/zip244_transport_controls.py","anchor":"def validate_coverage("},{"path":"lean/Zcash/Validation/Historical/V5SignatureDigestExec.lean","anchor":"def preparedContextAtRaw ("},{"path":"lean/Zcash/Runtime/SignatureDigest/V5Probe.lean","anchor":"def run ("},{"path":"crates/zebra-oracle/src/bin/zip244-zebra-observe.rs","anchor":"fn observe("}]
+    },
+    {
+      "id":"scenario:mixed-v1-v5-block-commitments","owner":"Zcash.Validation.Historical.MixedBlockCommitments","mode":"control","gate":"mixed-v1-v5-block-commitments",
+      "domains":["transaction","encoding","commitments","header","validation","runtime"],
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3"],
+      "required_families":["mixed-block-source","mixed-block-transaction-tree","mixed-block-authorization-tree","mixed-block-combined","mixed-block-policy","mixed-block-admission","mixed-block-zebra","mixed-block-transport","mixed-block-noninterference","mixed-block-mutations","mixed-block-omission-controls"],
+      "expected":"Require exact structural and contextual inventories, original-byte transcript and pinned Zebra comparisons, configured NU5 original V4/V5 admission, old-parent reset and policy controls, reply failures with no dependent work, and independently killed mutants plus an unchanged positive.",
+      "anchors":[{"path":"tools/historical_mixed_block_commitments.py","anchor":"def run("},{"path":"tools/mixed_block_reference.py","anchor":"def evaluate("},{"path":"lean/Zcash/Runtime/Historical/MixedBlockProbe.lean","anchor":"MixedBlockValidation.prepareExactM"},{"path":"lean/Tests/MixedBlockMutations.lean","anchor":"namespace"}]
     }
   ],
   "discrepancies": [
