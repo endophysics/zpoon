@@ -1198,10 +1198,10 @@ def cases(root: Path) -> list[Json]:
         _negative("v5-dispatch-unflagged-raw-5-effective-v2", "dispatch", _effective_v2_empty(5, 0), 0, 11,
                   expected_error="V5 parser was supplied a non-V5 version word",
                   provenance={"kind": "literal-envelope", "dispatchExpected": "effective-v2"}),
-        _negative("v5-dispatch-unsupported-v6", "dispatch",
-                  V6_VERSION_WORD.to_bytes(4, "little") + V6_GROUP_ID.to_bytes(4, "little"), 0, 8,
+        _negative("v5-dispatch-v6-outside-v5", "dispatch",
+                  bytes.fromhex("0600008098b684d8e31746371900000004030201000000000000"), 0, 26,
                   expected_error="V5 parser was supplied a non-V5 version word",
-                  provenance={"kind": "literal-envelope", "dispatchExpected": "unsupported-v6"}),
+                  provenance={"kind": "literal-envelope", "dispatchExpected": "v6"}),
     ]
 
     huge_count = (V5_VERSION_WORD.to_bytes(4, "little") + V5_GROUP_ID.to_bytes(4, "little")

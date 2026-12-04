@@ -17,6 +17,7 @@ def sourceJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Spr
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.sourceJoinSplit
   | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.sourceFields
   | .v5 _ => []
+  | .v6 _ => []
 
 /-- Retain Sprout public values using the named C++-compatible amount adapter. -/
 def nativeJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Sprout.JoinSplit
@@ -24,6 +25,7 @@ def nativeJoinSplits : Zcash.Transaction.Supported.View → List Zcash.Pools.Spr
   | .v3 view => view.joinSplits.map Zcash.Validation.Historical.LegacyProjection.nativeJoinSplit
   | .v4 view => view.joinSplits.map Zcash.Pools.Sprout.Groth16Wire.nativeFields
   | .v5 _ => []
+  | .v6 _ => []
 
 
 /-- Common legacy-digest projection for every pre-V5 representation. Legacy
@@ -52,6 +54,7 @@ def fieldsWithJoinSplits (digest : Digest) (cursor : Cursor)
           (body.saplingOutputs.map fun output => output.cmu)
           (by simpa [Zcash.Transaction.Supported.View.outputs] using bounded)
   | .v5 _ => False.elim domain
+  | .v6 _ => False.elim domain
 
 /-- Historical fields with raw Sprout public values interpreted as unsigned
 source quantities.  This is independent of native record comparison. -/
@@ -77,6 +80,7 @@ def AmountsWithin (maxMoney : Nat) : Zcash.Transaction.Supported.View → Prop
       ∀ joinSplit ∈ view.joinSplits,
         joinSplit.vpubOld.toNat ≤ maxMoney ∧ joinSplit.vpubNew.toNat ≤ maxMoney
   | .v5 _ => True
+  | .v6 _ => True
 
 /-- Exact selected-format grammar and C++-compatible historical field
 interpretation for one supplied view. -/

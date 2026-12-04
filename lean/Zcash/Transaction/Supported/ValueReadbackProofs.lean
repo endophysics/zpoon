@@ -3,6 +3,7 @@ import Zcash.Transaction.Supported.Proofs
 import Zcash.Transaction.V3.ValueReadbackProofs
 import Zcash.Transaction.V4.ValueReadbackProofs
 import Zcash.Transaction.V5.ValueReadbackProofs
+import Zcash.Transaction.V6.ValueReadbackProofs
 
 namespace Zcash.Transaction.Supported
 
@@ -19,6 +20,7 @@ theorem append_prefix (out : ByteArray) (value : Value) :
   | v3 body => exact V3.append_prefix out body
   | v4 body => exact V4.append_prefix out body
   | v5 body => exact V5.append_prefix out body
+  | v6 body => exact V6.append_prefix out body
 
 /-- Each branch writer is retained byte-for-byte by the selected union. -/
 theorem append_fromV1 (out : ByteArray) (value : V1.Value) :
@@ -36,6 +38,9 @@ theorem append_fromV4 (out : ByteArray) (value : V4.Value) :
 theorem append_fromV5 (out : ByteArray) (value : V5.Value) :
     append out (Value.fromV5 value) = V5.append out value := rfl
 
+theorem append_fromV6 (out : ByteArray) (value : V6.Value) :
+    append out (Value.fromV6 value) = V6.append out value := rfl
+
 theorem ViewWireSpec.materialize_wellFormed {cursor next : Cursor} {view : View}
     (source : ViewWireSpec cursor view next) : view.materialize.WellFormed := by
   cases view with
@@ -43,6 +48,7 @@ theorem ViewWireSpec.materialize_wellFormed {cursor next : Cursor} {view : View}
   | v3 body => exact V3.ViewWireSpec.materialize_wellFormed source
   | v4 body => exact V4.ViewWireSpec.materialize_wellFormed source
   | v5 body => exact V5.ViewWireSpec.materialize_wellFormed source
+  | v6 body => exact V6.ViewWireSpec.materialize_wellFormed source
 
 /-- The selected union writer reconstructs the exact complete transaction
 interval, including the V3 envelope and expiry where present. -/
@@ -54,6 +60,7 @@ theorem ViewWireSpec.append_reconstruct {cursor next : Cursor} {view : View}
   | v3 body => exact V3.ViewWireSpec.append_reconstruct source
   | v4 body => exact V4.ViewWireSpec.append_reconstruct source
   | v5 body => exact V5.ViewWireSpec.append_reconstruct source
+  | v6 body => exact V6.ViewWireSpec.append_reconstruct source
 
 theorem ViewWireSpec.encode_original {cursor next : Cursor} {view : View}
     (source : ViewWireSpec cursor view next) :
@@ -118,6 +125,17 @@ theorem encode_includesV5 (value : V5.Value) (bytes : ByteArray)
   have stop := included.stop_eq
   simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
 
+theorem encode_includesV6 (value : V6.Value) (bytes : ByteArray)
+    (encoded : V6.encode value = some bytes) :
+    encode (Value.fromV6 value) = some bytes := by
+  obtain ⟨view, parsed, same⟩ := V6.decodeExact_of_encode value bytes encoded
+  have included := (decodeExact_view_iff _ _).1 (decodeExact_includesV6 parsed)
+  have original := ViewWireSpec.encode_original included
+  rw [View.materialize_fromV6, same] at original
+  have start := included.start_eq
+  have stop := included.stop_eq
+  simpa [Span.extract, start, stop, ByteArray.extract_zero_size] using original
+
 /-- A checked supported value has a source grammar at any appended location;
 its suffix is not part of the transaction. -/
 theorem wireSpec_append_with_suffix (out suffix : ByteArray) (value : Value) (valid : value.WellFormed) :
@@ -137,6 +155,9 @@ theorem wireSpec_append_with_suffix (out suffix : ByteArray) (value : Value) (va
   | v5 body =>
     obtain ⟨view, source, same⟩ := V5.wireSpec_append_with_suffix out suffix body valid
     exact ⟨.v5 view, source, congrArg Value.v5 same⟩
+  | v6 body =>
+    obtain ⟨view, source, same⟩ := V6.wireSpec_append_with_suffix out suffix body valid
+    exact ⟨.v6 view, source, congrArg Value.v6 same⟩
 
 theorem decodeExact_of_encode (value : Value) (bytes : ByteArray) (encoded : encode value = some bytes) :
     ∃ view, decodeExact ⟨bytes, 0, bytes.size⟩ = .ok view ∧ view.materialize = value := by

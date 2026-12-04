@@ -296,9 +296,17 @@ def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json,
         stop, dto, tx = _parse_v5(source, start, limit)
         return "v5", stop, dto, [], tx
     if word == V6_WORD:
-        if start > limit - 8:
-            raise ReferenceError("source", "truncated")
-        raise ReferenceError("source", "unsupported-v6")
+        from v6_reference import ReferenceError as V6Refusal, parse_v6
+
+        try:
+            v6 = parse_v6(source, start, limit)
+        except V6Refusal as error:
+            if error.kind == "resource":
+                raise ReferenceError("resource", "transaction-count") from error
+            code = {"groupTruncated": "truncated", "nonCanonical": "noncanonical-compact",
+                    "outOfRange": "count-overflow", "unsupported": "unsupported-version"}.get(error.code, error.code)
+            raise ReferenceError("source", code) from error
+        return "v6", v6["stop"], {}, [], None
     format_, stop, dto, amounts = _parse_old(source, start, limit)
     return format_, stop, dto, amounts, None
 
@@ -458,21 +466,23 @@ def _format_and_envelope(source: bytes, start: int, limit: int) -> tuple[str, Js
 
 
 def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
-                  tx: zip244_reference.V5Transaction | None = None) -> Json:
+                  tx: zip244_reference.V5Transaction | None = None, *, stop: int | None = None) -> Json:
     format_, envelope = _format_and_envelope(source, start, limit)
     if error.kind == "dto" and error.code == "orchard-flags":
         assert tx is not None and tx.orchard_flags is not None
         return {"format": format_, "envelope": envelope, "field": "orchardFlags",
                 "offset": _orchard_flags_offset(source, tx), "raw": tx.orchard_flags.hex()}
-    if format_ == "v5" and error.kind == "source" and error.code == "truncated":
+    if format_ in ("v5", "v6") and error.kind == "source" and error.code == "truncated":
         for field, relative in (("consensusBranchId", 8), ("lockTime", 12), ("expiryHeight", 16)):
             offset = start + relative
             available = max(0, limit - offset)
             if available < 4:
                 return {"format": format_, "envelope": envelope, "field": field, "offset": offset,
                         "available": available, "required": 4}
-    if format_ == "v6" and error.kind == "source" and error.code == "unsupported-v6":
-        return {"format": format_, "envelope": envelope, "field": "envelope", "offset": start}
+    if format_ == "v6" and error.kind == "capability" and error.code == "unsupported-v6":
+        assert stop is not None
+        return {"format": format_, "envelope": envelope, "field": "digest-capability",
+                "offset": start, "span": [start, stop]}
     if format_ == "v1" and error.kind == "source" and error.code == "noncanonical-compact":
         offset = start + 4
         return {"format": format_, "field": "transparentInputCount", "offset": offset,
@@ -485,14 +495,14 @@ def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
 
 def _occurrence_failure(plan: _SourcePlan, ordinal: int, start: int, error: ReferenceError,
                         tx: zip244_reference.V5Transaction | None = None,
-                        prefix: list[_ParsedTransaction] | None = None) -> ReferenceError:
+                        prefix: list[_ParsedTransaction] | None = None, *, stop: int | None = None) -> ReferenceError:
     witness = {
         "kind": error.kind, "code": error.code, "ordinal": ordinal,
         "headerSpan": [plan.start, plan.header_stop], "countSpan": [plan.count_start, plan.count_stop],
         "count": plan.count,
         "validOccurrences": [{"ordinal": item.ordinal, "format": item.format, "span": [item.start, item.stop]}
                              for item in (plan.parsed if prefix is None else prefix)],
-        "failure": _failure_site(plan.source, start, plan.limit, error, tx),
+        "failure": _failure_site(plan.source, start, plan.limit, error, tx, stop=stop),
     }
     return ReferenceError(error.kind, error.code, str(error), ordinal=ordinal, witness=witness)
 
@@ -517,6 +527,10 @@ def _plan(request: dict) -> _SourcePlan:
     if not plan.parsed:
         raise ReferenceError("authorization", "empty-leaves")
     for item in plan.parsed:
+        if item.format == "v6":
+            error = ReferenceError("capability", "unsupported-v6")
+            raise _occurrence_failure(plan, item.ordinal, item.start, error,
+                                      prefix=plan.parsed[:item.ordinal], stop=item.stop)
         if item.v5 is None:
             continue
         try:

@@ -26,6 +26,7 @@ CASE_IDS = (
     "mixed-auth-only-change-before", "mixed-auth-only-change-after",
     "mixed-parent-context-old", "mixed-parent-context-new",
     "mixed-nested-noncanonical-compact", "mixed-fingerprint-leading-zero",
+    "mixed-v6-malformed-refusal",
 )
 JOB_BY_ID = {identifier: index + 1 for index, identifier in enumerate(CASE_IDS)}
 BOUNDARIES = {"counts": [0, 1, 2, 3, 5, 8], "offset": len(PREFIX_BYTES), "maxPaddedLeaves": 262144,
@@ -55,11 +56,18 @@ NEGATIVE_WITNESSES = {
                     "field": "consensusBranchId", "offset": 163, "available": 2, "required": 4},
     },
     "mixed-v6-refusal": {
-        "kind": "source", "code": "unsupported-v6", "ordinal": 1,
+        "kind": "capability", "code": "unsupported-v6", "ordinal": 1,
         "headerSpan": [0, 144], "countSpan": [144, 145], "count": 2,
         "validOccurrences": [{"ordinal": 0, "format": "v1", "span": [145, 155]}],
         "failure": {"format": "v6", "envelope": {"versionWord": V6_WORD, "groupId": V6_GROUP},
-                    "field": "envelope", "offset": 155},
+                    "field": "digest-capability", "offset": 155, "span": [155, 181]},
+    },
+    "mixed-v6-malformed-refusal": {
+        "kind": "source", "code": "truncated", "ordinal": 1,
+        "headerSpan": [0, 144], "countSpan": [144, 145], "count": 2,
+        "validOccurrences": [{"ordinal": 0, "format": "v1", "span": [145, 155]}],
+        "failure": {"format": "v6", "envelope": {"versionWord": V6_WORD, "groupId": V6_GROUP},
+                    "field": "consensusBranchId", "offset": 163, "available": 2, "required": 4},
     },
     "mixed-v5-dto-refusal": {
         "kind": "dto", "code": "orchard-flags", "ordinal": 1,
@@ -76,7 +84,8 @@ NEGATIVE_WITNESSES = {
 }
 NEGATIVE_RAW_SHA256 = {
     "mixed-late-malformed-refusal": "c2df998491942e8c7d85d28d7622313a30319df900476b7d407d95944211a049",
-    "mixed-v6-refusal": "f0b465ab0d50823a1483294071097478c8e6c42ed9dfd365efef15963287e24e",
+    "mixed-v6-refusal": "f2858f008284b9b310124b34f37dbab4ab832efb2c71e9930cb86f38fbadd73c",
+    "mixed-v6-malformed-refusal": "f0b465ab0d50823a1483294071097478c8e6c42ed9dfd365efef15963287e24e",
     "mixed-v5-dto-refusal": "526bc90a4ebc4b3fd6d9d50dcfe7881d6904bb1ed33c15bce5ee0a4cf452292c",
     "mixed-nested-noncanonical-compact": "ec780ca184475ea432755bc65e901e0d35f623652b732d0e7c08e8b8c8267fcc",
 }
@@ -180,8 +189,8 @@ def cases() -> list[Json]:
     auth_before, auth_after = _block([v1, _orchard_action(19, 20, 3)]), _block([v1, _orchard_action(19, 21, 3)])
     malformed = (_header() + _compact(2) + v1 + V5_WORD.to_bytes(4, "little")
                  + V5_GROUP.to_bytes(4, "little") + b"\0\0")
-    v6 = (_header() + _compact(2) + v1 + V6_WORD.to_bytes(4, "little")
-          + V6_GROUP.to_bytes(4, "little") + b"\xa5\x5a")
+    v6 = bytes.fromhex("0600008098b684d8e31746371900000004030201000000000000")
+    malformed_v6 = _block([v1, v6[:8] + b"\xa5\x5a"])
     rows = [
         _case("mixed-count-0-empty", _block([]), [], failure={"reference": ["authorization", "empty-leaves"], "runtime": ["authorization", "empty-leaves"], "prehash": True}),
         _case("mixed-count-1-v1", _block([v1]), ["v1"], semantic={"preV5Leaf": "ff" * 32, "singletonAuthorization": True}),
@@ -195,7 +204,8 @@ def cases() -> list[Json]:
               backing_suffix=b"\xde\xad", semantic={"start": len(PREFIX_BYTES), "exact": True, "backingTrailingBytes": 2}),
         _case("mixed-trailing-refusal", _block([v1]) + b"\xa5", ["v1"], failure={"reference": ["source", "trailing-bytes"], "runtime": ["projection", "wire"]}),
         _case("mixed-late-malformed-refusal", malformed, ["v1", "v5"], failure=_negative_failure("mixed-late-malformed-refusal", ["projection", "wire"])),
-        _case("mixed-v6-refusal", v6, ["v1", "v6"], failure=_negative_failure("mixed-v6-refusal", ["projection", "wire"])),
+        _case("mixed-v6-refusal", _block([v1, v6]), ["v1", "v6"],
+              failure=_negative_failure("mixed-v6-refusal", ["projection", "unsupportedV6", 1])),
         _case("mixed-v5-dto-refusal", _block([v1, _orchard_action(30, 31, 0x80)]), ["v1", "v5"],
               failure=_negative_failure("mixed-v5-dto-refusal", ["projection", "v5Admission", 1])),
         {"id": "mixed-output-ordinal-refusal", "modelOnly": True,
@@ -210,6 +220,8 @@ def cases() -> list[Json]:
         _case("mixed-fingerprint-leading-zero", LEADING_ZERO_FINGERPRINT_BLOCK, ["v1"],
               semantic={"leadingZeroFingerprint": True, "nonpalindromicRawBytes": True,
                         "nonpalindromicRoleOutputs": True}),
+        _case("mixed-v6-malformed-refusal", malformed_v6, ["v1", "v6"],
+              failure=_negative_failure("mixed-v6-malformed-refusal", ["projection", "wire"])),
     ]
     for row in rows:
         anchor = EXPECTED_ANCHORS.get(row["id"])
@@ -262,7 +274,7 @@ def validate_cases(rows: list[Json]) -> dict[str, Json]:
         raise ValueError("parent-context fixture does not preserve candidate/change parent")
     if set(NEGATIVE_WITNESSES) != {
         "mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal",
-        "mixed-nested-noncanonical-compact",
+        "mixed-nested-noncanonical-compact", "mixed-v6-malformed-refusal",
     }:
         raise ValueError("reviewed negative witness inventory differs")
     witnesses = {identifier: validate_negative_case(by_id[identifier]) for identifier in NEGATIVE_WITNESSES}

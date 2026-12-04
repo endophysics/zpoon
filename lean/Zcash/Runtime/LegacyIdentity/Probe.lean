@@ -62,6 +62,7 @@ private def blockError : Zcash.Block.Supported.Identity.BatchFailure → ReplyEr
   | .wire (.transaction _ (.v3 .resourceRefused))
   | .wire (.transaction _ (.v4 .resourceRefused))
   | .wire (.transaction _ (.v5 .resourceRefused))
+  | .wire (.transaction _ (.v6 .resourceRefused))
   | .wire .resourceRefused => ("resource", "wireLimit")
   | .wire _ => ("wire", "malformed")
 

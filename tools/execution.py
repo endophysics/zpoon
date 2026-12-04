@@ -66,6 +66,10 @@ from historical_mixed_block_commitments import (
     FAMILIES as MIXED_FAMILIES, GATE as MIXED_GATE, TARGET as MIXED_PROBE, ZEBRA_TARGET as MIXED_ZEBRA,
     input_identities as mixed_inputs,
 )
+from historical_v6_bytes import (
+    FAMILIES as V6_FAMILIES, GATE as V6_GATE, TARGET as V6_PROBE, ZEBRA_TARGET as V6_ZEBRA,
+    input_identities as v6_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -82,6 +86,7 @@ BYTE_COMPONENTS = {
     V5_GATE: (V5_PROBE, v5_inputs),
     ZIP244_GATE: (ZIP244_PROBE, zip244_inputs),
     MIXED_GATE: (MIXED_PROBE, mixed_inputs),
+    V6_GATE: (V6_PROBE, v6_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
     ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
@@ -94,6 +99,7 @@ COMPONENT_BACKENDS = {
     ZIP244_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip244": "zip244-zebra-observe"},
     MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
+OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA}
 
 CONTROL_GATES = {
     "catalog-integrity": {"families": {"catalog-structural"}},
@@ -114,6 +120,7 @@ CONTROL_GATES = {
     V5_GATE: {"families": V5_FAMILIES},
     ZIP244_GATE: {"families": ZIP244_FAMILIES},
     MIXED_GATE: {"families": MIXED_FAMILIES},
+    V6_GATE: {"families": V6_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
@@ -163,6 +170,7 @@ CONTROL_SCRIPTS = {
     V5_GATE: ("tools/historical_v5_bytes.py", "tools/v5_cases.py", "tools/v5_wire_mutations.py",
               "lean/Tests/WireV5Coupled.lean", "lean/Tests/WirePreV5IdentityDomain.lean",
               "lean/Zcash/Runtime/WireV5/Probe.lean", "tests/v5_comparator_controls.py",
+              "lean/Zcash/Runtime/Wire/Observation.lean",
               "crates/zebra-oracle/src/bin/v5-zebra-observe.rs", "Cargo.lock",
               "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
               "atlas/source/zcash-zips-source/zips/zip-0225.rst",
@@ -193,7 +201,14 @@ CONTROL_SCRIPTS = {
                  "lean/Tests/MixedAuthorizationTrees.lean",
                  "lean/Tests/MixedBlockMutations.lean",
                  "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
+                 "tools/v6_reference.py", "tools/v5_cases.py",
                  "crates/offline-native/src/bin/mixed-block-zebra-observe.rs"),
+    V6_GATE: ("tools/historical_v6_bytes.py", "tools/v6_reference.py", "tools/v6_cases.py",
+              "tools/v5_cases.py", "tools/mixed_block_reference.py", "tools/v6_wire_mutations.py",
+              "tools/v5_wire_mutations.py", "tests/v6_original_reference_controls.py",
+              "tests/v6_original_runner_controls.py", "lean/Tests/WireV6Mutations.lean",
+              "lean/Zcash/Runtime/WireV6/Probe.lean", "lean/Zcash/Runtime/Wire/Observation.lean",
+              "crates/offline-native/Cargo.toml", "crates/offline-native/src/bin/v6-zebra-observe.rs"),
     IDENTITY_GATE: ("tools/historical_legacy_identity.py", "tools/legacy_v1_block_cases.py",
                     "tools/legacy_identity_cases.py",
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
@@ -890,10 +905,11 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 gates.append(({gate}, root,
                               [cargo, "build", "--offline", "--locked", "--release", "-p", "zebra-oracle", *targets],
                               f"{gate}-backends"))
-        if MIXED_GATE in control_scenarios:
-            gates.append(({MIXED_GATE}, root,
-                          [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
-                           str(package / "Cargo.toml"), "--bin", MIXED_ZEBRA], f"{MIXED_GATE}-zebra"))
+        for gate, target in OFFLINE_NATIVE_COMPONENTS.items():
+            if gate in control_scenarios:
+                gates.append(({gate}, root,
+                              [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                               str(package / "Cargo.toml"), "--bin", target], f"{gate}-zebra"))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1340,7 +1356,7 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
-    if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE, MIXED_GATE}:
+    if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE, *OFFLINE_NATIVE_COMPONENTS}:
         if assets is None or archives is None:
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
         command += ["--worker", str(root / "lean/.lake/build/bin" / BYTE_COMPONENTS[gate][0]), "--inputs", str(assets),
@@ -1353,6 +1369,12 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
                     "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
                     "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence)]
+    if gate == V6_GATE:
+        if assets is None:
+            raise FileNotFoundError(f"{V6_GATE} requires the original configured NU6.3 corpus (--inputs)")
+        command += ["--v6-probe", str(root / "lean/.lake/build/bin" / V6_PROBE),
+                    "--v6-native", str(target_dir(root / "crates/offline-native") / "release" / V6_ZEBRA),
+                    "--inputs", str(assets)]
     if gate == "historical-adversarial":
         if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
             raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
@@ -1391,7 +1413,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
             if gate == V5_GATE:
                 binaries.append(identity(lean_bin / IDENTITY_PROBE, executable=True))
-            elif gate not in {ZIP244_GATE, MIXED_GATE}:
+            elif gate not in {ZIP244_GATE, *OFFLINE_NATIVE_COMPONENTS}:
                 if assets is None:
                     raise FileNotFoundError(f"{gate} requires --inputs")
                 binaries.append(identity(assets / "bin/historical-era-legacy", executable=True))
@@ -1403,7 +1425,9 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             if nu5_evidence is None or nu6_evidence is None:
                 raise FileNotFoundError(f"{MIXED_GATE} lacks a current NU5 or NU6 observation")
             inputs.extend(identity(path) for path in (nu5_evidence, nu6_evidence))
-            binaries.append(identity(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA, executable=True))
+        if gate in OFFLINE_NATIVE_COMPONENTS:
+            binaries.append(identity(target_dir(root / "crates/offline-native") / "release" /
+                                     OFFLINE_NATIVE_COMPONENTS[gate], executable=True))
         if gate == "historical-adversarial":
             if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
                 raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")

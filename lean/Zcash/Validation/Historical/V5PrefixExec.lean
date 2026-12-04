@@ -10,6 +10,7 @@ inductive PrefixError where
   | missing (ordinal : Nat)
   | legacyOutputOrdinal (ordinal : Nat)
   | v5Projection (ordinal : Nat) (error : V5ComputedProjection.Error)
+  | unsupportedV6 (ordinal : Nat)
   | mismatch (ordinal : Nat)
   deriving DecidableEq
 
@@ -30,6 +31,7 @@ def projectPredecessor (sha : LegacyHash) (hash : V5Hash) (ordinal : Nat) :
   | .v3 view => projectLegacyPredecessor sha ordinal (.v3 view) True.intro
   | .v4 view => projectLegacyPredecessor sha ordinal (.v4 view) True.intro
   | .v5 view => (V5ComputedProjection.fromView hash ordinal view).mapError (.v5Projection ordinal)
+  | .v6 _ => .error (.unsupportedV6 ordinal)
 
 /-- Verify [ordinal, ordinal + count) before preparation. Only the two input
 list cursors advance; no copied prefix or projected list is allocated. -/

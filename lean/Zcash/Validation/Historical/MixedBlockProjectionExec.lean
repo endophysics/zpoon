@@ -11,6 +11,7 @@ inductive Error where
   | wire (error : Zcash.Block.Supported.Error)
   | outputOrdinalRange (index : Nat)
   | v5Admission (index : Nat) (error : Zcash.Validation.Historical.V5ComputedProjection.Error)
+  | unsupportedV6 (index : Nat)
   deriving DecidableEq, Repr
 
 /-- Preflight one selected transaction without evaluating either SHA-256 or
@@ -24,6 +25,7 @@ def planTransaction (index : Nat) (view : Zcash.Transaction.Supported.View) :
           (Zcash.Validation.Historical.V5Projection.fields body) with
       | .ok admission => pure (.v5 body admission.down)
       | .error error => throw (.v5Admission index error)
+  | .v6 _ => throw (.unsupportedV6 index)
   | _ =>
       if domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view then
         if bounded : view.outputs.length ≤ UInt32.size then

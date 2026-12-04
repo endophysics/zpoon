@@ -867,7 +867,7 @@ def _validate_auxiliary_cells(root: Path, by_id: dict[str, Json]) -> None:
                    nu62, 0, len(nu62), "txid", None)
     mixed = sources["v5-mixed-v1-effective-v2-v3-v4-two-v5"]["blockTransactions"]
     v4 = bytes.fromhex(mixed[4]["wireHex"])
-    v6 = (0x80000006).to_bytes(4, "little") + (0xD884B698).to_bytes(4, "little") + empty[8:]
+    v6 = bytes.fromhex("0600008098b684d8e31746371900000004030201000000000000")
     for label, source in (("v4", v4), ("v6", v6)):
         identifier = f"no-v5-digest-for-{label}"
         _bound_request(by_id[identifier], identifier, "zip244-branch-format", source, 0, len(source), "txid", None)

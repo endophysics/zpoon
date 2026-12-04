@@ -134,6 +134,12 @@ private def v5Failure : Zcash.Transaction.V5.Error → Failure
   | .malformed error => wireFailure error
   | .resourceRefused => ("resource", "transaction-count")
 
+private def v6Failure : Zcash.Transaction.V6.Error → Failure
+  | .envelope error => envelopeFailure error
+  | .unsupported envelope => unsupportedFailure envelope
+  | .malformed error => wireFailure error
+  | .resourceRefused => ("resource", "transaction-count")
+
 private def transactionFailure : Zcash.Transaction.Supported.Error → Failure
   | .envelope error => envelopeFailure error
   | .unsupported envelope => unsupportedFailure envelope
@@ -142,6 +148,7 @@ private def transactionFailure : Zcash.Transaction.Supported.Error → Failure
   | .v3 error => v3Failure error
   | .v4 error => v4Failure error
   | .v5 error => v5Failure error
+  | .v6 error => v6Failure error
   | .trailingBytes => ("source", "trailing-bytes")
 
 private def v5AdmissionFailure : Zcash.Validation.Historical.V5ComputedProjection.Error → Failure
@@ -157,6 +164,7 @@ private def projectionFailure : MixedBlockProjection.Error → Refusal
   | .wire (.transaction ordinal error) => attributed ordinal (transactionFailure error)
   | .outputOrdinalRange ordinal => attributed ordinal ("resource", "output-ordinal")
   | .v5Admission ordinal error => attributed ordinal (v5AdmissionFailure error)
+  | .unsupportedV6 ordinal => attributed ordinal ("capability", "unsupported-v6")
 
 private def shaFailure : Zcash.Primitives.Sha256.Batch.Error → Failure
   | .inputLimit => ("resource", "sha-message")
@@ -220,6 +228,7 @@ private def formatName : Zcash.Transaction.Supported.View → String
   | .v3 _ => "v3"
   | .v4 _ => "v4"
   | .v5 _ => "v5"
+  | .v6 _ => "v6"
 
 private def occurrenceRows : Nat → List Zcash.Transaction.Supported.View → List Hash32 → List Hash32 → List Json
   | ordinal, view :: views, txid :: ids, auth :: auths =>

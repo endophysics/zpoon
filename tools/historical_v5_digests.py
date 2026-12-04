@@ -330,8 +330,8 @@ def _source_cases(root: Path, rows: list[Json]) -> tuple[list[Json], list[Json],
     wrong.extend((({**good, "id": "mixed-wrong-v5-range", "occurrence": 5}, ("occurrence", "source-interval")),
                   ({**good, "id": "mixed-right-range-v3-index", "occurrence": 2}, ("occurrence", "not-v5")),
                   ({**good, "id": "mixed-right-range-no-occurrence", "occurrence": 99}, ("occurrence", "not-v5"))))
-    # These first-party raw encodings are rejection witnesses, not V6 support.
-    v6 = struct.pack("<II", 0x80000006, 0xD884B698) + empty[8:]
+    # An otherwise complete raw V6 transaction is outside ZIP 244's V5 domain.
+    v6 = bytes.fromhex("0600008098b684d8e31746371900000004030201000000000000")
     for fmt, raw in (("v4", txs[4]), ("v6", v6)):
         row = add(extra, f"no-v5-digest-for-{fmt}", "zip244-branch-format", raw)
         row["expectedRefusal"] = {"kind": "source", "code": "not-v5"}

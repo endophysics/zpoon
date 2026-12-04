@@ -304,12 +304,15 @@ def _transport_controls(root: Path, output: Path, worker: Path, backend: Path, c
         require(isinstance(actual.get("trace"), list), f"transport {mode}: refusal omitted parsed trace")
         controls.append({"id": mode, "kind": kind, "code": code, "result": actual})
     too_large = {**_lean_block_request(case, 0), "job": 2 ** 64}
-    # A V6 envelope plus two sentinel bytes meets the block reader's minimum
-    # element width and reaches the unsupported-format branch without parsing a body.
-    unsupported = (case["raw"][:case["headerSpan"][1]] + b"\x01" + bytes.fromhex("0600008098b684d800ff")).hex()
+    prefix = case["raw"][:case["headerSpan"][1]] + b"\x01"
+    # A wrong group reaches wire dispatch; a genuine V6 reaches the identity
+    # domain check. Neither may submit a hash request.
+    unsupported = (prefix + bytes.fromhex("0600008099b684d800ff")).hex()
+    v6 = (prefix + bytes.fromhex("0600008098b684d8e31746371900000004030201000000000000")).hex()
     for name, request, kind, code in (
         ("job-limit", too_large, "resource", "jobLimit"),
         ("unsupported-representation", {"kind": "block", "job": 999, "bytes": unsupported}, "wire", "unsupported"),
+        ("v6-not-pre-v5-identity", {"kind": "block", "job": 1000, "bytes": v6}, "identity", "unsupportedIdentity"),
     ):
         actual = _run_json(root, output, f"transport-{name}", [str(worker), str(backend)],
                            request, commands, artifacts)

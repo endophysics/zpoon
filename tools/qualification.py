@@ -70,6 +70,28 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "v6_original_reference_controls.py": {
+        "test_frozen_ids_families_and_strict_requests",
+        "test_every_frozen_expectation_is_rederived_from_its_original_request",
+        "test_successes_bind_complete_physical_views_and_opaque_reconstruction",
+        "test_mandatory_zero_ironwood_count_and_present_zero_tail_remain_distinct",
+        "test_pool_and_occurrence_swaps_are_detected_by_frozen_source_records",
+        "test_all_format_and_late_v6_blocks_bind_every_occurrence",
+        "test_deliberate_envelope_compactsize_and_truncation_controls_have_individual_codes",
+        "test_budget_dimensions_are_independent",
+        "test_retained_originals_have_frozen_manifest_index_block_and_slice_bindings",
+        "test_native_cases_remain_original_or_single_explicit_original_byte_edits",
+    },
+    "v6_original_runner_controls.py": {
+        "test_case_inventory_rejects_all_omitted_pool_and_multiple_v6_substitutions",
+        "test_native_inventory_rejects_omitted_or_duplicate_originals",
+        "test_genuine_multiple_v6_positive_precedes_all_poison_controls",
+        "test_poison_consumer_rejects_missing_duplicate_or_wrong_target",
+        "test_reconcile_rejects_duplicate_ids_types_and_unexpected_records",
+        "test_invoke_rejects_unbound_or_duplicate_json_process_evidence",
+        "test_binding_consumer_rejects_stale_source_dependency_and_executable",
+        "test_mutation_consumer_rejects_missing_or_fabricated_work",
+    },
     "mixed_block_reference_controls.py": {
         "test_static_identity_set_and_semantic_boundaries",
         "test_frozen_whole_block_anchors_match_complete_observations",
@@ -325,14 +347,17 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     return transcript, str(stdout), status
 
 
-def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[str, ...], family: str) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
+def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[str, ...], family: str,
+                          script_args: dict[str, tuple[str, ...]] | None = None
+                          ) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
     cases: list[dict[str, Any]] = []
     artifacts: list[dict[str, Any]] = []
     executed = 0
     for filename in tests:
         script = root / "tests" / filename
         require(script.is_file(), f"{gate}: required control script is missing: {script}")
-        transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script), "-v"], cases)
+        argv = [sys.executable, "-B", str(script), *(script_args or {}).get(filename, ()), "-v"]
+        transcript, _, _ = run_process(root, output, script.stem, argv, cases)
         total, skipped = parse_unittest_count(transcript, script.stem)
         require(skipped == 0, f"{script.stem}: mandatory unittest controls were skipped")
         passed = set(re.findall(r"^(test_[a-zA-Z0-9_]+) \(.+\) \.\.\. ok$", transcript, re.MULTILINE))
@@ -531,6 +556,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     import historical_v5_bytes
     import historical_v5_digests
     import historical_mixed_block_commitments
+    import historical_v6_bytes
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
                       historical_v3_bytes, historical_v4_bytes, historical_legacy_identity,
@@ -561,6 +587,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
                   "inputs", "nu5-observation", "nu6-observation"):
         mixed.add_argument("--" + field, type=Path, required=True)
+    v6 = subcommands.add_parser(historical_v6_bytes.GATE)
+    v6.set_defaults(run_component=historical_v6_bytes.run)
+    for field in ("v6-probe", "v6-native", "inputs"):
+        v6.add_argument("--" + field, type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

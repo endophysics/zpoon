@@ -167,7 +167,8 @@ class MixedBlockReferenceTests(unittest.TestCase):
 
     def test_refusals_are_prehash_and_modelled_individually(self) -> None:
         for identifier in ("mixed-count-0-empty", "mixed-trailing-refusal", "mixed-late-malformed-refusal",
-                           "mixed-v6-refusal", "mixed-v5-dto-refusal", "mixed-nested-noncanonical-compact"):
+                           "mixed-v6-refusal", "mixed-v6-malformed-refusal", "mixed-v5-dto-refusal",
+                           "mixed-nested-noncanonical-compact"):
             row = self.by_id[identifier]
             failure = row["expected"]["failure"]
             expected = tuple(failure["reference"])
@@ -201,7 +202,7 @@ class MixedBlockReferenceTests(unittest.TestCase):
         v6 = fixtures.NEGATIVE_WITNESSES["mixed-v6-refusal"]["failure"]
         self.assertEqual(v6, {
             "format": "v6", "envelope": {"versionWord": 0x80000006, "groupId": 0xD884B698},
-            "field": "envelope", "offset": 155,
+            "field": "digest-capability", "offset": 155, "span": [155, 181],
         })
         orchard = fixtures.NEGATIVE_WITNESSES["mixed-v5-dto-refusal"]["failure"]
         self.assertEqual(orchard, {

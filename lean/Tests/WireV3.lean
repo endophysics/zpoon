@@ -65,10 +65,14 @@ private def unsupported (bytes : Array UInt8) (word : UInt32) (group : Option UI
 #guard unsupported (v3Envelope.set! 4 0x71) 0x80000003 (some 0x03c48271)
 #guard unsupported (v4Envelope.set! 4 0x86) 0x80000004 (some 0x892f2086)
 #guard unsupported #[5, 0, 0, 0x80, 0x70, 0x82, 0xc4, 0x03] 0x80000005 (some 0x03c48270)
-#guard unsupported #[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8] 0x80000006 (some 0xd884b698)
+#guard unsupported #[6, 0, 0, 0x80, 0x99, 0xb6, 0x84, 0xd8] 0x80000006 (some 0xd884b699)
 
 #guard match Supported.decodePrefix (exact ⟨#[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26]⟩) with
   | .error (.v5 (.malformed .truncated)) => true
+  | _ => false
+
+#guard match Supported.decodePrefix (exact ⟨#[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8]⟩) with
+  | .error (.v6 (.malformed .truncated)) => true
   | _ => false
 
 #guard match Supported.decodePrefix (exact ⟨#[3, 0, 0]⟩) with

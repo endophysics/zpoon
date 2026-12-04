@@ -30,6 +30,7 @@ private theorem projectLegacyPredecessor_success (sha : LegacyHash) (ordinal : N
     | v3 _ => rfl
     | v4 _ => rfl
     | v5 _ => exact False.elim domain
+    | v6 _ => exact False.elim domain
   · simp [projectLegacyPredecessor, bounded] at checked
 
 private theorem projectPredecessor_success {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
@@ -63,6 +64,8 @@ private theorem projectPredecessor_success {sha : LegacyHash} {hash : V5Hash} {r
     obtain ⟨_, bound⟩ := V5ComputedProjection.computedAt_success_blockComputed source wireAt atIndex
     obtain ⟨_, _, _, _, assembled⟩ := bound.roles
     exact ⟨.inr ⟨v, rfl, bound⟩, by rw [assembled]; rfl⟩
+  | v6 v =>
+    simp [projectPredecessor] at computed
 
 private theorem checkPredecessors_at {sha : LegacyHash} {hash : V5Hash} {count ordinal : Nat}
     {views : List Supported.View} {dtos : List Transaction}

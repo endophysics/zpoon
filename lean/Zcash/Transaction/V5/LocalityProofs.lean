@@ -39,6 +39,40 @@ theorem ViewWireSpec.replace_source {cursor next replacement : Cursor} {view : V
       Transparent.Wire.OutputWireSpec.replace_source outf,
     sapling.replace_source sf, orchard.replace_source jf⟩⟩
 
+/-- The version-neutral physical front transports without selecting a V5
+envelope pair. -/
+theorem FrontWireSpec.replace_source {cursor next replacement : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) (frame : cursor.Replacement next replacement) :
+    FrontWireSpec replacement (view.replaceSource replacement)
+      { replacement with position := next.position } := by
+  obtain ⟨_, start, stop, afterEnvelope, envelope, body⟩ := wire
+  obtain ⟨ab, al, ae, ai, ao, sa, branch, lock, expiry, inputs, outputs, sapling, orchard⟩ := body
+  have j := orchard.advances.position_le
+  have s := Nat.le_trans sapling.advances.position_le j
+  have o := Nat.le_trans (outputs.advances Transparent.Wire.outputWireMinimum).position_le s
+  have i := Nat.le_trans (inputs.advances Transparent.Wire.inputWireMinimum).position_le o
+  have e := Nat.le_trans (wordConsumes expiry).advances.position_le i
+  have l := Nat.le_trans (wordConsumes lock).advances.position_le e
+  have b := Nat.le_trans (wordConsumes branch).advances.position_le l
+  obtain ⟨headFrame, rest⟩ := frame.split envelope.advances b
+  obtain ⟨bf, rest⟩ := rest.split (wordConsumes branch).advances l
+  obtain ⟨lf, rest⟩ := rest.split (wordConsumes lock).advances e
+  obtain ⟨ef, rest⟩ := rest.split (wordConsumes expiry).advances i
+  obtain ⟨inf, rest⟩ := rest.split (inputs.advances Transparent.Wire.inputWireMinimum) o
+  obtain ⟨outf, rest⟩ := rest.split (outputs.advances Transparent.Wire.outputWireMinimum) s
+  obtain ⟨sf, jf⟩ := rest.split sapling.advances j
+  have headerMoved : Envelope.ViewWireSpec replacement
+      ⟨⟨replacement.position, afterEnvelope.position⟩, ⟨view.version, some view.groupId⟩⟩
+      { replacement with position := afterEnvelope.position } := by
+    simpa only [frame.start_eq] using envelope.replace_source headFrame
+  exact ⟨rfl, start.trans frame.start_eq.symm, stop, _, headerMoved, ⟨_, _, _, _, _, _,
+    branch.replace_source bf, lock.replace_source lf, expiry.replace_source ef,
+    inputs.replace_source Transparent.Wire.inputWireMinimum
+      Transparent.Wire.InputWireSpec.replace_source inf,
+    outputs.replace_source Transparent.Wire.outputWireMinimum
+      Transparent.Wire.OutputWireSpec.replace_source outf,
+    sapling.replace_source sf, orchard.replace_source jf⟩⟩
+
 /-- Under agreement only on the consumed interval the complete materialized value is unchanged. -/
 theorem ViewWireSpec.materialize_replace_source {cursor next replacement : Cursor} {view : View}
     (wire : ViewWireSpec cursor view next) (frame : cursor.Replacement next replacement) :

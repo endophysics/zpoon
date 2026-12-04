@@ -972,7 +972,7 @@ class CatalogViews(unittest.TestCase):
         formats = {
             **dict.fromkeys((identity, batch, root, mutation, uniqueness, header, projection,
                              "operation:transaction:lossless-envelope", "operation:validation:supported-original-fields"), [1, 2, 3, 4]),
-            **dict.fromkeys((framing, "operation:transaction:supported-wire"), [1, 2, 3, 4, 5]),
+            **dict.fromkeys((framing, "operation:transaction:supported-wire"), [1, 2, 3, 4, 5, 6]),
             **dict.fromkeys((v4, "operation:sapling:spend-v4-wire", "operation:sapling:output-v4-wire",
                              "operation:sprout:groth16-wire"), [4]),
             "operation:sprout:joinsplit-authorization": [2, 3, 4],
@@ -1006,8 +1006,7 @@ class CatalogViews(unittest.TestCase):
                 self.assertIn("native parser fidelity", operations[projection]["premises"]["application"])
                 self.assertIn("Zebra's post-Canopy duplicate-ID policy", operations[mutation]["premises"]["application"])
                 framing_conditions = operations[framing]["applicability"]["conditions"]
-                self.assertIn("structurally frames V1/effective-V2/V3/V4/V5", framing_conditions)
-                self.assertIn("V6", framing_conditions)
+                self.assertIn("V6 structural success does not imply computed block commitments", framing_conditions)
                 self.assertIn("operation:transaction:historical-version-format", framing_conditions)
                 header_conditions = operations[header]["applicability"]["conditions"]
                 self.assertIn("only V4 contributes active-format coverage", header_conditions)
@@ -1038,8 +1037,9 @@ class CatalogViews(unittest.TestCase):
             "v5-coupled-mutations", "v5-implementation-mutations",
         ])
         operations = {row["id"]: row for row in self.catalog["operations"]}
-        self.assertEqual(operations["operation:transaction:supported-wire"]["transaction_formats"], [1, 2, 3, 4, 5])
-        self.assertEqual(operations["operation:encoding:supported-block-framing"]["transaction_formats"], [1, 2, 3, 4, 5])
+        self.assertEqual(operations["operation:transaction:supported-wire"]["transaction_formats"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(operations["operation:encoding:supported-block-framing"]["transaction_formats"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(operations["operation:validation:mixed-block-projection"]["transaction_formats"], [1, 2, 3, 4, 5])
         self.assertEqual(operations["operation:validation:supported-original-fields"]["transaction_formats"], [1, 2, 3, 4])
         self.assertEqual(operations["operation:validation:supported-block-projection"]["transaction_formats"], [1, 2, 3, 4])
         self.assertEqual(operations["operation:transaction:pre-v5-identity"]["transaction_formats"], [1, 2, 3, 4])
@@ -1340,7 +1340,7 @@ class CatalogViews(unittest.TestCase):
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
-            "v5-zip244-digests",
+            "v5-zip244-digests", "v6-original-byte-component",
             "mixed-v1-v5-block-commitments",
             "historical-legacy-identity",
             "historical-v3-signature-digest",

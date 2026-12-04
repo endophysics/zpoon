@@ -73,6 +73,30 @@ theorem ViewWireSpec.envelope_binding {cursor next : Cursor} {view : View}
   obtain ⟨_, _, _, afterEnvelope, envelope, selected, _⟩ := wire
   exact ⟨afterEnvelope, envelope, selected⟩
 
+/-- The neutral front retains the actual flagged envelope independently of
+which modern body selection consumes it. -/
+theorem FrontWireSpec.envelope_binding {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) :
+    ∃ afterEnvelope, Envelope.ViewWireSpec cursor
+      ⟨⟨cursor.position, afterEnvelope.position⟩, ⟨view.version, some view.groupId⟩⟩ afterEnvelope := by
+  obtain ⟨afterEnvelope, envelope, _⟩ := wire.2.2.2
+  exact ⟨afterEnvelope, envelope⟩
+
+theorem FrontWireSpec.cursor_eq {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) : view.cursor = cursor := wire.1
+
+theorem FrontWireSpec.start_eq {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) : view.span.start = cursor.position := wire.2.1
+
+theorem FrontWireSpec.stop_eq {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) : view.span.stop = next.position := wire.2.2.1
+
+theorem FrontWireSpec.body_source {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) :
+    ∃ afterEnvelope, Envelope.ViewWireSpec cursor
+      ⟨⟨cursor.position, afterEnvelope.position⟩, ⟨view.version, some view.groupId⟩⟩ afterEnvelope ∧
+      BodyWireSpec afterEnvelope view next := wire.2.2.2
+
 /-- Traversal is exactly the source body at this cursor under the declared budget. -/
 theorem readBody_iff (budget : Budget) (origin : Cursor) (version : VersionWord.Word)
     (groupId : UInt32) (cursor : Cursor) (view : View) (next : Cursor) :
@@ -187,6 +211,28 @@ theorem ViewWireSpec.advances {cursor next : Cursor} {view : View}
   exact seq head body.advances
 
 theorem elementMinimum : ElementMinimum 25 ViewWireSpec := fun wire => wire.advances
+
+/-- The version-neutral front still has the physical V5 minimum: a flagged
+envelope, three words, and the five counted regions. -/
+theorem FrontWireSpec.advances {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) : cursor.AdvancesAtLeast next 25 := by
+  obtain ⟨_, _, _, afterEnvelope, envelope, body⟩ := wire
+  have flagged : view.version.overwintered = true := by
+    have form := envelope.wellFormed
+    simpa only [Envelope.Value.WellFormed, Option.isSome_some] using form.symm
+  have head : cursor.AdvancesAtLeast afterEnvelope 8 := by
+    simpa [flagged] using envelope.advances
+  exact seq head body.advances
+
+theorem FrontWireSpec.next_eq {cursor next : Cursor} {view : View}
+    (wire : FrontWireSpec cursor view next) : view.next = next := by
+  have data := wire.advances.2.1
+  have limit := wire.advances.2.2.1
+  unfold View.next
+  rw [wire.cursor_eq, wire.stop_eq]
+  cases cursor
+  cases next
+  simp_all
 
 theorem ViewWireSpec.next_eq {cursor next : Cursor} {view : View}
     (wire : ViewWireSpec cursor view next) : view.next = next := by

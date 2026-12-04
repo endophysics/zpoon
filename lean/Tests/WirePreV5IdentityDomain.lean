@@ -30,10 +30,18 @@ private def v4 : ByteArray :=
 private def v5 : ByteArray :=
   ⟨#[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26] ++ Array.replicate 17 0⟩
 
+-- The 26-byte empty ZIP 229 representation retains all five common words and
+-- the six mandatory zero count prefixes, including Ironwood.
+private def v6 : ByteArray :=
+  ⟨#[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8] ++ Array.replicate 18 0⟩
+
 /-- One V4 occurrence followed by V5 proves the full block is framed before
 the pre-V5 identity boundary refuses it. -/
 private def mixedBlock : ByteArray :=
   ByteArray.mk (Array.replicate 140 0 ++ #[0, 2]) ++ v4 ++ v5
+
+private def mixedV6Block : ByteArray :=
+  ByteArray.mk (Array.replicate 140 0 ++ #[0, 2]) ++ v4 ++ v6
 
 private def testSha (_ : ByteArray) : Digest :=
   ⟨ByteArray.mk (Array.replicate 32 0), by decide⟩
@@ -55,8 +63,21 @@ private def framedMixed : Bool :=
       | _ => false
   | .error _ => false
 
+private def framedV6 : Bool :=
+  match Zcash.Block.Supported.decodeExact (exact mixedV6Block) with
+  | .ok view =>
+      match view.transactions with
+      | [.v4 _, .v6 _] => true
+      | _ => false
+  | .error _ => false
+
 private def refusedV5 : Bool :=
   match decodeExact testSha (exact v5) with
+  | .error .unsupportedIdentity => true
+  | _ => false
+
+private def refusedV6 : Bool :=
+  match decodeExact testSha (exact v6) with
   | .error .unsupportedIdentity => true
   | _ => false
 
@@ -116,7 +137,7 @@ private def fallbackReceivesOriginal : Bool :=
 -- V4/V5 block is fully framed but remains outside it; direct and historical
 -- identity assembly refuse it and fallback receives the exact original block bytes.
 #guard accepted v1 && accepted effectiveV2Alias && accepted v3 && accepted v4 &&
-  framedMixed && refusedV5 && directMixedRefused && historicalMixedRefused &&
+  framedMixed && framedV6 && refusedV5 && refusedV6 && directMixedRefused && historicalMixedRefused &&
     fallbackReceivesOriginal
 
 -- The staged identity path refuses the complete mixed block before issuing a

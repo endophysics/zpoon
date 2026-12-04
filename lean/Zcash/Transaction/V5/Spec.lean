@@ -122,6 +122,15 @@ def BodyWireSpec (cursor : Cursor) (view : View) (next : Cursor) : Prop :=
     Sapling.WireV5.ViewWireSpec afterOutputs view.sapling afterSapling ∧
     Orchard.WireV5.ViewWireSpec afterSapling view.orchard next
 
+/-- The physical V5 front is neutral in the selected version/group pair.  It
+retains the flagged envelope followed by the common body through Orchard. -/
+def FrontWireSpec (cursor : Cursor) (view : View) (next : Cursor) : Prop :=
+  view.cursor = cursor ∧ view.span.start = cursor.position ∧ view.span.stop = next.position ∧
+  ∃ afterEnvelope,
+    Envelope.ViewWireSpec cursor
+      ⟨⟨cursor.position, afterEnvelope.position⟩, ⟨view.version, some view.groupId⟩⟩ afterEnvelope ∧
+    BodyWireSpec afterEnvelope view next
+
 def ViewWireSpec (cursor : Cursor) (view : View) (next : Cursor) : Prop :=
   view.cursor = cursor ∧ view.span.start = cursor.position ∧ view.span.stop = next.position ∧
   ∃ afterEnvelope,
@@ -138,6 +147,18 @@ def Value.WellFormed (value : Value) : Prop :=
   (∀ input ∈ value.inputs, input.WellFormed) ∧
   (∀ output ∈ value.outputs, output.WellFormed) ∧
   value.sapling.WellFormed ∧ value.orchard.WellFormed
+
+/-- Writer conditions for the version-neutral physical front. -/
+def Value.FrontWellFormed (value : Value) : Prop :=
+  value.version.overwintered = true ∧
+  value.inputs.length ≤ maxCompactSize64 ∧ value.outputs.length ≤ maxCompactSize64 ∧
+  (∀ input ∈ value.inputs, input.WellFormed) ∧
+  (∀ output ∈ value.outputs, output.WellFormed) ∧
+  value.sapling.WellFormed ∧ value.orchard.WellFormed
+
+instance (value : Value) : Decidable value.FrontWellFormed := by
+  unfold Value.FrontWellFormed
+  infer_instance
 
 instance (value : Value) : Decidable value.WellFormed := by
   unfold Value.WellFormed

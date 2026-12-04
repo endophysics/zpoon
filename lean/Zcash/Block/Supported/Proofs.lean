@@ -91,6 +91,17 @@ theorem ViewWireSpec.v5_transaction_at (wire : ViewWireSpec cursor view next)
   obtain ⟨source, bytes, limit, within⟩ := wire.transaction_at member
   exact ⟨source, bytes, limit, within⟩
 
+/-- An indexed V6 element retains its own transaction grammar at the exact
+framed block occurrence, including the original backing array and limit. -/
+theorem ViewWireSpec.v6_transaction_at (wire : ViewWireSpec cursor view next)
+    {index : Nat} {body : Transaction.V6.View}
+    (member : view.transactions[index]? = some (.v6 body)) :
+    Transaction.V6.ViewWireSpec body.cursor body body.next ∧
+      body.cursor.bytes = cursor.bytes ∧ body.cursor.limit = cursor.limit ∧
+        body.span.Within view.span := by
+  obtain ⟨source, bytes, limit, within⟩ := wire.transaction_at member
+  exact ⟨source, bytes, limit, within⟩
+
 theorem ViewWireSpec.transactions_ordered (wire : ViewWireSpec cursor view next)
     {i j : Nat} {left right : Tx} (order : i < j)
     (earlier : view.transactions[i]? = some left) (later : view.transactions[j]? = some right) :
@@ -150,6 +161,30 @@ theorem occurs_v5_of_getElem? {raw : ByteArray} {index : Nat}
     Occurs raw index body.span :=
   (occurs_v5_iff_span parsed member).2 rfl
 
+/-- A parsed V6 transaction at an exact block index has exactly its retained
+source extent as the block occurrence. -/
+theorem occurs_v6_iff_span {raw : ByteArray} {index : Nat} {span : Span}
+    {body : Transaction.V6.View}
+    (parsed : decodeExact ⟨raw, 0, raw.size⟩ = .ok view)
+    (member : view.transactions[index]? = some (.v6 body)) :
+    Occurs raw index span ↔ span = body.span := by
+  constructor
+  · intro occurs
+    obtain ⟨tx, sameIndex, sameSpan⟩ := (occurs_iff_getElem? parsed).1 occurs
+    have same : tx = .v6 body := Option.some.inj (sameIndex.symm.trans member)
+    subst tx
+    exact sameSpan.symm
+  · intro same
+    subst span
+    exact (occurs_iff_getElem? parsed).2 ⟨.v6 body, member, rfl⟩
+
+theorem occurs_v6_of_getElem? {raw : ByteArray} {index : Nat}
+    {body : Transaction.V6.View}
+    (parsed : decodeExact ⟨raw, 0, raw.size⟩ = .ok view)
+    (member : view.transactions[index]? = some (.v6 body)) :
+    Occurs raw index body.span :=
+  (occurs_v6_iff_span parsed member).2 rfl
+
 theorem decodeExact_rejects_trailing (parsed : decodePrefix cursor = .ok (view, next))
     (trailing : next.position < cursor.limit) :
     decodeExact cursor = .error (.malformed .trailingBytes) :=
@@ -171,6 +206,7 @@ theorem OldComponentWireSpec.toSupported {first last : Cursor}
   | v3 body => exact source
   | v4 body => exact False.elim source
   | v5 body => exact False.elim source
+  | v6 body => exact False.elim source
 
 theorem OldComponentWireSpec.component {first last : Cursor}
     {transaction : Transaction.Supported.View}
@@ -274,6 +310,13 @@ theorem ViewWireSpec.fromV5 {v5 : Framing.View Zcash.Transaction.V5.View}
   Framing.WireSpec.map_elements wire Transaction.Supported.View.fromV5
     (fun source => Transaction.Supported.ViewWireSpec.fromV5 source)
 
+theorem ViewWireSpec.fromV6 {v6 : Framing.View Zcash.Transaction.V6.View}
+    (wire : Framing.WireSpec Zcash.Transaction.V6.ViewWireSpec cursor v6 next) :
+    ViewWireSpec cursor (View.fromV6 v6) next :=
+  Framing.WireSpec.map_elements wire Transaction.Supported.View.fromV6
+    (fun source => Transaction.Supported.ViewWireSpec.fromV6 source)
+
+
 
 /-- Materialization changes only the branch injection, retaining headers,
 counts, transaction order, and each transaction's opaque source fields. -/
@@ -312,6 +355,13 @@ theorem materialize_fromV5 (view : Framing.View Zcash.Transaction.V5.View) :
   simp [View.materialize, View.fromV5, Value.fromV5, Framing.View.materialize,
     Framing.View.mapElements, Framing.Value.mapElements, List.map_map, Function.comp_def,
     Transaction.Supported.View.materialize_fromV5]
+
+theorem materialize_fromV6 (view : Framing.View Zcash.Transaction.V6.View) :
+    View.materialize (View.fromV6 view) =
+      Value.fromV6 (Framing.View.materialize Zcash.Transaction.V6.View.materialize view) := by
+  simp [View.materialize, View.fromV6, Value.fromV6, Framing.View.materialize,
+    Framing.View.mapElements, Framing.Value.mapElements, List.map_map, Function.comp_def,
+    Transaction.Supported.View.materialize_fromV6]
 
 
 end Zcash.Block.Supported

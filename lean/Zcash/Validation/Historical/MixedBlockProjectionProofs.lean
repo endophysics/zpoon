@@ -62,7 +62,49 @@ theorem planTransaction_view {index : Nat} {view : Zcash.Transaction.Supported.V
             simpa [planTransaction, checked] using accepted
           rw [← equal]
           rfl
+  | v6 body =>
+      simp [planTransaction] at accepted
 
+
+/-- The computed V1–V5 commitment path has no V6 digest role. The refusal is
+made at the selected occurrence ordinal, before any digest work begins. -/
+theorem planTransaction_rejects_v6 (index : Nat) (view : Zcash.Transaction.V6.View) :
+    planTransaction index (.v6 view) = .error (.unsupportedV6 index) := rfl
+
+theorem planTransactions_rejects_v6_after (index : Nat)
+    (preceding : List Zcash.Transaction.Supported.View)
+    (planned : List PlannedTransaction)
+    (accepted : planTransactions index preceding = .ok planned)
+    (view : Zcash.Transaction.V6.View) (remaining : List Zcash.Transaction.Supported.View) :
+    planTransactions index (preceding ++ .v6 view :: remaining) =
+      .error (.unsupportedV6 (index + preceding.length)) := by
+  induction preceding generalizing index planned with
+  | nil => simp [planTransactions, planTransaction, throw, throwThe, MonadExceptOf.throw]
+  | cons head preceding induction =>
+      unfold planTransactions at accepted ⊢
+      cases headPlan : planTransaction index head with
+      | error error => simp [headPlan] at accepted
+      | ok head =>
+          cases tailPlan : planTransactions (index + 1) preceding with
+          | error error => simp [headPlan, tailPlan] at accepted
+          | ok tail =>
+              have rejected := induction (index + 1) tail tailPlan
+              have ordinal : index + 1 + preceding.length = index + (preceding.length + 1) := by
+                rw [Nat.add_assoc, Nat.add_comm 1 preceding.length]
+              rw [ordinal] at rejected
+              simp [headPlan, rejected]
+
+/-- A complete block parse with a V6 occurrence is refused by the computed
+V1–V5 plan at that actual occurrence after all earlier guards succeed. -/
+theorem planExact_rejects_v6_after {cursor : Cursor} {block : Zcash.Block.Supported.View}
+    {preceding remaining : List Zcash.Transaction.Supported.View} {planned : List PlannedTransaction}
+    {view : Zcash.Transaction.V6.View}
+    (decoded : Zcash.Block.Supported.decodeExact cursor = .ok block)
+    (occurrence : block.transactions = preceding ++ .v6 view :: remaining)
+    (prior : planTransactions 0 preceding = .ok planned) :
+    planExact cursor = .error (.unsupportedV6 preceding.length) := by
+  have rejected := planTransactions_rejects_v6_after 0 preceding planned prior view remaining
+  simp [planExact, decoded, planFromView, occurrence, rejected]
 theorem planTransactions_framed (index : Nat) (views : List Zcash.Transaction.Supported.View)
     {planned : List PlannedTransaction}
     (accepted : planTransactions index views = .ok planned) :
@@ -206,6 +248,7 @@ theorem planTransaction_complete (index : Nat) (view : Zcash.Transaction.Support
       | v3 body => simp [planTransaction, Zcash.Transaction.Identity.PreV5.IdentityDomain, bounded]
       | v4 body => simp [planTransaction, Zcash.Transaction.Identity.PreV5.IdentityDomain, bounded]
       | v5 body => simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+      | v6 body => simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
   | v5 plannedView admission =>
       cases alignment
       obtain ⟨accepted, checked⟩ := checkAdmission_complete
@@ -574,6 +617,7 @@ theorem Source.leaves_at {sha : Zcash.Primitives.Sha256.Interpretation}
         cases view with
         | legacy _ | v3 _ | v4 _ => rfl
         | v5 _ => exact False.elim domain
+        | v6 _ => exact False.elim domain
     | @v5 index view admission transactionId authorization transaction plans transactions identity authSource fields tail =>
         simp [authorizationLeafAt, PlannedTransaction.view, fields,
           Zcash.Validation.Historical.V5ComputedProjection.assemble]

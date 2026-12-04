@@ -83,6 +83,8 @@ theorem original_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
     | v4 body => rfl
     | v5 body =>
         simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+    | v6 body =>
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
   · cases view with
     | legacy body =>
         simp [fields, fieldsWithJoinSplits,
@@ -97,6 +99,8 @@ theorem original_binding {digest : Digest} {cursor : Cursor} {tx : Transaction}
           Zcash.Validation.Historical.LegacyProjection.fieldsWithComponents,
           Zcash.Validation.Historical.LegacyProjection.originalBytes, Nat.min_eq_left valid.2]
     | v5 body =>
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+    | v6 body =>
         simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
 
 /-- Retained V3 discriminators and expiry are exactly the selected source
@@ -272,6 +276,7 @@ theorem sourceJoinSplits_eq_nativeJoinSplits (maxMoney : Nat)
         Zcash.Pools.Sprout.Groth16Wire.sourceFields_eq_nativeFields_of_monetary
           (Int.ofNat maxMoney) maximumBelowSignInt joinSplit oldMoney newMoney
   | v5 _ => rfl
+  | v6 _ => rfl
 
 /-- Under the source-money premise, the complete unsigned source record equals
 the C++-compatible record. -/

@@ -25,17 +25,20 @@ private def supportedFormat : Format Zcash.Block.Supported.View Zcash.Transactio
     | .v3 view => some view.joinSplits
     | .v4 _ => none
     | .v5 _ => none
+    | .v6 _ => none
   authorization
     | .legacy (.v1 _) => none
     | .legacy (.effectiveV2 view) => view.authorization
     | .v3 view => view.authorization
     | .v4 _ => none
     | .v5 _ => none
+    | .v6 _ => none
   overwinterFields
     | .legacy _ => none
     | .v3 view => some ⟨view.groupId, view.groupSpan, view.expiryHeight, view.expirySpan⟩
     | .v4 _ => none
     | .v5 _ => none
+    | .v6 _ => none
   includeOverwinterSpans := true
 
 def run := WireSproutNative.run supportedFormat "historical_v3_probe"

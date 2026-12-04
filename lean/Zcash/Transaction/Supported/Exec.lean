@@ -6,6 +6,7 @@ import Zcash.Transaction.V1.Exec
 import Zcash.Transaction.V3.Exec
 import Zcash.Transaction.V4.Exec
 import Zcash.Transaction.V5.Exec
+import Zcash.Transaction.V6.Exec
 
 namespace Zcash.Transaction.Supported
 
@@ -25,6 +26,7 @@ def bodyFormat (envelope : Envelope.Value) : Option BodyFormat :=
     if V3.selectsV3 envelope.version groupId then some .v3
     else if V4.selectsV4 envelope.version groupId then some .v4
     else if V5.selectsV5 envelope.version groupId then some .v5
+    else if V6.selectsV6 envelope.version groupId then some .v6
     else none
 
 def wrapV1 : Except V1.Error (V1.View × Cursor) → Except Error (View × Cursor)
@@ -46,6 +48,10 @@ def wrapV4 : Except V4.Error (V4.View × Cursor) → Except Error (View × Curso
 def wrapV5 : Except V5.Error (V5.View × Cursor) → Except Error (View × Cursor)
   | .ok (body, next) => .ok (.v5 body, next)
   | .error error => .error (.v5 error)
+
+def wrapV6 : Except V6.Error (V6.View × Cursor) → Except Error (View × Cursor)
+  | .ok (body, next) => .ok (.v6 body, next)
+  | .error error => .error (.v6 error)
 
 /-- Read the complete lossless envelope once before selecting a body.  Complete
 unsupported envelopes are reported without claiming a body endpoint. -/
@@ -75,6 +81,11 @@ def decodePrefix (cursor : Cursor) : Except Error (View × Cursor) :=
       | none => .error (.unsupported envelope.value)
       | some groupId => wrapV5 (V5.decodeSelected (V5.Budget.forCursor cursor) cursor
         envelope.value.version groupId afterEnvelope)
+    | some .v6 =>
+      match envelope.value.groupId with
+      | none => .error (.unsupported envelope.value)
+      | some groupId => wrapV6 (V6.decodeSelected (V6.Budget.forCursor cursor) cursor
+        envelope.value.version groupId afterEnvelope)
 
 def decodeExact (cursor : Cursor) : Except Error View := do
   let (view, next) ← decodePrefix cursor
@@ -85,6 +96,7 @@ def append (out : ByteArray) : Value → ByteArray
   | .v3 body => V3.append out body
   | .v4 body => V4.append out body
   | .v5 body => V5.append out body
+  | .v6 body => V6.append out body
 
 def encode (value : Value) : Option ByteArray :=
   if _ : value.WellFormed then some (append ByteArray.empty value) else none

@@ -353,6 +353,7 @@ theorem restrictedView_outputs (view : Zcash.Transaction.Supported.View) :
   | v3 body => rfl
   | v4 body => rfl
   | v5 body => rfl
+  | v6 body => rfl
 
 /-- Pure legacy-digest field construction is invariant under replacing a
 framed view's surrounding cursor with its exact occurrence cursor. -/
@@ -371,6 +372,10 @@ theorem fields_restrictedView (digest : Zcash.Validation.Historical.SupportedPro
   | v3 body => rfl
   | v4 body => rfl
   | v5 body =>
+      have impossible : False := by
+        simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
+      exact impossible.elim
+  | v6 body =>
       have impossible : False := by
         simp [Zcash.Transaction.Identity.PreV5.IdentityDomain] at domain
       exact impossible.elim

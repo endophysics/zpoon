@@ -315,12 +315,12 @@ def _validate_dispatch_batch(cases: list[Json], responses: list[Json]) -> None:
     for row in cases:
         identifier = row["id"]
         actual = by_id[identifier]
-        if row["outcome"] == "raw-accepted" or row["provenance"].get("dispatchExpected") == "effective-v2":
+        selected = "v5" if row["outcome"] == "raw-accepted" else row["provenance"].get("dispatchExpected")
+        if selected is not None:
             raw, start, limit = _case_input(row)
-            is_v5 = row["outcome"] == "raw-accepted"
-            body = {"index": 0, "classification": "v5" if is_v5 else "effective-v2",
+            body = {"index": 0, "classification": selected,
                     "location": [start, limit], "wireHex": raw[start:limit].hex(),
-                    "v5": row["expected"]["source"] if is_v5 else None}
+                    "v5": row["expected"]["source"] if selected == "v5" else None}
             _strict_equal(actual, {"id": identifier, "status": "ok", "start": start, "limit": limit,
                                    "stop": limit, "serialized": raw[start:limit].hex(), "view": body},
                           f"{identifier}.dispatch")
@@ -338,7 +338,7 @@ def _block_classification(wire: bytes) -> str:
     word = int.from_bytes(wire[:4], "little")
     if word == 1:
         return "v1"
-    if word == 5:
+    if 2 <= word < 0x80000000:
         return "effective-v2"
     if len(wire) < 8:
         return "unsupported"
@@ -347,6 +347,7 @@ def _block_classification(wire: bytes) -> str:
         (0x80000003, 0x03C48270): "v3",
         (0x80000004, 0x892F2085): "v4",
         (0x80000005, 0x26A7270A): "v5",
+        (0x80000006, 0xD884B698): "v6",
     }.get((word, group), "unsupported")
 
 

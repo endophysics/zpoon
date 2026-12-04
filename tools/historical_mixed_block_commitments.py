@@ -32,7 +32,7 @@ SOURCE_CASES = {
     "mixed-count-0-empty", "mixed-count-1-v1", "mixed-count-2-pre-v5", "mixed-count-3-pre-v5",
     "mixed-count-5-all-formats", "mixed-count-8-repeated-v5", "mixed-duplicate-not-tail", "mixed-offset-exact",
     "mixed-trailing-refusal", "mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal",
-    "mixed-nested-noncanonical-compact", "mixed-fingerprint-leading-zero",
+    "mixed-nested-noncanonical-compact", "mixed-fingerprint-leading-zero", "mixed-v6-malformed-refusal",
     "mixed-auth-only-change-before", "mixed-auth-only-change-after", "mixed-parent-context-old",
     "mixed-parent-context-new", "mixed-native-zebra-test-842421", "mixed-resource-limit",
 }
@@ -40,13 +40,14 @@ COUNT_CASES = {f"mixed-count-{n}-{suffix}": n for n, suffix in (
     (1, "v1"), (2, "pre-v5"), (3, "pre-v5"), (5, "all-formats"), (8, "repeated-v5"))}
 REFUSALS = {
     "mixed-count-0-empty": ("authorization", "empty-leaves"), "mixed-trailing-refusal": ("source", "trailing-bytes"),
-    "mixed-late-malformed-refusal": ("source", "truncated"), "mixed-v6-refusal": ("source", "unsupported-v6"),
+    "mixed-late-malformed-refusal": ("source", "truncated"), "mixed-v6-refusal": ("capability", "unsupported-v6"),
+    "mixed-v6-malformed-refusal": ("source", "truncated"),
     "mixed-v5-dto-refusal": ("dto", "orchard-flags"), "mixed-resource-limit": ("resource", "raw-limit"),
     "mixed-nested-noncanonical-compact": ("source", "noncanonical-compact"),
 }
 OCCURRENCE_REFUSALS = {
     "mixed-late-malformed-refusal": 1, "mixed-v6-refusal": 1, "mixed-v5-dto-refusal": 1,
-    "mixed-nested-noncanonical-compact": 0,
+    "mixed-nested-noncanonical-compact": 0, "mixed-v6-malformed-refusal": 1,
 }
 CONTEXT_CASES = {
     "configured-regtest-nu5-h34-mixed-v4-v5", "mixed-block-heartwood-sentinel", "mixed-block-canopy-old-parent",

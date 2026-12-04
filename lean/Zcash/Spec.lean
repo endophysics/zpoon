@@ -27,6 +27,7 @@ import Zcash.Transaction.SignatureDigest.V3.Spec
 import Zcash.Transaction.SignatureDigest.V4.Spec
 import Zcash.Transaction.V4.Spec
 import Zcash.Transaction.V5.Spec
+import Zcash.Transaction.V6.Spec
 import Zcash.Transaction.Legacy.Spec
 import Zcash.Transaction.Supported.Spec
 import Zcash.Transaction.Identity.PreV5.Spec
@@ -69,6 +70,7 @@ import Zcash.Validation.Historical.SupportedProjectionSpec
 import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionSpec
+import Zcash.Validation.Historical.V6ProjectionSpec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec

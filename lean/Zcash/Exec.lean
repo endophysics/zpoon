@@ -23,6 +23,7 @@ import Zcash.Transaction.SignatureDigest.V4.Exec
 import Zcash.Transaction.SignatureDigest.V4.Batches
 import Zcash.Transaction.V4.Exec
 import Zcash.Transaction.V5.Exec
+import Zcash.Transaction.V6.Exec
 import Zcash.Transaction.Legacy.Exec
 import Zcash.Transaction.Supported.Exec
 import Zcash.Transaction.Identity.PreV5.Exec
@@ -57,6 +58,7 @@ import Zcash.Validation.Historical.SupportedProjectionExec
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
 import Zcash.Validation.Historical.V5ProjectionExec
 import Zcash.Validation.Historical.V5ComputedProjectionExec
+import Zcash.Validation.Historical.V6ProjectionExec
 import Zcash.Validation.Historical.MixedBlockProjectionExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged

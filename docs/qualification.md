@@ -216,18 +216,19 @@ Sprout fields, and exact digest preimages; synthetic version aliases are not
 historical observations. See the
 [mixed-block consumer](../examples/downstream/LegacySproutBlock.lean).
 
-### Supported blocks through NU5 V5
+### Supported blocks through ZIP 229 V6
 
 `Zcash.Transaction.Envelope` reads the four-byte version word and exactly
 one four-byte group if the flag is set. A complete unrecognized envelope
 keeps both original discriminators but gives no body endpoint. Unflagged
-raw `3`, `4`, and `5` still select effective V2. The exact flagged pairs
-`0x80000003` / `0x03c48270`, `0x80000004` / `0x892f2085`, and
-`0x80000005` / `0x26a7270a` select V3, V4, and V5, respectively. Unknown
-formats, including V6, have no fabricated extent. The byte lanes compare
-the literal envelope inventory and reject differing or missing results.
+raw `3`, `4`, `5`, and `6` still select effective V2. The exact flagged pairs
+`0x80000003` / `0x03c48270`, `0x80000004` / `0x892f2085`,
+`0x80000005` / `0x26a7270a`, and `0x80000006` / `0xd884b698` select V3, V4,
+V5, and V6, respectively. Unknown formats have no fabricated extent. The byte
+lanes compare the literal envelope inventory and reject differing or missing
+results.
 
-`Zcash.Block.Supported` frames mixed V1, effective-V2, V3, V4, and V5 payloads.
+`Zcash.Block.Supported` frames mixed V1, effective-V2, V3, V4, V5, and V6 payloads.
 V3 keeps its BCTV14 JoinSplits; V4 adds signed i64 balance, complete Sapling
 descriptions, Groth16 JoinSplits, and two independent conditional tails.
 Raw expiry and balance are separate from contextual admission. The
@@ -245,8 +246,8 @@ synthetic payloads. Two named kernel controls catch normalization of a nonzero
 empty-Sapling balance and tying binding-signature presence to JoinSplit count.
 These byte lanes do not qualify signature digests; see
 [Overwinter V3 signature digests](#overwinter-v3-signature-digests).
-V6 bytes, hash correctness, universal native fidelity, cryptographic
-verification, Merkle authentication, admission, and ancestry remain separate.
+Hash correctness, universal native fidelity, cryptographic verification,
+Merkle authentication, admission, and ancestry remain separate.
 
 ### NU5 V5 original bytes
 
@@ -284,6 +285,47 @@ The mixed-block lane requires V1, effective V2, V3, V4, and V5 coverage, includi
 multiple distinct V5 transactions in one block. It compares each V5 view with
 an independent parse of that occurrence's original byte interval and rejects
 cross-occurrence substitutions even with the coordinates corrected.
+
+### NU6.3 V6 original bytes
+
+The ZIP 229 codec uses the original flagged envelope, then reads the common
+physical fields, Orchard, and a separately counted Ironwood component. Even
+when both pools are absent, V6 needs the Ironwood zero count. The raw reader
+retains full signed balances, original flags, actual proof lengths and all
+opaque proof, signature and ciphertext bytes. It does not impose contextual
+branch, flag, amount or proof-length policy.
+
+The [V6 block example](../examples/downstream/V6OriginalBytes.lean) starts from
+original block bytes and an index. It derives the exact V6 slice, reads
+same-index authorization material from either pool, and reconstructs the
+transaction. Historical record conversion checks narrowing guards, then
+passes that same ordinal and original slice to separate caller-supplied
+transaction-ID and authorization-digest roles. The computed V1–V5 commitment
+path refuses V6 before invoking either hash provider. The existing
+native-backed V6 admission path is unchanged.
+
+The ordinary bounded suite requires `v6-original-byte-component`. To run
+that component alone with the provisioned original NU6.3 corpus:
+
+```sh
+(cd lean && lake build historical_v6_probe)
+cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin v6-zebra-observe
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/v6" v6-original-byte-component \
+  --v6-probe lean/.lake/build/bin/historical_v6_probe \
+  --v6-native "${CARGO_TARGET_DIR:-crates/offline-native/target}/release/v6-zebra-observe" \
+  --inputs "$INPUTS"
+```
+
+The gate compares complete Lean views and materialized values with a separate
+bounded reader. It calls pinned Zebra's transaction reader and writer on
+the four retained originals: H420 (Ironwood-only), H424 (dual-pool), H425
+(Sapling output-only), and H429 (Sapling spend). The production reader
+checks canonical bounded CompactSize, branch, amount and cryptographic field
+encodings, flags, proof lengths and coinbase structure. Native read failures
+report no consumed endpoint. A successful read followed by a selected suffix
+is a separate exact-wrapper refusal. These are codec observations, not proof
+verification or transaction-admission results.
 
 ### V5 ZIP 244 transaction digests
 
