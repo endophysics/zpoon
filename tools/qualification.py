@@ -70,7 +70,7 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
-    "mixed_block_reference.py": {
+    "mixed_block_reference_controls.py": {
         "test_static_identity_set_and_semantic_boundaries",
         "test_frozen_whole_block_anchors_match_complete_observations",
         "test_every_positive_has_exact_complete_occurrences_and_dto_fields",
@@ -84,6 +84,10 @@ MANDATORY_CASES = {
         "test_parent_context_and_zero_terminator_are_bound_to_the_combined_message",
         "test_offset_exact_binds_original_spans",
         "test_refusals_are_prehash_and_modelled_individually",
+        "test_negative_witnesses_bind_original_prefix_and_failure_sites",
+        "test_negative_witnesses_reject_rotated_early_failures",
+        "test_nested_noncanonical_compact_is_distinct_from_late_truncation",
+        "test_leading_zero_fingerprint_is_raw_and_distinct_from_header_identity",
         "test_trace_is_grouped_raw_and_reuses_a_computed_observation",
         "test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission",
     },
@@ -96,6 +100,17 @@ MANDATORY_CASES = {
         "test_header_negatives_cannot_be_credited_before_combination",
         "test_native_record_comparison_is_complete",
         "test_stale_source_profile_contract_or_provider_is_rejected",
+    },
+    "mixed_block_runner_controls.py": {
+        "test_intact_ordinary_runner_credits_separate_control_executions",
+        "test_runner_rejects_missing_or_count_preserving_transport_launches",
+        "test_runner_rejects_a_summary_or_stale_transcript_in_place_of_launch",
+        "test_runner_rejects_missing_live_poisons_even_with_executed_unit_tests",
+        "test_runner_rejects_early_site_and_count_preserving_negative_substitutions",
+        "test_runner_rejects_the_right_refusal_at_the_wrong_occurrence",
+    },
+    "mixed_block_context_regressions.py": {
+        "test_retained_session_requires_poison_preservation_and_followup_consumption",
     },
     "zip244_inventory_controls.py": {
         "test_exact_independent_inventory_accepts_the_canonical_cases",

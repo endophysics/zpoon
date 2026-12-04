@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from copy import deepcopy
 import hashlib
 import json
@@ -14,7 +15,7 @@ from integrity import read_contract
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
 from observations import canonical_hash, identity, source_closure
-from qualification import PartialQualification, require, run_process, run_unittest_controls
+from qualification import PartialQualification, QualificationError, require, run_process, run_unittest_controls
 
 GATE = "mixed-v1-v5-block-commitments"
 TARGET = "mixed_block_commitments_probe"
@@ -23,6 +24,7 @@ FAMILIES = {
     "mixed-block-source", "mixed-block-transaction-tree", "mixed-block-authorization-tree", "mixed-block-combined",
     "mixed-block-policy", "mixed-block-admission", "mixed-block-zebra", "mixed-block-transport",
     "mixed-block-noninterference", "mixed-block-mutations", "mixed-block-omission-controls",
+    "mixed-block-observation-poisons", "mixed-block-continuation", "mixed-block-continuation-reset-control",
 }
 
 # Required IDs belong to the consumer independently of the case generator.
@@ -30,6 +32,7 @@ SOURCE_CASES = {
     "mixed-count-0-empty", "mixed-count-1-v1", "mixed-count-2-pre-v5", "mixed-count-3-pre-v5",
     "mixed-count-5-all-formats", "mixed-count-8-repeated-v5", "mixed-duplicate-not-tail", "mixed-offset-exact",
     "mixed-trailing-refusal", "mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal",
+    "mixed-nested-noncanonical-compact", "mixed-fingerprint-leading-zero",
     "mixed-auth-only-change-before", "mixed-auth-only-change-after", "mixed-parent-context-old",
     "mixed-parent-context-new", "mixed-native-zebra-test-842421", "mixed-resource-limit",
 }
@@ -39,18 +42,48 @@ REFUSALS = {
     "mixed-count-0-empty": ("authorization", "empty-leaves"), "mixed-trailing-refusal": ("source", "trailing-bytes"),
     "mixed-late-malformed-refusal": ("source", "truncated"), "mixed-v6-refusal": ("source", "unsupported-v6"),
     "mixed-v5-dto-refusal": ("dto", "orchard-flags"), "mixed-resource-limit": ("resource", "raw-limit"),
+    "mixed-nested-noncanonical-compact": ("source", "noncanonical-compact"),
+}
+OCCURRENCE_REFUSALS = {
+    "mixed-late-malformed-refusal": 1, "mixed-v6-refusal": 1, "mixed-v5-dto-refusal": 1,
+    "mixed-nested-noncanonical-compact": 0,
 }
 CONTEXT_CASES = {
     "configured-regtest-nu5-h34-mixed-v4-v5", "mixed-block-heartwood-sentinel", "mixed-block-canopy-old-parent",
     "mixed-block-nu5-before", "mixed-block-nu5-at", "mixed-block-nu5-after-all-pre-v5", "mixed-block-nu5-wrong-branch",
     "mixed-block-nu6-reset-old-parent", "mixed-block-missing-parent", "mixed-block-foreign-parent",
     "mixed-block-header-transaction-root", "mixed-block-nonzero-terminator", "mixed-block-native-combined-receipt-poison",
-    "mixed-block-native-combined-receipt-healthy", "mixed-block-echo-truthful",
+    "mixed-block-native-combined-receipt-healthy", "mixed-block-native-combined-receipt-followup",
+    "mixed-block-live-continuation", "mixed-block-live-continuation-reset-control", "mixed-block-echo-truthful",
 }
 MUTATION_CASES = {
     "mixed-mutation-literals-positive", "mixed-v5-identity-replaced-with-authorization",
     "mixed-occurrence-reassociated", "mixed-authorization-padding", "mixed-combined-parent-composition",
     "mixed-pre-v5-placeholder-coupled", "mixed-combined-receipt-bypass",
+    "mixed-fingerprint-header-representation-coupled",
+}
+# Required selectors, exact fault, and rejection authority. SHA uses index,
+# not an occurrence field; blockAuthParent has a distinct level/occurrence.
+TRANSPORT_TARGETS = {"sha": (1, "transactions:second", None), "blake": (2, "blockAuthParent", 0)}
+TRANSPORT_FAULTS = {"missing": "cardinality", "duplicate": "echo", "reordered": "echo",
+                    "foreign": "echo", "width": "width", "false-digest": None}
+TRANSPORT_CONTROLS = {f"mixed-{primitive}-{fault}": (primitive, fault)
+                      for primitive in TRANSPORT_TARGETS for fault in TRANSPORT_FAULTS}
+
+_REPEATED = "mixed-count-8-repeated-v5"
+_COMBINED = "mixed-parent-context-old"
+OBSERVATION_CONTROLS = {
+    "mixed-omitted-case": (_REPEATED, None),
+    "mixed-duplicate-case": (_REPEATED, None),
+    "mixed-omit-blockAuthParent": (_COMBINED, ".trace"),
+    "mixed-omit-blockCommitment": (_COMBINED, ".trace"),
+    "mixed-coordinate-corrected-donor": (_REPEATED, ".block.transactions[5]"),
+    "mixed-foreign-time": (_REPEATED, ".block.time"),
+    "mixed-foreign-transactions": (_REPEATED, ".block.transactions[7]"),
+    "mixed-missing-terminator": (_COMBINED, ".combined"),
+    "mixed-nonzero-terminator": (_COMBINED, ".combined"),
+    "mixed-swapped-roots": (_COMBINED, ".combined"),
+    "mixed-transaction-root": (_COMBINED, ".combined"),
 }
 RESULT_FIELDS = (
     "block", "span", "headerSpan", "countSpan", "occurrences", "transactionRoot", "authorizationRoot",
@@ -95,7 +128,8 @@ def mixed_result(request: dict) -> dict:
     try:
         answer = reference.evaluate(request)
     except reference.ReferenceError as refusal:
-        return {**common, "status": "refused", "trace": [], "kind": refusal.kind, "code": refusal.code}
+        ordinal = {} if refusal.ordinal is None else {"ordinal": refusal.ordinal}
+        return {**common, "status": "refused", "trace": [], "kind": refusal.kind, "code": refusal.code, **ordinal}
     return {**common, "status": "ok", **{field: answer[field] for field in RESULT_FIELDS},
             "combined": answer["combinedCommitment"], "trace": reference.expected_trace(request, answer)}
 
@@ -125,18 +159,53 @@ def reconcile(expected: list[dict], observed: list[dict]) -> None:
         compare_result(want, got)
 
 
-def invoke(root: Path, output: Path, label: str, command: list[str], requests: list[dict],
-           launches: list[dict], artifacts: list[dict]) -> list[dict]:
+def _read_frames(path: Path, label: str) -> list[dict]:
+    frames = [_strict_load(line, f"{label} frame {ordinal}")
+              for ordinal, line in enumerate(path.read_text(encoding="utf-8").splitlines())]
+    require(all(isinstance(frame, dict) for frame in frames), f"{label}: JSONL frame is not an object")
+    return frames
+
+
+def _dispatch(root: Path, output: Path, label: str, command: list[str], requests: list[dict],
+              launches: list[dict], artifacts: list[dict]) -> None:
     query = output / f"{label}.stdin.jsonl"
     with query.open("x", encoding="utf-8") as stream:
         for request in requests:
             stream.write(json.dumps(request, separators=(",", ":")) + "\n")
     artifacts.append(identity(query))
-    _, stdout, _ = run_process(root, output, label, command, launches, timeout=100, stdin=query)
-    frames = [_strict_load(line, f"{label} frame {ordinal}")
-              for ordinal, line in enumerate(Path(stdout).read_text(encoding="utf-8").splitlines())]
-    require(all(isinstance(frame, dict) for frame in frames), f"{label}: JSONL frame is not an object")
-    return frames
+    run_process(root, output, label, command, launches, timeout=100, stdin=query)
+
+
+def _bound_frames(output: Path, label: str, command: list[str], requests: list[dict],
+                  launch: dict, artifacts: list[dict]) -> list[dict]:
+    _strict_equal(launch.get("label"), label, f"{label}.invocation")
+    _strict_equal(launch.get("command"), command, f"{label}.command")
+    _strict_equal(launch.get("exitCode"), 0, f"{label}.exitCode")
+    require(launch.get("timedOut") is False, f"{label}: completed launch has no checked deadline")
+    paths = {"stdin": output / f"{label}.stdin.jsonl", "stdout": output / f"{label}.stdout.log",
+             "stderr": output / f"{label}.stderr.log"}
+    for stream, path in paths.items():
+        require(path.is_file() and not path.is_symlink() and launch.get(stream) == identity(path),
+                f"{label}: {stream} identity is not bound to this launch")
+    _strict_equal(_read_frames(paths["stdin"], label), requests, f"{label}.invocation requests")
+    artifacts.extend(launch[stream] for stream in ("stdout", "stderr"))
+    return _read_frames(paths["stdout"], label)
+
+
+def invoke(root: Path, output: Path, label: str, command: list[str], requests: list[dict],
+           launches: list[dict], artifacts: list[dict]) -> list[dict]:
+    start = len(launches)
+    _dispatch(root, output, label, command, requests, launches, artifacts)
+    require(len(launches) == start + 1, f"{label}: missing or duplicate invocation")
+    return _bound_frames(output, label, command, requests, launches[-1], artifacts)
+
+
+def _require_controls(group: str, required, executed) -> None:
+    counts = Counter(executed)
+    missing, unexpected = required.keys() - counts.keys(), counts.keys() - required.keys()
+    duplicate = {name for name, count in counts.items() if count > 1}
+    require(not (missing or unexpected or duplicate), f"mixed-block {group} differ: "
+            f"missing={sorted(missing)}, duplicate={sorted(duplicate)}, unexpected={sorted(unexpected)}")
 
 
 def _resource_request(singleton: dict) -> dict:
@@ -151,8 +220,14 @@ def _resource_request(singleton: dict) -> dict:
             "start": 0, "limit": len(source), "parentHistoryRoot": None}
 
 
-def _expected(originals: list[dict], native: list[dict]) -> list[dict]:
-    fixtures.validate_cases(originals)
+def _expected(originals: list[dict], native: list[dict], *, witnesses: dict | None = None) -> list[dict]:
+    try:
+        sites = fixtures.validate_cases(originals)
+    except ValueError as error:
+        raise QualificationError(str(error)) from error
+    _require_controls("refusal witnesses", OCCURRENCE_REFUSALS, sites.keys())
+    if witnesses is not None:
+        witnesses.update(sites)
     singleton, = [case["request"] for case in originals if case["id"] == "mixed-count-1-v1"]
     cases = [case for case in [*originals, *native] if "request" in case]
     ids = [case["id"] for case in cases]
@@ -169,10 +244,16 @@ def _expected(originals: list[dict], native: list[dict]) -> list[dict]:
         # its production combined constructor on the same original block.
         if case["id"] == "mixed-native-zebra-test-842421":
             request = {**request, "parentHistoryRoot": "0123456789abcdef" * 4}
-        want = mixed_result(request)
+        site = sites.get(case["id"])
+        if site is not None:
+            want = {"request": request, "provider": "lean-staged", "status": "refused", "trace": [],
+                    "kind": site["kind"], "code": site["code"], "ordinal": site["ordinal"]}
+        else:
+            want = mixed_result(request)
         if failure := REFUSALS.get(case["id"]):
             require(want["status"] == "refused" and (want["kind"], want["code"]) == failure,
                     f"{case['id']}: intended independent refusal is absent")
+            _strict_equal(want.get("ordinal"), OCCURRENCE_REFUSALS.get(case["id"]), f"{case['id']}.independent ordinal")
         else:
             require(want["status"] == "ok", f"{case['id']}: independent source did not frame")
             _strict_equal([row["format"] for row in want["occurrences"]], case["expected"]["formats"], f"{case['id']}.formats")
@@ -207,6 +288,11 @@ def _structural_obligations(rows: dict[str, dict]) -> Counter:
     single = rows["mixed-count-1-v1"]
     require(single["authorizationRoot"] == "ff" * 32 and len(single["trace"]) == 5,
             "singleton acquired an extra tree hash")
+    fingerprint = rows["mixed-fingerprint-leading-zero"]["block"]
+    raw_hex = fingerprint["rawSha256"]
+    require(len(raw_hex) == 64 and raw_hex.startswith("00") and not raw_hex.endswith("00")
+            and raw_hex != fingerprint["hash"],
+            "leading-zero raw fingerprint no longer distinguishes the header identity convention")
     offset = rows["mixed-offset-exact"]
     require(offset["span"][0] == 17 and offset["block"] == all_formats["block"], "bounded offset did not retain the exact block DTO")
     repeated = rows["mixed-count-8-repeated-v5"]["occurrences"]
@@ -241,87 +327,127 @@ def _structural_obligations(rows: dict[str, dict]) -> Counter:
                     "mixed-block-noninterference": 1})
 
 
+def _transport_invocation(root: Path, output: Path, command: list[str], job: int,
+                          label: str, primitive: str, fault: str) -> tuple[Path, str, list[str]]:
+    backend, stage, occurrence = TRANSPORT_TARGETS[primitive]
+    wrapper = output / f"{label}.provider.sh"
+    args = [sys.executable, str(root / "tools/mixed_block_fault_backend.py"), command[backend], str(job), stage,
+            "-" if occurrence is None else str(occurrence), fault]
+    altered = command.copy()
+    altered[backend] = str(wrapper)
+    return wrapper, "#!/bin/sh\nexec " + shlex.join(args) + "\n", altered
+
+
 def _exercise_transport(root: Path, output: Path, command: list[str], rows: dict[str, dict],
-                        launches: list[dict], artifacts: list[dict]) -> list[dict]:
-    candidate = rows["mixed-count-5-all-formats"]
-    continuation = rows["mixed-count-1-v1"]
-    script = root / "tools/mixed_block_fault_backend.py"
+                        launches: list[dict], artifacts: list[dict]) -> None:
+    candidate, continuation = (rows[name]["request"] for name in ("mixed-count-5-all-formats", "mixed-count-1-v1"))
+    for label, (primitive, fault) in TRANSPORT_CONTROLS.items():
+        wrapper, text, altered = _transport_invocation(root, output, command, candidate["job"], label, primitive, fault)
+        with wrapper.open("x", encoding="utf-8") as script:
+            script.write(text)
+        wrapper.chmod(0o755)
+        artifacts.append(identity(wrapper, executable=True))
+        _dispatch(root, output, label, altered, [candidate, continuation], launches, artifacts)
+
+
+def _poisoned_replies(original: list[dict], fault: str) -> list[dict]:
+    """Expected wire edits, independently of the wrapper/backend being tested."""
+    first, second, *rest = original
+    match fault:
+        case "missing":
+            return original[:-1]
+        case "duplicate":
+            return [second, second, *rest]
+        case "reordered":
+            return [second, first, *rest]
+        case "foreign":
+            return [{**first, "job": first["job"] + 1}, second, *rest]
+        case "width":
+            return [{**first, "digest": first["digest"][2:]}, second, *rest]
+        case "false-digest":
+            head = int(first["digest"][:2], 16) ^ 1
+            return [{**first, "digest": f"{head:02x}" + first["digest"][2:]}, second, *rest]
+        case _:
+            raise QualificationError(f"unreviewed mixed-block transport fault {fault}")
+
+
+def _consume_transport(root: Path, output: Path, command: list[str], rows: dict[str, dict],
+                       launches: list[dict], artifacts: list[dict]) -> list[dict]:
+    _require_controls("transport executions", TRANSPORT_CONTROLS, (step.get("label", "") for step in launches))
+    candidate, continuation = (rows[name] for name in ("mixed-count-5-all-formats", "mixed-count-1-v1"))
+    query = [candidate["request"], continuation["request"]]
+    job = candidate["request"]["job"]
+    true_trace = candidate["trace"]
     results = []
-    for primitive, backend, stage, occurrence in (
-        ("sha", 1, "transactions:second", "-"), ("blake", 2, "blockAuthParent", "0"),
-    ):
-        true_trace = candidate["trace"]
+    for launch in launches:
+        label = launch["label"]
+        primitive, fault = TRANSPORT_CONTROLS[label]
+        _, stage, occurrence = TRANSPORT_TARGETS[primitive]
+        wrapper, text, altered = _transport_invocation(root, output, command, job, label, primitive, fault)
+        require(wrapper.is_file() and not wrapper.is_symlink() and wrapper.read_text(encoding="utf-8") == text
+                and identity(wrapper, executable=True) in artifacts, f"{label}: wrong fault provider for invocation")
+        frames = _bound_frames(output, label, altered, query, launch, artifacts)
+        require(len(frames) == 2, f"{label}: missing candidate or same-invocation continuation")
+        observed, next_case = frames
+        compare_result(continuation, next_case)
+        _strict_equal(observed.get("request"), candidate["request"], f"{label}.source")
+        _strict_equal(observed.get("provider"), "lean-staged", f"{label}.provider")
         target, = [i for i, batch in enumerate(true_trace) if batch["requests"][0]["stage"] == stage
-                   and batch["requests"][0].get("occurrence") == (None if occurrence == "-" else int(occurrence))]
-        for fault, code in (("missing", "cardinality"), ("duplicate", "echo"), ("reordered", "echo"),
-                            ("foreign", "echo"), ("width", "width"), ("false-digest", None)):
-            label = f"mixed-{primitive}-{fault}"
-            wrapper = output / f"{label}.provider.sh"
-            args = [sys.executable, str(script), command[backend], str(candidate["request"]["job"]), stage, occurrence, fault]
-            wrapper.write_text("#!/bin/sh\nexec " + shlex.join(args) + "\n", encoding="utf-8")
-            wrapper.chmod(0o755)
-            artifacts.append(identity(wrapper))
-            altered = command.copy()
-            altered[backend] = str(wrapper)
-            observed, next_case = invoke(root, output, label, altered,
-                                         [candidate["request"], continuation["request"]], launches, artifacts)
-            compare_result(continuation, next_case)
-            trace = observed["trace"]
-            _strict_equal(observed["request"], candidate["request"], f"{label}.source")
-            _strict_equal(trace[:target], true_trace[:target], f"{label}.preceding")
-            _strict_equal(trace[target]["requests"], true_trace[target]["requests"], f"{label}.target")
-            original = true_trace[target]["replies"]
-            replies = trace[target]["replies"]
-            require(original != replies, f"{label}: targeted reply was not changed")
-            if code is not None:
-                _strict_equal({key: observed.get(key) for key in ("status", "kind", "code")},
-                              {"status": "refused", "kind": "association", "code": f"{primitive}-{code}"}, f"{label}.refusal")
-                require(len(trace) == target + 1 and "block" not in observed and "next" not in observed,
-                        f"{label}: failed checked layer performed dependent work or returned data")
-            else:
-                require(observed["status"] == "ok" and len(trace) == len(true_trace), f"{label}: exact echo did not pass association")
-                _strict_equal(replies[1:], original[1:], f"{label}.siblings")
-                _strict_equal({k: v for k, v in replies[0].items() if k != "digest"},
-                              {k: v for k, v in original[0].items() if k != "digest"}, f"{label}.exact-echo")
-                key = "transactionRoot" if primitive == "sha" else "authorizationRoot"
-                require(observed[key] != candidate[key], f"{label}: false digest did not affect its root")
-                _expect_refusal(lambda: compare_result(candidate, observed), label)
-            results.append({"id": label, "kind": "checked-association" if code else "independent-comparison",
-                            "targetBatch": target, "inputSha256": canonical_hash(candidate["request"]),
-                            "observedSha256": canonical_hash(observed), "executions": 1})
+                   and batch["requests"][0].get("occurrence") == occurrence]
+        trace = observed.get("trace")
+        require(isinstance(trace, list) and len(trace) > target, f"{label}: targeted reply was not observed")
+        _strict_equal(trace[:target], true_trace[:target], f"{label}.preceding")
+        batch = true_trace[target]
+        requests = batch["requests"]
+        replies = _poisoned_replies(batch["replies"], fault)
+        _strict_equal(trace[target], {"requests": requests, "replies": replies}, f"{label}.poisoned replies")
+        code = TRANSPORT_FAULTS[fault]
+        if code is not None:
+            _strict_equal(observed, {"request": query[0], "provider": "lean-staged", "status": "refused",
+                                     "kind": "association", "code": f"{primitive}-{code}", "trace": trace[:target + 1]},
+                          f"{label}.refusal")
+            diagnostic = f"association:{primitive}-{code}"
+        else:
+            require(observed.get("status") == "ok" and len(trace) == len(true_trace),
+                    f"{label}: exact echo did not pass association")
+            root_field = "transactionRoot" if primitive == "sha" else "authorizationRoot"
+            require(observed.get(root_field) not in (None, candidate[root_field]),
+                    f"{label}: false digest did not affect its root")
+            diagnostic = _expect_refusal(lambda: compare_result(candidate, observed), label)
+        results.append({"id": label, "kind": "checked-association" if code else "independent-comparison",
+                        "launch": label, "fault": fault, "diagnostic": diagnostic,
+                        "target": {"batch": target, "stage": stage, "job": job, "occurrence": occurrence,
+                                   "indices": [request["index"] for request in requests]},
+                        "wrapper": identity(wrapper, executable=True), "stdout": launch["stdout"],
+                        "inputSha256": canonical_hash(query[0]), "observedSha256": canonical_hash(observed),
+                        "executions": 1})
     return results
 
 
-def challenge_observations(expected: list[dict], observed: list[dict]) -> list[dict]:
-    """Perturb genuine compared frames at the consumer, not at the producer."""
-    reconcile(expected, observed)
-    eight = next(i for i, row in enumerate(observed) if row["request"]["id"] == "mixed-count-8-repeated-v5")
-    combined = next(i for i, row in enumerate(observed) if row["request"]["id"] == "mixed-parent-context-old")
+def challenge_observations(observed: list[dict]) -> Iterator[tuple[str, list[dict]]]:
+    """Supply concrete perturbations of the compiled result, not credits."""
+    eight = next(i for i, row in enumerate(observed) if row["request"]["id"] == _REPEATED)
+    combined = next(i for i, row in enumerate(observed) if row["request"]["id"] == _COMBINED)
     donor = observed[eight]["occurrences"][7]
-    controls = []
 
-    def reject(name, changed):
-        reason = _expect_refusal(lambda: reconcile(expected, changed), name)
-        controls.append({"id": name, "diagnostic": reason, "executions": 1})
-
-    reject("mixed-omitted-case", observed[:eight] + observed[eight + 1:])
-    reject("mixed-duplicate-case", [*observed[:eight], observed[eight + 1], *observed[eight + 1:]])
+    yield "mixed-omitted-case", observed[:eight] + observed[eight + 1:]
+    yield "mixed-duplicate-case", [*observed[:eight], observed[eight + 1], *observed[eight + 1:]]
     for phase in ("blockAuthParent", "blockCommitment"):
         changed = deepcopy(observed[combined])
         changed["trace"] = [batch for batch in changed["trace"] if batch["requests"][0]["stage"] != phase]
-        reject("mixed-omit-" + phase, [*observed[:combined], changed, *observed[combined + 1:]])
+        yield "mixed-omit-" + phase, [*observed[:combined], changed, *observed[combined + 1:]]
     changed = deepcopy(observed[eight])
     target = changed["occurrences"][5]
     changed["occurrences"][5] = {**donor, "ordinal": target["ordinal"], "span": target["span"]}
     changed["block"]["transactions"][5] = changed["block"]["transactions"][7]
-    reject("mixed-coordinate-corrected-donor", [*observed[:eight], changed, *observed[eight + 1:]])
+    yield "mixed-coordinate-corrected-donor", [*observed[:eight], changed, *observed[eight + 1:]]
     for field in ("time", "transactions"):
         changed = deepcopy(observed[eight])
         if field == "time":
             changed["block"][field] += 1
         else:
             changed["block"][field][-1] = changed["block"][field][-2]
-        reject(f"mixed-foreign-{field}", [*observed[:eight], changed, *observed[eight + 1:]])
+        yield f"mixed-foreign-{field}", [*observed[:eight], changed, *observed[eight + 1:]]
     for rule in ("missing-terminator", "nonzero-terminator", "swapped-roots", "transaction-root"):
         changed = deepcopy(observed[combined])
         request = changed["trace"][-1]["requests"][0]
@@ -334,8 +460,80 @@ def challenge_observations(expected: list[dict], observed: list[dict]) -> list[d
         digest = hashlib.blake2b(bytes.fromhex(value), digest_size=32, person=b"ZcashBlockCommit").digest()
         reply["digest"] = digest.hex()
         changed["combined"] = digest[::-1].hex()
-        reject(f"mixed-{rule}", [*observed[:combined], changed, *observed[combined + 1:]])
-    return controls
+        yield f"mixed-{rule}", [*observed[:combined], changed, *observed[combined + 1:]]
+
+
+def _check_poison(label: str, original: dict, changed: dict) -> None:
+    """Require the named changed record, not another fault at the same comparator path."""
+    wanted = deepcopy(original)
+    match label:
+        case "mixed-omit-blockAuthParent" | "mixed-omit-blockCommitment":
+            stage = label.removeprefix("mixed-omit-")
+            wanted["trace"] = [batch for batch in original["trace"] if batch["requests"][0]["stage"] != stage]
+        case "mixed-coordinate-corrected-donor":
+            occurrence = wanted["occurrences"][5]
+            donor = original["occurrences"][7]
+            wanted["occurrences"][5] = {**donor, "ordinal": occurrence["ordinal"], "span": occurrence["span"]}
+            wanted["block"]["transactions"][5] = original["block"]["transactions"][7]
+        case "mixed-foreign-time":
+            wanted["block"]["time"] = original["block"]["time"] + 1
+        case "mixed-foreign-transactions":
+            wanted["block"]["transactions"][7] = original["block"]["transactions"][6]
+        case "mixed-missing-terminator" | "mixed-nonzero-terminator" | "mixed-swapped-roots" | "mixed-transaction-root":
+            parent = bytes.fromhex(original["request"]["parentHistoryRoot"])[::-1]
+            authorization = bytes.fromhex(original["authorizationRoot"])[::-1]
+            transactions = bytes.fromhex(original["transactionRoot"])[::-1]
+            match label:
+                case "mixed-missing-terminator":
+                    message = parent + authorization
+                case "mixed-nonzero-terminator":
+                    message = parent + authorization + b"\x01" * 32
+                case "mixed-swapped-roots":
+                    message = authorization + parent + bytes(32)
+                case _:
+                    message = parent + transactions + bytes(32)
+            digest = hashlib.blake2b(message, digest_size=32, person=b"ZcashBlockCommit").digest()
+            wanted["trace"][-1]["requests"][0]["input"] = message.hex()
+            wanted["trace"][-1]["replies"][0].update(input=message.hex(), digest=digest.hex())
+            wanted["combined"] = digest[::-1].hex()
+        case _:
+            raise QualificationError(f"unreviewed live mixed-block poison {label}")
+    _strict_equal(changed, wanted, f"{label}.changed observation")
+
+
+def _consume_observation_poisons(output: Path, expected: list[dict], observed: list[dict],
+                                 stdout: dict, artifacts: list[dict]) -> list[dict]:
+    poisons = list(challenge_observations(observed))
+    require(all(isinstance(row, tuple) and len(row) == 2 and isinstance(row[0], str) and isinstance(row[1], list)
+                for row in poisons), "mixed-block poison does not contain a changed observation")
+    _require_controls("live observation poisons", OBSERVATION_CONTROLS, (label for label, _ in poisons))
+    indices = {row["request"]["id"]: i for i, row in enumerate(observed)}
+    for_artifact, completed = [], []
+    for label, changed in poisons:
+        identifier, path = OBSERVATION_CONTROLS[label]
+        index = indices[identifier]
+        base = observed[index]
+        if path is None:
+            replacement = [] if label == "mixed-omitted-case" else [observed[index + 1]]
+            target = "observed mixed-block case inventory differs"
+        else:
+            require(len(changed) == len(observed), f"{label}: changed the case inventory")
+            replacement = [changed[index]]
+            _check_poison(label, base, replacement[0])
+            target = identifier + path
+        _strict_equal(changed, [*observed[:index], *replacement, *observed[index + 1:]], f"{label}.scope")
+        diagnostic = _expect_refusal(lambda: reconcile(expected, changed), label)
+        rejected_at = diagnostic.partition(": ")[0]
+        require(rejected_at == target or (path is not None and rejected_at.startswith(target + ".")),
+                f"{label}: comparator rejected at the wrong target: {diagnostic}")
+        witness = {"id": label, "case": identifier, "method": "reconcile", "target": target,
+                   "diagnostic": diagnostic, "index": index, "originalSha256": canonical_hash(base)}
+        for_artifact.append({**witness, "replacement": replacement})
+        completed.append({**witness, "stdout": stdout, "replacementSha256": canonical_hash(replacement), "executions": 1})
+    artifact = output / "observation-poisons.json"
+    _dump(artifact, {"method": "reconcile", "stdout": stdout, "witnesses": for_artifact})
+    artifacts.append(identity(artifact))
+    return completed
 
 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
@@ -353,12 +551,17 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     binding_path = output / "bindings.json"
     _dump(binding_path, binding)
     artifacts.append(identity(binding_path))
-    expected = _expected(fixtures.cases(), fixtures.native_overlap_cases(root))
+    witnesses: dict = {}
+    expected = _expected(fixtures.cases(), fixtures.native_overlap_cases(root), witnesses=witnesses)
+    sites = output / "negative-sites.json"
+    _dump(sites, witnesses)
+    artifacts.append(identity(sites))
     model = output / "original-byte-expectations.json"
     _dump(model, expected)
     artifacts.append(identity(model))
     requests = [row["request"] for row in expected]
     observed = invoke(root, output, "mixed-staged", command, requests, launches, artifacts)
+    staged_stdout = launches[-1]["stdout"]
     reconcile(expected, observed)
     rows = {row["request"]["id"]: row for row in observed}
     counts = _structural_obligations(rows)
@@ -373,17 +576,21 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     counts["mixed-block-zebra"] = 1
     completed.append({"id": "mixed-native-overlap", "inputSha256": canonical_hash(standalone["request"]),
                       "nativeSha256": canonical_hash(native), "scope": "production projection and roots only", "executions": 1})
-    transport = _exercise_transport(root, output, command, rows, launches, artifacts)
+    start = len(launches)
+    _exercise_transport(root, output, command, rows, launches, artifacts)
+    transport = _consume_transport(root, output, command, rows, launches[start:], artifacts)
     completed.extend(transport)
     counts["mixed-block-transport"] = len(transport)
-    challenges = challenge_observations(expected, observed)
-    completed.extend(challenges)
-    counts["mixed-block-omission-controls"] = len(challenges)
     tests, test_rows, test_artifacts = run_unittest_controls(root, output, gate=GATE,
-        tests=("mixed_block_reference.py", "mixed_block_integrity.py"), family="mixed-block-omission-controls")
+        tests=("mixed_block_reference_controls.py", "mixed_block_integrity.py", "mixed_block_runner_controls.py",
+               "mixed_block_context_regressions.py"),
+        family="mixed-block-omission-controls")
     counts.update(tests)
     completed.extend({"id": row["label"], **row} for row in test_rows)
     artifacts.extend(test_artifacts)
+    challenges = _consume_observation_poisons(output, expected, observed, staged_stdout, artifacts)
+    completed.extend(challenges)
+    counts["mixed-block-observation-poisons"] = len(challenges)
     context = contexts(root, output, arguments)
     context_ids = [row["id"] for row in context.cases]
     require(len(context_ids) == len(CONTEXT_CASES) and set(context_ids) == CONTEXT_CASES,

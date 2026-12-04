@@ -60,11 +60,17 @@ class MixedBlockIntegrity(unittest.TestCase):
     def test_header_negatives_cannot_be_credited_before_combination(self):
         body = self.expected[2]
         for label in ("wrong-parent", "nonzero-terminator"):
-            invocation = ContextInvocation(label, "component", 34, body["request"], body["request"],
-                Path("unused-prefix"), 0, None, {"height": 33}, None, "history-and-authorization", 0, False, {}, ())
+            restored = {"height": 33, "historyRoot": "01" * 32}
+            effective = {**restored, "historyRoot": body["request"]["parentHistoryRoot"]}
+            invocation = ContextInvocation(identifier=label, lane="component", height=34, request=body["request"],
+                reference_request=body["request"], prefix=Path("unused-prefix"), received_at=0, finalize=None,
+                before=restored, effective=effective, after=None, header_rule="history-and-authorization",
+                branch=0xC2D6D0B4, history_reset=False, original={}, receipts=())
             observed = {"request": invocation.request, "provider": "lean-staged", "status": "refused",
                         "kind": "header", "code": "combined-commitment", "scope": "header-component",
-                        "before": invocation.before, "trace": body["trace"]}
+                        "restored": restored, "effective": effective, "before": effective,
+                        "headerRule": invocation.header_rule, "branch": invocation.branch,
+                        "historyReset": invocation.history_reset, "trace": body["trace"]}
             def compare(value):
                 _assert_component_refusal(value, invocation, kind="header", code="combined-commitment",
                                           label=label, require_header=True)
@@ -73,6 +79,8 @@ class MixedBlockIntegrity(unittest.TestCase):
                 compare({**observed, "kind": "prepare", "code": "transaction-root"})
             with self.subTest(case=label, poison="mislabelled-early-trace"), self.assertRaisesRegex(QualificationError, "reached-exact-phase"):
                 compare({**observed, "trace": observed["trace"][:-1]})
+            with self.subTest(case=label, poison="restored-as-effective"), self.assertRaisesRegex(QualificationError, "effective"):
+                compare({**observed, "before": restored, "effective": restored})
 
     def test_native_record_comparison_is_complete(self):
         expected = self.expected[2]

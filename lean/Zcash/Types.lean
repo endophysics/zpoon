@@ -43,12 +43,17 @@ def ofDisplayHex (text : String) : Option Hash32 := do
       value := (value <<< 4) + (← nibble byte)
     pure (BitVec.ofNat 256 value)
 
-def displayHex (hash : Hash32) : String := Id.run do
+/-- Conventional fixed-width lowercase hexadecimal of a natural number's low
+256 bits. This is shared by numeric `Hash32` display and independent raw-byte
+representations without constructing an intermediate byte array. -/
+def displayHexNat (value : Nat) : String := Id.run do
   let mut out : String := ""
   for i in [:64] do
-    let n := (hash.toNat >>> (4 * (63 - i))) &&& 15
+    let n := (value >>> (4 * (63 - i))) &&& 15
     out := out.push (Char.ofNat (if n < 10 then n + 48 else n + 87))
   return out
+
+def displayHex (hash : Hash32) : String := displayHexNat hash.toNat
 
 end Hash32
 

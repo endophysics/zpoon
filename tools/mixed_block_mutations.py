@@ -27,6 +27,7 @@ MUTATION_IDS = (
     "mixed-combined-parent-composition",
     "mixed-pre-v5-placeholder-coupled",
     "mixed-combined-receipt-bypass",
+    "mixed-fingerprint-header-representation-coupled",
 )
 POSITIVE_ID = "mixed-mutation-literals-positive"
 
@@ -79,6 +80,12 @@ def _bypass_combined_receipt_comparison(text: str) -> str:
                       "      .ok ()")
 
 
+def _fingerprint_as_header_wire_value(text: str) -> str:
+    return substitute(text,
+        "  BitVec.ofNat 256 (rawDigestValue digest)",
+        "  digestWireValue digest")
+
+
 def experiments() -> tuple[Experiment, ...]:
     """Return exact source perturbations and their frozen failing literals."""
     return (
@@ -95,6 +102,9 @@ def experiments() -> tuple[Experiment, ...]:
          {AUTH_SPEC, PROJECTION_SPEC, PROJECTION_EXEC}, ("preV5PlaceholderLiteral",)),
         (MUTATION_IDS[5], "integration-bypass", {VALIDATION_EXEC: _bypass_combined_receipt_comparison},
          {VALIDATION_EXEC}, ("combinedReceiptLiteral",)),
+        (MUTATION_IDS[6], "coupled-source-execution",
+         {PROJECTION_SPEC: _fingerprint_as_header_wire_value},
+         {PROJECTION_SPEC, PROJECTION_EXEC}, ("recordFingerprintLiteral",)),
     )
 
 

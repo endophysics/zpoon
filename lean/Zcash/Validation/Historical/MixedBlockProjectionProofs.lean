@@ -3,6 +3,7 @@ import Zcash.Transaction.AuthorizationCommitment.V5.Proofs
 import Zcash.Transaction.Identity.PreV5.Proofs
 import Zcash.Transaction.Identity.V5.Properties
 import Zcash.Validation.Historical.MixedBlockProjectionExec
+import Zcash.Validation.Historical.MixedBlockProjectionRepresentationProofs
 import Zcash.Validation.Historical.V5ComputedProjectionProofs
 import Zcash.Validation.Historical.SupportedBlockProjectionProofs
 
@@ -375,6 +376,38 @@ theorem decodeExact_iff (sha : Zcash.Primitives.Sha256.Interpretation)
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (cursor : Cursor) (projection : Projection) :
     decodeExact sha blake cursor = .ok projection ↔ Source sha blake cursor projection :=
   ⟨decodeExact_sound sha blake, decodeExact_of_source sha blake⟩
+
+/-- Every source-bound projection carries the raw SHA fingerprint in its
+declared wire and ordinary raw-display conventions. The header identity stays
+separate: it retains the pre-V5 SHA256d `uint256` conversion. -/
+theorem Source.fingerprint_representation
+    {sha : Zcash.Primitives.Sha256.Interpretation}
+    {blake : Zcash.Primitives.Blake2b256.Interpretation} {cursor : Cursor}
+    {projection : Projection} (source : Source sha blake cursor projection) :
+    projection.block.rawSha256.toWireBytes =
+      reversedDigestBytes (sha
+        (Zcash.Validation.Historical.BlockProjection.originalBlockBytes projection.view)) ∧
+      projection.block.rawSha256.displayHex = rawDigestHex (sha
+        (Zcash.Validation.Historical.BlockProjection.originalBlockBytes projection.view)) := by
+  obtain ⟨plan, transactions, wire, framed, transactionSource, assembled⟩ := source
+  subst projection
+  constructor
+  · exact fingerprintValue_toWireBytes _
+  · exact fingerprintValue_displayHex _
+
+/-- The header role is deliberately not the fingerprint conversion: it keeps
+the raw SHA256d bytes in the pre-V5 identity's `uint256` wire order. -/
+theorem Source.headerIdentity_wire
+    {sha : Zcash.Primitives.Sha256.Interpretation}
+    {blake : Zcash.Primitives.Blake2b256.Interpretation} {cursor : Cursor}
+    {projection : Projection} (source : Source sha blake cursor projection) :
+    projection.block.hash.toWireBytes =
+      (sha (sha (Zcash.Validation.Historical.BlockProjection.originalHeaderBytes
+        projection.view.header)).val).val := by
+  obtain ⟨plan, transactions, wire, framed, transactionSource, assembled⟩ := source
+  subst projection
+  rw [headerIdentity_eq_identify]
+  exact Zcash.Transaction.Identity.PreV5.identify_wire sha _
 
 theorem Projection.authorizationLeavesOf_length
     (views : List Zcash.Transaction.Supported.View)

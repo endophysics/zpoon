@@ -1,3 +1,4 @@
+import Zcash.Runtime.Historical.Protocol
 import Tests.HistoricalGenesisFixtures
 import Zcash.Validation.Historical.MixedBlockValidationExec
 
@@ -39,6 +40,52 @@ private def v5 : ByteArray :=
     0x21, 0x43, 0x65, 0x87, 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0]
 private def source : ByteArray := header ++ ByteArray.mk #[2] ++ v1 ++ v5
 private def cursor : Cursor := ⟨source, 0, source.size⟩
+private def fingerprintBytes : ByteArray :=
+  ByteArray.mk #[0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde,
+    0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+    0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+    0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]
+
+private def headerFirstBytes : ByteArray :=
+  ByteArray.mk #[0x7f, 0x61, 0x52, 0x43, 0x34, 0x25, 0x16, 0x07,
+    0xf8, 0xe9, 0xda, 0xcb, 0xbc, 0xad, 0x9e, 0x8f,
+    0x70, 0x61, 0x52, 0x43, 0x34, 0x25, 0x16, 0x07,
+    0xf8, 0xe9, 0xda, 0xcb, 0xbc, 0xad, 0x9e, 0x8f]
+
+private def headerDigestBytes : ByteArray :=
+  ByteArray.mk #[0x00, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32,
+    0x10, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
+    0xef, 0x55, 0xaa, 0x33, 0xcc, 0x77, 0x88, 0x44,
+    0x22, 0x11, 0x66, 0x99, 0xbb, 0xdd, 0xee, 0xf0]
+
+private def recordSha : Zcash.Primitives.Sha256.Interpretation := fun message =>
+  if message = source then ⟨fingerprintBytes, by decide⟩
+  else if message = header then ⟨headerFirstBytes, by decide⟩
+  else if message = headerFirstBytes then ⟨headerDigestBytes, by decide⟩
+  else fakeSha message
+
+/-- The source-bound record keeps raw-SHA fingerprint order distinct from the
+ordinary SHA256d header identity order, including leading zeroes. -/
+private def recordFingerprintLiteral : Bool :=
+  match Zcash.Validation.Historical.MixedBlockProjection.decodeExact recordSha fakeBlake cursor with
+  | .error _ => false
+  | .ok projection =>
+      let serialized := Zcash.Runtime.Historical.Protocol.encodeBlockProjection projection.block
+      match serialized.getObj? with
+      | .error _ => false
+      | .ok fields =>
+          projection.block.rawSha256.toWireBytes == ByteArray.mk fingerprintBytes.data.reverse &&
+            projection.block.rawSha256.displayHex ==
+              "00123456789abcdef0112233445566778899aabbccddeeff1020304050607080" &&
+            projection.block.hash.toWireBytes == ByteArray.mk headerDigestBytes.data &&
+              projection.block.hash.displayHex ==
+                "f0eeddbb99661122448877cc33aa55efcdab89674523011032547698badcfe00" &&
+              fields.get? "rawSha256" == some (.str
+                "00123456789abcdef0112233445566778899aabbccddeeff1020304050607080") &&
+                fields.get? "hash" == some (.str
+                  "f0eeddbb99661122448877cc33aa55efcdab89674523011032547698badcfe00")
+
+#guard recordFingerprintLiteral
 
 /-- The V5 historical DTO's TxID is not its authorizing-data commitment.  The
 mixed projection entrypoint is used so this reaches the production dispatch. -/

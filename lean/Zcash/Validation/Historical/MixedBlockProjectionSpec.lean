@@ -11,16 +11,38 @@ namespace Zcash.Validation.Historical.MixedBlockProjection
 open Zcash.Encoding.Fields (Cursor)
 open Zcash.Types (Hash32)
 
-/-- `rawSha256` is emitted as conventional raw SHA-256 hexadecimal.  `Hash32`
+/-- The `uint256` value obtained by reading a raw SHA digest in its ordinary
+big-endian byte order. This remains a byte-level convention, independent of
+any `Hash32` wire conversion. -/
+def rawDigestValue (digest : Zcash.Primitives.Sha256.Digest) : Nat :=
+  digest.val.data.foldl (fun value byte => value * 256 + byte.toNat) 0
+
+/-- The 32 raw digest bytes in the little-endian wire order of their
+big-endian numeric value. -/
+def reversedDigestBytes (digest : Zcash.Primitives.Sha256.Digest) : ByteArray :=
+  ByteArray.mk digest.val.data.reverse
+
+/-- Ordinary fixed-width raw SHA hexadecimal, defined directly from the
+big-endian raw-byte value rather than from either `Hash32` role. -/
+def rawDigestHex (digest : Zcash.Primitives.Sha256.Digest) : String :=
+  Hash32.displayHexNat (rawDigestValue digest)
+
+/-- The normal `uint256` conversion for a raw digest used by the SHA256d
+header-identity role. -/
+def digestWireValue (digest : Zcash.Primitives.Sha256.Digest) : Hash32 :=
+  digest.toHash32
+
+/-- `rawSha256` is emitted as conventional raw SHA-256 hexadecimal. `Hash32`
 uses numeric display order, so install the raw bytes as one big-endian numeric
-value. This is equivalently the numeric value of their reversed wire bytes. -/
+value without constructing a reversed byte array at runtime. -/
 def fingerprintValue (digest : Zcash.Primitives.Sha256.Digest) : Hash32 :=
-  BitVec.ofNat 256 (digest.val.foldl (fun value byte => value * 256 + byte.toNat) 0)
+  BitVec.ofNat 256 (rawDigestValue digest)
 
 /-- The block-header identity is the historical double-SHA identity over the
-complete original header, excluding the block transaction count. -/
+complete original header, excluding the block transaction count. It retains
+the ordinary SHA256d `uint256` wire conversion, not the fingerprint one. -/
 def headerIdentity (sha : Zcash.Primitives.Sha256.Interpretation) (bytes : ByteArray) : Hash32 :=
-  Zcash.Transaction.Identity.PreV5.identify sha bytes
+  digestWireValue (sha (sha bytes).val)
 
 
 structure Projection where

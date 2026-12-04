@@ -9,9 +9,15 @@ open Zcash.Encoding.Fields (Cursor)
 open Zcash.Transaction
 open Zcash.Validation.Historical.V5Projection
 
+inductive AdmissionReason where
+  | outputOrdinalRange
+  | orchardFlags
+  | saplingAnchor
+  deriving DecidableEq, Repr
+
 inductive Error where
   | wire (error : V5.Error)
-  | dtoAdmission
+  | dtoAdmission (reason : AdmissionReason)
   | notV5
   deriving DecidableEq, Repr
 
@@ -30,7 +36,7 @@ def checkAdmission (body : Body) : Except Error (PLift (DTOAdmission body)) :=
               intro candidate present
               simp [tail] at present
             saplingNoAnchorEmpty := by simpa [anchor] using empty }⟩
-        else throw .dtoAdmission
+        else throw (.dtoAdmission .saplingAnchor)
       | some _ =>
         pure ⟨{
           outputsBounded := outputBound
@@ -50,7 +56,7 @@ def checkAdmission (body : Body) : Except Error (PLift (DTOAdmission body)) :=
                 have same : present = candidate := by simpa [tail] using found
                 simpa [same] using flags
               saplingNoAnchorEmpty := by simpa [anchor] using empty }⟩
-          else throw .dtoAdmission
+          else throw (.dtoAdmission .saplingAnchor)
         | some _ =>
           pure ⟨{
             outputsBounded := outputBound
@@ -59,8 +65,8 @@ def checkAdmission (body : Body) : Except Error (PLift (DTOAdmission body)) :=
               have same : present = candidate := by simpa [tail] using found
               simpa [same] using flags
             saplingNoAnchorEmpty := by simp [anchor] }⟩
-      else throw .dtoAdmission
-  else throw .dtoAdmission
+      else throw (.dtoAdmission .orchardFlags)
+  else throw (.dtoAdmission .outputOrdinalRange)
 
 /-- Compute both digest roles directly from one V5 view after only the DTO's
 field-admission guards have been established. -/

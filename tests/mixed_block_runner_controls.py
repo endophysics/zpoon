@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Exercise the ordinary runner with mocked providers; optionally use compiled probe frames.
+
+The native observer, contextual gate, mutation builds and nested unittest runner
+are always stubbed here. With --compiled, the comparison inputs come from fresh
+probe/primitive launches; subsequent substitutions reuse their recorded frames.
+"""
+from contextlib import ExitStack
+from copy import deepcopy
+from io import BytesIO, StringIO
+import hashlib
+import json
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import historical_mixed_block_commitments as gate
+import mixed_block_cases as fixtures
+import mixed_block_context
+import mixed_block_fault_backend as backend
+import mixed_block_mutations
+from observations import identity
+from qualification import PartialQualification, QualificationError
+
+COMPILED = None
+
+
+class MixedBlockRunnerControls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.originals = fixtures.cases()
+        cls.native = fixtures.native_overlap_cases(ROOT)
+        cls.reference = gate._expected(cls.originals, cls.native)
+        cls.rows = {row["request"]["id"]: row for row in cls.reference}
+        cls.captured = {}
+        if COMPILED is not None:
+            with tempfile.TemporaryDirectory() as work:
+                cls.campaign(Path(work), record=True)
+
+    @staticmethod
+    def _transport_frames(rows, command):
+        """Model only the received frame, using the real fault backend's reply edit."""
+        candidate, _ = rows
+        wrapper, = [Path(arg) for arg in command[1:] if arg.endswith(".provider.sh")]
+        _, _, _, primitive, job, stage, occurrence, fault = shlex.split(wrapper.read_text().splitlines()[1])
+        trace = candidate["trace"]
+        at, = [i for i, batch in enumerate(trace) if batch["requests"][0]["stage"] == stage
+               and batch["requests"][0].get("occurrence") == (None if occurrence == "-" else int(occurrence))]
+        poisoned = StringIO()
+        true_reply = SimpleNamespace(stdout=json.dumps(trace[at]["replies"]).encode())
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=BytesIO(json.dumps(trace[at]["requests"]).encode()))), \
+             patch.object(sys, "stdout", poisoned), patch.object(backend.subprocess, "run", return_value=true_reply):
+            backend.main(primitive, job, stage, occurrence, fault)
+        trace[at]["replies"] = json.loads(poisoned.getvalue())
+        algorithm = "sha" if occurrence == "-" else "blake"
+        if fault == "false-digest":
+            root = "transactionRoot" if algorithm == "sha" else "authorizationRoot"
+            candidate[root] = "00" * 32
+        else:
+            code = {"missing": "cardinality", "width": "width"}.get(fault, "echo")
+            rows[0] = {"request": candidate["request"], "provider": "lean-staged", "status": "refused",
+                       "kind": "association", "code": f"{algorithm}-{code}", "trace": trace[:at + 1]}
+
+    @classmethod
+    def campaign(cls, output, *, record=False, originals=None, wrong_ordinal=False, tests_ran=None):
+        staged_process = gate.run_process
+        executable = Path(sys.executable)
+        args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
+        args.update(mixed_native=executable, inputs=None, partial_qualification=PartialQualification())
+
+        def process(root, directory, label, command, launches, *, timeout, stdin):
+            requests = gate._read_frames(stdin, label)
+            if record and label != "mixed-native-overlap":
+                result = staged_process(root, directory, label, command, launches, timeout=timeout, stdin=stdin)
+                cls.captured[label] = (requests, Path(result[1]).read_text())
+                return result
+            if label in cls.captured:
+                bound, wire = cls.captured[label]
+                gate._strict_equal(requests, bound, f"{label}.compiled-input")
+                rows = [json.loads(line) for line in wire.splitlines()]
+            else:
+                rows = [deepcopy(cls.rows[row["id"]]) for row in requests]
+                if label == "mixed-native-overlap":
+                    row, = rows
+                    block = {**row["block"], "transactions": [
+                        {"consensusBranchId": None, "authDigest": None, "orchard": None, "ironwood": None, **tx}
+                        for tx in row["block"]["transactions"]]}
+                    rows = [{"request": row["request"], "provider": "zebra-production", "status": "ok",
+                             **{field: row[field] for field in gate.NATIVE_FIELDS}, "block": block}]
+                elif label != "mixed-staged":
+                    cls._transport_frames(rows, command)
+            if wrong_ordinal and label == "mixed-staged":
+                next(row for row in rows if row["request"]["id"] == "mixed-v6-refusal")["ordinal"] = 0
+            stdout, stderr = (directory / f"{label}.{stream}.log" for stream in ("stdout", "stderr"))
+            with stdout.open("x") as out:
+                for row in rows:
+                    out.write(json.dumps(row, separators=(",", ":")) + "\n")
+            stderr.touch(exist_ok=False)
+            launches.append({"label": label, "command": command, "exitCode": 0, "timedOut": False,
+                             **{stream: identity(path) for stream, path in (("stdin", stdin), ("stdout", stdout), ("stderr", stderr))}})
+            return "", str(stdout), 0
+
+        def tests(*_args, family, **_kwargs):
+            if tests_ran is not None:
+                tests_ran.append(family)
+            return {family: 1}, [{"label": "unittest-stand-in", "executions": 1}], []
+
+        context = SimpleNamespace(cases=[{"id": label} for label in sorted(gate.CONTEXT_CASES)],
+                                  families={"mixed-block-policy": 1, "mixed-block-admission": 1,
+                                            "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1},
+                                  artifacts=[], launches=[])
+        mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
+                     for label in sorted(gate.MUTATION_CASES)]
+        with ExitStack() as stack:
+            for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
+                                        (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
+                                        (mixed_block_mutations, "run", lambda *_: (mutations, [])),
+                                        (fixtures, "cases", lambda: originals if originals is not None else cls.originals),
+                                        (fixtures, "native_overlap_cases", lambda _: cls.native)):
+                stack.enter_context(patch.object(module, name, value))
+            if originals is None:
+                stack.enter_context(patch.object(gate, "_expected", return_value=cls.reference))
+            stack.enter_context(patch.object(gate, "bind_inputs", return_value={
+                "contract": gate.read_contract(ROOT / "requirements/current-contract.json")["digest"],
+                "source": "runner-control", "inputs": [], "executables": []}))
+            return gate.run(ROOT, output, SimpleNamespace(**args))
+
+    def test_intact_ordinary_runner_credits_separate_control_executions(self):
+        with tempfile.TemporaryDirectory() as work:
+            counts, cases, _ = self.campaign(Path(work))
+        by_id = {row["id"]: row for row in cases}
+        self.assertEqual(counts["mixed-block-transport"], 12)
+        self.assertEqual(counts["mixed-block-observation-poisons"], 11)
+        self.assertEqual(counts["mixed-block-omission-controls"], 1)
+        self.assertEqual(by_id["mixed-sha-missing"]["target"]["stage"], "transactions:second")
+        self.assertEqual(by_id["mixed-blake-width"]["target"]["occurrence"], 0)
+        self.assertEqual(by_id["mixed-sha-false-digest"]["kind"], "independent-comparison")
+
+    def test_runner_rejects_missing_or_count_preserving_transport_launches(self):
+        real, dispatch = gate._exercise_transport, gate._dispatch
+        ids = frozenset(gate.TRANSPORT_CONTROLS)
+        first = "mixed-sha-missing"
+        for selected, copies, missing in ((set(), 0, "mixed-blake-duplicate"),
+                                          ({first}, 1, "mixed-blake-duplicate"),
+                                          ({first}, 12, "mixed-blake-duplicate"),
+                                          (ids - {"mixed-sha-width"}, 1, "mixed-sha-width"),
+                                          (ids - {"mixed-blake-width"}, 1, "mixed-blake-width")):
+            def selective(root, out, label, *args):
+                if label in selected:
+                    dispatch(root, out, label, *args)
+
+            def altered(root, out, command, rows, launches, artifacts):
+                start = len(launches)
+                with patch.object(gate, "_dispatch", selective):
+                    real(root, out, command, rows, launches, artifacts)
+                if copies == 12:
+                    launches[start:] = launches[start:] * copies
+
+            with self.subTest(selected=len(selected), copies=copies, missing=missing), tempfile.TemporaryDirectory() as work, \
+                 patch.object(gate, "_exercise_transport", altered), self.assertRaisesRegex(
+                     QualificationError, r"mixed-block transport executions differ: missing=.*" + missing
+                     + (r".*duplicate=.*mixed-sha-missing" if copies == 12 else "")):
+                self.campaign(Path(work))
+
+    def test_runner_rejects_a_summary_or_stale_transcript_in_place_of_launch(self):
+        real, dispatch = gate._exercise_transport, gate._dispatch
+        for change, diagnostic in (("no-launch", "transport executions differ"), ("foreign-log", "stdout identity"),
+                                   ("foreign-command", "command"), ("wrong-fault", "poisoned replies")):
+            def altered(root, out, command, rows, launches, artifacts):
+                skipped = "mixed-sha-duplicate"
+                if change == "no-launch":
+                    def selective(root, out, label, *args):
+                        if label != skipped:
+                            dispatch(root, out, label, *args)
+                    with patch.object(gate, "_dispatch", selective):
+                        real(root, out, command, rows, launches, artifacts)
+                    return [{"id": skipped, "outcome": "refused", "executions": 1}]
+                real(root, out, command, rows, launches, artifacts)
+                launch = next(row for row in launches if row["label"] == skipped)
+                foreign = next(row for row in launches if row["label"] == "mixed-sha-reordered")
+                if change == "foreign-log":
+                    launch["stdout"] = foreign["stdout"]
+                elif change == "foreign-command":
+                    launch["command"] = foreign["command"]
+                else:
+                    path = Path(launch["stdout"]["path"])
+                    path.write_bytes(Path(foreign["stdout"]["path"]).read_bytes())
+                    launch["stdout"] = identity(path)
+                return None
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as work, \
+                 patch.object(gate, "_exercise_transport", altered), self.assertRaisesRegex(QualificationError, diagnostic):
+                self.campaign(Path(work))
+
+    def test_runner_rejects_missing_live_poisons_even_with_executed_unit_tests(self):
+        real = gate.challenge_observations
+        for change, diagnostic in ((lambda poisons: [], "missing=.*mixed-omitted-case"),
+                                   (lambda poisons: poisons[:-1], "missing=.*mixed-transaction-root"),
+                                   (lambda poisons: [*poisons[:-1], poisons[0]], "duplicate=.*mixed-omitted-case"),
+                                   (lambda poisons: [*poisons[:-1], (poisons[-1][0], poisons[-2][1])], "mixed-transaction-root")):
+            tests_ran = []
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as work, \
+                 patch.object(gate, "challenge_observations", lambda *a: change(list(real(*a)))), \
+                 self.assertRaisesRegex(QualificationError, diagnostic):
+                self.campaign(Path(work), tests_ran=tests_ran)
+            self.assertEqual(tests_ran, ["mixed-block-omission-controls"])
+
+    def test_runner_rejects_early_site_and_count_preserving_negative_substitutions(self):
+        for name, change, reason in (
+                ("mixed-late-malformed-refusal", "header-only", "original bytes do not refuse at the reviewed occurrence"),
+                ("mixed-v6-refusal", "first", "valid prefix differs|failing ordinal differs"),
+                ("mixed-v5-dto-refusal", "first", "valid prefix differs|failing ordinal differs"),
+                ("mixed-v5-dto-refusal", "duplicate", "failed field or classification differs")):
+            cases = deepcopy(self.originals)
+            case = next(row for row in cases if row["id"] == name)
+            raw = bytes.fromhex(case["request"]["sourceHex"])
+            if change == "header-only":
+                raw = b"\x04"
+            elif change == "first":
+                raw = raw[:145] + raw[155:] + raw[145:155]
+            else:
+                raw = bytes.fromhex(next(row for row in cases if row["id"] == "mixed-late-malformed-refusal")["request"]["sourceHex"])
+            case["request"].update(sourceHex=raw.hex(), limit=len(raw))
+            case["rawSha256"] = hashlib.sha256(raw).hexdigest()
+            with self.subTest(case=name, change=change), tempfile.TemporaryDirectory() as work, \
+                 self.assertRaisesRegex(QualificationError, f"{name}: (?:{reason})"):
+                self.campaign(Path(work), originals=cases)
+
+    def test_runner_rejects_the_right_refusal_at_the_wrong_occurrence(self):
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(
+                QualificationError, r"mixed-v6-refusal\.ordinal: JSON value differs"):
+            self.campaign(Path(work), wrong_ordinal=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 5 and sys.argv[1] == "--compiled":
+        COMPILED = tuple(Path(arg).resolve(strict=True) for arg in sys.argv[2:5])
+        del sys.argv[1:5]
+        print("Compiled probe and primitive frames; mocked native, contextual, mutation and nested unittest boundaries.", flush=True)
+    else:
+        print("Mocked process boundaries; ordinary source and control consumers.", flush=True)
+    unittest.main()

@@ -2,6 +2,7 @@
 """Focused independent checks for the mixed V1--V5 reference and fixtures."""
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 from pathlib import Path
 import sys
@@ -19,7 +20,7 @@ class MixedBlockReferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.rows = fixtures.cases()
-        fixtures.validate_cases(cls.rows)
+        cls.negative_witnesses = fixtures.validate_cases(cls.rows)
         cls.by_id = {row["id"]: row for row in cls.rows}
 
     def _result(self, identifier: str) -> dict:
@@ -27,6 +28,7 @@ class MixedBlockReferenceTests(unittest.TestCase):
 
     def test_static_identity_set_and_semantic_boundaries(self) -> None:
         self.assertEqual(tuple(self.by_id), fixtures.CASE_IDS)
+        self.assertEqual(self.negative_witnesses, fixtures.NEGATIVE_WITNESSES)
         self.assertEqual(fixtures.BOUNDARIES["counts"], [0, 1, 2, 3, 5, 8])
         self.assertEqual(fixtures.BOUNDARIES["offset"], 17)
         self.assertEqual(self.by_id["mixed-count-5-all-formats"]["expected"]["formats"], fixtures.BOUNDARIES["formats"])
@@ -165,15 +167,89 @@ class MixedBlockReferenceTests(unittest.TestCase):
 
     def test_refusals_are_prehash_and_modelled_individually(self) -> None:
         for identifier in ("mixed-count-0-empty", "mixed-trailing-refusal", "mixed-late-malformed-refusal",
-                           "mixed-v6-refusal", "mixed-v5-dto-refusal"):
+                           "mixed-v6-refusal", "mixed-v5-dto-refusal", "mixed-nested-noncanonical-compact"):
             row = self.by_id[identifier]
-            expected = tuple(row["expected"]["failure"]["reference"])
+            failure = row["expected"]["failure"]
+            expected = tuple(failure["reference"])
             with self.subTest(case=identifier), patch.object(reference, "_sha256d", side_effect=AssertionError("hashed")), \
                     patch.object(reference, "_blake", side_effect=AssertionError("hashed")), \
                     patch.object(reference.hashlib, "sha256", side_effect=AssertionError("hashed")):
                 with self.assertRaises(reference.ReferenceError) as raised:
                     reference.evaluate(row["request"])
             self.assertEqual((raised.exception.kind, raised.exception.code), expected)
+            self.assertEqual(raised.exception.ordinal, failure.get("ordinal"))
+            if "witness" in failure:
+                self.assertEqual(raised.exception.witness, failure["witness"])
+
+    def test_negative_witnesses_bind_original_prefix_and_failure_sites(self) -> None:
+        for identifier, expected in fixtures.NEGATIVE_WITNESSES.items():
+            with self.subTest(case=identifier):
+                row = self.by_id[identifier]
+                self.assertEqual(fixtures.validate_negative_case(row), expected)
+                if expected["ordinal"] == 1:
+                    self.assertEqual(expected["count"], 2)
+                    self.assertEqual(expected["validOccurrences"], [{
+                        "ordinal": 0, "format": "v1", "span": [145, 155],
+                    }])
+                else:
+                    self.assertEqual((expected["count"], expected["validOccurrences"]), (1, []))
+        malformed = fixtures.NEGATIVE_WITNESSES["mixed-late-malformed-refusal"]["failure"]
+        self.assertEqual(malformed, {
+            "format": "v5", "envelope": {"versionWord": 0x80000005, "groupId": 0x26A7270A},
+            "field": "consensusBranchId", "offset": 163, "available": 2, "required": 4,
+        })
+        v6 = fixtures.NEGATIVE_WITNESSES["mixed-v6-refusal"]["failure"]
+        self.assertEqual(v6, {
+            "format": "v6", "envelope": {"versionWord": 0x80000006, "groupId": 0xD884B698},
+            "field": "envelope", "offset": 155,
+        })
+        orchard = fixtures.NEGATIVE_WITNESSES["mixed-v5-dto-refusal"]["failure"]
+        self.assertEqual(orchard, {
+            "format": "v5", "envelope": {"versionWord": 0x80000005, "groupId": 0x26A7270A},
+            "field": "orchardFlags", "offset": 1000, "raw": "80",
+        })
+
+    def test_negative_witnesses_reject_rotated_early_failures(self) -> None:
+        for identifier in ("mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal"):
+            expected = fixtures.NEGATIVE_WITNESSES[identifier]
+            row = self.by_id[identifier]
+            raw = bytes.fromhex(row["request"]["sourceHex"])
+            count_stop = expected["countSpan"][1]
+            prefix_stop = expected["validOccurrences"][-1]["span"][1]
+            rotated = raw[:count_stop] + raw[prefix_stop:] + raw[count_stop:prefix_stop]
+            request = {**deepcopy(row["request"]), "sourceHex": rotated.hex(), "limit": len(rotated)}
+            with self.subTest(case=identifier):
+                actual = reference.refusal_witness(request)
+                self.assertEqual(actual["ordinal"], 0)
+                self.assertEqual(actual["validOccurrences"], [])
+                self.assertNotEqual(actual, expected)
+                with self.assertRaisesRegex(ValueError, "valid prefix differs"):
+                    fixtures.validate_negative_case({**row, "request": request})
+
+    def test_nested_noncanonical_compact_is_distinct_from_late_truncation(self) -> None:
+        noncanonical = fixtures.NEGATIVE_WITNESSES["mixed-nested-noncanonical-compact"]
+        self.assertEqual(noncanonical["ordinal"], 0)
+        self.assertEqual(noncanonical["code"], "noncanonical-compact")
+        self.assertEqual(noncanonical["failure"], {
+            "format": "v1", "field": "transparentInputCount", "offset": 149, "raw": "fd0000",
+        })
+        self.assertNotEqual(noncanonical["code"],
+                            fixtures.NEGATIVE_WITNESSES["mixed-late-malformed-refusal"]["code"])
+
+    def test_leading_zero_fingerprint_is_raw_and_distinct_from_header_identity(self) -> None:
+        row = self.by_id["mixed-fingerprint-leading-zero"]
+        result = self._result(row["id"])
+        anchors = row["expected"]["anchors"]
+        self.assertEqual(result["block"]["rawSha256"], anchors["rawSha256"])
+        self.assertEqual(result["block"]["hash"], anchors["headerHash"])
+        self.assertTrue(result["block"]["rawSha256"].startswith("00"))
+        raw = bytes.fromhex(row["request"]["sourceHex"])
+        self.assertNotEqual(raw, raw[::-1])
+        self.assertNotEqual(bytes.fromhex(result["block"]["rawSha256"]),
+                            bytes.fromhex(result["block"]["rawSha256"])[::-1])
+        self.assertNotEqual(bytes.fromhex(result["block"]["hash"]),
+                            bytes.fromhex(result["block"]["hash"])[::-1])
+        self.assertNotEqual(result["block"]["rawSha256"], result["block"]["hash"])
 
     def test_trace_is_grouped_raw_and_reuses_a_computed_observation(self) -> None:
         null_request = self.by_id["mixed-count-5-all-formats"]["request"]

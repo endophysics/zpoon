@@ -47,6 +47,7 @@ class ContextInvocation:
     received_at: int
     finalize: Path | None
     before: Json
+    effective: Json
     after: Json | None
     header_rule: str
     branch: int
@@ -82,6 +83,9 @@ IDS = {
     "echo": "mixed-block-echo-truthful",
     "poison": "mixed-block-native-combined-receipt-poison",
     "healthy": "mixed-block-native-combined-receipt-healthy",
+    "followup": "mixed-block-native-combined-receipt-followup",
+    "continuation": "mixed-block-live-continuation",
+    "continuation_reset": "mixed-block-live-continuation-reset-control",
 }
 
 
@@ -429,9 +433,10 @@ def _record_expected(output: Path, invocation: ContextInvocation) -> Json:
     path = output / f"{invocation.identifier}.expected.json"
     _dump(path, {"invocation": {"id": invocation.identifier, "lane": invocation.lane,
                                   "height": invocation.height, "request": invocation.request,
-                                  "before": invocation.before, "after": invocation.after,
-                                  "headerRule": invocation.header_rule, "branch": invocation.branch,
-                                  "historyReset": invocation.history_reset, "source": invocation.original},
+                                  "restored": invocation.before, "effective": invocation.effective,
+                                  "after": invocation.after, "headerRule": invocation.header_rule,
+                                  "branch": invocation.branch, "historyReset": invocation.history_reset,
+                                  "source": invocation.original},
                  "reference": reference, "expectedTrace": trace})
     return {"reference": reference, "trace": trace, "artifact": identity(path)}
 
@@ -485,9 +490,21 @@ def _assert_source_result(reference: Json, observed: Json, invocation: ContextIn
     _assert_trace(observed.get("trace"), label)
 
 
+def _assert_context_identity(observed: Json, invocation: ContextInvocation, label: str) -> None:
+    _strict_equal(observed.get("restored"), invocation.before, f"{label}.restored")
+    _strict_equal(observed.get("effective"), invocation.effective, f"{label}.effective")
+    _strict_equal(observed.get("before"), invocation.effective, f"{label}.before")
+    if invocation.identifier == IDS["foreign"]:
+        expected = {**invocation.before, "historyRoot": invocation.request["parentHistoryRoot"]}
+        _strict_equal(invocation.effective, expected, f"{label}.foreign-substitution")
+    if invocation.identifier == IDS["missing"]:
+        expected = {**invocation.before, "historyRoot": None, "historyBranch": None, "historyLeaves": None}
+        _strict_equal(invocation.effective, expected, f"{label}.history-deletion")
+
+
 def _assert_context_success(reference: Json, observed: Json, invocation: ContextInvocation, label: str) -> None:
     _assert_source_result(reference, observed, invocation, label)
-    _strict_equal(observed.get("before"), invocation.before, f"{label}.before")
+    _assert_context_identity(observed, invocation, label)
     scope = "completion" if invocation.finalize is not None else "header-component"
     require(observed.get("scope") == scope and observed.get("headerRule") == invocation.header_rule
             and observed.get("branch") == invocation.branch and observed.get("historyReset") is invocation.history_reset,
@@ -506,7 +523,10 @@ def _assert_component_refusal(observed: Json, invocation: ContextInvocation, *, 
             and observed.get("kind") == kind and observed.get("code") == code, f"{label}: wrong refusal")
     require(observed.get("scope") == "header-component" and "next" not in observed,
             f"{label}: component failure published a successor")
-    _strict_equal(observed.get("before"), invocation.before, f"{label}.before")
+    _assert_context_identity(observed, invocation, label)
+    require(observed.get("headerRule") == invocation.header_rule and observed.get("branch") == invocation.branch
+            and observed.get("historyReset") is invocation.history_reset,
+            f"{label}: failed component selected the wrong policy")
     trace = expected_trace(invocation.reference_request)
     if not require_header and trace[-1]["requests"][0]["stage"] == "blockCommitment":
         trace = trace[:-1]
@@ -544,6 +564,79 @@ def _probe(root: Path, output: Path, label: str, arguments: Any, invocation: Con
     artifacts.extend((identity(request_path), identity(response_path), command["stdout"], command["stderr"]))
     return response
 
+def _assert_continuation_session(rows: list[Json]) -> None:
+    expected = (IDS["poison"], IDS["healthy"], IDS["followup"])
+    require(len(rows) == len(expected) and tuple(row.get("request", {}).get("id") for row in rows) == expected,
+            "continuation response IDs or order differ")
+    poison, healthy, followup = rows
+    require(poison.get("provider") == "lean-staged" and poison.get("status") == "refused"
+            and poison.get("kind") == "complete" and poison.get("code") == "combined-receipt",
+            "continuation poison did not fail at the combined receipt")
+    require(healthy.get("provider") == "lean-staged" and healthy.get("status") == "ok",
+            "continuation healthy H34 was not accepted")
+    require(followup.get("provider") == "lean-staged" and followup.get("status") == "ok",
+            "continuation H35 was not accepted")
+    required = ((poison, ("initialRetained",)), (healthy, ("initialRetained", "installed")),
+                (followup, ("consumedInstalled", "installed")))
+    for row, fields in required:
+        equality = row.get("stateEquality")
+        require(isinstance(equality, dict) and equality.get("scheme") == "State.fields"
+                and all(equality.get(field) is True for field in fields),
+                "continuation lacks a complete retained-state comparison")
+
+
+def _assert_reset_continuation_session(rows: list[Json]) -> None:
+    expected = (IDS["poison"], IDS["healthy"], IDS["followup"])
+    require(len(rows) == len(expected) and tuple(row.get("request", {}).get("id") for row in rows) == expected,
+            "reset continuation response IDs or order differ")
+    poison, healthy, followup = rows
+    require(poison.get("status") == "refused" and poison.get("kind") == "complete"
+            and poison.get("code") == "combined-receipt" and healthy.get("status") == "ok",
+            "reset control did not retain the poisoned/healthy prefix")
+    require(followup.get("status") == "refused" and followup.get("kind") == "prepare"
+            and followup.get("code") == "parent" and "next" not in followup,
+            "reset control did not expose the original-parent mismatch")
+    equality = followup.get("stateEquality")
+    require(isinstance(equality, dict) and equality.get("scheme") == "State.fields"
+            and equality.get("consumedInstalled") is False and equality.get("resetAfterHealthy") is True,
+            "reset control did not prove the forced state reset")
+
+
+def _continuation(root: Path, output: Path, arguments: Any, mixed: ContextInvocation, poison: ContextInvocation,
+                  healthy: ContextInvocation, followup: ContextInvocation, poisoned_finalize: Path,
+                  commands: list[Json], artifacts: list[Json], *, reset_after_healthy: bool = False) -> list[Json]:
+    require(mixed.finalize is not None and followup.finalize is not None,
+            "continuation lacks genuine H34 or H35 receipt boundaries")
+    label = IDS["continuation_reset"] if reset_after_healthy else IDS["continuation"]
+    request_path = output / f"{label}.request.jsonl"
+    _dump_lines(request_path, (poison.request, healthy.request, followup.request))
+    mode = "--continuation-reset-after-healthy" if reset_after_healthy else "--continuation"
+    argv = [str(Path(arguments.mixed_probe)), str(Path(arguments.sha_backend)), str(Path(arguments.blake_backend)),
+            mode, str(mixed.prefix), str(mixed.received_at), str(poisoned_finalize),
+            str(mixed.finalize), str(followup.received_at), str(followup.finalize)]
+    _, stdout, _ = run_process(root, output, label, argv, commands, timeout=120, stdin=request_path)
+    responses = _rows(Path(stdout), label)
+    if reset_after_healthy:
+        try:
+            _assert_continuation_session(responses)
+        except QualificationError:
+            pass
+        else:
+            raise QualificationError("reset control was accepted by the positive continuation comparator")
+        _assert_reset_continuation_session(responses)
+    else:
+        _assert_continuation_session(responses)
+    response_path = output / f"{label}.response.jsonl"
+    _dump_lines(response_path, responses)
+    command = commands[-1]
+    command.update(id=label, scope="retained-continuation-reset-control" if reset_after_healthy else "retained-continuation",
+                   executions=3, requestIds=[poison.identifier, healthy.identifier, followup.identifier],
+                   receiptBoundaries=[identity(poisoned_finalize), identity(mixed.finalize), identity(followup.finalize)],
+                   expectedTrace=[expected_trace(poison.reference_request), expected_trace(healthy.reference_request),
+                                  expected_trace(followup.reference_request)])
+    artifacts.extend((identity(request_path), identity(response_path), command["stdout"], command["stderr"]))
+    return responses
+
 
 def _native(root: Path, output: Path, arguments: Any, invocation: ContextInvocation, reference: Json,
             commands: list[Json], artifacts: list[Json]) -> None:
@@ -578,7 +671,7 @@ def _invocation(stage: _Stage, output: Path, identifier: str, height: int, *, jo
     reference_request = {**request, "parentHistoryRoot": before["historyRoot"]
                          if rule == "history-and-authorization" else None}
     return ContextInvocation(identifier, stage.lane, height, request, reference_request, prefix, received_at, finalize,
-                             before, after, rule, branch, reset, original, receipts)
+                             before, before, after, rule, branch, reset, original, receipts)
 
 
 def _all_pre_v5(stage: _Stage, output: Path, label: str, *, job: int) -> ContextInvocation:
@@ -612,7 +705,7 @@ def _all_pre_v5(stage: _Stage, output: Path, label: str, *, job: int) -> Context
     prefix, _, received, _ = _prefix(stage, output, label, height, completion=False)
     request = _request(label, changed, job=job)
     ref = {**request, "parentHistoryRoot": before["historyRoot"]}
-    return ContextInvocation(label, stage.lane, height, request, ref, prefix, received, None, before, None,
+    return ContextInvocation(label, stage.lane, height, request, ref, prefix, received, None, before, before, None,
                              rule, branch, reset, {"construction": "transparent V4 at same parent", "donor": donor}, ())
 
 
@@ -635,7 +728,7 @@ def _control(stage: _Stage, output: Path, identifier: str, control_name: str, *,
     request = _request(identifier, raw, job=job)
     reference_request = {**request, "parentHistoryRoot": before["historyRoot"]}
     return ContextInvocation(identifier, stage.lane, target, request, reference_request, prefix, received_at, None,
-                             before, after, rule, branch, reset, control, ())
+                             before, before, after, rule, branch, reset, control, ())
 
 
 def _nonzero_terminator(invocation: ContextInvocation) -> ContextInvocation:
@@ -650,7 +743,7 @@ def _nonzero_terminator(invocation: ContextInvocation) -> ContextInvocation:
     request = _request(IDS["terminator"], changed, job=invocation.request["job"] + 100)
     reference_request = {**request, "parentHistoryRoot": invocation.before["historyRoot"]}
     return ContextInvocation(IDS["terminator"], invocation.lane, invocation.height, request, reference_request,
-                             invocation.prefix, invocation.received_at, None, invocation.before, None,
+                             invocation.prefix, invocation.received_at, None, invocation.before, invocation.effective, None,
                              invocation.header_rule, invocation.branch, invocation.history_reset,
                              {"source": "same-original-with-nonzero-header-terminator"}, ())
 
@@ -661,7 +754,7 @@ def _mutated_transaction_root(invocation: ContextInvocation) -> ContextInvocatio
     request = _request(IDS["transaction_root"], bytes(raw), job=invocation.request["job"] + 101)
     reference_request = {**request, "parentHistoryRoot": invocation.before["historyRoot"]}
     return ContextInvocation(IDS["transaction_root"], invocation.lane, invocation.height, request, reference_request,
-                             invocation.prefix, invocation.received_at, None, invocation.before, None,
+                             invocation.prefix, invocation.received_at, None, invocation.before, invocation.effective, None,
                              invocation.header_rule, invocation.branch, invocation.history_reset,
                              {"source": "same-original-with-mutated-header-transaction-root"}, ())
 
@@ -672,17 +765,19 @@ def _foreign_parent(invocation: ContextInvocation) -> ContextInvocation:
     foreign = "00" * 32 if actual != "00" * 32 else "ff" * 32
     request = {**invocation.request, "id": IDS["foreign"], "job": invocation.request["job"] + 102,
                "parentHistoryRoot": foreign}
+    effective = {**invocation.before, "historyRoot": foreign}
     return ContextInvocation(IDS["foreign"], invocation.lane, invocation.height, request, request,
-                             invocation.prefix, invocation.received_at, None, invocation.before, None,
+                             invocation.prefix, invocation.received_at, None, invocation.before, effective, None,
                              invocation.header_rule, invocation.branch, invocation.history_reset,
                              {"source": "unchanged-original-with-foreign-parent"}, ())
 
 
 def _missing_parent(invocation: ContextInvocation) -> ContextInvocation:
     request = {**invocation.request, "id": IDS["missing"], "job": invocation.request["job"] + 103}
+    effective = {**invocation.before, "historyRoot": None, "historyBranch": None, "historyLeaves": None}
     return ContextInvocation(IDS["missing"], invocation.lane, invocation.height, request,
                              {**request, "parentHistoryRoot": invocation.before["historyRoot"]}, invocation.prefix,
-                             invocation.received_at, None, invocation.before, None, invocation.header_rule,
+                             invocation.received_at, None, invocation.before, effective, None, invocation.header_rule,
                              invocation.branch, invocation.history_reset,
                              {"source": "unchanged-original-without-history"}, ())
 
@@ -843,28 +938,58 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     poison = replace(mixed, identifier=IDS["poison"],
         request={**mixed.request, "id": IDS["poison"], "job": 81_200},
         reference_request={**mixed.reference_request, "id": IDS["poison"], "job": 81_200})
-    poison_response = _probe(root, output, IDS["poison"], arguments, poison, commands, artifacts,
-                            finalize=poisoned_finalize)
-    require(poison_response.get("status") == "refused" and poison_response.get("kind") == "complete"
-            and poison_response.get("code") == "combined-receipt" and "next" not in poison_response,
-            "native combined receipt poison did not fail after header checking without publishing state")
-    _strict_equal(poison_response.get("before"), mixed.before, f"{IDS['poison']}.before")
-    _strict_equal(poison_response.get("trace"), expected_trace(poison.reference_request), f"{IDS['poison']}.trace")
-
     healthy = replace(mixed, identifier=IDS["healthy"],
         request={**mixed.request, "id": IDS["healthy"], "job": 81_201},
         reference_request={**mixed.reference_request, "id": IDS["healthy"], "job": 81_201})
-    healthy_response = _probe(root, output, IDS["healthy"], arguments, healthy, commands, artifacts,
-                              finalize=mixed.finalize)
-    _assert_context_success(evaluate(healthy.reference_request), healthy_response, healthy, IDS["healthy"])
-    _strict_equal(healthy_response.get("before"), poison_response.get("before"),
-                  f"{IDS['healthy']}.same-parent-state")
+    followup = _invocation(nu5, output, IDS["followup"], 35, job=81_202)
+    require(followup.before == mixed.after and followup.finalize is not None,
+            "continuation H35 is not the genuine H34 successor")
+    for invocation in (poison, healthy, followup):
+        expected[invocation.identifier] = _record_expected(output, invocation)
+        artifacts.append(expected[invocation.identifier]["artifact"])
+    artifacts.append(identity(followup.finalize))
+    poison_response, healthy_response, followup_response = _continuation(
+        root, output, arguments, mixed, poison, healthy, followup, poisoned_finalize, commands, artifacts)
+    _assert_context_identity(poison_response, poison, IDS["poison"])
+    require(poison_response.get("scope") == "completion" and "next" not in poison_response
+            and poison_response.get("headerRule") == poison.header_rule and poison_response.get("branch") == poison.branch
+            and poison_response.get("historyReset") is poison.history_reset,
+            "native combined receipt poison did not fail after header checking")
+    _strict_equal(poison_response.get("trace"), expected[poison.identifier]["trace"], f"{IDS['poison']}.trace")
+    _assert_trace(poison_response.get("trace"), IDS["poison"])
+    _assert_context_success(expected[healthy.identifier]["reference"], healthy_response, healthy, IDS["healthy"])
+    _assert_context_success(expected[followup.identifier]["reference"], followup_response, followup, IDS["followup"])
+    reset_poison, reset_healthy, reset_followup = _continuation(
+        root, output, arguments, mixed, poison, healthy, followup, poisoned_finalize, commands, artifacts,
+        reset_after_healthy=True)
+    _assert_context_identity(reset_poison, poison, IDS["continuation_reset"])
+    _assert_context_success(expected[healthy.identifier]["reference"], reset_healthy, healthy,
+                            IDS["continuation_reset"] + ".healthy")
+    _strict_equal(reset_followup.get("request"), followup.request, f"{IDS['continuation_reset']}.request")
+    require(reset_followup.get("provider") == "lean-staged" and reset_followup.get("scope") == "completion"
+            and reset_followup.get("status") == "refused" and reset_followup.get("kind") == "prepare"
+            and reset_followup.get("code") == "parent" and "next" not in reset_followup,
+            "reset control did not expose a failed H35 parent check")
+    for field in ("restored", "effective", "before"):
+        _strict_equal(reset_followup.get(field), mixed.before, f"{IDS['continuation_reset']}.{field}")
+    reset_trace = expected[followup.identifier]["trace"]
+    if reset_trace[-1]["requests"][0]["stage"] == "blockCommitment":
+        reset_trace = reset_trace[:-1]
+    _strict_equal(reset_followup.get("trace"), reset_trace, f"{IDS['continuation_reset']}.trace")
+    _assert_trace(reset_followup.get("trace"), IDS["continuation_reset"])
     cases.append({"id": IDS["poison"], "height": mixed.height, "scope": "completion",
                   "status": poison_response["status"], "kind": "complete", "code": "combined-receipt",
                   "followup": IDS["healthy"], "executions": 1})
     cases.append({"id": IDS["healthy"], "height": mixed.height, "scope": "completion",
-                  "status": healthy_response["status"], "sameParentPrefixAs": IDS["poison"],
-                  "next": healthy_response["next"], "executions": 1})
+                  "status": healthy_response["status"], "next": healthy_response["next"],
+                  "followup": IDS["followup"], "executions": 1})
+    cases.append({"id": IDS["followup"], "height": followup.height, "scope": "completion",
+                  "status": followup_response["status"], "next": followup_response["next"], "executions": 1})
+    cases.append({"id": IDS["continuation"], "scope": "retained-continuation", "status": "passed",
+                  "requests": [poison.identifier, healthy.identifier, followup.identifier], "executions": 3})
+    cases.append({"id": IDS["continuation_reset"], "scope": "retained-continuation-reset-control",
+                  "status": reset_followup["status"], "kind": "prepare", "code": "parent",
+                  "requests": [poison.identifier, healthy.identifier, followup.identifier], "executions": 3})
 
     # Original raw inputs, retained state/comparison evidence, and all generated
     # artifacts are rechecked after the probes so a stale replacement cannot be
@@ -876,14 +1001,16 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
             if height in {invocation.height for invocation in invocations if invocation.lane == stage.lane}:
                 _raw(stage.corpus, row, f"{stage.lane} H{height} recheck")
     _raw(nu5.corpus, branch_control.original, f"{branch_control.identifier} raw recheck")
-    all_invocations = (*invocations, missing, foreign, wrong_root, terminator)
+    all_invocations = (*invocations, missing, foreign, wrong_root, terminator, poison, healthy, followup)
     require(len({item.identifier for item in all_invocations}) == len(all_invocations),
             "context invocation identity collision")
     required_cases = {IDS[key] for key in ("mixed", "heartwood", "canopy", "before", "at", "after", "branch",
                                             "nu6", "missing", "foreign", "transaction_root", "terminator",
-                                            "echo", "poison", "healthy")}
+                                            "echo", "poison", "healthy", "followup", "continuation",
+                                            "continuation_reset")}
     require(len(cases) == len({row["id"] for row in cases}) and {row["id"] for row in cases} == required_cases,
             "contextual evidence omitted, duplicated, or substituted a required case")
-    families = {"mixed-block-policy": len(selected), "mixed-block-admission": 1, "mixed-block-zebra": 1}
+    families = {"mixed-block-policy": len(selected), "mixed-block-admission": 1, "mixed-block-zebra": 1,
+                "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1}
     require(all(value > 0 for value in families.values()), "mixed block context omitted a mandatory evidence family")
     return ContextEvidence(families, cases, artifacts, commands)

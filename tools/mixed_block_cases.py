@@ -25,6 +25,7 @@ CASE_IDS = (
     "mixed-v5-dto-refusal", "mixed-output-ordinal-refusal",
     "mixed-auth-only-change-before", "mixed-auth-only-change-after",
     "mixed-parent-context-old", "mixed-parent-context-new",
+    "mixed-nested-noncanonical-compact", "mixed-fingerprint-leading-zero",
 )
 JOB_BY_ID = {identifier: index + 1 for index, identifier in enumerate(CASE_IDS)}
 BOUNDARIES = {"counts": [0, 1, 2, 3, 5, 8], "offset": len(PREFIX_BYTES), "maxPaddedLeaves": 262144,
@@ -42,7 +43,55 @@ EXPECTED_ANCHORS = {
     "mixed-auth-only-change-after": ("222fc48492dd1cf80548b2c31753ed4201118b819987b345212362028831a15c", "a28ec1a9c2552699d385b7e973710dfff043eba33acef82ee078c83686eb36d2", "33b063dd4467eaaf4ac9b4744c2b06db34d79604b5d6dd09fed26673e9834264", "d90ddb20d1b9fa234da6ac6161344aad9e969736a7b67ac68b86afe427449e88", None),
     "mixed-parent-context-old": ("637bcce3e5731c5625a774db648552406df0bd4ac76a7040b2005771b0f72d4b", "a28ec1a9c2552699d385b7e973710dfff043eba33acef82ee078c83686eb36d2", "194054a14ceb656192a18ac2d9c3a35fa924b5725d1eb4c9bd8f8d010e3114d0", "b3f45e9c2a3f78df19373eef9896f21d1afaff1db1ab841e27421326dc8091cc", "79e6c8ab618ea0071adb40d4ba53cf9614ec378d2c0bf546cfc39b26fa778e1c"),
     "mixed-parent-context-new": ("637bcce3e5731c5625a774db648552406df0bd4ac76a7040b2005771b0f72d4b", "a28ec1a9c2552699d385b7e973710dfff043eba33acef82ee078c83686eb36d2", "194054a14ceb656192a18ac2d9c3a35fa924b5725d1eb4c9bd8f8d010e3114d0", "b3f45e9c2a3f78df19373eef9896f21d1afaff1db1ab841e27421326dc8091cc", "837de9d92249422567407b38f1f7251ad1bd24f912526b22cb18d5f39d6ca67f"),
+    "mixed-fingerprint-leading-zero": ("00e524313b148391941eccf3097e389ef00f5486e0782fa586c63858ebc50170", "a28ec1a9c2552699d385b7e973710dfff043eba33acef82ee078c83686eb36d2", "a3a70d7c6ceeb99cf578ecd2ca15c09deaea57be459afdf9a15ded5c9b543de2", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", None),
 }
+
+NEGATIVE_WITNESSES = {
+    "mixed-late-malformed-refusal": {
+        "kind": "source", "code": "truncated", "ordinal": 1,
+        "headerSpan": [0, 144], "countSpan": [144, 145], "count": 2,
+        "validOccurrences": [{"ordinal": 0, "format": "v1", "span": [145, 155]}],
+        "failure": {"format": "v5", "envelope": {"versionWord": V5_WORD, "groupId": V5_GROUP},
+                    "field": "consensusBranchId", "offset": 163, "available": 2, "required": 4},
+    },
+    "mixed-v6-refusal": {
+        "kind": "source", "code": "unsupported-v6", "ordinal": 1,
+        "headerSpan": [0, 144], "countSpan": [144, 145], "count": 2,
+        "validOccurrences": [{"ordinal": 0, "format": "v1", "span": [145, 155]}],
+        "failure": {"format": "v6", "envelope": {"versionWord": V6_WORD, "groupId": V6_GROUP},
+                    "field": "envelope", "offset": 155},
+    },
+    "mixed-v5-dto-refusal": {
+        "kind": "dto", "code": "orchard-flags", "ordinal": 1,
+        "headerSpan": [0, 144], "countSpan": [144, 145], "count": 2,
+        "validOccurrences": [{"ordinal": 0, "format": "v1", "span": [145, 155]}],
+        "failure": {"format": "v5", "envelope": {"versionWord": V5_WORD, "groupId": V5_GROUP},
+                    "field": "orchardFlags", "offset": 1000, "raw": "80"},
+    },
+    "mixed-nested-noncanonical-compact": {
+        "kind": "source", "code": "noncanonical-compact", "ordinal": 0,
+        "headerSpan": [0, 144], "countSpan": [144, 145], "count": 1, "validOccurrences": [],
+        "failure": {"format": "v1", "field": "transparentInputCount", "offset": 149, "raw": "fd0000"},
+    },
+}
+NEGATIVE_RAW_SHA256 = {
+    "mixed-late-malformed-refusal": "c2df998491942e8c7d85d28d7622313a30319df900476b7d407d95944211a049",
+    "mixed-v6-refusal": "f0b465ab0d50823a1483294071097478c8e6c42ed9dfd365efef15963287e24e",
+    "mixed-v5-dto-refusal": "526bc90a4ebc4b3fd6d9d50dcfe7881d6904bb1ed33c15bce5ee0a4cf452292c",
+    "mixed-nested-noncanonical-compact": "ec780ca184475ea432755bc65e901e0d35f623652b732d0e7c08e8b8c8267fcc",
+}
+NONCANONICAL_COMPACT_BLOCK = bytes.fromhex(
+    "04000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+    "4433221188776655000102030405060708090a0b0c0d0e0f101112131415161718"
+    "191a1b1c1d1e1f03a1b2c30101000000fd00000000000000")
+LEADING_ZERO_FINGERPRINT_BLOCK = bytes.fromhex(
+    "04000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+    "4433221188776655000102030405060708090a0b0c0d0e0f101112131415161718"
+    "191a1b1c1d1e1f03a1b2c30101000000000091000000")
 
 
 def _compact(value: int) -> bytes:
@@ -118,6 +167,12 @@ def _case(identifier: str, raw: bytes, formats: list[str], *, parent: str | None
             "rawSha256": hashlib.sha256(raw).hexdigest()}
 
 
+def _negative_failure(identifier: str, runtime: list[object]) -> Json:
+    witness = NEGATIVE_WITNESSES[identifier]
+    return {"reference": [witness["kind"], witness["code"]], "runtime": runtime, "prehash": True,
+            "ordinal": witness["ordinal"], "witness": witness}
+
+
 def cases() -> list[Json]:
     v1, effective, v3, v4 = _v1(1), _effective_v2(5, 2), _v3(3, 4), _v4(5, 6)
     v5a, v5b, repeated = _v5_empty(7), _orchard_action(8, 9, 3), _v5_empty(7)
@@ -139,14 +194,22 @@ def cases() -> list[Json]:
         _case("mixed-offset-exact", all_formats, ["v1", "effective-v2", "v3", "v4", "v5"], offset=True,
               backing_suffix=b"\xde\xad", semantic={"start": len(PREFIX_BYTES), "exact": True, "backingTrailingBytes": 2}),
         _case("mixed-trailing-refusal", _block([v1]) + b"\xa5", ["v1"], failure={"reference": ["source", "trailing-bytes"], "runtime": ["projection", "wire"]}),
-        _case("mixed-late-malformed-refusal", malformed, ["v1", "v5"], failure={"reference": ["source", "truncated"], "runtime": ["projection", "wire"], "prehash": True}),
-        _case("mixed-v6-refusal", v6, ["v1", "v6"], failure={"reference": ["source", "unsupported-v6"], "runtime": ["projection", "wire"], "prehash": True}),
-        _case("mixed-v5-dto-refusal", _block([v1, _orchard_action(30, 31, 0x80)]), ["v1", "v5"], failure={"reference": ["dto", "orchard-flags"], "runtime": ["projection", "v5Admission", 1], "prehash": True}),
-        {"id": "mixed-output-ordinal-refusal", "modelOnly": True, "expected": {"runtime": ["projection", "outputOrdinalRange", 0], "reason": "u32 output ordinal cannot be materialized in bounded fixture memory"}},
+        _case("mixed-late-malformed-refusal", malformed, ["v1", "v5"], failure=_negative_failure("mixed-late-malformed-refusal", ["projection", "wire"])),
+        _case("mixed-v6-refusal", v6, ["v1", "v6"], failure=_negative_failure("mixed-v6-refusal", ["projection", "wire"])),
+        _case("mixed-v5-dto-refusal", _block([v1, _orchard_action(30, 31, 0x80)]), ["v1", "v5"],
+              failure=_negative_failure("mixed-v5-dto-refusal", ["projection", "v5Admission", 1])),
+        {"id": "mixed-output-ordinal-refusal", "modelOnly": True,
+         "expected": {"runtime": ["projection", "outputOrdinalRange", 0],
+                      "reason": "u32 output ordinal cannot be materialized in bounded fixture memory"}},
         _case("mixed-auth-only-change-before", auth_before, ["v1", "v5"], semantic={"pair": "mixed-auth-only-change-after", "authorizationOnly": True, "effectTag": 19, "authorizationTag": 20}),
         _case("mixed-auth-only-change-after", auth_after, ["v1", "v5"], semantic={"pair": "mixed-auth-only-change-before", "authorizationOnly": True, "effectTag": 19, "authorizationTag": 21}),
         _case("mixed-parent-context-old", all_formats, ["v1", "effective-v2", "v3", "v4", "v5"], parent=PARENT_OLD, semantic={"pair": "mixed-parent-context-new", "parentRole": "old"}),
         _case("mixed-parent-context-new", all_formats, ["v1", "effective-v2", "v3", "v4", "v5"], parent=PARENT_NEW, semantic={"pair": "mixed-parent-context-old", "parentRole": "new"}),
+        _case("mixed-nested-noncanonical-compact", NONCANONICAL_COMPACT_BLOCK, ["v1"],
+              failure=_negative_failure("mixed-nested-noncanonical-compact", ["projection", "wire"])),
+        _case("mixed-fingerprint-leading-zero", LEADING_ZERO_FINGERPRINT_BLOCK, ["v1"],
+              semantic={"leadingZeroFingerprint": True, "nonpalindromicRawBytes": True,
+                        "nonpalindromicRoleOutputs": True}),
     ]
     for row in rows:
         anchor = EXPECTED_ANCHORS.get(row["id"])
@@ -174,8 +237,8 @@ def native_overlap_cases(root: Path) -> list[Json]:
              "rawSha256": hashlib.sha256(raw).hexdigest()}]
 
 
-def validate_cases(rows: list[Json]) -> None:
-    """Individually check fixture semantics instead of relying on case count alone."""
+def validate_cases(rows: list[Json]) -> dict[str, Json]:
+    """Individually check fixture semantics and return independent negative witnesses."""
     by_id = {row["id"]: row for row in rows}
     if tuple(row["id"] for row in rows) != CASE_IDS or len(by_id) != len(rows):
         raise ValueError("mixed fixture identity set/order differs")
@@ -197,3 +260,55 @@ def validate_cases(rows: list[Json]) -> None:
     old, new = by_id["mixed-parent-context-old"], by_id["mixed-parent-context-new"]
     if old["request"]["sourceHex"] != new["request"]["sourceHex"] or old["request"]["parentHistoryRoot"] == new["request"]["parentHistoryRoot"]:
         raise ValueError("parent-context fixture does not preserve candidate/change parent")
+    if set(NEGATIVE_WITNESSES) != {
+        "mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal",
+        "mixed-nested-noncanonical-compact",
+    }:
+        raise ValueError("reviewed negative witness inventory differs")
+    witnesses = {identifier: validate_negative_case(by_id[identifier]) for identifier in NEGATIVE_WITNESSES}
+    leading = by_id["mixed-fingerprint-leading-zero"]
+    if (leading["expected"]["anchors"]["rawSha256"][:2] != "00"
+            or leading["expected"]["anchors"]["headerHash"] == leading["expected"]["anchors"]["rawSha256"]):
+        raise ValueError("leading-zero raw fingerprint fixture changed")
+    return witnesses
+
+
+def validate_negative_case(case: Json) -> Json:
+    """Bind a reviewed executable negative to its independent failure witness."""
+    identifier = case.get("id")
+    if identifier not in NEGATIVE_WITNESSES:
+        raise ValueError("not a reviewed mixed negative")
+    request = case.get("request")
+    if not isinstance(request, dict):
+        raise ValueError(f"{identifier}: request is absent")
+    try:
+        source = bytes.fromhex(request["sourceHex"])
+        start, limit = request["start"], request["limit"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{identifier}: source request is malformed") from error
+    if type(start) is not int or type(limit) is not int or not 0 <= start <= limit <= len(source):
+        raise ValueError(f"{identifier}: source interval is malformed")
+    expected_hash, expected = NEGATIVE_RAW_SHA256[identifier], NEGATIVE_WITNESSES[identifier]
+    import mixed_block_reference as reference
+    try:
+        observed = reference.refusal_witness(request)
+    except (ValueError, reference.ReferenceError) as error:
+        raise ValueError(f"{identifier}: original bytes do not refuse at the reviewed occurrence") from error
+    if (observed["headerSpan"] != expected["headerSpan"] or observed["countSpan"] != expected["countSpan"]
+            or observed["count"] != expected["count"]):
+        raise ValueError(f"{identifier}: header/count framing differs")
+    if observed["validOccurrences"] != expected["validOccurrences"]:
+        raise ValueError(f"{identifier}: valid prefix differs")
+    if observed["ordinal"] != expected["ordinal"]:
+        raise ValueError(f"{identifier}: failing ordinal differs")
+    if (observed["kind"], observed["code"], observed["failure"]) != (
+            expected["kind"], expected["code"], expected["failure"]):
+        raise ValueError(f"{identifier}: failed field or classification differs")
+    if hashlib.sha256(source[start:limit]).hexdigest() != expected_hash:
+        raise ValueError(f"{identifier}: original SHA-256 anchor differs")
+    if case.get("rawSha256") != expected_hash:
+        raise ValueError(f"{identifier}: candidate raw SHA-256 is not the reviewed anchor")
+    failure = case.get("expected", {}).get("failure")
+    if not isinstance(failure, dict) or failure.get("witness") != expected:
+        raise ValueError(f"{identifier}: frozen witness metadata differs")
+    return observed

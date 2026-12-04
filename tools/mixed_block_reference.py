@@ -24,9 +24,37 @@ AUTH_PERSONALIZATION, COMMITMENT_PERSONALIZATION = b"ZcashAuthDatHash", b"ZcashB
 
 class ReferenceError(ValueError):
     """Stable source/request refusal; no result or primitive trace is fabricated."""
-    def __init__(self, kind: str, code: str, detail: str | None = None) -> None:
-        self.kind, self.code = kind, code
+    def __init__(self, kind: str, code: str, detail: str | None = None, *,
+                 ordinal: int | None = None, witness: Json | None = None) -> None:
+        self.kind, self.code, self.ordinal, self.witness = kind, code, ordinal, witness
         super().__init__(detail or f"{kind}:{code}")
+
+
+@dataclass
+class _ParsedTransaction:
+    ordinal: int
+    format: str
+    start: int
+    stop: int
+    dto: Json
+    amounts: list[Json]
+    v5: zip244_reference.V5Transaction | None
+
+
+@dataclass
+class _SourcePlan:
+    identifier: str
+    job: int
+    source: bytes
+    start: int
+    limit: int
+    parent: bytes | None
+    header_stop: int
+    header_fields: Json
+    count_start: int
+    count_stop: int
+    count: int
+    parsed: list[_ParsedTransaction]
 
 
 @dataclass
@@ -56,7 +84,7 @@ class _Reader:
     def count(self, label: str, minimum_width: int) -> tuple[int, int, int]:
         count, start, stop = self.compact(label)
         if count > (self.limit - self.at) // minimum_width:
-            raise ReferenceError("source", "count-overflow", f"{label} count cannot fit")
+            raise ReferenceError("source", "truncated", f"{label} count cannot fit")
         return count, start, stop
 
 
@@ -183,13 +211,7 @@ def _parse_old(source: bytes, start: int, limit: int) -> tuple[str, int, Json, l
                                      spends=spends, commitments=commitments), amounts
 
 
-def _parse_v5(source: bytes, start: int, limit: int) -> tuple[int, Json]:
-    try:
-        tx = zip244_reference.parse(source, start, limit)
-    except zip244_reference.ReferenceError as error:
-        raise ReferenceError(error.kind, error.code, str(error)) from error
-    if tx.orchard_flags is not None and tx.orchard_flags[0] & ~0x03:
-        raise ReferenceError("dto", "orchard-flags")
+def _v5_dto(tx: zip244_reference.V5Transaction) -> Json:
     inputs = [{"prevHash": _display(row.outpoint[:32]), "index": int.from_bytes(row.outpoint[32:], "little"),
                "sequence": int.from_bytes(row.sequence, "little"), "scriptSig": row.script_sig.hex()} for row in tx.inputs]
     outputs = [{"value": int.from_bytes(row.value, "little", signed=True), "scriptPubKey": row.script_pub_key.hex()}
@@ -205,13 +227,63 @@ def _parse_v5(source: bytes, start: int, limit: int) -> tuple[int, Json]:
                    "actions": [{"nullifier": _display(row.nullifier), "commitment": _display(row.cmx)} for row in tx.orchard_actions],
                    "proofLength": len(tx.orchard_proof)}
     balance = 0 if tx.sapling_value_balance is None else int.from_bytes(tx.sapling_value_balance, "little", signed=True)
-    return tx.stop, _dto(version=5, overwintered=True, group=V5_GROUP, expiry=int.from_bytes(tx.expiry_height, "little"),
-                         size=tx.stop-start, lock=int.from_bytes(tx.lock_time, "little"), inputs=inputs, outputs=outputs,
-                         joinsplits=[], balance=balance, spends=spends, commitments=[_display(x.cmu) for x in tx.sapling_outputs],
-                         branch=int.from_bytes(tx.branch, "little"), orchard=orchard)
+    return _dto(version=5, overwintered=True, group=V5_GROUP, expiry=int.from_bytes(tx.expiry_height, "little"),
+                size=tx.stop-tx.start, lock=int.from_bytes(tx.lock_time, "little"), inputs=inputs, outputs=outputs,
+                joinsplits=[], balance=balance, spends=spends, commitments=[_display(x.cmu) for x in tx.sapling_outputs],
+                branch=int.from_bytes(tx.branch, "little"), orchard=orchard)
 
 
-def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json, list[Json]]:
+def _v5_fixed_fields(source: bytes, start: int, limit: int) -> None:
+    for field, relative in (("consensus branch", 8), ("lock time", 12), ("expiry height", 16)):
+        at = start + relative
+        if at > limit - 4:
+            raise ReferenceError("source", "truncated", f"truncated V5 {field}")
+
+
+def _parse_v5(source: bytes, start: int, limit: int) -> tuple[int, Json, zip244_reference.V5Transaction]:
+    try:
+        tx = zip244_reference.parse(source, start, limit)
+    except zip244_reference.ReferenceError as error:
+        code = "truncated" if error.kind == "source" and error.code == "count-overflow" else error.code
+        raise ReferenceError(error.kind, code, str(error)) from error
+    return tx.stop, _v5_dto(tx), tx
+
+
+def _orchard_flags_offset(source: bytes, tx: zip244_reference.V5Transaction) -> int:
+    """Rewalk a parsed V5 prefix solely to identify the admitted flag byte."""
+    reader = _Reader(source, tx.start + 20, tx.stop)
+    reader.compact("transparent input")
+    for input_ in tx.inputs:
+        reader.take(36, "transparent input outpoint")
+        _, _, _ = reader.compact("transparent input script")
+        reader.take(len(input_.script_sig), "transparent input script")
+        reader.take(4, "transparent input sequence")
+    reader.compact("transparent output")
+    for output in tx.outputs:
+        reader.take(len(output.wire), "transparent output")
+    reader.compact("Sapling spend")
+    reader.take(96 * len(tx.sapling_spends), "Sapling spends")
+    reader.compact("Sapling output")
+    reader.take(756 * len(tx.sapling_outputs), "Sapling outputs")
+    if tx.sapling_spends or tx.sapling_outputs:
+        reader.take(8, "Sapling value balance")
+        if tx.sapling_spends:
+            reader.take(32, "Sapling anchor")
+        reader.take(192 * len(tx.sapling_spends), "Sapling spend proofs")
+        reader.take(64 * len(tx.sapling_spends), "Sapling spend signatures")
+        reader.take(192 * len(tx.sapling_outputs), "Sapling output proofs")
+        reader.take(64, "Sapling binding signature")
+    reader.compact("Orchard action")
+    reader.take(820 * len(tx.orchard_actions), "Orchard actions")
+    return reader.at
+
+
+def _admit_v5(tx: zip244_reference.V5Transaction) -> None:
+    if tx.orchard_flags is not None and tx.orchard_flags[0] & ~0x03:
+        raise ReferenceError("dto", "orchard-flags")
+
+
+def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json, list[Json], zip244_reference.V5Transaction | None]:
     if start > limit - 4:
         raise ReferenceError("source", "truncated")
     word = int.from_bytes(source[start:start+4], "little")
@@ -220,9 +292,15 @@ def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json,
             raise ReferenceError("source", "truncated")
         if int.from_bytes(source[start+4:start+8], "little") != V5_GROUP:
             raise ReferenceError("source", "unsupported-version")
-        stop, dto = _parse_v5(source, start, limit)
-        return "v5", stop, dto, []
-    return _parse_old(source, start, limit)
+        _v5_fixed_fields(source, start, limit)
+        stop, dto, tx = _parse_v5(source, start, limit)
+        return "v5", stop, dto, [], tx
+    if word == V6_WORD:
+        if start > limit - 8:
+            raise ReferenceError("source", "truncated")
+        raise ReferenceError("source", "unsupported-v6")
+    format_, stop, dto, amounts = _parse_old(source, start, limit)
+    return format_, stop, dto, amounts, None
 
 
 def _header(source: bytes, start: int, limit: int) -> tuple[int, Json]:
@@ -360,51 +438,158 @@ def _primitive_events(source: bytes, block: bytes, header: bytes, job: int, occu
     return events
 
 
-def evaluate(request: dict) -> Json:
-    """Return the agreed source-bound observation record or raise ``ReferenceError``.
+def _format_and_envelope(source: bytes, start: int, limit: int) -> tuple[str, Json | None]:
+    if start > limit - 4:
+        return "unknown", None
+    word = int.from_bytes(source[start:start+4], "little")
+    group = (int.from_bytes(source[start+4:start+8], "little")
+             if start <= limit - 8 else None)
+    if word == V5_WORD:
+        return "v5", None if group is None else {"versionWord": word, "groupId": group}
+    if word == V6_WORD:
+        return "v6", None if group is None else {"versionWord": word, "groupId": group}
+    if word & (1 << 31):
+        if (word, group) == (V3_WORD, V3_GROUP):
+            return "v3", {"versionWord": word, "groupId": group}
+        if (word, group) == (V4_WORD, V4_GROUP):
+            return "v4", {"versionWord": word, "groupId": group}
+        return "unsupported", None if group is None else {"versionWord": word, "groupId": group}
+    return ("v1" if word == 1 else "effective-v2"), None
 
-    All framing and V5 DTO checks happen before the first call to any hash helper.
-    ``parentHistoryRoot`` only enables a structural parent-combination observation;
-    it is not an admission claim.
-    """
+
+def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
+                  tx: zip244_reference.V5Transaction | None = None) -> Json:
+    format_, envelope = _format_and_envelope(source, start, limit)
+    if error.kind == "dto" and error.code == "orchard-flags":
+        assert tx is not None and tx.orchard_flags is not None
+        return {"format": format_, "envelope": envelope, "field": "orchardFlags",
+                "offset": _orchard_flags_offset(source, tx), "raw": tx.orchard_flags.hex()}
+    if format_ == "v5" and error.kind == "source" and error.code == "truncated":
+        for field, relative in (("consensusBranchId", 8), ("lockTime", 12), ("expiryHeight", 16)):
+            offset = start + relative
+            available = max(0, limit - offset)
+            if available < 4:
+                return {"format": format_, "envelope": envelope, "field": field, "offset": offset,
+                        "available": available, "required": 4}
+    if format_ == "v6" and error.kind == "source" and error.code == "unsupported-v6":
+        return {"format": format_, "envelope": envelope, "field": "envelope", "offset": start}
+    if format_ == "v1" and error.kind == "source" and error.code == "noncanonical-compact":
+        offset = start + 4
+        return {"format": format_, "field": "transparentInputCount", "offset": offset,
+                "raw": source[offset:min(limit, offset + 3)].hex()}
+    site: Json = {"format": format_, "field": "transaction", "offset": start}
+    if envelope is not None:
+        site["envelope"] = envelope
+    return site
+
+
+def _occurrence_failure(plan: _SourcePlan, ordinal: int, start: int, error: ReferenceError,
+                        tx: zip244_reference.V5Transaction | None = None,
+                        prefix: list[_ParsedTransaction] | None = None) -> ReferenceError:
+    witness = {
+        "kind": error.kind, "code": error.code, "ordinal": ordinal,
+        "headerSpan": [plan.start, plan.header_stop], "countSpan": [plan.count_start, plan.count_stop],
+        "count": plan.count,
+        "validOccurrences": [{"ordinal": item.ordinal, "format": item.format, "span": [item.start, item.stop]}
+                             for item in (plan.parsed if prefix is None else prefix)],
+        "failure": _failure_site(plan.source, start, plan.limit, error, tx),
+    }
+    return ReferenceError(error.kind, error.code, str(error), ordinal=ordinal, witness=witness)
+
+
+def _plan(request: dict) -> _SourcePlan:
     identifier, job, source, start, limit, parent = _request(request)
     header_stop, header_fields = _header(source, start, limit)
     counter = _Reader(source, header_stop, limit)
     count, count_start, count_stop = counter.count("block transaction", 4)
-    parsed, at = [], count_stop
+    plan = _SourcePlan(identifier, job, source, start, limit, parent, header_stop, header_fields,
+                       count_start, count_stop, count, [])
+    at = count_stop
     for ordinal in range(count):
         tx_start = at
-        format_, at, dto, amounts = _transaction(source, at, limit)
-        parsed.append((ordinal, format_, tx_start, at, dto, amounts))
+        try:
+            format_, at, dto, amounts, v5 = _transaction(source, at, limit)
+        except ReferenceError as error:
+            raise _occurrence_failure(plan, ordinal, tx_start, error) from error
+        plan.parsed.append(_ParsedTransaction(ordinal, format_, tx_start, at, dto, amounts, v5))
     if at != limit:
         raise ReferenceError("source", "trailing-bytes")
-    if not parsed:
+    if not plan.parsed:
         raise ReferenceError("authorization", "empty-leaves")
-    block, header, txids, auths, occurrences, transactions, raw_fields = source[start:limit], source[start:header_stop], [], [], [], [], []
-    # Exact framing succeeded: now construct every digest role from its original occurrence.
-    for ordinal, format_, tx_start, tx_stop, dto, amounts in parsed:
-        if format_ == "v5":
-            native = zip244_reference.parse(source, tx_start, tx_stop)
-            txid = bytes.fromhex(zip244_reference.txid_tree(native)["digest"])
-            auth = bytes.fromhex(zip244_reference.authorization_tree(native)["digest"])
-            dto["hash"], dto["authDigest"] = _display(txid), _display(auth)
+    for item in plan.parsed:
+        if item.v5 is None:
+            continue
+        try:
+            _admit_v5(item.v5)
+        except ReferenceError as error:
+            raise _occurrence_failure(plan, item.ordinal, item.start, error, item.v5,
+                                      plan.parsed[:item.ordinal]) from error
+    return plan
+
+
+def refusal_witness(request: dict) -> Json:
+    """Return an occurrence-attributed original-byte refusal witness without hashing."""
+    try:
+        _plan(request)
+    except ReferenceError as error:
+        if error.ordinal is None or error.witness is None:
+            raise ValueError("request does not refuse at a transaction occurrence") from error
+        return error.witness
+    raise ValueError("request did not refuse")
+
+
+def evaluate(request: dict) -> Json:
+    """Return the agreed source-bound observation record or raise ``ReferenceError``.
+
+    Complete source framing and all DTO admission checks happen before the first
+    call to any hash helper. ``parentHistoryRoot`` only enables a structural
+    parent-combination observation; it is not an admission claim.
+    """
+    plan = _plan(request)
+    source, start, limit, parent = plan.source, plan.start, plan.limit, plan.parent
+    block, header, txids, auths, occurrences, transactions, raw_fields = (
+        source[start:limit], source[start:plan.header_stop], [], [], [], [], [])
+    # Exact framing and DTO admission succeeded: now construct every digest role.
+    for item in plan.parsed:
+        if item.v5 is not None:
+            txid = bytes.fromhex(zip244_reference.txid_tree(item.v5)["digest"])
+            auth = bytes.fromhex(zip244_reference.authorization_tree(item.v5)["digest"])
+            item.dto["hash"], item.dto["authDigest"] = _display(txid), _display(auth)
         else:
-            txid, auth = _sha256d(source[tx_start:tx_stop]), PRE_V5_AUTHORIZATION_LEAF
-            dto["hash"] = _display(txid)
-        txids.append(txid); auths.append(auth); transactions.append(dto)
-        occurrences.append({"ordinal": ordinal, "format": format_, "span": [tx_start, tx_stop], "txid": _display(txid),
-                            "authorizationLeaf": _display(auth)})
-        raw_fields.append({"ordinal": ordinal, "rawVersionWord": int.from_bytes(source[tx_start:tx_start+4], "little"), "sproutAmounts": amounts})
+            txid, auth = _sha256d(source[item.start:item.stop]), PRE_V5_AUTHORIZATION_LEAF
+            item.dto["hash"] = _display(txid)
+        txids.append(txid); auths.append(auth); transactions.append(item.dto)
+        occurrences.append({"ordinal": item.ordinal, "format": item.format, "span": [item.start, item.stop],
+                            "txid": _display(txid), "authorizationLeaf": _display(auth)})
+        raw_fields.append({"ordinal": item.ordinal,
+                           "rawVersionWord": int.from_bytes(source[item.start:item.start+4], "little"),
+                           "sproutAmounts": item.amounts})
     transaction_root, mutated, tx_parents = _transaction_tree(txids)
     authorization_root, padded_auths, auth_parents = _authorization_tree(auths)
     combined = None
     if parent is not None:
         message = parent + authorization_root + ZERO32
-        combined = {"parentHistoryRoot": _display(parent), "authorizationRoot": _display(authorization_root), "terminator": ZERO32.hex(), "personalization": COMMITMENT_PERSONALIZATION.decode(), "input": message.hex(), "digest": _display(_blake(COMMITMENT_PERSONALIZATION, message))}
-    header_fields["hash"] = _display(_sha256d(header))
-    block_dto = {"rawSha256": hashlib.sha256(block).hexdigest(), **header_fields, "rawSize": len(block), "transactions": transactions}
-    events = _primitive_events(source, block, header, job, occurrences, txids, tx_parents, auth_parents, combined)
-    return {"id": identifier, "job": job, "block": block_dto, "span": [start, limit], "headerSpan": [start, header_stop], "countSpan": [count_start, count_stop], "occurrences": occurrences, "transactionRoot": _display(transaction_root), "authorizationRoot": _display(authorization_root), "legacyTailMutated": mutated, "duplicateTxids": len(set(txids)) != len(txids), "combinedCommitment": None if combined is None else combined["digest"], "referenceLayers": {"fingerprint": {"algorithm": "sha256", "input": block.hex(), "digest": hashlib.sha256(block).hexdigest()}, "headerIdentity": {"algorithm": "sha256d", "input": header.hex(), "digest": _display(_sha256d(header))}, "rawTransactionFields": raw_fields, "transactionMerkle": {"leaves": [_display(x) for x in txids], "parents": tx_parents}, "authorizationTree": {"leaves": [_display(x) for x in auths], "paddedLeaves": [_display(x) for x in padded_auths], "parents": auth_parents}, "combinedCommitment": combined, "primitiveRequests": events}}
+        combined = {"parentHistoryRoot": _display(parent), "authorizationRoot": _display(authorization_root),
+                    "terminator": ZERO32.hex(), "personalization": COMMITMENT_PERSONALIZATION.decode(),
+                    "input": message.hex(), "digest": _display(_blake(COMMITMENT_PERSONALIZATION, message))}
+    plan.header_fields["hash"] = _display(_sha256d(header))
+    block_dto = {"rawSha256": hashlib.sha256(block).hexdigest(), **plan.header_fields, "rawSize": len(block),
+                 "transactions": transactions}
+    events = _primitive_events(source, block, header, plan.job, occurrences, txids, tx_parents, auth_parents, combined)
+    return {"id": plan.identifier, "job": plan.job, "block": block_dto, "span": [start, limit],
+            "headerSpan": [start, plan.header_stop], "countSpan": [plan.count_start, plan.count_stop],
+            "occurrences": occurrences, "transactionRoot": _display(transaction_root),
+            "authorizationRoot": _display(authorization_root), "legacyTailMutated": mutated,
+            "duplicateTxids": len(set(txids)) != len(txids),
+            "combinedCommitment": None if combined is None else combined["digest"],
+            "referenceLayers": {
+                "fingerprint": {"algorithm": "sha256", "input": block.hex(), "digest": hashlib.sha256(block).hexdigest()},
+                "headerIdentity": {"algorithm": "sha256d", "input": header.hex(), "digest": _display(_sha256d(header))},
+                "rawTransactionFields": raw_fields,
+                "transactionMerkle": {"leaves": [_display(x) for x in txids], "parents": tx_parents},
+                "authorizationTree": {"leaves": [_display(x) for x in auths],
+                                      "paddedLeaves": [_display(x) for x in padded_auths], "parents": auth_parents},
+                "combinedCommitment": combined, "primitiveRequests": events}}
 
 
 def primitive_requests(request: dict) -> list[Json]:

@@ -26,4 +26,29 @@ theorem exact_bytes_source_and_header
   have source := validateExact_success_source sha blake state cursor receivedAt receipts result accepted
   exact ⟨source, source.1.2.1, source.1.2.2.1, source.2.1⟩
 
+/-- The source-bound fingerprint uses raw SHA byte order, while the independent
+header identity retains the ordinary SHA256d `uint256` wire convention. -/
+theorem exact_bytes_fingerprint_and_header_identity
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Cursor) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
+    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    result.commitments.projection.block.rawSha256.toWireBytes =
+      Zcash.Validation.Historical.MixedBlockProjection.reversedDigestBytes (sha
+        (Zcash.Validation.Historical.BlockProjection.originalBlockBytes
+          result.commitments.projection.view)) ∧
+      result.commitments.projection.block.rawSha256.displayHex =
+        Zcash.Validation.Historical.MixedBlockProjection.rawDigestHex (sha
+          (Zcash.Validation.Historical.BlockProjection.originalBlockBytes
+            result.commitments.projection.view)) ∧
+        result.commitments.projection.block.hash.toWireBytes =
+          (sha (sha (Zcash.Validation.Historical.BlockProjection.originalHeaderBytes
+            result.commitments.projection.view.header)).val).val := by
+  have source := validateExact_success_source sha blake state cursor receivedAt receipts result accepted
+  have projectionSource := source.1.1.projection
+  obtain ⟨fingerprintWire, fingerprintDisplay⟩ := projectionSource.fingerprint_representation
+  refine ⟨fingerprintWire, fingerprintDisplay, ?_⟩
+  exact projectionSource.headerIdentity_wire
+
 end Downstream.MixedBlockCommitments

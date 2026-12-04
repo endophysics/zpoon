@@ -786,12 +786,24 @@ an admission witness with genuine unrelated receipts. Structural all-format
 mixtures, supplied-parent comparisons, and header-component negatives do
 not count as admission. See the [pure downstream example](../examples/downstream/MixedBlockCommitments.lean).
 
+The live continuation check uses one restored state in one compiled process:
+the poisoned combined receipt is rejected without installing a successor, the
+unchanged candidate then succeeds with its genuine receipts, and the next
+original block uses that installed state. Resetting to the original parent
+before the third request makes it fail at parent binding. Supplied-parent
+controls distinguish the restored state from the effective argument to
+preparation.
+
 The mixed staged probe caps the block at 2,000,000 bytes, backing input at
 2,100,000 bytes, and the authorization tree at 262,144 padded leaves. The
 primitive interfaces cap a message at 16 MiB and a serialized batch at 64 MiB.
 Those are resource boundaries, not consensus rules. The gate separately
 compares the full original-byte transcript and the pinned Zebra complete DTO
-and final roots on its typed shared domain. An exact-width wrong digest with
-an exact echo fails independent comparison, not reply association. Neither
-evidence source proves concrete primitive truth, parent-history construction,
-or accepted ancestry.
+and final roots on its typed shared domain. Original-byte refusal witnesses
+identify the valid prefix and the failing occurrence before primitive work.
+Every required SHA and BLAKE fault needs its own bound launch and targeted
+reply; an exact-width wrong digest with an exact echo fails independent
+comparison, not reply association. Each live poison challenges the consumer
+on the compiled observations and is counted separately from unittest
+regressions. These witnesses do not prove concrete primitive truth,
+parent-history construction, or accepted ancestry.
