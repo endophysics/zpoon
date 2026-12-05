@@ -452,6 +452,48 @@ SDK helper's empty-output fallback is not evidence of checked signing. Native
 comparator controls challenge digest values, source and context association,
 classification, and refusal boundaries separately from the Lean comparator.
 
+### V6 ZIP 229 transaction digests
+
+`v6-zip229-digests` compares the actual Lean construction, every staged
+BLAKE2b-256 preimage and result, and an independent `hashlib` reference from
+original V6 bytes. Native Zebra calls observe final digests in their typed
+domain. A narrower typed reader or a SINGLE guard in the observer is not a
+refusal from the raw grammar or the low-level production signing API.
+V5 keeps its original anchor-sensitive effect path; selected V6 does not
+enter the V1–V5 whole-block commitment executor.
+
+The pinned `zcash_primitives 0.31.0` has a fixed empty NU7 V6 header, TxID,
+and shielded signature hash. It has no applicable fixed V6 authorization or
+six-mode signing vectors. Those paths are qualified by independent computed
+comparisons, not relabeled upstream literals. `NU63-DIGEST-001` through
+`004` are local characterization vectors with a shared native hash backend,
+not independent signing expectations.
+
+Prepared signing checks actual selected and earlier computed DTOs before
+using the ordered resolution vector maintained by preparation. Six separate
+shielded use roles and external transparent Script-request identities are
+bound to original occurrences. The supplied header and unselected suffix
+are not authenticated, and historical parent-output and Script fidelity
+remain external. The genuine fixture lane includes a Sapling spend and the
+retained known-anchor proof-binding negative, not just digest invariance.
+An exact reply echo is association evidence, not proof of hash truth.
+
+From the project root, use a fresh `$RUN/zip229` and the configured original
+NU6.3 corpus under `$INPUTS/corpora/nu63`:
+
+```sh
+(cd lean && lake build historical_v5_digest_probe historical_v6_digest_probe \
+  Zcash.Validation.Historical.V6SignatureDigestProofs \
+  Zcash.Validation.Historical.V6PreparedSigningStagedProofs Zcash.Transaction.Digest.V6.Properties)
+cargo build --locked --offline --release -p zebra-oracle --bin zip229-zebra-observe --bin blake2b256-batch
+(cd crates/offline-native && cargo build --locked --offline --release --bin zip229-genuine-observe)
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip229" v6-zip229-digests \
+  --inputs "$INPUTS" \
+  --zebra-zip229 "${CARGO_TARGET_DIR:-target}/release/zip229-zebra-observe" \
+  --zip229-genuine "${CARGO_TARGET_DIR:-crates/offline-native/target}/release/zip229-genuine-observe" \
+  --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
+```
+
 ### Pre-V5 transaction identity and transaction Merkle root
 
 `historical-legacy-identity` is a focused component lane over original

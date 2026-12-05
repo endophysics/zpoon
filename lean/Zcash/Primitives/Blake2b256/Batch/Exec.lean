@@ -6,7 +6,7 @@ namespace Zcash.Primitives.Blake2b256.Batch
 or zero for a no-input context. -/
 def request (job occurrence index : Nat) (stage : Stage)
     (personalization : Personalization) (input : ByteArray) : Request :=
-  ⟨job, occurrence, stage, index, personalization, input, none⟩
+  { job, occurrence, stage, index, personalization, input }
 
 /-- Component and final messages of one signature digest share its selected
 transparent input index (or zero for the no-input target). -/

@@ -14,11 +14,12 @@ structure Scope where
   occurrence : Nat
   index : Nat
   signingRequest : Option Nat
+  version : Option Nat := none
   deriving DecidableEq
 
 def Scope.request (scope : Scope) (stage : Stage) (person : Personalization)
     (input : ByteArray) : Request :=
-  ⟨scope.job, scope.occurrence, stage, scope.index, person, input, scope.signingRequest⟩
+  ⟨scope.job, scope.occurrence, stage, scope.index, person, input, scope.signingRequest, scope.version⟩
 
 /-- An evaluated child keeps the name of its originating node. Incomplete
 parents retain their ordered child locations, not caller-provided digest slots. -/

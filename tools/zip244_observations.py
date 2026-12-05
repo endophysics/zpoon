@@ -124,18 +124,18 @@ class Lane:
 
 
 def reconcile_plan(generated: tuple[Binding, ...], lean_lanes: Iterable[Lane], native_lane: Lane,
-                   applicability: dict[str, bool]) -> None:
+                   applicability: dict[str, bool], *, label: str = "ZIP244") -> None:
     """Keep the original job, ordinal, context, and source hash in every lane."""
     by_id = {entry.case: entry for entry in generated}
-    require(len(by_id) == len(generated), "ZIP244 generated identities are not unique across source lanes")
-    require(by_id.keys() == applicability.keys(), "ZIP244 native eligibility does not cover all generated identities")
+    require(len(by_id) == len(generated), f"{label} generated identities are not unique across source lanes")
+    require(by_id.keys() == applicability.keys(), f"{label} native eligibility does not cover all generated identities")
     lean = [entry for lane in lean_lanes for entry in lane.applicable]
     require(len(lean) == len(generated) and {entry.case: entry for entry in lean} == by_id,
-            "ZIP244 generated-to-Lean request bindings differ")
+            f"{label} generated-to-Lean request bindings differ")
     expected_native = {key: replace(by_id[key], provider=native_lane.provider)
                        for key, eligible in applicability.items() if eligible}
     require({entry.case: entry for entry in native_lane.applicable} == expected_native,
-            "ZIP244 generated-to-native request bindings or eligibility differ")
+            f"{label} generated-to-native request bindings or eligibility differ")
 
 
 class ObservationProgress:

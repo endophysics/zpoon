@@ -71,3 +71,16 @@ from the selected occurrence. Even byte-identical transactions retain distinct
 indices for the two external roles; the example does not compute V6
 transaction IDs or authorization digests.
 Run `lake build V6OriginalBytes`.
+
+## ZIP 229 V6 transaction digests
+
+[`Zip229.lean`](Zip229.lean) starts at an original block index and derives a
+historical record with independently computed V6 identity and authorization
+roles. Its signing consumers take the ordered vector from preparation,
+including an output created by an earlier source-checked V6 occurrence.
+Orchard and Ironwood authorization spans are selected separately.
+
+The example takes hash interpretations, a supplied parent and block DTO, and
+external Script-request fidelity where applicable. It neither verifies the
+signatures nor authenticates the header or other unselected block suffix.
+Run `lake build Zip229`.

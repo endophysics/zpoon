@@ -1,5 +1,16 @@
 # Changelog
 
+## ZIP 229 V6 transaction digests
+
+- Compute separate TxID, authorization, and checked signing digests from
+  selected original V6 bytes. Ironwood remains independent of Orchard, and
+  each present shielded anchor contributes only to authorization.
+- Derive the selected historical record and signing context from the original
+  occurrence and checked earlier records, including V6 predecessors. Keep
+  Script and parent-history fidelity external.
+- Add the `v6-zip229-digests` qualification gate. V5 digest semantics and the
+  V1–V5 whole-block commitment boundary are unchanged.
+
 ## Overwinter V3 signature digests
 
 - Compute ZIP 143 digests from exact V3 bytes and explicit signing context.

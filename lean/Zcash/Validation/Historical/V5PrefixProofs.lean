@@ -33,7 +33,7 @@ private theorem projectLegacyPredecessor_success (sha : LegacyHash) (ordinal : N
     | v6 _ => exact False.elim domain
   · simp [projectLegacyPredecessor, bounded] at checked
 
-private theorem projectPredecessor_success {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
+theorem projectPredecessor_success {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
     {blockView : Zcash.Block.Supported.View} {block : Zcash.Primitives.Historical.Block}
     {index : Nat} {view : Supported.View} {tx : Transaction}
     (source : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ blockView ⟨raw, raw.size, raw.size⟩)

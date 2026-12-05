@@ -34,6 +34,10 @@ import Zcash.Transaction.Identity.PreV5.Spec
 import Zcash.Transaction.Identity.V5.Spec
 import Zcash.Transaction.AuthorizationCommitment.V5.Spec
 import Zcash.Transaction.Digest.V5.StagedSpec
+import Zcash.Transaction.Digest.V6.Fields
+import Zcash.Transaction.Identity.V6.Spec
+import Zcash.Transaction.AuthorizationCommitment.V6.Spec
+import Zcash.Transaction.SignatureDigest.V6.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline
@@ -71,6 +75,10 @@ import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionSpec
 import Zcash.Validation.Historical.V6ProjectionSpec
+import Zcash.Validation.Historical.V6ComputedProjectionSpec
+import Zcash.Validation.Historical.V6PrefixSpec
+import Zcash.Validation.Historical.V6PreparedContextSpec
+import Zcash.Validation.Historical.V6SignatureDigestSpec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec

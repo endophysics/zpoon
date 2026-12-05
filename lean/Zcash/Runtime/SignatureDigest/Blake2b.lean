@@ -45,6 +45,18 @@ def stageName : Stage → String
   | .v5SelectedInput => "v5SelectedInput"
   | .v5TransparentSignature => "v5TransparentSignature"
   | .v5Signature => "v5Signature"
+  | .v6SaplingSpendNoncompact => "v6SaplingSpendNoncompact"
+  | .v6Orchard => "v6Orchard"
+  | .v6IronwoodCompact => "v6IronwoodCompact"
+  | .v6IronwoodMemos => "v6IronwoodMemos"
+  | .v6IronwoodNoncompact => "v6IronwoodNoncompact"
+  | .v6Ironwood => "v6Ironwood"
+  | .v6TxId => "v6TxId"
+  | .v6AuthSapling => "v6AuthSapling"
+  | .v6AuthOrchard => "v6AuthOrchard"
+  | .v6AuthIronwood => "v6AuthIronwood"
+  | .v6Auth => "v6Auth"
+  | .v6Signature => "v6Signature"
   | .blockAuthParent => "blockAuthParent"
   | .blockCommitment => "blockCommitment"
 
@@ -85,6 +97,18 @@ def parseStage (name : String) : Except String Stage := do
     | "v5SelectedInput" => pure .v5SelectedInput
     | "v5TransparentSignature" => pure .v5TransparentSignature
     | "v5Signature" => pure .v5Signature
+    | "v6SaplingSpendNoncompact" => pure .v6SaplingSpendNoncompact
+    | "v6Orchard" => pure .v6Orchard
+    | "v6IronwoodCompact" => pure .v6IronwoodCompact
+    | "v6IronwoodMemos" => pure .v6IronwoodMemos
+    | "v6IronwoodNoncompact" => pure .v6IronwoodNoncompact
+    | "v6Ironwood" => pure .v6Ironwood
+    | "v6TxId" => pure .v6TxId
+    | "v6AuthSapling" => pure .v6AuthSapling
+    | "v6AuthOrchard" => pure .v6AuthOrchard
+    | "v6AuthIronwood" => pure .v6AuthIronwood
+    | "v6Auth" => pure .v6Auth
+    | "v6Signature" => pure .v6Signature
     | "blockAuthParent" => pure .blockAuthParent
     | "blockCommitment" => pure .blockCommitment
     | _ => throw "unknown BLAKE2b stage"
@@ -96,9 +120,12 @@ private def requestJson (request : Request) : Json :=
     ("stage", toJson (stageName request.stage)), ("index", toJson request.index),
     ("personalization", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.personalization.val)),
     ("input", toJson (Zcash.Runtime.LegacyIdentity.encodeHex request.input))]
-  Json.mkObj (match request.signingRequest with
+  let base := match request.signingRequest with
     | none => base
-    | some ordinal => ("request", toJson ordinal) :: base)
+    | some ordinal => ("request", toJson ordinal) :: base
+  Json.mkObj (match request.version with
+    | none => base
+    | some version => ("version", toJson version) :: base)
 
 private def decodePersonalization (json : Json) :
     Except String Zcash.Primitives.Blake2b256.Personalization := do
@@ -119,7 +146,10 @@ private def parseReply (value : Json) : Except String Reply := do
   let signingRequest ← match value.getObjVal? "request" with
     | .error _ => pure none
     | .ok ordinal => some <$> ordinal.getNat?
-  pure ⟨⟨job, occurrence, stage, index, personalization, input, signingRequest⟩, digest⟩
+  let version ← match value.getObjVal? "version" with
+    | .error _ => pure none
+    | .ok encoded => some <$> encoded.getNat?
+  pure ⟨⟨job, occurrence, stage, index, personalization, input, signingRequest, version⟩, digest⟩
 
 inductive TransportError where
   | processFailure
@@ -131,7 +161,8 @@ abbrev Transport := ExceptT TransportError IO
 
 private def requestInRange (request : Request) : Bool :=
   request.job < 2 ^ 64 && request.occurrence < 2 ^ 64 && request.index < 2 ^ 64 &&
-    (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64))
+    (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64)) &&
+    (match request.version with | none => true | some version => decide (version = 6))
 
 /-- One physical call records the exact request and returned JSON before any
 reply validation. Process and representation failures never become a digest. -/

@@ -40,6 +40,10 @@ path = "src/bin/mixed-block-zebra-observe.rs"
 name = "v6-zebra-observe"
 path = "src/bin/v6-zebra-observe.rs"
 
+[[bin]]
+name = "zip229-genuine-observe"
+path = "src/bin/zip229-genuine-observe.rs"
+
 [dependencies]
 bellman = "=0.15.0"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }

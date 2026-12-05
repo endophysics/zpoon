@@ -70,6 +70,10 @@ from historical_v6_bytes import (
     FAMILIES as V6_FAMILIES, GATE as V6_GATE, TARGET as V6_PROBE, ZEBRA_TARGET as V6_ZEBRA,
     input_identities as v6_inputs,
 )
+from historical_v6_digests import (
+    FAMILIES as ZIP229_FAMILIES, GATE as ZIP229_GATE, GENUINE as ZIP229_GENUINE, TARGET as ZIP229_PROBE,
+    input_identities as zip229_inputs,
+)
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -87,6 +91,7 @@ BYTE_COMPONENTS = {
     ZIP244_GATE: (ZIP244_PROBE, zip244_inputs),
     MIXED_GATE: (MIXED_PROBE, mixed_inputs),
     V6_GATE: (V6_PROBE, v6_inputs),
+    ZIP229_GATE: (ZIP229_PROBE, zip229_inputs),
     IDENTITY_GATE: (IDENTITY_PROBE, identity_inputs),
     ZIP143_GATE: (ZIP143_PROBE, zip143_inputs),
     ZIP243_GATE: (ZIP243_PROBE, zip243_inputs),
@@ -97,9 +102,10 @@ COMPONENT_BACKENDS = {
     ZIP243_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip243": "zip243-zebra-observe"},
     V5_GATE: {"zebra-v5": "v5-zebra-observe", "sha-backend": "sha256-batch"},
     ZIP244_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip244": "zip244-zebra-observe"},
+    ZIP229_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip229": "zip229-zebra-observe"},
     MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
-OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA}
+OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA, ZIP229_GATE: ZIP229_GENUINE}
 
 CONTROL_GATES = {
     "catalog-integrity": {"families": {"catalog-structural"}},
@@ -121,6 +127,7 @@ CONTROL_GATES = {
     ZIP244_GATE: {"families": ZIP244_FAMILIES},
     MIXED_GATE: {"families": MIXED_FAMILIES},
     V6_GATE: {"families": V6_FAMILIES},
+    ZIP229_GATE: {"families": ZIP229_FAMILIES},
     IDENTITY_GATE: {"families": IDENTITY_FAMILIES},
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
@@ -210,6 +217,16 @@ CONTROL_SCRIPTS = {
               "lean/Tests/WireV6Mutations.lean",
               "lean/Zcash/Runtime/WireV6/Probe.lean", "lean/Zcash/Runtime/Wire/Observation.lean",
               "crates/offline-native/Cargo.toml", "crates/offline-native/src/bin/v6-zebra-observe.rs"),
+    ZIP229_GATE: ("tools/historical_v6_digests.py", "tools/zip229_reference.py", "tools/zip229_cases.py",
+                  "tools/zip229_inventory.py", "tools/zip229_genuine.py", "tools/zip229_occurrence_controls.py",
+                  "tools/zip229_observation_controls.py", "tools/zip229_mutations.py",
+                  "tools/zip229_transport_controls.py", "tools/zip244_fault_backend.py", "tools/zip244_observations.py",
+                  "tools/v6_reference.py", "tools/v6_cases.py", "tools/historical_v5_digests.py",
+                  "crates/zebra-oracle/src/bin/zip229-zebra-observe.rs",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs",
+                  "crates/offline-native/src/bin/zip229-genuine-observe.rs",
+                  "lean/Zcash/Runtime/SignatureDigest/V6Probe.lean", "lean/Tests/Zip229Prepared.lean",
+                  "lean/Tests/Zip229Mutations.lean", "lean/Tests/WireV6Mutations.lean"),
     IDENTITY_GATE: ("tools/historical_legacy_identity.py", "tools/legacy_v1_block_cases.py",
                     "tools/legacy_identity_cases.py",
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
@@ -899,6 +916,10 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 targets.append(IDENTITY_PROBE)
             if ZIP244_GATE in group:
                 targets.append("Zcash.Validation.Historical.V5PreparedEndpointProofs")
+            if ZIP229_GATE in group:
+                targets.extend((ZIP244_PROBE, "Zcash.Validation.Historical.V6SignatureDigestProofs",
+                                "Zcash.Validation.Historical.V6PreparedSigningStagedProofs",
+                                "Zcash.Transaction.Digest.V6.Properties", "Zcash.Transaction.Digest.V6.StagedProofs"))
             gates.append((group, root / "lean", [lake, "build", *targets], probe))
         for gate, backends in COMPONENT_BACKENDS.items():
             if gate in control_scenarios:
@@ -1376,6 +1397,11 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--v6-probe", str(root / "lean/.lake/build/bin" / V6_PROBE),
                     "--v6-native", str(target_dir(root / "crates/offline-native") / "release" / V6_ZEBRA),
                     "--inputs", str(assets)]
+    if gate == ZIP229_GATE:
+        if assets is None:
+            raise FileNotFoundError(f"{ZIP229_GATE} requires the original configured NU6.3 corpus (--inputs)")
+        command += ["--zip229-genuine", str(target_dir(root / "crates/offline-native") / "release" / ZIP229_GENUINE),
+                    "--inputs", str(assets)]
     if gate == "historical-adversarial":
         if nu6_evidence is None or nu62_evidence is None or nu63_evidence is None or nu7_evidence is None:
             raise FileNotFoundError("historical adversarial qualification requires current NU6, NU6.2, NU6.3 and NU7 runs")
@@ -1414,6 +1440,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
             if gate == V5_GATE:
                 binaries.append(identity(lean_bin / IDENTITY_PROBE, executable=True))
+            elif gate == ZIP229_GATE:
+                binaries.append(identity(lean_bin / ZIP244_PROBE, executable=True))
             elif gate not in {ZIP244_GATE, *OFFLINE_NATIVE_COMPONENTS}:
                 if assets is None:
                     raise FileNotFoundError(f"{gate} requires --inputs")
@@ -1494,7 +1522,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
     row["scenarios"] = scenario_counts
     if receipt is not None:
         detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
-        if gate == ZIP244_GATE and details.get("progress") is not None:
+        if gate in {ZIP244_GATE, ZIP229_GATE} and details.get("progress") is not None:
             progress = details["progress"]
             detail["progress"] = {**{key: progress[key] for key in ("phase", "lastEstablished", "generatedCount")},
                                   "lanes": {label: lane["counts"] for label, lane in progress["lanes"].items()}}

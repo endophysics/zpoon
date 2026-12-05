@@ -582,6 +582,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     import historical_v5_digests
     import historical_mixed_block_commitments
     import historical_v6_bytes
+    import historical_v6_digests
 
     for component in (historical_v1_bytes, historical_v1_block_bytes, historical_effective_v2_bytes,
                       historical_v3_bytes, historical_v4_bytes, historical_legacy_identity,
@@ -616,6 +617,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     v6.set_defaults(run_component=historical_v6_bytes.run)
     for field in ("v6-probe", "v6-native", "inputs"):
         v6.add_argument("--" + field, type=Path, required=True)
+    zip229 = subcommands.add_parser(historical_v6_digests.GATE)
+    zip229.set_defaults(run_component=historical_v6_digests.run)
+    for field in ("zebra-zip229", "zip229-genuine", "blake-backend", "inputs"):
+        zip229.add_argument("--" + field, type=Path, required=True)
     adversarial = subcommands.add_parser("historical-adversarial")
     adversarial.add_argument("--pool-reference", type=Path, required=True)
     adversarial.add_argument("--canopy-adapter", type=Path, required=True)

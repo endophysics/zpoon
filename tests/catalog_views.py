@@ -1340,7 +1340,7 @@ class CatalogViews(unittest.TestCase):
             "historical-adversarial", "legacy-v1-byte-component",
             "legacy-v1-block-framing-component", "effective-v2-sprout-component",
             "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
-            "v5-zip244-digests", "v6-original-byte-component",
+            "v5-zip244-digests", "v6-original-byte-component", "v6-zip229-digests",
             "mixed-v1-v5-block-commitments",
             "historical-legacy-identity",
             "historical-v3-signature-digest",

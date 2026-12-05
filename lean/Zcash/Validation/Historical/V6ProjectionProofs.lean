@@ -743,17 +743,17 @@ theorem assembleAt_success_actualRecord {roles : Roles} {raw : ByteArray}
                     (Scope.ofView index (restrictOccurrence view)).extract) =
                     some (roles.authorizationDigest index (raw.extract view.span.start view.span.stop))
                 rw [originalSlice]
-              · simp [assemble, fields, Body.transparentInputs, Body.bytes, Body.inputs, V6.View.bytes,
+              · simp [assemble, assembleDigests, fields, Body.transparentInputs, Body.bytes, Body.inputs, V6.View.bytes,
                   sourceTransparentInputs, restrictedInputs, restrictedSourceBytes]
-              · simp [assemble, fields, Body.transparentOutputs, Body.bytes, Body.outputs, V6.View.bytes,
+              · simp [assemble, assembleDigests, fields, Body.transparentOutputs, Body.bytes, Body.outputs, V6.View.bytes,
                   sourceTransparentOutputs, restrictedOutputs, restrictedSourceBytes]
               · cases anchor : view.sapling.anchor with
                 | none =>
                     have spendsEmpty : view.sapling.spends = [] := admission.2.1 anchor
-                    simp [assemble, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
+                    simp [assemble, assembleDigests, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
                       restrictedSapling, anchor, spendsEmpty]
                 | some anchor =>
-                    simp [assemble, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
+                    simp [assemble, assembleDigests, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
                       restrictedSapling, anchor]
 
 

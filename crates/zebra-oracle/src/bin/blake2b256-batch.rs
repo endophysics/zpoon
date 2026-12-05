@@ -55,6 +55,18 @@ enum Stage {
     V5SelectedInput,
     V5TransparentSignature,
     V5Signature,
+    V6SaplingSpendNoncompact,
+    V6Orchard,
+    V6IronwoodCompact,
+    V6IronwoodMemos,
+    V6IronwoodNoncompact,
+    V6Ironwood,
+    V6TxId,
+    V6AuthSapling,
+    V6AuthOrchard,
+    V6AuthIronwood,
+    V6Auth,
+    V6Signature,
     BlockAuthParent,
     BlockCommitment,
 }
@@ -67,6 +79,7 @@ struct HashRequest {
     stage: Stage,
     index: u64,
     request: Option<u64>,
+    version: Option<u64>,
     personalization: String,
     input: String,
 }
@@ -79,6 +92,8 @@ struct HashResponse {
     index: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u64>,
     personalization: String,
     input: String,
     digest: String,
@@ -135,6 +150,9 @@ fn read_bounded_stdin() -> Result<Vec<u8>> {
 }
 
 fn hash_request(request: HashRequest) -> Result<HashResponse> {
+    if request.version.is_some_and(|version| version != 6) {
+        bail!("unsupported explicit digest version");
+    }
     let personalization = decode_personalization(&request.personalization)?;
     let input = decode_message(&request.input)?;
     let digest = Params::new()
@@ -147,6 +165,7 @@ fn hash_request(request: HashRequest) -> Result<HashResponse> {
         stage: request.stage,
         index: request.index,
         request: request.request,
+        version: request.version,
         personalization: request.personalization,
         input: request.input,
         digest: hex::encode(digest.as_bytes()),

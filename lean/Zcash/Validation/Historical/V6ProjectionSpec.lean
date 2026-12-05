@@ -263,11 +263,11 @@ def reconstructedFlags (enableSpends enableOutputs enableCrossAddress : Bool) : 
     2 * (if enableOutputs then 1 else 0) +
       4 * (if enableCrossAddress then 1 else 0)
 
-/-- Assemble only from a source-bound body and explicit external digest roles. -/
-def assemble (roles : Roles) (scope : Scope) (body : Body) (admission : DTOAdmission body)
-    (_bound : Scope.FromBody scope body) : Zcash.Validation.Historical.Transaction :=
-  let original := scope.extract
-  { hash := roles.transactionId scope.index original
+/-- The retained historical fields are shared by external-role and computed
+projection. Already derived digests require no transaction-slice copy. -/
+def assembleDigests (body : Body) (admission : DTOAdmission body)
+    (transactionId authorizationDigest : Hash32) : Zcash.Validation.Historical.Transaction :=
+  { hash := transactionId
     version := Int.ofNat body.version.raw
     overwintered := body.version.overwintered
     versionGroupId := body.groupId.toNat
@@ -282,9 +282,16 @@ def assemble (roles : Roles) (scope : Scope) (body : Body) (admission : DTOAdmis
     saplingSpends := body.saplingSpends.getD []
     saplingCommitments := body.saplingCommitments
     consensusBranchId := some body.branchId.toNat
-    authDigest := some (roles.authorizationDigest scope.index original)
+    authDigest := some authorizationDigest
     orchard := body.orchardBundle
     ironwood := body.ironwoodBundle }
+
+/-- Assemble only from a source-bound body and explicit external digest roles. -/
+def assemble (roles : Roles) (scope : Scope) (body : Body) (admission : DTOAdmission body)
+    (_bound : Scope.FromBody scope body) : Zcash.Validation.Historical.Transaction :=
+  let original := scope.extract
+  assembleDigests body admission (roles.transactionId scope.index original)
+    (roles.authorizationDigest scope.index original)
 
 /-- Restrict a framed V6 view to its own consumed interval before exposing it
 as an occurrence body.  This excludes later block transactions from every

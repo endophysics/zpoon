@@ -27,6 +27,10 @@ STAGED_FAULTS = {
     'reordered': 'request-mismatch',
     'wrong-association': 'request-mismatch',
     'replay': 'request-mismatch',
+    'wrong-width': 'digest-width',
+    'drop-version': 'request-mismatch',
+    'orchard-for-ironwood': 'request-mismatch',
+    'authorization-for-signature': 'request-mismatch',
     'exact-echo-wrong-digest': 'independent-comparison',
 }
 
@@ -98,6 +102,19 @@ def _mutate(fault: str, replies: list[dict[str, object]], selected: int) -> None
         # The caller provides a reply captured from a separate truthful signing
         # request. Do not synthesize or repair its original association metadata.
         replies[selected] = _replay_reply()
+    elif fault == 'wrong-width':
+        replies[selected]['digest'] = str(replies[selected]['digest'])[2:]
+    elif fault == 'drop-version':
+        if replies[selected].pop('version') != 6:
+            raise ValueError('version substitution requires a real ZIP 229 request')
+    elif fault == 'orchard-for-ironwood':
+        if replies[selected]['stage'] != 'v6Ironwood':
+            raise ValueError('pool substitution requires the Ironwood parent')
+        replies[selected]['stage'] = 'v6Orchard'
+    elif fault == 'authorization-for-signature':
+        if replies[selected]['stage'] != 'v6Signature':
+            raise ValueError('root substitution requires the V6 signature root')
+        replies[selected]['stage'] = 'v6Auth'
     elif fault == 'exact-echo-wrong-digest':
         replies[selected]['digest'] = flip(str(replies[selected]['digest']))
     else:

@@ -20,6 +20,9 @@ inductive Stage where
   | v5OrchardCompact | v5OrchardMemos | v5OrchardNoncompact | v5Orchard | v5TxId
   | v5AuthTransparent | v5AuthSapling | v5AuthOrchard | v5Auth
   | v5Amounts | v5ScriptPubKeys | v5SelectedInput | v5TransparentSignature | v5Signature
+  | v6SaplingSpendNoncompact | v6Orchard
+  | v6IronwoodCompact | v6IronwoodMemos | v6IronwoodNoncompact | v6Ironwood
+  | v6TxId | v6AuthSapling | v6AuthOrchard | v6AuthIronwood | v6Auth | v6Signature
   | blockAuthParent | blockCommitment
   deriving DecidableEq, Repr
 
@@ -34,6 +37,8 @@ structure Request where
   personalization : Personalization
   input : ByteArray
   signingRequest : Option Nat := none
+  /-- Version 6 is explicit even for roles inherited unchanged from ZIP 244. -/
+  version : Option Nat := none
   deriving DecidableEq
 
 /-- The provider must echo the complete request. Raw output bytes are checked

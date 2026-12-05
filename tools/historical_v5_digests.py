@@ -104,7 +104,7 @@ def _shape(tree: Json) -> Json:
             "children": [_shape(child) for child in tree["children"]]}
 
 
-def _layers(tree: Json, request: Json) -> list[Json]:
+def _layers(tree: Json, request: Json, *, version: int | None = None) -> list[Json]:
     # Independent height-ordered frontier: each node becomes ready exactly
     # one round after its last child. DFS fixes the traversal order within a round.
     levels: dict[int, list[Json]] = defaultdict(list)
@@ -113,6 +113,8 @@ def _layers(tree: Json, request: Json) -> list[Json]:
     scope = {"job": request["job"], "occurrence": request["occurrence"], "index": index}
     if request["request"] is not None:
         scope["request"] = request["request"]
+    if version is not None:
+        scope["version"] = version
 
     def visit(node: Json) -> int:
         level = 1 + max((visit(child) for child in node["children"]), default=0)
@@ -133,13 +135,14 @@ def _refused(request: Json, provider: str, reason: tuple[str, str]) -> Json:
     return {"request": request, "provider": provider, "status": "refused", "kind": reason[0], "code": reason[1]}
 
 
-def compare_lean(request: Json, observed: Json, expected: Json | tuple[str, str]) -> Binding:
+def compare_lean(request: Json, observed: Json, expected: Json | tuple[str, str], *,
+                 version: int | None = None) -> Binding:
     if isinstance(expected, tuple):
         required = {**_refused(request, "lean-staged", expected), "layers": []}
     else:
         # Put the exact transcript first so a well-associated but false digest
         # fails at the primitive response that introduced it, not just at root.
-        required = {"layers": _layers(expected["tree"], request), "tree": _shape(expected["tree"]),
+        required = {"layers": _layers(expected["tree"], request, version=version), "tree": _shape(expected["tree"]),
                     **{key: expected[key] for key in ("request", "status", "classification", "source", "digest")},
                     "provider": "lean-staged"}
     _strict_equal(observed, required, f"{request['id']}.lean")
@@ -237,7 +240,7 @@ def compare_native(request: Json, observed: Json, expected: Json | tuple[str, st
 
 def _jsonl(root: Path, output: Path, label: str, argv: list[str], requests: list[Json],
            commands: list[Json], artifacts: list[Json], *, env: dict[str, str] | None = None,
-           lane: Lane | None = None) -> list[Json]:
+           lane: Lane | None = None, scope: str = SCOPE) -> list[Json]:
     request_file = output / f"{label}.requests.jsonl"
     with request_file.open("x", encoding="utf-8") as out:
         for request in requests:
@@ -267,7 +270,7 @@ def _jsonl(root: Path, output: Path, label: str, argv: list[str], requests: list
         rows = [_strict_load(line, label) for line in Path(stdout).read_text().splitlines()]
         require(len(rows) == len(requests) and all(isinstance(row, dict) for row in rows),
                 f"{label}: missing, surplus, or non-object response")
-    commands[command_index].update(executions=len(rows), scope=SCOPE, observationLevel="component")
+    commands[command_index].update(executions=len(rows), scope=scope, observationLevel="component")
     return rows
 
 
