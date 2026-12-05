@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import catalog, upgrade_identities
 sys.path.insert(0, str(ROOT / "tools"))
+from execution import CONTROL_GATES
 import integrity
 import zpoon
 
@@ -1334,18 +1335,6 @@ class CatalogViews(unittest.TestCase):
         execution = json.loads((ROOT / "profiles/execution.json").read_text(encoding="utf-8"))["profiles"]
         selectors = {scenario["selector"] for scenario in self.catalog["scenarios"] if "selector" in scenario}
         self.assertEqual(selectors, {selector for selector, profile in execution.items() if profile["mode"] != "unsupported"})
-        expected_gates = {
-            "catalog-integrity", "lean-integrity", "historical-retention",
-            "linux-supervisor", "mainnet-preflight-fixtures",
-            "historical-adversarial", "legacy-v1-byte-component",
-            "legacy-v1-block-framing-component", "effective-v2-sprout-component",
-            "v3-overwinter-sprout-component", "v4-sapling-component", "v5-nu5-component",
-            "v5-zip244-digests", "v6-original-byte-component", "v6-zip229-digests",
-            "mixed-v1-v5-block-commitments",
-            "historical-legacy-identity",
-            "historical-v3-signature-digest",
-            "historical-v4-signature-digest",
-        }
         gates = set()
         for scenario in self.catalog["scenarios"]:
             self.assertTrue(scenario["required_families"])
@@ -1358,7 +1347,8 @@ class CatalogViews(unittest.TestCase):
                 gates.add(scenario["gate"])
             else:
                 self.assertIn(scenario["mode"], {"required", "investigative"})
-        self.assertEqual(gates, expected_gates)
+        self.assertEqual(gates, set(CONTROL_GATES))
+        self.assertLessEqual({"history-mmr-component", "v6-zip229-digests"}, gates)
 
     def test_source_obligation_and_unknown_upgrade_queries_fail_closed(self) -> None:
         query = catalog.obligation_view(self.catalog, source="source:zip:zip-0213-rst")

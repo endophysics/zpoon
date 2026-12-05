@@ -1,22 +1,23 @@
-"""Check the continuous NU6.3 originals, bound native jobs, and compared ledger."""
+"""Independent ZIP 221 history construction and continuous NU6.3 evidence."""
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from functools import reduce
 from hashlib import blake2b, sha256
 from pathlib import Path
 
 from historical_capture import SessionCapture, records
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import BALANCES, assert_bound_receipts, claim_value, compared
+from mixed_block_reference import _parse_old
 from observations import identity
+from v5_cases import parse_v5
+from v6_reference import _feasible, _header, _read_compact, parse_v6
 
 ACTIVATION, CUTOFF = 420, 480
 BRANCH = 0x37A5165B
 PREFIX_INDEX_SHA256 = "f92eed3586dc37b443615d985f2a84f944d52479512e3098e6e223a77ed77ce5"
 MAX_MONEY = 2_100_000_000_000_000
-HISTORY_PERSONALIZATION = b"ZcashHistory" + BRANCH.to_bytes(4, "little")
 # ZIP-224 empty depth-32 Sinsemilla root in history's little-endian order.
 EMPTY_IRONWOOD_ROOT = bytes.fromhex("2fd8e51a03d9bbe2dd809831b1497aeb68a6e37ddf707ced4aa2d8dff13529ae")[::-1]
 CAPABILITY_CONTROLS = {"nu7-actual-boundary", "nu7-false-claimed-height"}
@@ -86,94 +87,257 @@ def _transaction_fees(transactions: list[dict], receipts: list[dict]) -> list[in
     return fees
 
 
+U256 = 1 << 256
+U64 = 1 << 64
+MAX_CACHE_NODES = (1 << 32) - 1
+
+
 def _compact_size(value: int) -> bytes:
-    if value < 253:
+    if 0 <= value < 253:
         return bytes((value,))
     for tag, width in ((253, 2), (254, 4), (255, 8)):
-        if value < 1 << (8 * width):
+        if 253 <= value < 1 << (8 * width):
             return bytes((tag,)) + value.to_bytes(width, "little")
-    raise ValueError("History V3 CompactSize exceeds u64")
+    raise ValueError("history CompactSize is outside u64")
 
 
 @dataclass(frozen=True)
-class _HistoryNode:
-    """ZIP-221 metadata plus ZIP-258 Ironwood fields, not a native cache entry."""
+class HistoryEpoch:
+    format: int
+    branch: int
+
+    def __post_init__(self):
+        if self.format not in (1, 2, 3) or not 0 <= self.branch < 1 << 32:
+            raise ValueError("invalid history epoch")
+
+    @property
+    def entry_width(self) -> int:
+        return 180 + 73 * (self.format - 1)
+
+    def digest(self, message: bytes) -> bytes:
+        return blake2b(message, digest_size=32,
+                       person=b"ZcashHistory" + self.branch.to_bytes(4, "little")).digest()
+
+
+@dataclass(frozen=True)
+class HistoryNode:
+    """Canonical protocol metadata, with hashes in internal byte order."""
 
     commitment: bytes
     first_height: int
     last_height: int
-    first_header: bytes
+    first_header: bytes  # Raw time and nBits, in that order.
     last_header: bytes
     first_roots: tuple[bytes, ...]
     last_roots: tuple[bytes, ...]
     work: int
     tx_counts: tuple[int, ...]
 
-    def preimage(self) -> bytes:
+    def _check(self, epoch: HistoryEpoch) -> None:
+        if (len(self.commitment) != 32 or len(self.first_header) != 8 or len(self.last_header) != 8
+                or not (len(self.first_roots) == len(self.last_roots) == len(self.tx_counts) == epoch.format)
+                or any(len(root) != 32 for root in (*self.first_roots, *self.last_roots))
+                or not 0 <= self.work < U256):
+            raise ValueError("invalid history node fields for format")
+        if any(not 0 <= value < U64 for value in (self.first_height, self.last_height, *self.tx_counts)):
+            raise ValueError("history CompactSize is outside u64")
+
+    def preimage(self, epoch: HistoryEpoch) -> bytes:
+        self._check(epoch)
         time_and_target = b"".join(header[offset:offset + 4] for offset in (0, 4)
                                    for header in (self.first_header, self.last_header))
-        sapling, orchard, ironwood = (left + right for left, right in zip(self.first_roots, self.last_roots))
-        n_sapling, n_orchard, n_ironwood = map(_compact_size, self.tx_counts)
-        return (self.commitment + time_and_target + sapling + self.work.to_bytes(32, "little")
-                + _compact_size(self.first_height) + _compact_size(self.last_height) + n_sapling
-                + orchard + n_orchard + ironwood + n_ironwood)
+        pools = tuple(left + right for left, right in zip(self.first_roots, self.last_roots))
+        counts = tuple(map(_compact_size, self.tx_counts))
+        return (self.commitment + time_and_target + pools[0] + self.work.to_bytes(32, "little")
+                + _compact_size(self.first_height) + _compact_size(self.last_height) + counts[0]
+                + b"".join(roots + count for roots, count in zip(pools[1:], counts[1:])))
 
-    def merge(self, right: _HistoryNode) -> _HistoryNode:
-        return _HistoryNode(
-            _history_digest(self.preimage() + right.preimage()), self.first_height, right.last_height,
-            self.first_header, right.last_header, self.first_roots, right.last_roots, self.work + right.work,
-            tuple(left + right for left, right in zip(self.tx_counts, right.tx_counts)),
+    def merge(self, epoch: HistoryEpoch, right: HistoryNode) -> HistoryNode:
+        counts = tuple(left + right for left, right in zip(self.tx_counts, right.tx_counts))
+        if any(count >= U64 for count in counts):
+            raise ValueError("history CompactSize is outside u64")
+        return HistoryNode(
+            epoch.digest(self.preimage(epoch) + right.preimage(epoch)), self.first_height, right.last_height,
+            self.first_header, right.last_header, self.first_roots, right.last_roots, (self.work + right.work) % U256,
+            counts,
         )
 
 
-def _history_digest(preimage: bytes) -> bytes:
-    return blake2b(preimage, digest_size=32, person=HISTORY_PERSONALIZATION).digest()
+@dataclass(frozen=True)
+class PeakRange:
+    start: int  # Epoch-relative leaf ordinal.
+    leaves: int
+    position: int  # Zero-based persistent postorder index.
 
 
-def _append_history_v3(peaks: list, leaf: _HistoryNode) -> tuple[list[dict], str]:
-    index = peaks[-1][0] + 1 if peaks else 0
-    size, kind, node = 1, b"\x01", leaf
-    while peaks and peaks[-1][1] == size:
-        left_index, _, _, left = peaks.pop()
-        kind = b"\x00" + left_index.to_bytes(4, "little") + index.to_bytes(4, "little")
-        index += 1
-        size *= 2
-        node = left.merge(node)
-    peaks.append((index, size, kind, node))
-    expected = [{"index": i, "entry": (kind + node.preimage()).ljust(326, b"\x00").hex()}
-                for i, _, kind, node in peaks]
-    root = reduce(_HistoryNode.merge, (node for _, _, _, node in peaks))
-    return expected, _history_digest(root.preimage())[::-1].hex()
+def persistent_nodes(leaves: int) -> int:
+    if leaves < 0:
+        raise ValueError("negative history length")
+    return 2 * leaves - leaves.bit_count()
 
 
-def _verify_history_v3(peaks: list, history: dict, state: dict, header: bytes, height: int,
-                       tip: str, sapling_txs: int, orchard_txs: int, ironwood_txs: int,
-                       ironwood_actions: int) -> dict | None:
+def peak_layout(leaves: int) -> tuple[PeakRange, ...]:
+    """Independent layout by descending perfect-subtree sizes, not by carry."""
+    if leaves < 0:
+        raise ValueError("negative history length")
+    start = end = 0
+    peaks = []
+    while leaves:
+        size = 1 << (leaves.bit_length() - 1)
+        end += 2 * size - 1
+        peaks.append(PeakRange(start, size, end - 1))
+        leaves -= size
+        start += size
+    return tuple(peaks)
+
+
+def cache_capacity(leaves: int) -> bool:
+    return persistent_nodes(leaves) <= MAX_CACHE_NODES
+
+
+@dataclass(frozen=True)
+class HistoryPeak:
+    span: PeakRange
+    node: HistoryNode
+
+    def entry(self, epoch: HistoryEpoch) -> bytes:
+        position = self.span.position
+        tag = (b"\x01" if self.span.leaves == 1 else b"\x00"
+               + (position - self.span.leaves).to_bytes(4, "little") + (position - 1).to_bytes(4, "little"))
+        return (tag + self.node.preimage(epoch)).ljust(epoch.entry_width, b"\x00")
+
+
+@dataclass(frozen=True)
+class HistoryFrontier:
+    epoch: HistoryEpoch
+    leaf_count: int = 0
+    peaks: tuple[HistoryPeak, ...] = ()
+
+    def append(self, leaf: HistoryNode) -> HistoryFrontier:
+        if not cache_capacity(self.leaf_count + 1):
+            raise ValueError("history append exceeds cache capacity")
+        leaf._check(self.epoch)
+        if (leaf.first_height != leaf.last_height or leaf.first_header != leaf.last_header
+                or leaf.first_roots != leaf.last_roots
+                or (self.peaks and leaf.first_height != self.peaks[-1].node.last_height + 1)):
+            raise ValueError("history append needs the next leaf")
+        index, start, size, node = persistent_nodes(self.leaf_count), self.leaf_count, 1, leaf
+        keep = len(self.peaks)
+        while keep and self.peaks[keep - 1].span.leaves == size:
+            older = self.peaks[keep - 1]
+            start = older.span.start
+            node = older.node.merge(self.epoch, node)
+            index += 1
+            size *= 2
+            keep -= 1
+        return HistoryFrontier(self.epoch, self.leaf_count + 1,
+                               (*self.peaks[:keep], HistoryPeak(PeakRange(start, size, index), node)))
+
+    def root_node(self) -> HistoryNode:
+        if not self.peaks:
+            raise ValueError("empty history has no root")
+        root = self.peaks[0].node
+        for peak in self.peaks[1:]:
+            root = root.merge(self.epoch, peak.node)
+        return root
+
+    def cache(self) -> dict:
+        return {
+            "branchId": self.epoch.branch, "leafCount": self.leaf_count,
+            "nodeCount": persistent_nodes(self.leaf_count),
+            "root": self.epoch.digest(self.root_node().preimage(self.epoch))[::-1].hex(),
+            "peaks": [{"index": peak.span.position, "entry": peak.entry(self.epoch).hex()} for peak in self.peaks],
+        }
+
+
+@dataclass(frozen=True)
+class HistorySource:
+    block_hash: bytes
+    time_and_target: bytes
+    tx_counts: tuple[int, int, int]
+    action_counts: tuple[int, int]  # Orchard, Ironwood; for separating controls.
+
+    def leaf(self, height: int, roots: tuple[bytes, ...], epoch: HistoryEpoch) -> HistoryNode:
+        if any(self.tx_counts[epoch.format:]):
+            raise ValueError("history source contains a pool absent from its format")
+        bits = int.from_bytes(self.time_and_target[4:], "little")
+        shift = 8 * ((bits >> 24) - 3)
+        mantissa = bits & 0x7fffff
+        target = mantissa << shift if shift >= 0 else mantissa >> -shift
+        if bits & 0x800000 or not 0 < target < U256:
+            raise ValueError("invalid history source target")
+        node = HistoryNode(self.block_hash, height, height, self.time_and_target, self.time_and_target,
+                           roots, roots, U256 // (target + 1), self.tx_counts[:epoch.format])
+        node._check(epoch)
+        return node
+
+
+def history_source(raw: bytes) -> HistorySource:
+    """Read original header hash/words and count serialized transaction occurrences.
+
+    Reuse the independent V1–V4, V5 and V6 source readers, not native
+    projections. This is structural inspection, not block admission.
+    """
+    _, header_end = _header(raw, 0, len(raw))
+    count, at = _read_compact(raw, header_end, len(raw))
+    _feasible(count["value"], len(raw) - at, 10)
+    sapling = orchard = ironwood = orchard_actions = ironwood_actions = 0
+    for _ in range(count["value"]):
+        word = raw[at:at + 4]
+        if word == b"\x06\x00\x00\x80":
+            tx = parse_v6(raw, at, len(raw))
+            at = tx["stop"]
+            s = bool(tx["sapling"]["spends"] or tx["sapling"]["outputs"])
+            o, i = len(tx["orchard"]["actions"]), len(tx["ironwood"]["actions"])
+        elif word == b"\x05\x00\x00\x80":
+            tx = parse_v5(raw, at, len(raw))
+            at = tx["stop"]
+            # The bounded view carries the same parsed transaction as the
+            # V5 digest reference; use its serialized bundle occurrences.
+            s = bool(tx["sapling"]["spends"] or tx["sapling"]["outputs"])
+            o, i = len(tx["orchard"]["actions"]), 0
+        else:
+            _, at, tx, _ = _parse_old(raw, at, len(raw))
+            s = bool(tx["saplingSpends"] or tx["saplingCommitments"])
+            o = i = 0
+        sapling += s
+        orchard += bool(o)
+        ironwood += bool(i)
+        orchard_actions += o
+        ironwood_actions += i
+    if at != len(raw):
+        raise ValueError("trailing bytes after history source block")
+    block_hash = sha256(sha256(raw[:header_end]).digest()).digest()
+    return HistorySource(block_hash, raw[100:108], (sapling, orchard, ironwood), (orchard_actions, ironwood_actions))
+
+
+def history_leaf(raw: bytes, height: int, roots: tuple[bytes, ...], epoch: HistoryEpoch) -> HistoryNode:
+    """Bind the leaf to original bytes and externally supplied post-block pool roots."""
+    return history_source(raw).leaf(height, roots, epoch)
+
+
+def _verify_history_v3(frontier: HistoryFrontier, history: dict, state: dict,
+                       source: HistorySource, height: int, tip: str) -> tuple[HistoryFrontier, dict | None]:
+    require(source.block_hash[::-1].hex() == tip, f"H{height}: original header hash differs from admitted tip")
     roots = tuple(bytes.fromhex(state[pool + "Root"])[::-1] for pool in ("sapling", "orchard", "ironwood"))
-    bits = int.from_bytes(header[4:], "little")
-    shift = 8 * ((bits >> 24) - 3)
-    mantissa = bits & 0x7fffff
-    target = mantissa << shift if shift >= 0 else mantissa >> -shift
-    block_work = (1 << 256) // (target + 1)
-    leaf = _HistoryNode(bytes.fromhex(tip)[::-1], height, height, header, header, roots, roots,
-                        block_work, (sapling_txs, orchard_txs, ironwood_txs))
+    leaf = source.leaf(height, roots, frontier.epoch)
     fault = None
     if height == ACTIVATION:
         empty = (*roots[:2], EMPTY_IRONWOOD_ROOT)
         fault = ("empty-ironwood-root", replace(leaf, first_roots=empty, last_roots=empty))
     elif height == 428:
         fault = ("ironwood-action-count-as-transaction-count",
-                 replace(leaf, tx_counts=(sapling_txs, orchard_txs, ironwood_actions)))
-    wrong_peaks, wrong_root = _append_history_v3(peaks.copy(), fault[1]) if fault else (None, None)
-    expected, root = _append_history_v3(peaks, leaf)
-    require(history["peaks"] == expected and history["root"] == root,
-            f"H{height}: History V3 differs from independent ZIP metadata, padded entries, or root")
+                 replace(leaf, tx_counts=(*leaf.tx_counts[:2], source.action_counts[1])))
+    after = frontier.append(leaf)
+    expected = after.cache()
+    require(history == expected, f"H{height}: History V3 differs from independent ZIP metadata, padded entries, or root")
     if fault:
-        require(history["peaks"] != wrong_peaks and history["root"] != wrong_root,
+        wrong = frontier.append(fault[1]).cache()
+        require(expected["peaks"] != wrong["peaks"] and expected["root"] != wrong["root"],
                 f"H{height}: native epoch does not distinguish {fault[0]}")
-        return {"fault": fault[0], "observationLevel": "independent-metadata",
-                "acceptedRoot": root, "counterfactualRoot": wrong_root}
-    return None
+        return after, {"fault": fault[0], "observationLevel": "independent-metadata",
+                       "acceptedRoot": expected["root"], "counterfactualRoot": wrong["root"]}
+    return after, None
 
 
 def _require_controls(work: Path, controls: dict, blocks: dict, comparisons: dict, projections: dict,
@@ -280,6 +444,12 @@ def _require_sapling_spend(originals: dict, controls: dict, projections: dict, s
             "control": SAPLING_ANCHOR_CONTROL, "firstFailedKind": 6}
 
 
+def _accepted_outcome(response: dict) -> dict:
+    # Attempt ordinal and transcript are local to one worker. This older
+    # ledger compares the accepted outcome across separate replay lanes.
+    return {key: value for key, value in response.items() if key != "historyStage"}
+
+
 def require_v5_restrictions(binding: dict | None, blocks: dict, comparisons: dict, rows: dict, profile: str) -> None:
     require(isinstance(binding, dict), "missing mandatory V5 supplied-projection worker probes")
     checks = {row["name"]: row for row in binding["controls"]}
@@ -290,7 +460,7 @@ def require_v5_restrictions(binding: dict | None, blocks: dict, comparisons: dic
     require(binding["lane"] == "receipt-controls-nu62" and binding["scope"] == "supplied-projection"
             and binding["original"] == rows[422] and binding["profileSha256"] == profile
             and binding["before"] == before and binding["consensusNegativeEvidence"] is False
-            and binding["repairResponse"] == blocks[422]["candidate"]["response"],
+            and _accepted_outcome(binding["repairResponse"]) == _accepted_outcome(blocks[422]["candidate"]["response"]),
             "V5 worker probes are not bound to the original H421 parent and its healthy H422 repair")
     for name, reason in V5_RESTRICTIONS.items():
         require(checks[name]["after"] == before and checks[name]["response"] ==
@@ -339,7 +509,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
     evidence = [identity(index), identity(log)]
     rows = {row["height"]: row for row in lines(index)}
     states, report, originals = {}, {}, {}
-    history_peaks = []
+    history_frontier = HistoryFrontier(HistoryEpoch(3, BRANCH))
     for height in range(ACTIVATION - 1, CUTOFF):
         event = blocks[height]
         raw, tip = event["rawSha256"], event["blockHash"]
@@ -416,14 +586,14 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
                 and len(history["peaks"]) == leaves.bit_count()
                 and all(len(bytes.fromhex(peak["entry"])) == 326 for peak in history["peaks"]),
                 f"H{height}: V3 metadata or pre-reset commitment mismatch")
-        with Path(retained_raw["path"]).open("rb") as stream:
-            stream.seek(100)  # The raw header's time and nBits follow three 32-byte hashes.
-            time_and_target = stream.read(8)
-        counterfactual = _verify_history_v3(
-            history_peaks, history, state, time_and_target, height, tip,
+        source = history_source(Path(retained_raw["path"]).read_bytes())
+        require(source.tx_counts == (
             sum(bool(tx["saplingSpends"] or tx["saplingCommitments"]) for tx in projection["transactions"]),
-            len(groups["orchard"]), len(groups["ironwood"]), sum(len(bundle["actions"]) for _, bundle in groups["ironwood"]),
-        )
+            len(groups["orchard"]), len(groups["ironwood"]),
+        ) and source.action_counts == tuple(
+            sum(len(bundle["actions"]) for _, bundle in groups[pool]) for pool in ("orchard", "ironwood")
+        ), f"H{height}: native pool counts differ from original transaction occurrences")
+        history_frontier, counterfactual = _verify_history_v3(history_frontier, history, state, source, height, tip)
         report[height] = {"rawSha256": raw, "blockHash": tip, "fees": fees, "coinbase": claim, "subsidy": subsidy,
                           "poolDeltas": {key: state[key] - before.get(key, 0) for key in coordinates},
                           "ironwoodTransactions": len(groups["ironwood"]), "history": state["history"]}
@@ -448,7 +618,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
     require(isinstance(activation_binding, dict)
             and activation_binding["acceptedStateUnchangedDuringPoisons"] is True
             and activation_binding["consensusNegativeEvidence"] is False
-            and activation_binding["repairResponse"] == blocks[420]["candidate"]["response"]
+            and _accepted_outcome(activation_binding["repairResponse"]) == _accepted_outcome(blocks[420]["candidate"]["response"])
             and activation_binding["controls"] == [
                 {"name": name, "job": _job_provenance(_one(activation_jobs, kind)["job"]),
                  "field": field, "before": before, "supplied": supplied,

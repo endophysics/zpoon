@@ -88,3 +88,4 @@ unused_must_use = "deny"
 
 [dev-dependencies]
 blake2b_simd = "=1.0.5"
+zcash_history = "=0.6.0"

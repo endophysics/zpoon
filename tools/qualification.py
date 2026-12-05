@@ -64,6 +64,22 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "history_reference_controls.py": {
+        "test_published_zip221_singleton", "test_all_versions_through_64_leaves",
+        "test_omissions_and_epoch_domain", "test_compact_boundaries_and_work",
+        "test_original_counts_and_post_block_roots", "test_ordered_metadata_uses_endpoints_not_extrema",
+        "test_v1_v2_original_bundles",
+    },
+    "history_stage_runtime_controls.py": {
+        "test_exact_old_and_new_epoch_trace", "test_rejects_omitted_round_and_stale_job",
+        "test_rejects_same_width_lies_and_foreign_epoch", "test_rejects_different_raw_capture_or_executable",
+    },
+    "historical_history_evidence_controls.py": {
+        "test_finalize_omission_and_substitution", "test_same_total_rounds_wrong_branch_or_preimage",
+        "test_stale_identity_and_exact_echo_wrong_digest", "test_pool_result_bound_to_genuine_job_and_retained_old_history",
+        "test_missing_v1_v3_or_same_format_reset", "test_structural_substitutions_keep_same_cardinality",
+        "test_native_backend_identity_must_close",
+    },
     "catalog_requirements.py": {
         "test_backlog_cannot_precede_a_prerequisite",
         "test_primitive_job_cannot_disappear_from_its_routes",
@@ -560,6 +576,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     subcommands = parser.add_subparsers(dest="gate", required=True)
     subcommands.add_parser("catalog-integrity")
     subcommands.add_parser("lean-integrity")
+    import history_mmr_qualification
+    history = subcommands.add_parser(history_mmr_qualification.GATE)
+    history.set_defaults(run_component=history_mmr_qualification.run)
+    history.add_argument("--history-component", type=Path, required=True)
+    history.add_argument("--blake-backend", type=Path, required=True)
+    history.add_argument("--lake", default="lake")
     supervisor = subcommands.add_parser("linux-supervisor")
     supervisor.set_defaults(test="measure_mainnet_stage_regressions.py", family="whole-job-supervision")
     preflight = subcommands.add_parser("mainnet-preflight-fixtures")

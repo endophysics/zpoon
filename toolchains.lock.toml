@@ -31,7 +31,7 @@ permitted_axioms = ["propext", "Classical.choice", "Quot.sound"]
 # These compiler-lowered loops perform runtime I/O only. Pure closures may
 # not import them; the environment export still binds their actual bodies.
 runtime_partial_loops = [
-    "Zcash.Runtime.Historical.Main.serve._unsafe_rec",
+    "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
     "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
     "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
     "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",

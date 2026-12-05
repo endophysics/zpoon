@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import blake2b
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import time
 
 from observations import identity, seal_row, source_closure, write_report
 from envelope_dispatch import TARGET as ENVELOPE_PROBE
+from historical_capture import SessionCapture, records
 from historical_nu5_evidence import (
     NU5_WRONG_HEIGHT, funded_sprout, nu5_controls, proof_provider_regression,
     zip212_coinbase,
@@ -74,6 +76,7 @@ from historical_v6_digests import (
     FAMILIES as ZIP229_FAMILIES, GATE as ZIP229_GATE, GENUINE as ZIP229_GENUINE, TARGET as ZIP229_PROBE,
     input_identities as zip229_inputs,
 )
+from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HISTORY_GATE, TARGET as HISTORY_COMPONENT
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -107,7 +110,17 @@ COMPONENT_BACKENDS = {
 }
 OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA, ZIP229_GATE: ZIP229_GENUINE}
 
+HISTORY_BACKEND = "blake2b256-batch"
+HISTORY_BACKEND_ENV = "ZPOON_HISTORY_BLAKE2B"
+HISTORY_STAGE_MODE = "zip221-checked-v1"
+HISTORY_EPOCHS = (
+    ("heartwood", 1, 0xf5b9230b), ("canopy", 1, 0xe9ff75a6),
+    ("nu5", 2, 0xc2d6d0b4), ("nu6", 2, 0xc8e71055), ("nu6_1", 2, 0x4dec4df0),
+    ("nu6_2", 2, 0x5437f330), ("nu6_3", 3, 0x37a5165b), ("nu7", 3, 0x77190ad9),
+)
+
 CONTROL_GATES = {
+    HISTORY_GATE: {"families": HISTORY_FAMILIES},
     "catalog-integrity": {"families": {"catalog-structural"}},
     "lean-integrity": {"families": {"elaborated-mutations"}},
     "historical-retention": {"families": {"fast-parity", "canopy-parity", "nu6-parity", "nu63-parity", "handoff-mismatch"}},
@@ -133,6 +146,15 @@ CONTROL_GATES = {
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
 CONTROL_SCRIPTS = {
+    HISTORY_GATE: ("tools/history_mmr_qualification.py", "tools/historical_nu63_evidence.py",
+                   "tools/historical_history_evidence.py", "tests/historical_history_evidence_controls.py",
+                   "tests/history_mmr_component.py", "tests/history_reference_controls.py",
+                   "tests/history_stage_runtime_controls.py", "lean/Tests/HistoryMmrComponent.lean",
+                   "lean/Tests/HistoryStagedRuntime.lean", "crates/zebra-oracle/src/bin/blake2b256-batch.rs",
+                   "lean/Tests/HistorySourceControls.lean", "lean/Tests/WireV1BlockFixtures.lean",
+                   "tools/historical_mutation.py", "lean/Zcash/Commitments/History/NodeSpec.lean",
+                   "lean/Zcash/Commitments/History/NodeProofs.lean",
+                   "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
     "lean-integrity": ("tests/lean_integrity_mutations.py", "tests/offline_policy_drift.py",
                        "tests/upgrade_identity_lean_controls.py"),
@@ -434,12 +456,104 @@ def _nu5_continuity(work: Path, activation: int, end: int,
             "nu5-orchard-state": final["orchardLeafCount"], "nu5-negative-controls": len(NU5_CONTROLS)}
 
 
+def _history_exchanges(work: Path) -> dict[int, tuple[dict, list[dict]]]:
+    capture = SessionCapture.at(work, "primary-lean")
+    accepted = {}
+    for sequence in capture.select_requests(lambda row: row.get("command") == "finalize"):
+        request, response, _ = capture.exchange(sequence)
+        frame, = records(response)
+        if frame.get("outcome") == "accepted":
+            height = frame["height"]
+            require(height not in accepted, "duplicate accepted historical finalize frame")
+            finalize, = records(request)
+            accepted[height] = (frame, [receipt for receipt in finalize["receipts"] if receipt["job"]["kind"] == 9])
+    return accepted
+
+
+def _history_schedule(height: int, epochs: list[tuple[int, int, int]], *, append: bool) -> list[tuple]:
+    epoch = next((epoch for epoch in reversed(epochs) if epoch[0] <= height), None)
+    if epoch is None:
+        return []
+    start, version, branch = epoch
+    leaves = height - start + 1
+    steps = []
+    if append:
+        size = 1
+        while (leaves - 1) & size:
+            size *= 2
+            steps.append(("historyCarry", (leaves - size) * 2**32 + size))
+    prefix = 0
+    for bit in reversed(range(leaves.bit_length())):
+        size = 1 << bit
+        if leaves & size:
+            if prefix:
+                steps.append(("historyBag", prefix + size))
+            prefix += size
+    steps.append(("historyRoot", leaves))
+    return [(int(append), version, branch, stage, index) for stage, index in steps]
+
+
+def _history_stage(event: dict, exchange: tuple[dict, list[dict]], profile_hash: str, backend: dict,
+                   epochs: list[tuple[int, int, int]], previous_job: int, previous_root: str | None) -> tuple:
+    response, native = exchange
+    require(event["candidate"]["response"] == response,
+            "staged history event does not match the retained worker finalize frame")
+    stage = response.get("historyStage")
+    require(isinstance(stage, dict), f"accepted finalize lacks checked history evidence at {event['height']}")
+    job = stage["job"]
+    height = event["height"]
+    context = {key: event[key] for key in ("height", "blockHash", "parentHash", "rawSha256")}
+    require(all(stage[key] == value for key, value in context.items())
+            and stage["profileSha256"] == profile_hash
+            and stage["mode"] == HISTORY_STAGE_MODE and stage["backend"] == backend["path"]
+            and type(job) is int and previous_job < job < 2**64,
+            f"missing or foreign staged history context at {height}")
+    expected = _history_schedule(height - 1, epochs, append=False) + _history_schedule(height, epochs, append=True)
+    rounds = stage.get("rounds")
+    require(isinstance(rounds, list) and len(rounds) == len(expected),
+            f"omitted, extra, or reordered history primitive work at {height}")
+    parent_root, next_root = None, None
+    for (phase, version, branch, role, index), round_ in zip(expected, rounds, strict=True):
+        request = round_["request"]
+        person = b"ZcashHistory" + branch.to_bytes(4, "little")
+        message = bytes.fromhex(request["input"])
+        width = 1 if role == "historyRoot" else 2
+        minimum, maximum = ((147, 171), (212, 244), (277, 317))[version - 1]
+        require(round_["format"] == version and round_["branchId"] == branch
+                and request == {"job": job, "occurrence": phase, "stage": role, "index": index,
+                                "input": message.hex(), "personalization": person.hex()}
+                and minimum * width <= len(message) <= maximum * width,
+                f"staged history request lost its phase, range, role, epoch, or bytes at {height}")
+        digest = blake2b(message, digest_size=32, person=person).digest()
+        require(round_["replies"] == [{**request, "digest": digest.hex()}],
+                f"unassociated or incorrect staged history primitive reply at {height}")
+        if role == "historyRoot":
+            if phase == 0:
+                parent_root = digest[::-1].hex()
+            else:
+                next_root = digest[::-1].hex()
+    require(parent_root == previous_root, f"staged history reconstructed a different parent root at {height}")
+    require(all(receipt["ok"] and all(receipt["job"][key] == value for key, value in context.items())
+                and receipt["job"]["profileSha256"] == profile_hash for receipt in native),
+            f"history receipt lost its prepared context at {height}")
+    if next_root is None:
+        require(not native, f"premature history construction at {height}")
+    else:
+        require(len(native) == 1 and native[0]["history"]["root"] == next_root
+                and native[0]["history"]["branchId"] == expected[-1][2]
+                and native[0]["history"]["leafCount"] == expected[-1][4],
+                f"staged root differs from the native history receipt at {height}")
+    return job, next_root, len(expected)
+
+
 def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, end: int,
                       compact: bool = False, nu6_policy: dict | None = None, nu61_policy: dict | None = None,
                       nu61_accounting: dict | None = None, nu62_policy: dict | None = None,
                       nu62_inherited_profile: dict | None = None,
                       nu63_policy: dict | None = None, nu7_profile: Path | None = None,
-                      nu7_public: dict | None = None) -> tuple[int, dict]:
+                      nu7_public: dict | None = None, history_backend: dict | None = None,
+                      history_activations: dict | None = None,
+                      history_document: dict | None = None) -> tuple[int, dict]:
     row = load_json(work / "qualification.json")
     corpus_manifest = load_json(corpus / "manifest.json")
     with (corpus / "prefix.index.jsonl").open("rb") as index:
@@ -471,6 +585,15 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
     nu6_handoff = {}
     capability_controls, nu62_receipt_poisons, nu62_receipt_context = set(), {}, None
     nu63_pool_binding, nu63_activation_binding, nu63_v5_binding = None, None, None
+    envelope_only = history_backend is not None and history_document is None
+    if envelope_only:
+        require(not compact and history_activations is not None, "checked history requires a bound protocol capture")
+        from historical_history_evidence import check_history_backend
+        check_history_backend(work, history_backend)
+        staged_frames = _history_exchanges(work)
+        epochs = [(start, version, branch) for era, version, branch in HISTORY_EPOCHS
+                  if (start := history_activations.get(era)) is not None]
+        job, root, rounds, active = 0, None, 0, 0
     with (work / "events.jsonl").open("rb") as events:
         for archive_order, line in enumerate(events):
             event = json.loads(line)
@@ -485,15 +608,22 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
                         require(event["candidate"]["outcome"] == "accepted" and event["references"]
                                 and all(peer["outcome"] == "accepted" for peer in event["references"]),
                                 "a original block failed candidate or source validation")
+                        if envelope_only:
+                            require(primary in staged_frames, f"missing staged history finalize at {primary}")
+                            job, root, count = _history_stage(event, staged_frames.pop(primary),
+                                                              corpus_manifest["profileSha256"], history_backend,
+                                                              epochs, job, root)
+                            rounds += count
+                            active += root is not None
                         if primary == profile["canopyHeight"] and event["canopyFullCommitPresent"]:
                             handoff_blocks += 1
-                        if modern_lane:
+                        if modern_lane or history_document is not None:
                             nu5_blocks[primary] = event
                 if kind == "complete_state_equal":
                     comparisons.setdefault(event["height"], set()).add(event["label"])
                     if nu5_lane and event["label"] == "accepted":
                         nu5_states[event["height"]] = event["state"]
-                if kind == "complete_state_equal" and modern_lane:
+                if kind == "complete_state_equal" and (modern_lane or history_document is not None):
                     nu5_comparisons[event["height"], event["label"]] = event
                 if kind == "modern_provider_handoff" and nu5_lane:
                     require(not nu5_handoff, "duplicate NU5 provider handoff")
@@ -670,6 +800,20 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
         key = "nu7Funding" if profile["corpus"] == "nu7-funding" else "nu7"
         details[key + "Ledger"], details[key + "BoundEvidence"] = ledger, bound
         details[key + "ReviewOmissionRejections"] = omissions
+    if envelope_only:
+        require(not staged_frames, "staged history has unexplained accepted finalize frames")
+        details["historyStage"] = {"mode": HISTORY_STAGE_MODE, "backend": history_backend,
+                                   "finalizations": end, "activeFinalizations": active, "rounds": rounds}
+    elif history_document is not None:
+        from historical_history_evidence import qualify_history
+        independent, bound = qualify_history(
+            work, corpus, history_document, nu5_blocks, nu5_comparisons, backend=history_backend, end=end)
+        details["historyStage"] = {key: independent[key] for key in
+                                   ("mode", "backend", "finalizations", "activeFinalizations", "rounds")}
+        details["historySourceEpochs"] = independent
+        details["historySourceEvidence"] = bound
+        details["history-source-bound-epochs"] = len(independent["cases"])
+        details.update({name: 1 for name in independent["receiptPoisons"]})
     return end + 1 + len(controls) + len(capability_controls) + len(fuzz) + len(failure_controls), details
 
 
@@ -841,6 +985,10 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, 
         })]
     elif selector == "configured-regtest-nu63":
         specifications = [
+            (["--manifest-path", str(pkg), "--test", "history_reference_operations"], "history_reference_operations", {
+                "native_versioned_append_root_and_cache": "history-pinned-native-formats",
+                "native_compact_bounds_and_work_overflow_discrepancy": "history-pinned-native-numerics",
+            }),
             (["--manifest-path", str(pkg), "--test", "nu63_digest_vectors"], "nu63_digest_vectors", {
                 "nu63_digest_001_v6_sapling_output_only_omits_anchor": "nu63-v6-digest-vectors",
                 "nu63_digest_002_v6_sapling_anchor_is_authorizing_only": "nu63-v6-digest-vectors",
@@ -903,7 +1051,15 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         if nu6_probes:
             targets.append(POOL_FOLD_LEAN)
         gates.append(({"historical"}, root / "lean", [lake, "build", *targets], "history-worker"))
+        if replay is None and any(spec["mode"] == "historical" for spec in selected.values()):
+            gates.append(({"historical"}, root, [cargo, "build", "--offline", "--locked", "--release",
+                                                "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
     if control_scenarios is not None:
+        if HISTORY_GATE in control_scenarios:
+            gates.append(({HISTORY_GATE}, root / "lean", [lake, "build", HISTORY_COMPONENT], HISTORY_COMPONENT))
+            if "historical" not in modes:
+                gates.append(({HISTORY_GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
+                                                   "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
         probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
@@ -978,6 +1134,7 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
     receipt = None
     executed = 0
     elapsed = 0.0
+    history_backend = None
     exit_code = None
     failure = None
     details = {}
@@ -1039,6 +1196,9 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             if spec.get("corpus") == "nu7" and full:
                 all_paths.append(worker_dir / DIFFICULTY_DRIVER)
             binaries = [identity(item, executable=True) for item in all_paths]
+            if replay is None:
+                history_backend = identity(target_dir(root) / "release" / HISTORY_BACKEND, executable=True)
+                binaries.append(history_backend)
             end = (replay.end if replay is not None else 0 if spec.get("qualification") == "genesis-only"
                    else before["lastHeight"])
             cutoff = activations.get("nu7")
@@ -1147,15 +1307,19 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             binaries = [identity(runner, executable=True)]
             argv = [str(runner), module + "-check", "--output", str(work / "runtime")]
         invocation = work / "invocation.json"
+        history_env = {} if history_backend is None else {HISTORY_BACKEND_ENV: history_backend["path"]}
         with invocation.open("x") as stream:
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
-                       "contractSha256": contract, "toolchains": toolchains}, stream, indent=2)
+                       "contractSha256": contract, "toolchains": toolchains,
+                       **({"environment": history_env} if history_env else {})}, stream, indent=2)
         started = time.monotonic()
         with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
             if replay is not None:
                 exit_code = supervised_status(argv, root, out, err)
             else:
-                exit_code = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err, check=False).returncode
+                env = {**os.environ, **history_env} if history_env else None
+                exit_code = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                           env=env, check=False).returncode
         elapsed = round(time.monotonic() - started, 6)
         summary = work / "measurements/replay.json"
         if replay and summary.is_file():
@@ -1188,15 +1352,21 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 nu62_policy=nu62_policy, nu62_inherited_profile=nu62_inherited_profile, nu63_policy=nu63_policy,
                 nu7_profile=profile if spec.get("corpus") in ("nu7", "nu7-funding") and full else None,
                 nu7_public=nu7_public,
+                history_backend=history_backend,
+                history_activations=activations if history_backend is not None else None,
+                history_document=profile_data if history_backend is not None and full else None,
             )
             receipt = identity(runtime / "qualification.json")
             evidence.extend(identity(runtime / path) for path in ("events.jsonl", "input-files.jsonl", "retained-case.json", "identities.json", "identities-after.json"))
             if spec.get("corpus") in ("nu6", "nu62", "nu63", "nu7", "nu7-funding") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-modern-primitives.stdin.raw", "frames/primary-modern-primitives.jsonl"))
-            if spec.get("corpus") in ("nu5", "nu6", "nu63", "nu7", "nu7-funding") and full and replay is None:
-                evidence.extend(identity(runtime / path) for path in (
-                    "logs/primary-lean.stdin.raw", "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
+            if history_backend is not None:
+                if full:
+                    evidence.extend(details.pop("historySourceEvidence"))
+                else:
+                    evidence.extend(identity(runtime / path) for path in (
+                        "logs/primary-lean.stdin.raw", "logs/primary-lean.stdout.raw", "frames/primary-lean.jsonl"))
             if spec.get("corpus") in ("nu63", "nu7", "nu7-funding") and full:
                 evidence.append(identity(runtime / "inputs/corpus/controls.index.jsonl"))
             if nu7_historical:
@@ -1373,6 +1543,10 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
+    if gate == HISTORY_GATE:
+        command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
+                    "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
+                    "--lake", os.environ.get("ZPOON_LAKE", "lake")]
     if gate == "historical-retention":
         if assets is None or archives is None:
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
@@ -1433,6 +1607,9 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
+        if gate == HISTORY_GATE:
+            binaries.extend(identity(path, executable=True) for path in (
+                root / "lean/.lake/build/bin" / HISTORY_COMPONENT, target_dir(root) / "release" / HISTORY_BACKEND))
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
         if gate in BYTE_COMPONENTS:

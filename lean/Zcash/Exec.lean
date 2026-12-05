@@ -42,6 +42,9 @@ import Zcash.Commitments.TransactionMerkle.Batches
 import Zcash.Commitments.AuthorizationMerkle.Exec
 import Zcash.Commitments.AuthorizationMerkle.Batches
 import Zcash.Commitments.HistoryAuthorization.Exec
+import Zcash.Commitments.History.NodeExec
+import Zcash.Commitments.History.FrontierExec
+import Zcash.Commitments.History.CacheExec
 import Zcash.Block.Supported.Identity.Exec
 import Zcash.Block.Supported.Identity.Batches
 import Zcash.Transaction.ContextExec
@@ -54,6 +57,8 @@ import Zcash.Pools.Sapling.WireV5.Exec
 import Zcash.Pools.Orchard.WireV5.Exec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
+import Zcash.Validation.Historical.HistoryExec
+import Zcash.Validation.Historical.HistoryStaged
 import Zcash.Validation.Historical.V1ProjectionExec
 import Zcash.Validation.Historical.V1BlockProjectionExec
 import Zcash.Validation.Historical.LegacyProjectionExec

@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const HISTORY_BLAKE2B_ENV: &str = "ZPOON_HISTORY_BLAKE2B";
+
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(crate) root: PathBuf,
@@ -838,11 +840,16 @@ pub(crate) fn execute(mut options:Options)->Result<()> {
         progress.lane="primary".to_owned();progress.last_agreed_height=Some(last);
         progress.attempted_height=Some(last);progress.phase="complete".to_owned();progress.control=None;
         let status=if options.retained_case.is_some(){"replayed_not_promoted"}else{"completed_not_promoted"};
+        let provider_assumption = if identity.pointer("/binaries/historyBlake2b").is_some() {
+            "exact native parser, nonhistory hashes, proof/signature and pool results, and truthful BLAKE2b; compare native history to the Lean MMR"
+        } else {
+            "exact native parser, hash, proof/signature, tree and history outputs; no Lean crypto proof"
+        };
         archive.record(&json!({"kind":"complete","status":status,"validatedThrough":last,
             "networkKind":profile.document.network.kind,"wholeDeclaredHistoryValidated":!receipt_replay && last==corpus.manifest.last_height,
             "wholePreNu5MainnetHistoryValidated":!receipt_replay && profile.document.network.kind==NetworkKind::Mainnet
                 && profile.document.consensus.activations.nu5==last.checked_add(1),"sourceReferenceReplay":!receipt_replay,
-            "providerAssumption":"exact native parser, hash, proof/signature, tree and history outputs; no Lean crypto proof"}))?;
+            "providerAssumption":provider_assumption}))?;
         let mut report=json!({"schemaVersion":2,"status":status,
             "profileId":profile.document.profile_id,"profileSha256":profile.sha256,"validatedThrough":last,
             "sourceReferenceReplay":!receipt_replay,
@@ -1482,6 +1489,12 @@ pub(crate) fn identities(options:&Options,profile:&LoadedProfile)->Result<Value>
     if let Some(path)=options.canopy_adapter.as_ref(){
         ensure!(fs::metadata(path)?.is_file() && fs::metadata(path)?.permissions().mode()&0o111!=0,"Canopy reference is not executable");
         binaries.insert("canopy",json!({"sha256":sha256_file(path)?,"bytes":fs::metadata(path)?.len()}));
+    }
+    if let Some(path) = std::env::var_os(HISTORY_BLAKE2B_ENV).map(PathBuf::from) {
+        let metadata = fs::metadata(&path).context("reading selected history BLAKE2b executable")?;
+        ensure!(path.is_absolute() && metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
+            "history BLAKE2b backend is not an absolute executable file");
+        binaries.insert("historyBlake2b", json!({"sha256": sha256_file(&path)?, "bytes": metadata.len()}));
     }
     let mut parameters=BTreeMap::new();
     for parameter in &profile.document.parameters {

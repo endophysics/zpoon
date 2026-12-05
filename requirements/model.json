@@ -8,7 +8,7 @@
     {"id": "original-provider-assumptions", "depends_on": ["original-block-header-framing", "original-v2-to-v6-bodies"], "rules": ["rule:validation:historical-composition", "rule:commitments:merkle-and-history", "rule:validation:legacy-v1-original-fields", "rule:validation:supported-block-projection", "rule:validation:v5-original-fields", "rule:validation:v6-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: V1–V5 computed block commitments and the computed selected V6 record have distinct scopes. The existing native historical FaithfulBlockProjection still needs faithful native parsing, hashes and primitive implementations. Bounded comparisons do not prove parser fidelity or ancestry."},
     {"id": "identities-digests-script", "depends_on": ["original-bytes"], "rules": ["rule:transaction:pre-v5-identity", "rule:transaction:v3-signature-digest", "rule:transaction:v4-zip243-signature-digest", "rule:transaction:v5-zip244-digests", "rule:transaction:nu63-v6-digest-boundary", "rule:transparent:script", "rule:inherited:transparent-script", "rule:inherited:locktime-sequence", "rule:validation:v5-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: selected V6 digests, computed records and prepared use sites are transaction-local. V6 whole-block commitments, external Script and parent fidelity, cryptographic verification, primitive truth and accepted ancestry remain separate."},
     {"id": "v6-prepared-signing", "depends_on": ["identities-digests-script", "original-v2-to-v6-bodies"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:validation:v6-original-fields"], "gap": "Selected V6 and all checked earlier occurrences bind the supplied prepared vector and six shielded use families. The supplied header, unselected suffix, parent historical fidelity and Script observations are not authenticated by this transaction adapter."},
-    {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection", "rule:commitments:mixed-block-commitments"], "gap": "Partial: ordered transaction and authorization trees and the combined header check against a retained parent are separate from constructing the history MMR, note commitments, and proof inputs. The parent history root remains a premise."},
+    {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection", "rule:commitments:mixed-block-commitments"], "gap": "Partial: the checked historical path constructs its own epoch MMR from ordered leaves and bound pool results. Imported ancestry, primitive hash meanings, note-tree transitions, and authorization outside separately proved domains remain explicit."},
     {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
@@ -502,6 +502,25 @@
     {"operation":"operation:orchard:nu63-restrictions-and-circuit","claim":"claim:historical:nu63-orchard-nonincrease","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
     {"operation":"operation:pool:ironwood-historical","claim":"claim:historical:nu63-ironwood-installation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceIronwoodEffects"],"executable_predicates":["Zcash.Validation.Historical.acceptPrepared"]},
     {"operation":"operation:accounting:nu63-six-coordinate","claim":"claim:historical:nu63-six-coordinate-ledger","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock","Zcash.Validation.Historical.finalizePrepared"]},
+    {"operation":"operation:commitments:history-node-bytes","claim":"claim:history:encode-node","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.Node.Fits","Zcash.Commitments.History.sourceBytes"],"executable_predicates":["Zcash.Commitments.History.encodeNode"]},
+    {"operation":"operation:commitments:history-node-bytes","claim":"claim:history:encode-node","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.History.Node.Fits","Zcash.Commitments.History.sourceBytes"],"executable_predicates":["Zcash.Commitments.History.encodeNode"]},
+    {"operation":"operation:commitments:history-node-bytes","claim":"claim:history:read-node","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.sourceBytes","Zcash.Commitments.History.Node.Fits"],"executable_predicates":["Zcash.Commitments.History.readNode"]},
+    {"operation":"operation:commitments:history-node-bytes","claim":"claim:history:work-nonwrap","role":"source_property","direction":"none","source_predicates":["Zcash.Commitments.History.sourceParent"],"executable_predicates":[]},
+    {"operation":"operation:commitments:history-frontier","claim":"claim:history:append-sound","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.SourceFrontier"],"executable_predicates":["Zcash.Commitments.History.appendPlan"]},
+    {"operation":"operation:commitments:history-frontier","claim":"claim:history:append-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.History.SourceFrontier","Zcash.Commitments.History.AppendFits"],"executable_predicates":["Zcash.Commitments.History.appendPlan"]},
+    {"operation":"operation:commitments:history-frontier","claim":"claim:history:root-sound","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.SourceRoot"],"executable_predicates":["Zcash.Commitments.History.rootPlan"]},
+    {"operation":"operation:commitments:history-frontier","claim":"claim:history:root-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Commitments.History.SourceRoot","Zcash.Commitments.History.BagFits"],"executable_predicates":["Zcash.Commitments.History.rootPlan"]},
+    {"operation":"operation:commitments:history-frontier","claim":"claim:history:frontier-geometry","role":"source_property","direction":"none","source_predicates":["Zcash.Commitments.History.SourceFrontier"],"executable_predicates":[]},
+    {"operation":"operation:commitments:history-cache","claim":"claim:history:cache-root","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.SourceCache","Zcash.Commitments.History.SourceRoot"],"executable_predicates":["Zcash.Commitments.History.importPlan"]},
+    {"operation":"operation:commitments:history-cache","claim":"claim:history:cache-readback","role":"representation_property","direction":"none","source_predicates":["Zcash.Commitments.History.CacheRange"],"executable_predicates":["Zcash.Commitments.History.exportHistory","Zcash.Commitments.History.importPeaks"]},
+    {"operation":"operation:commitments:history-contextual-leaf","claim":"claim:history:original-fields","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.CheckedHistory.SourceRawFields"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.checkRawFields"]},
+    {"operation":"operation:commitments:history-contextual-leaf","claim":"claim:history:contextual-leaf","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Commitments.History.SourceLeaf","Zcash.Validation.Historical.CheckedHistory.sourceLeafFields"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.candidateLeaf"]},
+    {"operation":"operation:commitments:history-checked-finalization","claim":"claim:history:epoch-selection","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Validation.Historical.CheckedHistory.sourceWindowAt"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.selectWindows"]},
+    {"operation":"operation:commitments:history-checked-finalization","claim":"claim:history:checked-installation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceHeaderCommitment","Zcash.Validation.Historical.SourceReceiptCompletion","Zcash.Validation.Historical.SourceCompletionEffects"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.finalize"]},
+    {"operation":"operation:commitments:history-checked-finalization","claim":"claim:history:truthful-staged-finalization","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.HistoryStaged.replay","Zcash.Validation.Historical.CheckedHistory.finalize","Zcash.Validation.Historical.CheckedHistory.prepareFinalization"]},
+    {"operation":"operation:commitments:history-checked-finalization","claim":"claim:history:failure-noninstallation","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.History.publish"]},
+    {"operation":"operation:commitments:history-genesis-induction","claim":"claim:history:genesis-induction","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.CheckedHistory.HistoryOf"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.ExecutionHistory"]},
+    {"operation":"operation:commitments:nu63-history-v3","claim":"claim:history:checked-epoch-step","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.CheckedHistory.HistoryOf"],"executable_predicates":["Zcash.Validation.Historical.CheckedHistory.finalize"]},
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-initialization","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.GenesisOrigin"],"executable_predicates":["Zcash.Validation.Historical.initializeGenesis"]},
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-genesis-zero-ledger","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.GenesisOrigin","Zcash.Chain.Historical.trackedLedgerValue"],"executable_predicates":[]},
     {"operation":"operation:validation:nu63-continuous","claim":"claim:historical:source-history-monetary","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
@@ -2005,15 +2024,35 @@
       "id": "rule:commitments:merkle-and-history",
       "owner": "Zcash.Commitments",
       "domain": "commitments",
-      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU7"],
+      "upgrades": ["Genesis", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "source_refs": ["source:zip:zip-0221-rst", "source:zip:zip-0244-rst", "source:protocol:merklepath", "source:protocol:blockheader", "source:inherited:ibr-block-merkle:0", "source:inherited:ibr-block-merkle:1"],
       "depends_on": [{"rule": "rule:header:contextual-validity", "kind": "semantic", "status": "unresolved", "rationale": "The current model has no checked end-to-end binding from header selection to every commitment regime."}],
-      "spec": ["Zcash.Validation.Historical.SourceHeaderCommitment", "Zcash.Validation.Historical.SourceOrchardEpochCommitmentBeforeReset"],
-      "exec": ["Zcash.Validation.Historical.expectedCommitment", "Zcash.Validation.Historical.completedHistory"],
-      "claims": [{"id":"claim:commitments:nu5-parent-before-reset","declaration":"Zcash.Validation.Historical.acceptPrepared_success_orchard_epoch_commitment_before_reset","kind":"soundness","subject":"Orchard-capable historical epochs through NU6.2 authenticate the prior-epoch context before installing the new branch context","scope":"Pure completion plus a caller-supplied completion. Accepted-step semantics separately bind the exact job plan, receipt sequence, and assumptions on ZIP 244 and ZIP 221."}],
-      "native_premises": ["Merkle, note, and history-tree primitive meanings are external contracts."],
-      "scenarios": ["scenario:canopy-handoff", "scenario:nu5-historical-composition", "scenario:history-cache-boundary", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition"],
-      "incomplete_reason": "The explicitly modeled commitment regimes are associated here; no operation proves all-upgrade transitions."
+      "spec": ["Zcash.Validation.Historical.SourceHeaderCommitment", "Zcash.Validation.Historical.SourceOrchardEpochCommitmentBeforeReset", "Zcash.Commitments.History.sourceBytes", "Zcash.Commitments.History.SourceFrontier", "Zcash.Commitments.History.SourceRoot", "Zcash.Commitments.History.SourceCache", "Zcash.Validation.Historical.CheckedHistory.SourceRawFields", "Zcash.Validation.Historical.CheckedHistory.HistoryOf"],
+      "exec": ["Zcash.Validation.Historical.expectedCommitment", "Zcash.Validation.Historical.completedHistory", "Zcash.Commitments.History.encodeNode", "Zcash.Commitments.History.appendPlan", "Zcash.Commitments.History.rootPlan", "Zcash.Commitments.History.importPlan", "Zcash.Validation.Historical.CheckedHistory.finalize", "Zcash.Validation.Historical.CheckedHistory.finalizeRaw"],
+      "claims": [
+        {"id":"claim:commitments:nu5-parent-before-reset","declaration":"Zcash.Validation.Historical.acceptPrepared_success_orchard_epoch_commitment_before_reset","kind":"soundness","subject":"Orchard-capable historical epochs through NU6.2 authenticate the prior-epoch context before installing the new branch context","scope":"Pure completion plus a caller-supplied completion. Accepted-step semantics separately bind the exact job plan, receipt sequence, and assumptions on ZIP 244 and ZIP 221."},
+        {"id":"claim:history:encode-node","declaration":"Zcash.Commitments.History.encodeNode_eq_ok_iff","kind":"equivalence","subject":"Checked versioned canonical history node bytes","scope":"Version-specific metadata and integer widths; no cache prefix or padding."},
+        {"id":"claim:history:read-node","declaration":"Zcash.Commitments.History.readNode_sound","kind":"soundness","subject":"Canonical protocol node readback","scope":"Exact consumed bytes and node representation bounds in a cursor, independent of stored-entry widths."},
+        {"id":"claim:history:work-nonwrap","declaration":"Zcash.Commitments.History.sourceParent_work_exact","kind":"soundness","subject":"Exact integer work below the uint256 bound","scope":"Work in bytes is reduced modulo 2^256; exactness needs the no-overflow premise."},
+        {"id":"claim:history:append-sound","declaration":"Zcash.Commitments.History.appendPlan_sound","kind":"soundness","subject":"Chronological perfect-subtree append","scope":"Independent source frontier over the old leaves, successful plan evaluated under an interpreted personalized hash."},
+        {"id":"claim:history:append-complete","declaration":"Zcash.Commitments.History.appendPlan_complete","kind":"completeness","subject":"Constructive append within cache capacity","scope":"Independently shaped input and representable affected metadata. No block-admission completeness."},
+        {"id":"claim:history:root-sound","declaration":"Zcash.Commitments.History.rootPlan_sound","kind":"soundness","subject":"Left-bagged root and final serialized-node digest","scope":"Nonempty frontier; primitive hash interpretation is separate from ancestry."},
+        {"id":"claim:history:root-complete","declaration":"Zcash.Commitments.History.rootPlan_complete","kind":"completeness","subject":"Constructive nonempty history root","scope":"Every node needed by the left bag fits its selected format."},
+        {"id":"claim:history:frontier-geometry","declaration":"Zcash.Commitments.History.SourceFrontier.geometry","kind":"soundness","subject":"Exact peak ranges, postorder positions, and persistent node counts","scope":"Ordered source frontier only; temporary bag nodes are not persistent."},
+        {"id":"claim:history:cache-root","declaration":"Zcash.Commitments.History.importPlan_sourceRoot","kind":"soundness","subject":"Checked representation reconstructs the supplied root","scope":"Branch, positions, bytes, ranges, and root under a hash interpretation; no ancestry."},
+        {"id":"claim:history:cache-readback","declaration":"Zcash.Commitments.History.importPeaks_exportHistory","kind":"equivalence","subject":"Canonical padded export/import agreement","scope":"Same selected epoch and absolute interval; padding is not hashed."},
+        {"id":"claim:history:original-fields","declaration":"Zcash.Validation.Historical.CheckedHistory.checkRawFields_iff","kind":"equivalence","subject":"Original header and ordered pool activity association","scope":"V1–V6 byte framing; explicit header identity and raw fingerprint functions, no unrelated projected-field truth."},
+        {"id":"claim:history:contextual-leaf","declaration":"Zcash.Validation.Historical.CheckedHistory.candidateLeaf_sound","kind":"soundness","subject":"Candidate leaf fields and post-completion pool roots","scope":"Uses the actual prepared block, parent-derived height, and receipt-derived completion; no supplied history node."},
+        {"id":"claim:history:epoch-selection","declaration":"Zcash.Validation.Historical.CheckedHistory.selectWindows_sound","kind":"schedule-refinement","subject":"Predecessor window and selected candidate storage window","scope":"Validated selection, with reset only at the new window's start."},
+        {"id":"claim:history:checked-installation","declaration":"Zcash.Validation.Historical.CheckedHistory.finalize_success_installation","kind":"soundness","subject":"Receipt coverage, old-header rule and exact installed pool outputs","scope":"Successful checked route uses the existing checked effects after comparing its construction with the full native history receipt."},
+        {"id":"claim:history:truthful-staged-finalization","declaration":"Zcash.Validation.Historical.CheckedHistory.truthful_stages_finalize","kind":"soundness","subject":"Two staged history phases refine pure finalization","scope":"Truthfulness of the exact old and new hash transcripts, including transport/width checks and round bounds."},
+        {"id":"claim:history:failure-noninstallation","declaration":"Zcash.Runtime.Historical.History.publish_failure","kind":"soundness","subject":"A failed checked worker finalization cannot publish accepted state","scope":"Only receipt coverage failure retains the original preparation; staged failures never retain a hash continuation."},
+        {"id":"claim:history:genesis-induction","declaration":"Zcash.Validation.Historical.CheckedHistory.executionHistory_sound","kind":"soundness","subject":"Genesis-derived selected epoch history","scope":"The checked execution route only. Native projection, nonhistory verification including pool roots and authorization, and the primitive history hash interpretation remain explicit."}
+      ],
+      "native_premises": ["The checked history route assumes an interpreted personalized BLAKE2b-256, faithful block projection or the narrower checked source fields, and truthful nonhistory operations including post-block note roots, header checks and authorization. Legacy callers still rely on the whole native history operation."],
+      "scenarios": ["scenario:canopy-handoff", "scenario:nu5-historical-composition", "scenario:history-cache-boundary", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition", "scenario:history-mmr-component", "scenario:history-checked-fast", "scenario:history-checked-nu5", "scenario:history-checked-nu63", "scenario:history-checked-nu7"],
+      "discrepancies": ["discrepancy:history-work-overflow"],
+      "incomplete_reason": "Hash algorithms, note commitment transitions, original-byte projection outside the narrow header/count domain, and ancestry of arbitrary supplied caches remain external."
     },
     {
       "id": "rule:upgrades:effective-selection",
@@ -3116,12 +3155,12 @@
       "upgrades": ["NU6.3"],
       "source_refs": ["source:zip:zip-0221-rst", "source:zip:zip-0244-rst", "source:zip:zip-0258-md", "source:protocol:blockchain", "source:protocol:blockheader"],
       "depends_on": [{"rule": "rule:commitments:merkle-and-history", "kind": "refinement", "status": "resolved"}, {"rule": "rule:pool:ironwood-historical", "kind": "composition", "status": "resolved"}, {"rule": "rule:upgrades:nu63-deployment", "kind": "semantic", "status": "resolved"}],
-      "spec": ["Zcash.Validation.Historical.SourceReceiptCompletion"],
-      "exec": ["Zcash.Validation.Historical.buildJobs", "Zcash.Validation.Historical.expectedCommitment", "Zcash.Validation.Historical.completedHistory"],
-      "claims": [],
-      "native_premises": ["V3 append consumes separately evolved Ironwood and Orchard roots, by pool, and counts transactions containing Ironwood. History and authorization hashes remain native."],
-      "scenarios": ["scenario:nu63-historical-composition"],
-      "incomplete_reason": "Native history serialization and cryptographic behavior are not kernel-proved."
+      "spec": ["Zcash.Validation.Historical.CheckedHistory.HistoryOf", "Zcash.Commitments.History.SourceLeaf"],
+      "exec": ["Zcash.Validation.Historical.CheckedHistory.finalize", "Zcash.Validation.Historical.CheckedHistory.prepareFinalization"],
+      "claims": [{"id":"claim:history:checked-epoch-step","declaration":"Zcash.Validation.Historical.CheckedHistory.finalize_epoch_step","kind":"soundness","subject":"Checked epoch append or reset over the actual accepted segment","scope":"Includes NU6.3 V2-to-V3 and configured NU7 V3 branch change. Requires interpreted predecessor ancestry, successful exact completion, and named hash interpretation; other native meanings remain separate."}],
+      "native_premises": ["The combined commitment, header identity and nonhistory verification stay external. Sapling, Orchard and Ironwood roots come from the same receipt completion that installs the pools."],
+      "scenarios": ["scenario:nu63-historical-composition", "scenario:history-checked-nu63"],
+      "incomplete_reason": "The staged comparison checks primitive association, not BLAKE2b truth, and does not prove note-tree computation or V6 authorization."
     },
     {
       "id": "rule:validation:historical-nu63-composition",
@@ -7517,12 +7556,72 @@
       "subject": "Ironwood-aware History V3 activation and append boundary",
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
-      "definition_scope": "Commit to the accepted parent's epoch before reset and append the correct post-block pool roots and transaction counts to History V3.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceReceiptCompletion", "meaning": "abstract-contract"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.completedHistory"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn history_append_version"}, {"kind": "native", "path": "vendor/zebra/zebra-chain/src/history_tree.rs", "symbol": "pub fn from_block("}],
-      "claims": [],
+      "definition_scope": "Commit to the retained V2 parent before resetting to V3 with the installed Orchard and Ironwood roots and counts of actual transaction occurrences.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.CheckedHistory.HistoryOf"},
+      "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.CheckedHistory.finalize"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn history_append_version"}, {"kind": "native", "path": "vendor/zebra/zebra-chain/src/history_tree.rs", "symbol": "pub fn from_block("}],
+      "claims": ["claim:history:checked-epoch-step"],
       "support": "partial",
-      "unknown_gaps": ["Native history hashing and serialization are not kernel-proved."]
+      "unknown_gaps": ["Primitive truth, original projection and the exact nonhistory operations are separate; an arbitrary supplied cache is not accepted ancestry."]
+    },
+    {
+      "id": "operation:commitments:history-node-bytes", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Versioned ZIP 221 and ZIP 258 canonical history-node messages",
+      "revision": "history-v1-v3", "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Ordered fixed-width fields and minimal CompactSize counts and heights; modulo uint256 accumulated work.",
+      "definition": {"kind":"lean","declaration":"Zcash.Commitments.History.sourceBytes"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Commitments.History.encodeNode"},{"kind":"lean","declaration":"Zcash.Commitments.History.readNode"}],
+      "claims": ["claim:history:encode-node", "claim:history:read-node", "claim:history:work-nonwrap"],
+      "support": "implemented", "unknown_gaps": []
+    },
+    {
+      "id": "operation:commitments:history-frontier", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Exact MMR append and left-bagged history root",
+      "revision": "history-v1-v3", "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Ordered perfect subtrees and exact retained postorder positions; final digest hashes the serialized bagged node.",
+      "definition": {"kind":"lean","declaration":"Zcash.Commitments.History.SourceFrontier"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Commitments.History.appendPlan"},{"kind":"lean","declaration":"Zcash.Commitments.History.rootPlan"}],
+      "claims": ["claim:history:append-sound", "claim:history:append-complete", "claim:history:root-sound", "claim:history:root-complete", "claim:history:frontier-geometry"],
+      "support": "partial", "unknown_gaps": ["Hash truth and representability are separate; no inclusion proof or pop algorithm."]
+    },
+    {
+      "id": "operation:commitments:history-cache", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Historical padded peak representation and claimed-root check",
+      "revision": "history-v1-v3", "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Canonical native-size bytes, exact geometry and parent range, and interpreted root reconstruction without claiming ancestry.",
+      "definition": {"kind":"lean","declaration":"Zcash.Commitments.History.SourceCache"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Commitments.History.importPlan"},{"kind":"lean","declaration":"Zcash.Commitments.History.exportHistory"}],
+      "claims": ["claim:history:cache-root", "claim:history:cache-readback"],
+      "support": "partial", "unknown_gaps": ["Self-consistency is not a proof of accepted prior blocks."]
+    },
+    {
+      "id": "operation:commitments:history-contextual-leaf", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Actual candidate fields and installed pool-root binding",
+      "revision": "history-v1-v3", "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Candidate height, header identity, time, target word, work and serialized pool activity per transaction, with post-block receipt roots.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.sourceLeafFields"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.candidateLeaf"},{"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.checkRawFields"}],
+      "claims": ["claim:history:original-fields", "claim:history:contextual-leaf"],
+      "support": "partial", "unknown_gaps": ["Block-hash meaning and note pool roots remain interpreted inputs."]
+    },
+    {
+      "id": "operation:commitments:history-checked-finalization", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Checked historical worker commitment and atomic history installation",
+      "revision": "history-v1-v3", "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Reconstruct old cache under its own domain and derive the next history under the selected current domain; reject before installation on disagreement.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.sourceWindowAt"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.finalize"},{"kind":"lean","declaration":"Zcash.Validation.Historical.HistoryStaged.run"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.History.publish"}],
+      "claims": ["claim:history:epoch-selection", "claim:history:checked-installation", "claim:history:truthful-staged-finalization", "claim:history:failure-noninstallation"],
+      "support": "partial", "unknown_gaps": ["The bounded historical worker opts into the checked route; legacy callers retain their older native premises."]
+    },
+    {
+      "id": "operation:commitments:history-genesis-induction", "rule": "rule:commitments:merkle-and-history",
+      "subject": "Accepted-source history invariant",
+      "revision": "history-v1-v3", "upgrades": ["Genesis", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "definition_scope": "Positive-height chronological segment from the selected latest activation; genesis has no history.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.HistoryOf"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.CheckedHistory.finalize"}],
+      "claims": ["claim:history:genesis-induction"],
+      "support": "partial", "unknown_gaps": ["Induction applies only to actual checked transitions under named residual primitive premises."]
     },
     {
       "id": "operation:validation:nu63-continuous",
@@ -8379,7 +8478,7 @@
       "claims":["claim:commitments:zip244-combined-construction"],
       "support":"partial",
       "provisions":[{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"}],
-      "unknown_gaps":["This constructor neither selects policy nor proves the premise about the retained parent history root."]
+      "unknown_gaps":["This constructor does not select policy. In the checked historical route, finalize_epoch_step and executionHistory_sound derive which constructed predecessor supplies this input; arbitrary supplied histories and unchanged callers retain the parent-root premise. Authorization computation remains separate."]
     },
     {
       "id":"operation:validation:mixed-block-context","rule":"rule:commitments:mixed-block-commitments",
@@ -8532,6 +8631,18 @@
         {"path":"crates/offline-native/src/bin/v6-zebra-observe.rs","anchor":"Transaction::zcash_deserialize("}
       ]
     },
+    {
+      "id": "scenario:history-mmr-component", "owner": "Zcash.Commitments.History", "mode": "control",
+      "gate": "history-mmr-component", "domains": ["commitments", "encoding", "runtime"],
+      "upgrades": ["Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "required_families": ["history_mmr_constructed_v1", "history_mmr_constructed_v2", "history_mmr_constructed_v3", "history_mmr_cache_rejections", "history_mmr_capacity", "history_mmr_bag_shape", "history_mmr_shared_backend_scope", "history-independent-reference", "history-stage-evidence-controls", "history-raw-evidence-controls", "history-stage-reply-controls", "history-coupled-timestamps", "history-raw-source-binding"],
+      "expected": "Require separate V1/V2/V3 exact message and cache comparisons, independent roots through multi-level carries and three peaks, and checks of cache, original-byte header and ordered activity binding, and transport failures without crediting admission. The shared BLAKE2b helper preserves ZIP 229 signing metadata in one-shot mode and rejects it in history mode. A recompiled coupled earliest-timestamp minimum must disagree with the unchanged 11-leaf witness after successful proof and component execution.",
+      "anchors": [{"path":"tools/history_mmr_qualification.py","anchor":"def _coupled_timestamp("},{"path":"tests/history_reference_controls.py","anchor":"test_all_versions_through_64_leaves"},{"path":"lean/Tests/HistoryStagedRuntime.lean","anchor":"checkNoContinuation"},{"path":"lean/Tests/HistorySourceControls.lean","anchor":"private def wrongTime"},{"path":"tests/history_mmr_component.py","anchor":"def check_backend_scope("}]
+    },
+    {"id":"scenario:history-checked-fast","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-fast","domains":["commitments","historical"],"upgrades":["Heartwood","Canopy"],"required_families":["history-source-bound-epochs"],"expected":"Genuine old-era blocks cross first activation and the same-format Canopy reset through checked finalization with independent preimages and compared caches.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"def qualify_history("}]},
+    {"id":"scenario:history-checked-nu5","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-nu5","domains":["commitments","historical"],"upgrades":["Canopy","NU5"],"required_families":["history-source-bound-epochs"],"expected":"Genuine V1-to-V2 history transition commits to the old root and installs a source-bound new cache, then continues.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"def qualify_history("}]},
+    {"id":"scenario:history-checked-nu63","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-nu63","domains":["commitments","historical"],"upgrades":["NU6.2","NU6.3"],"required_families":["history-source-bound-epochs","history-pinned-native-formats","history-pinned-native-numerics","history-altered-native-result","history-swapped-post-pool-roots"],"expected":"Require the genuine V2-to-V3 boundary, distinct post-block pools, Ironwood occurrence count and three-peak witness. Valid-width altered receipts must reach checked finalization, leave complete accepted state unchanged, and permit the healthy original candidate and its successor. Pinned SDK work overflow is a typed component distinction, not admission.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"three-peak-bagging"},{"path":"tools/historical_history_evidence.py","anchor":"def _check_activation_controls("},{"path":"crates/offline-native/tests/history_reference_operations.rs","anchor":"native_versioned_append_root_and_cache"}]},
+    {"id":"scenario:history-checked-nu7","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-nu7","domains":["commitments","historical"],"upgrades":["NU6.3","NU7"],"required_families":["history-source-bound-epochs","nu7-reject-repair-nonmutation"],"expected":"Genuine opt-in NU7 keeps its old V3 parent for the commitment and starts a fresh V3 branch while preserving both pools. Require the exact continuation and existing rejection/repair comparison.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"nu7-healthy-continuation"}]},
     {
       "id": "scenario:v4-sapling-component",
       "owner": "Zcash.Validation.Historical",
@@ -8992,6 +9103,7 @@
     }
   ],
   "discrepancies": [
+    {"id":"discrepancy:history-work-overflow","owner":"Zcash.Commitments.History","status":"resolved","scope":"Typed versioned node arithmetic only, outside native nonoverflow comparison. Not an observed block-admission disagreement.","source":"atlas/source/zcash-zips-source/zips/zip-0221.rst","rationale":"ZIP 221 permits uint256 modular aggregate work. Lean encodes (2^256−1)+1 as zero; the selected zcash_history 0.6.0 U256 addition panics in that component case. Keep the protocol byte result and the exact integer theorem below 2^256; narrow the native comparison rather than add a consensus rejection."},
     {"id": "discrepancy:protocol-nu5-branch-literal", "owner": "Zcash.Upgrades", "status": "unresolved", "scope": "The NU5 containing-block epoch used for transaction signature personalization, including V4. The raw digest helper still accepts explicitly supplied arbitrary branch words.", "source": "atlas/source/zcash-zips-source/protocol/protocol.tex", "rationale": "Selected zips revision d8c8008515e3b2755072a2678f8bcabf3e4e84db, protocol §4.10 at lines 7183–7184, prints 0xF919A198 for the NU5 epoch and attributes it to ZIP 252. At the same revision ZIP 252 lines 69–79 says 0xc2d6d0b4; Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 maps Nu5 to 0xc2d6d0b4 and does not list 0xF919A198 in CONSENSUS_BRANCH_IDS. Preserve the existing implementation-backed Zcash.Network.branchId selection; do not infer a registry change from the conflicting publication."},
     {"id": "discrepancy:zip143-undefined-hash-type-bits", "owner": "Zcash.Transaction.SignatureDigest.V3", "status": "resolved", "scope": "Raw Overwinter V3 digest construction only; no script-encoding or later-era admission interpretation.", "source": "atlas/source/zcash-zips-source/zips/zip-0143.rst", "rationale": "protocol.tex:7162–7169 calls undefined bits ignored for earlier versions. ZIP 143:73–88 and :154–171 serialize the full LE32 word while masking component selection. Pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 src/script/interpreter.cpp:1175–1188 and :1234–1235 do the same, including when bit 31 is set. Ignore bits only for selection where their masks do not apply; the raw word remains in the final message. Undefined raw tags are not declared admissible script encodings."},
     {"id": "discrepancy:ironwood-coinbase-accounting", "owner": "Zcash.Accounting", "status": "resolved", "scope": "Canopy through configured NU7 selected accounting projection", "source": "decisions/ironwood-coinbase-accounting.json", "issue": "https://github.com/zcash/zips/issues/1456", "rationale": "Released v2026.9.1 source wording, ZIP 229, selected Zebra, and Lean accounting agree on the separate-Ironwood subtraction; supplied-context limits remain."},

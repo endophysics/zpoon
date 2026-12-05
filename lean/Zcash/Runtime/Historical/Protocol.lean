@@ -681,10 +681,14 @@ private def unsupportedName : Unsupported → String
   | .nu7 => "nu7" | .invalidActivationPlan => "invalid_activation_plan"
   | .unresolvedCandidate => "unresolved_candidate"
 
-private def responseJson : WorkerResponse → Json
+private def responseJson (response : WorkerResponse) (historyStage : Option Json) : Json :=
+  match response with
   | .initialized height blockHash => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "initialized"), ("height", height), ("blockHash", hashText blockHash)]
   | .prepared jobs => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "prepared"), ("jobs", .arr (jobs.toArray.map jobJson))]
-  | .accepted height blockHash => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "accepted"), ("height", height), ("blockHash", hashText blockHash)]
+  | .accepted height blockHash => Json.mkObj ([
+      ("schemaVersion", toJson workerSchemaVersion), ("outcome", .str "accepted"),
+      ("height", toJson height), ("blockHash", .str (hashText blockHash))] ++
+      optionalJsonField "historyStage" id historyStage)
   | .rejected stage reason => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "rejected"), ("stage", stageName stage), ("reasonCode", rejectName reason)]
   | .unsupported reason => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "unsupported"), ("stage", "capability"), ("reasonCode", unsupportedName reason)]
   | .operational reason => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "operational"), ("reason", reason)]
@@ -891,21 +895,34 @@ inductive FrameOutput where
   | single (frame : Json)
   | snapshot (cursor : SnapshotCursor)
 
+def frameResponse (action : Worker × WorkerResponse × Option Json) : Worker × FrameOutput :=
+  (action.1, match action.2.1 with
+    | .snapshotBegin state => .snapshot (snapshotCursor state)
+    | other => .single (responseJson other action.2.2))
+
+/-- The worker can supply an IO-backed finalizer without changing how requests
+are decoded, dispatched, or rendered. Only an accepted checked finalization
+adds its separate history evidence. -/
+def processLineWith [Monad m]
+    (finalize : Worker → List Receipt → m (Worker × WorkerResponse × Option Json))
+    (worker : Worker) (line : String) : m (Worker × FrameOutput) :=
+  match decodeLine line with
+  | .error (.malformed reason) => pure (frameResponse (worker, .operational reason, none))
+  | .ok request => do
+    let dispatch := fun (action : Worker × WorkerResponse) => pure (action.1, action.2, none)
+    let response ← match request with
+      | .finalize receipts => finalize worker receipts
+      | .initialize profile block receipt => dispatch (workerInitialize worker profile block receipt)
+      | .prepare block receivedAt => dispatch (workerPrepare worker block receivedAt)
+      | .snapshot => dispatch (workerSnapshot worker)
+      | .close => dispatch (workerClose worker)
+    pure (frameResponse response)
+
 /-- A request result is either one ordinary frame or a cursor consumed by the
 IO worker, preserving bounded snapshot memory. -/
 def processLine (worker : Worker) (line : String) : Worker × FrameOutput :=
-  match decodeLine line with
-  | .error (.malformed reason) => (worker, .single <| Json.mkObj [
-    ("schemaVersion", workerSchemaVersion), ("outcome", "operational"), ("reason", reason)])
-  | .ok request =>
-    let (next, response) := match request with
-      | .initialize profile block receipt => workerInitialize worker profile block receipt
-      | .prepare block receivedAt => workerPrepare worker block receivedAt
-      | .finalize receipts => workerFinalize worker receipts
-      | .snapshot => workerSnapshot worker
-      | .close => workerClose worker
-    match response with
-    | .snapshotBegin state => (next, .snapshot (snapshotCursor state))
-    | other => (next, .single (responseJson other))
+  Id.run <| processLineWith (fun worker receipts =>
+    let action := workerFinalize worker receipts
+    pure (action.1, action.2, none)) worker line
 
 end Zcash.Runtime.Historical.Protocol

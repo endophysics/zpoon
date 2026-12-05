@@ -86,3 +86,10 @@ External Script-request fidelity is needed for provenance, not digest
 correctness. The example neither verifies the signatures nor authenticates
 the header or other unselected block suffix.
 Run `lake build Zip229`.
+
+## History MMR
+
+[`HistoryMmr.lean`](HistoryMmr.lean) constructs and interprets a two-leaf
+history, then composes a checked Canopy reset with the retained-parent header
+rule. It supplies the primitive hash interpretation rather than an MMR
+provider or a desired root. Run `lake build HistoryMmr`.

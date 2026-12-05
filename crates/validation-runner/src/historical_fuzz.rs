@@ -484,10 +484,58 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
         ensure!(restored.as_slice() == &*receipts, "activation repair changed a healthy native receipt");
         checks.push(json!({"name":name,"job":job,"field":key,"before":original,"supplied":altered,"response":response}));
     }
+    let mut checked = Vec::new();
+    if std::env::var_os(historical_replay::HISTORY_BLAKE2B_ENV).is_some() {
+        let history = receipts.iter().position(|receipt| receipt.pointer("/job/kind") == Some(&json!(9)))
+            .context("checked activation lacks a native history receipt")?;
+        let orchard = receipts.iter().position(|receipt| receipt.pointer("/job/kind") == Some(&json!(12)))
+            .context("checked activation lacks an Orchard completion")?;
+        let ironwood = receipts.iter().position(|receipt| receipt.pointer("/job/kind") == Some(&json!(16)))
+            .context("checked activation lacks an Ironwood completion")?;
+        let orchard_root = string(&receipts[orchard], "orchardRoot")?.to_owned();
+        let ironwood_root = string(&receipts[ironwood], "ironwoodRoot")?.to_owned();
+        ensure!(orchard_root.len() == 64 && ironwood_root.len() == 64 && orchard_root != ironwood_root,
+                "checked activation requires distinguishable exact-width post-pool roots");
+        let original_root = string(&receipts[history]["history"], "root")?;
+        ensure!(original_root.len() == 64, "checked activation requires a valid-width history root");
+        let replacement = if original_root.starts_with('0') { "1" } else { "0" };
+        let wrong_root = format!("{}{}", replacement, &original_root[1..]);
+        for (name, changes) in [
+            ("history-altered-native-result", vec![(history, "/history/root", wrong_root)]),
+            ("history-swapped-post-pool-roots", vec![(orchard, "/orchardRoot", ironwood_root),
+                                                   (ironwood, "/ironwoodRoot", orchard_root)]),
+        ] {
+            let mut fields = Vec::with_capacity(changes.len());
+            for (index, key, wrong) in changes {
+                let job = job_provenance(&receipts[index]["job"])?;
+                let field = receipts[index].pointer_mut(key).with_context(|| format!("missing {key}"))?;
+                let original = std::mem::replace(field, json!(wrong));
+                fields.push((index, key, job, original, wrong));
+            }
+            let response = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
+            require_outcome(&response, "operational")?;
+            require_string(&response, "reason", "history receipt disagrees")?;
+            let after = snapshot(&mut candidate.lean, &path.join(name))?;
+            compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}.json")))?;
+            for (index, key, _, original, _) in &fields {
+                *receipts[*index].pointer_mut(key).context("checked activation receipt field disappeared")? = original.clone();
+            }
+            let (prepared, restored) = candidate.prepare_execute(profile, row, raw, corpus.manifest.received_at)?;
+            require_outcome(&prepared, "prepared")?;
+            ensure!(restored.as_slice() == &*receipts, "checked activation repair changed a healthy native receipt");
+            let fields = fields.into_iter().map(|(_, key, job, before, supplied)|
+                json!({"field":key,"job":job,"before":before,"supplied":supplied})).collect::<Vec<_>>();
+            checked.push(json!({"name":name,"fields":fields,"response":response}));
+        }
+    }
     let repaired = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
     require_outcome(&repaired, "accepted")?;
     require_u64(&repaired, "height", u64::from(row.height))?;
     require_string(&repaired, "blockHash", &row.block_hash)?;
+    if !checked.is_empty() {
+        archive.record(&json!({"kind":"receipt_protocol_checked_history","controls":checked,"repairResponse":repaired,
+            "acceptedStateUnchangedDuringPoisons":true,"consensusNegativeEvidence":false}))?;
+    }
     archive.record(&json!({"kind":"receipt_protocol_nu63_activation","controls":checks,"repairResponse":repaired,
         "acceptedStateUnchangedDuringPoisons":true,"consensusNegativeEvidence":false}))
 }

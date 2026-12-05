@@ -49,6 +49,9 @@ import Zcash.Pools.Orchard.WireV5.Spec
 import Zcash.Pools.Transparent.Spec
 import Zcash.Pools.Offline.Spec
 import Zcash.Commitments.Historical
+import Zcash.Commitments.History.NodeSpec
+import Zcash.Commitments.History.FrontierSpec
+import Zcash.Commitments.History.CacheSpec
 import Zcash.Commitments.TransactionMerkle.Spec
 import Zcash.Commitments.AuthorizationMerkle.Spec
 import Zcash.Commitments.HistoryAuthorization.Spec
@@ -66,6 +69,8 @@ import Zcash.Validation.Historical.V5SignatureDigestSpec
 import Zcash.Validation.Historical.AdmissionSpec
 import Zcash.Validation.Historical.CompletionSpec
 import Zcash.Validation.Historical.NativeSpec
+import Zcash.Validation.Historical.HistorySpec
+import Zcash.Validation.Historical.HistoryChainSpec
 import Zcash.Validation.Historical.V1ProjectionSpec
 import Zcash.Validation.Historical.V1BlockProjectionSpec
 import Zcash.Validation.Historical.LegacyProjectionSpec

@@ -1924,6 +1924,7 @@ dependencies = [
  "tokio",
  "tower",
  "validation-core",
+ "zcash_history",
  "zcash_note_encryption",
  "zcash_primitives",
  "zcash_proofs",

@@ -59,6 +59,9 @@ def stageName : Stage → String
   | .v6Signature => "v6Signature"
   | .blockAuthParent => "blockAuthParent"
   | .blockCommitment => "blockCommitment"
+  | .historyCarry => "historyCarry"
+  | .historyBag => "historyBag"
+  | .historyRoot => "historyRoot"
 
 def parseStage (name : String) : Except String Stage := do
   let stage : Stage ← match name with
@@ -111,10 +114,13 @@ def parseStage (name : String) : Except String Stage := do
     | "v6Signature" => pure .v6Signature
     | "blockAuthParent" => pure .blockAuthParent
     | "blockCommitment" => pure .blockCommitment
+    | "historyCarry" => pure .historyCarry
+    | "historyBag" => pure .historyBag
+    | "historyRoot" => pure .historyRoot
     | _ => throw "unknown BLAKE2b stage"
   if stageName stage = name then pure stage else throw "noncanonical BLAKE2b stage"
 
-private def requestJson (request : Request) : Json :=
+def requestJson (request : Request) : Json :=
   let base := [
     ("job", toJson request.job), ("occurrence", toJson request.occurrence),
     ("stage", toJson (stageName request.stage)), ("index", toJson request.index),
@@ -135,7 +141,7 @@ private def decodePersonalization (json : Json) :
   else
     throw "expected a 16-byte personalization"
 
-private def parseReply (value : Json) : Except String Reply := do
+def parseReply (value : Json) : Except String Reply := do
   let job ← (← value.getObjVal? "job").getNat?
   let occurrence ← (← value.getObjVal? "occurrence").getNat?
   let stage ← parseStage (← (← value.getObjVal? "stage").getStr?)

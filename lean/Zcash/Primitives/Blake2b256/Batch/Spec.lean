@@ -24,11 +24,14 @@ inductive Stage where
   | v6IronwoodCompact | v6IronwoodMemos | v6IronwoodNoncompact | v6Ironwood
   | v6TxId | v6AuthSapling | v6AuthOrchard | v6AuthIronwood | v6Auth | v6Signature
   | blockAuthParent | blockCommitment
+  | historyCarry | historyBag | historyRoot
   deriving DecidableEq, Repr
 
-/-- An exact primitive request. `occurrence` identifies the source transaction
-within a caller's larger input independently of the invocation `job`.
-`signingRequest` distinguishes verification requests at the same input ordinal. -/
+/-- An exact primitive request. `occurrence` identifies a source transaction in
+transaction callers. In history calls it is the interpretation phase (0 for
+retained parent, 1 for next history), and `index` packs the epoch-local leaf
+range. `job` identifies the invocation. `signingRequest` distinguishes
+verification requests at the same input ordinal; it is absent for history. -/
 structure Request where
   job : Nat
   occurrence : Nat
@@ -37,7 +40,8 @@ structure Request where
   personalization : Personalization
   input : ByteArray
   signingRequest : Option Nat := none
-  /-- Version 6 is explicit even for roles inherited unchanged from ZIP 244. -/
+  /-- Version 6 is explicit even for roles inherited unchanged from ZIP 244.
+  History operations have no transaction version. -/
   version : Option Nat := none
   deriving DecidableEq
 

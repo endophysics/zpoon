@@ -42,24 +42,15 @@ class ObservationControls(unittest.TestCase):
             write_report(self.root / "result.json", ["test", "required-native"], [self.observation()])
 
     def test_missing_mandatory_gate_is_blocked_even_without_native_history_change(self):
-        work = self.root / "suppressed-gate"
-        work.mkdir()
-        row = control_stage(self.root, work, "catalog-integrity", control_scenarios={}, runner=self.worker,
-                            assets=None, archives=None, prerequisite=None, contract="contract-a", source="source-a",
-                            toolchains={"lean": "pinned"})
-        self.assertEqual("blocked", row["status"])
-        self.assertIn("required control scenario is absent", row["failure"])
-        self.assertEqual({
-            "catalog-integrity", "lean-integrity", "historical-retention", "linux-supervisor", "mainnet-preflight-fixtures",
-            "historical-adversarial", "legacy-v1-byte-component",
-            "legacy-v1-block-framing-component", "effective-v2-sprout-component",
-            "v3-overwinter-sprout-component", "v4-sapling-component",
-            "historical-legacy-identity",
-            "historical-v3-signature-digest",
-            "historical-v4-signature-digest",
-            "v5-nu5-component", "v5-zip244-digests", "mixed-v1-v5-block-commitments",
-            "v6-original-byte-component", "v6-zip229-digests",
-        }, set(CONTROL_GATES))
+        for gate in CONTROL_GATES:
+            with self.subTest(gate=gate):
+                work = self.root / gate
+                work.mkdir()
+                row = control_stage(self.root, work, gate, control_scenarios={}, runner=self.worker,
+                                    assets=None, archives=None, prerequisite=None, contract="contract-a", source="source-a",
+                                    toolchains={"lean": "pinned"})
+                self.assertEqual("blocked", row["status"])
+                self.assertIn("required control scenario is absent", row["failure"])
 
     def test_original_identity_is_checked_not_rebound(self):
         previous = self.observation()

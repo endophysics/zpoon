@@ -14,17 +14,6 @@ def i64Bits (value : Int) : Nat :=
 def appendI64 (out : ByteArray) (value : Int) : ByteArray :=
   appendLE out 8 (i64Bits value)
 
-/-- Append the canonical CompactSize representation selected by the value's range. -/
-def appendCompactSize64 (out : ByteArray) (value : Nat) : ByteArray :=
-  if value ≤ 252 then
-    appendLE out 1 value
-  else if value ≤ 65_535 then
-    appendLE (appendLE out 1 253) 2 value
-  else if value ≤ 4_294_967_295 then
-    appendLE (appendLE out 1 254) 4 value
-  else
-    appendLE (appendLE out 1 255) 8 value
-
 /-- Append an unsigned field only when the supplied value fits its requested width. -/
 def encodeLE (out : ByteArray) (width value : Nat) : Except DecodeError ByteArray :=
   if value < 256 ^ width then .ok (appendLE out width value) else .error .outOfRange

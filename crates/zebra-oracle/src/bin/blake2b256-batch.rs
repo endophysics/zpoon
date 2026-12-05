@@ -4,9 +4,10 @@
 //! `job` and source `occurrence`, semantic `stage`, selected `index`, exact
 //! 16-byte personalization, input, and optional signing-request ordinal.
 //! Responses echo that complete identity and add a lowercase raw 32-byte digest.
+//! The explicit history mode handles one primitive round per bounded LF frame.
 
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, Read, Write},
     process::ExitCode,
 };
 
@@ -16,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BATCH_JSON_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HISTORY_FRAME_BYTES: usize = 2048;
+const MAX_HISTORY_NODE_BYTES: usize = 317;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +72,9 @@ enum Stage {
     V6Signature,
     BlockAuthParent,
     BlockCommitment,
+    HistoryCarry,
+    HistoryBag,
+    HistoryRoot,
 }
 
 #[derive(Deserialize)]
@@ -110,8 +116,11 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<()> {
-    if std::env::args_os().nth(1).is_some() {
-        bail!("usage: blake2b256-batch < request.json > response.json");
+    let mut args = std::env::args_os().skip(1);
+    match args.next() {
+        None => {}
+        Some(arg) if arg == "--history-lines" && args.next().is_none() => return run_history_lines(),
+        _ => bail!("usage: blake2b256-batch [--history-lines]"),
     }
 
     let input = read_bounded_stdin()?;
@@ -131,6 +140,43 @@ fn run() -> Result<()> {
     stdout.write_all(b"\n").context("writing response terminator")?;
     stdout.flush().context("flushing response")?;
     Ok(())
+}
+
+fn run_history_lines() -> Result<()> {
+    let mut stdin = io::stdin().lock();
+    let mut stdout = io::stdout().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut stdin)
+            .take((MAX_HISTORY_FRAME_BYTES + 2) as u64)
+            .read_until(b'\n', &mut line)
+            .context("reading history request")? == 0
+        {
+            return Ok(());
+        }
+        if line.pop() != Some(b'\n') || line.len() > MAX_HISTORY_FRAME_BYTES {
+            bail!("history request exceeds frame limit or lacks LF");
+        }
+        let [request]: [HashRequest; 1] =
+            serde_json::from_slice(&line).context("history request must be a singleton array")?;
+        let limit = match request.stage {
+            Stage::HistoryRoot => MAX_HISTORY_NODE_BYTES,
+            Stage::HistoryCarry | Stage::HistoryBag => 2 * MAX_HISTORY_NODE_BYTES,
+            _ => bail!("invalid history stage"),
+        };
+        if request.request.is_some()
+            || request.version.is_some()
+            || request.occurrence > 1
+            || request.input.len() > 2 * limit
+        {
+            bail!("history request outside its operational domain");
+        }
+        serde_json::to_writer(&mut stdout, &[hash_request(request)?])
+            .context("encoding history response")?;
+        stdout.write_all(b"\n").context("writing history terminator")?;
+        stdout.flush().context("flushing history response")?;
+    }
 }
 
 fn read_bounded_stdin() -> Result<Vec<u8>> {
