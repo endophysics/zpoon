@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Adversarial controls for the ordinary ZIP 229 original-byte gate."""
+"""Adversarial ZIP 229 controls; build the V6 mutation targets before running."""
 from __future__ import annotations
 
 import difflib
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 import shutil
@@ -24,7 +25,7 @@ from qualification import QualificationError
 import v6_mutation_evidence as mutation_evidence
 import v6_wire_mutations
 import v6_writer_cases
-from v5_wire_mutations import compilation_order
+from v5_wire_mutations import compilation_order, seed_overlay
 
 
 class V6OriginalRunnerControls(unittest.TestCase):
@@ -33,6 +34,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
         cls.synthetic = v6_cases.cases()
         cls.mixed = next(case for case in cls.synthetic if case["id"] == gate.POISON_CASE)
         cls.multiple_v6 = gate.expected_case(cls.mixed["request"])
+        cls.lake, cls.compiler = mutation_evidence.select_tools(ROOT / "lean")
 
     @staticmethod
     def _with_duplicate_substitute(rows: list[dict], omitted: str, substitute: str) -> list[dict]:
@@ -67,8 +69,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
     @classmethod
     def _mutation_campaign(cls, output: Path) -> tuple[list[dict], list[dict], str, dict]:
         output = output.resolve()
-        compiler = identity(Path(sys.executable).resolve(), executable=True)
-        lake = "selected-lake"
+        lake, compiler = cls.lake, cls.compiler
         witness_path = ROOT / "lean" / v6_wire_mutations.WITNESS
         witness = identity(witness_path)
         artifacts: list[dict] = []
@@ -76,7 +77,9 @@ class V6OriginalRunnerControls(unittest.TestCase):
         baseline.mkdir(parents=True)
         baseline_commands = [
             cls._step(baseline, "unchanged-literals",
-                      [lake, "build", *v6_wire_mutations.BASELINE_TARGETS], 0, 120, artifacts),
+                      [lake, "build", *v6_wire_mutations.BASELINE_TARGETS], 0, 120, artifacts,
+                      stdout=b"warning: deprecation note quotes `error: build failed`\n"
+                             b"Build completed successfully (2 jobs).\n"),
             cls._step(baseline, "unchanged-literal-evaluation",
                       [compiler["path"], "--json", str(v6_wire_mutations.WITNESS)], 0, 30, artifacts),
         ]
@@ -88,6 +91,9 @@ class V6OriginalRunnerControls(unittest.TestCase):
             "diagnostics": [],
         }]
         lean = ROOT / "lean"
+        # Use real pristine module bytes for the positive synthetic receipts.
+        # The ordinary qualification also builds and imports the actual mutants.
+        build = lean / ".lake/build/lib/lean"
         for identifier, category, transforms, rebuild, checks in v6_wire_mutations.experiments():
             case = output / identifier
             source = case / "source"
@@ -95,6 +101,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
             source.mkdir(parents=True)
             overlay.mkdir()
             order = compilation_order(lean, rebuild)
+            seed_overlay(build, overlay, {relative.with_suffix(".olean") for relative in order})
             patch = []
             modules = []
             for relative in order:
@@ -109,7 +116,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
                 source_path.write_text(candidate, encoding="utf-8")
                 olean_path = (overlay / relative).with_suffix(".olean")
                 olean_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile((lean / ".lake/build/lib/lean" / relative).with_suffix(".olean"), olean_path)
+                shutil.copyfile((build / relative).with_suffix(".olean"), olean_path)
                 module = {"module": relative.as_posix(), "source": identity(source_path),
                           "olean": identity(olean_path)}
                 modules.append(module)
@@ -119,14 +126,16 @@ class V6OriginalRunnerControls(unittest.TestCase):
             patch_identity = identity(patch_path)
             artifacts.append(patch_identity)
             commands = []
-            for relative in order:
+            for index, relative in enumerate(order):
                 label = "build-" + relative.with_suffix("").as_posix().replace("/", "-")
                 source_path = source / relative
                 olean_path = (overlay / relative).with_suffix(".olean")
                 commands.append(cls._step(
                     case, label,
-                    [compiler["path"], "--root=" + str(source), "-o", str(olean_path), str(source_path)],
-                    0, 35, artifacts))
+                    [compiler["path"], "--json", "--root=" + str(source), "-o", str(olean_path), str(source_path)],
+                    0, 35, artifacts,
+                    stdout=(b'{"severity":"warning","data":"known optional build warning"}\n'
+                            b'{"severity":"information","data":"known build information"}\n') if index == 0 else b""))
             messages = [
                 json.dumps({"severity": "information", "data": "known optional compiler information"}),
                 *(json.dumps({"severity": "error",
@@ -144,14 +153,22 @@ class V6OriginalRunnerControls(unittest.TestCase):
             })
         return rows, artifacts, lake, compiler
 
+    def _healthy_campaign(self, output: Path) -> tuple[list[dict], list[dict], str, dict]:
+        rows, artifacts, lake, compiler = self._mutation_campaign(output)
+        gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+        return rows, artifacts, lake, compiler
+
     @staticmethod
-    def _replace_witness_stdout(row: dict, artifacts: list[dict], content: bytes) -> None:
-        step = row["commands"][-1]
-        old = step["stdout"]
+    def _replace_bound_file(row: dict, key: str, artifacts: list[dict], content: bytes) -> None:
+        old = row[key]
         path = Path(old["path"])
         path.write_bytes(content)
-        step["stdout"] = identity(path)
-        V6OriginalRunnerControls._replace_artifact(artifacts, old, step["stdout"])
+        row[key] = identity(path)
+        V6OriginalRunnerControls._replace_artifact(artifacts, old, row[key])
+
+    @staticmethod
+    def _replace_witness_stdout(row: dict, artifacts: list[dict], content: bytes) -> None:
+        V6OriginalRunnerControls._replace_bound_file(row["commands"][-1], "stdout", artifacts, content)
 
     @staticmethod
     def _mutant(rows: list[dict], identifier: str) -> dict:
@@ -484,6 +501,71 @@ class V6OriginalRunnerControls(unittest.TestCase):
             with patch.object(v6_wire_mutations, "experiments", return_value=plan):
                 with self.assertRaisesRegex(QualificationError, r"production rebuild closure differs"):
                     gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_error_in_successful_build_log(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            step = self._mutant(rows, "v6-missing-ironwood-count")["commands"][0]
+            for log, diagnostic in (
+                (b'{"severity":"error","data":"unknown identifier `missing`"}\n', "compiler error"),
+                (b"error: unknown identifier `missing`\n", "malformed diagnostic JSON"),
+                (b'{"severity":"warning",', "malformed diagnostic JSON"),
+                (b'{"severity":"warning","data":"no final newline"}', "unterminated diagnostic JSON"),
+            ):
+                with self.subTest(log=log):
+                    self._replace_bound_file(step, "stdout", artifacts, log)
+                    with self.assertRaisesRegex(QualificationError, rf"build-.*: {diagnostic}"):
+                        gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_fatal_build_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            step = self._mutant(rows, "v6-missing-ironwood-count")["commands"][0]
+            self._replace_bound_file(step, "stderr", artifacts, b"compiler panic during successful build\n")
+            with self.assertRaisesRegex(QualificationError, r"build-.*: unexpected build stderr"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_failed_baseline_build_log(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            for log in (b"error: build failed\n", b"error: build failed\nBuild completed successfully (2 jobs).\n"):
+                with self.subTest(log=log):
+                    self._replace_bound_file(rows[0]["commands"][0], "stdout", artifacts, log)
+                    with self.assertRaisesRegex(QualificationError, r"baseline Lake build reports failure"):
+                        gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def _compiled_proof_root(self, rows: list[dict]) -> dict:
+        identifier = "v6-coupled-cross-pool-proof-budget-association"
+        proof = mutation_evidence.REQUIRED_PROOF_ROOTS[identifier][0]
+        return next(module for module in self._mutant(rows, identifier)["modules"] if module["module"] == proof)
+
+    def test_mutation_consumer_rejects_empty_compiled_proof_root(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            self._replace_bound_file(self._compiled_proof_root(rows), "olean", artifacts, b"")
+            with self.assertRaisesRegex(QualificationError, r"empty compiled overlay for .*V6ProjectionProofs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_unloadable_compiled_proof_root(self) -> None:
+        # A default search path with a readable pristine proof must not mask
+        # the invalid rebound artifact.
+        self.enterContext(patch.dict(os.environ, {"LEAN_PATH": str(ROOT / "lean/.lake/build/lib/lean")}))
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            module = self._compiled_proof_root(rows)
+            original = Path(module["olean"]["path"]).read_bytes()
+            for bad in (b"Not a Lean module\n", original[:32]):
+                with self.subTest(bad=bad):
+                    self._replace_bound_file(module, "olean", artifacts, bad)
+                    with self.assertRaisesRegex(QualificationError,
+                                                r"v6-coupled-cross-pool-proof-budget-association: "
+                                                r"compiled overlay: compiled overlay import failed"):
+                        gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
 
     def test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes(self) -> None:
         rows = v6_writer_cases.cases()

@@ -342,7 +342,7 @@ def run(root: Path, output: Path, *, lake: str, compiler: dict) -> tuple[list[di
     artifacts = [step[stream] for step in commands for stream in ("stdout", "stderr")]
     for identifier, category, mutations, rebuild, checks in experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS,
-                                         mutations, rebuild, checks, category)
+                                         mutations, rebuild, checks, category, json_build_diagnostics=True)
         row["executions"] = 1
         row["independentWitnesses"] = list(checks)
         row["rebuildModules"] = [path.as_posix() for path in sorted(rebuild)]

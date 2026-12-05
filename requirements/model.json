@@ -8387,8 +8387,8 @@
     {
       "id":"scenario:v6-original-byte-component","owner":"Zcash.Transaction.V6","mode":"control","gate":"v6-original-byte-component",
       "domains":["encoding","transaction","sapling","orchard","validation","runtime"],"upgrades":["NU6.3","NU7"],
-      "required_families":["v6-dispatch","v6-presence","v6-scalars","v6-pool-isolation","v6-proof-length","v6-framing","v6-truncation","v6-budget","v6-precedence","v6-compactsize","v6-writer-valid","v6-writer-domain","v6-mixed","v6-native-poison","v6-retained","v6-native-shared-domain","v6-native-refusals","v6-native-source-boundary","v6-projection","v6-observation-poisons","v6-mutations","v6-omission-controls"],
-      "expected":"Compare full compiled Lean views, materialized values and actual historical records against independent source bytes. Require distinct truncation and CompactSize witnesses, competing refusal stages, exact edited writes and checked-writer refusals, complete original occurrences and native observations of four pinned NU6.3 shapes. Consume the selected compiler's bound diagnostics, exact patch/build plans and fresh coupled proof closures; challenge misreported evidence and actual record field changes. Digest roles remain external; this does not qualify V6 digests or full consensus admission.",
+      "required_families":["v6-dispatch","v6-presence","v6-scalars","v6-pool-isolation","v6-proof-length","v6-framing","v6-truncation","v6-budget","v6-precedence","v6-compactsize","v6-writer-valid","v6-writer-domain","v6-mixed","v6-native-poison","v6-retained","v6-native-shared-domain","v6-native-refusals","v6-native-source-boundary","v6-projection","v6-observation-poisons","v6-mutations","v6-mutation-overlay-imports","v6-omission-controls"],
+      "expected":"Compare full compiled Lean views, materialized values and actual historical records against independent source bytes. Require distinct truncation and CompactSize witnesses, competing refusal stages, exact edited writes and checked-writer refusals, complete original occurrences and native observations of four pinned NU6.3 shapes. Check successful build and semantic-witness diagnostics, exact patch/build plans and fresh coupled proof closures. Import each rebuilt overlay with the selected compiler; challenge contradictory diagnostics, unreadable artifacts and actual record field changes. Digest roles remain external; this does not qualify V6 digests or full consensus admission.",
       "anchors":[
         {"path":"tools/historical_v6_bytes.py","anchor":"def run("},
         {"path":"tools/historical_v6_bytes.py","anchor":"ba7c1e583283b22aa8cf3cc969cad2e44fa8e9033286e9ccb044c5bbf2d06268"},
@@ -8396,6 +8396,7 @@
         {"path":"tools/historical_v6_bytes.py","anchor":"a44de9396b138c0b01ce5d908d4bb06c6cd235f52c7915d88ab673c6e05695be"},
         {"path":"tools/historical_v6_bytes.py","anchor":"9e34205e675bc3226e018c49d558acd8578f4b2363e88b8a4fe6843d958f5577"},
         {"path":"tools/v6_mutation_evidence.py","anchor":"def consume_mutations("},
+        {"path":"tools/v6_mutation_evidence.py","anchor":"def _load_overlay("},
         {"path":"lean/Zcash/Runtime/WireV6/Probe.lean","anchor":"private def evaluate ("},
         {"path":"crates/offline-native/src/bin/v6-zebra-observe.rs","anchor":"Transaction::zcash_deserialize("}
       ]

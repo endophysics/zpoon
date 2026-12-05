@@ -330,12 +330,18 @@ adjacent in-domain controls. Fixed-size `Hash32` fields cannot have the wrong
 width by construction; the writer's CompactSize bounds cover lengths too
 large for a practical runtime fixture.
 
-The mutation consumer checks the exact build plan, patch, source, compiler,
-fresh compiled artifacts, and the witness diagnostics parsed from the bound
-logs. Coupled cases rebuild their selected correspondence/projection proofs
-before the unchanged witness runs; other mutants target represented DTO
-fields, parser boundaries and the pre-hash capability check. These receipts
-trust the local runner to launch the recorded commands.
+The mutation consumer checks the exact build plan, patch, source, selected
+compiler and bound witness diagnostics. A successful direct Lean build may
+emit warnings and informational messages in JSON; its stderr must be empty.
+The baseline Lake build may emit plaintext warnings, but must end with a
+success summary and cannot contain top-level failure markers. The consumer
+imports every rebuilt module with the same compiler and only its mutation
+overlay on the project search path. Empty or unreadable compiled outputs do
+not count as builds. Coupled cases rebuild their selected correspondence
+and projection proofs; other mutants target represented DTO fields, parser
+boundaries and the pre-hash capability check. Importability is not evidence
+of how an artifact was produced; the receipts still trust the local runner
+to launch the recorded commands.
 
 The gate calls pinned Zebra's transaction reader and writer on
 the four retained originals: H420 (Ironwood-only), H424 (dual-pool), H425

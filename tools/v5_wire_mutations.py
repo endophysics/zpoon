@@ -116,7 +116,8 @@ def seed_overlay(base: Path, overlay: Path, replaced: set[Path]) -> None:
 
 def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witness_path: Path,
                      mutated: dict[Path, Callable[[str], str]], rebuild: set[Path],
-                     checks: tuple[str, ...], group: str) -> tuple[dict, list[dict]]:
+                     checks: tuple[str, ...], group: str, *, json_build_diagnostics: bool = False
+                     ) -> tuple[dict, list[dict]]:
     source = case / "source"
     overlay = case / "oleans"
     source.mkdir(parents=True)
@@ -140,11 +141,12 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
     patch = case / "mutation.diff"
     patch.write_text("".join(diff))
     env = os.environ | {"LEAN_PATH": str(overlay)}
+    build_command = [compiler["path"], "--json"] if json_build_diagnostics else [compiler["path"]]
     for relative in order:
         dest = (overlay / relative).with_suffix(".olean")
         dest.parent.mkdir(parents=True, exist_ok=True)
         run_process(lean, case, "build-" + relative.with_suffix("").as_posix().replace("/", "-"),
-                    [compiler["path"], "--root=" + str(source), "-o", str(dest), str(source / relative)],
+                    [*build_command, "--root=" + str(source), "-o", str(dest), str(source / relative)],
                     commands, timeout=35, env=env)
     _, stdout, code = run_process(lean, case, "literal-witness", [compiler["path"], "--json", str(witness_path)],
                                   commands, check=False, timeout=20, env=env)

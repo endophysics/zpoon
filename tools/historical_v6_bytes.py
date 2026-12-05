@@ -108,7 +108,7 @@ POISONS = ("copied-view", "coordinate-corrected-payload", "swapped-views", "miss
 FAMILIES = {f"v6-{family}" for family in CASE_FAMILIES} | {
     "v6-retained", "v6-native-shared-domain", "v6-native-refusals", "v6-native-source-boundary", "v6-projection",
     "v6-writer-valid", "v6-writer-domain",
-    "v6-observation-poisons", "v6-mutations", "v6-omission-controls",
+    "v6-observation-poisons", "v6-mutations", "v6-mutation-overlay-imports", "v6-omission-controls",
 }
 
 
@@ -545,10 +545,15 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
                       "replacementSha256": canonical_hash(row["replacement"])} for row in poisons)
     lake, compiler = select_tools(root / "lean")
     mutation_rows, mutation_artifacts = mutate(root, output / "mutations", lake=lake, compiler=compiler)
-    consume_mutations(root, output / "mutations", mutation_rows, mutation_artifacts, lake=lake, compiler=compiler)
+    overlay_imports = consume_mutations(root, output / "mutations", mutation_rows, mutation_artifacts,
+                                        lake=lake, compiler=compiler)
+    _strict_equal([row["mutation"] for row in overlay_imports], [row["id"] for row in mutation_rows[1:]],
+                  "V6 compiled overlay import inventory")
     artifacts.extend(mutation_artifacts)
     counts["v6-mutations"] = len(mutation_rows)
+    counts["v6-mutation-overlay-imports"] = len(overlay_imports)
     completed.extend(mutation_rows)
+    completed.extend(overlay_imports)
     unittest_counts, unittest_rows, unittest_artifacts = run_unittest_controls(root, output, gate=GATE,
         script_args={"v6_original_reference_controls.py": ("--originals", str(arguments.inputs / "corpora/nu63"))},
         tests=("v6_original_reference_controls.py", "v6_original_runner_controls.py"), family="v6-omission-controls")

@@ -110,6 +110,11 @@ MANDATORY_CASES = {
         "test_mutation_consumer_rejects_proof_build_omission",
         "test_mutation_consumer_rejects_contradictory_witness_stderr",
         "test_mutation_consumer_rejects_producer_plan_omitting_an_intermediate_proof",
+        "test_mutation_consumer_rejects_error_in_successful_build_log",
+        "test_mutation_consumer_rejects_fatal_build_stderr",
+        "test_mutation_consumer_rejects_failed_baseline_build_log",
+        "test_mutation_consumer_rejects_empty_compiled_proof_root",
+        "test_mutation_consumer_rejects_unloadable_compiled_proof_root",
         "test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes",
     },
     "mixed_block_reference_controls.py": {

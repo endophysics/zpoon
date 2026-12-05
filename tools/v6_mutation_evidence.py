@@ -12,11 +12,13 @@ import difflib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 from typing import Any
 
 from observations import identity
-from qualification import QualificationError, require
+from qualification import QualificationError, require, run_process
 from v5_wire_mutations import compilation_order
 
 
@@ -186,16 +188,19 @@ def _strict_step(step: object, *, label: str, command: list[str], exit_code: int
                     f"{row_label}: {label}.{stream}")
 
 
-def _strict_json_diagnostics(stdout: Path, stderr: Path, label: str, *, baseline: bool) -> list[str]:
+def _lean_stdout(stdout: Path, stderr: Path, label: str, phase: str) -> bytes:
     try:
         raw = stdout.read_bytes()
-        _require(stderr.stat().st_size == 0, f"{label}: unexpected witness stderr")
+        _require(stderr.stat().st_size == 0, f"{label}: unexpected {phase} stderr")
     except OSError as error:
         raise _failure(label, error) from error
-    if baseline:
-        _require(raw == b"", f"{label}: accepted baseline witness emitted diagnostics")
+    return raw
+
+
+def _json_errors(raw: bytes, label: str, *, allow_warnings: bool = False) -> list[str]:
+    if not raw:
         return []
-    _require(raw, f"{label}: empty semantic witness stdout")
+    severities = {"error", "information", "warning"} if allow_warnings else {"error", "information"}
     errors: list[str] = []
     lines = raw.splitlines()
     _require(lines and all(line for line in lines), f"{label}: blank diagnostic JSON line")
@@ -208,12 +213,70 @@ def _strict_json_diagnostics(stdout: Path, stderr: Path, label: str, *, baseline
         _require(type(event) is dict and type(event.get("severity")) is str and type(event.get("data")) is str,
                  f"{label}: malformed diagnostic event {number}")
         severity = event["severity"]
-        _require(severity in {"error", "information"},
+        _require(severity in severities,
                  f"{label}: unsupported diagnostic severity {severity!r}")
         if severity == "error":
             errors.append(event["data"])
     _require(raw.endswith(b"\n"), f"{label}: unterminated diagnostic JSON line")
     return errors
+
+
+def _strict_json_diagnostics(stdout: Path, stderr: Path, label: str, *, baseline: bool) -> list[str]:
+    raw = _lean_stdout(stdout, stderr, label, "witness")
+    if baseline:
+        _require(raw == b"", f"{label}: accepted baseline witness emitted diagnostics")
+    else:
+        _require(raw, f"{label}: empty semantic witness stdout")
+    return _json_errors(raw, label)
+
+
+def _successful_lean_build(case: Path, name: str, label: str) -> None:
+    raw = _lean_stdout(case / f"{name}.stdout.log", case / f"{name}.stderr.log", label, "build")
+    errors = _json_errors(raw, label, allow_warnings=True)
+    _require(not errors, f"{label}: compiler error in a claimed successful build: {errors}")
+
+
+_LAKE_COMPLETION = re.compile(r"Build completed successfully \([0-9]+ jobs?\)\.")
+_LAKE_FAILURE = re.compile(r"^(?:✖ \[|(?:error|fatal|panic):|PANIC(?:[ :]|$)|Some required targets logged failures:$)")
+_SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _successful_lake_build(case: Path, label: str) -> None:
+    # Lake's pinned summary is plaintext, unlike direct Lean diagnostics.
+    # Do not strip indentation or search inside warnings/quoted source text.
+    try:
+        stdout, stderr = (
+            _SGR.sub("", (case / f"unchanged-literals.{stream}.log").read_text(encoding="utf-8")).splitlines()
+            for stream in ("stdout", "stderr")
+        )
+    except (OSError, UnicodeError) as error:
+        raise _failure(label, error) from error
+    _require(not any(_LAKE_FAILURE.match(line) for lines in (stdout, stderr) for line in lines),
+             f"{label}: baseline Lake build reports failure")
+    last = next((line for line in reversed(stdout) if line.strip()), "")
+    _require(_LAKE_COMPLETION.fullmatch(last.rstrip()) is not None, f"{label}: missing Lake build completion")
+
+
+def _load_overlay(case: Path, output: Path, compiler: dict, modules: list[Path], artifacts: list[dict]) -> dict:
+    identifier = case.name
+    label = f"{identifier}: compiled overlay"
+    imports = [module.with_suffix("").as_posix().replace("/", ".") for module in modules]
+    stdin = output / f"{identifier}.lean"
+    stdin.write_text("".join(f"import {name}\n" for name in imports), encoding="utf-8")
+    overlay = str(case / "oleans")
+    launches: list[dict] = []
+    # Pinned Lean searches LEAN_PATH before its standard library and commits
+    # to the first root for each package. Each named output is bound in this
+    # overlay; neither a corrupt file nor a missing one can select a Lake copy.
+    _, stdout, code = run_process(case, output, identifier, [compiler["path"], "--json", "--stdin"],
+                                  launches, check=False, timeout=35, stdin=stdin,
+                                  env=os.environ | {"LEAN_PATH": overlay})
+    _require(code == 0, f"{label}: compiled overlay import failed ({code}); see {stdout}")
+    _successful_lean_build(output, identifier, label)
+    launch = launches[0]
+    artifacts.extend(launch[key] for key in ("stdin", "stdout", "stderr"))
+    return {"id": f"{identifier}-compiled-overlay", "mutation": identifier, "executions": 1,
+            "compiler": compiler, "cwd": str(case), "leanPath": overlay, "imports": imports, "launch": launch}
 
 
 def _diagnostic(witness: str) -> str:
@@ -284,6 +347,7 @@ def _validate_baseline(row: dict, *, root: Path, output: Path, lake: str, compil
     case = output / "baseline"
     _strict_step(commands[0], label="unchanged-literals", command=[lake, "build", *targets], exit_code=0,
                  timeout=120, case=case, artifacts=artifacts, row_label=identifier)
+    _successful_lake_build(case, identifier)
     _strict_step(commands[1], label="unchanged-literal-evaluation",
                  command=[compiler["path"], "--json", str(witness)], exit_code=0, timeout=30,
                  case=case, artifacts=artifacts, row_label=identifier)
@@ -294,7 +358,7 @@ def _validate_baseline(row: dict, *, root: Path, output: Path, lake: str, compil
 
 
 def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, witness: Path,
-                     plan: tuple[str, dict[Path, Any], set[Path], tuple[str, ...]], artifacts: list[dict]) -> None:
+                     plan: tuple[str, dict[Path, Any], set[Path], tuple[str, ...]], artifacts: list[dict]) -> list[Path]:
     identifier = row["id"]
     category, transforms, rebuild, witnesses = plan
     expected_category, outcome, expected_witnesses = MUTATIONS[identifier]
@@ -331,6 +395,7 @@ def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, wit
         olean = (case / "oleans" / relative).with_suffix(".olean")
         _bound_file(source, module["source"], artifacts, f"{identifier}: {relative.as_posix()} source")
         _bound_file(olean, module["olean"], artifacts, f"{identifier}: {relative.as_posix()} overlay")
+        _require(module["olean"]["bytes"] > 0, f"{identifier}: empty compiled overlay for {relative.as_posix()}")
         try:
             actual_source = source.read_text(encoding="utf-8")
         except OSError as error:
@@ -346,8 +411,10 @@ def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, wit
         source = case / "source" / relative
         olean = (case / "oleans" / relative).with_suffix(".olean")
         _strict_step(step, label=label,
-                     command=[compiler["path"], "--root=" + str(case / "source"), "-o", str(olean), str(source)],
+                     command=[compiler["path"], "--json", "--root=" + str(case / "source"),
+                              "-o", str(olean), str(source)],
                      exit_code=0, timeout=35, case=case, artifacts=artifacts, row_label=identifier)
+        _successful_lean_build(case, label, f"{identifier}: {label}")
     _strict_step(commands[-1], label="literal-witness",
                  command=[compiler["path"], "--json", str(witness)], exit_code=1, timeout=20,
                  case=case, artifacts=artifacts, row_label=identifier)
@@ -357,11 +424,12 @@ def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, wit
     claimed = _string_list(row.get("diagnostics"), f"{identifier}.diagnostics")
     _require(Counter(derived) == Counter(intended), f"{identifier}: witness diagnostic multiset differs")
     _require(Counter(claimed) == Counter(derived), f"{identifier}: claimed witness diagnostics differ")
+    return ordered
 
 
 def consume_mutations(root: Path, output: Path, rows: list[dict], artifacts: list[dict], *, lake: str,
-                      compiler: dict) -> None:
-    """Consume one complete V6 mutation campaign bound to selected runner tools."""
+                      compiler: dict) -> list[dict]:
+    """Consume the campaign and independently import the bound compiled overlays."""
     _require(type(lake) is str and lake, "V6 mutation Lake context is malformed")
     _require(type(artifacts) is list and all(type(item) is dict for item in artifacts),
              "V6 mutation artifacts are malformed")
@@ -372,6 +440,8 @@ def consume_mutations(root: Path, output: Path, rows: list[dict], artifacts: lis
     witness, targets, plans = _producer_plan()
     _validate_baseline(rows[0], root=root, output=output, lake=lake, compiler=compiler, witness=witness,
                        targets=targets, artifacts=artifacts)
-    for row in rows[1:]:
-        _validate_mutant(row, root=root, output=output, compiler=compiler, witness=witness,
-                         plan=plans[row["id"]], artifacts=artifacts)
+    overlays = [(output / row["id"], _validate_mutant(
+        row, root=root, output=output, compiler=compiler, witness=witness,
+        plan=plans[row["id"]], artifacts=artifacts)) for row in rows[1:]]
+    validation = Path(tempfile.mkdtemp(prefix="overlay-imports.", dir=output))
+    return [_load_overlay(case, validation, compiler, modules, artifacts) for case, modules in overlays]
