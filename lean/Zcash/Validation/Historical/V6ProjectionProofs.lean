@@ -3,6 +3,7 @@ import Zcash.Pools.Sapling.WireV5.ReaderProofs
 import Zcash.Transaction.V6.LocalityProofs
 import Zcash.Transaction.V6.LayoutProofs
 import Zcash.Validation.Historical.V6ProjectionExec
+import Zcash.Validation.Historical.Exec
 
 namespace Zcash.Validation.Historical.V6Projection
 
@@ -514,4 +515,297 @@ theorem assembleAt_iff (roles : Roles) (block : Zcash.Block.Supported.View) (ind
               (checkAdmission_success_iff (fields (restrictOccurrence view))).mpr admission
             simpa [assembleAt, occurrence, admitted] using assembled.symm
 
+/-- The selected source embedded by an actual-record relation remains the
+V6 grammar at the indexed block occurrence. -/
+theorem ActualRecord.v6_source {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction) :
+    V6.ViewWireSpec view.cursor view view.next := by
+  obtain ⟨source, _, _, _⟩ := actual.source.transaction_at actual.indexed
+  change V6.ViewWireSpec view.cursor view view.next at source
+  exact source
+
+/-- Every opaque projection in an actual record is read from the exact backing
+block buffer, not a byte-equal transaction chosen by content. -/
+theorem ActualRecord.source_bytes {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction) :
+    view.cursor.bytes = raw := by
+  obtain ⟨_, bytes, _, _⟩ := actual.source.transaction_at actual.indexed
+  change view.cursor.bytes = raw at bytes
+  exact bytes
+
+/-- Header scalars in the actual DTO have their own V6 word readbacks from
+the selected original occurrence. -/
+theorem ActualRecord.header_readback {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction) :
+    transaction.version = Int.ofNat
+      (littleEndianValue raw view.versionSpan.start 4 %
+        Zcash.Transaction.VersionWord.overwinterFlag) ∧
+      transaction.versionGroupId = littleEndianValue raw view.groupSpan.start 4 ∧
+        transaction.consensusBranchId =
+          some (littleEndianValue raw view.branchSpan.start 4) ∧
+          transaction.lockTime = littleEndianValue raw view.lockSpan.start 4 ∧
+            transaction.expiryHeight =
+              littleEndianValue raw view.expirySpan.start 4 := by
+  have words := fields_word_readback actual.v6_source
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · calc
+      transaction.version = Int.ofNat view.version.raw := actual.version
+      _ = Int.ofNat (view.version.original.toNat %
+          Zcash.Transaction.VersionWord.overwinterFlag) := rfl
+      _ = Int.ofNat (littleEndianValue view.cursor.bytes view.versionSpan.start 4 %
+          Zcash.Transaction.VersionWord.overwinterFlag) := by
+        rw [show view.version.original.toNat =
+          littleEndianValue view.cursor.bytes view.versionSpan.start 4 by
+          simpa [fields, Body.version] using words.1]
+      _ = Int.ofNat (littleEndianValue raw view.versionSpan.start 4 %
+          Zcash.Transaction.VersionWord.overwinterFlag) := by rw [actual.source_bytes]
+  · calc
+      transaction.versionGroupId = view.groupId.toNat := actual.groupId
+      _ = littleEndianValue view.cursor.bytes view.groupSpan.start 4 := by
+        simpa [fields, Body.groupId] using words.2.1
+      _ = littleEndianValue raw view.groupSpan.start 4 := by rw [actual.source_bytes]
+  · calc
+      transaction.consensusBranchId = some view.branchId.toNat := actual.branchId
+      _ = some (littleEndianValue view.cursor.bytes view.branchSpan.start 4) := by
+        congr
+        simpa [fields, Body.branchId] using words.2.2.1
+      _ = some (littleEndianValue raw view.branchSpan.start 4) := by
+        rw [actual.source_bytes]
+  · calc
+      transaction.lockTime = view.lockTime.toNat := actual.lockTime
+      _ = littleEndianValue view.cursor.bytes view.lockSpan.start 4 := by
+        simpa [fields, Body.lockTime] using words.2.2.2.1
+      _ = littleEndianValue raw view.lockSpan.start 4 := by rw [actual.source_bytes]
+  · calc
+      transaction.expiryHeight = view.expiryHeight.toNat := actual.expiryHeight
+      _ = littleEndianValue view.cursor.bytes view.expirySpan.start 4 := by
+        simpa [fields, Body.expiryHeight] using words.2.2.2.2
+      _ = littleEndianValue raw view.expirySpan.start 4 := by rw [actual.source_bytes]
+
+/-- Under the checked `< 8` source guard, the three historical bundle bits
+recover the complete raw flag byte. -/
+theorem component_flags_reconstruct {flags : UInt8} (bounded : flags.toNat < 8) :
+    reconstructedFlags (Body.enableSpends flags) (Body.enableOutputs flags)
+      (Body.enableCrossAddress flags) = flags.toNat := by
+  by_cases spends : flags.toNat % 2 = 1 <;>
+    by_cases outputs : flags.toNat / 2 % 2 = 1 <;>
+      by_cases crossAddress : flags.toNat / 4 % 2 = 1 <;>
+        simp [reconstructedFlags, Body.enableSpends, Body.enableOutputs,
+          Body.enableCrossAddress, spends, outputs, crossAddress] <;> omega
+
+/-- Pool absence is retained as `none`, independently of whether a present
+pool happens to carry a zero signed balance. -/
+theorem ActualRecord.orchard_absent_iff {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction) :
+    transaction.orchard = none ↔ view.orchard.tail = none := by
+  rw [actual.orchard]
+  simp [sourceComponentBundle]
+
+theorem ActualRecord.ironwood_absent_iff {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction) :
+    transaction.ironwood = none ↔ view.ironwood.tail = none := by
+  rw [actual.ironwood]
+  simp [sourceComponentBundle]
+
+/-- The checked DTO-admission guard makes the retained Orchard bits sufficient
+to recover its raw flag value. -/
+theorem ActualRecord.orchard_flags_reconstruct {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction)
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (present : view.orchard.tail = some tail) :
+    ∃ bundle, transaction.orchard = some bundle ∧
+      reconstructedFlags bundle.enableSpends bundle.enableOutputs bundle.enableCrossAddress =
+        tail.flags.toNat := by
+  let bundle : Zcash.Pools.Orchard.Historical.Bundle :=
+    { enableSpends := Body.enableSpends tail.flags
+      enableOutputs := Body.enableOutputs tail.flags
+      valueBalance := tail.balance
+      anchor := tail.anchor
+      actions := view.orchard.actions.map fun action =>
+        { nullifier := action.nullifier, commitment := action.cmx }
+      proofLength := tail.proof.length
+      enableCrossAddress := Body.enableCrossAddress tail.flags }
+  have bounded : tail.flags.toNat < 8 := by
+    simpa [fields, Body.orchard, componentFlagsBelow, present] using actual.admission.2.2.1
+  refine ⟨bundle, ?_, ?_⟩
+  · simp [bundle, actual.orchard, sourceComponentBundle, present]
+  · simpa [bundle] using component_flags_reconstruct bounded
+
+/-- The corresponding reconstruction is independent for Ironwood's second
+physical component. -/
+theorem ActualRecord.ironwood_flags_reconstruct {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction)
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (present : view.ironwood.tail = some tail) :
+    ∃ bundle, transaction.ironwood = some bundle ∧
+      reconstructedFlags bundle.enableSpends bundle.enableOutputs bundle.enableCrossAddress =
+        tail.flags.toNat := by
+  let bundle : Zcash.Pools.Orchard.Historical.Bundle :=
+    { enableSpends := Body.enableSpends tail.flags
+      enableOutputs := Body.enableOutputs tail.flags
+      valueBalance := tail.balance
+      anchor := tail.anchor
+      actions := view.ironwood.actions.map fun action =>
+        { nullifier := action.nullifier, commitment := action.cmx }
+      proofLength := tail.proof.length
+      enableCrossAddress := Body.enableCrossAddress tail.flags }
+  have bounded : tail.flags.toNat < 8 := by
+    simpa [fields, Body.ironwood, componentFlagsBelow, present] using actual.admission.2.2.2
+  refine ⟨bundle, ?_, ?_⟩
+  · simp [bundle, actual.ironwood, sourceComponentBundle, present]
+  · simpa [bundle] using component_flags_reconstruct bounded
+
+/-- Successful `assembleAt` is constrained by the exact supported-block
+source and every actual historical-record field, not by an equality to the
+assembler that produced it. -/
+theorem assembleAt_success_actualRecord {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (source : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ block
+      { bytes := raw, position := raw.size, limit := raw.size })
+    (accepted : assembleAt roles block index = .ok transaction) :
+    ∃ view, ActualRecord roles raw block index view transaction := by
+  cases selected : block.transactions[index]? with
+  | none => simp [assembleAt, selected] at accepted
+  | some occurrence =>
+      cases occurrence with
+      | legacy legacy => simp [assembleAt, selected] at accepted
+      | v3 v3 => simp [assembleAt, selected] at accepted
+      | v4 v4 => simp [assembleAt, selected] at accepted
+      | v5 v5 => simp [assembleAt, selected] at accepted
+      | v6 view =>
+          cases checked : checkAdmission (fields (restrictOccurrence view)) with
+          | error error => simp [assembleAt, selected, checked] at accepted
+          | ok lift =>
+              have assembled : transaction =
+                  assemble roles (Scope.ofView index (restrictOccurrence view))
+                    (fields (restrictOccurrence view)) lift.down ⟨rfl, rfl, rfl⟩ := by
+                simpa [assembleAt, selected, checked] using accepted.symm
+              subst transaction
+              obtain ⟨_, sourceBytes, _, _⟩ := source.transaction_at selected
+              change view.cursor.bytes = raw at sourceBytes
+              have originalSlice : (Scope.ofView index (restrictOccurrence view)).extract =
+                  raw.extract view.span.start view.span.stop := by
+                change view.cursor.bytes.extract view.span.start view.span.stop =
+                  raw.extract view.span.start view.span.stop
+                rw [sourceBytes]
+              have restrictedBytes : (restrictOccurrence view).bytes = view.bytes := rfl
+              have restrictedInputs : (restrictOccurrence view).inputs = view.inputs := rfl
+              have restrictedOutputs : (restrictOccurrence view).outputs = view.outputs := rfl
+              have restrictedSapling : (restrictOccurrence view).sapling = view.sapling := rfl
+              have restrictedSourceBytes : (restrictOccurrence view).cursor.bytes = raw := by
+                change view.cursor.bytes = raw
+                exact sourceBytes
+              have admission : DTOAdmission (fields view) := by
+                simpa [DTOAdmission, fields, Body.outputs, Body.sapling, Body.orchard, Body.ironwood,
+                  V6.View.outputs, V6.View.sapling, V6.View.orchard, V6.View.ironwood,
+                  restrictOccurrence, V6.View.replaceSource, V5.View.replaceSource] using lift.down
+              refine ⟨view, {
+                source := source
+                indexed := selected
+                admission := admission
+                transactionId := ?_
+                authorizationDigest := ?_
+                version := rfl
+                overwintered := rfl
+                groupId := rfl
+                branchId := rfl
+                lockTime := rfl
+                expiryHeight := rfl
+                rawSize := rfl
+                inputs := ?_
+                outputs := ?_
+                joinSplits := rfl
+                saplingBalance := rfl
+                saplingSpends := ?_
+                saplingCommitments := rfl
+                orchard := rfl
+                ironwood := rfl }⟩
+              · change roles.transactionId index
+                    (Scope.ofView index (restrictOccurrence view)).extract =
+                    roles.transactionId index (raw.extract view.span.start view.span.stop)
+                rw [originalSlice]
+              · change some (roles.authorizationDigest index
+                    (Scope.ofView index (restrictOccurrence view)).extract) =
+                    some (roles.authorizationDigest index (raw.extract view.span.start view.span.stop))
+                rw [originalSlice]
+              · simp [assemble, fields, Body.transparentInputs, Body.bytes, Body.inputs, V6.View.bytes,
+                  sourceTransparentInputs, restrictedInputs, restrictedSourceBytes]
+              · simp [assemble, fields, Body.transparentOutputs, Body.bytes, Body.outputs, V6.View.bytes,
+                  sourceTransparentOutputs, restrictedOutputs, restrictedSourceBytes]
+              · cases anchor : view.sapling.anchor with
+                | none =>
+                    have spendsEmpty : view.sapling.spends = [] := admission.2.1 anchor
+                    simp [assemble, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
+                      restrictedSapling, anchor, spendsEmpty]
+                | some anchor =>
+                    simp [assemble, fields, Body.saplingSpends, Body.sapling, sourceSaplingSpends,
+                      restrictedSapling, anchor]
+
+
+/-- A caller that has already selected the V6 occurrence obtains its
+field-level actual-record relation for that same view, rather than merely for
+an existentially chosen byte-equal occurrence. -/
+theorem assembleAt_success_actualRecord_at {roles : Roles} {raw : ByteArray}
+    {block : Zcash.Block.Supported.View} {index : Nat} {view : V6.View}
+    {transaction : Zcash.Validation.Historical.Transaction}
+    (source : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ block
+      { bytes := raw, position := raw.size, limit := raw.size })
+    (selected : block.transactions[index]? = some (.v6 view))
+    (accepted : assembleAt roles block index = .ok transaction) :
+    ActualRecord roles raw block index view transaction := by
+  obtain ⟨selectedView, actual⟩ := assembleAt_success_actualRecord source accepted
+  have same : (.v6 selectedView : Zcash.Transaction.Supported.View) = .v6 view :=
+    Option.some.inj (actual.indexed.symm.trans selected)
+  cases same
+  exact actual
+/-- The actual Orchard bundle drives the exact existing historical flag
+rejection stage when its cross-address bit is set. -/
+theorem ActualRecord.orchard_bit2_rejected_by_historical_check
+    {roles : Roles} {raw : ByteArray} {block : Zcash.Block.Supported.View} {index : Nat}
+    {view : V6.View} {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction)
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (present : view.orchard.tail = some tail) (bit2 : tail.flags.toNat / 4 % 2 = 1) :
+    transaction.orchard.map (·.enableCrossAddress) = some true ∧
+      orchardCrossAddressCheck transaction = .error .transactionShape := by
+  simp [actual.orchard, sourceComponentBundle, present, bit2, Body.enableCrossAddress,
+    orchardCrossAddressCheck, require]
+
+/-- Ironwood's same source bit is retained. The existing Orchard check
+depends on Orchard's own admissible flags, even when both pools are present. -/
+theorem ActualRecord.ironwood_bit2_passes_orchard_check
+    {roles : Roles} {raw : ByteArray} {block : Zcash.Block.Supported.View} {index : Nat}
+    {view : V6.View} {transaction : Zcash.Validation.Historical.Transaction}
+    (actual : ActualRecord roles raw block index view transaction)
+    {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
+    (orchardFlags : OrchardContextualFlags (fields view))
+    (present : view.ironwood.tail = some tail) (bit2 : tail.flags.toNat / 4 % 2 = 1) :
+    orchardCrossAddressCheck transaction = .ok () ∧
+      transaction.ironwood.map (·.enableCrossAddress) = some true ∧
+      IronwoodContextualFlags (fields view) := by
+  refine ⟨?_, ?_, actual.admission.2.2.2⟩
+  · cases selected : view.orchard.tail with
+    | none => simp [orchardCrossAddressCheck, require, actual.orchard, sourceComponentBundle, selected]
+    | some orchardTail =>
+      have bounded : orchardTail.flags.toNat < 4 := by
+        simpa [OrchardContextualFlags, fields, Body.orchard, componentFlagsBelow, selected] using orchardFlags
+      have unset : orchardTail.flags.toNat / 4 % 2 ≠ 1 := by omega
+      simp [orchardCrossAddressCheck, require, actual.orchard, sourceComponentBundle, selected,
+        Body.enableCrossAddress, unset]
+  · simp [actual.ironwood, sourceComponentBundle, present, bit2, Body.enableCrossAddress]
 end Zcash.Validation.Historical.V6Projection

@@ -10,14 +10,18 @@ from historical_v5_bytes import _dump, _load_json, _strict_equal
 from integrity import read_contract
 from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require, run_process, run_unittest_controls
+from v6_mutation_evidence import consume_mutations, select_tools
 import v6_cases
 import v6_reference
+import v6_writer_cases
 
 GATE = "v6-original-byte-component"
 TARGET = "historical_v6_probe"
 ZEBRA_TARGET = "v6-zebra-observe"
 LEAN_RUN, NATIVE_RUN = "lean-v6-original-bytes", "zebra-v6-original-bytes"
-SYNTHETIC_INPUT_SHA256 = "dd5ed799792cfae57622d056aecc8421f2213e6450164ce9522d668ef8021b56"
+SYNTHETIC_INPUT_SHA256 = "ba7c1e583283b22aa8cf3cc969cad2e44fa8e9033286e9ccb044c5bbf2d06268"
+NORMALIZED_INPUT_SHA256 = "07b641e83c4f30f328303746cc35211565e9b2af62e7051db059755167856d6f"
+WRITER_MATRIX_SHA256 = "a44de9396b138c0b01ce5d908d4bb06c6cd235f52c7915d88ab673c6e05695be"
 NATIVE_INPUT_SHA256 = "9e34205e675bc3226e018c49d558acd8578f4b2363e88b8a4fe6843d958f5577"
 
 # This registry belongs to the consumer. The fixture producer must not choose
@@ -41,29 +45,47 @@ CASE_FAMILIES = {
     "scalars": ("signed-int64-extrema", "reserved-flags-preserved", "orchard-bit2-preserved",
                 "ironwood-cross-address", "disabled-actions-retained"),
     "pool-isolation": ("asymmetric-all-fields", "pool-equal-width-distinct"),
-    "proof-length": ("proof-length-zero", "proof-length-short-long", "proof-length-canonical", "proof-length-252-253"),
+    "proof-length": ("proof-length-zero", "proof-length-short-long", "proof-length-canonical",
+                     "proof-length-252-253", "proof-length-65535-65536"),
     "framing": ("nonzero-prefix", "trailing", "missing-ironwood-count", "extra-tail-after-ironwood-zero-count"),
     "truncation": ("truncated-common", "truncated-sapling", "truncated-sapling-output-only-tail",
                    *(f"truncated-{pool}-{field}" for pool in ("orchard", "ironwood")
-                     for field in ("count", "tail", "proof-length", "proof-payload",
-                                   "action-signature", "binding-signature"))),
-    "compactsize": ("noncanonical-ironwood-count", "noncanonical-orchard-proof-length", "huge-ironwood-count"),
+                     for field in ("count", "action-body", "tail", "proof-length", "proof-payload",
+                                   "action-signature", "binding-signature")),
+                   *(f"truncated-sapling-{field}" for field in ("spend-effect", "tail-balance", "tail-anchor",
+                     "tail-spend-proof", "tail-spend-auth-signature", "tail-output-proof",
+                     "tail-binding-signature", "output-only-proof"))),
+    "compactsize": ("noncanonical-ironwood-count", "noncanonical-orchard-proof-length", "huge-ironwood-count",
+                    "action-count-252-253", "noncanonical-orchard-count-fe", "noncanonical-ironwood-count-ff",
+                    "noncanonical-orchard-proof-length-fe", "noncanonical-ironwood-proof-length-ff"),
     "budget": ("budget-fitting", "budget-roomier", "budget-orchard-actions", "budget-ironwood-actions",
                "budget-orchard-proof", "budget-ironwood-proof"),
+    "precedence": (
+        *(f"precedence-{site}-{state}"
+          for site in ("inputs", "outputs", "sapling-spends", "sapling-outputs", "orchard-actions",
+                       "ironwood-actions", "orchard-proof", "ironwood-proof")
+          for state in ("complete-fitting", "complete-over-budget", "truncated-fitting", "truncated-over-budget")
+          if (site, state) != ("ironwood-actions", "truncated-over-budget")),
+        "precedence-envelope-flagged-missing-group", "precedence-envelope-flagged-partial-group",
+        "precedence-envelope-flagged-complete-group", "precedence-block-count-empty-transactions",
+    ),
     "mixed": ("mixed-all-formats-two-v6", "mixed-repeated-identical-v6", "mixed-v5-before-v6", "mixed-v6-before-v5",
               "mixed-late-empty-v6"),
     "native-poison": ("poison-unknown-branch", "poison-money-range", "poison-high-flags",
                       "poison-wrong-proof-length", "poison-coinbase-sapling-spend"),
 }
 REQUIRED_CASES = {f"v6-{name}": family for family, members in CASE_FAMILIES.items() for name in members}
-MUTATIONS = {
-    "v6-unchanged-literals": ("unchanged-positive", "accepted", ("v6SeparatePools", "v6WordOrder",
-        "v6MandatoryIronwoodCount", "v6IronwoodCrossAddress", "v6LateCapability")),
-    "v6-coupled-pool-substitution": ("coupled-source-execution", "semantic-mismatch", ("v6SeparatePools",)),
-    "v6-coupled-field-order": ("coupled-source-execution", "semantic-mismatch", ("v6WordOrder",)),
-    "v6-missing-ironwood-count": ("implementation-only", "semantic-mismatch", ("v6MandatoryIronwoodCount",)),
-    "v6-ironwood-cross-address-erasure": ("implementation-only", "semantic-mismatch", ("v6IronwoodCrossAddress",)),
-    "v6-late-capability-widening": ("implementation-only", "semantic-mismatch", ("v6LateCapability",)),
+WRITER_CASES = {
+    f"v6-writer-{edit}": family
+    for family, members in (
+        ("writer-valid", ("unchanged", "output-max", "orchard-balance", "ironwood-min", "ironwood-proof",
+                          "sapling-absent")),
+        ("writer-domain", ("output-overflow", "ironwood-underflow", "orchard-short-ciphertext",
+                           "sapling-short-binding", "orchard-missing-tail", "ironwood-unexpected-tail",
+                           "sapling-unexpected-anchor", "ironwood-missing-action-signature",
+                           "sapling-missing-output-proof", "wrong-group")),
+    )
+    for edit in members
 }
 RETAINED_H420 = "v6-retained-h420-ironwood-only"
 NATIVE_ORIGINALS = {identifier.replace("-retained-", "-native-original-"): identifier for identifier in RETAINED}
@@ -85,6 +107,7 @@ POISONS = ("copied-view", "coordinate-corrected-payload", "swapped-views", "miss
            "whole-record-substitution")
 FAMILIES = {f"v6-{family}" for family in CASE_FAMILIES} | {
     "v6-retained", "v6-native-shared-domain", "v6-native-refusals", "v6-native-source-boundary", "v6-projection",
+    "v6-writer-valid", "v6-writer-domain",
     "v6-observation-poisons", "v6-mutations", "v6-omission-controls",
 }
 
@@ -136,36 +159,52 @@ def _role_stamp(tag: int, index: int, wire: str) -> str:
 
 
 def _expected_conversion(view: dict, index: int) -> dict:
-    words = view["nativeProjection"]
-    orchard, ironwood = words["orchard"], words["ironwood"]
-    for label, component in (("orchard", orchard), ("ironwood", ironwood)):
-        if component is not None and component["flags"] >= 8:
+    # Derive the final DTO independently from original field records. Its
+    # Sapling fields omit physical presence; the raw view above still has it.
+    for label in ("orchard", "ironwood"):
+        flags = view[label]["flags"]
+        if flags is not None and flags["value"] >= 8:
             return {"status": "refused", "code": f"{label}-flags"}
 
     def pool(component):
-        if component is None:
+        if component["flags"] is None:
             return None
-        flags = component["flags"]
+        flags = component["flags"]["value"]
         return {"enableSpends": bool(flags & 1), "enableOutputs": bool(flags & 2),
-                "enableCrossAddress": bool(flags & 4), "actions": len(component["actions"]),
-                "proofLength": component["proofLength"]}
+                "enableCrossAddress": bool(flags & 4), "valueBalance": component["valueBalance"]["value"],
+                "anchor": component["anchor"]["wireHex"], "proofLength": component["proofLength"]["value"],
+                "actions": [{"nullifier": row["nullifier"]["wireHex"], "cmx": row["cmx"]["wireHex"]}
+                            for row in component["actions"]]}
 
     def canonical(component):
         return component is None or component["proofLength"] == 2720 + 2272 * len(component["actions"])
 
     wire = view["source"]["wireHex"]
-    return {"status": "ok", "rawSize": len(wire) // 2, "version": words["versionWord"] & 0x7FFF_FFFF,
-            "overwintered": bool(words["versionWord"] & 0x8000_0000),
-            **{name: words[name] for name in ("groupId", "branchId", "lockTime", "expiryHeight")},
+    version = view["versionWord"]["value"]
+    inputs = [{"previousHash": row["previousHash"]["wireHex"], "previousIndex": row["previousIndex"]["value"],
+               "sequence": row["sequence"]["value"], "scriptSig": row["scriptSig"]["wireHex"]}
+              for row in view["transparent"]["inputs"]]
+    outputs = [{"value": row["value"]["value"], "scriptPubKey": row["scriptPubKey"]["wireHex"]}
+               for row in view["transparent"]["outputs"]]
+    sapling = view["sapling"]
+    orchard, ironwood = pool(view["orchard"]), pool(view["ironwood"])
+    return {"status": "ok", "rawSize": len(wire) // 2, "version": version & 0x7FFF_FFFF,
+            "overwintered": bool(version & 0x8000_0000),
+            **{name: view[name]["value"] for name in ("groupId", "branchId", "lockTime", "expiryHeight")},
             "transactionIdRole": _role_stamp(1, index, wire), "authorizationRole": _role_stamp(2, index, wire),
-            "orchard": pool(orchard), "ironwood": pool(ironwood),
-            "orchardContextualFlags": orchard is None or not orchard["flags"] & 4,
+            "inputs": inputs, "outputs": outputs, "joinSplits": [],
+            "saplingBalance": 0 if sapling["valueBalance"] is None else sapling["valueBalance"]["value"],
+            "saplingSpends": [{"nullifier": row["nullifier"]["wireHex"],
+                               "anchor": sapling["sharedAnchor"]["wireHex"]} for row in sapling["spends"]],
+            "saplingCommitments": [row["cmu"]["wireHex"] for row in sapling["outputs"]],
+            "orchard": orchard, "ironwood": ironwood,
+            "orchardContextualFlags": orchard is None or not orchard["enableCrossAddress"],
             "orchardCanonicalProofLength": canonical(orchard), "ironwoodCanonicalProofLength": canonical(ironwood)}
 
 
 def _occurrences(response: dict, mode: str):
     """Return the individual V6 views and their actual occurrence indices."""
-    if response["status"] != "ok":
+    if response["status"] != "ok" or mode == "writer":
         return
     view = response["view"]
     if mode in ("prefix", "exact"):
@@ -235,6 +274,15 @@ def prepare_cases(synthetic: list[dict], retained: list[dict]) -> list[dict]:
     return rows
 
 
+def prepare_writer_cases(rows: list[dict]) -> list[dict]:
+    _inventory("V6 checked writer cases", WRITER_CASES, (row["id"] for row in rows))
+    require(canonical_hash({row["id"]: row for row in rows}) == WRITER_MATRIX_SHA256,
+            "V6 reviewed writer inputs or independent expected bytes differ")
+    for row in rows:
+        _strict_equal(row["family"], WRITER_CASES[row["id"]], f"{row['id']}.family")
+    return rows
+
+
 def _require_distinguishing_cases(rows: dict[str, dict]) -> None:
     def view(suffix):
         return rows[f"v6-{suffix}"]["expected"]["view"]
@@ -256,6 +304,11 @@ def _require_distinguishing_cases(rows: dict[str, dict]) -> None:
     asymmetric = view("asymmetric-all-fields")
     require(len({asymmetric[key]["value"] for key in ("branchId", "lockTime", "expiryHeight")}) == 3,
             "V6 common physical words are not distinguished")
+    require(all(len(asymmetric["transparent"][item]) > 1 for item in ("inputs", "outputs"))
+            and asymmetric["sapling"]["valueBalance"]["value"] < 0
+            and asymmetric["orchard"]["valueBalance"]["value"] > 0
+            and asymmetric["ironwood"]["valueBalance"]["value"] < 0,
+            "V6 rich conversion no longer distinguishes ordered transparent data and signed balances")
     for field in ("spends", "outputs"):
         values = asymmetric["sapling"][field]
         require(len(values) >= 2 and len({row["wireHex"] for row in values}) == len(values)
@@ -267,8 +320,12 @@ def _require_distinguishing_cases(rows: dict[str, dict]) -> None:
             and orchard["proofLength"]["value"] == ironwood["proofLength"]["value"]
             and orchard["proof"]["wireHex"] != ironwood["proof"]["wireHex"]
             and orchard["anchor"]["wireHex"] != ironwood["anchor"]["wireHex"]
-            and orchard["bindingSig"]["wireHex"] != ironwood["bindingSig"]["wireHex"],
-            "V6 equal-width pools no longer distinguish opaque bytes")
+            and orchard["bindingSig"]["wireHex"] != ironwood["bindingSig"]["wireHex"]
+            and orchard["valueBalance"]["value"] != ironwood["valueBalance"]["value"]
+            and all(orchard_action[field]["wireHex"] != ironwood_action[field]["wireHex"]
+                    for orchard_action, ironwood_action in zip(orchard["actions"], ironwood["actions"], strict=True)
+                    for field in ("nullifier", "cmx")),
+            "V6 equal-width pools no longer distinguish represented payloads and opaque bytes")
     mixed = view("mixed-all-formats-two-v6")["transactions"]
     _strict_equal([row["classification"] for row in mixed],
                   ["v1", "effective-v2", "v3", "v4", "v5", "v6", "v6"], "V6 mixed formats")
@@ -431,44 +488,6 @@ def _consume_poisons(expected: list[dict], observed: list[dict]) -> list[dict]:
     return results
 
 
-def consume_mutations(root: Path, output: Path, rows: list[dict], artifacts: list[dict]) -> None:
-    _inventory("V6 compiled mutations", MUTATIONS, (row["id"] for row in rows))
-    witness = identity(root / "lean/Tests/WireV6Mutations.lean")
-    compiler = rows[0]["compiler"]
-    require(identity(Path(compiler["path"]), executable=True) == compiler, "V6 mutation compiler changed")
-    for row in rows:
-        identifier = row["id"]
-        category, outcome, expected_checks = MUTATIONS[identifier]
-        require(row["class"] == category and row["outcome"] == outcome and type(row["executions"]) is int
-                and row["executions"] == 1 and row["witness"] == witness and row["compiler"] == compiler,
-                f"{identifier}: wrong mutation classification or stale compiler/witness")
-        checks = row["independentWitnesses"]
-        _strict_equal(checks, list(expected_checks), f"{identifier}.independent witnesses")
-        commands = row["commands"]
-        require(len(commands) >= 2, f"{identifier}: missing build and witness executions")
-        changed = outcome == "semantic-mismatch"
-        case = output / (identifier if changed else "baseline")
-        for step in commands:
-            for name in ("stdout", "stderr"):
-                path = case / f"{step['label']}.{name}.log"
-                require(not path.is_symlink() and step[name] in artifacts and identity(path) == step[name],
-                        f"{identifier}: unbound mutation {name}")
-            require(step.get("timedOut") is False, f"{identifier}: mutation has no reached diagnostic")
-        require(all(type(step["exitCode"]) is int and step["exitCode"] == 0 for step in commands[:-1]),
-                f"{identifier}: mutation did not compile")
-        last = commands[-1]
-        _strict_equal(last["command"], [compiler["path"], "--json", "Tests/WireV6Mutations.lean"],
-                      f"{identifier}.witness command")
-        require(type(last["exitCode"]) is int and last["exitCode"] == int(changed),
-                f"{identifier}: invalid witness result")
-        required_diagnostics = [f"Expression\n  {name}\ndid not evaluate to `true`" for name in checks] if changed else []
-        _strict_equal(sorted(row["diagnostics"]), sorted(required_diagnostics), f"{identifier}.witness diagnostics")
-        if changed:
-            patch = case / "mutation.diff"
-            require(not patch.is_symlink() and row["patch"] in artifacts and identity(patch) == row["patch"]
-                    and row["patch"]["bytes"] > 0, f"{identifier}: missing production mutation patch")
-
-
 def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
     from v6_wire_mutations import run as mutate
 
@@ -480,7 +499,16 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     _dump(bindings_path, binding)
     artifacts.append(identity(bindings_path))
     originals = v6_reference.retained_cases(arguments.inputs / "corpora/nu63")
-    cases = prepare_cases(v6_cases.cases(), originals)
+    synthetic = v6_cases.cases()
+    cases = prepare_cases(synthetic, originals)
+    audit = v6_cases.request_audit(synthetic)
+    normalized = v6_cases.normalized_request_matrix_sha256(synthetic)
+    require(audit["boundaryWitnesses"] == audit["distinctBoundaryRequests"]
+            and normalized == NORMALIZED_INPUT_SHA256, "V6 normalized boundary inventory differs")
+    audit_path = output / "synthetic-request-audit.json"
+    _dump(audit_path, {**audit, "normalizedRequestMatrixSha256": normalized})
+    artifacts.append(identity(audit_path))
+    cases.extend(prepare_writer_cases(v6_writer_cases.cases()))
     native_requests, native_expected = native_plan(originals)
     cases.extend({"id": req["id"], "family": "native-source-boundary", "request": req, "expected": expected_case(req)}
                  for req in native_requests if req["id"] not in NATIVE_ORIGINALS)
@@ -515,8 +543,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     artifacts.append(identity(poison_path))
     completed.extend({**{key: value for key, value in row.items() if key != "replacement"},
                       "replacementSha256": canonical_hash(row["replacement"])} for row in poisons)
-    mutation_rows, mutation_artifacts = mutate(root, output / "mutations")
-    consume_mutations(root, output / "mutations", mutation_rows, mutation_artifacts)
+    lake, compiler = select_tools(root / "lean")
+    mutation_rows, mutation_artifacts = mutate(root, output / "mutations", lake=lake, compiler=compiler)
+    consume_mutations(root, output / "mutations", mutation_rows, mutation_artifacts, lake=lake, compiler=compiler)
     artifacts.extend(mutation_artifacts)
     counts["v6-mutations"] = len(mutation_rows)
     completed.extend(mutation_rows)

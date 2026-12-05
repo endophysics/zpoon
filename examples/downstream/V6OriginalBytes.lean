@@ -101,4 +101,103 @@ theorem original_reconstruction_and_pool_material
   · change some (roles.authorizationDigest index scope.extract) = _
     rw [scopeBytes]
 
+/-- Exact block decoding, occurrence selection, and a successful `assembleAt`
+produce source-facing conclusions for every retained field of the returned
+historical record. -/
+theorem assembled_fields_from_original_block_bytes
+    (roles : Roles) (raw : ByteArray) (block : Zcash.Block.Supported.View) (index : Nat)
+    (v6 : Zcash.Transaction.V6.View) (transaction : Zcash.Validation.Historical.Transaction)
+    (decoded : Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ = .ok block)
+    (selected : block.transactions[index]? = some (.v6 v6))
+    (accepted : assembleAt roles block index = .ok transaction) :
+    ∃ _actual : ActualRecord roles raw block index v6 transaction,
+      Zcash.Transaction.V6.encode v6.materialize =
+          some (raw.extract v6.span.start v6.span.stop) ∧
+        transaction.version = Int.ofNat
+          (Zcash.Encoding.Fields.littleEndianValue raw v6.versionSpan.start 4 %
+            Zcash.Transaction.VersionWord.overwinterFlag) ∧
+          transaction.versionGroupId =
+            Zcash.Encoding.Fields.littleEndianValue raw v6.groupSpan.start 4 ∧
+            transaction.consensusBranchId =
+              some (Zcash.Encoding.Fields.littleEndianValue raw v6.branchSpan.start 4) ∧
+              transaction.lockTime =
+                Zcash.Encoding.Fields.littleEndianValue raw v6.lockSpan.start 4 ∧
+                transaction.expiryHeight =
+                  Zcash.Encoding.Fields.littleEndianValue raw v6.expirySpan.start 4 ∧
+                  transaction.overwintered = v6.version.overwintered ∧
+                    transaction.rawSize = v6.span.length ∧
+                      transaction.hash = roles.transactionId index
+                        (raw.extract v6.span.start v6.span.stop) ∧
+                        transaction.authDigest = some (roles.authorizationDigest index
+                          (raw.extract v6.span.start v6.span.stop)) ∧
+                          transaction.inputs = sourceTransparentInputs raw v6 ∧
+                            transaction.outputs = sourceTransparentOutputs raw v6 ∧
+                              transaction.joinSplits = [] ∧
+                                transaction.saplingBalance = sourceSaplingBalance v6 ∧
+                                  transaction.saplingSpends = sourceSaplingSpends v6 ∧
+                                    transaction.saplingCommitments = sourceSaplingCommitments v6 ∧
+                                      transaction.orchard = sourceComponentBundle v6.orchard ∧
+                                        transaction.ironwood =
+                                          sourceComponentBundle v6.ironwood := by
+  have blockSource :=
+    (Zcash.Block.Supported.decodeExact_view_iff ⟨raw, 0, raw.size⟩ block).mp decoded
+  have actual := assembleAt_success_actualRecord_at blockSource selected accepted
+  have reconstructed : Zcash.Transaction.V6.encode v6.materialize =
+      some (raw.extract v6.span.start v6.span.stop) := by
+    calc
+      Zcash.Transaction.V6.encode v6.materialize = some (v6.span.extract v6.bytes) :=
+        actual.v6_source.encode_original
+      _ = some (raw.extract v6.span.start v6.span.stop) := by
+        change some (v6.cursor.bytes.extract v6.span.start v6.span.stop) =
+          some (raw.extract v6.span.start v6.span.stop)
+        rw [actual.source_bytes]
+  obtain ⟨headerVersion, headerGroup, headerBranch, headerLock, headerExpiry⟩ :=
+    actual.header_readback
+  exact ⟨actual, reconstructed, headerVersion, headerGroup, headerBranch, headerLock, headerExpiry,
+    actual.overwintered, actual.rawSize, actual.transactionId, actual.authorizationDigest,
+    actual.inputs, actual.outputs, actual.joinSplits, actual.saplingBalance, actual.saplingSpends,
+    actual.saplingCommitments, actual.orchard, actual.ironwood⟩
+
+/-- Two byte-identical V6 intervals remain distinct block occurrences.  The
+external roles therefore receive their own selected ordinals even though their
+exact source slices compare equal. -/
+theorem duplicate_bytes_keep_distinct_occurrence_roles
+    (roles : Roles) (raw : ByteArray) (block : Zcash.Block.Supported.View)
+    (leftIndex rightIndex : Nat) (leftView rightView : Zcash.Transaction.V6.View)
+    (leftTransaction rightTransaction : Zcash.Validation.Historical.Transaction)
+    (decoded : Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ = .ok block)
+    (leftSelected : block.transactions[leftIndex]? = some (.v6 leftView))
+    (rightSelected : block.transactions[rightIndex]? = some (.v6 rightView))
+    (leftAccepted : assembleAt roles block leftIndex = .ok leftTransaction)
+    (rightAccepted : assembleAt roles block rightIndex = .ok rightTransaction)
+    (distinct : leftIndex ≠ rightIndex)
+    (duplicate : raw.extract leftView.span.start leftView.span.stop =
+      raw.extract rightView.span.start rightView.span.stop) :
+    ActualRecord roles raw block leftIndex leftView leftTransaction ∧
+      ActualRecord roles raw block rightIndex rightView rightTransaction ∧
+        leftIndex ≠ rightIndex ∧
+          raw.extract leftView.span.start leftView.span.stop =
+            raw.extract rightView.span.start rightView.span.stop ∧
+          leftTransaction.hash = roles.transactionId leftIndex
+            (raw.extract leftView.span.start leftView.span.stop) ∧
+            rightTransaction.hash = roles.transactionId rightIndex
+              (raw.extract rightView.span.start rightView.span.stop) ∧
+              leftTransaction.authDigest = some (roles.authorizationDigest leftIndex
+                (raw.extract leftView.span.start leftView.span.stop)) ∧
+                rightTransaction.authDigest = some (roles.authorizationDigest rightIndex
+                  (raw.extract rightView.span.start rightView.span.stop)) ∧
+                  leftTransaction.inputs = sourceTransparentInputs raw leftView ∧
+                    rightTransaction.inputs = sourceTransparentInputs raw rightView ∧
+                      leftTransaction.orchard = sourceComponentBundle leftView.orchard ∧
+                        rightTransaction.ironwood = sourceComponentBundle rightView.ironwood := by
+  have blockSource :=
+    (Zcash.Block.Supported.decodeExact_view_iff ⟨raw, 0, raw.size⟩ block).mp decoded
+  have leftActual :=
+    assembleAt_success_actualRecord_at blockSource leftSelected leftAccepted
+  have rightActual :=
+    assembleAt_success_actualRecord_at blockSource rightSelected rightAccepted
+  exact ⟨leftActual, rightActual, distinct, duplicate, leftActual.transactionId,
+    rightActual.transactionId, leftActual.authorizationDigest, rightActual.authorizationDigest,
+    leftActual.inputs, rightActual.inputs, leftActual.orchard, rightActual.ironwood⟩
+
 end Downstream.V6OriginalBytes

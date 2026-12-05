@@ -62,6 +62,39 @@ theorem encode_eq_some_iff (value : Value) (bytes : ByteArray) :
     encode value = some bytes ↔ value.WellFormed ∧ append ByteArray.empty value = bytes := by
   by_cases wellFormed : value.WellFormed <;> simp [encode, wellFormed]
 
+/-- Every count or variable byte length emitted by the checked writer is
+representable by its CompactSize64 field, even for values constructed without
+a prior parse. This covers the overflow side without allocating huge values. -/
+theorem encode_compactSize_bounds {value : Value} {bytes : ByteArray}
+    (encoded : encode value = some bytes) :
+    value.common.inputs.length ≤ maxCompactSize64 ∧
+    value.common.outputs.length ≤ maxCompactSize64 ∧
+    (∀ input ∈ value.common.inputs, input.scriptSig.size ≤ maxCompactSize64) ∧
+    (∀ output ∈ value.common.outputs, output.scriptPubKey.size ≤ maxCompactSize64) ∧
+    value.common.sapling.spends.length ≤ maxCompactSize64 ∧
+    value.common.sapling.outputs.length ≤ maxCompactSize64 ∧
+    (value.common.orchard.actions.length ≤ maxCompactSize64 ∧
+      ∀ tail, value.common.orchard.tail = some tail → tail.proof.size ≤ maxCompactSize64) ∧
+    (value.ironwood.actions.length ≤ maxCompactSize64 ∧
+      ∀ tail, value.ironwood.tail = some tail → tail.proof.size ≤ maxCompactSize64) := by
+  have poolBounds (pool : Orchard.WireV5.Value) (valid : pool.WellFormed) :
+      pool.actions.length ≤ maxCompactSize64 ∧
+        ∀ tail, pool.tail = some tail → tail.proof.size ≤ maxCompactSize64 := by
+    refine ⟨valid.1, ?_⟩
+    intro tail present
+    have shape := valid.2.2
+    cases actions : pool.actions with
+    | nil =>
+      simp only [actions, present] at shape
+    | cons action rest =>
+      have wellFormed : tail.WellFormed (action :: rest).length := by
+        simpa only [actions, present] using shape
+      exact wellFormed.2.1
+  obtain ⟨_, front, ironwood⟩ := ((encode_eq_some_iff _ _).1 encoded).1
+  obtain ⟨_, inputCount, outputCount, inputs, outputs, sapling, orchard⟩ := front
+  exact ⟨inputCount, outputCount, inputs, fun output mem => (outputs output mem).2,
+    sapling.2.2.1, sapling.2.2.2.1, poolBounds _ orchard, poolBounds _ ironwood⟩
+
 /-- Checked encoding of a source view excludes any adjacent suffix. -/
 theorem ViewWireSpec.encode_original {cursor next : Cursor} {view : View}
     (wire : ViewWireSpec cursor view next) :

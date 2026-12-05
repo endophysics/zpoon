@@ -119,6 +119,56 @@ claim.  They receive the original occurrence index and exact transaction bytes. 
 structure Roles where
   transactionId : Nat → ByteArray → Hash32
   authorizationDigest : Nat → ByteArray → Hash32
+/-- Independently named source projections for the historical DTO.  These
+read the selected V6 view directly, rather than passing through `Body` or
+`assemble`; opaque transparent fields are extracted from the enclosing block
+source supplied by the caller. -/
+def sourceTransparentInputs (raw : ByteArray) (view : V6.View) :
+    List Zcash.Validation.Historical.TxInput :=
+  view.inputs.map fun input =>
+    { point := input.previousOutput
+      sequence := input.sequence.toNat
+      scriptSig := input.scriptSig.extract raw }
+
+def sourceTransparentOutputs (raw : ByteArray) (view : V6.View) :
+    List Zcash.Validation.Historical.Output :=
+  view.outputs.map fun output =>
+    { value := output.value
+      scriptPubKey := output.scriptPubKey.extract raw }
+
+/-- Sapling's absent component maps to the DTO's zero balance.  Unlike the
+two optional Action bundles below, the DTO has no field that distinguishes an
+absent Sapling balance from a present encoded zero. -/
+def sourceSaplingBalance (view : V6.View) : Int :=
+  match view.sapling.balance with
+  | none => 0
+  | some (balance, _) => balance
+
+/-- A missing Sapling shared anchor has no DTO spend, rather than an invented
+zero anchor. -/
+def sourceSaplingSpends (view : V6.View) : List Zcash.Pools.Sapling.Spend :=
+  match view.sapling.anchor with
+  | none => []
+  | some (anchor, _) =>
+      view.sapling.spends.map fun spend => { anchor, nullifier := spend.nullifier }
+
+def sourceSaplingCommitments (view : V6.View) : List Hash32 :=
+  view.sapling.outputs.map (·.cmu)
+
+/-- A present Action-pool tail remains present even when its signed balance is
+zero.  Thus `none` is not used as a spelling of a zero-valued pool. -/
+def sourceComponentBundle (component : Zcash.Pools.Orchard.WireV5.View) :
+    Option Zcash.Pools.Orchard.Historical.Bundle :=
+  component.tail.map fun tail =>
+    { enableSpends := Body.enableSpends tail.flags
+      enableOutputs := Body.enableOutputs tail.flags
+      valueBalance := tail.balance
+      anchor := tail.anchor
+      actions := component.actions.map fun action =>
+        { nullifier := action.nullifier, commitment := action.cmx }
+      proofLength := tail.proof.length
+      enableCrossAddress := Body.enableCrossAddress tail.flags }
+
 
 /-- Executable conversion failures.  These guard only information discarded by
 the historical DTO; they are neither parser failures nor consensus verdicts. -/
@@ -176,6 +226,42 @@ def OrchardContextualFlags (body : Body) : Prop := componentFlagsBelow 4 body.or
 
 /-- Ironwood retains and admits all three low flag bits, including bit 2. -/
 def IronwoodContextualFlags (body : Body) : Prop := componentFlagsBelow 8 body.ironwood
+/-- Independent, source-facing characterization of an actual assembled V6
+historical record.  The field equations name the selected raw view directly;
+they intentionally do not characterize the result as `assemble ...`. -/
+structure ActualRecord (roles : Roles) (raw : ByteArray) (block : Zcash.Block.Supported.View)
+    (index : Nat) (view : V6.View) (transaction : Zcash.Validation.Historical.Transaction) : Prop where
+  source : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ block
+    { bytes := raw, position := raw.size, limit := raw.size }
+  indexed : block.transactions[index]? = some (.v6 view)
+  admission : DTOAdmission (fields view)
+  transactionId : transaction.hash = roles.transactionId index (raw.extract view.span.start view.span.stop)
+  authorizationDigest :
+    transaction.authDigest = some (roles.authorizationDigest index
+      (raw.extract view.span.start view.span.stop))
+  version : transaction.version = Int.ofNat view.version.raw
+  overwintered : transaction.overwintered = view.version.overwintered
+  groupId : transaction.versionGroupId = view.groupId.toNat
+  branchId : transaction.consensusBranchId = some view.branchId.toNat
+  lockTime : transaction.lockTime = view.lockTime.toNat
+  expiryHeight : transaction.expiryHeight = view.expiryHeight.toNat
+  rawSize : transaction.rawSize = view.span.length
+  inputs : transaction.inputs = sourceTransparentInputs raw view
+  outputs : transaction.outputs = sourceTransparentOutputs raw view
+  joinSplits : transaction.joinSplits = []
+  saplingBalance : transaction.saplingBalance = sourceSaplingBalance view
+  saplingSpends : transaction.saplingSpends = sourceSaplingSpends view
+  saplingCommitments : transaction.saplingCommitments = sourceSaplingCommitments view
+  orchard : transaction.orchard = sourceComponentBundle view.orchard
+  ironwood : transaction.ironwood = sourceComponentBundle view.ironwood
+
+/-- The three retained low flag interpretations reconstruct a raw flag only
+under the DTO's `< 8` guard; reserved high bits are deliberately not inferred
+from the historical bundle. -/
+def reconstructedFlags (enableSpends enableOutputs enableCrossAddress : Bool) : Nat :=
+  (if enableSpends then 1 else 0) +
+    2 * (if enableOutputs then 1 else 0) +
+      4 * (if enableCrossAddress then 1 else 0)
 
 /-- Assemble only from a source-bound body and explicit external digest roles. -/
 def assemble (roles : Roles) (scope : Scope) (body : Body) (admission : DTOAdmission body)

@@ -18,18 +18,100 @@ private def common : ByteArray :=
 
 private def empty : ByteArray := common ++ ByteArray.mk #[0, 0, 0, 0, 0, 0]
 
+
 private def component (action flags anchor proof signature binding : UInt8) : ByteArray :=
   ByteArray.mk #[1] ++ fill 820 action ++ ByteArray.mk #[flags] ++ fill 8 0 ++
     fill 32 anchor ++ ByteArray.mk #[1, proof] ++ fill 64 signature ++ fill 64 binding
+
+private def componentWithBalance (action flags balance anchor proof signature binding : UInt8) : ByteArray :=
+  ByteArray.mk #[1] ++ fill 820 action ++
+    ByteArray.mk #[flags, balance, 0, 0, 0, 0, 0, 0, 0] ++
+      fill 32 anchor ++ ByteArray.mk #[1, proof] ++ fill 64 signature ++ fill 64 binding
+
+private def componentWithTwoByteProof (action flags anchor proofFirst proofSecond signature binding : UInt8) :
+    ByteArray :=
+  ByteArray.mk #[1] ++ fill 820 action ++ ByteArray.mk #[flags] ++ fill 8 0 ++
+    fill 32 anchor ++ ByteArray.mk #[2, proofFirst, proofSecond] ++
+      fill 64 signature ++ fill 64 binding
+
+private def componentWithThreeByteProof (action flags anchor proofFirst proofSecond proofThird signature binding :
+    UInt8) : ByteArray :=
+  ByteArray.mk #[1] ++ fill 820 action ++ ByteArray.mk #[flags] ++ fill 8 0 ++
+    fill 32 anchor ++ ByteArray.mk #[3, proofFirst, proofSecond, proofThird] ++
+      fill 64 signature ++ fill 64 binding
+
+private def transparentOutput (value script : UInt8) : ByteArray :=
+  ByteArray.mk #[value, 0, 0, 0, 0, 0, 0, 0, 1, script]
+
+private def saplingOutput (marker : UInt8) : ByteArray :=
+  fill 32 marker ++ fill 32 marker ++ fill 32 marker ++ fill 580 marker ++ fill 80 marker
 
 /-- Equal-width components must remain distinguished by their original bytes. -/
 private def separatePools : ByteArray :=
   common ++ ByteArray.mk #[0, 0, 0, 0] ++
     component 0x21 0x07 0x22 0x23 0x24 0x25 ++
-    component 0x61 0x07 0x62 0x63 0x64 0x65
+      component 0x61 0x07 0x62 0x63 0x64 0x65
+
+private def saplingBalanceRecord : ByteArray :=
+  common ++ ByteArray.mk #[0, 0, 0, 1] ++ saplingOutput 0x41 ++
+    ByteArray.mk #[5, 0, 0, 0, 0, 0, 0, 0] ++ fill 192 0x51 ++ fill 64 0x61 ++
+      ByteArray.mk #[0, 0]
+
+private def transparentOrderRecord : ByteArray :=
+  common ++ ByteArray.mk #[0, 2] ++ transparentOutput 3 0x31 ++ transparentOutput 7 0x71 ++
+    ByteArray.mk #[0, 0, 0, 0]
+
+private def distinctPoolPayloads : ByteArray :=
+  common ++ ByteArray.mk #[0, 0, 0, 0] ++
+    componentWithBalance 0x21 0x07 9 0x22 0x44 0x24 0x25 ++
+      componentWithBalance 0x61 0x07 13 0x62 0x44 0x64 0x65
+
+private def ironwoodBudgetRecord : ByteArray :=
+  common ++ ByteArray.mk #[0, 0, 0, 0, 0] ++
+    componentWithTwoByteProof 0x41 0x07 0x42 0x43 0x44 0x45 0x46
+
+private def ironwoodBudget : V6.Budget :=
+  { inputs := 10
+    outputs := 10
+    spends := 10
+    saplingOutputs := 10
+    actions := 10
+    orchardProofBytes := 10
+    ironwoodActions := 1
+    ironwoodProofBytes := 2 }
+
+private def crossPoolProofBudgetRecord : ByteArray :=
+  common ++ ByteArray.mk #[0, 0, 0, 0] ++
+    componentWithTwoByteProof 0x51 0x07 0x52 0x53 0x54 0x55 0x56 ++
+      componentWithThreeByteProof 0x61 0x07 0x62 0x63 0x64 0x65 0x66 0x67
+
+private def crossPoolProofBudget : V6.Budget :=
+  { inputs := 10
+    outputs := 10
+    spends := 10
+    saplingOutputs := 10
+    actions := 1
+    orchardProofBytes := 2
+    ironwoodActions := 3
+    ironwoodProofBytes := 3 }
 
 private def read (bytes : ByteArray) : Except V6.Error V6.View :=
   V6.decodeExact ⟨bytes, 0, bytes.size⟩
+
+private def roles : V6Projection.Roles :=
+  { transactionId := fun _ _ => 0
+    authorizationDigest := fun _ _ => 0 }
+
+private def assembled (bytes : ByteArray) : Option Zcash.Validation.Historical.Transaction :=
+  match read bytes with
+  | .error _ => none
+  | .ok view =>
+      let body := V6Projection.fields view
+      match V6Projection.checkAdmission body with
+      | .error _ => none
+      | .ok admission =>
+          some (V6Projection.assemble roles (V6Projection.Scope.ofView 0 view) body admission.down
+            ⟨rfl, rfl, rfl⟩)
 
 /-- A V6 front uses its actual three common words, not a symmetric fixture. -/
 private def v6WordOrder : Bool :=
@@ -40,6 +122,27 @@ private def v6WordOrder : Bool :=
         view.expiryHeight == 0x50607080 && V6.encode view.materialize == some empty
 
 #guard v6WordOrder
+
+/-- The two physical pools retain independent proof caps under an explicit
+budget where only their proof-byte limits differ. -/
+private def v6CrossPoolProofBudgetAssociation : Bool :=
+  match V6.decodeExactWithBudget crossPoolProofBudget
+      ⟨crossPoolProofBudgetRecord, 0, crossPoolProofBudgetRecord.size⟩ with
+  | .error _ => false
+  | .ok _ => true
+
+#guard v6CrossPoolProofBudgetAssociation
+
+
+/-- The public Ironwood action and proof caps must remain associated with their
+respective physical resources under explicit, non-default limits. -/
+private def v6IronwoodBudgetAssociation : Bool :=
+  match V6.decodeExactWithBudget ironwoodBudget
+      ⟨ironwoodBudgetRecord, 0, ironwoodBudgetRecord.size⟩ with
+  | .error _ => false
+  | .ok _ => true
+
+#guard v6IronwoodBudgetAssociation
 
 private def firstActionByte (bytes : ByteArray) (component : Zcash.Pools.Orchard.WireV5.View) :
     Option UInt8 :=
@@ -58,6 +161,40 @@ private def v6SeparatePools : Bool :=
             V6.encode view.materialize == some separatePools
 
 #guard v6SeparatePools
+
+/-- This checks the returned historical record, not the pre-assembly body. -/
+private def v6AssembledSaplingBalance : Bool :=
+  match assembled saplingBalanceRecord with
+  | none => false
+  | some transaction => transaction.saplingBalance == 5
+
+#guard v6AssembledSaplingBalance
+
+/-- Two represented transparent outputs retain their source order in the
+assembled historical record. -/
+private def v6AssembledTransparentOrder : Bool :=
+  match assembled transparentOrderRecord with
+  | none => false
+  | some transaction => transaction.outputs.map (·.value) == [3, 7]
+
+#guard v6AssembledTransparentOrder
+
+/-- Equal Action counts and proof lengths cannot hide a substituted pool
+payload in the returned historical record. -/
+private def v6AssembledPoolPayloads : Bool :=
+  match assembled distinctPoolPayloads with
+  | some transaction =>
+      match transaction.orchard, transaction.ironwood with
+      | some orchard, some ironwood =>
+          orchard.actions.length == 1 && ironwood.actions.length == 1 &&
+            orchard.proofLength == 1 && ironwood.proofLength == 1 &&
+              orchard.valueBalance != 0 && ironwood.valueBalance != 0 &&
+                orchard.valueBalance != ironwood.valueBalance &&
+                  orchard.anchor != ironwood.anchor && orchard.actions != ironwood.actions
+      | _, _ => false
+  | none => false
+
+#guard v6AssembledPoolPayloads
 
 /-- Bit two belongs to each physical component independently. Both bits are set
 so this fixture remains orthogonal to the pool-substitution witness. -/

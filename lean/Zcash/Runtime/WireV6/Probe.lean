@@ -1,5 +1,6 @@
 import Zcash.Block.Supported.Exec
 import Zcash.Runtime.Wire.Observation
+import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.V6ProjectionExec
 
 namespace Zcash.Runtime.WireV6
@@ -40,13 +41,22 @@ private def materialized (value : V6.Value) : Json :=
     ("sapling", materializedSapling common.sapling), ("orchard", materializedActions common.orchard),
     ("ironwood", materializedActions value.ironwood)]
 
+private def actionFields (action : Orchard.Historical.Action) : Json :=
+  Json.mkObj [("nullifier", toJson (wireHash action.nullifier)),
+    ("cmx", toJson (wireHash action.commitment))]
+
+private def outputFields (output : Zcash.Validation.Historical.Output) : Json :=
+  Json.mkObj [("value", toJson output.value), ("scriptPubKey", toJson (encodeHex output.scriptPubKey))]
+
+private def saplingSpendFields (spend : Sapling.Spend) : Json :=
+  Json.mkObj [("nullifier", toJson (wireHash spend.nullifier)), ("anchor", toJson (wireHash spend.anchor))]
+
 private def actionProjection (flags : Option UInt8) (bundle : Option Orchard.Historical.Bundle) : Json :=
   optional (fun pool => Json.mkObj [
     ("flags", optional (toJson ∘ UInt8.toNat) flags),
     ("valueBalance", toJson pool.valueBalance), ("anchor", toJson (wireHash pool.anchor)),
     ("proofLength", toJson pool.proofLength),
-    ("actions", toJson (pool.actions.map fun act => Json.mkObj [
-      ("nullifier", toJson (wireHash act.nullifier)), ("cmx", toJson (wireHash act.commitment))]))]) bundle
+    ("actions", toJson (pool.actions.map actionFields))]) bundle
 
 /-- The narrow typed comparison derives its fields from the actual pure
 projection, not the native response or the checked writer. -/
@@ -59,12 +69,10 @@ private def projection (body : V6Projection.Body) : Json :=
     ("inputs", toJson (body.transparentInputs.map fun input =>
       encodeHex (Transparent.Wire.appendInput ByteArray.empty
         ⟨input.point, input.scriptSig, UInt32.ofNat input.sequence⟩))),
-    ("outputs", toJson (body.transparentOutputs.map fun output =>
-      Json.mkObj [("value", toJson output.value), ("scriptPubKey", toJson (encodeHex output.scriptPubKey))])),
+    ("outputs", toJson (body.transparentOutputs.map outputFields)),
     ("sapling", if view.sapling.balance.isNone then Json.null else Json.mkObj [
       ("valueBalance", toJson body.saplingBalance),
-      ("spends", toJson ((body.saplingSpends.getD []).map fun spend =>
-        Json.mkObj [("nullifier", toJson (wireHash spend.nullifier)), ("anchor", toJson (wireHash spend.anchor))])),
+      ("spends", toJson ((body.saplingSpends.getD []).map saplingSpendFields)),
       ("outputs", toJson (body.saplingCommitments.map wireHash))]),
     ("orchard", actionProjection body.orchardFlags body.orchardBundle),
     ("ironwood", actionProjection body.ironwoodFlags body.ironwoodBundle)]
@@ -85,11 +93,23 @@ private def guardCode : V6Projection.GuardError → String
   | .orchardFlags => "orchard-flags"
   | .ironwoodFlags => "ironwood-flags"
 
+private def inputFields (input : TxInput) : Json :=
+  Json.mkObj [("previousHash", toJson (wireHash input.point.hash)),
+    ("previousIndex", toJson input.point.index.toNat),
+    ("sequence", toJson input.sequence), ("scriptSig", toJson (encodeHex input.scriptSig))]
+
+private def joinSplitFields (joinSplit : Sprout.JoinSplit) : Json :=
+  Json.mkObj [("vpubOld", toJson joinSplit.vpubOld), ("vpubNew", toJson joinSplit.vpubNew),
+    ("anchor", toJson (wireHash joinSplit.anchor)),
+    ("nullifiers", toJson [wireHash joinSplit.nullifiers.1, wireHash joinSplit.nullifiers.2]),
+    ("commitments", toJson [wireHash joinSplit.commitments.1, wireHash joinSplit.commitments.2])]
+
 private def assembledPool (pool : Option Orchard.Historical.Bundle) : Json :=
   optional (fun bundle => Json.mkObj [
     ("enableSpends", toJson bundle.enableSpends), ("enableOutputs", toJson bundle.enableOutputs),
     ("enableCrossAddress", toJson bundle.enableCrossAddress),
-    ("actions", toJson bundle.actions.length), ("proofLength", toJson bundle.proofLength)]) pool
+    ("valueBalance", toJson bundle.valueBalance), ("anchor", toJson (wireHash bundle.anchor)),
+    ("actions", toJson (bundle.actions.map actionFields)), ("proofLength", toJson bundle.proofLength)]) pool
 
 private def assembly (result : Except V6Projection.AssembleError Zcash.Validation.Historical.Transaction) :
     Json :=
@@ -105,8 +125,13 @@ private def assembly (result : Except V6Projection.AssembleError Zcash.Validatio
       ("lockTime", toJson record.lockTime), ("expiryHeight", toJson record.expiryHeight),
       ("transactionIdRole", toJson (wireHash record.hash)),
       ("authorizationRole", optional (toJson ∘ wireHash) record.authDigest),
+      ("inputs", toJson (record.inputs.map inputFields)), ("outputs", toJson (record.outputs.map outputFields)),
+      ("joinSplits", toJson (record.joinSplits.map joinSplitFields)),
+      ("saplingBalance", toJson record.saplingBalance),
+      ("saplingSpends", toJson (record.saplingSpends.map saplingSpendFields)),
+      ("saplingCommitments", toJson (record.saplingCommitments.map wireHash)),
       ("orchard", assembledPool record.orchard), ("ironwood", assembledPool record.ironwood),
-      ("orchardContextualFlags", toJson (record.orchard.all fun pool => !pool.enableCrossAddress)),
+      ("orchardContextualFlags", toJson (orchardCrossAddressCheck record).isOk),
       ("orchardCanonicalProofLength", toJson (Orchard.Historical.canonicalProofLengthValid record.orchard)),
       ("ironwoodCanonicalProofLength", toJson (Orchard.Historical.canonicalProofLengthValid record.ironwood))]
 
@@ -163,11 +188,70 @@ private def blockOccurrences (block : Zcash.Block.Supported.View) :
       blockOccurrences block rest (index + 1) (value :: values)
         (occurrence view value index body record :: observations)
 
+/- Qualification-only transforms of ordinary `Value`s. A missing seed field
+is a fixture failure, never an apparent checked-write refusal. -/
+private def editHead (edit : α → α) : List α → Except String (List α)
+  | first :: rest => pure (edit first :: rest)
+  | [] => throw "writer seed lacks its first element"
+
+private def editTail (pool : Orchard.WireV5.Value)
+    (edit : Orchard.WireV5.Tail.Value → Orchard.WireV5.Tail.Value) :
+    Except String Orchard.WireV5.Value := do
+  let some tail := pool.tail | throw "writer seed lacks its pool tail"
+  return { pool with tail := some (edit tail) }
+
+private def writerValue (edit : String) (value : V6.Value) : Except String V6.Value := do
+  let common := value.common
+  let sapling := common.sapling
+  match edit with
+  | "unchanged" => pure value
+  | "output-max" | "output-overflow" =>
+      let amount : Int := if edit == "output-max" then 2 ^ 63 - 1 else 2 ^ 63
+      let outputs ← editHead (fun output => { output with value := amount }) common.outputs
+      pure { value with common := { common with outputs } }
+  | "orchard-balance" =>
+      let orchard ← editTail common.orchard (fun tail => { tail with balance := -73 })
+      pure { value with common := { common with orchard } }
+  | "ironwood-min" | "ironwood-underflow" =>
+      let amount : Int := if edit == "ironwood-min" then -(2 ^ 63) else -(2 ^ 63) - 1
+      let ironwood ← editTail value.ironwood (fun tail => { tail with balance := amount })
+      pure { value with ironwood }
+  | "ironwood-proof" =>
+      let ironwood ← editTail value.ironwood (fun tail => { tail with proof := ⟨#[0x6a, 0x5b, 0xac, 0x09]⟩ })
+      pure { value with ironwood }
+  | "sapling-absent" =>
+      pure { value with common := { common with sapling := ⟨[], [], none, none, [], [], [], none⟩ } }
+  | "orchard-short-ciphertext" =>
+      let actions ← editHead (fun action =>
+        { action with encCiphertext := action.encCiphertext.extract 0 (action.encCiphertext.size - 1) })
+        common.orchard.actions
+      pure { value with common := { common with orchard := { common.orchard with actions } } }
+  | "sapling-short-binding" =>
+      let some binding := sapling.bindingSig | throw "writer seed lacks a Sapling binding signature"
+      pure { value with common := { common with sapling :=
+        { sapling with bindingSig := some (binding.extract 0 (binding.size - 1)) } } }
+  | "orchard-missing-tail" =>
+      pure { value with common := { common with orchard := { common.orchard with tail := none } } }
+  | "ironwood-unexpected-tail" =>
+      let ironwood ← editTail value.ironwood (fun tail => { tail with actionSigs := [] })
+      pure { value with ironwood := { ironwood with actions := [] } }
+  | "sapling-unexpected-anchor" =>
+      pure { value with common := { common with sapling := { sapling with anchor := some Hash32.zero } } }
+  | "ironwood-missing-action-signature" =>
+      let ironwood ← editTail value.ironwood (fun tail => { tail with actionSigs := [] })
+      pure { value with ironwood }
+  | "sapling-missing-output-proof" =>
+      pure { value with common := { common with sapling := { sapling with outputProofs := [] } } }
+  | "wrong-group" =>
+      pure { value with common := { common with groupId := V5.nu5GroupId } }
+  | _ => throw "unknown checked writer edit"
+
 private structure Request where
   id : String
   mode : String
   cursor : Cursor
   budget : Option V6.Budget
+  writerEdit : Option String
 
 private def number (json : Json) (name : String) : Except String Nat :=
   json.getObjVal? name >>= Json.getNat?
@@ -185,11 +269,16 @@ private def parseBudget (json : Json) : Except String V6.Budget := do
     ← number json "ironwoodActions", ← number json "ironwoodProofBytes"⟩
 
 private def parse (json : Json) : Except String Request := do
-  checkKeys json ["id", "bytes", "start", "limit", "mode", "budget"]
+  checkKeys json ["id", "bytes", "start", "limit", "mode", "budget", "edit"]
   let id ← (← json.getObjVal? "id").getStr?
   if id.isEmpty || id.utf8ByteSize > 4096 then throw "invalid request ID"
   let mode ← (← json.getObjVal? "mode").getStr?
-  unless ["prefix", "exact", "dispatch", "block"].contains mode do throw "invalid observation mode"
+  unless ["prefix", "exact", "dispatch", "block", "writer"].contains mode do throw "invalid observation mode"
+  let edit ← match json.getObjVal? "edit" with
+    | .error _ => if mode == "writer" then throw "missing checked writer edit" else pure none
+    | .ok value =>
+        unless mode == "writer" do throw "value edits require checked writer mode"
+        some <$> value.getStr?
   let source ← json.getObjVal? "bytes"
   let hex ← source.getStr?
   if hex.utf8ByteSize > 2 * 2_100_000 then throw "backing source exceeds observation limit"
@@ -201,7 +290,7 @@ private def parse (json : Json) : Except String Request := do
     | .ok value => do
       unless mode == "prefix" || mode == "exact" do throw "explicit budgets require a V6 transaction mode"
       some <$> parseBudget value
-  pure ⟨id, mode, ⟨bytes, start, limit⟩, budget⟩
+  pure ⟨id, mode, ⟨bytes, start, limit⟩, budget, edit⟩
 
 private def response (req : Request) (status : String) (fields : List (String × Json)) : Json :=
   Json.mkObj ([("id", toJson req.id), ("status", toJson status), ("start", toJson req.cursor.position),
@@ -217,6 +306,16 @@ private def success (req : Request) (stop : Nat) (serialized : Option ByteArray)
 private def evaluate (req : Request) : Json :=
   if !decide req.cursor.Valid then refuse req ("wire", "invalidCursor") else
   match req.mode with
+  | "writer" =>
+      match V6.decodeExact req.cursor with
+      | .error error => refuse req (v6Failure error)
+      | .ok view =>
+          match writerValue (req.writerEdit.getD "") view.materialize with
+          | .error _ => refuse req ("observer", "writer-fixture")
+          | .ok candidate =>
+              match V6.encode candidate with
+              | none => refuse req ("writer", "not-representable")
+              | some bytes => response req "ok" [("serialized", toJson (encodeHex bytes))]
   | "block" =>
       match Zcash.Block.Supported.decodeExact req.cursor with
       | .ok block =>

@@ -104,6 +104,21 @@ class V6SyntheticReferenceControls(unittest.TestCase):
         copied[3]["v6"] = deepcopy(copied[1]["v6"])
         self.assertFalse(_strict_equal(mixed, copied))
 
+    def test_same_shape_pools_retain_distinct_rich_signed_payloads(self) -> None:
+        view = self.by_id["v6-pool-equal-width-distinct"]["expected"]["view"]
+        orchard, ironwood = view["orchard"], view["ironwood"]
+        self.assertEqual(orchard["actionCount"]["value"], ironwood["actionCount"]["value"])
+        self.assertEqual(orchard["proofLength"]["value"], ironwood["proofLength"]["value"])
+        self.assertGreater(orchard["valueBalance"]["value"], 0)
+        self.assertLess(ironwood["valueBalance"]["value"], 0)
+        self.assertNotEqual(orchard["valueBalance"]["value"], ironwood["valueBalance"]["value"])
+        for field in ("anchor", "proof", "bindingSig"):
+            with self.subTest(field=field):
+                self.assertNotEqual(orchard[field]["wireHex"], ironwood[field]["wireHex"])
+        self.assertNotEqual(orchard["actions"][0]["wireHex"], ironwood["actions"][0]["wireHex"])
+        self.assertNotEqual(orchard["actions"][0]["spendAuthSig"]["wireHex"],
+                            ironwood["actions"][0]["spendAuthSig"]["wireHex"])
+
     def test_all_format_and_late_v6_blocks_bind_every_occurrence(self) -> None:
         all_formats = self.by_id["v6-mixed-all-formats-two-v6"]["expected"]["view"]
         self.assertEqual([row["classification"] for row in all_formats["transactions"]],
@@ -138,6 +153,108 @@ class V6SyntheticReferenceControls(unittest.TestCase):
             with self.subTest(case=identifier):
                 expected = self.by_id[identifier]["expected"]
                 self.assertEqual((expected["kind"], expected["code"]), ("resource", "budget"))
+
+    def test_r3_refusal_precedence_matrix_is_physically_first(self) -> None:
+        cells = {"complete-fitting": ("ok", None, None),
+                 "complete-over-budget": ("refused", "resource", "budget"),
+                 "truncated-fitting": ("refused", "wire", "truncated"),
+                 "truncated-over-budget": ("refused", "wire", "truncated")}
+        for site, matrix in fixtures.PRECEDENCE_MATRIX.items():
+            with self.subTest(site=site):
+                self.assertEqual(set(matrix), set(cells))
+                for state, identifier in matrix.items():
+                    expected = self.by_id[identifier]["expected"]
+                    status, kind, code = cells[state]
+                    self.assertEqual(expected["status"], status)
+                    if kind is not None:
+                        self.assertEqual((expected["kind"], expected["code"]), (kind, code))
+        huge = self.by_id["v6-huge-ironwood-count"]["request"]
+        self.assertEqual(huge["budget"], {key: 0 for key in reference.BUDGET_KEYS})
+        for identifier in ("v6-precedence-envelope-flagged-missing-group",
+                           "v6-precedence-envelope-flagged-partial-group"):
+            expected = self.by_id[identifier]["expected"]
+            self.assertEqual((expected["kind"], expected["code"]), ("wire", "groupTruncated"))
+        complete = self.by_id["v6-precedence-envelope-flagged-complete-group"]["expected"]
+        self.assertEqual((complete["kind"], complete["code"]), ("wire", "unsupported"))
+        block_request = self.by_id["v6-precedence-block-count-empty-transactions"]["request"]
+        block = self.by_id["v6-precedence-block-count-empty-transactions"]["expected"]
+        self.assertEqual(bytes.fromhex(block_request["bytes"]),
+                         reference.source_header()[:reference.HEADER_FIXED_BYTES] + b"\x00\x01")
+        self.assertEqual(block["limit"], reference.HEADER_FIXED_BYTES + 2)
+        self.assertEqual((block["kind"], block["code"]), ("wire", "truncated"))
+        self.assertNotIn("index", block)
+
+    def test_r5_boundary_and_compactsize_witnesses_are_content_distinct(self) -> None:
+        audit = fixtures.request_audit(self.rows)
+        self.assertEqual(audit["boundaryWitnesses"], audit["distinctBoundaryRequests"])
+        self.assertEqual(audit["intentionalAliases"], [
+            ["v6-poison-coinbase-sapling-spend", "v6-sapling-spend-only"],
+            ["v6-present-zero-vs-absent", "v6-sapling-output-only"],
+        ])
+        rich = self.by_id["v6-asymmetric-all-fields"]["expected"]["view"]
+        for pool in ("orchard", "ironwood"):
+            component = rich[pool]
+            limits = {
+                "action-body": component["actions"][0]["location"][1] - 1,
+                "tail": component["anchor"]["location"][1] - 1,
+                "proof-length": component["proofLength"]["location"][1] - 1,
+                "proof-payload": component["proof"]["location"][1] - 1,
+                "action-signature": component["actions"][0]["spendAuthSig"]["location"][1] - 1,
+                "binding-signature": component["bindingSig"]["location"][1] - 1,
+            }
+            self.assertEqual(len(set(limits.values())), len(limits))
+            for field, limit in limits.items():
+                identifier = f"v6-truncated-{pool}-{field}"
+                with self.subTest(case=identifier):
+                    self.assertEqual(self.by_id[identifier]["request"]["limit"], limit)
+                    self.assertEqual(self.by_id[identifier]["expected"]["code"], "truncated")
+        sapling = rich["sapling"]
+        sapling_limits = {
+            "spend-effect": sapling["spends"][0]["location"][1] - 1,
+            "tail-balance": sapling["valueBalance"]["location"][1] - 1,
+            "tail-anchor": sapling["sharedAnchor"]["location"][1] - 1,
+            "tail-spend-proof": sapling["spends"][0]["proof"]["location"][1] - 1,
+            "tail-spend-auth-signature": sapling["spends"][0]["spendAuthSig"]["location"][1] - 1,
+            "tail-output-proof": sapling["outputs"][0]["proof"]["location"][1] - 1,
+            "tail-binding-signature": sapling["bindingSig"]["location"][1] - 1,
+        }
+        for field, limit in sapling_limits.items():
+            identifier = f"v6-truncated-sapling-{field}"
+            with self.subTest(case=identifier):
+                self.assertEqual(self.by_id[identifier]["request"]["limit"], limit)
+                self.assertEqual(self.by_id[identifier]["expected"]["code"], "truncated")
+        output_only = self.by_id["v6-sapling-output-only"]["expected"]["view"]["sapling"]
+        self.assertEqual(self.by_id["v6-truncated-sapling-output-only-proof"]["request"]["limit"],
+                         output_only["outputs"][0]["proof"]["location"][1] - 1)
+        self.assertEqual(self.by_id["v6-truncated-sapling-output-only-tail"]["request"]["limit"],
+                         output_only["bindingSig"]["location"][1] - 1)
+        action_width = self.by_id["v6-action-count-252-253"]["expected"]["view"]
+        self.assertEqual((action_width["orchard"]["actionCount"]["value"],
+                          action_width["ironwood"]["actionCount"]["value"]), (252, 253))
+        self.assertEqual((action_width["orchard"]["actionCount"]["wireHex"],
+                          action_width["ironwood"]["actionCount"]["wireHex"]), ("fc", "fdfd00"))
+        proof_width = self.by_id["v6-proof-length-65535-65536"]["expected"]["view"]
+        self.assertEqual((proof_width["orchard"]["proofLength"]["value"],
+                          proof_width["ironwood"]["proofLength"]["value"]), (65535, 65536))
+        self.assertEqual((proof_width["orchard"]["proofLength"]["wireHex"],
+                          proof_width["ironwood"]["proofLength"]["wireHex"]), ("fdffff", "fe00000100"))
+        for identifier in ("v6-noncanonical-orchard-count-fe", "v6-noncanonical-ironwood-count-ff",
+                           "v6-noncanonical-orchard-proof-length-fe", "v6-noncanonical-ironwood-proof-length-ff"):
+            with self.subTest(case=identifier):
+                self.assertEqual(self.by_id[identifier]["expected"]["code"], "nonCanonical")
+        proof_width_252 = self.by_id["v6-proof-length-252-253"]["expected"]["view"]
+        self.assertEqual((proof_width_252["orchard"]["proofLength"]["wireHex"],
+                          proof_width_252["ironwood"]["proofLength"]["wireHex"]), ("fc", "fdfd00"))
+        nonminimal = {
+            "v6-noncanonical-orchard-count-fe": ("orchard-action-count", "fe01000000"),
+            "v6-noncanonical-ironwood-count-ff": ("ironwood-action-count", "ff0100000000000000"),
+            "v6-noncanonical-orchard-proof-length-fe": ("orchard-proof-length", "fe01000000"),
+            "v6-noncanonical-ironwood-proof-length-ff": ("ironwood-proof-length", "ff0100000000000000"),
+        }
+        for identifier, (position, wire) in nonminimal.items():
+            with self.subTest(case=identifier):
+                self.assertEqual(self.by_id[identifier]["provenance"],
+                                 {"kind": "noncanonical-compactsize", "position": position, "wire": wire})
 
 
 class V6OriginalReferenceControls(unittest.TestCase):

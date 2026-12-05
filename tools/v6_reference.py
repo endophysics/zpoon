@@ -41,6 +41,13 @@ BUDGET_KEYS = (
     "inputs", "outputs", "spends", "saplingOutputs", "actions", "orchardProofBytes",
     "ironwoodActions", "ironwoodProofBytes",
 )
+
+# Refusal precedence mirrors the production reader rather than choosing a
+# semantic budget error over a missing physical field: a flagged envelope owns
+# its full group word before format selection; every canonical list count is
+# feasible in the bounded interval before its count budget; a present pool tail
+# consumes its declared proof payload before its proof budget; and a block
+# transaction count is feasible before the loop can assign an ordinal.
 # The original retained NU6.3 manifest is a controlled input, not an inferred source.
 NU63_MANIFEST_SHA256 = "adb0058bcb62d54745d1971e4033b09a87eae1700c8378c01d6146d983210665"
 NU63_INDEX_SHA256 = "a36723c2b93738aad13cc188eaafa899df49577c8b8008139506267adac4d0cf"
@@ -132,13 +139,18 @@ def _field(source: bytes, start: int, limit: int, width: int) -> tuple[Json, int
 
 
 def _component(source: bytes, start: int, limit: int, budget: Json | None, *, pool: str) -> tuple[Json, int]:
-    """Read one independently counted Orchard-protocol component."""
+    """Read one independently counted Orchard-protocol component.
+
+    Refusals preserve the production reader's physical-first ordering: canonical
+    CompactSize decoding, count feasibility, then count budget; for a present
+    tail, the declared proof payload is physically read before its proof budget.
+    """
     component_start = start
     action_count, start = _read_compact(source, start, limit)
     budget_key = "actions" if pool == "orchard" else "ironwoodActions"
     proof_budget_key = "orchardProofBytes" if pool == "orchard" else "ironwoodProofBytes"
-    _budget(budget, budget_key, action_count["value"])
     _feasible(action_count["value"], limit - start, ORCHARD_ACTION_BYTES)
+    _budget(budget, budget_key, action_count["value"])
     actions: list[Json] = []
     for index in range(action_count["value"]):
         try:
@@ -159,8 +171,8 @@ def _component(source: bytes, start: int, limit: int, budget: Json | None, *, po
         value_balance, start = _int64(source, start, limit)
         anchor, start = _field(source, start, limit, 32)
         proof_length, start = _read_compact(source, start, limit)
-        _budget(budget, proof_budget_key, proof_length["value"])
         proof, start = _field(source, start, limit, proof_length["value"])
+        _budget(budget, proof_budget_key, proof_length["value"])
         for index, action in enumerate(actions):
             signature, start = _field(source, start, limit, ORCHARD_SIGNATURE_BYTES)
             action["spendAuthSig"] = {"index": index, **signature}
@@ -253,8 +265,9 @@ def _materialized(view: Json) -> Json:
 def parse_v6(source: bytes, start: int, limit: int, budget: Json | None = None) -> Json:
     """Parse one bounded V6 prefix directly from original bytes.
 
-    The raw grammar purposefully accepts unknown branches, upper flag bits, money
-    values outside the typed domain, and non-canonical aggregate proof sizes.
+    A flagged envelope consumes its group word before version/group selection.
+    Every counted collection decodes a canonical count, checks its physical
+    minimum against the bounded interval, and only then applies its budget.
     """
     if not isinstance(source, bytes) or type(start) is not int or type(limit) is not int:
         raise ReferenceError("malformed", "invalidCursor")
@@ -267,20 +280,22 @@ def parse_v6(source: bytes, start: int, limit: int, budget: Json | None = None) 
     if limit - start < 4:
         raise ReferenceError("envelope", "versionTruncated")
     version_word, start = _word(source, start, limit)
+    group_id: Json | None = None
+    if version_word["value"] & 0x80000000:
+        if limit - start < 4:
+            raise ReferenceError("envelope", "groupTruncated")
+        group_id, start = _word(source, start, limit)
     if version_word["value"] != V6_VERSION_WORD:
         raise ReferenceError("unsupported", "unsupported")
-    if limit - start < 4:
-        raise ReferenceError("envelope", "groupTruncated")
-    group_id, start = _word(source, start, limit)
-    if group_id["value"] != V6_GROUP_ID:
+    if group_id is None or group_id["value"] != V6_GROUP_ID:
         raise ReferenceError("unsupported", "unsupported")
     branch_id, start = _word(source, start, limit)
     lock_time, start = _word(source, start, limit)
     expiry_height, start = _word(source, start, limit)
 
     input_count, start = _read_compact(source, start, limit)
-    _budget(budget, "inputs", input_count["value"])
     _feasible(input_count["value"], limit - start, 41)
+    _budget(budget, "inputs", input_count["value"])
     inputs: list[Json] = []
     for index in range(input_count["value"]):
         try:
@@ -290,8 +305,8 @@ def parse_v6(source: bytes, start: int, limit: int, budget: Json | None = None) 
         inputs.append(item)
 
     output_count, start = _read_compact(source, start, limit)
-    _budget(budget, "outputs", output_count["value"])
     _feasible(output_count["value"], limit - start, 9)
+    _budget(budget, "outputs", output_count["value"])
     outputs: list[Json] = []
     for index in range(output_count["value"]):
         try:
@@ -301,8 +316,8 @@ def parse_v6(source: bytes, start: int, limit: int, budget: Json | None = None) 
         outputs.append(item)
 
     spend_count, start = _read_compact(source, start, limit)
-    _budget(budget, "spends", spend_count["value"])
     _feasible(spend_count["value"], limit - start, SAPLING_SPEND_EFFECT_BYTES)
+    _budget(budget, "spends", spend_count["value"])
     spends: list[Json] = []
     for index in range(spend_count["value"]):
         try:
@@ -312,8 +327,8 @@ def parse_v6(source: bytes, start: int, limit: int, budget: Json | None = None) 
         spends.append(item)
 
     sapling_output_count, start = _read_compact(source, start, limit)
-    _budget(budget, "saplingOutputs", sapling_output_count["value"])
     _feasible(sapling_output_count["value"], limit - start, SAPLING_OUTPUT_EFFECT_BYTES)
+    _budget(budget, "saplingOutputs", sapling_output_count["value"])
     sapling_outputs: list[Json] = []
     for index in range(sapling_output_count["value"]):
         try:
@@ -410,6 +425,9 @@ def _header(source: bytes, start: int, limit: int) -> tuple[Json, int]:
 def _block(source: bytes, start: int, limit: int) -> tuple[Json, int]:
     header, at = _header(source, start, limit)
     count, at = _read_compact(source, at, limit)
+    # A structurally framed supported transaction needs at least its ten-byte
+    # envelope/front; reject an impossible count before an ordinal exists.
+    _feasible(count["value"], limit - at, 10)
     records: list[Json] = []
     for index in range(count["value"]):
         transaction_start = at

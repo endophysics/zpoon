@@ -402,7 +402,8 @@ theorem applyOrdinary_success_value_flow (state : State) (era : Era) (height tim
 private theorem transaction_checks_source (consensus : Consensus) (era : Era) (height time : Nat)
     (transaction : Transaction) (checked : engineTransactionChecks consensus era height time transaction = .ok ()) :
     SourceTransaction consensus era height time transaction := by
-  simp only [engineTransactionChecks, transactionChecks, require_bind_success, require_success] at checked
+  simp only [engineTransactionChecks, transactionChecks, orchardCrossAddressCheck,
+    require_bind_success, require_success] at checked
   rcases checked with ⟨shape, inputs, outputs, format, branch, size, outputMoney, joinSplitMoney, balance,
     actionBundles, orchardFlags, proofLength, ironwoodProofLength, saplingCounts, unique,
     nullifiers, values, expiry, finality, deposits, restriction, nonnegativeOrchard⟩

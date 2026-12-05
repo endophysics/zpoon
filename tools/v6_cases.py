@@ -6,6 +6,9 @@ writer, or candidate projection is used to assemble a fixture expectation.
 from __future__ import annotations
 
 from copy import deepcopy
+from hashlib import sha256
+import json
+
 from pathlib import Path
 from typing import Any
 
@@ -22,20 +25,47 @@ CASE_IDS = (
     "v6-pool-equal-width-distinct", "v6-signed-int64-extrema", "v6-reserved-flags-preserved",
     "v6-orchard-bit2-preserved", "v6-ironwood-cross-address", "v6-disabled-actions-retained",
     "v6-proof-length-zero", "v6-proof-length-short-long", "v6-proof-length-canonical",
-    "v6-proof-length-252-253", "v6-nonzero-prefix", "v6-trailing",
+    "v6-proof-length-252-253", "v6-proof-length-65535-65536", "v6-action-count-252-253",
+    "v6-nonzero-prefix", "v6-trailing",
     "v6-dispatch-selected", "v6-dispatch-wrong-group", "v6-dispatch-crossed-v5-group",
     "v6-dispatch-v5-word-v6-group", "v6-dispatch-unsupported-flagged",
     "v6-dispatch-unflagged-raw6", "v6-dispatch-truncated-group", "v6-dispatch-missing-group-exact",
     "v6-budget-fitting", "v6-budget-roomier", "v6-budget-orchard-actions", "v6-budget-ironwood-actions",
-    "v6-budget-orchard-proof", "v6-budget-ironwood-proof", "v6-noncanonical-ironwood-count",
-    "v6-noncanonical-orchard-proof-length", "v6-huge-ironwood-count", "v6-missing-ironwood-count",
+    "v6-budget-orchard-proof", "v6-budget-ironwood-proof",
+    "v6-precedence-inputs-complete-fitting", "v6-precedence-inputs-complete-over-budget",
+    "v6-precedence-inputs-truncated-fitting", "v6-precedence-inputs-truncated-over-budget",
+    "v6-precedence-outputs-complete-fitting", "v6-precedence-outputs-complete-over-budget",
+    "v6-precedence-outputs-truncated-fitting", "v6-precedence-outputs-truncated-over-budget",
+    "v6-precedence-sapling-spends-complete-fitting", "v6-precedence-sapling-spends-complete-over-budget",
+    "v6-precedence-sapling-spends-truncated-fitting", "v6-precedence-sapling-spends-truncated-over-budget",
+    "v6-precedence-sapling-outputs-complete-fitting", "v6-precedence-sapling-outputs-complete-over-budget",
+    "v6-precedence-sapling-outputs-truncated-fitting", "v6-precedence-sapling-outputs-truncated-over-budget",
+    "v6-precedence-orchard-actions-complete-fitting", "v6-precedence-orchard-actions-complete-over-budget",
+    "v6-precedence-orchard-actions-truncated-fitting", "v6-precedence-orchard-actions-truncated-over-budget",
+    "v6-precedence-ironwood-actions-complete-fitting", "v6-precedence-ironwood-actions-complete-over-budget",
+    "v6-precedence-ironwood-actions-truncated-fitting",
+    "v6-precedence-orchard-proof-complete-fitting", "v6-precedence-orchard-proof-complete-over-budget",
+    "v6-precedence-orchard-proof-truncated-fitting", "v6-precedence-orchard-proof-truncated-over-budget",
+    "v6-precedence-ironwood-proof-complete-fitting", "v6-precedence-ironwood-proof-complete-over-budget",
+    "v6-precedence-ironwood-proof-truncated-fitting", "v6-precedence-ironwood-proof-truncated-over-budget",
+    "v6-precedence-envelope-flagged-missing-group", "v6-precedence-envelope-flagged-partial-group",
+    "v6-precedence-envelope-flagged-complete-group", "v6-precedence-block-count-empty-transactions",
+    "v6-noncanonical-ironwood-count", "v6-noncanonical-orchard-proof-length",
+    "v6-noncanonical-orchard-count-fe", "v6-noncanonical-ironwood-count-ff",
+    "v6-noncanonical-orchard-proof-length-fe", "v6-noncanonical-ironwood-proof-length-ff",
+    "v6-huge-ironwood-count", "v6-missing-ironwood-count",
     "v6-extra-tail-after-ironwood-zero-count", "v6-truncated-common", "v6-truncated-sapling",
-    "v6-truncated-orchard-count", "v6-truncated-orchard-proof-length",
-    "v6-truncated-orchard-proof-payload", "v6-truncated-orchard-action-signature",
-    "v6-truncated-orchard-binding-signature", "v6-truncated-orchard-tail",
-    "v6-truncated-ironwood-count", "v6-truncated-ironwood-proof-length",
+    "v6-truncated-sapling-spend-effect", "v6-truncated-sapling-tail-balance",
+    "v6-truncated-sapling-tail-anchor", "v6-truncated-sapling-tail-spend-proof",
+    "v6-truncated-sapling-tail-spend-auth-signature", "v6-truncated-sapling-tail-output-proof",
+    "v6-truncated-sapling-tail-binding-signature", "v6-truncated-orchard-count",
+    "v6-truncated-orchard-action-body", "v6-truncated-orchard-tail",
+    "v6-truncated-orchard-proof-length", "v6-truncated-orchard-proof-payload",
+    "v6-truncated-orchard-action-signature", "v6-truncated-orchard-binding-signature",
+    "v6-truncated-ironwood-count", "v6-truncated-ironwood-action-body",
+    "v6-truncated-ironwood-tail", "v6-truncated-ironwood-proof-length",
     "v6-truncated-ironwood-proof-payload", "v6-truncated-ironwood-action-signature",
-    "v6-truncated-ironwood-binding-signature", "v6-truncated-ironwood-tail",
+    "v6-truncated-ironwood-binding-signature", "v6-truncated-sapling-output-only-proof",
     "v6-truncated-sapling-output-only-tail", "v6-mixed-all-formats-two-v6",
     "v6-mixed-repeated-identical-v6", "v6-mixed-v5-before-v6", "v6-mixed-v6-before-v5",
     "v6-mixed-late-empty-v6", "v6-poison-unknown-branch", "v6-poison-money-range",
@@ -51,9 +81,11 @@ FAMILY_BY_ID = {
         "v6-ironwood-cross-address", "v6-disabled-actions-retained"}},
     "v6-asymmetric-all-fields": "pool-isolation", "v6-pool-equal-width-distinct": "pool-isolation",
     **{identifier: "proof-length" for identifier in CASE_IDS if identifier.startswith("v6-proof-length")},
+    "v6-action-count-252-253": "compactsize",
     "v6-nonzero-prefix": "framing", "v6-trailing": "framing",
     **{identifier: "dispatch" for identifier in CASE_IDS if identifier.startswith("v6-dispatch")},
     **{identifier: "budget" for identifier in CASE_IDS if identifier.startswith("v6-budget")},
+    **{identifier: "precedence" for identifier in CASE_IDS if identifier.startswith("v6-precedence")},
     **{identifier: "compactsize" for identifier in CASE_IDS if identifier.startswith("v6-noncanonical")
        or identifier == "v6-huge-ironwood-count"},
     "v6-missing-ironwood-count": "framing", "v6-extra-tail-after-ironwood-zero-count": "framing",
@@ -61,6 +93,64 @@ FAMILY_BY_ID = {
     **{identifier: "mixed" for identifier in CASE_IDS if identifier.startswith("v6-mixed")},
     **{identifier: "native-poison" for identifier in CASE_IDS if identifier.startswith("v6-poison")},
 }
+
+# The R3 cells deliberately bind complete/incomplete physical bytes separately
+# from fitting/over-limit budgets. The huge count is the Ironwood overlap cell.
+PRECEDENCE_MATRIX = {
+    "inputs": {
+        "complete-fitting": "v6-precedence-inputs-complete-fitting",
+        "complete-over-budget": "v6-precedence-inputs-complete-over-budget",
+        "truncated-fitting": "v6-precedence-inputs-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-inputs-truncated-over-budget",
+    },
+    "outputs": {
+        "complete-fitting": "v6-precedence-outputs-complete-fitting",
+        "complete-over-budget": "v6-precedence-outputs-complete-over-budget",
+        "truncated-fitting": "v6-precedence-outputs-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-outputs-truncated-over-budget",
+    },
+    "sapling-spends": {
+        "complete-fitting": "v6-precedence-sapling-spends-complete-fitting",
+        "complete-over-budget": "v6-precedence-sapling-spends-complete-over-budget",
+        "truncated-fitting": "v6-precedence-sapling-spends-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-sapling-spends-truncated-over-budget",
+    },
+    "sapling-outputs": {
+        "complete-fitting": "v6-precedence-sapling-outputs-complete-fitting",
+        "complete-over-budget": "v6-precedence-sapling-outputs-complete-over-budget",
+        "truncated-fitting": "v6-precedence-sapling-outputs-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-sapling-outputs-truncated-over-budget",
+    },
+    "orchard-actions": {
+        "complete-fitting": "v6-precedence-orchard-actions-complete-fitting",
+        "complete-over-budget": "v6-precedence-orchard-actions-complete-over-budget",
+        "truncated-fitting": "v6-precedence-orchard-actions-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-orchard-actions-truncated-over-budget",
+    },
+    "ironwood-actions": {
+        "complete-fitting": "v6-precedence-ironwood-actions-complete-fitting",
+        "complete-over-budget": "v6-precedence-ironwood-actions-complete-over-budget",
+        "truncated-fitting": "v6-precedence-ironwood-actions-truncated-fitting",
+        "truncated-over-budget": "v6-huge-ironwood-count",
+    },
+    "orchard-proof": {
+        "complete-fitting": "v6-precedence-orchard-proof-complete-fitting",
+        "complete-over-budget": "v6-precedence-orchard-proof-complete-over-budget",
+        "truncated-fitting": "v6-precedence-orchard-proof-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-orchard-proof-truncated-over-budget",
+    },
+    "ironwood-proof": {
+        "complete-fitting": "v6-precedence-ironwood-proof-complete-fitting",
+        "complete-over-budget": "v6-precedence-ironwood-proof-complete-over-budget",
+        "truncated-fitting": "v6-precedence-ironwood-proof-truncated-fitting",
+        "truncated-over-budget": "v6-precedence-ironwood-proof-truncated-over-budget",
+    },
+}
+BOUNDARY_WITNESS_IDS = tuple(identifier for identifier in CASE_IDS if identifier.startswith("v6-truncated-"))
+INTENTIONAL_REQUEST_ALIASES = (
+    frozenset(("v6-sapling-output-only", "v6-present-zero-vs-absent")),
+    frozenset(("v6-sapling-spend-only", "v6-poison-coinbase-sapling-spend")),
+)
 
 
 def _request(identifier: str, mode: str, raw: bytes, start: int = 0, limit: int | None = None,
@@ -113,19 +203,26 @@ def _rich() -> tuple[bytes, Json]:
 
 
 def _negative(identifier: str, raw: bytes, *, mode: str = "exact", start: int = 0,
-              limit: int | None = None, provenance: Json | None = None) -> Json:
-    row = _case(identifier, raw, mode=mode, start=start, limit=limit,
+              limit: int | None = None, budget: Json | None = None, provenance: Json | None = None) -> Json:
+    row = _case(identifier, raw, mode=mode, start=start, limit=limit, budget=budget,
                 eligibility={"raw": "negative", "typed": "not-claimed"}, provenance=provenance)
     if row["expected"]["status"] != "refused":
         raise AssertionError(f"{identifier}: intended rejection was accepted")
     return row
 
 
-def _cut(identifier: str, raw: bytes, point: int, *, provenance: Json) -> Json:
+def _cut(identifier: str, raw: bytes, point: int, *, provenance: Json, budget: Json | None = None) -> Json:
     if not 0 < point < len(raw):
         raise AssertionError(f"{identifier}: truncation point is outside source")
-    return _negative(identifier, raw, limit=point,
+    return _negative(identifier, raw, limit=point, budget=budget,
                      provenance={**provenance, "cutAt": point, "outsideIntervalBytesRemain": len(raw) - point})
+
+
+def _replace_span(raw: bytes, location: list[int], replacement: bytes) -> bytes:
+    start, stop = location
+    if not 0 <= start < stop <= len(raw):
+        raise AssertionError("replacement span is outside source")
+    return raw[:start] + replacement + raw[stop:]
 
 
 def _component_controls(view: Json) -> list[Json]:
@@ -168,9 +265,9 @@ def cases() -> list[Json]:
                               ironwood_actions=[reference._action(0x25), reference._action(0x35)], ironwood_flags=0x06,
                               ironwood_balance=3, ironwood_proof=b"\xc1\xc2")
     equal_width = reference.v6_bytes(orchard_actions=[reference._action(0x16)], orchard_flags=0x03,
-                                     orchard_balance=9, orchard_proof=b"\xd1\xd2\xd3",
+                                     orchard_balance=0x01020304050607, orchard_proof=b"\xd1\xd2\xd3",
                                      ironwood_actions=[reference._action(0x26)], ironwood_flags=0x07,
-                                     ironwood_balance=-9, ironwood_proof=b"\xe1\xe2\xe3")
+                                     ironwood_balance=-0x1121314151617, ironwood_proof=b"\xe1\xe2\xe3")
     rich, rich_view = _rich()
 
     canonical = reference.v6_bytes(orchard_actions=[reference._action(0x27)], orchard_flags=0x03,
@@ -181,6 +278,15 @@ def cases() -> list[Json]:
                                      orchard_proof=reference._marker(0x51, 252),
                                      ironwood_actions=[reference._action(0x57)], ironwood_flags=4,
                                      ironwood_proof=reference._marker(0x61, 253))
+    proof_size_width = reference.v6_bytes(orchard_actions=[reference._action(0x48)], orchard_flags=0,
+                                          orchard_proof=reference._marker(0x71, 65535),
+                                          ironwood_actions=[reference._action(0x58)], ironwood_flags=4,
+                                          ironwood_proof=reference._marker(0x81, 65536))
+    action_count_width = reference.v6_bytes(
+        orchard_actions=[reference._action(0x20 + index) for index in range(252)],
+        orchard_flags=0x01,
+        ironwood_actions=[reference._action(0xa0 + index) for index in range(253)],
+        ironwood_flags=0x06)
     zero_proof = reference.v6_bytes(orchard_actions=[reference._action(0x67)], orchard_flags=0,
                                     orchard_proof=b"", ironwood_actions=[reference._action(0x77)],
                                     ironwood_flags=4, ironwood_proof=b"\x71")
@@ -223,6 +329,12 @@ def cases() -> list[Json]:
               "ironwood": 4992, "canonicalForOneAction": 4992}),
         _case("v6-proof-length-252-253", proof_width, provenance={"kind": "CompactSize-width", "orchard": 252,
               "ironwood": 253, "orchardWire": "fc", "ironwoodWire": "fdfd00"}),
+        _case("v6-proof-length-65535-65536", proof_size_width,
+              provenance={"kind": "CompactSize-width", "orchard": 65535, "ironwood": 65536,
+                          "orchardWire": "fdffff", "ironwoodWire": "fe00000100"}),
+        _case("v6-action-count-252-253", action_count_width,
+              provenance={"kind": "CompactSize-width", "orchard": 252, "ironwood": 253,
+                          "orchardWire": "fc", "ironwoodWire": "fdfd00"}),
     ]
 
     backing = b"\x91\x92\x93\x94\x95\x96\x97" + rich + b"\xe1\xe2\xe3"
@@ -254,42 +366,139 @@ def cases() -> list[Json]:
         _negative_budget("v6-budget-ironwood-proof", rich, {**rich_budget, "ironwoodProofBytes": rich_budget["ironwoodProofBytes"] - 1}),
     ))
 
+    input_precedence = reference.v6_bytes(inputs=[reference._input(0x44)])
+    output_precedence = reference.v6_bytes(outputs=[reference._output(0x54)])
+    spend_precedence = reference.v6_bytes(
+        spends=[reference._spend(0x64)], sapling_balance=-5, sapling_anchor=reference._marker(0x74, 32),
+        spend_proofs=[reference._marker(0x84, 192)], spend_signatures=[reference._marker(0x94, 64)],
+        sapling_binding=reference._marker(0xa4, 64))
+    sapling_output_precedence = reference.v6_bytes(
+        sapling_outputs=[reference._sapling_output(0xb4)], sapling_balance=5,
+        output_proofs=[reference._marker(0xc4, 192)], sapling_binding=reference._marker(0xd4, 64))
+    orchard_precedence = reference.v6_bytes(
+        orchard_actions=[reference._action(0xe4)], orchard_flags=1, orchard_proof=b"\x01")
+    ironwood_precedence = reference.v6_bytes(
+        ironwood_actions=[reference._action(0xf4)], ironwood_flags=2, ironwood_proof=b"\x02")
+    orchard_proof_precedence = reference.v6_bytes(
+        orchard_actions=[reference._action(0x04)], orchard_flags=1, orchard_proof=b"\x11\x12")
+    ironwood_proof_precedence = reference.v6_bytes(
+        ironwood_actions=[reference._action(0x14)], ironwood_flags=2, ironwood_proof=b"\x21\x22")
+    input_view = reference.parse_v6(input_precedence, 0, len(input_precedence))
+    output_precedence_view = reference.parse_v6(output_precedence, 0, len(output_precedence))
+    spend_precedence_view = reference.parse_v6(spend_precedence, 0, len(spend_precedence))
+    sapling_output_precedence_view = reference.parse_v6(sapling_output_precedence, 0, len(sapling_output_precedence))
+    orchard_precedence_view = reference.parse_v6(orchard_precedence, 0, len(orchard_precedence))
+    ironwood_precedence_view = reference.parse_v6(ironwood_precedence, 0, len(ironwood_precedence))
+    orchard_proof_precedence_view = reference.parse_v6(orchard_proof_precedence, 0, len(orchard_proof_precedence))
+    ironwood_proof_precedence_view = reference.parse_v6(ironwood_proof_precedence, 0, len(ironwood_proof_precedence))
+    rows.extend(_precedence_rows("inputs", input_precedence, "inputs",
+                                 input_view["transparent"]["inputs"][0]["location"][0] + 40))
+    rows.extend(_precedence_rows("outputs", output_precedence, "outputs",
+                                 output_precedence_view["transparent"]["outputs"][0]["location"][0] + 8))
+    rows.extend(_precedence_rows("sapling-spends", spend_precedence, "spends",
+                                 spend_precedence_view["sapling"]["spends"][0]["location"][1] - 1))
+    rows.extend(_precedence_rows("sapling-outputs", sapling_output_precedence, "saplingOutputs",
+                                 sapling_output_precedence_view["sapling"]["outputs"][0]["location"][1] - 1))
+    rows.extend(_precedence_rows("orchard-actions", orchard_precedence, "actions",
+                                 orchard_precedence_view["orchard"]["actions"][0]["location"][1] - 1))
+    rows.extend(_precedence_rows("ironwood-actions", ironwood_precedence, "ironwoodActions",
+                                 ironwood_precedence_view["ironwood"]["actions"][0]["location"][1] - 1,
+                                 omit_overlap=True))
+    rows.extend(_precedence_rows("orchard-proof", orchard_proof_precedence, "orchardProofBytes",
+                                 orchard_proof_precedence_view["orchard"]["proof"]["location"][1] - 1))
+    rows.extend(_precedence_rows("ironwood-proof", ironwood_proof_precedence, "ironwoodProofBytes",
+                                 ironwood_proof_precedence_view["ironwood"]["proof"]["location"][1] - 1))
+    rows.extend((
+        _negative("v6-precedence-envelope-flagged-missing-group", bytes.fromhex("05000080"),
+                  provenance={"kind": "r3-envelope-precedence", "groupBytes": 0}),
+        _negative("v6-precedence-envelope-flagged-partial-group", bytes.fromhex("0500008098b6"),
+                  provenance={"kind": "r3-envelope-precedence", "groupBytes": 2}),
+        _negative("v6-precedence-envelope-flagged-complete-group",
+                  (0x80000005).to_bytes(4, "little") + reference.V6_GROUP_ID.to_bytes(4, "little"),
+                  provenance={"kind": "r3-envelope-precedence", "groupBytes": 4}),
+        _negative("v6-precedence-block-count-empty-transactions",
+                  reference.source_header()[:reference.HEADER_FIXED_BYTES] + b"\x00\x01", mode="block",
+                  provenance={"kind": "r3-block-count-feasibility", "transactionCount": 1,
+                              "transactionBytes": 0}),
+    ))
+
+    empty_view = reference.parse_v6(empty, 0, len(empty))
     noncanonical_count = empty[:-1] + b"\xfd\x00\x00"
     zero_view = reference.parse_v6(zero_proof, 0, len(zero_proof))
     proof_start, proof_stop = zero_view["orchard"]["proofLength"]["location"]
     noncanonical_proof = zero_proof[:proof_start] + b"\xfd\x00\x00" + zero_proof[proof_stop:]
+    nonminimal_proofs = reference.v6_bytes(
+        orchard_actions=[reference._action(0x18)], orchard_proof=b"\x31",
+        ironwood_actions=[reference._action(0x28)], ironwood_proof=b"\x41")
+    nonminimal_proofs_view = reference.parse_v6(nonminimal_proofs, 0, len(nonminimal_proofs))
+    noncanonical_orchard_count_fe = _replace_span(
+        empty, empty_view["orchard"]["actionCount"]["location"], b"\xfe\x01\x00\x00\x00")
+    noncanonical_ironwood_count_ff = _replace_span(
+        empty, empty_view["ironwood"]["actionCount"]["location"], b"\xff\x01\x00\x00\x00\x00\x00\x00\x00")
+    noncanonical_orchard_proof_fe = _replace_span(
+        nonminimal_proofs, nonminimal_proofs_view["orchard"]["proofLength"]["location"], b"\xfe\x01\x00\x00\x00")
+    noncanonical_ironwood_proof_ff = _replace_span(
+        nonminimal_proofs, nonminimal_proofs_view["ironwood"]["proofLength"]["location"],
+        b"\xff\x01\x00\x00\x00\x00\x00\x00\x00")
     huge_ironwood = empty[:-1] + b"\xff" + ((1 << 64) - 1).to_bytes(8, "little")
+    zero_budget = {key: 0 for key in reference.BUDGET_KEYS}
     rows.extend((
         _negative("v6-noncanonical-ironwood-count", noncanonical_count),
         _negative("v6-noncanonical-orchard-proof-length", noncanonical_proof),
-        _negative("v6-huge-ironwood-count", huge_ironwood),
+        _negative("v6-noncanonical-orchard-count-fe", noncanonical_orchard_count_fe,
+                  provenance={"kind": "noncanonical-compactsize", "position": "orchard-action-count", "wire": "fe01000000"}),
+        _negative("v6-noncanonical-ironwood-count-ff", noncanonical_ironwood_count_ff,
+                  provenance={"kind": "noncanonical-compactsize", "position": "ironwood-action-count", "wire": "ff0100000000000000"}),
+        _negative("v6-noncanonical-orchard-proof-length-fe", noncanonical_orchard_proof_fe,
+                  provenance={"kind": "noncanonical-compactsize", "position": "orchard-proof-length", "wire": "fe01000000"}),
+        _negative("v6-noncanonical-ironwood-proof-length-ff", noncanonical_ironwood_proof_ff,
+                  provenance={"kind": "noncanonical-compactsize", "position": "ironwood-proof-length", "wire": "ff0100000000000000"}),
+        _negative("v6-huge-ironwood-count", huge_ironwood, budget=zero_budget,
+                  provenance={"kind": "r3-count-budget-overlap", "site": "ironwood-actions",
+                              "physical": "truncated", "budget": "over-limit"}),
         _negative("v6-missing-ironwood-count", empty[:-1]),
         _negative("v6-extra-tail-after-ironwood-zero-count", empty + b"\0"),
     ))
 
     output_view = reference.parse_v6(output_only, 0, len(output_only))
     orchard, ironwood = rich_view["orchard"], rich_view["ironwood"]
+    sapling = rich_view["sapling"]
     truncations = {
         "v6-truncated-common": rich_view["expiryHeight"]["location"][1] - 1,
-        "v6-truncated-sapling": rich_view["sapling"]["spendCount"]["location"][1] - 1,
+        "v6-truncated-sapling": sapling["spendCount"]["location"][1] - 1,
+        "v6-truncated-sapling-spend-effect": sapling["spends"][0]["location"][1] - 1,
+        "v6-truncated-sapling-tail-balance": sapling["valueBalance"]["location"][1] - 1,
+        "v6-truncated-sapling-tail-anchor": sapling["sharedAnchor"]["location"][1] - 1,
+        "v6-truncated-sapling-tail-spend-proof": sapling["spends"][0]["proof"]["location"][1] - 1,
+        "v6-truncated-sapling-tail-spend-auth-signature": sapling["spends"][0]["spendAuthSig"]["location"][1] - 1,
+        "v6-truncated-sapling-tail-output-proof": sapling["outputs"][0]["proof"]["location"][1] - 1,
+        "v6-truncated-sapling-tail-binding-signature": sapling["bindingSig"]["location"][1] - 1,
         "v6-truncated-orchard-count": orchard["actionCount"]["location"][1] - 1,
+        "v6-truncated-orchard-action-body": orchard["actions"][0]["location"][1] - 1,
+        "v6-truncated-orchard-tail": orchard["anchor"]["location"][1] - 1,
         "v6-truncated-orchard-proof-length": orchard["proofLength"]["location"][1] - 1,
         "v6-truncated-orchard-proof-payload": orchard["proof"]["location"][1] - 1,
         "v6-truncated-orchard-action-signature": orchard["actions"][0]["spendAuthSig"]["location"][1] - 1,
         "v6-truncated-orchard-binding-signature": orchard["bindingSig"]["location"][1] - 1,
-        "v6-truncated-orchard-tail": orchard["bindingSig"]["location"][1] - 1,
         "v6-truncated-ironwood-count": ironwood["actionCount"]["location"][1] - 1,
+        "v6-truncated-ironwood-action-body": ironwood["actions"][0]["location"][1] - 1,
+        "v6-truncated-ironwood-tail": ironwood["anchor"]["location"][1] - 1,
         "v6-truncated-ironwood-proof-length": ironwood["proofLength"]["location"][1] - 1,
         "v6-truncated-ironwood-proof-payload": ironwood["proof"]["location"][1] - 1,
         "v6-truncated-ironwood-action-signature": ironwood["actions"][0]["spendAuthSig"]["location"][1] - 1,
         "v6-truncated-ironwood-binding-signature": ironwood["bindingSig"]["location"][1] - 1,
-        "v6-truncated-ironwood-tail": ironwood["bindingSig"]["location"][1] - 1,
     }
-    rows.extend(_cut(identifier, rich, point, provenance={"kind": "physical-boundary", "source": "rich"})
+    rows.extend(_cut(identifier, rich, point, provenance={"kind": "physical-boundary", "source": "rich",
+                                                           "boundaryWitness": True})
                 for identifier, point in truncations.items())
-    rows.append(_cut("v6-truncated-sapling-output-only-tail", output_only,
-                     output_view["sapling"]["bindingSig"]["location"][1] - 1,
-                     provenance={"kind": "physical-boundary", "source": "output-only"}))
+    rows.extend((
+        _cut("v6-truncated-sapling-output-only-proof", output_only,
+             output_view["sapling"]["outputs"][0]["proof"]["location"][1] - 1,
+             provenance={"kind": "physical-boundary", "source": "output-only", "boundaryWitness": True}),
+        _cut("v6-truncated-sapling-output-only-tail", output_only,
+             output_view["sapling"]["bindingSig"]["location"][1] - 1,
+             provenance={"kind": "physical-boundary", "source": "output-only", "boundaryWitness": True}),
+    ))
 
     v6_a = dual
     v6_b = ironwood_only
@@ -336,6 +545,63 @@ def _negative_budget(identifier: str, raw: bytes, budget: Json) -> Json:
                            "kind": "resource", "code": "budget"}:
         raise AssertionError(f"{identifier}: budget refusal changed")
     return row
+
+
+def _precedence_rows(site: str, raw: bytes, budget_key: str, cut: int, *, omit_overlap: bool = False) -> list[Json]:
+    """Freeze the four physical/budget outcomes for one bounded reader site."""
+    view = reference.parse_v6(raw, 0, len(raw))
+    fitting = reference.default_budget(view)
+    over_budget = {**fitting, budget_key: fitting[budget_key] - 1}
+    base = f"v6-precedence-{site}"
+    provenance = {"kind": "r3-counted-precedence", "site": site, "budgetKey": budget_key}
+    rows = [
+        _case(f"{base}-complete-fitting", raw, budget=fitting,
+              provenance={**provenance, "physical": "complete", "budget": "fitting"}),
+        _negative(f"{base}-complete-over-budget", raw, budget=over_budget,
+                  provenance={**provenance, "physical": "complete", "budget": "over-limit"}),
+        _cut(f"{base}-truncated-fitting", raw, cut, budget=fitting,
+             provenance={**provenance, "physical": "truncated", "budget": "fitting"}),
+    ]
+    if not omit_overlap:
+        rows.append(_cut(f"{base}-truncated-over-budget", raw, cut, budget=over_budget,
+                         provenance={**provenance, "physical": "truncated", "budget": "over-limit"}))
+    return rows
+
+
+def normalized_request(request: Json) -> Json:
+    """Drop only identity while making omitted budgets explicit for duplicate audit."""
+    return {"mode": request["mode"], "bytes": request["bytes"], "start": request["start"],
+            "limit": request["limit"], "budget": request.get("budget")}
+
+
+def request_audit(rows: list[Json]) -> Json:
+    """Report content-distinct witnesses and reject undeclared request aliases."""
+    by_content: dict[str, list[str]] = {}
+    for row in rows:
+        normalized = normalized_request(row["request"])
+        key = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        by_content.setdefault(key, []).append(row["id"])
+    aliases = {frozenset(identifiers) for identifiers in by_content.values() if len(identifiers) > 1}
+    if aliases != set(INTENTIONAL_REQUEST_ALIASES):
+        raise AssertionError(f"V6 request aliases differ: actual={sorted(map(sorted, aliases))}")
+    boundary = [row for row in rows if row["id"] in BOUNDARY_WITNESS_IDS]
+    boundary_content = {
+        json.dumps(normalized_request(row["request"]), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        for row in boundary
+    }
+    return {
+        "caseCount": len(rows),
+        "distinctRequests": len(by_content),
+        "intentionalAliases": sorted((sorted(group) for group in aliases)),
+        "boundaryWitnesses": len(boundary),
+        "distinctBoundaryRequests": len(boundary_content),
+    }
+
+
+def normalized_request_matrix_sha256(rows: list[Json]) -> str:
+    """Hash the source-authored request content with explicit mode and budget."""
+    matrix = {row["id"]: normalized_request(row["request"]) for row in rows}
+    return sha256(json.dumps(matrix, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 
 def retained_cases(corpus: Path) -> list[Json]:

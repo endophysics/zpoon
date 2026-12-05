@@ -328,7 +328,7 @@ private theorem shieldedIn_matches_source (consensus : Consensus) (transaction :
 private theorem transactionChecks_output_money (consensus : Consensus) (era : Era) (height time : Nat)
     (transaction : Transaction) (checks : transactionChecks consensus (policy consensus height era) height time transaction = .ok ()) :
     ∀ output ∈ transaction.outputs, SourceMoney consensus output.value := by
-  simp only [transactionChecks, require_bind_success, require_success] at checks
+  simp only [transactionChecks, orchardCrossAddressCheck, require_bind_success, require_success] at checks
   exact fun output member => (moneyRange_iff _ _).mp ((List.all_eq_true.mp checks.2.2.2.2.2.2.1) output member)
 
 

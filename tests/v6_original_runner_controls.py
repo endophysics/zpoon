@@ -2,8 +2,9 @@
 """Adversarial controls for the ordinary ZIP 229 original-byte gate."""
 from __future__ import annotations
 
-from copy import deepcopy
+import difflib
 import json
+from copy import deepcopy
 from pathlib import Path
 import shutil
 import sys
@@ -20,6 +21,10 @@ import v6_reference
 from integrity import read_contract
 from observations import identity
 from qualification import QualificationError
+import v6_mutation_evidence as mutation_evidence
+import v6_wire_mutations
+import v6_writer_cases
+from v5_wire_mutations import compilation_order
 
 
 class V6OriginalRunnerControls(unittest.TestCase):
@@ -42,6 +47,115 @@ class V6OriginalRunnerControls(unittest.TestCase):
             target = destination / source.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+
+    @staticmethod
+    def _replace_artifact(artifacts: list[dict], before: dict, after: dict) -> None:
+        artifacts[artifacts.index(before)] = after
+
+    @staticmethod
+    def _step(case: Path, label: str, command: list[str], exit_code: int, timeout: int,
+              artifacts: list[dict], *, stdout: bytes = b"", stderr: bytes = b"") -> dict:
+        stdout_path = case / f"{label}.stdout.log"
+        stderr_path = case / f"{label}.stderr.log"
+        stdout_path.write_bytes(stdout)
+        stderr_path.write_bytes(stderr)
+        row = {"label": label, "command": command, "exitCode": exit_code, "timedOut": False,
+               "timeoutSeconds": timeout, "stdout": identity(stdout_path), "stderr": identity(stderr_path)}
+        artifacts.extend((row["stdout"], row["stderr"]))
+        return row
+
+    @classmethod
+    def _mutation_campaign(cls, output: Path) -> tuple[list[dict], list[dict], str, dict]:
+        output = output.resolve()
+        compiler = identity(Path(sys.executable).resolve(), executable=True)
+        lake = "selected-lake"
+        witness_path = ROOT / "lean" / v6_wire_mutations.WITNESS
+        witness = identity(witness_path)
+        artifacts: list[dict] = []
+        baseline = output / "baseline"
+        baseline.mkdir(parents=True)
+        baseline_commands = [
+            cls._step(baseline, "unchanged-literals",
+                      [lake, "build", *v6_wire_mutations.BASELINE_TARGETS], 0, 120, artifacts),
+            cls._step(baseline, "unchanged-literal-evaluation",
+                      [compiler["path"], "--json", str(v6_wire_mutations.WITNESS)], 0, 30, artifacts),
+        ]
+        rows = [{
+            "id": mutation_evidence.MUTATION_IDS[0], "class": "unchanged-positive", "outcome": "accepted",
+            "executions": 1, "independentWitnesses": list(mutation_evidence.MUTATIONS[
+                mutation_evidence.MUTATION_IDS[0]][2]), "witness": witness, "compiler": compiler,
+            "compiledModules": len(v6_wire_mutations.BASELINE_TARGETS), "commands": baseline_commands,
+            "diagnostics": [],
+        }]
+        lean = ROOT / "lean"
+        for identifier, category, transforms, rebuild, checks in v6_wire_mutations.experiments():
+            case = output / identifier
+            source = case / "source"
+            overlay = case / "oleans"
+            source.mkdir(parents=True)
+            overlay.mkdir()
+            order = compilation_order(lean, rebuild)
+            patch = []
+            modules = []
+            for relative in order:
+                original = (lean / relative).read_text(encoding="utf-8")
+                candidate = transforms[relative](original) if relative in transforms else original
+                if relative in transforms:
+                    patch.extend(difflib.unified_diff(original.splitlines(keepends=True),
+                                                      candidate.splitlines(keepends=True),
+                                                      f"a/lean/{relative}", f"b/lean/{relative}"))
+                source_path = source / relative
+                source_path.parent.mkdir(parents=True, exist_ok=True)
+                source_path.write_text(candidate, encoding="utf-8")
+                olean_path = (overlay / relative).with_suffix(".olean")
+                olean_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile((lean / ".lake/build/lib/lean" / relative).with_suffix(".olean"), olean_path)
+                module = {"module": relative.as_posix(), "source": identity(source_path),
+                          "olean": identity(olean_path)}
+                modules.append(module)
+                artifacts.extend((module["source"], module["olean"]))
+            patch_path = case / "mutation.diff"
+            patch_path.write_text("".join(patch), encoding="utf-8")
+            patch_identity = identity(patch_path)
+            artifacts.append(patch_identity)
+            commands = []
+            for relative in order:
+                label = "build-" + relative.with_suffix("").as_posix().replace("/", "-")
+                source_path = source / relative
+                olean_path = (overlay / relative).with_suffix(".olean")
+                commands.append(cls._step(
+                    case, label,
+                    [compiler["path"], "--root=" + str(source), "-o", str(olean_path), str(source_path)],
+                    0, 35, artifacts))
+            messages = [
+                json.dumps({"severity": "information", "data": "known optional compiler information"}),
+                *(json.dumps({"severity": "error",
+                              "data": f"Expression\n  {check}\ndid not evaluate to `true`"}) for check in checks),
+            ]
+            commands.append(cls._step(case, "literal-witness",
+                                      [compiler["path"], "--json", str(v6_wire_mutations.WITNESS)],
+                                      1, 20, artifacts, stdout=("\n".join(messages) + "\n").encode()))
+            rows.append({
+                "id": identifier, "class": category, "outcome": "semantic-mismatch", "executions": 1,
+                "independentWitnesses": list(checks), "witness": witness, "compiler": compiler,
+                "compiledModules": len(order), "rebuildModules": [path.as_posix() for path in sorted(rebuild)],
+                "modules": modules, "patch": patch_identity, "commands": commands,
+                "diagnostics": [f"Expression\n  {check}\ndid not evaluate to `true`" for check in checks],
+            })
+        return rows, artifacts, lake, compiler
+
+    @staticmethod
+    def _replace_witness_stdout(row: dict, artifacts: list[dict], content: bytes) -> None:
+        step = row["commands"][-1]
+        old = step["stdout"]
+        path = Path(old["path"])
+        path.write_bytes(content)
+        step["stdout"] = identity(path)
+        V6OriginalRunnerControls._replace_artifact(artifacts, old, step["stdout"])
+
+    @staticmethod
+    def _mutant(rows: list[dict], identifier: str) -> dict:
+        return next(row for row in rows if row["id"] == identifier)
 
     def test_case_inventory_rejects_all_omitted_pool_and_multiple_v6_substitutions(self) -> None:
         with self.assertRaisesRegex(QualificationError, r"V6 synthetic source cases inventory differs.*missing="):
@@ -175,20 +289,214 @@ class V6OriginalRunnerControls(unittest.TestCase):
                 gate.require_current_bindings(binding, contract=contract, source="bound-source")
 
     def test_mutation_consumer_rejects_missing_or_fabricated_work(self) -> None:
+        compiler = identity(Path(sys.executable).resolve(), executable=True)
         with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
             with self.assertRaisesRegex(QualificationError, r"V6 compiled mutations inventory differs.*missing="):
-                gate.consume_mutations(ROOT, Path(work), [], [])
+                gate.consume_mutations(ROOT, output, [], [], lake="selected-lake", compiler=compiler)
 
-            compiler = identity(Path(sys.executable).resolve(), executable=True)
-            witness = identity(ROOT / "lean/Tests/WireV6Mutations.lean")
-            fabricated = [
-                {"id": identifier, "class": category, "outcome": outcome, "executions": 1,
-                 "witness": witness, "compiler": compiler, "independentWitnesses": list(expected_checks),
-                 "commands": [], "diagnostics": []}
-                for identifier, (category, outcome, expected_checks) in gate.MUTATIONS.items()
-            ]
-            with self.assertRaisesRegex(QualificationError, r"missing build and witness executions"):
-                gate.consume_mutations(ROOT, Path(work), fabricated, [])
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            rows[0]["commands"] = []
+            with self.assertRaisesRegex(QualificationError, r"baseline command count differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_accepts_complete_hash_bound_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_empty_hash_bound_witness(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            self._replace_witness_stdout(self._mutant(rows, "v6-missing-ironwood-count"), artifacts, b"")
+            with self.assertRaisesRegex(QualificationError, r"empty semantic witness stdout"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_unrelated_hash_bound_witness_error(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            error = json.dumps({"severity": "error", "data": "unknown identifier `notTheWitness`"}).encode() + b"\n"
+            self._replace_witness_stdout(self._mutant(rows, "v6-missing-ironwood-count"), artifacts, error)
+            with self.assertRaisesRegex(QualificationError, r"witness diagnostic multiset differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_malformed_hash_bound_witness_json(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            self._replace_witness_stdout(self._mutant(rows, "v6-missing-ironwood-count"), artifacts, b"[]\n")
+            with self.assertRaisesRegex(QualificationError, r"malformed diagnostic event"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_truncated_hash_bound_witness_json(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            self._replace_witness_stdout(self._mutant(rows, "v6-missing-ironwood-count"), artifacts,
+                                         b'{"severity":"error",')
+            with self.assertRaisesRegex(QualificationError, r"malformed diagnostic JSON line"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, "v6-missing-ironwood-count")
+            complete = Path(mutant["commands"][-1]["stdout"]["path"]).read_bytes()
+            self._replace_witness_stdout(mutant, artifacts, complete.removesuffix(b"\n"))
+            with self.assertRaisesRegex(QualificationError, r"unterminated diagnostic JSON line"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_contradictory_witness_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            step = self._mutant(rows, "v6-missing-ironwood-count")["commands"][-1]
+            old = step["stderr"]
+            path = Path(old["path"])
+            path.write_bytes(b"compiler panic during elaboration\n")
+            step["stderr"] = identity(path)
+            self._replace_artifact(artifacts, old, step["stderr"])
+            with self.assertRaisesRegex(QualificationError, r"unexpected witness stderr"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_extra_hash_bound_witness_error(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, "v6-missing-ironwood-count")
+            expected = mutant["diagnostics"][0]
+            stdout = b"\n".join(json.dumps({"severity": "error", "data": message}).encode()
+                                for message in (expected, expected)) + b"\n"
+            self._replace_witness_stdout(mutant, artifacts, stdout)
+            with self.assertRaisesRegex(QualificationError, r"witness diagnostic multiset differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_contradictory_claimed_witness_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            self._mutant(rows, "v6-missing-ironwood-count")["diagnostics"] = []
+            with self.assertRaisesRegex(QualificationError, r"claimed witness diagnostics differ"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_substituted_build_step(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            commands = self._mutant(rows, "v6-coupled-pool-substitution")["commands"]
+            commands[0] = deepcopy(commands[1])
+            with self.assertRaisesRegex(QualificationError, r"build-.* command differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_reordered_build_steps(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            commands = self._mutant(rows, "v6-coupled-pool-substitution")["commands"]
+            commands[0], commands[1] = commands[1], commands[0]
+            with self.assertRaisesRegex(QualificationError, r"build-.* command differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_duplicate_build_step(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            commands = self._mutant(rows, "v6-coupled-pool-substitution")["commands"]
+            commands[1] = deepcopy(commands[0])
+            with self.assertRaisesRegex(QualificationError, r"build-.* command differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_inconsistent_module_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, "v6-coupled-field-order")
+            mutant["rebuildModules"][-1] = mutant["rebuildModules"][0]
+            with self.assertRaisesRegex(QualificationError, r"rebuilt module inventory differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_compiler_outside_selected_context(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "mutations"
+            output.mkdir()
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            foreign_path = Path(work) / "foreign-lean"
+            shutil.copyfile(Path(compiler["path"]), foreign_path)
+            foreign_path.chmod(0o700)
+            foreign = identity(foreign_path, executable=True)
+            for row in rows:
+                row["compiler"] = foreign
+                for command in row["commands"]:
+                    if command["command"][0] == compiler["path"]:
+                        command["command"][0] = foreign["path"]
+            with self.assertRaisesRegex(QualificationError, r"wrong baseline context"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_nonempty_irrelevant_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, "v6-missing-ironwood-count")
+            patch = Path(mutant["patch"]["path"])
+            old = mutant["patch"]
+            patch.write_text("--- a/irrelevant\n+++ b/irrelevant\n@@ -1 +1 @@\n-old\n+new\n", encoding="utf-8")
+            mutant["patch"] = identity(patch)
+            self._replace_artifact(artifacts, old, mutant["patch"])
+            with self.assertRaisesRegex(QualificationError, r"production mutation patch differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_proof_build_omission(self) -> None:
+        identifier = "v6-coupled-cross-pool-proof-budget-association"
+        proof = mutation_evidence.REQUIRED_PROOF_ROOTS[identifier][0]
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, identifier)
+            rebuild_index = mutant["rebuildModules"].index(proof)
+            command_index = next(index for index, module in enumerate(mutant["modules"])
+                                 if module["module"] == proof)
+            mutant["rebuildModules"].pop(rebuild_index)
+            mutant["modules"].pop(command_index)
+            mutant["commands"].pop(command_index)
+            mutant["compiledModules"] -= 1
+            with self.assertRaisesRegex(QualificationError, r"required proof-root build omitted"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_producer_plan_omitting_an_intermediate_proof(self) -> None:
+        identifier = "v6-coupled-cross-pool-proof-budget-association"
+        proof = Path("Zcash/Transaction/V6/LayoutProofs.lean")
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._mutation_campaign(output)
+            mutant = self._mutant(rows, identifier)
+            mutant["rebuildModules"].remove(proof.as_posix())
+            command_index = next(index for index, module in enumerate(mutant["modules"])
+                                 if module["module"] == proof.as_posix())
+            module = mutant["modules"].pop(command_index)
+            command = mutant["commands"].pop(command_index)
+            mutant["compiledModules"] -= 1
+            for file in (module["source"], module["olean"], command["stdout"], command["stderr"]):
+                artifacts.remove(file)
+            plan = tuple((name, category, edits, rebuild - {proof} if name == identifier else rebuild, checks)
+                         for name, category, edits, rebuild, checks in v6_wire_mutations.experiments())
+            with patch.object(v6_wire_mutations, "experiments", return_value=plan):
+                with self.assertRaisesRegex(QualificationError, r"production rebuild closure differs"):
+                    gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes(self) -> None:
+        rows = v6_writer_cases.cases()
+        missing = [row for row in rows if row["id"] != "v6-writer-output-overflow"]
+        with self.assertRaisesRegex(QualificationError, r"V6 checked writer cases inventory differs.*missing=.*output-overflow"):
+            gate.prepare_writer_cases(missing)
+
+        changed = deepcopy(rows)
+        proof = next(row for row in changed if row["id"] == "v6-writer-ironwood-proof")
+        serialized = proof["expected"]["serialized"]
+        proof["expected"]["serialized"] = ("0" if serialized[0] != "0" else "1") + serialized[1:]
+        with self.assertRaisesRegex(QualificationError, r"reviewed writer inputs or independent expected bytes differ"):
+            gate.prepare_writer_cases(changed)
 
 
 if __name__ == "__main__":

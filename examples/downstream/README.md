@@ -66,6 +66,8 @@ boundary, not native acceptance or height-specific admission. Run
 [`V6OriginalBytes.lean`](V6OriginalBytes.lean) starts with exact original block
 bytes and a transaction index. It derives the restricted V6 source,
 independently indexed Orchard and Ironwood authorization fields, and exact
-byte reconstruction. Guarded record assembly accepts two external digest
-roles; it does not compute V6 transaction IDs or authorization digests.
+byte reconstruction. Guarded record assembly derives the represented fields
+from the selected occurrence. Even byte-identical transactions retain distinct
+indices for the two external roles; the example does not compute V6
+transaction IDs or authorization digests.
 Run `lake build V6OriginalBytes`.

@@ -299,10 +299,15 @@ The [V6 block example](../examples/downstream/V6OriginalBytes.lean) starts from
 original block bytes and an index. It derives the exact V6 slice, reads
 same-index authorization material from either pool, and reconstructs the
 transaction. Historical record conversion checks narrowing guards, then
-passes that same ordinal and original slice to separate caller-supplied
-transaction-ID and authorization-digest roles. The computed V1–V5 commitment
-path refuses V6 before invoking either hash provider. The existing
-native-backed V6 admission path is unchanged.
+derives the represented fields from that occurrence and supplies its ordinal
+and original slice to separate caller-supplied transaction-ID and
+authorization-digest roles. An absent Sapling balance and a present zero
+balance remain distinct in the raw view; the historical record holds only
+the number. The Orchard contextual rejection for bit 2 is not an Ironwood
+restriction.
+
+The computed V1–V5 commitment path refuses V6 before invoking either hash
+provider. The existing native-backed V6 admission path is unchanged.
 
 The ordinary bounded suite requires `v6-original-byte-component`. To run
 that component alone with the provisioned original NU6.3 corpus:
@@ -317,8 +322,22 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/v6" v6-original-b
   --inputs "$INPUTS"
 ```
 
-The gate compares complete Lean views and materialized values with a separate
-bounded reader. It calls pinned Zebra's transaction reader and writer on
+The gate compares complete Lean views, materialized values and actual
+assembled records with a [separate bounded reader](../tools/v6_reference.py).
+It compares refusal stages on competing failures and exercises the checked
+writer on edited values, with independently constructed changed bytes and
+adjacent in-domain controls. Fixed-size `Hash32` fields cannot have the wrong
+width by construction; the writer's CompactSize bounds cover lengths too
+large for a practical runtime fixture.
+
+The mutation consumer checks the exact build plan, patch, source, compiler,
+fresh compiled artifacts, and the witness diagnostics parsed from the bound
+logs. Coupled cases rebuild their selected correspondence/projection proofs
+before the unchanged witness runs; other mutants target represented DTO
+fields, parser boundaries and the pre-hash capability check. These receipts
+trust the local runner to launch the recorded commands.
+
+The gate calls pinned Zebra's transaction reader and writer on
 the four retained originals: H420 (Ironwood-only), H424 (dual-pool), H425
 (Sapling output-only), and H429 (Sapling spend). The production reader
 checks canonical bounded CompactSize, branch, amount and cryptographic field

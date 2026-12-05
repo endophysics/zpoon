@@ -39,6 +39,11 @@ def spendInputs (consensus : Consensus) (height : Nat) (transaction : Transactio
 def hasSaplingBundle (transaction : Transaction) : Bool :=
   Zcash.Pools.Sapling.hasBundle transaction.saplingSpends transaction.saplingCommitments
 
+/-- The historical Orchard-only cross-address check; Ironwood does not supply
+this predicate even when both bundles are present. -/
+@[inline] def orchardCrossAddressCheck (transaction : Transaction) : Except RejectReason Unit :=
+  require (transaction.orchard.all fun bundle => !bundle.enableCrossAddress) .transactionShape
+
 def transactionChecks (consensus : Consensus) (selected : Policy) (height time : Nat)
     (transaction : Transaction) : Except RejectReason Unit := do
   require (transactionShape transaction) .transactionShape
@@ -53,7 +58,7 @@ def transactionChecks (consensus : Consensus) (selected : Policy) (height time :
     transaction.saplingSpends transaction.saplingCommitments) .amount
   require (validBundle consensus.subsidy.maxMoney transaction.orchard &&
     validBundle consensus.subsidy.maxMoney transaction.ironwood) .amount
-  require (transaction.orchard.all fun bundle => !bundle.enableCrossAddress) .transactionShape
+  orchardCrossAddressCheck transaction
   require (!selected.orchardCanonicalProofs || canonicalProofLengthValid transaction.orchard) .orchardProofLength
   require (canonicalProofLengthValid transaction.ironwood) .ironwoodProofLength
   require (!selected.orchard || (transaction.saplingSpends.length < 65536 &&
