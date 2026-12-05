@@ -49,6 +49,96 @@ def sign (sha : LegacyHash) (hash : V6Hash) (raw : ByteArray) (state : State)
     Except V6SignatureDigest.Error Zcash.Transaction.SignatureDigest.V6.Signature :=
   preparedTransparentAtRaw sha hash raw state block receivedAt index request
 
+/-- The public transparent signing wrapper preserves the independent V6
+source/context specification of the returned digest. Script-request
+provenance is deliberately a separate external relation. -/
+theorem sign_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray} {state : State}
+    {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
+    {request : TransparentRequest} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : sign sha hash raw state block receivedAt index request = .ok signature) :
+    ∃ view prepared previous,
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          request.hashType = Int.ofNat request.hashTypeByte.toNat ∧
+            request.signatureWithHashType = request.signature.push request.hashTypeByte ∧
+              Zcash.Transaction.SignatureDigest.V6.LegalHashType request.hashType ∧
+                Zcash.Transaction.SignatureDigest.V6.ContextValid view
+                  (transparentContext request previous) ∧
+                  Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                    (transparentContext request previous) signature := by
+  exact preparedTransparentAtRaw_semantics invariant (by simpa [sign] using accepted)
+
+/-- Public Orchard action signing keeps its action ordinal and the matching
+original authorization field separate from the common V6 digest message. -/
+def orchardActionSign (sha : LegacyHash) (hash : V6Hash) (raw : ByteArray) (state : State)
+    (block : Zcash.Primitives.Historical.Block) (receivedAt transactionIndex actionIndex : Nat) :
+    Except V6SignatureDigest.Error Zcash.Transaction.SignatureDigest.V6.Signature :=
+  preparedShieldedUseAtRaw sha hash raw state block receivedAt transactionIndex (.orchardAction actionIndex)
+
+def orchardActionAuthorization (sha : LegacyHash) (hash : V6Hash) (raw : ByteArray) (state : State)
+    (block : Zcash.Primitives.Historical.Block) (receivedAt transactionIndex actionIndex : Nat) :
+    Except V6SignatureDigest.Error Zcash.Encoding.Fields.Span :=
+  preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt transactionIndex
+    (.orchardAction actionIndex)
+
+/-- Public Ironwood action signing uses its distinct source role and exact
+authorization field, despite sharing the common shielded digest target. -/
+def ironwoodActionSign (sha : LegacyHash) (hash : V6Hash) (raw : ByteArray) (state : State)
+    (block : Zcash.Primitives.Historical.Block) (receivedAt transactionIndex actionIndex : Nat) :
+    Except V6SignatureDigest.Error Zcash.Transaction.SignatureDigest.V6.Signature :=
+  preparedShieldedUseAtRaw sha hash raw state block receivedAt transactionIndex (.ironwoodAction actionIndex)
+
+def ironwoodActionAuthorization (sha : LegacyHash) (hash : V6Hash) (raw : ByteArray) (state : State)
+    (block : Zcash.Primitives.Historical.Block) (receivedAt transactionIndex actionIndex : Nat) :
+    Except V6SignatureDigest.Error Zcash.Encoding.Fields.Span :=
+  preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt transactionIndex
+    (.ironwoodAction actionIndex)
+
+/-- A successful Orchard action wrapper has an independently specified common
+digest and the same bounded 64-byte original field at its selected ordinal. -/
+theorem orchard_action_sign_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block}
+    {receivedAt transactionIndex actionIndex : Nat}
+    {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : orchardActionSign sha hash raw state block receivedAt transactionIndex actionIndex =
+      .ok signature) :
+    ∃ view prepared previous span first last,
+      PreparedOriginalContext sha hash raw state block transactionIndex view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          ShieldedUseAllowed view prepared (.orchardAction actionIndex) ∧
+            orchardActionAuthorization sha hash raw state block receivedAt transactionIndex actionIndex = .ok span ∧
+              ShieldedAuthorizationAt view (.orchardAction actionIndex) span ∧
+                Zcash.Encoding.Fields.BytesSpec 64 first span last ∧
+                  first.bytes = raw ∧ first.limit = view.cursor.limit ∧
+                    Zcash.Transaction.SignatureDigest.V6.ContextValid view (shieldedContext previous) ∧
+                      Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                        (shieldedContext previous) signature := by
+  exact preparedShieldedUseAtRaw_semantics invariant (by simpa [orchardActionSign] using accepted)
+
+/-- A successful Ironwood action wrapper has the same independent digest
+meaning while retaining its distinct bounded source authorization field. -/
+theorem ironwood_action_sign_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block}
+    {receivedAt transactionIndex actionIndex : Nat}
+    {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : ironwoodActionSign sha hash raw state block receivedAt transactionIndex actionIndex =
+      .ok signature) :
+    ∃ view prepared previous span first last,
+      PreparedOriginalContext sha hash raw state block transactionIndex view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          ShieldedUseAllowed view prepared (.ironwoodAction actionIndex) ∧
+            ironwoodActionAuthorization sha hash raw state block receivedAt transactionIndex actionIndex = .ok span ∧
+              ShieldedAuthorizationAt view (.ironwoodAction actionIndex) span ∧
+                Zcash.Encoding.Fields.BytesSpec 64 first span last ∧
+                  first.bytes = raw ∧ first.limit = view.cursor.limit ∧
+                    Zcash.Transaction.SignatureDigest.V6.ContextValid view (shieldedContext previous) ∧
+                      Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                        (shieldedContext previous) signature := by
+  exact preparedShieldedUseAtRaw_semantics invariant (by simpa [ironwoodActionSign] using accepted)
+
 /-- A common shielded digest does not collapse Orchard and Ironwood authorization
 sites. Each plan retains its own original signature span and request identity. -/
 theorem distinct_action_requests (job occurrence orchardIndex ironwoodIndex : Nat) :

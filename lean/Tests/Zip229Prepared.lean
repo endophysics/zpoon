@@ -1,4 +1,5 @@
 import Zcash.Primitives.Blake2b256.Batch.Proofs
+import Zcash.Runtime.Historical.Protocol
 import Zcash.Validation.Historical.V6PreparedSigningStaged
 
 namespace Tests.Zip229Prepared
@@ -93,10 +94,13 @@ private def outputOnlySapling : ByteArray :=
   ByteArray.mk #[0, 1] ++ saplingOutput ++ fill 8 0 ++ fill 192 0xc0 ++ saplingOutputOnlyBindingSignature
 
 private def saplingSpendSignature : ByteArray := fill 64 0x55
+private def saplingOrdinalOneSignature : ByteArray := fill 64 0x57
 private def saplingBindingSignature : ByteArray := fill 64 0x56
 private def orchardActionSignature : ByteArray := fill 64 0x65
+private def orchardOrdinalOneSignature : ByteArray := fill 64 0x67
 private def orchardBindingSignature : ByteArray := fill 64 0x66
 private def ironwoodActionSignature : ByteArray := fill 64 0x75
+private def ironwoodOrdinalOneSignature : ByteArray := fill 64 0x77
 private def ironwoodBindingSignature : ByteArray := fill 64 0x76
 
 /-- One Sapling spend supplies both its exact authorization signature and a
@@ -111,13 +115,34 @@ no part of the authored proof is represented as cryptographically valid. -/
 private def actionComponent (action proof : UInt8) (signature binding : ByteArray) : ByteArray :=
   ByteArray.mk #[1] ++ fill 820 action ++ ByteArray.mk #[2] ++ fill 8 0 ++
     Zcash.Pools.Orchard.Historical.emptyRoot.toWireBytes ++ ByteArray.mk #[0xfd, 0x80, 0x13] ++
-    fill 4992 proof ++ signature ++ binding
+      fill 4992 proof ++ signature ++ binding
 
 private def orchardUse : ByteArray :=
   actionComponent 0x61 0x62 orchardActionSignature orchardBindingSignature
 
 private def ironwoodUse : ByteArray :=
   actionComponent 0x71 0x72 ironwoodActionSignature ironwoodBindingSignature
+
+/-- Two source-distinct authorizations per indexed family exercise the actual
+prepared locator without claiming that the arbitrary proof bytes verify. -/
+private def indexedSaplingUse : ByteArray :=
+  ByteArray.mk #[2] ++ fill 96 0x51 ++ fill 96 0x52 ++ ByteArray.mk #[0] ++ fill 8 0 ++
+    Hash32.zero.toWireBytes ++ fill 192 0x53 ++ fill 192 0x54 ++
+      saplingSpendSignature ++ saplingOrdinalOneSignature ++ saplingBindingSignature
+
+private def indexedActionComponent (first second proof : UInt8)
+    (firstSignature secondSignature binding : ByteArray) : ByteArray :=
+  ByteArray.mk #[2] ++ fill 820 first ++ fill 820 second ++ ByteArray.mk #[2] ++ fill 8 0 ++
+    Zcash.Pools.Orchard.Historical.emptyRoot.toWireBytes ++ ByteArray.mk #[0xfd, 0x60, 0x1c] ++
+      fill 7264 proof ++ firstSignature ++ secondSignature ++ binding
+
+private def indexedOrchardUse : ByteArray :=
+  indexedActionComponent 0x61 0x63 0x62 orchardActionSignature orchardOrdinalOneSignature
+    orchardBindingSignature
+
+private def indexedIronwoodUse : ByteArray :=
+  indexedActionComponent 0x71 0x73 0x72 ironwoodActionSignature ironwoodOrdinalOneSignature
+    ironwoodBindingSignature
 
 private def parentPoint : OutPoint := { hash := 10, index := 0 }
 private def parentOutput : Output := { value := 11, scriptPubKey := scriptA }
@@ -171,11 +196,17 @@ private def v5HashOf (raw : ByteArray) : Hash32 :=
       | .error _ => 0
   | .error _ => 0
 
+private def selectedRawPrefix (branch : Nat) (predecessor : Hash32)
+    (scriptSig : ByteArray := ByteArray.empty) : ByteArray :=
+  commonV6 branch ++ ByteArray.mk #[2] ++ wireInput suppliedParentPoint.hash ++
+    wireInputAt predecessor indexOne scriptSig ++ ByteArray.mk #[1] ++ wireOutput 0 scriptA
+
 private def selectedRaw (branch : Nat) (predecessor : Hash32) (scriptSig : ByteArray := ByteArray.empty) :
     ByteArray :=
-  commonV6 branch ++ ByteArray.mk #[2] ++ wireInput suppliedParentPoint.hash ++
-    wireInputAt predecessor indexOne scriptSig ++ ByteArray.mk #[1] ++ wireOutput 0 scriptA ++
-      saplingSpendUse ++ orchardUse ++ ironwoodUse
+  selectedRawPrefix branch predecessor scriptSig ++ saplingSpendUse ++ orchardUse ++ ironwoodUse
+
+private def indexedSelectedRaw (branch : Nat) (predecessor : Hash32) : ByteArray :=
+  selectedRawPrefix branch predecessor ++ indexedSaplingUse ++ indexedOrchardUse ++ indexedIronwoodUse
 
 private def rawHeader : ByteArray :=
   ByteArray.mk #[4, 0, 0, 0] ++ fill 32 0 ++ fill 32 0 ++ fill 32 0 ++
@@ -189,6 +220,11 @@ private def sourceRawFor (value : UInt8) (script : ByteArray) (scriptSig : ByteA
     selectedRaw branch (v6HashOf predecessor) scriptSig
 
 private def sourceRaw : ByteArray := sourceRawFor 11 scriptB
+
+private def indexedSourceRaw : ByteArray :=
+  let predecessor := predecessorRaw v6Branch 11 scriptB
+  rawHeader ++ ByteArray.mk #[3] ++ coinbaseRaw v6Branch 10 (value := 24) ++ predecessor ++
+    indexedSelectedRaw v6Branch (v6HashOf predecessor)
 private def scriptMutatedRaw : ByteArray := sourceRawFor 11 scriptMutation
 private def amountMutatedRaw : ByteArray := sourceRawFor 10 scriptB
 private def inputScriptMutatedRaw : ByteArray := sourceRawFor 11 scriptB (ByteArray.mk #[0x30, 0x03])
@@ -229,6 +265,7 @@ private def blockFromRaw (raw : ByteArray) : Zcash.Primitives.Historical.Block :
   | .error _ => headerProjection raw.size
 
 private def sourceBlock := blockFromRaw sourceRaw
+private def indexedSourceBlock := blockFromRaw indexedSourceRaw
 private def scriptMutatedBlock := blockFromRaw scriptMutatedRaw
 private def amountMutatedBlock := blockFromRaw amountMutatedRaw
 private def inputScriptMutatedBlock := blockFromRaw inputScriptMutatedRaw
@@ -525,6 +562,93 @@ private def stagedPlanScopes : Bool :=
                     scopeIs ironwoodBinding.scope 229 2 0 11 && ironwoodBinding.authorization.isSome
   | _, _, _, _, _, _, _, _ => false
 
+private structure IndexedObserved where
+  span : Zcash.Encoding.Fields.Span
+  scope : Zcash.Transaction.Digest.V5.Staged.Scope
+  digest : Zcash.Transaction.SignatureDigest.V6.Signature
+
+private structure IndexedCase where
+  id : String
+  role : String
+  occurrence : Nat
+  index : Nat
+  outcome : String
+  observed : Option IndexedObserved
+
+/-- Couple the public digest endpoint, original source locator, and staged
+plan only when all three reach the same selected authorization field. -/
+private def indexedCase (id role : String) (occurrence index : Nat) (use : ShieldedUse) : IndexedCase :=
+  match preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock
+      1 occurrence use,
+      preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+        indexedSourceBlock 1 occurrence use,
+      Zcash.Validation.Historical.V6SignatureDigest.Staged.planAtRaw legacyHash discriminatingHash
+        indexedSourceRaw fixtureState indexedSourceBlock 1 229 occurrence (.shielded use) with
+  | .ok digest, .ok span, .ok plan =>
+      match plan.authorization with
+      | some authorization =>
+          if authorization == span then
+            { id, role, occurrence, index, outcome := "accepted",
+              observed := some { span, scope := plan.scope, digest } }
+          else
+            { id, role, occurrence, index, outcome := "other-error", observed := none }
+      | none => { id, role, occurrence, index, outcome := "other-error", observed := none }
+  | .error .missingAuthorization, .error .missingAuthorization, .error .missingAuthorization =>
+      { id, role, occurrence, index, outcome := "missing-authorization", observed := none }
+  | _, _, _ => { id, role, occurrence, index, outcome := "other-error", observed := none }
+
+private def indexedCases : List IndexedCase := [
+  indexedCase "zip229-indexed-sapling-spend-0" "sapling-spend" 2 0 (.saplingSpend 0),
+  indexedCase "zip229-indexed-sapling-spend-1" "sapling-spend" 2 1 (.saplingSpend 1),
+  indexedCase "zip229-indexed-sapling-spend-missing" "sapling-spend" 2 2 (.saplingSpend 2),
+  indexedCase "zip229-indexed-sapling-spend-absent" "sapling-spend" 1 0 (.saplingSpend 0),
+  indexedCase "zip229-indexed-orchard-action-0" "orchard-action" 2 0 (.orchardAction 0),
+  indexedCase "zip229-indexed-orchard-action-1" "orchard-action" 2 1 (.orchardAction 1),
+  indexedCase "zip229-indexed-orchard-action-missing" "orchard-action" 2 2 (.orchardAction 2),
+  indexedCase "zip229-indexed-orchard-action-absent" "orchard-action" 1 0 (.orchardAction 0),
+  indexedCase "zip229-indexed-ironwood-action-0" "ironwood-action" 2 0 (.ironwoodAction 0),
+  indexedCase "zip229-indexed-ironwood-action-1" "ironwood-action" 2 1 (.ironwoodAction 1),
+  indexedCase "zip229-indexed-ironwood-action-missing" "ironwood-action" 2 2 (.ironwoodAction 2),
+  indexedCase "zip229-indexed-ironwood-action-absent" "ironwood-action" 1 0 (.ironwoodAction 0)
+]
+
+private def indexedOrdinalOne (role : String) (use : ShieldedUse) (signature : ByteArray)
+    (request : Nat) : Bool :=
+  let entry := indexedCase "" role 2 1 use
+  entry.outcome == "accepted" &&
+    match entry.observed with
+    | some observed =>
+        observed.span.extract indexedSourceRaw == signature &&
+          scopeIs observed.scope 229 2 1 request
+    | none => false
+
+private def saplingOrdinalOne : Bool :=
+  indexedOrdinalOne "sapling-spend" (.saplingSpend 1) saplingOrdinalOneSignature 13
+
+private def orchardOrdinalOne : Bool :=
+  indexedOrdinalOne "orchard-action" (.orchardAction 1) orchardOrdinalOneSignature 17
+
+private def ironwoodOrdinalOne : Bool :=
+  indexedOrdinalOne "ironwood-action" (.ironwoodAction 1) ironwoodOrdinalOneSignature 21
+
+private def indexedMissingAuthorization (occurrence : Nat) (use : ShieldedUse) : Bool :=
+  match preparedShieldedUseAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState indexedSourceBlock
+      1 occurrence use,
+      preparedShieldedAuthorizationAtRaw legacyHash discriminatingHash indexedSourceRaw fixtureState
+        indexedSourceBlock 1 occurrence use,
+      Zcash.Validation.Historical.V6SignatureDigest.Staged.planAtRaw legacyHash discriminatingHash
+        indexedSourceRaw fixtureState indexedSourceBlock 1 229 occurrence (.shielded use) with
+  | .error .missingAuthorization, .error .missingAuthorization, .error .missingAuthorization => true
+  | _, _, _ => false
+
+private def indexedMissingAuthorizationControls : Bool :=
+  indexedMissingAuthorization 2 (.saplingSpend 2) &&
+    indexedMissingAuthorization 1 (.saplingSpend 0) &&
+      indexedMissingAuthorization 2 (.orchardAction 2) &&
+        indexedMissingAuthorization 1 (.orchardAction 0) &&
+          indexedMissingAuthorization 2 (.ironwoodAction 2) &&
+            indexedMissingAuthorization 1 (.ironwoodAction 0)
+
 private def stagedIdealSuccess : Bool :=
   match preparedTransparentAtRaw legacyHash discriminatingHash sourceRaw fixtureState sourceBlock 1 2 request,
       Zcash.Validation.Historical.V6SignatureDigest.Staged.preparedAtRawM (m := Id)
@@ -554,6 +678,36 @@ private def stagedLateFailureNoExchange : Bool := Id.run do
 #guard forgedPredecessorAmountRejected
 #guard forgedPredecessorScriptRejected
 #guard stagedPlanScopes
+#guard saplingOrdinalOne
+#guard orchardOrdinalOne
+#guard ironwoodOrdinalOne
+#guard indexedMissingAuthorizationControls
+
+private def optionalNatJson : Option Nat → String
+  | some value => toString value
+  | none => "null"
+
+private def indexedObservedJson (observed : IndexedObserved) : String :=
+  "{\"span\":{\"start\":" ++ toString observed.span.start ++ ",\"stop\":" ++
+    toString observed.span.stop ++ ",\"wireHex\":\"" ++
+      Zcash.Runtime.Historical.Protocol.hexOfBytes (observed.span.extract indexedSourceRaw) ++
+    "\"},\"scope\":{\"job\":" ++ toString observed.scope.job ++ ",\"occurrence\":" ++
+      toString observed.scope.occurrence ++ ",\"index\":" ++ toString observed.scope.index ++
+      ",\"version\":" ++ optionalNatJson observed.scope.version ++ ",\"request\":" ++
+        optionalNatJson observed.scope.signingRequest ++ "},\"digest\":\"" ++
+          Zcash.Runtime.Historical.Protocol.hexOfBytes observed.digest.raw ++ "\"}"
+
+private def indexedCaseJson (entry : IndexedCase) : String :=
+  "{\"id\":\"" ++ entry.id ++ "\",\"request\":{\"job\":229,\"occurrence\":" ++
+    toString entry.occurrence ++ ",\"version\":6,\"role\":\"" ++ entry.role ++ "\",\"index\":" ++
+      toString entry.index ++ "},\"outcome\":\"" ++ entry.outcome ++ "\",\"observed\":" ++
+        (match entry.observed with
+        | some observed => indexedObservedJson observed
+        | none => "null") ++ "}"
+
+private def indexedReportJson : String :=
+  "{\"sourceHex\":\"" ++ Zcash.Runtime.Historical.Protocol.hexOfBytes indexedSourceRaw ++
+    "\",\"cases\":[" ++ String.intercalate "," (indexedCases.map indexedCaseJson) ++ "]}"
 
 private structure Case where
   id : String
@@ -612,5 +766,6 @@ private def reportJson : String :=
   "{\"cases\":[" ++ String.intercalate "," (cases.map caseJson) ++ "]}"
 
 #eval IO.println ("ZIP229_PREPARED " ++ reportJson)
+#eval IO.println ("ZIP229_PREPARED_USES " ++ indexedReportJson)
 
 end Tests.Zip229Prepared

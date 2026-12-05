@@ -129,6 +129,56 @@ theorem shieldedUseAuthorization_ok_iff {view : Zcash.Transaction.V6.View} {use 
       cases tail : view.ironwood.tail <;>
         simp [shieldedUseAuthorization, ShieldedAuthorizationAt, tail]
 
+/-- Success for a shielded use establishes both the selected authorization
+field and the policy admission before entering the common V6 digest core. -/
+private theorem shieldedUseDigest_success_guards
+    {hash : Zcash.Primitives.Blake2b256.Interpretation} {view : Zcash.Transaction.V6.View}
+    {prepared : Prepared} {use : ShieldedUse} {resolved : List Output}
+    {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (accepted : shieldedUseDigest hash view prepared use resolved = .ok signature) :
+    ∃ span, ShieldedAuthorizationAt view use span ∧ ShieldedUseAllowed view prepared use ∧
+      rawDigest hash view prepared (shieldedContext resolved) = .ok signature := by
+  cases located : shieldedUseAuthorization view use with
+  | error error => simp [shieldedUseDigest, located] at accepted
+  | ok span =>
+      have selected : ShieldedAuthorizationAt view use span :=
+        (shieldedUseAuthorization_ok_iff).mp located
+      cases permitted : requireShieldedUseAllowed view prepared use with
+      | error error => simp [shieldedUseDigest, located, permitted] at accepted
+      | ok checked =>
+          cases checked
+          have real : RealShieldedUse view use := by
+            cases use with
+            | saplingSpend index =>
+                rcases selected with ⟨spend, spendAt, signatureAt⟩
+                exact ⟨spend, span, spendAt, signatureAt⟩
+            | saplingBinding =>
+                rcases selected with ⟨active, bindingAt⟩
+                exact ⟨active, by simp [bindingAt]⟩
+            | orchardAction index =>
+                rcases selected with ⟨action, tail, actionAt, tailAt, signatureAt⟩
+                exact ⟨action, tail, span, actionAt, tailAt, signatureAt⟩
+            | orchardBinding =>
+                rcases selected with ⟨tail, tailAt, bindingAt⟩
+                exact ⟨tail, tailAt⟩
+            | ironwoodAction index =>
+                rcases selected with ⟨action, tail, actionAt, tailAt, signatureAt⟩
+                exact ⟨action, tail, span, actionAt, tailAt, signatureAt⟩
+            | ironwoodBinding =>
+                rcases selected with ⟨tail, tailAt, bindingAt⟩
+                exact ⟨tail, tailAt⟩
+          have policy : Zcash.Transaction.SignatureDigest.V6.isCoinbase view = false ∨
+              CoinbaseShieldedUseAllowed prepared use = true := by
+            unfold requireShieldedUseAllowed at permitted
+            cases coinbase : Zcash.Transaction.SignatureDigest.V6.isCoinbase view with
+            | false => exact Or.inl rfl
+            | true =>
+                cases allowed : CoinbaseShieldedUseAllowed prepared use with
+                | false => simp [coinbase, allowed] at permitted
+                | true => exact Or.inr rfl
+          refine ⟨span, selected, ⟨real, policy⟩, ?_⟩
+          simpa [shieldedUseDigest, shieldedDigest, located, permitted] using accepted
+
 /-- V6 keeps the physical Sapling authorization layout from the neutral V5
 front. This derives the binding span directly from that front grammar without
 assuming that the V6 common front satisfies the V5 version selector. -/
@@ -361,6 +411,77 @@ theorem preparedShieldedAuthorizationAtRaw_spec {sha : LegacyHash} {hash : V6Has
     preparedContextAtRaw_spec invariant context, occurrence,
     useSource, fieldSource, sourceBytes, sourceLimit⟩
 
+/-- A successful public transparent endpoint yields the independently specified
+V6 digest for its actual prepared context. Script provenance remains external:
+it is not needed to establish the mathematical digest result. -/
+theorem preparedTransparentAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
+    {request : TransparentRequest} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
+    ∃ view prepared previous,
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          request.hashType = Int.ofNat request.hashTypeByte.toNat ∧
+            request.signatureWithHashType = request.signature.push request.hashTypeByte ∧
+              Zcash.Transaction.SignatureDigest.V6.LegalHashType request.hashType ∧
+                Zcash.Transaction.SignatureDigest.V6.ContextValid view
+                  (transparentContext request previous) ∧
+                  Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                    (transparentContext request previous) signature := by
+  obtain ⟨view, prepared, previous, context, signed⟩ := preparedTransparentAtRaw_context accepted
+  have original := preparedContextAtRaw_spec invariant context
+  obtain ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation, branch, coinbase, ordinary⟩ :=
+    original
+  have framing := transparentDigest_success_guards signed
+  have guarded := rawDigest_success_guards framing.2.2
+  have semantic :=
+    (Zcash.Transaction.SignatureDigest.V6.digest_independent_iff hash
+      (transparentContext request previous) occurrence.v6_source signature).mp guarded.2.2
+  have legal : Zcash.Transaction.SignatureDigest.V6.LegalHashType request.hashType := by
+    have valid := semantic.2.1
+    simp only [Zcash.Transaction.SignatureDigest.V6.ContextValid, transparentContext, signingContext] at valid
+    exact valid.2.2.2.1
+  exact ⟨view, prepared, previous, ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation,
+    branch, coinbase, ordinary⟩, guarded.1, guarded.2.1, framing.1, framing.2.1, legal, semantic.2.1,
+    semantic⟩
+
+/-- A successful public shielded endpoint retains the same actual source use
+for its authorization locator and the independently specified common digest. -/
+theorem preparedShieldedUseAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
+    {use : ShieldedUse} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
+    ∃ view prepared previous span first last,
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          ShieldedUseAllowed view prepared use ∧
+            preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt index use = .ok span ∧
+              ShieldedAuthorizationAt view use span ∧ BytesSpec 64 first span last ∧
+                first.bytes = raw ∧ first.limit = view.cursor.limit ∧
+                  Zcash.Transaction.SignatureDigest.V6.ContextValid view (shieldedContext previous) ∧
+                    Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                      (shieldedContext previous) signature := by
+  obtain ⟨view, prepared, previous, context, signed⟩ := preparedShieldedUseAtRaw_context accepted
+  have original := preparedContextAtRaw_spec invariant context
+  obtain ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation, branch, coinbase, ordinary⟩ :=
+    original
+  obtain ⟨span, selected, allowed, core⟩ := shieldedUseDigest_success_guards signed
+  have localLocator : shieldedUseAuthorization view use = .ok span :=
+    (shieldedUseAuthorization_ok_iff).mpr selected
+  have locator : preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt index use = .ok span := by
+    simp [preparedShieldedAuthorizationAtRaw, context, localLocator]
+  obtain ⟨first, last, fieldSource, sourceBytes, sourceLimit⟩ :=
+    shieldedAuthorizationAt_source occurrence selected
+  have guarded := rawDigest_success_guards core
+  have semantic :=
+    (Zcash.Transaction.SignatureDigest.V6.digest_independent_iff hash
+      (shieldedContext previous) occurrence.v6_source signature).mp guarded.2.2
+  exact ⟨view, prepared, previous, span, first, last,
+    ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation, branch, coinbase, ordinary⟩,
+    guarded.1, guarded.2.1, allowed, locator, selected, fieldSource, sourceBytes, sourceLimit,
+    semantic.2.1, semantic⟩
 /-- A successful transparent endpoint is tied to the source-proved prepared
 occurrence and exact request payload. Header, suffix, parent-output fidelity,
 and Script correctness remain explicit external premises. -/

@@ -21,6 +21,7 @@ from historical_nu63_evidence import BRANCH, MIXED_PROOF_CONTROL, PREFIX_INDEX_S
 from historical_nu7_evidence import _fee_transactions, _funding_recipient, _issued, _scheduled
 from integrity import read_contract
 from observations import fresh_pass, identity, sha256, source_closure
+from offline_config import strict_json
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "configured-regtest-nu63"
@@ -1669,6 +1670,128 @@ def verify_nu7(root: Path, expected: str) -> None:
     _verify_nu7_native_mutation(root, profiles["primary"], selection["nativeMutation"])
 
 
+def _zip229_identities(value):
+    if isinstance(value, dict):
+        if set(value) == {"path", "bytes", "sha256"}:
+            yield value
+        else:
+            for child in value.values():
+                yield from _zip229_identities(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _zip229_identities(child)
+
+
+def _zip229_documents(targeted: Path) -> tuple[dict, dict]:
+    # Qualification writes pretty-printed JSON objects, unlike the historical
+    # capsule's line records. Keep their original bytes for the file map.
+    receipt, report = [strict_json(path.read_bytes(), path)
+                       for path in (targeted / "receipt.json", targeted / "zip229-qualification.json")]
+    require(isinstance(receipt, dict) and isinstance(report, dict), "ZIP229 capsule requires object receipts")
+    return receipt, report
+
+
+def _zip229_receipt(receipt: dict, report: dict) -> dict:
+    require(receipt["gate"] == "v6-zip229-digests" and receipt["status"] == "passed"
+            and receipt["failure"] is None and receipt["cases"] and receipt["artifacts"],
+            "ZIP229 capsule requires a successful targeted execution")
+    context = report["context"]
+    require(all(_hex(context[key], f"ZIP229 {key}") for key in ("source", "contract")),
+            "ZIP229 capsule source and contract must be recorded")
+    return context
+
+
+def _identity_fields(row: dict) -> dict:
+    return {key: row[key] for key in ("bytes", "sha256")}
+
+
+def _path_key(name: str) -> str:
+    return hash_bytes(name.encode()).hexdigest()
+
+
+def export_zip229(targeted: Path, inputs: Path, output: Path) -> str:
+    """Package one targeted execution with its exact recorded bytes."""
+    targeted, inputs = targeted.resolve(strict=True), inputs.resolve(strict=True)
+    corpus = (inputs / "corpora/nu63").resolve(strict=True)
+    receipt_path, report_path = targeted / "receipt.json", targeted / "zip229-qualification.json"
+    receipt, report = _zip229_documents(targeted)
+    context = _zip229_receipt(receipt, report)
+    require(context["source"] == source_closure(ROOT) and context["contract"] ==
+            read_contract(ROOT / "requirements/current-contract.json")["digest"],
+            "ZIP229 capsule requires the targeted run for the current source and contract")
+    require(identity(report_path) in receipt["artifacts"], "ZIP229 qualification report not bound by receipt")
+    external = {row["path"] for row in context["executables"]}
+    external.update(row["compiler"]["path"] for row in report["semanticMutations"] if "compiler" in row)
+    output.mkdir(parents=True, exist_ok=False)
+    files, paths, providers = {}, {}, {}
+    for row in _zip229_identities([identity(receipt_path), receipt, report]):
+        path = Path(row["path"])
+        key = _path_key(row["path"])
+        name = paths.get(key)
+        expected = _identity_fields(row)
+        if name is not None or key in providers:
+            require((files[name] if name is not None else _identity_fields(providers[key])) == expected,
+                    f"ZIP229 capsule has conflicting records for {path.name}")
+            continue
+        require(identity(path) == row, f"ZIP229 capsule bound file changed: {path.name}")
+        if path.is_relative_to(targeted):
+            name = f"targeted/{path.relative_to(targeted).as_posix()}"
+        elif path.is_relative_to(corpus):
+            name = f"inputs/corpora/nu63/{path.relative_to(corpus).as_posix()}"
+        elif path.is_relative_to(ROOT) and not path.is_relative_to(ROOT / "lean/.lake"):
+            name = f"source/{path.relative_to(ROOT).as_posix()}"
+        else:
+            require(row["path"] in external, f"ZIP229 capsule has an unresolved artifact: {path.name}")
+            providers[key] = {"name": path.name, **expected}
+            continue
+        _put(output, name, path.read_bytes())
+        paths[key], files[name] = name, expected
+    _put(output, "manifest.json", {
+        "schemaVersion": 1, "gate": "v6-zip229-digests",
+        "sourceSha256": context["source"], "contractSha256": context["contract"],
+        "files": files, "recordedPaths": paths, "externalProviders": providers,
+    })
+    return sha256(output / "manifest.json")
+
+
+def verify_zip229(root: Path, expected: str) -> None:
+    manifest_path = root / "manifest.json"
+    require(sha256(manifest_path) == expected, "ZIP229 capsule manifest digest differs")
+    manifest = _json(manifest_path)
+    require(set(manifest) == {"schemaVersion", "gate", "sourceSha256", "contractSha256", "files",
+                              "recordedPaths", "externalProviders"} and manifest["schemaVersion"] == 1
+            and manifest["gate"] == "v6-zip229-digests", "ZIP229 capsule manifest shape differs")
+    entries = list(root.rglob("*"))
+    require(all(not entry.is_symlink() and (entry.is_file() or entry.is_dir()) for entry in entries),
+            "ZIP229 capsule contains a nonregular entry")
+    files = {path.relative_to(root).as_posix(): _file(path)
+             for path in entries if path.is_file() and path != manifest_path}
+    require(files == manifest["files"], "ZIP229 capsule file identities changed")
+    receipt, report = _zip229_documents(root / "targeted")
+    context = _zip229_receipt(receipt, report)
+    require((manifest["sourceSha256"], manifest["contractSha256"]) == (context["source"], context["contract"]),
+            "ZIP229 capsule source or contract differs")
+    paths, providers = manifest["recordedPaths"], manifest["externalProviders"]
+    require(set(paths.values()) == files.keys() and paths.keys().isdisjoint(providers),
+            "ZIP229 capsule identity mapping differs")
+    seen = set()
+    for row in _zip229_identities([receipt, report]):
+        key = _path_key(row["path"])
+        seen.add(key)
+        if key in providers:
+            require(providers[key] == {"name": Path(row["path"]).name, **_identity_fields(row)},
+                    "ZIP229 capsule external executable identity differs")
+        else:
+            require(key in paths and files[paths[key]] == _identity_fields(row),
+                    f"ZIP229 capsule recorded artifact differs: {Path(row['path']).name}")
+    artifacts = {paths[_path_key(row["path"])] for row in receipt["artifacts"]}
+    require("targeted/zip229-qualification.json" in artifacts
+            and all(name.startswith("targeted/") for name in artifacts)
+            and any(name.startswith("inputs/corpora/nu63/blocks/") for name in files)
+            and set(paths) | set(providers) == seen | {key for key, name in paths.items() if name == "targeted/receipt.json"},
+            "ZIP229 capsule is not bound to the targeted artifacts and retained inputs")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1686,6 +1809,13 @@ def main() -> int:
     nu7_inspect = sub.add_parser("verify-nu7")
     nu7_inspect.add_argument("capsule", type=Path)
     nu7_inspect.add_argument("--expected-manifest-sha256", required=True)
+    zip229_produce = sub.add_parser("export-zip229")
+    zip229_produce.add_argument("targeted", type=Path)
+    zip229_produce.add_argument("capsule", type=Path)
+    zip229_produce.add_argument("--inputs", required=True, type=Path)
+    zip229_inspect = sub.add_parser("verify-zip229")
+    zip229_inspect.add_argument("capsule", type=Path)
+    zip229_inspect.add_argument("--expected-manifest-sha256", required=True)
     args = parser.parse_args()
     try:
         if args.command == "export":
@@ -1695,9 +1825,16 @@ def main() -> int:
             print("NU6.3 witness capsule verified")
         elif args.command == "export-nu7":
             print(f"portable NU7 capsule manifest SHA-256: {export_nu7(args.observations, args.capsule)}")
-        else:
+        elif args.command == "verify-nu7":
             verify_nu7(args.capsule, args.expected_manifest_sha256)
             print("NU7 selected witness capsule verified")
+        elif args.command == "export-zip229":
+            digest = export_zip229(args.targeted, args.inputs, args.capsule)
+            verify_zip229(args.capsule, digest)
+            print(f"portable capsule manifest SHA-256: {digest}")
+        else:
+            verify_zip229(args.capsule, args.expected_manifest_sha256)
+            print("ZIP229 targeted witness capsule verified")
         return 0
     except (ValueError, OSError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as error:
         print(f"capsule: {error}", file=sys.stderr)

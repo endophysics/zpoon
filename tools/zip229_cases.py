@@ -18,6 +18,7 @@ import zip229_reference as reference
 Json = dict[str, Any]
 MIN_I64 = reference.MIN_I64
 MAX_I64 = reference.MAX_I64
+MAX_MONEY = 21_000_000 * 100_000_000
 
 
 # This is deliberately an authored list, not a projection of ``cases()``.  The
@@ -57,6 +58,13 @@ REQUIRED_CASE_IDS = (
     "zip229-raw-proof-zero-txid", "zip229-raw-proof-zero-auth",
     "zip229-raw-proof-short-txid", "zip229-raw-proof-short-auth",
     "zip229-raw-proof-long-txid", "zip229-raw-proof-long-auth",
+    "zip229-reader-output-negative", "zip229-reader-output-zero", "zip229-reader-output-max-money",
+    "zip229-reader-output-over-max-money", "zip229-reader-output-i64-max",
+    "zip229-reader-coinbase-valid-min", "zip229-reader-coinbase-valid-max",
+    "zip229-reader-coinbase-empty", "zip229-reader-coinbase-one-byte",
+    "zip229-reader-coinbase-overlong", "zip229-reader-coinbase-noncanonical-0101",
+    "zip229-reader-mixed-null-short", "zip229-reader-zero-hash-nonnull-outpoint",
+    "zip229-h424-overmoney-transparent-prefix",
     "zip229-mode-all", "zip229-mode-none", "zip229-mode-single",
     "zip229-mode-acp-all", "zip229-mode-acp-none", "zip229-mode-acp-single",
     "zip229-mode-none-edited-output", "zip229-mode-single-edited-other-output",
@@ -206,9 +214,10 @@ def _input(tag: int, *, script: bytes | None = None) -> bytes:
     return (_marker(tag, 32) + (0x10203040 + tag).to_bytes(4, "little") + _compact(len(script)) + script
             + (0x50607080 + tag).to_bytes(4, "little"))
 
-def _coinbase_input() -> bytes:
-    # Canonical BIP34 OP_1 plus one opaque miner-data byte.
-    return b"\0" * 32 + b"\xff" * 4 + b"\x02\x51\x00" + (0x50607080).to_bytes(4, "little")
+def _coinbase_input(*, script: bytes = b"\x51\0") -> bytes:
+    # The outpoint is fully null (zero hash and final index); callers supply the
+    # complete script so boundary fixtures preserve its original wire shape.
+    return b"\0" * 32 + b"\xff" * 4 + _compact(len(script)) + script + (0x50607080).to_bytes(4, "little")
 
 
 
@@ -404,6 +413,15 @@ def cases(corpus: Path) -> list[Json]:
                     ironwood_flags=6, ironwood_anchor=_marker(0xc3, 32), ironwood_proof=_marker(0xd3, 5))
     input_free_outputs = v6_bytes(outputs=[_output(0x92)])
     coinbase = v6_bytes(inputs=[_coinbase_input()])
+    reader_amounts = (
+        ("negative", -1), ("zero", 0), ("max-money", MAX_MONEY),
+        ("over-max-money", MAX_MONEY + 1), ("i64-max", MAX_I64),
+    )
+    reader_coinbase_scripts = (
+        ("valid-min", b"\x51\0"), ("valid-max", b"\x51" + b"\0" * 99),
+        ("empty", b""), ("one-byte", b"\x51"), ("overlong", b"\x51" + b"\0" * 100),
+        ("noncanonical-0101", b"\x01\x01"),
+    )
     shared_action = _action(0xe3)
     identical_unequal_actions = v6_bytes(orchard_actions=[shared_action], orchard_flags=1, orchard_anchor=_marker(0xf3, 32),
                                           orchard_proof=_marker(0x13, 3), ironwood_actions=[shared_action, shared_action],
@@ -557,13 +575,35 @@ def cases(corpus: Path) -> list[Json]:
                           metadata={"pool": "orchard", "proofLength": len(proof)}))
         rows.append(_case(f"zip229-raw-proof-{label}-auth", "raw-proof-length", source, "authorization",
                           metadata={"pool": "orchard", "proofLength": len(proof)}))
+    for label, value in reader_amounts:
+        rows.append(_case(f"zip229-reader-output-{label}", "typed-reader-boundary",
+                          v6_bytes(outputs=[_output(0x12, value=value)]), "txid",
+                          metadata={"transparentOutputValue": value}))
+    for label, script in reader_coinbase_scripts:
+        rows.append(_case(f"zip229-reader-coinbase-{label}", "typed-reader-boundary",
+                          v6_bytes(inputs=[_coinbase_input(script=script)]), "txid",
+                          metadata={"coinbaseScriptHex": script.hex(), "fullNullOutpoint": True}))
+    rows.append(_case("zip229-reader-mixed-null-short", "typed-reader-boundary",
+                      v6_bytes(inputs=[_input(0x12), _coinbase_input(script=b"\x51")]), "txid"))
+    zero_hash_prevout = bytes(32) + _input(0x12, script=b"\x51")[32:]
+    rows.append(_case("zip229-reader-zero-hash-nonnull-outpoint", "typed-reader-boundary",
+                      v6_bytes(inputs=[zero_hash_prevout]), "txid"))
+
+    h424_first_output = _output(0x52)
+    h424_overmoney = typed_rich.replace(h424_first_output, _output(0x52, value=MAX_MONEY + 1), 1)
+    if typed_rich.count(h424_first_output) != 1 or h424_overmoney == typed_rich:
+        raise ValueError("H424 over-money transparent-prefix mutation site is not unique")
+    rows.append(_case("zip229-h424-overmoney-transparent-prefix", "typed-reader-boundary", h424_overmoney,
+                      "txid", metadata={"transparentOutputValue": MAX_MONEY + 1,
+                                        "h424AuthenticatedSuffix": typed_suffix}))
+
 
     for name, tag in (("all", 1), ("none", 2), ("single", 3), ("acp-all", 0x81), ("acp-none", 0x82), ("acp-single", 0x83)):
         rows.append(_case(f"zip229-mode-{name}", "transparent-modes", typed_rich, "signature",
                           _signing("transparent", 1, tag, previous), request=40 + tag,
                           metadata={"hashType": tag, "multiInputOutput": True, "multiPool": True,
                                     "typedSuffix": typed_suffix}))
-    first_output = _output(0x52)
+    first_output = h424_first_output
     earlier_sequence = (0x50607080 + 0x12).to_bytes(4, "little")
     if typed_rich.count(first_output) != 1 or typed_rich.count(earlier_sequence) != 1:
         raise ValueError("typed signing mode mutation site is not unique")

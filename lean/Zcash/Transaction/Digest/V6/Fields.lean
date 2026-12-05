@@ -200,4 +200,82 @@ def Projection (view : Zcash.Transaction.V6.View) (effect : EffectPayload)
     (authorization : AuthorizationPayload) : Prop :=
   effect = effectPayload view ∧ authorization = authorizationPayload view
 
+/-- The original V6 header words and all shielded effect fields. Transparent
+inputs and outputs are intentionally absent: their mode-specific commitments
+are governed by the signing context rather than this shared source projection. -/
+structure OriginalHeaderShieldedEffectPayload where
+  version : VersionWord.Word
+  groupId : UInt32
+  branchId : UInt32
+  lockTime : UInt32
+  expiryHeight : UInt32
+  sapling : SaplingEffectPayload
+  orchard : ActionEffectPayload
+  ironwood : ActionEffectPayload
+  deriving DecidableEq
+
+/-- Forget only the transparent effect fields from a complete V6 effect
+projection. This keeps the original header and each named shielded pool,
+including Ironwood. -/
+def originalHeaderShieldedEffectPayloadOf (payload : EffectPayload) :
+    OriginalHeaderShieldedEffectPayload where
+  version := payload.version
+  groupId := payload.groupId
+  branchId := payload.branchId
+  lockTime := payload.lockTime
+  expiryHeight := payload.expiryHeight
+  sapling := payload.sapling
+  orchard := payload.orchard
+  ironwood := payload.ironwood
+
+/-- Project the source fields which must remain unchanged across transparent
+mode variation. It reads only the original header and shielded fields, so no
+transparent input or output projection is constructed and discarded. -/
+def originalHeaderShieldedEffectPayload (view : Zcash.Transaction.V6.View) :
+    OriginalHeaderShieldedEffectPayload where
+  version := view.version
+  groupId := view.groupId
+  branchId := view.branchId
+  lockTime := view.lockTime
+  expiryHeight := view.expiryHeight
+  sapling :=
+    { spends := view.sapling.spends.map (Sapling.WireV5.Spend.View.materialize view.bytes)
+      outputs := view.sapling.outputs.map (Sapling.WireV5.Output.View.materialize view.bytes)
+      balance := view.sapling.balance.map Prod.fst }
+  orchard :=
+    { actions := view.orchard.actions.map (Orchard.WireV5.Action.View.materialize view.bytes)
+      tail := view.orchard.tail.map fun tail => ⟨tail.flags, tail.balance⟩ }
+  ironwood :=
+    { actions := view.ironwood.actions.map (Orchard.WireV5.Action.View.materialize view.bytes)
+      tail := view.ironwood.tail.map fun tail => ⟨tail.flags, tail.balance⟩ }
+
+/-- The original header and every shielded source effect agree. This relation
+does not constrain either transparent input or output payload. -/
+def OriginalHeaderShieldedEffectAgreement (left right : Zcash.Transaction.V6.View) : Prop :=
+  originalHeaderShieldedEffectPayload left = originalHeaderShieldedEffectPayload right
+
+/-- The source relation is executable because it is equality of finite
+selected source records. -/
+instance (left right : Zcash.Transaction.V6.View) :
+    Decidable (OriginalHeaderShieldedEffectAgreement left right) := by
+  unfold OriginalHeaderShieldedEffectAgreement
+  infer_instance
+
+/-- The direct source projection is definitionally the shielded/header slice
+of `effectPayload`; this bridge is for proof reuse, not runtime projection. -/
+theorem originalHeaderShieldedEffectPayload_eq_effectPayload
+    (view : Zcash.Transaction.V6.View) :
+    originalHeaderShieldedEffectPayload view =
+      originalHeaderShieldedEffectPayloadOf (effectPayload view) := rfl
+
+/-- Full selected-effect equality implies the smaller source relation used by
+transparent hash-mode invariance. -/
+theorem originalHeaderShieldedEffectAgreement_of_effectPayload
+    {left right : Zcash.Transaction.V6.View} (same : effectPayload left = effectPayload right) :
+    OriginalHeaderShieldedEffectAgreement left right := by
+  unfold OriginalHeaderShieldedEffectAgreement
+  rw [originalHeaderShieldedEffectPayload_eq_effectPayload,
+    originalHeaderShieldedEffectPayload_eq_effectPayload]
+  exact congrArg originalHeaderShieldedEffectPayloadOf same
+
 end Zcash.Transaction.Digest.V6.Fields

@@ -75,6 +75,52 @@ theorem actionPools_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
       congrArg (fun payload : EffectPayload => payload.orchard.tail) same⟩,
     congrArg (fun payload : EffectPayload => payload.ironwood.actions) same,
     congrArg (fun payload : EffectPayload => payload.ironwood.tail) same⟩
+
+/-- Agreement on the original header-and-shielded source projection fixes the
+five original header words used by the V6 effect roots. -/
+theorem header_eq_of_originalHeaderShieldedEffectAgreement
+    {left right : Zcash.Transaction.V6.View}
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    left.version = right.version ∧ left.groupId = right.groupId ∧
+      left.branchId = right.branchId ∧ left.lockTime = right.lockTime ∧
+        left.expiryHeight = right.expiryHeight := by
+  exact ⟨congrArg OriginalHeaderShieldedEffectPayload.version same,
+    congrArg OriginalHeaderShieldedEffectPayload.groupId same,
+    congrArg OriginalHeaderShieldedEffectPayload.branchId same,
+    congrArg OriginalHeaderShieldedEffectPayload.lockTime same,
+    congrArg OriginalHeaderShieldedEffectPayload.expiryHeight same⟩
+
+/-- Agreement on the original source projection fixes every Sapling effect
+field while retaining the authorization-side anchor outside the relation. -/
+theorem sapling_eq_of_originalHeaderShieldedEffectAgreement
+    {left right : Zcash.Transaction.V6.View}
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    left.sapling.spends.map (Zcash.Pools.Sapling.WireV5.Spend.View.materialize left.bytes) =
+        right.sapling.spends.map (Zcash.Pools.Sapling.WireV5.Spend.View.materialize right.bytes) ∧
+      left.sapling.outputs.map (Zcash.Pools.Sapling.WireV5.Output.View.materialize left.bytes) =
+        right.sapling.outputs.map (Zcash.Pools.Sapling.WireV5.Output.View.materialize right.bytes) ∧
+        left.sapling.balance.map Prod.fst = right.sapling.balance.map Prod.fst := by
+  exact ⟨congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.sapling.spends) same,
+    congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.sapling.outputs) same,
+    congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.sapling.balance) same⟩
+
+/-- Agreement on the original source projection fixes the named Orchard and
+Ironwood effects independently, without admitting either authorization anchor. -/
+theorem actionPools_eq_of_originalHeaderShieldedEffectAgreement
+    {left right : Zcash.Transaction.V6.View}
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    (left.orchard.actions.map (Zcash.Pools.Orchard.WireV5.Action.View.materialize left.bytes) =
+        right.orchard.actions.map (Zcash.Pools.Orchard.WireV5.Action.View.materialize right.bytes) ∧
+      (left.orchard.tail.map fun tail => (⟨tail.flags, tail.balance⟩ : ActionEffectTail)) =
+        (right.orchard.tail.map fun tail => (⟨tail.flags, tail.balance⟩ : ActionEffectTail))) ∧
+      left.ironwood.actions.map (Zcash.Pools.Orchard.WireV5.Action.View.materialize left.bytes) =
+        right.ironwood.actions.map (Zcash.Pools.Orchard.WireV5.Action.View.materialize right.bytes) ∧
+      (left.ironwood.tail.map fun tail => (⟨tail.flags, tail.balance⟩ : ActionEffectTail)) =
+        (right.ironwood.tail.map fun tail => (⟨tail.flags, tail.balance⟩ : ActionEffectTail)) := by
+  exact ⟨⟨congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.orchard.actions) same,
+      congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.orchard.tail) same⟩,
+    congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.ironwood.actions) same,
+    congrArg (fun payload : OriginalHeaderShieldedEffectPayload => payload.ironwood.tail) same⟩
 /-- The T.1 node is determined by the five explicit selected header words. -/
 theorem headerNode_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
     (same : effectPayload left = effectPayload right) :
@@ -82,6 +128,18 @@ theorem headerNode_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
   obtain ⟨version, group, branch, lock, expiry⟩ := header_eq_of_effectPayload same
   simp [Zcash.Transaction.Digest.V6.headerNode, Zcash.Transaction.Digest.V6.headerMessage,
     version, group, branch, lock, expiry]
+
+/-- T.1 is fixed by the header fields in the smaller original
+header-and-shielded source relation. -/
+theorem headerNode_eq_of_originalHeaderShieldedEffectAgreement
+    {left right : Zcash.Transaction.V6.View}
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    Zcash.Transaction.Digest.V6.headerNode left = Zcash.Transaction.Digest.V6.headerNode right := by
+  obtain ⟨version, group, branch, lock, expiry⟩ :=
+    header_eq_of_originalHeaderShieldedEffectAgreement same
+  simp [Zcash.Transaction.Digest.V6.headerNode, Zcash.Transaction.Digest.V6.headerMessage,
+    version, group, branch, lock, expiry]
+
 
 /-- T.2 depends only on transparent outpoints, sequences, and materialized
 outputs; scripts remain authorization-only data. -/
@@ -242,12 +300,17 @@ private theorem sapling_form (view : Zcash.Transaction.V6.View) :
       cases value
       simp [Zcash.Transaction.Digest.V6.saplingNode, balance]
 
-/-- The V6 Sapling effect node is fixed by selected effects; its shared anchor
-is absent from this proof because it is authorization-only in V6. -/
-theorem saplingNode_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
-    (same : effectPayload left = effectPayload right) :
+/-- The V6 Sapling effect node is determined by its three shielded source
+facts; its shared anchor is authorization-only in V6. -/
+private theorem saplingNode_eq_of_saplingFacts {left right : Zcash.Transaction.V6.View}
+    (spends :
+      left.sapling.spends.map (Zcash.Pools.Sapling.WireV5.Spend.View.materialize left.bytes) =
+        right.sapling.spends.map (Zcash.Pools.Sapling.WireV5.Spend.View.materialize right.bytes))
+    (outputs :
+      left.sapling.outputs.map (Zcash.Pools.Sapling.WireV5.Output.View.materialize left.bytes) =
+        right.sapling.outputs.map (Zcash.Pools.Sapling.WireV5.Output.View.materialize right.bytes))
+    (balances : left.sapling.balance.map Prod.fst = right.sapling.balance.map Prod.fst) :
     Zcash.Transaction.Digest.V6.saplingNode left = Zcash.Transaction.Digest.V6.saplingNode right := by
-  obtain ⟨spends, outputs, balances⟩ := sapling_eq_of_effectPayload same
   have spendsEmpty : (left.sapling.spends = []) = (right.sapling.spends = []) := by
     simpa only [List.map_eq_nil_iff] using congrArg (· = []) spends
   have outputsEmpty : (left.sapling.outputs = []) = (right.sapling.outputs = []) := by
@@ -325,6 +388,24 @@ theorem saplingNode_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
             simp [Zcash.Transaction.Digest.V6.saplingOutputsNode, leftOutputs, rightOutputs,
               compactOutputs, memoOutputs, noncompactOutputs]
   simp only [sapling_form, spendsEmpty, outputsEmpty, balances, spendNodes, outputNodes]
+
+/-- The smaller original header-and-shielded source relation fixes the V6
+Sapling effect node without constraining transparent payloads. -/
+theorem saplingNode_eq_of_originalHeaderShieldedEffectAgreement
+    {left right : Zcash.Transaction.V6.View}
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    Zcash.Transaction.Digest.V6.saplingNode left = Zcash.Transaction.Digest.V6.saplingNode right := by
+  obtain ⟨spends, outputs, balances⟩ :=
+    sapling_eq_of_originalHeaderShieldedEffectAgreement same
+  exact saplingNode_eq_of_saplingFacts spends outputs balances
+
+/-- Full selected-effect equality remains a sufficient corollary for the V6
+Sapling effect node. -/
+theorem saplingNode_eq_of_effectPayload {left right : Zcash.Transaction.V6.View}
+    (same : effectPayload left = effectPayload right) :
+    Zcash.Transaction.Digest.V6.saplingNode left = Zcash.Transaction.Digest.V6.saplingNode right := by
+  obtain ⟨spends, outputs, balances⟩ := sapling_eq_of_effectPayload same
+  exact saplingNode_eq_of_saplingFacts spends outputs balances
 
 private abbrev Action := Zcash.Pools.Orchard.WireV5.Action.View
 private abbrev ActionPieces :=
@@ -514,6 +595,47 @@ theorem ironwoodNode_eq_of_effectPayload {lc ln rc rn : Cursor} {left right : Zc
     (same : effectPayload left = effectPayload right) :
     Zcash.Transaction.Digest.V6.ironwoodNode left = Zcash.Transaction.Digest.V6.ironwoodNode right := by
   obtain ⟨_, actions, tails⟩ := actionPools_eq_of_effectPayload same
+  obtain ⟨_, leftPool⟩ := leftWire.ironwood_source
+  obtain ⟨_, rightPool⟩ := rightWire.ironwood_source
+  exact actionPoolNode_eq
+    .v6Ironwood .v6IronwoodCompact .v6IronwoodMemos .v6IronwoodNoncompact
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdIronwd_H_v6")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdIrnActCH_v6")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdIrnActMH_v6")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdIrnActNH_v6")
+    leftPool rightPool left.bytes right.bytes actions tails
+
+/-- Orchard's effect node follows from the original header-and-shielded source
+relation, without any agreement on transparent payloads. -/
+theorem orchardNode_eq_of_originalHeaderShieldedEffectAgreement
+    {lc ln rc rn : Cursor} {left right : Zcash.Transaction.V6.View}
+    (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
+    (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    Zcash.Transaction.Digest.V6.orchardNode left = Zcash.Transaction.Digest.V6.orchardNode right := by
+  obtain ⟨orchard, _⟩ := actionPools_eq_of_originalHeaderShieldedEffectAgreement same
+  obtain ⟨actions, tails⟩ := orchard
+  obtain ⟨_, leftFront⟩ := leftWire.front_source
+  obtain ⟨_, rightFront⟩ := rightWire.front_source
+  obtain ⟨_, leftPool, _, _⟩ := leftFront.orchard_source
+  obtain ⟨_, rightPool, _, _⟩ := rightFront.orchard_source
+  exact actionPoolNode_eq
+    .v6Orchard .v5OrchardCompact .v5OrchardMemos .v5OrchardNoncompact
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdOrchardH_v6")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdOrcActCHash")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdOrcActMHash")
+    (Zcash.Transaction.Digest.V5.domain "ZTxIdOrcActNHash")
+    leftPool rightPool left.bytes right.bytes actions tails
+
+/-- Ironwood stays independently bound by the original header-and-shielded
+source relation even when transparent payloads differ. -/
+theorem ironwoodNode_eq_of_originalHeaderShieldedEffectAgreement
+    {lc ln rc rn : Cursor} {left right : Zcash.Transaction.V6.View}
+    (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
+    (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    Zcash.Transaction.Digest.V6.ironwoodNode left = Zcash.Transaction.Digest.V6.ironwoodNode right := by
+  obtain ⟨_, actions, tails⟩ := actionPools_eq_of_originalHeaderShieldedEffectAgreement same
   obtain ⟨_, leftPool⟩ := leftWire.ironwood_source
   obtain ⟨_, rightPool⟩ := rightWire.ironwood_source
   exact actionPoolNode_eq

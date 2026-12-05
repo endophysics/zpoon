@@ -23,6 +23,7 @@ Json = dict[str, Any]
 PROVIDER = "offline-native-zip229-genuine"
 OBSERVER = "zip229-genuine-observe"
 SAPLING_ANCHOR_CONTROL = "nu63-v6-sapling-known-anchor-proof-binding"
+SOURCE_LOCATOR = "lean-source-use"
 RETAINED_HEIGHTS = (420, 424, 425, 429)
 H422_SHA256 = "b2cf9026685253ccb178a5bfbe2663817dedda10b196d729b57b761516e9b246"
 
@@ -138,6 +139,75 @@ def _assert_source_spans(view: Json, uses: list[Json], label: str) -> None:
             _require(pair not in seen, f"{label}: authorization field spans alias")
             seen.add(pair)
 
+
+def _source_locator_inventory(request: Json, provenance: Json, uses: list[Json]) -> tuple[list[Json], list[Json]]:
+    """Bind every selected authorization field to independent original bytes."""
+    source = bytes.fromhex(request["sourceHex"])
+    requests: list[Json] = []
+    expectations: list[Json] = []
+    for use in uses:
+        pool = use["pool"]
+        action_role = "spend" if pool == "sapling" else "action"
+        fields = [(action_role, ordinal, span) for ordinal, span in enumerate(use["spendSignatureSpans"])]
+        fields.append(("binding", None, use["bindingSignatureSpan"]))
+        for role, ordinal, span in fields:
+            start, stop = span
+            _require(0 <= start < stop <= len(source), f"{request['id']}: locator source span is invalid")
+            suffix = f"{pool}-{role}" if ordinal is None else f"{pool}-{role}-{ordinal}"
+            selector = {"pool": pool, "role": role, "ordinal": ordinal}
+            locator_request = {**request, "id": f"{request['id']}-locator-{suffix}", **selector}
+            requests.append(locator_request)
+            expectations.append({
+                "id": locator_request["id"],
+                "scope": {
+                    "height": provenance["height"],
+                    "transactionIndex": request["occurrence"],
+                    "job": request["job"],
+                    "request": request["request"],
+                },
+                "original": {
+                    "height": provenance["height"],
+                    "blockSha256": provenance["blockSha256"],
+                    "transactionIndex": provenance["transactionIndex"],
+                    "transactionSha256": provenance["transactionSha256"],
+                    "transactionSpan": provenance["transactionLocation"],
+                },
+                "selector": selector,
+                "source": {"start": start, "stop": stop, "wireHex": source[start:stop].hex()},
+            })
+    return requests, expectations
+
+
+def compare_source_locator(plan: Json, responses: list[Json]) -> Json:
+    """Compare direct Lean selector observations to the independent source inventory."""
+    locator = plan["sourceLocator"]
+    requests, expectations = locator["requests"], locator["expectations"]
+    _require(type(responses) is list and len(responses) == len(requests),
+             "genuine source locator response count differs")
+    evidence: list[Json] = []
+    for request, expectation, observed in zip(requests, expectations, responses, strict=True):
+        _strict_equal(observed, {
+            "request": request,
+            "status": "ok",
+            "provider": SOURCE_LOCATOR,
+            "source": expectation["source"],
+        }, f"{expectation['id']}.source-locator")
+        evidence.append({
+            "id": expectation["id"],
+            "outcome": "located",
+            "scope": expectation["scope"],
+            "original": expectation["original"],
+            "selector": expectation["selector"],
+            "source": observed["source"],
+            "fresh": True,
+        })
+    return {
+        "status": "passed",
+        "provider": SOURCE_LOCATOR,
+        "evidence": evidence,
+        "scope": locator["scope"],
+        "notClaimed": locator["notClaimed"],
+    }
 
 def _native_use(use: Json) -> Json:
     return {key: use[key] for key in ("pool", "proofs", "spendSignatures", "bindingSignatures")}
@@ -278,6 +348,8 @@ def prepare(assets: Path | str | None) -> Json:
         pool_plan = {420: ("ironwood",), 424: ("orchard", "ironwood"), 425: ("sapling",), 429: ("sapling",)}
         requests: list[Json] = []
         expectations: list[Json] = []
+        locator_requests: list[Json] = []
+        locator_expectations: list[Json] = []
         for height in RETAINED_HEIGHTS:
             source = by_height[height]
             request = {"id": f"zip229-genuine-h{height}", "job": height,
@@ -289,6 +361,10 @@ def prepare(assets: Path | str | None) -> Json:
             view = _v6_view(source)
             uses = [_source_use(pool, view) for pool in pool_plan[height]]
             _assert_source_spans(view, uses, request["id"])
+            source_requests, source_expectations = _source_locator_inventory(
+                request, source["provenance"], uses)
+            locator_requests.extend(source_requests)
+            locator_expectations.extend(source_expectations)
             _require(expected["classification"] in {"coinbase", "no-inputs", "ordinary"},
                      f"{request['id']}: unsupported source classification")
             _require(expected["source"] == {"start": request["start"], "stop": request["limit"],
@@ -340,6 +416,19 @@ def prepare(assets: Path | str | None) -> Json:
         "inputs": input_identities,
         "requests": requests,
         "expectations": expectations,
+        "sourceLocator": {
+            "provider": SOURCE_LOCATOR,
+            "requests": locator_requests,
+            "expectations": locator_expectations,
+            "scope": ("direct V6 original-block occurrence selection and authorization-use span lookup; "
+                      "no digest or preparation state"),
+            "notClaimed": [
+                "complete historical preparation",
+                "DigestSpec proof validity",
+                "signature or proof verification",
+                "block admission",
+            ],
+        },
         "anchorControl": anchor_control,
         "ordinaryGate": {
             "scope": "fresh V6 signature digests consumed by actual Sapling/Orchard/Ironwood bundle verification",
@@ -355,10 +444,15 @@ def prepare(assets: Path | str | None) -> Json:
 def source_evidence(plan: Json) -> Json:
     """Return source-only evidence a parent can bind before launching native code."""
     _require(plan.get("status") == "ready", "genuine plan is blocked")
-    return {"provider": plan["provider"], "inputs": plan["inputs"],
-            "expectations": [{key: row[key] for key in ("id", "status", "source", "uses")}
-                             for row in plan["expectations"]],
-            "anchorControl": plan["anchorControl"]}
+    return {
+        "provider": plan["provider"],
+        "inputs": plan["inputs"],
+        "expectations": [{key: row[key] for key in ("id", "status", "source", "uses")}
+                         for row in plan["expectations"]],
+        "sourceLocator": {key: plan["sourceLocator"][key]
+                          for key in ("provider", "requests", "expectations", "scope", "notClaimed")},
+        "anchorControl": plan["anchorControl"],
+    }
 
 
 def compare(plan: Json, responses: list[Json]) -> Json:
@@ -430,7 +524,7 @@ def _record_command_artifacts(commands: list[Json], start: int, artifacts: list[
 
 def run(root: Path, output: Path, assets: Path | str | None, worker: Path | str, backend: Path | str,
         observer: Path | str, commands: list[Json], artifacts: list[Json]) -> list[Json]:
-    """Run the tiny fixed original-authorization batch and return its five witnesses."""
+    """Run the fixed genuine digest/verification batch and direct source-use locator."""
     plan = prepare(assets)
     _require(plan["status"] == "ready", f"genuine authorization blocked: {plan.get('reason')}")
     from historical_v5_digests import _jsonl, compare_lean
@@ -445,6 +539,16 @@ def run(root: Path, output: Path, assets: Path | str | None, worker: Path | str,
     _record_command_artifacts(commands, command_start, artifacts)
     for request, observed in zip(plan["requests"], staged, strict=True):
         compare_lean(request, observed, zip229_reference.evaluate(request), version=6)
+
+    command_start = len(commands)
+    located = _jsonl(root, output, "zip229-genuine-source-locator",
+                     [str(worker), str(backend), "--block-authorization-use"],
+                     plan["sourceLocator"]["requests"], commands, artifacts,
+                     scope="zip229-genuine-source-locator")
+    _record_command_artifacts(commands, command_start, artifacts)
+    locator_result = compare_source_locator(plan, located)
+    artifacts.append(_dump_unique(output / "zip229-genuine-source-locator-result.json", locator_result))
+    _require(locator_result["status"] == "passed", "genuine source locator comparison failed")
 
     command_start = len(commands)
     native = _jsonl(root, output, "zip229-genuine-native", [str(observer)], plan["requests"],

@@ -34,18 +34,31 @@ theorem payloads_replace_source {cursor next replacement : Cursor} {view : Zcash
     effectPayload (view.replaceSource replacement) = effectPayload view ∧
       authorizationPayload (view.replaceSource replacement) = authorizationPayload view :=
   payloads_eq_of_materialize_eq (wire.materialize_replace_source frame)
-/-- Effect-payload equality supplies every shielded/root dependency required by
-the V6 signature construction. The transparent signature child remains a
-separate context-selected premise. -/
+/-- The original header-and-shielded source relation supplies every named V6
+effect dependency. Transparent payload agreement is intentionally absent: it
+is discharged only by the mode-specific `RawModeAgreement`. -/
+theorem signatureEffectAgreement_of_originalHeaderShieldedEffectAgreement
+    {lc ln rc rn : Cursor} {left right : Zcash.Transaction.V6.View}
+    (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
+    (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
+    (same : OriginalHeaderShieldedEffectAgreement left right) :
+    Zcash.Transaction.SignatureDigest.V6.EffectAgreement left right :=
+  ⟨(header_eq_of_originalHeaderShieldedEffectAgreement same).2.2.1,
+    headerNode_eq_of_originalHeaderShieldedEffectAgreement same,
+    saplingNode_eq_of_originalHeaderShieldedEffectAgreement same,
+    orchardNode_eq_of_originalHeaderShieldedEffectAgreement leftWire rightWire same,
+    ironwoodNode_eq_of_originalHeaderShieldedEffectAgreement leftWire rightWire same⟩
+
+/-- Effect-payload equality remains a sufficient corollary for every shielded
+root dependency required by the V6 signature construction. -/
 theorem signatureEffectAgreement_of_effectPayload {lc ln rc rn : Cursor}
     {left right : Zcash.Transaction.V6.View}
     (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
     (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
     (same : effectPayload left = effectPayload right) :
     Zcash.Transaction.SignatureDigest.V6.EffectAgreement left right :=
-  ⟨(header_eq_of_effectPayload same).2.2.1, headerNode_eq_of_effectPayload same,
-    saplingNode_eq_of_effectPayload same, orchardNode_eq_of_effectPayload leftWire rightWire same,
-    ironwoodNode_eq_of_effectPayload leftWire rightWire same⟩
+  signatureEffectAgreement_of_originalHeaderShieldedEffectAgreement leftWire rightWire
+    (originalHeaderShieldedEffectAgreement_of_effectPayload same)
 
 /-- With valid fixed/transported contexts and an explicitly equal
 context-selected transparent child, authorization-only changes preserve the
@@ -101,6 +114,52 @@ theorem signature_locality {cursor next replacement : Cursor} {view : Zcash.Tran
       Zcash.Transaction.SignatureDigest.V6.digest hash view context :=
   (signature_eq_of_reanchoring hash wire (wire.replace_source frame) valid
     (payloads_replace_source wire frame).1.symm).symm
+
+/-- Original-source mode invariance needs only the unchanged header and
+shielded effects, valid contexts, and a mode-specific transparent agreement.
+The latter carries the actual selected ordinal transport and retains sequence
+agreement for NONE and SINGLE. -/
+theorem modeNoninterference_of_originalHeaderShieldedEffectAgreement
+    {lc ln rc rn : Cursor} {left right : Zcash.Transaction.V6.View}
+    {leftContext rightContext : Zcash.Transaction.SignatureDigest.V6.Context}
+    {leftIndex rightIndex : Nat} {tag : Int}
+    (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
+    (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
+    (same : OriginalHeaderShieldedEffectAgreement left right)
+    (mode : Zcash.Transaction.SignatureDigest.V6.NoneMode tag ∨
+      Zcash.Transaction.SignatureDigest.V6.SingleMode tag ∨
+        Zcash.Transaction.SignatureDigest.V6.AnyoneCanPay tag)
+    (agreement : Zcash.Transaction.SignatureDigest.V6.RawModeAgreement left right
+      leftContext rightContext leftIndex rightIndex tag) :
+    Zcash.Transaction.SignatureDigest.V6.ModeNoninterference left right
+      leftContext rightContext :=
+  ⟨signatureEffectAgreement_of_originalHeaderShieldedEffectAgreement leftWire rightWire same,
+    ⟨leftIndex, rightIndex, tag, mode, agreement⟩⟩
+
+/-- Every NONE, SINGLE, or ANYONECANPAY transparent mode is invariant under
+the original header-and-shielded source relation once its checked contexts and
+exact transported ordinal satisfy `RawModeAgreement`. -/
+theorem signature_eq_of_originalHeaderShieldedEffectAgreement_mode
+    (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    {lc ln rc rn : Cursor} {left right : Zcash.Transaction.V6.View}
+    {leftContext rightContext : Zcash.Transaction.SignatureDigest.V6.Context}
+    {leftIndex rightIndex : Nat} {tag : Int}
+    (leftWire : Zcash.Transaction.V6.ViewWireSpec lc left ln)
+    (rightWire : Zcash.Transaction.V6.ViewWireSpec rc right rn)
+    (leftValid : Zcash.Transaction.SignatureDigest.V6.ContextValid left leftContext)
+    (rightValid : Zcash.Transaction.SignatureDigest.V6.ContextValid right rightContext)
+    (same : OriginalHeaderShieldedEffectAgreement left right)
+    (mode : Zcash.Transaction.SignatureDigest.V6.NoneMode tag ∨
+      Zcash.Transaction.SignatureDigest.V6.SingleMode tag ∨
+        Zcash.Transaction.SignatureDigest.V6.AnyoneCanPay tag)
+    (agreement : Zcash.Transaction.SignatureDigest.V6.RawModeAgreement left right
+      leftContext rightContext leftIndex rightIndex tag) :
+    Zcash.Transaction.SignatureDigest.V6.digest hash left leftContext =
+      Zcash.Transaction.SignatureDigest.V6.digest hash right rightContext :=
+  Zcash.Transaction.SignatureDigest.V6.ModeNoninterference.digest_eq hash leftValid rightValid
+    (modeNoninterference_of_originalHeaderShieldedEffectAgreement leftWire rightWire
+      same mode agreement)
+
 
 
 /-- Selected-effect equality supplies the V6-specific root dependencies in a

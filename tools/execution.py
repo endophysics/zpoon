@@ -219,7 +219,7 @@ CONTROL_SCRIPTS = {
               "crates/offline-native/Cargo.toml", "crates/offline-native/src/bin/v6-zebra-observe.rs"),
     ZIP229_GATE: ("tools/historical_v6_digests.py", "tools/zip229_reference.py", "tools/zip229_cases.py",
                   "tools/zip229_inventory.py", "tools/zip229_genuine.py", "tools/zip229_occurrence_controls.py",
-                  "tools/zip229_observation_controls.py", "tools/zip229_mutations.py",
+                  "tools/zip229_observation_controls.py", "tools/zip229_mutations.py", "tools/zip229_prepared_observations.py",
                   "tools/zip229_transport_controls.py", "tools/zip244_fault_backend.py", "tools/zip244_observations.py",
                   "tools/v6_reference.py", "tools/v6_cases.py", "tools/historical_v5_digests.py",
                   "crates/zebra-oracle/src/bin/zip229-zebra-observe.rs",

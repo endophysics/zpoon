@@ -14,6 +14,10 @@ from typing import Any
 import zip229_reference as reference
 
 Json = dict[str, Any]
+MAX_MONEY = 21_000_000 * 100_000_000
+_FULL_NULL_OUTPOINT = b"\0" * 32 + b"\xff" * 4
+_MAX_COINBASE_HEIGHT = (1 << 31) - 1
+
 
 
 class InventoryError(ValueError):
@@ -55,6 +59,13 @@ _REQUIRED_IDS = (
     "zip229-raw-proof-zero-txid", "zip229-raw-proof-zero-auth",
     "zip229-raw-proof-short-txid", "zip229-raw-proof-short-auth",
     "zip229-raw-proof-long-txid", "zip229-raw-proof-long-auth",
+    "zip229-reader-output-negative", "zip229-reader-output-zero", "zip229-reader-output-max-money",
+    "zip229-reader-output-over-max-money", "zip229-reader-output-i64-max",
+    "zip229-reader-coinbase-valid-min", "zip229-reader-coinbase-valid-max",
+    "zip229-reader-coinbase-empty", "zip229-reader-coinbase-one-byte",
+    "zip229-reader-coinbase-overlong", "zip229-reader-coinbase-noncanonical-0101",
+    "zip229-reader-mixed-null-short", "zip229-reader-zero-hash-nonnull-outpoint",
+    "zip229-h424-overmoney-transparent-prefix",
     "zip229-mode-all", "zip229-mode-none", "zip229-mode-single",
     "zip229-mode-acp-all", "zip229-mode-acp-none", "zip229-mode-acp-single",
     "zip229-mode-none-edited-output", "zip229-mode-single-edited-other-output",
@@ -66,6 +77,28 @@ _REQUIRED_IDS = (
     "zip229-signed-previous-negative", "zip229-signed-previous-zero", "zip229-signed-previous-max",
     "zip229-unknown-branch-raw", "zip229-v5-anchor-counterpath",
 )
+
+
+# These lists are consumed by the native dispatch rather than inferred from
+# fixture labels. Reader refusals remain successful raw ZIP 229 evaluations.
+REQUIRED_READER_POSITIVES = (
+    "zip229-reader-output-zero",
+    "zip229-reader-output-max-money",
+    "zip229-reader-coinbase-valid-min",
+    "zip229-reader-coinbase-valid-max",
+    "zip229-reader-zero-hash-nonnull-outpoint",
+)
+REQUIRED_READER_REFUSALS = {
+    "zip229-reader-output-negative": ("negative-transparent-output", "money-range"),
+    "zip229-reader-output-over-max-money": ("transparent-output-above-max-money", "money-range"),
+    "zip229-reader-output-i64-max": ("transparent-output-above-max-money", "money-range"),
+    "zip229-reader-coinbase-empty": ("coinbase-script-too-short", "coinbase-script-length"),
+    "zip229-reader-coinbase-one-byte": ("coinbase-script-too-short", "coinbase-script-length"),
+    "zip229-reader-coinbase-overlong": ("coinbase-script-too-long", "coinbase-script-length"),
+    "zip229-reader-coinbase-noncanonical-0101": ("coinbase-height-noncanonical", "coinbase-height"),
+    "zip229-reader-mixed-null-short": ("coinbase-script-too-short", "coinbase-script-length"),
+    "zip229-h424-overmoney-transparent-prefix": ("transparent-output-above-max-money", "money-range"),
+}
 
 _REQUIRED_GROUPS = {
     "upstream-fixed": ("zip229-upstream-nu7-empty-txid", "zip229-upstream-nu7-empty-shielded"),
@@ -107,6 +140,15 @@ _REQUIRED_GROUPS = {
     "raw-proof-length": ("zip229-raw-proof-zero-txid", "zip229-raw-proof-zero-auth",
                          "zip229-raw-proof-short-txid", "zip229-raw-proof-short-auth",
                          "zip229-raw-proof-long-txid", "zip229-raw-proof-long-auth"),
+    "typed-reader-boundaries": (
+        "zip229-reader-output-negative", "zip229-reader-output-zero", "zip229-reader-output-max-money",
+        "zip229-reader-output-over-max-money", "zip229-reader-output-i64-max",
+        "zip229-reader-coinbase-valid-min", "zip229-reader-coinbase-valid-max",
+        "zip229-reader-coinbase-empty", "zip229-reader-coinbase-one-byte",
+        "zip229-reader-coinbase-overlong", "zip229-reader-coinbase-noncanonical-0101",
+        "zip229-reader-mixed-null-short", "zip229-reader-zero-hash-nonnull-outpoint",
+        "zip229-h424-overmoney-transparent-prefix",
+    ),
     "transparent-modes": ("zip229-mode-all", "zip229-mode-none", "zip229-mode-single",
                           "zip229-mode-acp-all", "zip229-mode-acp-none", "zip229-mode-acp-single",
                           "zip229-mode-none-edited-output", "zip229-mode-single-edited-other-output",
@@ -345,7 +387,60 @@ def _transparent_suffix_start(source: bytes, start: int, limit: int) -> int:
     return at
 
 
-def _h424_typed_splice(source: bytes, start: int, limit: int, tx: reference.V6Transaction) -> bool:
+def _transparent_output_exclusion(tx: reference.V6Transaction) -> tuple[str, str] | None:
+    """Return the production typed-amount boundary missed by raw signed i64 parsing."""
+    for output in tx.outputs:
+        value = int.from_bytes(output.value, "little", signed=True)
+        if value < 0:
+            return "negative-transparent-output", "money-range"
+        if value > MAX_MONEY:
+            return "transparent-output-above-max-money", "money-range"
+    return None
+
+
+def _canonical_coinbase_height(height: int) -> bytes:
+    if height == 0:
+        return b"\0"
+    if 1 <= height <= 16:
+        return bytes((0x50 + height,))
+    payload = height.to_bytes((height.bit_length() + 7) // 8, "little")
+    if payload[-1] & 0x80:
+        payload += b"\0"
+    return bytes((len(payload),)) + payload
+
+
+def _coinbase_script_exclusion(field: bytes) -> tuple[str, str] | None:
+    """Production non-genesis height encoding for a fully null outpoint."""
+    try:
+        script_len, at = _compact_at(field, 0, len(field))
+    except ValueError:
+        return "coinbase-script-field", "coinbase-script"
+    if at + script_len != len(field):
+        return "coinbase-script-field", "coinbase-script"
+    script = field[at:]
+    if len(script) < 2:
+        return "coinbase-script-too-short", "coinbase-script-length"
+    if len(script) > 100:
+        return "coinbase-script-too-long", "coinbase-script-length"
+    first = script[0]
+    if 0x51 <= first <= 0x60:
+        height, prefix_len = first - 0x50, 1
+    elif 1 <= first <= 5:
+        prefix_len = 1 + first
+        if len(script) < prefix_len:
+            return "coinbase-height-truncated", "coinbase-height"
+        height = int.from_bytes(script[1:prefix_len], "little")
+    else:
+        return "coinbase-height-prefix", "coinbase-height"
+    if script[:prefix_len] != _canonical_coinbase_height(height):
+        return "coinbase-height-noncanonical", "coinbase-height"
+    if height > _MAX_COINBASE_HEIGHT:
+        return "coinbase-height-out-of-range", "coinbase-height"
+    return None
+
+
+def _h424_typed_transparent_prefix(source: bytes, start: int, limit: int,
+                                   tx: reference.V6Transaction) -> bool:
     try:
         suffix_start = _transparent_suffix_start(source, start, limit)
     except ValueError:
@@ -355,8 +450,12 @@ def _h424_typed_splice(source: bytes, start: int, limit: int, tx: reference.V6Tr
             and reference.classification(tx) == "ordinary"
             and len(tx.inputs) == len(tx.outputs) == 2
             and len(tx.orchard.actions) == 2 and len(tx.ironwood.actions) == 1
-            and all(item.outpoint[:32] != b"\0" * 32 for item in tx.inputs)
-            and all(int.from_bytes(item.value, "little", signed=True) >= 0 for item in tx.outputs))
+            and all(item.outpoint[:32] != b"\0" * 32 for item in tx.inputs))
+
+
+def _h424_typed_splice(source: bytes, start: int, limit: int, tx: reference.V6Transaction) -> bool:
+    return (_h424_typed_transparent_prefix(source, start, limit, tx)
+            and _transparent_output_exclusion(tx) is None)
 
 
 
@@ -380,8 +479,19 @@ def native_eligibility(request: Json) -> Json:
     branch = int.from_bytes(tx.branch, "little")
     if branch not in (_NU63_BRANCH, _NU7_BRANCH):
         return {"applicable": False, "basis": "unknown-consensus-branch", "nativeExclusion": "branch"}
-    if any(int.from_bytes(item.value, "little", signed=True) < 0 for item in tx.outputs):
-        return {"applicable": False, "basis": "negative-transparent-output", "nativeExclusion": "money-range"}
+
+    amount_exclusion = _transparent_output_exclusion(tx)
+    if amount_exclusion is not None:
+        basis, native_exclusion = amount_exclusion
+        return {"applicable": False, "basis": basis, "nativeExclusion": native_exclusion}
+    # Production checks every fully null outpoint, even when the complete
+    # transaction isn't classified as a coinbase. A zero hash alone isn't null.
+    for item in tx.inputs:
+        if item.outpoint == _FULL_NULL_OUTPOINT:
+            coinbase_exclusion = _coinbase_script_exclusion(item.script_sig_field)
+            if coinbase_exclusion is not None:
+                basis, native_exclusion = coinbase_exclusion
+                return {"applicable": False, "basis": basis, "nativeExclusion": native_exclusion}
     if reference.classification(tx) == "coinbase" and tx.sapling_spends:
         return {"applicable": False, "basis": "coinbase-with-sapling-spends", "nativeExclusion": "coinbase-sapling-spends"}
     for pool, component in (("orchard", tx.orchard), ("ironwood", tx.ironwood)):
@@ -600,6 +710,77 @@ def _validate_raw_proof_lengths(by_id: dict[str, Json], answers: dict[str, Json 
         }, f"{label}: raw proof native exclusion")
 
 
+def _validate_reader_boundaries(by_id: dict[str, Json], answers: dict[str, Json | tuple[str, str]]) -> None:
+    reader_ids = _REQUIRED_GROUPS["typed-reader-boundaries"]
+    _require(set(REQUIRED_READER_POSITIVES) | set(REQUIRED_READER_REFUSALS) == set(reader_ids),
+             "typed reader mandatory IDs differ from the reviewed boundary group")
+    _require(not set(REQUIRED_READER_POSITIVES) & set(REQUIRED_READER_REFUSALS),
+             "typed reader positive and refusal IDs overlap")
+
+    expected_amounts = {
+        "negative": -1,
+        "zero": 0,
+        "max-money": MAX_MONEY,
+        "over-max-money": MAX_MONEY + 1,
+        "i64-max": reference.MAX_I64,
+    }
+    for label, value in expected_amounts.items():
+        identifier = f"zip229-reader-output-{label}"
+        tx = _transaction(by_id[identifier])
+        _require(_shape(tx) == (0, 1, 0, 0, 0, 0)
+                 and int.from_bytes(tx.outputs[0].value, "little", signed=True) == value,
+                 f"{identifier}: transparent output boundary source differs")
+        _require(isinstance(answers[identifier], dict), f"{identifier}: raw digest unexpectedly refused")
+
+    expected_coinbase_scripts = {
+        "valid-min": b"\x51\0",
+        "valid-max": b"\x51" + b"\0" * 99,
+        "empty": b"",
+        "one-byte": b"\x51",
+        "overlong": b"\x51" + b"\0" * 100,
+        "noncanonical-0101": b"\x01\x01",
+    }
+    for label, script in expected_coinbase_scripts.items():
+        identifier = f"zip229-reader-coinbase-{label}"
+        tx = _transaction(by_id[identifier])
+        _require(_shape(tx) == (1, 0, 0, 0, 0, 0)
+                 and tx.inputs[0].outpoint == _FULL_NULL_OUTPOINT
+                 and tx.inputs[0].script_sig_field == bytes((len(script),)) + script,
+                 f"{identifier}: full-null coinbase source differs")
+        _require(isinstance(answers[identifier], dict), f"{identifier}: raw digest unexpectedly refused")
+    mixed_id = "zip229-reader-mixed-null-short"
+    mixed = _transaction(by_id[mixed_id])
+    _require(_shape(mixed) == (2, 0, 0, 0, 0, 0) and mixed.inputs[0].outpoint != _FULL_NULL_OUTPOINT
+             and mixed.inputs[1].outpoint == _FULL_NULL_OUTPOINT and mixed.inputs[1].script_sig_field == b"\x01\x51"
+             and reference.classification(mixed) == "ordinary" and isinstance(answers[mixed_id], dict),
+             f"{mixed_id}: full-null input of a non-coinbase transaction differs")
+    nonnull_id = "zip229-reader-zero-hash-nonnull-outpoint"
+    nonnull = _transaction(by_id[nonnull_id])
+    _require(_shape(nonnull) == (1, 0, 0, 0, 0, 0) and nonnull.inputs[0].outpoint[:32] == bytes(32)
+             and nonnull.inputs[0].outpoint != _FULL_NULL_OUTPOINT and nonnull.inputs[0].script_sig_field == b"\x01\x51"
+             and reference.classification(nonnull) == "ordinary" and isinstance(answers[nonnull_id], dict),
+             f"{nonnull_id}: half-null transparent input differs")
+
+    for identifier in REQUIRED_READER_POSITIVES:
+        _strict_equal(native_eligibility(_request(by_id[identifier])), {
+            "applicable": True, "basis": "known-v6-typed-digest-domain", "nativeExclusion": None,
+        }, f"{identifier}: typed reader positive eligibility")
+    for identifier, (basis, native_exclusion) in REQUIRED_READER_REFUSALS.items():
+        _strict_equal(native_eligibility(_request(by_id[identifier])), {
+            "applicable": False, "basis": basis, "nativeExclusion": native_exclusion,
+        }, f"{identifier}: typed reader refusal eligibility")
+
+    h424 = by_id["zip229-h424-overmoney-transparent-prefix"]
+    request = _request(h424)
+    source = bytes.fromhex(request["sourceHex"])
+    tx = _transaction(h424)
+    _require(_h424_typed_transparent_prefix(source, request["start"], request["limit"], tx)
+             and _transparent_output_exclusion(tx) == ("transparent-output-above-max-money", "money-range")
+             and not _h424_typed_splice(source, request["start"], request["limit"], tx),
+             "H424 transparent-prefix over-money guard was bypassed")
+
+
+
 def _validate_modes(by_id: dict[str, Json], answers: dict[str, Json | tuple[str, str]]) -> None:
     expected = {"all": 1, "none": 2, "single": 3, "acp-all": 0x81, "acp-none": 0x82, "acp-single": 0x83}
     previous = [{"value": 41, "scriptPubKey": "51"}, {"value": 10_000_044, "scriptPubKey": "a914" + "22" * 20 + "87"}]
@@ -736,6 +917,7 @@ def validate(rows: list[Json]) -> Json:
     _validate_opaque_and_ciphertexts(by_id)
     _validate_raw_fields(by_id)
     _validate_raw_proof_lengths(by_id, answers)
+    _validate_reader_boundaries(by_id, answers)
     _validate_modes(by_id, answers)
     _validate_context(by_id, answers)
     _validate_relation_groups(by_id, answers)

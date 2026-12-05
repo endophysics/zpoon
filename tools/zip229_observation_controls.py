@@ -14,7 +14,7 @@ import zip229_inventory as inventory
 
 
 def run(root, output, cases, expected, batches, observations, domain, context, commands, artifacts, *,
-        native_comparator, rebind, scope):
+        native_comparator, native_coverage, rebind, scope):
     controls = []
     by_id = {row["id"]: row for row in cases}
 
@@ -128,6 +128,21 @@ def run(root, output, cases, expected, batches, observations, domain, context, c
             lambda: compare_lean(original_request, swapped, expected[original_request["id"]], version=6))
 
     native = observations[native_lane.label]
+    native_by_id = {row["request"]["id"]: row for row in native}
+    for identifier in inventory.REQUIRED_READER_POSITIVES:
+        require(native_by_id[identifier]["status"] == "ok", f"{identifier}: neighboring reader success is missing")
+        suppressed = dict(domain, **{identifier: dict(domain[identifier], dispatch=False)})
+        refuses(f"suppressed-{identifier}", f"omitted required typed successes: {identifier}",
+                lambda: native_coverage(suppressed))
+    for identifier in inventory.REQUIRED_READER_REFUSALS:
+        refused = native_by_id[identifier]
+        require((refused.get("kind"), refused.get("code")) == ("typed-reader", "rejected"),
+                f"{identifier}: no actual typed reader refusal to poison")
+        relabelled = dict(refused, kind="observer-precondition")
+        refuses(f"relabelled-{identifier}", f"{identifier}.zebra.kind",
+                lambda: native_comparator(refused["request"], relabelled, expected[identifier],
+                                          domain[identifier]["refusal"]))
+
     later = next(row for row in native if (row.get("kind"), row.get("code")) == ("observer-precondition", "single-output"))
     request = later["request"]
     early = dict(later, kind="typed-reader", code="rejected")

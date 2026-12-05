@@ -15,6 +15,7 @@ from zip244_observations import Binding, Lane, ObservationProgress, binding, rec
 import zip229_cases
 import zip229_inventory as inventory
 import zip229_occurrence_controls as occurrence
+import zip229_prepared_observations as prepared_observations
 import zip229_reference as reference
 
 Json = dict[str, Any]
@@ -27,10 +28,12 @@ SCOPE = ("V6 original effects, authorization and signing context; actual Lean/pr
 FAMILIES = {
     "zip229-frozen-literals", "zip229-effects", "zip229-authorization", "zip229-signatures",
     "zip229-invalid-context", "zip229-occurrence", "zip229-native-positive", "zip229-native-refusals",
+    "zip229-native-reader-refusals",
     "zip229-version-boundary", "zip229-transport", "zip229-prepared", "zip229-use-sites",
-    "zip229-genuine-authorization", "zip229-semantic-mutations", "zip229-omission-controls",
+    "zip229-genuine-source-uses", "zip229-genuine-authorization", "zip229-semantic-mutations", "zip229-omission-controls",
 }
 REQUIRED_NATIVE_MODES = {f"zip229-mode-{name}" for name in ("all", "none", "single", "acp-all", "acp-none", "acp-single")}
+_TYPED_READER_REFUSAL = ("typed-reader", "rejected")
 COUNTERPATH = "zip229-v5-anchor-counterpath"
 EMPTY = "zip229-upstream-nu7-empty-txid"
 UPSTREAM_HEADER = "199b8446da5a9247711a94527997d7e87c31dfe5e8efb4b34d020a2aee8ee1c5"
@@ -120,6 +123,13 @@ def _signed_native_request(signing: Json | None) -> bool:
 def native_plan(case: Json, expected: Json | tuple[str, str]) -> Json:
     request = case["request"]
     decision = inventory.native_eligibility(request)
+    reader = inventory.REQUIRED_READER_REFUSALS.get(case["id"])
+    if reader is not None:
+        require(not decision["applicable"] and (decision["basis"], decision["nativeExclusion"]) == reader
+                and isinstance(expected, dict) and request["operation"] == "txid" and request["signing"] is None,
+                f"{case['id']}: required typed reader refusal must have exact raw digest success and source exclusion")
+        return {"dispatch": True, "basis": decision["basis"], "nativeExclusion": decision["nativeExclusion"],
+                "refusal": _TYPED_READER_REFUSAL}
     if expected == ("wire", "trailing-bytes"):
         without_suffix = dict(request, limit=reference.parse(bytes.fromhex(request["sourceHex"]),
                                                              request["start"], request["limit"]).stop)
@@ -146,6 +156,17 @@ def native_plan(case: Json, expected: Json | tuple[str, str]) -> Json:
     return {"dispatch": True, "basis": decision["basis"], "refusal": None}
 
 
+def check_native_coverage(domain: dict[str, Json]) -> set[str]:
+    positive = {identifier for identifier, entry in domain.items() if entry["dispatch"] and entry["refusal"] is None}
+    missing = (REQUIRED_NATIVE_MODES | {EMPTY, "zip229-upstream-nu7-empty-shielded"}
+               | set(inventory.REQUIRED_READER_POSITIVES)) - positive
+    require(not missing, f"ZIP229 native selection omitted required typed successes: {', '.join(sorted(missing))}")
+    rejected = {identifier for identifier, entry in domain.items() if entry["dispatch"]
+                and entry["refusal"] == _TYPED_READER_REFUSAL}
+    require(rejected == inventory.REQUIRED_READER_REFUSALS.keys(), "ZIP229 typed reader refusal inventory differs")
+    return positive
+
+
 def compare_native(request: Json, observed: Json, expected: Json | tuple[str, str],
                    refusal: tuple[str, str] | None) -> Binding:
     if refusal is None:
@@ -167,7 +188,8 @@ def _rebound(root: Path, context: Json) -> None:
                     f"ZIP229 bound {key} changed: {recorded['path']}")
 
 
-def _prepared(root: Path, output: Path, commands: list[Json], artifacts: list[Json]) -> tuple[list[Json], list[Json]]:
+def _prepared(root: Path, output: Path, commands: list[Json], artifacts: list[Json]
+              ) -> tuple[list[Json], list[Json], list[Json], list[Json]]:
     lake = os.environ.get("ZPOON_LAKE", "lake")
     log, _, _ = run_process(root / "lean", output, "zip229-prepared-source",
                             [lake, "env", "lean", "Tests/Zip229Prepared.lean"], commands, timeout=60)
@@ -182,9 +204,15 @@ def _prepared(root: Path, output: Path, commands: list[Json], artifacts: list[Js
         expected = _PREPARED_REFUSALS.get(row["id"].removeprefix("zip229-prepared-v6-"), "accepted")
         _strict_equal(row, {"id": row["id"], "expected": expected, "outcome": expected, "passed": True},
                       f"{row['id']}.prepared-outcome")
-    commands[-1].update(executions=len(rows), scope=SCOPE)
+    transcripts = [line.removeprefix("ZIP229_PREPARED_USES ") for line in log.splitlines()
+                   if line.startswith("ZIP229_PREPARED_USES ")]
+    require(len(transcripts) == 1, "ZIP229 actual indexed prepared uses did not issue one result set")
+    issued = _strict_load(transcripts[0], "ZIP229_PREPARED_USES")
+    indexed = prepared_observations.compare(issued)
+    controls = prepared_observations.challenge(issued, output, artifacts)
+    commands[-1].update(executions=len(rows) + len(indexed), scope=SCOPE)
     artifacts.extend(commands[-1][stream] for stream in ("stdout", "stderr"))
-    return [row for row in rows if row["id"] in prepared], [row for row in rows if row["id"] in uses]
+    return [row for row in rows if row["id"] in prepared], [row for row in rows if row["id"] in uses], indexed, controls
 
 
 def _counterpath(root: Path, output: Path, backend: Path, row: Json,
@@ -250,9 +278,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
                    for case in blocks})
     applicable = {identifier: entry["dispatch"] for identifier, entry in domain.items()}
     native_ids = {identifier for identifier, dispatch in applicable.items() if dispatch}
-    positive = {identifier for identifier in native_ids if not domain[identifier]["refusal"]}
-    require(REQUIRED_NATIVE_MODES | {EMPTY, "zip229-upstream-nu7-empty-shielded"} <= positive,
-            "ZIP229 native selection omitted a required typed mode/literal")
+    positive = check_native_coverage(domain)
     require({by_id[identifier]["request"]["operation"] for identifier in positive} == {"txid", "authorization", "signature"},
             "ZIP229 missing a native positive operation category")
     require(any(domain[identifier]["refusal"] == ("observer-precondition", "single-output") for identifier in native_ids),
@@ -284,7 +310,12 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             if lane.provider == NATIVE:
                 refusal = domain[identifier]["refusal"]
                 lane.record_comparison(compare_native(request, found, result, refusal))
-                family = "zip229-native-positive" if refusal is None else "zip229-native-refusals"
+                if refusal is None:
+                    family = "zip229-native-positive"
+                elif refusal[0] == "typed-reader":
+                    family = "zip229-native-reader-refusals"
+                else:
+                    family = "zip229-native-refusals"
             else:
                 lane.record_comparison(compare_lean(request, found, result, version=6))
                 if identifier in occurrence.REQUIRED_IDS:
@@ -316,17 +347,20 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     progress.last_established = "independent-comparisons"
     progress.phase = "transport-and-omission-controls"
     poisons = omissions.run(root, output, rows, expected, batches, observations, domain, context,
-                            commands, artifacts, native_comparator=compare_native, rebind=_rebound, scope=SCOPE)
+                            commands, artifacts, native_comparator=compare_native,
+                            native_coverage=check_native_coverage, rebind=_rebound, scope=SCOPE)
     controls = transport.run(root, output, worker, backend, expected["zip229-mode-all"], expected[EMPTY],
                              commands, artifacts, SCOPE)
-    counts["zip229-omission-controls"], counts["zip229-transport"] = len(poisons), len(controls)
+    counts["zip229-transport"] = len(controls)
     counterpath = _counterpath(root, output, backend, by_id[COUNTERPATH], commands, artifacts)
     progress.phase = "compiled-semantic-and-prepared-controls"
     mutations = zip229_mutations.run(root, output, commands, artifacts)
-    prepared, uses = _prepared(root, output, commands, artifacts)
+    prepared, uses, indexed, indexed_poisons = _prepared(root, output, commands, artifacts)
+    poisons.extend(indexed_poisons)
+    counts["zip229-omission-controls"] = len(poisons)
     counts["zip229-version-boundary"] = len(counterpath)
     counts["zip229-semantic-mutations"] = len(mutations)
-    counts["zip229-prepared"], counts["zip229-use-sites"] = len(prepared), len(uses)
+    counts["zip229-prepared"], counts["zip229-use-sites"] = len(prepared), len(uses) + len(indexed)
     progress.phase = "genuine-authorization"
     witnesses = zip229_genuine.run(root, output, arguments.inputs, worker, backend, genuine, commands, artifacts)
     genuine_ids = {f"zip229-genuine-h{height}" for height in (420, 424, 425, 429)}
@@ -334,12 +368,28 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     require(len(witnesses) == len(genuine_ids) and {row["id"] for row in witnesses} == genuine_ids,
             "ZIP229 missing a required original authorization observation")
     counts["zip229-genuine-authorization"] = len(witnesses)
+    locator_path = output / "zip229-genuine-source-locator-result.json"
+    locator_receipt = identity(locator_path)
+    require(locator_receipt in artifacts, "ZIP229 missing the bound Lean genuine source locator result")
+    located = _strict_load(locator_path.read_text(), "ZIP229 genuine source locator result")
+    required_sites = {
+        420: ("ironwood-action-0", "ironwood-binding"),
+        424: ("orchard-action-0", "orchard-action-1", "orchard-binding", "ironwood-action-0", "ironwood-binding"),
+        425: ("sapling-binding",),
+        429: ("sapling-spend-0", "sapling-binding"),
+    }
+    locator_ids = {f"zip229-genuine-h{height}-locator-{role}" for height, roles in required_sites.items() for role in roles}
+    sites = located["evidence"]
+    require(located["status"] == "passed" and len(sites) == len(locator_ids)
+            and {site["id"] for site in sites} == locator_ids, "ZIP229 missing a required actual Lean source locator use")
+    counts["zip229-genuine-source-uses"] = len(sites)
     _rebound(root, context)
     require(set(counts) == FAMILIES and all(value > 0 for value in counts.values()), "mandatory ZIP229 families missing")
     report = output / "zip229-qualification.json"
     _dump(report, {"context": context, "sourceInventory": reviewed, "nativeDomain": domain, "lanes": finished,
                    "comparedRelations": relations, "transportControls": controls, "omissionControls": poisons,
                    "counterpath": counterpath,
-                   "semanticMutations": mutations, "prepared": prepared, "uses": uses, "genuine": witnesses})
+                   "semanticMutations": mutations, "prepared": prepared, "uses": uses,
+                   "preparedIndexedUses": indexed, "genuine": witnesses, "genuineSourceLocator": locator_receipt})
     artifacts.append(identity(report))
     return counts, commands, artifacts

@@ -457,8 +457,14 @@ classification, and refusal boundaries separately from the Lean comparator.
 `v6-zip229-digests` compares the actual Lean construction, every staged
 BLAKE2b-256 preimage and result, and an independent `hashlib` reference from
 original V6 bytes. Native Zebra calls observe final digests in their typed
-domain. A narrower typed reader or a SINGLE guard in the observer is not a
-refusal from the raw grammar or the low-level production signing API.
+domain. Mandatory native-reader rows cover transparent output amounts at
+−1, zero, `MAX_MONEY`, `MAX_MONEY + 1`, and the signed i64 maximum, plus
+fully null coinbase outpoints with valid boundary lengths, too-short or
+overlong scripts, and noncanonical height encoding. The H424 shielded
+suffix splice is also tested with an over-range transparent output. All
+these rows retain raw digest success. Native typed reader refusals and
+observer guards such as an unavailable `SINGLE` output are separate
+observations; neither is a raw-grammar or consensus verdict.
 V5 keeps its original anchor-sensitive effect path; selected V6 does not
 enter the V1–V5 whole-block commitment executor.
 
@@ -470,13 +476,33 @@ comparisons, not relabeled upstream literals. `NU63-DIGEST-001` through
 not independent signing expectations.
 
 Prepared signing checks actual selected and earlier computed DTOs before
-using the ordered resolution vector maintained by preparation. Six separate
-shielded use roles and external transparent Script-request identities are
-bound to original occurrences. The supplied header and unselected suffix
-are not authenticated, and historical parent-output and Script fidelity
-remain external. The genuine fixture lane includes a Sapling spend and the
-retained known-anchor proof-binding negative, not just digest invariance.
+using the ordered resolution vector maintained by preparation. Successful
+public transparent and shielded endpoints conclude the independent V6
+`DigestSpec`, checked context, selected policy and branch. Transparent
+success entails the exact request suffix and legal mode; external Script
+fidelity is only needed to attribute that request to actual Script. Shielded
+success locates the exact original 64-byte field for its pool and use.
+Truthful staged signing composes to the same result under its operational
+limit; preparation computes its DTO hashes through separate interpretations.
 An exact reply echo is association evidence, not proof of hash truth.
+
+The indexed prepared fixture compares actual requests and spans at zero
+and one in Sapling, Orchard and Ironwood; out-of-range and absent-component
+requests must reach the distinct missing-authorization boundary. The
+comparison rejects one-item sources, duplicate items, and substituted
+ordinals, scoped receipts or spans. Three building selector faults and
+a corresponding coupled Ironwood source/executable fault are challenged
+by the unchanged witness. The genuine lane calls the Lean source locator
+on the original occurrences, separately from native proof and signature
+verification. H425 derives its transparent context from H422; H429 has
+no transparent inputs and retains the known-anchor Sapling proof negative.
+Neither establishes full prepared-state provenance for the genuine lane.
+
+The source-field mode theorem fixes the original header and all shielded
+effects, not the full transparent payload. NONE and SINGLE keep their
+sequence commitments when ACP is not set; SINGLE still binds the selected
+output. ACP accepts explicitly transported selected ordinals, not an
+arbitrary change to the selected input or its previous output.
 
 From the project root, use a fresh `$RUN/zip229` and the configured original
 NU6.3 corpus under `$INPUTS/corpora/nu63`:
@@ -493,6 +519,20 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip229" v6-zip229
   --zip229-genuine "${CARGO_TARGET_DIR:-crates/offline-native/target}/release/zip229-genuine-observe" \
   --blake-backend "${CARGO_TARGET_DIR:-target}/release/blake2b256-batch"
 ```
+
+To copy the exact targeted requests, responses, diagnostics, mutation
+artifacts and selected NU6.3 raw inputs for review:
+
+```sh
+python3 -B tools/historical_review_capsule.py export-zip229 "$RUN/zip229" "$CAPSULE" --inputs "$INPUTS"
+python3 -B tools/historical_review_capsule.py verify-zip229 "$RELOCATED_CAPSULE" \
+  --expected-manifest-sha256 "$MANIFEST_SHA256"
+```
+
+Verification checks the relative inventory and original content identities
+without consulting the recorded machine paths. The original receipts and
+diagnostics are copied verbatim; executable identities are recorded, not
+distributed. The capsule is for inspection, not a full native replay kit.
 
 ### Pre-V5 transaction identity and transaction Merkle root
 
