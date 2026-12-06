@@ -1025,13 +1025,33 @@ through computed projection and checked installation from configured
 genesis, using the native receipts for the same occurrences. It requires the
 NU5 same-block spend and forward-spend repair, the pre-Heartwood coin
 spent at configured maturity, the V5 wrong-branch rejection and repair,
-and V6 spends of both V5 and V6 outputs. It also checks the prepared V5/V6
-transparent digests and a V6 Sapling-binding digest with a nonempty
-transparent context against independent digests. The signing request is
-explicit; the gate does not infer that Script emitted it.
+and V6 spends of both V5 and V6 outputs. The selected contract seals the
+history cuts, representation fingerprints, and four signing-use identities.
+The gate checks the required signing calls before launch and the actual
+responses after execution; receipts list the planned and observed IDs.
+An equal count of different uses cannot satisfy the gate. The signing
+requests are explicit; the gate does not infer that Script emitted them.
 
-The complete Lean inventory is compared to original bytes. Native
-comparisons are only production lookups for the tracked keys, not a Zebra
-enumeration; origin version comes from observer tracking and is checked
-against the raw creator. Retained native captures can be used to investigate
-the current mixed route but cannot satisfy the current-native gate.
+The mixed probe's `map-key-v1` snapshot uses `hash`/`index` for the actual
+lookup key and `pointHash`/`pointIndex` for the stored coin's point. The
+comparison requires both to match the original outpoint on every complete
+page. A post-installation fault control relocates or swaps retained coins
+without changing stored records; neither malformed map can pass. The
+shared worker/native snapshot protocol is unchanged. Native comparisons
+are production lookups for the tracked keys, not a Zebra enumeration;
+origin version comes from observer tracking and is checked against the
+raw creator. Retained native captures cannot satisfy the current-native gate.
+
+Separate V5 and V6 structural candidates use genuine installed parents and
+two distinct inputs, one from an earlier candidate transaction. They reach
+the public prepared signing endpoints for input 1 in ALL and ANYONECANPAY
+modes, and for Sapling binding with the complete vector. Changing the
+nonselected entry distinguishes ALL and binding from ANYONECANPAY. A rebuilt
+wrong-index probe must return the independently predicted alternate
+digests without changing preparation. These candidates are not finalized
+or claimed to have valid authorizations.
+
+The bounded active-epoch mutation must still install NU5 H30 with the same
+checked MMR and unrelated state, but lose live UTXOs. The gate requires the
+candidate inventory comparison to reject that alteration. An earlier
+rejection, build error, or missing observation is not a behavioral kill.

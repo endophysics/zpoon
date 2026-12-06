@@ -11,10 +11,11 @@ import sys
 
 from historical_capture import SessionCapture, records, require
 from observations import fresh_pass, identity, source_closure
-from utxo_provenance_evidence import (CASE_FIELDS, EXEC_SCOPE, GENUINE_CASES, REJECTIONS, Corpus,
+from utxo_provenance_evidence import (CASE_FIELDS, EXEC_SCOPE, GENUINE_CASES, KEYED_SCOPE, REJECTIONS, Corpus,
     _check_projection, check_current_projection, check_snapshot, expected_epoch, reconcile_genuine_prefix,
     require_exact, require_rejection_receipts, validate_report)
-from utxo_provenance_reference import Block, NULL, read_original, signing
+from utxo_provenance_reference import Block, NULL, Trace, read_original, signing
+from utxo_provenance_requirements import SCENARIO, inventory, signing_selector
 import zip229_reference as v6
 import zip244_reference as v5
 
@@ -22,12 +23,10 @@ GATE = "history-utxo-provenance"
 TARGET = "historical_utxo_mixed_probe"
 PROFILES = tuple(sorted({case.profile_id for case in GENUINE_CASES.values()}))
 PROVIDER = "tools/utxo_provenance_primitives.py"
-FAMILIES = {"utxo-computed-byte-producer", "utxo-checked-history", "utxo-computed-signing"}
-SIGNING = {
-    "v5-history-consumer": {414: ((2, "transparent"),)},
-    "v6-history-consumer": {425: ((1, "transparent"), (1, "saplingBinding")),
-                           426: ((2, "transparent"),)},
-}
+KEYED_FAMILY = "utxo-keyed-snapshot-controls"
+RESET_FAMILY = "utxo-active-reset-behavioral-kill"
+FAMILIES = {"utxo-computed-byte-producer", "utxo-checked-history", "utxo-computed-signing", KEYED_FAMILY,
+            RESET_FAMILY, "utxo-provenance-structural-signing", "utxo-provenance-structural-wrong-index"}
 
 
 def _wire(value: object) -> bytes:
@@ -91,8 +90,8 @@ def _digest_nodes(node: dict, table: dict) -> None:
         _digest_nodes(child, table)
 
 
-def _signing_request(corpus: Corpus, height: int, ordinal: int, target: str) -> tuple[dict, dict]:
-    trace = corpus.trace
+def signing_fixture(trace: Trace, height: int, ordinal: int, target: str, *, input_index: int | None,
+                    hash_type: int | None) -> tuple[dict, dict]:
     block = trace.blocks[height]
     selected = block.transactions[ordinal]
     legacy, modern = {}, {}
@@ -108,7 +107,6 @@ def _signing_request(corpus: Corpus, height: int, ordinal: int, target: str) -> 
             legacy[original.hex()] = first.hex()
             legacy[first.hex()] = sha256(first).hexdigest()
     transparent = target == "transparent"
-    input_index, hash_type = (0, 1) if transparent else (None, None)
     expected = signing(trace, height, ordinal, target="transparent" if transparent else "shielded",
                        input_index=input_index, hash_type=hash_type)
     reader = v5 if selected.format == "v5" else v6
@@ -127,6 +125,38 @@ def _signing_request(corpus: Corpus, height: int, ordinal: int, target: str) -> 
     result = coords | {"previousOutputs": expected["request"]["previousOutputs"], "digest": expected["digest"],
                        "authorizationSpan": span}
     return fixture, result
+
+
+def _freeze_signing(corpus: Corpus, uses: list[dict]) -> tuple[dict, dict]:
+    requests, digests = {}, {}
+    trace = corpus.trace
+    for spec in uses:
+        height, ordinal = spec["height"], spec["ordinal"]
+        block = trace.blocks[height]
+        tx = block.transactions[ordinal]
+        label = spec["id"]
+        require_exact([block.raw_sha256, tx.txid, tx.format],
+                      [spec["rawSha256"], spec["transactionId"], spec["format"]], label + "/original occurrence")
+        require_exact([[*coin.origin[:2], coin.origin[3], coin.origin_version]
+                       for coin in trace.contexts[height, ordinal]], spec["origins"], label + "/ordered creators")
+        fixture, digest = signing_fixture(trace, height, ordinal, spec["target"],
+                                          input_index=spec["inputIndex"], hash_type=spec["hashType"])
+        require_exact(digest["authorizationSpan"], spec["authorizationSpan"], label + "/authorization span")
+        requests.setdefault(height, []).append(fixture)
+        digests.setdefault(height, []).append(digest)
+    return requests, digests
+
+
+def _consumer_ids(actual: list[dict], required: list[dict], label: str) -> list[str]:
+    require_exact([signing_selector(row) for row in actual], [signing_selector(row) for row in required],
+                  label + "/required consumer identities")
+    return [row["id"] for row in required]
+
+
+def _observe_consumers(actual: list[dict], required: list[dict], expected: list[dict], label: str) -> list[str]:
+    ids = _consumer_ids(actual, required, label)
+    require_exact(actual, expected, label + "/actual prepared digest and vector")
+    return ids
 
 
 def _block_observation(original: Block, height: int, projection: dict, label: str) -> dict:
@@ -175,11 +205,10 @@ class _Step:
     block: Block
     height: int
     rounds: list[dict]
-    signatures: list[dict]
     rejection: dict | None = None
 
 
-def _plan(corpus: Corpus, frozen: dict, path: Path, case_id: str) -> list[_Step]:
+def _plan(corpus: Corpus, frozen: dict, path: Path, case_id: str, signing_requests: dict) -> list[_Step]:
     capture = SessionCapture.at(path, "primary-lean")
     case = GENUINE_CASES[case_id]
     candidate = frozen["candidate"]
@@ -193,22 +222,39 @@ def _plan(corpus: Corpus, frozen: dict, path: Path, case_id: str) -> list[_Step]
             stage, code = REJECTIONS[name]
             request = {"kind": "block", "raw": raw.raw.hex(), "receivedAt": prior["request"]["receivedAt"],
                        "finalize": prior.get("finalize"), "snapshot": True, "signing": []}
-            plan.append(_Step(name, request, raw, height, [], [],
-                              {"stage": stage, "code": code}))
+            plan.append(_Step(name, request, raw, height, [], {"stage": stage, "code": code}))
         command = _archive_request(capture, accepted["requestSequence"])
         selected = height in case.snapshots
         if height == 0:
             frame = {"kind": "genesis", "raw": block.raw.hex(), "initialize": command, "snapshot": selected}
-            plan.append(_Step("H0", frame, block, height, [], []))
+            plan.append(_Step("H0", frame, block, height, []))
             continue
         prepare = _archive_request(capture, accepted["prepareSequence"])
-        uses = [_signing_request(corpus, height, ordinal, target)
-                for ordinal, target in SIGNING.get(case_id, {}).get(height, ())]
         frame = {"kind": "block", "raw": block.raw.hex(), "receivedAt": prepare["receivedAt"],
-                 "finalize": command, "snapshot": selected, "signing": [request for request, _ in uses]}
-        plan.append(_Step(f"H{height}", frame, block, height,
-                          accepted["response"]["historyStage"]["rounds"], [digest for _, digest in uses]))
+                 "finalize": command, "snapshot": selected, "signing": signing_requests.get(height, [])}
+        plan.append(_Step(f"H{height}", frame, block, height, accepted["response"]["historyStage"]["rounds"]))
     return plan
+
+
+def _validate_plan(history: dict, plan: list[_Step], uses: list[dict]) -> list[str]:
+    """Freeze topology and exact selectors before submitting any request for this case."""
+    required = []
+    rejection = history["rejection"]
+    for height in range(history["through"] + 1):
+        if rejection is not None and height == rejection["height"]:
+            required.append([rejection["id"], height, "block", True, {key: rejection[key] for key in ("stage", "code")}])
+        required.append([f"H{height}", height, "block" if height else "genesis", height in history["snapshots"], None])
+    require_exact([[step.label, step.height, step.request["kind"], step.request["snapshot"], step.rejection] for step in plan],
+                  required, history["profile"] + "/required history steps")
+    observed = []
+    for step in plan:
+        label = f"{history['profile']}/{step.label}"
+        required_here = [row for row in uses if row["height"] == step.height] if step.rejection is None else []
+        observed.extend(_consumer_ids(step.request.get("signing", []), required_here, label))
+        if required_here:
+            raw = sha256(bytes.fromhex(step.request["raw"])).hexdigest()
+            require(all(row["rawSha256"] == raw for row in required_here), label + "/planned original occurrence")
+    return observed
 
 
 def _state(state: dict, corpus: Corpus, height: int, label: str) -> None:
@@ -217,10 +263,12 @@ def _state(state: dict, corpus: Corpus, height: int, label: str) -> None:
                    "profileSha256": corpus.profile_sha256}, label)
 
 
-def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict]) -> dict:
+def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict], *, uses: list[dict] = (),
+             digests: dict | None = None) -> dict:
     require(len(observations) == len(plan), "computed route omitted or duplicated a planned occurrence")
     before, jobs = None, set()
     accepted, snapshots, snapshot_frames, refusals, consumers = [], {}, {}, {}, {}
+    consumer_ids = []
     for step, response in zip(plan, observations, strict=True):
         label = f"{corpus.profile_id}/{step.label}"
         require_exact(response["before"], before, label + "/actual retained parent")
@@ -253,7 +301,7 @@ def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict]) -> dic
         accepted.append(projected)
         if step.request["snapshot"]:
             snapshot_frames[step.height] = response["snapshot"]
-            snapshots[step.height] = check_snapshot(response["snapshot"], corpus, step.height)
+            snapshots[step.height] = check_snapshot(response["snapshot"], corpus, step.height, keyed=True)
         else:
             require_exact(response["snapshot"], None, label + "/snapshot scope")
         contexts = [_vector(corpus.trace.contexts[step.height, ordinal])
@@ -262,14 +310,19 @@ def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict]) -> dic
         receipts = step.request["finalize"]["receipts"] if step.height else None
         require_exact(response["jobs"], [row["job"] for row in receipts] if receipts is not None else None,
                       label + "/actual native job association")
-        require_exact(response["signing"], step.signatures, label + "/actual prepared digest and vector")
-        for digest in response["signing"]:
+        required_here = [row for row in uses if row["height"] == step.height]
+        consumer_ids.extend(_observe_consumers(response["signing"], required_here, (digests or {}).get(step.height, []), label))
+        for use, digest in zip(required_here, response["signing"], strict=True):
+            transaction = projected["transactions"][digest["ordinal"]]
+            require_exact([projected["block"]["rawSha256"], transaction["transactionId"], transaction["format"]],
+                          [use["rawSha256"], use["transactionId"], use["format"]], use["id"] + "/computed occurrence")
             require_exact(digest["previousOutputs"], contexts[digest["ordinal"]], label + "/one digest context")
-        if step.signatures:
+        if required_here:
             consumers[step.height] = response["signing"]
     projection = {"stage": "computed-original-byte-projection", "profile": corpus.profile, "occurrences": accepted}
     check_current_projection(corpus, projection)
-    return {"projection": projection, "snapshots": snapshots, "refusals": refusals, "consumers": consumers}
+    return {"projection": projection, "snapshots": snapshots, "refusals": refusals, "consumers": consumers,
+            "consumerIds": consumer_ids}
 
 
 def _representation_cases(root: Path) -> list[tuple[str, Block]]:
@@ -284,6 +337,11 @@ def _representation_cases(root: Path) -> list[tuple[str, Block]]:
     repeated, = [case["request"] for case in fixtures["mixed_block_cases"].cases() if case["id"] == "mixed-count-8-repeated-v5"]
     raws["mixed-repeated-ordinals"] = bytes.fromhex(repeated["sourceHex"])[repeated["start"]:repeated["limit"]]
     return [(label, read_original(raw)) for label, raw in raws.items()]
+
+
+def _validate_representations(cases: list[tuple[str, Block]], required: dict) -> None:
+    require(len(cases) == len(required), "required representation identities")
+    require_exact({label: block.raw_sha256 for label, block in cases}, required, "required representation identities")
 
 
 def _case_evidence(case_id: str, prior: dict, projection: dict, snapshots: dict, consumers: dict, refusals: dict,
@@ -313,9 +371,18 @@ def _case_evidence(case_id: str, prior: dict, projection: dict, snapshots: dict,
     return result | modern
 
 
-def collect(root: Path, output: Path, probe: Path, runtimes: dict, *, source: str, contract: str,
+def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: dict, *, source: str, contract: str,
             observations: list[dict] | None = None) -> tuple[dict, list, list]:
     from qualification import run_process
+    import utxo_provenance_keyed_controls as keyed
+    import utxo_provenance_reset as reset
+    import utxo_provenance_structural as structural
+
+    required_histories = obligations["histories"]
+    require_exact(sorted(GENUINE_CASES), sorted(required_histories), "required configured history identities")
+    require_exact(sorted(CASE_FIELDS["execution"]), sorted(required_histories), "required history report identities")
+    for case_id, case in GENUINE_CASES.items():
+        require_exact(case.profile_id, required_histories[case_id]["profile"], case_id + "/required profile")
 
     def captured() -> list[dict]:
         return [item for name in PROFILES for item in capture_inputs(runtimes[name], name)]
@@ -327,17 +394,26 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, *, source: st
     env = {**os.environ, "LEAN_ABORT_ON_PANIC": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     cases, artifacts = [], []
 
-    def launch(label: str, requests: list[dict]) -> list[dict]:
+    def launch(label: str, requests: list[dict], *, counted: bool = True) -> list[dict]:
         wire = output / f"{label}.requests.jsonl"
         with wire.open("xb") as stream:
             for row in requests:
                 stream.write(_wire(row))
-        _, stdout, _ = run_process(root, output, label, command, cases, stdin=wire, timeout=60, env=env)
+        process = []
+        _, stdout, _ = run_process(root, output, label, command, process, stdin=wire, timeout=60, env=env)
+        if counted:
+            cases.extend(process)
+        else:
+            invocation = output / f"{label}.invocation.json"
+            invocation.write_bytes(_wire(process[0]))
+            artifacts.append(identity(invocation))
         require(not (output / f"{label}.stderr.log").read_bytes(), label + ": unexpected probe diagnostics")
         artifacts.append(identity(wire))
         return records(Path(stdout).read_bytes())
 
     representations = _representation_cases(root)
+    required_producers = obligations["representations"]
+    _validate_representations(representations, required_producers)
     produced = launch("representations", [{"kind": "projection", "raw": block.raw.hex()} for _, block in representations])
     require(len(produced) == len(representations), "required representation producer omitted")
     for frame, (label, original) in zip(produced, representations, strict=True):
@@ -345,36 +421,66 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, *, source: st
         seen = _block_observation(original, 1, frame["projection"], label)
         require_exact(seen["transactions"], [tx.record(i) for i, tx in enumerate(original.transactions)], label)
         require_exact([frame[field] for field in ("before", "after", "snapshot")], [None, None, None], label)
+    require_exact({label: frame["projection"]["block"]["rawSha256"]
+                   for (label, _), frame in zip(representations, produced, strict=True)},
+                  required_producers, "observed representation identities")
     cases[-1].update(executions=len(representations), scope="computed V1–V6 representation only",
                      passedCases=[label for label, _ in representations])
 
-    profiles, committed, frozen_cases = {}, [], {}
+    profiles, committed, frozen_cases, case_data, signing_ledger = {}, [], {}, {}, {}
     for case_id, case in GENUINE_CASES.items():
         path = runtimes[case.profile_id]
         prior = reconcile_genuine_prefix(path, root / "profiles" / f"{case.profile_id}.json", case_id)
         corpus = prior["corpus"]
         profiles[case.profile_id] = corpus.profile_sha256
-        plan = _plan(corpus, prior, path, case_id)
+        uses = obligations["consumers"].get(case_id, [])
+        signing_requests, digests = _freeze_signing(corpus, uses)
+        plan = _plan(corpus, prior, path, case_id, signing_requests)
+        planned_ids = _validate_plan(required_histories[case_id], plan, uses)
+        if case_id in ("same-block-and-repair", "v5-history-consumer", "v6-history-consumer"):
+            case_data[case_id] = (corpus, plan)
         native_control = _native_rejection(path, corpus, case.control) if case.control else None
         frozen_projection = {"stage": "computed-original-byte-projection", "profile": corpus.profile,
             "occurrences": [{"block": block.record(h), "transactions": [tx.record(i) for i, tx in enumerate(block.transactions)]}
                             for h, block in enumerate(corpus.trace.blocks)]}
         expected = _case_evidence(case_id, prior, frozen_projection,
-            {height: entry["observation"] for height, entry in prior["candidate"]["snapshots"].items()},
-            {step.height: step.signatures for step in plan if step.signatures},
+            # Archive observations provide page boundaries and independently
+            # checked source fields, not evidence about the current map keys.
+            {height: entry["observation"] | {"scope": KEYED_SCOPE}
+             for height, entry in prior["candidate"]["snapshots"].items()}, digests,
             {step.label: {"case": step.label, **step.rejection, "block": step.block.record(step.height)}
              for step in plan if step.rejection is not None}, native_control)
         frozen_cases[case_id] = expected
         expected_path = output / f"{case_id}.source-expectation.json"
         expected_path.write_bytes(_wire(expected))
         artifacts.append(identity(expected_path))
-        observed = _observe(corpus, plan, launch(case_id, [step.request for step in plan]))
+        observed = _observe(corpus, plan, launch(case_id, [step.request for step in plan]), uses=uses, digests=digests)
+        observed_ids = observed["consumerIds"]
+        require_exact(observed_ids, planned_ids, case_id + "/planned and observed consumer identities")
+        signing_ledger[case_id] = {"profile": corpus.profile, "required": uses, "planned": planned_ids, "observed": observed_ids}
         evidence = _case_evidence(case_id, prior, observed["projection"], observed["snapshots"],
                                   observed["consumers"], observed["refusals"], native_control)
-        sigs = sum(len(rows) for rows in observed["consumers"].values())
+        sigs = len(observed_ids)
         cases[-1].update(executions=1 + sigs, id=case_id, checkedOccurrences=len(observed["projection"]["occurrences"]),
-                         preparedConsumers=sigs, nativeScope=prior["native"]["scope"], scope=EXEC_SCOPE)
+                         preparedConsumers=sigs, plannedConsumerIds=planned_ids, observedConsumerIds=observed_ids,
+                         nativeScope=prior["native"]["scope"], scope=EXEC_SCOPE)
         committed.append({"id": case_id, "scope": CASE_FIELDS["execution"][case_id][0], "evidence": evidence})
+
+    corpus, plan = case_data["same-block-and-repair"]
+    keyed_result = keyed.run_controls(corpus, plan, launch)
+    require_exact(tuple(row["id"] for row in keyed_result["cases"]), keyed.CASE_IDS, "keyed snapshot control identities")
+    cases[-1].update(executions=len(keyed_result["cases"]), **keyed_result)
+    mutation, mutation_artifacts = reset.run_reset(root, output, probe, root / PROVIDER, corpus, plan)
+    cases.append(mutation)
+    artifacts.extend(mutation_artifacts)
+    prepared_families, prepared_cases, prepared_artifacts = structural.run(root, output, probe, case_data,
+        lambda label, requests: launch(label, requests, counted=False), signing_fixture)
+    cases.extend(prepared_cases)
+    artifacts.extend(prepared_artifacts)
+
+    ledger_path = output / "required-consumers.json"
+    ledger_path.write_bytes(_wire(signing_ledger))
+    artifacts.append(identity(ledger_path))
     report = {"schemaVersion": 1, "family": "history-utxo-provenance", "lane": "execution", "sourceSha256": source,
               "contractSha256": contract, "profiles": profiles, "cases": committed}
     validate_report(report, lane="execution", source=source, contract=contract, profiles=profiles, expected_cases=frozen_cases)
@@ -391,15 +497,18 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, *, source: st
             "source, probe or native capture changed during qualification")
     artifacts.extend((identity(report_path), identity(freeze)))
     return {"utxo-computed-byte-producer": len(representations), "utxo-checked-history": len(committed),
-            "utxo-computed-signing": sum(row.get("preparedConsumers", 0) for row in cases)}, cases, artifacts
+            "utxo-computed-signing": sum(len(row["observed"]) for row in signing_ledger.values()),
+            KEYED_FAMILY: len(keyed_result["cases"]), RESET_FAMILY: mutation["executions"], **prepared_families}, cases, artifacts
 
 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     from integrity import read_contract
 
     source = source_closure(root)
-    contract = read_contract(root / "requirements/current-contract.json")["digest"]
+    selected = read_contract(root / "requirements/current-contract.json")
+    contract = selected["digest"]
+    required, = [row for row in selected["requirements"]["scenarios"] if row["id"] == SCENARIO]
     runtimes, observations = _current_authority(arguments.native_observation, source=source, contract=contract,
                                                  toolchains=json.loads(arguments.toolchains))
-    return collect(root, output, arguments.utxo_mixed_probe, runtimes, source=source, contract=contract,
-                   observations=observations)
+    return collect(root, output, arguments.utxo_mixed_probe, runtimes, inventory(required), source=source,
+                   contract=contract, observations=observations)

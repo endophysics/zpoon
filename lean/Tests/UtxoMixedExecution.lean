@@ -71,11 +71,32 @@ private def stateJson (state : State) : Json := Json.mkObj [
   ("height", toJson state.height), ("tip", toJson state.tip.displayHex),
   ("profileSha256", toJson state.profile.profileSha256)]
 
-private def snapshotJson (state : State) : Json := Id.run do
+/-- Keep the worker's framing and pagination, but report both halves of the
+UTXO map relation in mixed observations. The worker ABI is unchanged. -/
+private def snapshotJson (state : State) : IO Json := do
   let mut cursor := Protocol.snapshotCursor state
   let mut frames := #[]
   while true do
     let some (frame, next) := Protocol.nextSnapshotFrame cursor | break
+    let frame ← match cursor.phase with
+      | .starting => do
+        let fields ← IO.ofExcept frame.getObj?
+        pure (Json.obj (fields.insert "utxoKeyEncoding" (toJson "map-key-v1")))
+      | .component .utxos offset _ => do
+        let fields ← IO.ofExcept frame.getObj?
+        let page ← IO.ofExcept (frame.getObjVal? "entries" >>= Json.getArr?)
+        let mut entries := Array.emptyWithCapacity page.size
+        for i in [:page.size] do
+          let some (key, coin) := state.utxos.entryAtIdx? (offset + i) |
+            throw (IO.userError "missing UTXO map entry in snapshot page")
+          entries := entries.push (Json.mkObj [
+            ("hash", toJson key.hash.displayHex), ("index", toJson key.index.toNat),
+            ("pointHash", toJson coin.point.hash.displayHex), ("pointIndex", toJson coin.point.index.toNat),
+            ("value", toJson coin.output.value), ("scriptPubKey", toJson (encodeHex coin.output.scriptPubKey)),
+            ("originHeight", toJson coin.originHeight), ("coinbase", toJson coin.coinbase),
+            ("originVersion", toJson coin.originVersion)])
+        pure (Json.obj (fields.insert "entries" (.arr entries)))
+      | _ => pure frame
     frames := frames.push frame
     cursor := next
   return .arr frames
@@ -103,6 +124,33 @@ private def outputJson (output : Output) : Json := Json.mkObj [
 private def outputsJson (outputs : List Output) : Json := toJson (outputs.map outputJson)
 
 private def member (row : Json) (name : String) : IO Json := IO.ofExcept (row.getObjVal? name)
+
+private def controlPoint (row : Json) : Except String OutPoint := do
+  let text ← (← row.getObjVal? "hash").getStr?
+  let some hash := Hash32.ofDisplayHex text | throw "expected a lowercase display hash"
+  let index ← (← row.getObjVal? "index").getNat?
+  unless index < UInt32.size do throw "outpoint index exceeds UInt32"
+  pure ⟨hash, UInt32.ofNat index⟩
+
+/-- Fault injection at the observation boundary only. Fetch all values from
+the installed map, then erase every source before inserting any destination
+so that swaps cannot overwrite a value still needed by another move. -/
+private def snapshotKeyControl (state : State) (row : Json) : IO Json := do
+  let moves ← IO.ofExcept ((← member row "moves").getArr?.bind fun rows =>
+    rows.mapM fun move => do
+      let source ← controlPoint (← move.getObjVal? "from")
+      let dest ← controlPoint (← move.getObjVal? "to")
+      let some coin := state.utxos[source]? | throw "snapshot move source is absent"
+      pure (source, dest, coin))
+  let mut utxos := state.utxos
+  for (source, _, _) in moves do
+    unless utxos.contains source do throw (IO.userError "duplicate snapshot move source")
+    utxos := utxos.erase source
+  for (_, dest, coin) in moves do
+    if utxos.contains dest then throw (IO.userError "occupied snapshot move destination")
+    utxos := utxos.insert dest coin
+  return Json.mkObj [("outcome", toJson "snapshot-key-control"),
+    ("snapshot", ← snapshotJson { state with utxos }), ("state", stateJson state)]
 
 private def protocolResult (result : Protocol.Decode α) : IO α :=
   IO.ofExcept (result.mapError fun (.malformed reason) => reason)
@@ -294,21 +342,28 @@ private def observe (provider : Provider) (before : Option State) (job : Nat) (r
       if kind == "projection" then
         return { outcome := "projected", after := before, projection := some computed.projection }
       initializeGenesis (← member row "initialize") computed.projection
-  | "block" =>
-    let some state := before | throw (IO.userError "block requires initialized actor state")
+  | "block" | "prepare" =>
+    let some state := before | throw (IO.userError s!"{kind} requires initialized actor state")
     let receivedAt ← IO.ofExcept ((← member row "receivedAt").getNat?)
     match ← MixedBlockValidation.prepareExactM sha blake job state cursor receivedAt with
     | .error error => return rejected before "prepare" (validationCode error)
     | .ok scope =>
-      let finalize ← member row "finalize"
-      if finalize == .null then throw (IO.userError "prepare-only negative unexpectedly prepared")
-      let receipts : List Receipt ← protocolResult (Protocol.decodeFinalizeFrame finalize.compress)
+      let receipts : List Receipt ← if kind == "block" then do
+        let finalize ← member row "finalize"
+        if finalize == .null then throw (IO.userError "prepare-only negative unexpectedly prepared")
+        protocolResult (Protocol.decodeFinalizeFrame finalize.compress)
+      else pure []
       let jobs ← jobsJson scope.prepared
       let signing ← IO.ofExcept ((← member row "signing").getArr?)
       unless signing.isEmpty do
         unless (← IO.getEnv "LEAN_ABORT_ON_PANIC") = some "1" do
           throw (IO.userError "configure LEAN_ABORT_ON_PANIC=1 for finite signing interpretations")
       let signing ← IO.ofExcept (signing.mapM (signingRow scope receivedAt))
+      -- A structural witness only: no finishM, receipt, or native acceptance.
+      if kind == "prepare" then
+        return {
+          outcome := "prepared", after := before, projection := some scope.commitments.projection,
+          signing, contexts := some scope.prepared.scriptContexts, jobs }
       let trace ← IO.mkRef #[]
       let verdict ← MixedBlockValidation.finishM blake (historyExchange provider trace) job scope receipts
       let historyTrace ← trace.get
@@ -324,11 +379,15 @@ private def observe (provider : Provider) (before : Option State) (job : Nat) (r
           historyTrace, signing, contexts := some accepted.prepared.scriptContexts, jobs }
   | _ => throw (IO.userError s!"unknown observation kind: {kind}")
 
-private def response (before : Option State) (snapshot : Bool) (observation : Observation) : Json := Json.mkObj [
+private def response (before : Option State) (snapshot : Bool) (observation : Observation) : IO Json := do
+  let snapshot ← match snapshot, observation.after with
+    | true, some state => snapshotJson state
+    | _, _ => pure .null
+  return Json.mkObj [
   ("outcome", toJson observation.outcome), ("before", (before.map stateJson).getD .null),
   ("after", (observation.after.map stateJson).getD .null),
   ("projection", (observation.projection.map projectionJson).getD .null),
-  ("snapshot", (if snapshot then observation.after.map snapshotJson else none).getD .null),
+  ("snapshot", snapshot),
   ("historyTrace", .arr observation.historyTrace), ("signing", .arr observation.signing),
   ("contexts", (observation.contexts.map (toJson ∘ List.map outputsJson)).getD .null),
   ("jobs", observation.jobs),
@@ -342,11 +401,17 @@ private def serve (provider : Provider) : IO Unit := do
   while true do
     let some line ← IO.ofExcept (← input.readFrame) | break
     let row ← IO.ofExcept (Json.parse line)
+    if (row.getObjVal? "kind").toOption == some (toJson "snapshot-key-control") then
+      let some installed := state | throw (IO.userError "snapshot-key-control requires initialized actor state")
+      let result ← snapshotKeyControl installed row
+      out.putStrLn result.compress
+      out.flush
+      continue
     let snapshot ← match row.getObjVal? "snapshot" with
       | .ok value => IO.ofExcept value.getBool?
       | .error _ => pure false
     let result ← observe provider state job row
-    out.putStrLn (response state snapshot result).compress
+    out.putStrLn (← response state snapshot result).compress
     out.flush
     state := result.after
     job := job + 1

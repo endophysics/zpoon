@@ -295,6 +295,13 @@ def snapshot_frames(corpus, height, inventory, epoch):
     return frames
 
 
+def keyed_snapshot_frames(corpus, height, inventory, epoch):
+    rows = [row | {"pointHash": row["hash"], "pointIndex": row["index"]} for row in inventory]
+    frames = snapshot_frames(corpus, height, rows, epoch)
+    frames[0]["utxoKeyEncoding"] = "map-key-v1"
+    return frames
+
+
 def fixture_inventory(trace):
     mint = trace.blocks[1].transactions[0].txid
     cb, _, spend = (tx.txid for tx in trace.blocks[2].transactions)
@@ -313,7 +320,7 @@ class ObservationControls(unittest.TestCase):
     def test_exact_snapshot_and_native_scope(self):
         candidate = evidence.check_snapshot(self.frames, self.corpus, 2)
         native = evidence.check_snapshot(self.frames, self.corpus, 2, native=True)
-        self.assertEqual(candidate["scope"], "lean-complete-inventory")
+        self.assertEqual(candidate["scope"], "lean-coin-records")
         self.assertEqual(native["scope"], "native-tracked-key-lookups")
         self.assertEqual(candidate["state"]["inventory"], sorted(self.inventory, key=lambda row: (row["hash"], row["index"])))
         self.assertGreater(len(candidate["state"]["keyUniverse"]), len(self.inventory))
@@ -323,6 +330,43 @@ class ObservationControls(unittest.TestCase):
             self.trace.blocks[0].transactions[0].txid, 0, 0, "", 0, True, 1)], None)
         with self.assertRaisesRegex(ValueError, "UTXO count"):
             evidence.check_snapshot(stale_genesis, self.corpus, 0)
+
+    def test_keyed_snapshot_requires_encoding_even_at_genesis(self):
+        for height, inventory, epoch in ((0, [], None), (2, self.inventory, self.epoch)):
+            with self.subTest(height=height):
+                old = snapshot_frames(self.corpus, height, inventory, epoch)
+                frames = keyed_snapshot_frames(self.corpus, height, inventory, epoch)
+                report = evidence.check_snapshot(frames, self.corpus, height, keyed=True)
+                self.assertEqual(report["scope"], evidence.KEYED_SCOPE)
+                self.assertEqual(report["state"]["inventory"], sorted(
+                    inventory, key=lambda row: (row["hash"], row["index"])))
+                for invalid in (old, [frames[0] | {"utxoKeyEncoding": "map-key-v2"}, *frames[1:]]):
+                    with self.assertRaisesRegex(ValueError, "utxoKeyEncoding"):
+                        evidence.check_snapshot(invalid, self.corpus, height, keyed=True)
+                with self.assertRaisesRegex(ValueError, "utxoKeyEncoding"):
+                    evidence.check_snapshot(frames, self.corpus, height, native=True)
+                with self.assertRaisesRegex(ValueError, "native.*keyed"):
+                    evidence.check_snapshot(frames, self.corpus, height, native=True, keyed=True)
+
+    def test_keyed_snapshot_distinguishes_relocations_and_swaps(self):
+        for mutation, reason in (("relocated", "extra, stale or duplicate coin"),
+                                 ("swapped", "/pointHash"), ("wrong point index", "/pointIndex"),
+                                 ("missing pointHash", "fields missing.*pointHash"),
+                                 ("missing pointIndex", "fields missing.*pointIndex")):
+            with self.subTest(mutation=mutation):
+                frames = keyed_snapshot_frames(self.corpus, 2, self.inventory, self.epoch)
+                rows = next(frame["entries"] for frame in frames if frame.get("component") == "utxos")
+                if mutation == "relocated":
+                    rows[0]["hash"] = "ff" * 32
+                elif mutation == "swapped":
+                    for field in ("hash", "index"):
+                        rows[0][field], rows[1][field] = rows[1][field], rows[0][field]
+                elif mutation == "wrong point index":
+                    rows[0]["pointIndex"] += 1
+                else:
+                    del rows[0][mutation.split()[1]]
+                with self.assertRaisesRegex(ValueError, reason):
+                    evidence.check_snapshot(frames, self.corpus, 2, keyed=True)
 
     def test_correct_key_changed_or_missing_fields(self):
         for field, altered in (("value", 999), ("scriptPubKey", "52"), ("originHeight", 2),
@@ -376,6 +420,14 @@ class ObservationControls(unittest.TestCase):
                                 (frames[:first] + [frames[second], frames[first], *frames[second+1:]], "out-of-sequence")):
             with self.assertRaisesRegex(ValueError, reason):
                 evidence.check_snapshot(invalid, corpus, 1)
+        keyed = keyed_snapshot_frames(corpus, 1, inventory, None)
+        report = evidence.check_snapshot(keyed, corpus, 1, keyed=True)
+        self.assertEqual(report["state"]["inventory"], inventory)
+        self.assertEqual(report["pageIds"], observed["pageIds"])
+        # A map-key duplicate on page two cannot hide behind intact pages/counts.
+        keyed[second]["entries"][0]["index"] = 0
+        with self.assertRaisesRegex(ValueError, "duplicate coin"):
+            evidence.check_snapshot(keyed, corpus, 1, keyed=True)
 
     def test_header_window_is_bounded_but_original_prefix_is_complete(self):
         chain = model(*(component_block(h, component_tx(h + 100, (reference.NULL,))) for h in range(1, 115)))

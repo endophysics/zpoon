@@ -190,7 +190,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     from qualification import identity, require, run_process, run_unittest_controls
 
     families, cases, artifacts = run_unittest_controls(root, output, gate=GATE,
-        tests=("utxo_provenance_controls.py",), family="utxo-evidence-controls")
+        tests=("utxo_provenance_controls.py", "utxo_provenance_inventory_controls.py"), family="utxo-evidence-controls")
     lake = os.environ.get("ZPOON_LAKE", "lake")
     run_process(root / "lean", output, "source-countermodels",
                 [lake, "build", "Tests.UtxoProvenanceSource"], cases, timeout=30)

@@ -202,6 +202,19 @@ def render_docs(model: dict, report: Path | None) -> str:
                 if all(type(counts.get(name)) is int and counts[name] > 0 for name in case["required_families"]):
                     result = "; ".join(f"{name}: {counts[name]}" for name in case["required_families"])
         lines.append(f"| `{case['id']}` | {profile or 'not selected'} | {result} |")
+    for case in model["scenarios"]:
+        provenance = case.get("provenance_cases")
+        if provenance is None:
+            continue
+        lines += ["", "### Required original-history signing uses", "",
+                  "| Consumer | Profile | Height | Transaction ordinal | Selector |",
+                  "|---|---|---:|---:|---|"]
+        for name, uses in provenance["consumers"].items():
+            for use in uses:
+                selector = (f"transparent input {use['inputIndex']}, `0x{use['hashType']:02x}`"
+                            if use["target"] == "transparent" else "Sapling binding")
+                lines.append(f"| `{use['id']}` | `{provenance['histories'][name]['profile']}` | "
+                             f"{use['height']} | {use['ordinal']} | {use['format'].upper()} {selector} |")
     replay = [row for row in statuses.values() if row.get("workload") == "historical-replay" and
               fresh_pass(row, contract=digest, source=source, toolchains=version)]
     if replay:

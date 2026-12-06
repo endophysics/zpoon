@@ -50,6 +50,7 @@ CATALOG_TESTS = (
     "offline_config_regressions.py",
     "adversarial_controls.py",
     "review_capsule_controls.py",
+    "utxo_provenance_inventory_controls.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -271,12 +272,24 @@ MANDATORY_CASES = {
         "test_input_cut_refusals_and_configured_maturity",
         "test_permuted_inputs_are_not_inferred_from_net_inventory",
         "test_exact_snapshot_and_native_scope",
+        "test_keyed_snapshot_requires_encoding_even_at_genesis",
+        "test_keyed_snapshot_distinguishes_relocations_and_swaps",
         "test_correct_key_changed_or_missing_fields",
         "test_same_length_and_tip_do_not_bind_alternate_parent",
         "test_missing_and_duplicate_pages_on_a_real_second_boundary",
         "test_header_window_is_bounded_but_original_prefix_is_complete",
         "test_native_rejection_must_end_at_the_targeted_job",
         "test_execution_report_rejects_omitted_and_substituted_evidence",
+    },
+    "utxo_provenance_inventory_controls.py": {
+        "test_exact_reviewed_consumer_ids_and_coordinates",
+        "test_plan_rejects_all_v6_consumers_omitted",
+        "test_plan_rejects_only_shielded_consumer_omitted",
+        "test_plan_rejects_same_count_duplicate_transparent",
+        "test_plan_rejects_wrong_original_occurrence",
+        "test_collection_rejects_missing_actual_observation",
+        "test_plan_rejects_missing_snapshot_or_competing_candidate",
+        "test_representation_domains_reject_omission_and_substitution",
     },
     "adversarial_controls.py": {
         "test_same_verdict_does_not_hide_changed_decoded_input",

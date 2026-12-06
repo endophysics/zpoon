@@ -8751,9 +8751,38 @@
     {
       "id": "scenario:history-utxo-provenance-execution", "owner": "Zcash.Validation.Historical.UtxoProvenance", "mode": "control",
       "gate": "history-utxo-provenance", "domains": ["transparent","validation","encoding","historical"], "upgrades": ["all"],
-      "required_families": ["utxo-computed-byte-producer","utxo-checked-history","utxo-computed-signing"],
-      "expected": "Require exact current V1–V6 computed projection and checked installation from configured genesis, with complete Lean inventory, current pinned native tracked-key lookups, same-block spend, unchanged rejected competitors, epoch retention and maturity, and public V5/V6 digests using their actual ordered contexts. Require V6 spending both an older creator and a V6 creator, plus a shielded binding digest with nonempty transparent context. Structural repeated-occurrence and effective-V2 byte cases do not assert consensus acceptance.",
-      "anchors": [{"path":"tools/utxo_provenance_execution.py","anchor":"def _observe("},{"path":"tools/utxo_provenance_execution.py","anchor":"def _representation_cases("},{"path":"tools/utxo_provenance_execution.py","anchor":"def _current_authority("},{"path":"lean/Tests/UtxoMixedExecution.lean","anchor":"private def observe ("}]
+      "required_families": ["utxo-computed-byte-producer","utxo-checked-history","utxo-computed-signing","utxo-keyed-snapshot-controls","utxo-provenance-structural-signing","utxo-provenance-structural-wrong-index","utxo-active-reset-behavioral-kill"],
+      "expected": "Require exact current V1–V6 projection, checked installation, and identified public signing calls on configured genesis histories; compare the complete actual-key Lean inventory to original fields and current native tracked-key lookups. Preserve rejection and repair and epoch maturity. Separate native-valid execution from structural mixed-origin V5/V6 preparation. Wrong-key supplied-map, wrong selected input, and active epoch inventory reset controls must distinguish the unchanged source expectation.",
+      "provenance_cases": {
+        "histories": {
+          "genesis-positive": {"profile":"configured-regtest-nu5","through":0,"snapshots":[0],"rejection":null},
+          "same-block-and-repair": {"profile":"configured-regtest-nu5","through":34,"snapshots":[31,32,33,34],"rejection":{"id":"nu5-forward-transparent-spend","height":34,"stage":"prepare","code":"missing_utxo"}},
+          "epoch-retention-and-spend": {"profile":"configured-regtest-nu5-sprout","through":101,"snapshots":[7,8,100,101],"rejection":null},
+          "v5-history-consumer": {"profile":"configured-regtest-nu62","through":414,"snapshots":[413,414],"rejection":{"id":"nu62-v5-wrong-signing-branch","height":414,"stage":"finalize","code":"native_invalid"}},
+          "v6-history-consumer": {"profile":"configured-regtest-nu63","through":426,"snapshots":[422,424,425,426],"rejection":null}
+        },
+        "representations": {
+          "v1":"d3367f34132fe5853f9a72d0f29130d8ab9f0b585609b5f2df4071124aedc9b1",
+          "effective-v2":"161873a7517275d10519d2263f3c15140278a954766cbdc8dd860cb49c291b72",
+          "literal-v2":"99b1e45d60a868f820289600001752255533648fa42e7401f567173230bb1c65",
+          "v3":"8f939b58a61ef12e38e9463f79781ea3e398553c7a91c783e79cf98348fdd883",
+          "v4":"6d7d7ab1728126bbeb1fdad2b9726abb06626f03fdd3212b104922670dac5887",
+          "v5":"6ef8036c1572049ffe39f247e900e7389d850a36491eb8085feec2028c9a1752",
+          "v6":"b392ab8f69f2b4813c5e06417c70c47c995e6a00325d3222ad80f751da382e16",
+          "mixed-repeated-ordinals":"e0552c958c16be7562801f0846e4678d34e342323ccffea57b7d545a179e79db"
+        },
+        "consumers": {
+          "v5-history-consumer": [
+            {"id":"v5-transparent-from-v5","height":414,"ordinal":2,"format":"v5","rawSha256":"9c3e0a2fb4615ea13bd3f3ad0b3bbdeaeef49eee3c6770613e8ab18de8b34327","transactionId":"068376d48fbae6108322841a446c13c3d3819d59070c570bfea1631384fe08a8","target":"transparent","inputIndex":0,"hashType":1,"origins":[[413,2,0,5]],"authorizationSpan":null}
+          ],
+          "v6-history-consumer": [
+            {"id":"v6-transparent-from-v5","height":425,"ordinal":1,"format":"v6","rawSha256":"20a2cb4e93f44288ae20867427c820854c4b0bf59aa68556dc01bd3f7b3eee3e","transactionId":"0c20d2153ef01c6bf289629ddacbbf0cd11cd4fcfb7652e4ec36e596ab5e2565","target":"transparent","inputIndex":0,"hashType":1,"origins":[[422,1,0,5]],"authorizationSpan":null},
+            {"id":"v6-sapling-binding-with-transparent","height":425,"ordinal":1,"format":"v6","rawSha256":"20a2cb4e93f44288ae20867427c820854c4b0bf59aa68556dc01bd3f7b3eee3e","transactionId":"0c20d2153ef01c6bf289629ddacbbf0cd11cd4fcfb7652e4ec36e596ab5e2565","target":"saplingBinding","inputIndex":null,"hashType":null,"origins":[[422,1,0,5]],"authorizationSpan":[3701,3765]},
+            {"id":"v6-transparent-from-v6","height":426,"ordinal":2,"format":"v6","rawSha256":"1be085212c8818b22efdbc89fbb594a97366e37516b07c0ff50fe5252552c61a","transactionId":"7b0168dad8904843b3ec39c6b99b45bcb8349d21d6981b869645b55a0a664d96","target":"transparent","inputIndex":0,"hashType":1,"origins":[[425,1,0,6]],"authorizationSpan":null}
+          ]
+        }
+      },
+      "anchors": [{"path":"tools/utxo_provenance_execution.py","anchor":"def _validate_plan("},{"path":"tools/utxo_provenance_execution.py","anchor":"def _observe_consumers("},{"path":"tools/utxo_provenance_execution.py","anchor":"def _validate_representations("},{"path":"tools/utxo_provenance_execution.py","anchor":"def _current_authority("},{"path":"lean/Tests/UtxoMixedExecution.lean","anchor":"private def snapshotKeyControl"},{"path":"tests/utxo_provenance_inventory_controls.py","anchor":"test_plan_rejects_same_count_duplicate_transparent"}]
     },
     {"id":"scenario:history-checked-fast","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-fast","domains":["commitments","historical"],"upgrades":["Heartwood","Canopy"],"required_families":["history-source-bound-epochs"],"expected":"Genuine old-era blocks cross first activation and the same-format Canopy reset through checked finalization with independent preimages and compared caches.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"def qualify_history("}]},
     {"id":"scenario:history-checked-nu5","owner":"Zcash.Commitments.History","mode":"historical","selector":"configured-regtest-nu5","domains":["commitments","historical"],"upgrades":["Canopy","NU5"],"required_families":["history-source-bound-epochs","history-worker-session-recovery"],"expected":"Genuine V1-to-V2 history transition commits to the old root and installs a source-bound new cache, then continues. Replay original Heartwood preparation and receipts through the real checked worker: retire failed reply streams, preserve the complete parent state, and accept the same candidate and its successor on one healthy replacement session.","anchors":[{"path":"tools/historical_history_evidence.py","anchor":"def qualify_history("},{"path":"tools/history_worker_recovery.py","anchor":"def exercise("}]},

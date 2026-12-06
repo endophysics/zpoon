@@ -153,6 +153,8 @@ CONTROL_GATES = {
 CONTROL_SCRIPTS = {
     UTXO_GATE: ("tools/utxo_provenance_component.py", "tools/utxo_provenance_evidence.py",
                 "tools/utxo_provenance_reference.py", "tests/utxo_provenance_controls.py",
+                "tests/utxo_provenance_inventory_controls.py", "tools/utxo_provenance_requirements.py",
+                "tools/utxo_provenance_execution.py", "requirements/model.json",
                 "tools/mixed_block_cases.py", "tools/mixed_block_reference.py", "tools/zip244_reference.py",
                 "tools/zip229_reference.py", "tools/historical_mutation.py", "profiles/configured-regtest-nu5.json",
                 "lean/Tests/UtxoProvenance.lean", "lean/Tests/UtxoProvenanceSource.lean"),
@@ -160,6 +162,9 @@ CONTROL_SCRIPTS = {
                         "tools/utxo_provenance_evidence.py", "tools/utxo_provenance_reference.py",
                         "tools/historical_capture.py", "tools/mixed_block_cases.py", "tools/mixed_block_reference.py",
                         "tools/zip244_reference.py", "tools/zip229_reference.py", "tests/utxo_provenance_controls.py",
+                        "tools/utxo_provenance_requirements.py", "tools/utxo_provenance_keyed_controls.py",
+                        "tools/utxo_provenance_structural.py", "tools/utxo_provenance_reset.py", "tools/historical_mutation.py",
+                        "requirements/current-contract.json",
                         "lean/Tests/UtxoMixedExecution.lean",
                         *(f"profiles/{name}.json" for name in utxo_history.PROFILES)),
     HISTORY_GATE: ("tools/history_mmr_qualification.py", "tools/historical_nu63_evidence.py",

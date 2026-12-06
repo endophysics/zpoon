@@ -177,6 +177,15 @@ No observation is carried forward from a different input, source closure, or exe
 | `scenario:v6-zip229-digests` | v6-zip229-digests | not observed here |
 | `scenario:wire-identity` | standalone-layout | not observed here |
 
+### Required original-history signing uses
+
+| Consumer | Profile | Height | Transaction ordinal | Selector |
+|---|---|---:|---:|---|
+| `v5-transparent-from-v5` | `configured-regtest-nu62` | 414 | 2 | V5 transparent input 0, `0x01` |
+| `v6-transparent-from-v5` | `configured-regtest-nu63` | 425 | 1 | V6 transparent input 0, `0x01` |
+| `v6-sapling-binding-with-transparent` | `configured-regtest-nu63` | 425 | 1 | V6 Sapling binding |
+| `v6-transparent-from-v6` | `configured-regtest-nu63` | 426 | 2 | V6 transparent input 0, `0x01` |
+
 ## Open discrepancies
 
 - [`discrepancy:historical-short-history-difficulty`](../decisions/historical-short-window.json): The current routing record preserves the unsupported early-overlap boundary and separate complete-context comparison without lifting archived observations into authority or a resolution.

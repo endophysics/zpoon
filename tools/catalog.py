@@ -14,11 +14,13 @@ from typing import Any, Iterable
 if __package__:
     from . import native_semantics, semantic_inventory, upgrade_identities
     from .source_identity import verify_vendor
+    from .utxo_provenance_requirements import SCENARIO as UTXO_SCENARIO, inventory as utxo_inventory
 else:
     import native_semantics
     import semantic_inventory
     import upgrade_identities
     from source_identity import verify_vendor
+    from utxo_provenance_requirements import SCENARIO as UTXO_SCENARIO, inventory as utxo_inventory
 
 
 MODEL_PATH = Path("requirements/model.json")
@@ -1241,6 +1243,14 @@ def _validate_model_links(
         else:
             _require("difficulty_vectors_sha256" not in scenario,
                      f"scenario {scenario_id} cannot claim the configured NU7 difficulty vector inventory", errors)
+        if scenario_id == UTXO_SCENARIO:
+            try:
+                utxo_inventory(scenario)
+            except ValueError as error:
+                errors.append(f"scenario {scenario_id}: {error}")
+        else:
+            _require("provenance_cases" not in scenario,
+                     f"scenario {scenario_id} cannot claim the provenance case inventory", errors)
         _require(not any(field in scenario for field in ("status", "observation", "observed", "passed", "results")), f"scenario {scenario_id} must not manufacture execution status", errors)
         _require(isinstance(scenario.get("domains"), list) and scenario["domains"], f"scenario {scenario_id} has no domains", errors)
         _validate_upgrades(scenario.get("upgrades"), f"scenario {scenario_id}", upgrade_order, errors)

@@ -20,6 +20,8 @@ from utxo_provenance_reference import Block, Trace, read_original, replay_origin
 
 PAGE_SIZE = 256
 HEADER_CAPACITY = 102 + 11  # Historical difficulty's largest averaging and median windows.
+KEYED_SCOPE = "lean-complete-keyed-inventory"
+KEYED_ENCODING = "map-key-v1"
 PAGE_COMPONENTS = {"headers", "utxos", "prefix", "historyPeaks", "sproutAnchors", "sproutNullifiers",
                    "saplingAnchors", "saplingNullifiers"}
 POOL_COMPONENTS = {"orchard": {"orchardAnchors", "orchardNullifiers"},
@@ -243,21 +245,29 @@ def original_case(corpus: Corpus, height: int) -> dict:
         "transactions": [tx.record(ordinal) for ordinal, tx in enumerate(corpus.trace.blocks[height].transactions)]}
 
 
-def check_snapshot(frames: list[dict], corpus: Corpus, height: int, *, native: bool = False) -> dict:
-    """Check every page boundary, exact prefix and complete coin records.
+def check_snapshot(frames: list[dict], corpus: Corpus, height: int, *, native: bool = False,
+                   keyed: bool = False) -> dict:
+    """Check page boundaries, exact prefix and coin records, with explicit key scope.
 
     The native result is *only* a lookup comparison over observer-tracked keys.
     Its originVersion is a source comparison of tracker metadata, not a Zebra
-    state response. Lean comparison requires the worker's full inventory pages.
+    state response. Current keyed Lean snapshots independently expose the map
+    key and the stored point; archived Lean snapshots expose only coin records.
     Unrelated pool/header records are checked for framing, not semantic equality.
     """
+    require(not (native and keyed), "native snapshot cannot use keyed Lean encoding")
     label = f"{corpus.profile_id}/H{height}/" + ("native-lookups" if native else "candidate-inventory")
     require(len(frames) >= 2 and frames[0].get("outcome") == "snapshot_begin"
             and frames[-1].get("outcome") == "snapshot_end", f"{label}: incomplete state snapshot")
     require(all(type(row.get("schemaVersion")) is int and row["schemaVersion"] == 2 for row in frames),
             f"{label}: wrong snapshot protocol")
+    begin = frames[0]
+    if keyed:
+        require_exact(begin.get("utxoKeyEncoding"), KEYED_ENCODING, label + "/utxoKeyEncoding")
+    else:
+        require("utxoKeyEncoding" not in begin, f"{label}: unexpected utxoKeyEncoding")
     expected = expected_state(corpus, height)
-    state = frames[0]["state"]
+    state = begin["state"]
     require_exact({key: state.get(key) for key in ("profileId", "profileSha256", "height", "tip")},
                   {"profileId": corpus.profile_id, "profileSha256": corpus.profile_sha256, "height": height,
                    "tip": expected["block"]["blockHash"]}, label + "/state identity")
@@ -303,10 +313,13 @@ def check_snapshot(frames: list[dict], corpus: Corpus, height: int, *, native: b
         key = row["hash"], row["index"]
         require(key not in seen and key in live, f"{label}: extra, stale or duplicate coin {key}")
         seen.add(key)
-        require_exact(row, live[key], f"{label}/coin/{key[0]}:{key[1]}")
+        coin = live[key]
+        if keyed:
+            coin = {"pointHash": key[0], "pointIndex": key[1], **coin}
+        require_exact(row, coin, f"{label}/coin/{key[0]}:{key[1]}")
     require(seen == live.keys(), f"{label}: missing live coins {sorted(live.keys() - seen)}")
-    return {"scope": "native-tracked-key-lookups" if native else "lean-complete-inventory",
-            "state": expected, "pageIds": page_ids}
+    scope = KEYED_SCOPE if keyed else "native-tracked-key-lookups" if native else "lean-coin-records"
+    return {"scope": scope, "state": expected, "pageIds": page_ids}
 
 
 def _exchanges(capture: SessionCapture):
