@@ -1001,26 +1001,37 @@ proof and signature verification retain their native premises.
 ### History-derived transparent coins
 
 The [public example](../examples/downstream/UtxoProvenance.lean) starts at
-the prescribed genesis and uses the actual checked-MMR sequence. Each lookup
-returns a coin exactly when its original creation is live at that cut. The
-coin keeps its original value, script, height, coinbase status, and version.
-An MMR epoch reset does not reset transparent state. Output numbering includes
-skipped scripts, and a failed candidate does not install its transparent
-effects.
+the prescribed genesis and derives each original-byte certificate from the
+same successful V1–V6 mixed transition that installs the checked-MMR state.
+A lookup returns a coin exactly when its original creation is live at that
+cut, with the original value, script, height, coinbase status, and version.
+An epoch reset does not reset transparent state. Output numbering includes
+skipped scripts, and a failed candidate does not install its effects.
 
 The V5 and V6 prepared signing corollaries derive the same ordered
-previous-output vector used by the digest. For parent coins they require an
-exact byte certificate at each recorded occurrence. The landed V1–V5
-whole-block producer supplies that certificate in its domain; the landed V6
-producer supplies an individual occurrence, not a whole block. Neither
-proof authenticates a supplied snapshot or predicts the Script request,
-candidate acceptance, or a public chain.
+previous-output vector used by the digest. The certified parent comes from
+mixed execution, not from assumptions about a caller's table. This does not
+authenticate imported snapshots or public-chain ancestry, establish final
+candidate acceptance, or predict external Script requests.
 
-The `history-utxo-provenance-component` gate compares complete Lean tables
-and ordered contexts with the independent event model. It includes
-structural byte and signing cases, not genuine approval of the fixture
-transactions. For configured history, keep the full Lean table comparison
-separate from native tracked-key lookups; Zebra does not enumerate its whole
-inventory in this lane, and its observer gets the origin version from the
-tracked raw creator. Qualification of the computed V1–V6 history and actual
-modern signing route needs current bounded observations from that route.
+`history-utxo-provenance-component` compares complete Lean tables and ordered
+contexts with an independent event model and challenges them with source,
+execution, coupled, and evidence controls. The structural byte and signing
+fixtures do not claim consensus acceptance.
+
+`history-utxo-provenance` runs in the bounded suite after the current NU5,
+funded Sprout, NU6.2 and NU6.3 native stages. It replays original bytes
+through computed projection and checked installation from configured
+genesis, using the native receipts for the same occurrences. It requires the
+NU5 same-block spend and forward-spend repair, the pre-Heartwood coin
+spent at configured maturity, the V5 wrong-branch rejection and repair,
+and V6 spends of both V5 and V6 outputs. It also checks the prepared V5/V6
+transparent digests and a V6 Sapling-binding digest with a nonempty
+transparent context against independent digests. The signing request is
+explicit; the gate does not infer that Script emitted it.
+
+The complete Lean inventory is compared to original bytes. Native
+comparisons are only production lookups for the tracked keys, not a Zebra
+enumeration; origin version comes from observer tracking and is checked
+against the raw creator. Retained native captures can be used to investigate
+the current mixed route but cannot satisfy the current-native gate.

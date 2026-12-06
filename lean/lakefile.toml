@@ -125,3 +125,7 @@ root = "Tests.HistoryMmrComponent"
 [[lean_exe]]
 name = "historical_utxo_provenance_probe"
 root = "Tests.UtxoProvenance"
+
+[[lean_exe]]
+name = "historical_utxo_mixed_probe"
+root = "Tests.UtxoMixedExecution"

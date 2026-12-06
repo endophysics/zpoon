@@ -53,7 +53,7 @@ GENUINE_CASES = {
                                               (101, 1), "primary-oracle-era"),
     "v5-history-consumer": GenuineCase("configured-regtest-nu62", 414, (413, 414), (414, 2), "primary-canopy",
                                         "nu62-v5-wrong-signing-branch"),
-    "v6-history-consumer": GenuineCase("configured-regtest-nu63", 425, (422, 424, 425), (425, 1), "primary-canopy"),
+    "v6-history-consumer": GenuineCase("configured-regtest-nu63", 426, (422, 424, 425, 426), (425, 1), "primary-canopy"),
 }
 REJECTIONS = {"nu5-forward-transparent-spend": ("prepare", "missing_utxo"),
               "nu62-v5-wrong-signing-branch": ("finalize", "native_invalid")}
@@ -80,12 +80,13 @@ CASE_FIELDS = {
     "execution": {
         "genesis-positive": (EXEC_SCOPE, {"profile", "history", "candidateSnapshot", "nativeSnapshot"}),
         "same-block-and-repair": (EXEC_SCOPE, {"profile", "history", "before", "rejection", "afterRejection",
-                                                 "context", "candidateSnapshot", "nativeSnapshot"}),
+                                                 "context", "candidateSnapshot", "nativeSnapshot", "epochContinuity"}),
         "epoch-retention-and-spend": (EXEC_SCOPE, {"profile", "history", "epoch", "beforeReset", "afterReset",
-                                                      "context", "candidateSnapshot", "nativeSnapshot"}),
-        **{f"{fmt}-history-consumer": (EXEC_SCOPE, {"profile", "history", "context", "candidateSnapshot",
-                                                   "nativeSnapshot", "projection", "consumer", "authorization"})
-           for fmt in ("v5", "v6")},
+                                                      "beforeSpend", "context", "candidateSnapshot", "nativeSnapshot"}),
+        "v5-history-consumer": (EXEC_SCOPE, {"profile", "history", "context", "candidateSnapshot", "nativeSnapshot",
+                                              "projection", "consumer", "authorization", "rejection"}),
+        "v6-history-consumer": (EXEC_SCOPE, {"profile", "history", "context", "candidateSnapshot", "nativeSnapshot",
+                                              "projection", "consumer", "authorization", "creatorSnapshot"}),
     },
 }
 
@@ -543,6 +544,17 @@ def reconcile_genuine_prefix(runtime: Path, profile: Path, case_id: str) -> dict
             require(trace.blocks[height].transactions[tx_ordinal].version == spend_version
                     and coin.origin[0] == (413 if spend_version == 5 else 422) and coin.origin_version == 5
                     and coin in trace.boundary(height - 1), f"{case_id}: missing designated cross-block modern spend")
+            if spend_version == 6:
+                # The next block must spend the coin created by the actual V6
+                # transaction, not just another older coin under a V6 policy.
+                next_cut = (426, 2)
+                continued, = trace.contexts[next_cut]
+                require(trace.blocks[426].transactions[2].version == 6
+                        and continued.origin[:2] == (425, 1) and continued.origin_version == 6
+                        and continued in trace.boundary(425)
+                        and all(live.point != continued.point for live in trace.boundary(426)),
+                        f"{case_id}: missing V6 creator and later V6 spend")
+                contexts.add(next_cut)
     candidate = reconcile_candidate_capture(runtime, corpus, snapshots=set(case.snapshots), contexts=contexts)
     native = reconcile_native_snapshot(runtime, corpus, height=case.through, label=case.native_label)
     return {"corpus": corpus, "candidate": candidate, "native": native}

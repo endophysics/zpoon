@@ -622,6 +622,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     utxos = subcommands.add_parser(utxo_provenance_component.GATE)
     utxos.set_defaults(run_component=utxo_provenance_component.run)
     utxos.add_argument("--utxo-component", type=Path, required=True)
+    import utxo_provenance_execution
+    utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
+    utxo_history.set_defaults(run_component=utxo_provenance_execution.run)
+    utxo_history.add_argument("--utxo-mixed-probe", type=Path, required=True)
+    utxo_history.add_argument("--native-observation", type=Path, action="append", required=True)
+    utxo_history.add_argument("--toolchains", required=True)
     supervisor = subcommands.add_parser("linux-supervisor")
     supervisor.set_defaults(test="measure_mainnet_stage_regressions.py", family="whole-job-supervision")
     preflight = subcommands.add_parser("mainnet-preflight-fixtures")

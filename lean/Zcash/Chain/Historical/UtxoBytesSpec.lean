@@ -15,6 +15,15 @@ def CertifiedBlocks (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretat
   ∀ (index : Nat) (occurrence : RecordedBlock), blocks[index]? = some occurrence →
     OriginalBlock sha hash occurrence.raw occurrence.block
 
+/-- A genesis-derived parent, with byte certificates for precisely the same
+occurrences as its independent source history. This does not claim native
+receipt validity or authenticate the recorded history as the public chain. -/
+structure CertifiedParent (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
+    (blocks : List RecordedBlock) (state : State) : Prop where
+  projected : ProjectedHistory blocks state
+  certified : CertifiedBlocks sha hash blocks
+  invariant : StateInvariant state
+
 /-- Every coin field comes from the actual output at the creator's ordinal;
 the value and locking script are extracted from that original byte interval. -/
 def OriginalCreation (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)

@@ -3,6 +3,7 @@ import Zcash.Validation.Historical.MixedBlockProjectionProofs
 import Zcash.Validation.Historical.V5PrefixSpec
 import Zcash.Validation.Historical.BlockProjectionProofs
 import Zcash.Block.Supported.Proofs
+import Zcash.Transaction.Digest.V6.Properties
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 
@@ -86,9 +87,33 @@ private theorem originalTransaction_of_roles
         exact congrArg (fun raw => (V5Projection.fields _).inputs.map (originalInput raw)) bytes
       · rw [fields]
         exact congrArg (fun raw => (V5Projection.fields _).outputs.map (originalOutput raw)) bytes
+  | @v6 _ view _ _ _ _ record _ =>
+      have selected : blockView.transactions[ordinal]? = some (.v6 view) := atView
+      obtain ⟨exactView, bytes, _, _⟩ := wire.v6_transaction_at selected
+      change view.bytes = raw at bytes
+      obtain ⟨id, identity, hashEq⟩ := record.identity
+      have frame : view.cursor.Replacement view.next { view.cursor with limit := view.stop } :=
+        ⟨⟨exactView.advances.position_le,
+          Nat.le_trans exactView.advances.2.2.2.2 exactView.advances.1.2⟩,
+          rfl, Nat.le_refl _, fun _ _ _ => rfl⟩
+      have localId := Digest.V6.Fields.txid_locality (hash := blake) exactView frame
+      have restricted : V6.ViewWireSpec (V6Projection.restrictOccurrence view).cursor
+          (V6Projection.restrictOccurrence view) (V6Projection.restrictOccurrence view).next :=
+        exactView.restrict_exact
+      have restrictedId : id = Identity.V6.digest blake (V6Projection.restrictOccurrence view) :=
+        identity.canonical.trans localId.symm
+      apply originalTransaction_of_fields wire selected
+      · exact ⟨id, restrictedId.symm ▸ Identity.V6.digest_spec restricted, hashEq⟩
+      · exact record.version
+      · change tx.inputs = V6Projection.sourceTransparentInputs raw view
+        rw [← bytes]
+        exact record.inputs
+      · change tx.outputs = V6Projection.sourceTransparentOutputs raw view
+        rw [← bytes]
+        exact record.outputs
 
 /-- The landed mixed computed block source supplies the certificate for its
-whole V1–V5 representation domain. The full block bytes are required. -/
+whole V1–V6 representation domain. The full block bytes are required. -/
 theorem originalBlock_of_mixedSource
     {sha : Zcash.Primitives.Sha256.Interpretation}
     {blake : Zcash.Primitives.Blake2b256.Interpretation} {raw : ByteArray}

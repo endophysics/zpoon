@@ -5,7 +5,7 @@ import Zcash.Validation.Historical.V6SignatureDigestProofs
 namespace Zcash.Validation.Historical
 
 open Zcash.Encoding.Fields (BytesSpec)
-open Zcash.Primitives.Historical (Block HistoricalPrimitives)
+open Zcash.Primitives.Historical (Block)
 open UtxoProvenance
 
 namespace V5SignatureDigest
@@ -14,19 +14,18 @@ open Zcash.Transaction.SignatureDigest.V5 (DigestSpec LegalHashType)
 
 /-- The selected original transaction and every earlier creator are tied to
 this candidate's exact bytes. Accepted parent creators are tied to the same
-recorded checked execution, not authenticated by the candidate prefix. -/
-theorem preparedContextAtRaw_history {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+certified parent history, not authenticated by the candidate prefix. -/
+theorem preparedContextAtRaw_certified_parent {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {view : Zcash.Transaction.V5.View}
     {prepared : Prepared} {previous : List Output}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (selected : preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous)) :
     ∃ blockView tx, V5BlockOccurrence hash raw block blockView index view tx ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous := by
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous := by
   obtain ⟨blockView, tx, occurrence, prefixProof, preparation, indexed⟩ := preparedContextAtRaw_source selected
   refine ⟨blockView, tx, occurrence,
-    prepared_history_context parent certified preparation occurrence.projected indexed ?_⟩
+    prepared_certified_parent_context parent preparation occurrence.projected indexed ?_⟩
   intro before earlier creator atTx
   obtain ⟨wire, actual, predecessor⟩ := prefixProof.atIndex before earlier
   have same := Option.some.inj (predecessor.dtoAt.symm.trans atTx)
@@ -38,16 +37,15 @@ theorem preparedContextAtRaw_history {sha : LegacyHash} {hash : V5Hash} {raw : B
 /-- The independent ZIP 244 digest and the history-derived provenance both
 use `previous`. The selected input and mode remain those of `DigestSpec`;
 this does not turn ANYONECANPAY into a commitment to all resolved outputs. -/
-theorem preparedTransparentAtRaw_history {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+theorem preparedTransparentAtRaw_certified_parent {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {request : TransparentRequest}
     {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
     ∃ view prepared previous blockView tx,
       preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous ∧
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous ∧
       V5BlockOccurrence hash raw block blockView index view tx ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧
@@ -56,29 +54,28 @@ theorem preparedTransparentAtRaw_history {sha : LegacyHash} {hash : V5Hash} {raw
         request.signatureWithHashType = request.signature.push request.hashTypeByte ∧
           LegalHashType (Int.ofNat request.hashTypeByte.toNat)) := by
   obtain ⟨view, prepared, previous, selected, digest⟩ :=
-    preparedTransparentAtRaw_spec_with_context (checked_history_projected parent).2.1 accepted
-  obtain ⟨blockView, tx, occurrence, derived⟩ := preparedContextAtRaw_history parent certified selected
+    preparedTransparentAtRaw_spec_with_context parent.invariant accepted
+  obtain ⟨blockView, tx, occurrence, derived⟩ := preparedContextAtRaw_certified_parent parent selected
   exact ⟨view, prepared, previous, blockView, tx, selected, derived, occurrence, digest⟩
 
 /-- Shielded signing derives the same whole previous-output vector even
 though it has no selected transparent input. -/
-theorem preparedShieldedUseAtRaw_history {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+theorem preparedShieldedUseAtRaw_certified_parent {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {use : ShieldedUse}
     {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
     ∃ view prepared previous blockView tx,
       preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous ∧
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous ∧
       V5BlockOccurrence hash raw block blockView index view tx ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧ RealShieldedUse view use ∧
       DigestSpec hash view (shieldedContext previous) signature := by
   obtain ⟨view, prepared, previous, selected, digest⟩ :=
-    preparedShieldedUseAtRaw_spec_with_context (checked_history_projected parent).2.1 accepted
-  obtain ⟨blockView, tx, occurrence, derived⟩ := preparedContextAtRaw_history parent certified selected
+    preparedShieldedUseAtRaw_spec_with_context parent.invariant accepted
+  obtain ⟨blockView, tx, occurrence, derived⟩ := preparedContextAtRaw_certified_parent parent selected
   exact ⟨view, prepared, previous, blockView, tx, selected, derived, occurrence, digest⟩
 
 end V5SignatureDigest
@@ -89,18 +86,17 @@ open Zcash.Transaction.SignatureDigest.V6 (ContextValid DigestSpec LegalHashType
 
 /-- The V6 path preserves the actual restricted selected view and accepts
 only checked predecessor occurrences, including V6 predecessors. -/
-theorem preparedContextAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+theorem preparedContextAtRaw_certified_parent {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {view : Zcash.Transaction.V6.View}
     {prepared : Prepared} {previous : List Output}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (selected : preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous)) :
     ∃ blockView tx original, V6BlockOccurrence hash raw block blockView index original view tx ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous := by
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous := by
   obtain ⟨blockView, tx, original, occurrence, prefixProof, preparation, _, _, indexed⟩ := preparedContextAtRaw_source selected
   refine ⟨blockView, tx, original, occurrence,
-    prepared_history_context parent certified preparation occurrence.projected indexed ?_⟩
+    prepared_certified_parent_context parent preparation occurrence.projected indexed ?_⟩
   intro before earlier creator atTx
   obtain ⟨wire, actual, predecessor⟩ := prefixProof.atIndex before earlier
   have same := Option.some.inj (predecessor.dtoAt.symm.trans atTx)
@@ -113,16 +109,15 @@ theorem preparedContextAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw : B
 /-- Both the independently specified ZIP 229 digest and the provenance
 conclusion consume the same actual ordered vector, without changing hash
 modes, request framing, or the effective branch policy. -/
-theorem preparedTransparentAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+theorem preparedTransparentAtRaw_certified_parent {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {request : TransparentRequest}
     {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
     ∃ view prepared previous blockView tx original,
       preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous ∧
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous ∧
       V6BlockOccurrence hash raw block blockView index original view tx ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
@@ -131,23 +126,22 @@ theorem preparedTransparentAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw
       LegalHashType request.hashType ∧ ContextValid view (transparentContext request previous) ∧
       DigestSpec hash view (transparentContext request previous) signature := by
   obtain ⟨view, prepared, previous, selected, digest⟩ :=
-    preparedTransparentAtRaw_semantics_with_context (checked_history_projected parent).2.1 accepted
-  obtain ⟨blockView, tx, original, occurrence, derived⟩ := preparedContextAtRaw_history parent certified selected
+    preparedTransparentAtRaw_semantics_with_context parent.invariant accepted
+  obtain ⟨blockView, tx, original, occurrence, derived⟩ := preparedContextAtRaw_certified_parent parent selected
   exact ⟨view, prepared, previous, blockView, tx, original, selected, derived, occurrence, digest⟩
 
 /-- The selected shielded authorization remains source-located. The digest
 uses the same complete previous-output vector, including for a shielded use
 of a transaction that also spends transparent coins. -/
-theorem preparedShieldedUseAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence}
+theorem preparedShieldedUseAtRaw_certified_parent {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {blocks : List RecordedBlock}
     {state : State} {block : Block} {receivedAt index : Nat} {use : ShieldedUse}
     {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
-    (parent : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
     ∃ view prepared previous blockView tx original span first last,
       preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
-      HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView index tx previous ∧
+      HistoryDerivedContext sha hash blocks state raw block blockView index tx previous ∧
       V6BlockOccurrence hash raw block blockView index original view tx ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧ ShieldedUseAllowed view prepared use ∧
@@ -156,8 +150,8 @@ theorem preparedShieldedUseAtRaw_history {sha : LegacyHash} {hash : V6Hash} {raw
       first.bytes = raw ∧ first.limit = view.cursor.limit ∧ ContextValid view (shieldedContext previous) ∧
       DigestSpec hash view (shieldedContext previous) signature := by
   obtain ⟨view, prepared, previous, span, first, last, selected, digest⟩ :=
-    preparedShieldedUseAtRaw_semantics_with_context (checked_history_projected parent).2.1 accepted
-  obtain ⟨blockView, tx, original, occurrence, derived⟩ := preparedContextAtRaw_history parent certified selected
+    preparedShieldedUseAtRaw_semantics_with_context parent.invariant accepted
+  obtain ⟨blockView, tx, original, occurrence, derived⟩ := preparedContextAtRaw_certified_parent parent selected
   exact ⟨view, prepared, previous, blockView, tx, original, span, first, last, selected, derived, occurrence, digest⟩
 
 end V6SignatureDigest

@@ -9,8 +9,8 @@ open Zcash.Primitives.Historical (Block HistoricalPrimitives)
 open Zcash.Transaction
 open Zcash.Types (OutPoint)
 
-/-- The actual, full-buffer V1–V5 computed source at each recorded occurrence
-supplies the byte boundary. V6 per-occurrence results are not whole blocks. -/
+/-- The actual, full-buffer V1–V6 computed source at each recorded occurrence
+supplies the byte boundary. -/
 theorem certifiedBlocks_of_mixedSources {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
     {blocks : List RecordedBlock}
     (computed : ∀ (index : Nat) (occurrence : RecordedBlock), blocks[index]? = some occurrence →
@@ -20,6 +20,16 @@ theorem certifiedBlocks_of_mixedSources {sha : Sha256.Interpretation} {hash : Bl
   intro index occurrence found
   obtain ⟨projection, source, same⟩ := computed index occurrence found
   exact same ▸ originalBlock_of_mixedSource source
+
+/-- The baseline checked route can use separately supplied concrete byte
+certificates. The mixed route derives them from its own preparation. -/
+theorem checked_history_certified_parent {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence} {state : State}
+    (observed : CheckedHistory.ExecutionHistory hash primitives blocks state)
+    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock)) :
+    CertifiedParent sha hash (blocks.map recordedBlock) state := by
+  obtain ⟨_, invariant, projected⟩ := checked_history_projected observed
+  exact ⟨projected, certified, invariant⟩
 
 private theorem OriginalTransaction.bindCreation {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
     {raw : ByteArray} {view : Zcash.Block.Supported.View} {ordinal height : Nat}
@@ -53,15 +63,13 @@ private theorem RecordedCreator.original {sha : Sha256.Interpretation} {hash : B
 /-- Full parent-table correspondence, augmented with original records at the
 same accepted prefix. The reverse implication still requires the coin to be
 live in the history, not just serialized somewhere. -/
-theorem checked_original_inventory {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence} {state : State}
-    (observed : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock)) :
-    ∃ events, HistoryTrace state.profile.consensus (blocks.map recordedBlock) events ∧
+theorem CertifiedParent.original_inventory {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {blocks : List RecordedBlock} {state : State} (parent : CertifiedParent sha hash blocks state) :
+    ∃ events, HistoryTrace state.profile.consensus blocks events ∧
       Inventory events state.utxos ∧ ∀ (key : OutPoint) (coin : Utxo),
         state.utxos[key]? = some coin ↔ ∃ origin, Live events origin ∧ origin.coin.point = key ∧
-          origin.coin = coin ∧ OriginalRecordedCreator sha hash (blocks.map recordedBlock) state origin := by
-  have projected := (checked_history_projected observed).2.2
+          origin.coin = coin ∧ OriginalRecordedCreator sha hash blocks state origin := by
+  obtain ⟨projected, certified, _⟩ := parent
   obtain ⟨length, ⟨events, history, inventory⟩, installed⟩ :=
     projected_history_inventory projected
   refine ⟨events, history, inventory, fun key coin => ⟨?_, ?_⟩⟩
@@ -71,6 +79,16 @@ theorem checked_original_inventory {sha : Sha256.Interpretation} {hash : Blake2b
       (fun _ _ found => projected.creator_layout found)⟩
   · rintro ⟨origin, live, point, value, _⟩
     exact (inventory.lookup key coin).mpr ⟨origin, live, point, value⟩
+
+theorem checked_original_inventory {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence} {state : State}
+    (observed : CheckedHistory.ExecutionHistory hash primitives blocks state)
+    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock)) :
+    ∃ events, HistoryTrace state.profile.consensus (blocks.map recordedBlock) events ∧
+      Inventory events state.utxos ∧ ∀ (key : OutPoint) (coin : Utxo),
+        state.utxos[key]? = some coin ↔ ∃ origin, Live events origin ∧ origin.coin.point = key ∧
+          origin.coin = coin ∧ OriginalRecordedCreator sha hash (blocks.map recordedBlock) state origin :=
+  (checked_history_certified_parent observed certified).original_inventory
 
 /-- Actual prepare success gets the no-overwrite premise from admission and
 vacancy, not from caller promises about the candidate table. -/
@@ -88,18 +106,17 @@ theorem prepare_history_trace {state : State} {block : Block} {receivedAt : Nat}
 /-- Bind each selected creator to the actual original occurrence. The prefix
 premise names only earlier candidate DTOs and requires no certificate for any
 unselected suffix. -/
-theorem prepared_history_context {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
-    {primitives : HistoricalPrimitives} {blocks : List CheckedHistory.AcceptedOccurrence} {state : State}
+theorem prepared_certified_parent_context {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {blocks : List RecordedBlock} {state : State}
     {raw : ByteArray} {block : Block} {blockView : Zcash.Block.Supported.View} {receivedAt ordinal : Nat}
     {tx : Transaction} {prepared : Prepared} {previous : List Output}
-    (observed : CheckedHistory.ExecutionHistory hash primitives blocks state)
-    (certified : CertifiedBlocks sha hash (blocks.map recordedBlock))
+    (parent : CertifiedParent sha hash blocks state)
     (preparation : prepareBlock state block receivedAt = .ok prepared)
     (atTx : block.transactions[ordinal]? = some tx) (atVector : prepared.scriptContexts[ordinal]? = some previous)
     (earlier : ∀ (index : Nat), index < ordinal → ∀ (tx : Transaction), block.transactions[index]? = some tx →
       ∃ view, OriginalTransaction sha hash raw blockView index view tx) :
-    HistoryDerivedContext sha hash (blocks.map recordedBlock) state raw block blockView ordinal tx previous := by
-  obtain ⟨_, invariant, projected⟩ := checked_history_projected observed
+    HistoryDerivedContext sha hash blocks state raw block blockView ordinal tx previous := by
+  obtain ⟨projected, certified, invariant⟩ := parent
   obtain ⟨length, ⟨events, history, inventory⟩, installed⟩ := projected_history_inventory projected
   obtain ⟨traced, layout⟩ := prepare_history_trace invariant inventory preparation
   obtain ⟨actual, coins, found, cut, outputs⟩ := traced.contextAt atVector

@@ -79,6 +79,7 @@ from historical_v6_digests import (
 from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HISTORY_GATE, TARGET as HISTORY_COMPONENT
 from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
 from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
+import utxo_provenance_execution as utxo_history
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -124,6 +125,7 @@ HISTORY_EPOCHS = (
 CONTROL_GATES = {
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
     UTXO_GATE: {"families": UTXO_FAMILIES},
+    utxo_history.GATE: {"families": utxo_history.FAMILIES},
     "catalog-integrity": {"families": {"catalog-structural"}},
     "lean-integrity": {"families": {"elaborated-mutations"}},
     "historical-retention": {"families": {"fast-parity", "canopy-parity", "nu6-parity", "nu63-parity", "handoff-mismatch"}},
@@ -154,6 +156,12 @@ CONTROL_SCRIPTS = {
                 "tools/mixed_block_cases.py", "tools/mixed_block_reference.py", "tools/zip244_reference.py",
                 "tools/zip229_reference.py", "tools/historical_mutation.py", "profiles/configured-regtest-nu5.json",
                 "lean/Tests/UtxoProvenance.lean", "lean/Tests/UtxoProvenanceSource.lean"),
+    utxo_history.GATE: ("tools/utxo_provenance_execution.py", utxo_history.PROVIDER,
+                        "tools/utxo_provenance_evidence.py", "tools/utxo_provenance_reference.py",
+                        "tools/historical_capture.py", "tools/mixed_block_cases.py", "tools/mixed_block_reference.py",
+                        "tools/zip244_reference.py", "tools/zip229_reference.py", "tests/utxo_provenance_controls.py",
+                        "lean/Tests/UtxoMixedExecution.lean",
+                        *(f"profiles/{name}.json" for name in utxo_history.PROFILES)),
     HISTORY_GATE: ("tools/history_mmr_qualification.py", "tools/historical_nu63_evidence.py",
                    "tools/historical_history_evidence.py", "tests/historical_history_evidence_controls.py",
                    "tests/history_mmr_component.py", "tests/history_reference_controls.py",
@@ -1077,6 +1085,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                                                    "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
         if UTXO_GATE in control_scenarios:
             gates.append(({UTXO_GATE}, root / "lean", [lake, "build", UTXO_COMPONENT], UTXO_COMPONENT))
+        if utxo_history.GATE in control_scenarios:
+            gates.append(({utxo_history.GATE}, root / "lean", [lake, "build", utxo_history.TARGET], utxo_history.TARGET))
         probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
@@ -1375,6 +1385,8 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             )
             receipt = identity(runtime / "qualification.json")
             evidence.extend(identity(runtime / path) for path in ("events.jsonl", "input-files.jsonl", "retained-case.json", "identities.json", "identities-after.json"))
+            if full and name in utxo_history.PROFILES:
+                evidence.extend(item for item in utxo_history.capture_inputs(runtime, name) if item not in evidence)
             if spec.get("corpus") in ("nu6", "nu62", "nu63", "nu7", "nu7-funding") and full:
                 evidence.extend(identity(runtime / path) for path in (
                     "logs/primary-modern-primitives.stdin.raw", "frames/primary-modern-primitives.jsonl"))
@@ -1579,7 +1591,8 @@ def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | 
 def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: Path | None,
                     archives: Path | None, canopy: Path, worker: Path, nu6_evidence: Path | None,
                     nu62_evidence: Path | None, nu63_evidence: Path | None, nu7_evidence: Path | None,
-                    nu5_evidence: Path | None) -> list[str]:
+                    nu5_evidence: Path | None, utxo_authorities: tuple[Path, ...] = (),
+                    toolchains: dict | None = None) -> list[str]:
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
@@ -1589,6 +1602,11 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
                     "--lake", os.environ.get("ZPOON_LAKE", "lake")]
     if gate == UTXO_GATE:
         command += ["--utxo-component", str(root / "lean/.lake/build/bin" / UTXO_COMPONENT)]
+    if gate == utxo_history.GATE:
+        command += ["--utxo-mixed-probe", str(root / "lean/.lake/build/bin" / utxo_history.TARGET),
+                    "--toolchains", json.dumps(toolchains, sort_keys=True)]
+        for path in utxo_authorities:
+            command += ["--native-observation", str(path)]
     if gate == "historical-retention":
         if assets is None or archives is None:
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
@@ -1633,7 +1651,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                   assets: Path | None, archives: Path | None, prerequisite: str | None, contract: str,
                   source: str, toolchains: dict, nu6_evidence: Path | None = None,
                   nu62_evidence: Path | None = None, nu63_evidence: Path | None = None,
-                  nu7_evidence: Path | None = None, nu5_evidence: Path | None = None) -> dict:
+                  nu7_evidence: Path | None = None, nu5_evidence: Path | None = None,
+                  utxo_native: dict[str, Path] | None = None) -> dict:
     inputs, binaries, argv, evidence = [], [], [], []
     receipt = None
     executed = 0
@@ -1655,6 +1674,13 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 root / "lean/.lake/build/bin" / HISTORY_COMPONENT, target_dir(root) / "release" / HISTORY_BACKEND))
         if gate == UTXO_GATE:
             binaries.append(identity(root / "lean/.lake/build/bin" / UTXO_COMPONENT, executable=True))
+        utxo_authorities = ()
+        if gate == utxo_history.GATE:
+            if utxo_native is None or any(name not in utxo_native for name in utxo_history.PROFILES):
+                raise FileNotFoundError(f"{gate} requires passing current bounded observations for {', '.join(utxo_history.PROFILES)}")
+            utxo_authorities = tuple(utxo_native[name] for name in utxo_history.PROFILES)
+            inputs.extend(identity(path) for path in utxo_authorities)
+            binaries.append(identity(root / "lean/.lake/build/bin" / utxo_history.TARGET, executable=True))
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
         if gate in BYTE_COMPONENTS:
@@ -1689,7 +1715,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         argv = control_command(root, work, gate, runner=runner, assets=assets, archives=archives, canopy=canopy,
                                worker=worker, nu6_evidence=nu6_evidence,
                                nu62_evidence=nu62_evidence, nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence,
-                               nu5_evidence=nu5_evidence)
+                               nu5_evidence=nu5_evidence, utxo_authorities=utxo_authorities, toolchains=toolchains)
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
@@ -1786,8 +1812,7 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                     contract=contract, source=source, toolchains=toolchains)
         rows.append(row)
         if replay is None and row["status"] == "passed" and name in {
-                "configured-regtest-nu5", "configured-regtest-nu6", "configured-regtest-nu62", "configured-regtest-nu63",
-                PRIMARY_PROFILE, FUNDING_PROFILE}:
+                *utxo_history.PROFILES, "configured-regtest-nu6", PRIMARY_PROFILE, FUNDING_PROFILE}:
             observed = directory / "stage-observation.json"
             with observed.open("x", encoding="utf-8") as stream:
                 json.dump(row, stream, sort_keys=True)
@@ -1806,7 +1831,7 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                                 nu62_evidence=native_observations.get("configured-regtest-nu62"),
                                 nu63_evidence=native_observations.get("configured-regtest-nu63"),
                                 nu7_evidence=native_observations.get(PRIMARY_PROFILE),
-                                nu5_evidence=native_observations.get("configured-regtest-nu5"))
+                                nu5_evidence=native_observations.get("configured-regtest-nu5"), utxo_native=native_observations)
             rows.append(row)
             diagnostic = f" — {row['failure']}" if row["failure"] else ""
             accounting = (row.get("detail") or {}).get("executionAccounting")

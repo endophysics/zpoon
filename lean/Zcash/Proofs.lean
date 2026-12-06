@@ -96,6 +96,7 @@ import Zcash.Validation.Historical.V3SignatureDigestProofs
 import Zcash.Validation.Historical.V4SignatureDigestProofs
 import Zcash.Validation.Historical.V5SignatureDigestProofs
 import Zcash.Validation.Historical.V5PreparedEndpointProofs
+import Zcash.Chain.Historical.UtxoMixedProofs
 import Zcash.Validation.Historical.UtxoSigningProofs
 import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
 import Zcash.Pools.Sprout.Groth16Wire.Proofs
