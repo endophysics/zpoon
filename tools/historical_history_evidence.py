@@ -273,13 +273,25 @@ def _check_activation_controls(work: Path, activation: int, finalized: dict, com
     _, healthy = finalized[activation]
     context, calls = original_calls[activation]
     kinds = {receipt["job"]["kind"]: i for i, receipt in enumerate(healthy) if receipt["job"]["kind"] in (9, 12, 16)}
-    root = healthy[kinds[9]]["history"]["root"]
+    history = healthy[kinds[9]]["history"]
+    root = history["root"]
+    entry, = history["peaks"]
     orchard, ironwood = (healthy[kinds[kind]][key] for kind, key in ((12, "orchardRoot"), (16, "ironwoodRoot")))
-    require(orchard != ironwood, "history activation pool poison does not distinguish the original roots")
-    rejected = {"schemaVersion": 2, "outcome": "operational", "reason": "history receipt disagrees"}
+    require(history["branchId"] == 0x37A5165B and history["leafCount"] == history["nodeCount"] == 1
+            and len(entry["entry"]) == 2 * 326 and orchard != ironwood,
+            "history activation poisons do not distinguish the original V3 shape or pool roots")
+    malformed, disagrees = "native-history-shape", "constructed-history-comparison"
     expected = {
-        "history-altered-native-result": [(9, ("history", "root"), ("1" if root.startswith("0") else "0") + root[1:])],
-        "history-swapped-post-pool-roots": [(12, ("orchardRoot",), ironwood), (16, ("ironwoodRoot",), orchard)],
+        "history-malformed-native-node-count": (
+            1, "nu63_wrong_v3_node_count", malformed, [(9, ("history", "nodeCount"), 2)]),
+        "history-malformed-native-entry-width": (
+            2, "nu63_wrong_v3_entry_width", malformed, [(9, ("history", "peaks", 0, "entry"), entry["entry"][:2 * 253])]),
+        "history-malformed-native-branch": (
+            4, "history-malformed-native-branch", malformed, [(9, ("history", "branchId"), 0x77190AD9)]),
+        "history-altered-native-result": (
+            5, "history-altered-native-result", disagrees, [(9, ("history", "root"), ("1" if root.startswith("0") else "0") + root[1:])]),
+        "history-swapped-post-pool-roots": (
+            6, "history-swapped-post-pool-roots", disagrees, [(12, ("orchardRoot",), ironwood), (16, ("ironwoodRoot",), orchard)]),
     }
     archive = work / "snapshots/receipt-controls"
     before = {path.name: identity(path) for path in (archive / "nu63-activation-before").iterdir()
@@ -294,32 +306,74 @@ def _check_activation_controls(work: Path, activation: int, finalized: dict, com
             "activation poison omitted or changed a component of the joined predecessor state")
     label = "receipt-controls-nu62-lean"
     capture = SessionCapture.at(work, label)
+
+    def captured_snapshot(sequence: int) -> list[dict]:
+        responses = []
+        with capture.paths["response"].open("rb") as stream:
+            for index in range(sequence, len(capture.frames)):
+                frame = capture.frames[index]
+                if frame["direction"] != "response":
+                    break
+                responses.extend(records(capture._read(stream, frame)))
+        require(len(responses) >= 2 and responses[0]["outcome"] == "snapshot_begin"
+                and responses[-1]["outcome"] == "snapshot_end"
+                and all(frame["outcome"] == "snapshot_page" for frame in responses[1:-1]),
+                "activation capture lacks a complete accepted-state snapshot")
+        return responses
+
     sequences = capture.select_requests(lambda msg: msg.get("command") == "finalize"
                                         and any(row["job"]["height"] == activation for row in msg["receipts"]))
+    preparations = capture.select_requests(lambda msg: msg.get("command") == "prepare"
+                                           and msg["block"]["rawSha256"] == context["rawSha256"])
+    snapshots = capture.select_requests(lambda msg: msg.get("command") == "snapshot")
+    require(len(sequences) == len(preparations) == 8,
+            "activation capture lacks each poison, its re-preparation, or the healthy replacement")
+    initial_snapshot, = [sequence for sequence in snapshots if preparations[0] < sequence < sequences[0]]
+    initial_frames = captured_snapshot(initial_snapshot)
+    require(initial_frames[0]["state"] == compared["state"], "activation capture did not snapshot the genuine parent")
+    jobs = [receipt["job"] for receipt in healthy]
+    original_prepare = None
     observed = []
-    for sequence in sequences:
+    for i, (prepare, sequence) in enumerate(zip(preparations, sequences, strict=True)):
+        require(prepare < sequence and (i == 0 or sequences[i - 1] < prepare),
+                "activation poison lacked re-preparation before its next finalize")
+        request, response, _ = capture.exchange(prepare)
+        [prepared_request], [prepared_response] = records(request), records(response)
+        require(prepared_request["block"]["hash"] == context["blockHash"]
+                and prepared_request["block"]["parentHash"] == context["parentHash"]
+                and prepared_response["outcome"] == "prepared" and prepared_response["jobs"] == jobs
+                and (original_prepare is None or prepared_request == original_prepare),
+                "activation poison did not use the exact original prepared candidate and receipt schedule")
+        original_prepare = prepared_request
         request, response, _ = capture.exchange(sequence)
         observed.append((records(request)[0]["receipts"], records(response)[0]))
     tail = []
     evidence = [*before.values(), *_capture_identities(work, label, capture)]
-    for name, changes in expected.items():
+    for name, (position, snapshot_name, stage, changes) in expected.items():
         supplied = deepcopy(healthy)
         fields = []
         for kind, keys, wrong in changes:
             receipt = supplied[kinds[kind]]
-            target = receipt if len(keys) == 1 else receipt[keys[0]]
+            target = receipt
+            for key in keys[:-1]:
+                target = target[key]
             original = target[keys[-1]]
-            require(len(wrong) == len(original) == 64 and wrong != original, f"{name}: poison does not distinguish")
+            require(type(wrong) is type(original) and wrong != original, f"{name}: poison does not distinguish")
             target[keys[-1]] = wrong
-            fields.append({"field": "/" + "/".join(keys), "job": _job_provenance(receipt["job"]),
+            fields.append({"field": "/" + "/".join(map(str, keys)), "job": _job_provenance(receipt["job"]),
                            "before": original, "supplied": wrong})
-        require(observed.count((supplied, rejected)) == 1, f"{name}: genuine finalize did not observe the exact poison")
-        tail.append({"name": name, "fields": fields, "response": rejected})
-        snapshots = {path.name: identity(path) for path in (archive / name).iterdir() if path.suffix in (".json", ".jsonl")}
-        require(snapshots.keys() == before.keys() and all(snapshots[k]["sha256"] == before[k]["sha256"] for k in before),
+        reason = "native history receipt malformed" if stage == malformed else "history receipt disagrees"
+        rejected = {"schemaVersion": 2, "outcome": "operational", "reason": reason}
+        require(observed[position] == (supplied, rejected) and observed.count((supplied, rejected)) == 1,
+                f"{name}: genuine finalize did not observe the exact poison at {stage}")
+        snapshot, = [sequence for sequence in snapshots if sequences[position] < sequence < preparations[position + 1]]
+        require(captured_snapshot(snapshot) == initial_frames, f"{name}: captured accepted-state snapshot changed")
+        tail.append({"name": name, "stage": stage, "fields": fields, "response": rejected})
+        after = {path.name: identity(path) for path in (archive / snapshot_name).iterdir() if path.suffix in (".json", ".jsonl")}
+        require(after.keys() == before.keys() and all(after[k]["sha256"] == before[k]["sha256"] for k in before),
                 f"{name}: complete accepted snapshot changed")
-        evidence.extend(snapshots.values())
-    require(len(observed) >= 3 and event["controls"] == tail and observed[-1] == (healthy, event["repairResponse"]),
+        evidence.extend(after.values())
+    require(event["controls"] == tail and observed[-1] == (healthy, event["repairResponse"]),
             "activation poison receipt or healthy same-worker replacement is missing")
     job = _check_stage(context, event["repairResponse"], observed[-1][1], calls, backend, -1)
     next_context, next_calls = original_calls[activation + 1]

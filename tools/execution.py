@@ -77,6 +77,7 @@ from historical_v6_digests import (
     input_identities as zip229_inputs,
 )
 from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HISTORY_GATE, TARGET as HISTORY_COMPONENT
+from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -154,6 +155,9 @@ CONTROL_SCRIPTS = {
                    "lean/Tests/HistorySourceControls.lean", "lean/Tests/WireV1BlockFixtures.lean",
                    "tools/historical_mutation.py", "lean/Zcash/Commitments/History/NodeSpec.lean",
                    "lean/Zcash/Commitments/History/NodeProofs.lean",
+                   "lean/Tests/HistoryNumericControls.lean", "tools/history_numeric_expectations.py",
+                   "tools/history_source_expectations.py", "tools/history_review_evidence.py",
+                   "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
     "lean-integrity": ("tests/lean_integrity_mutations.py", "tests/offline_policy_drift.py",
@@ -1378,6 +1382,29 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                     evidence.append(identity(runtime / "snapshots/primary" / f"{end:010d}-accepted" / "candidate" / f"{component}.jsonl"))
             if spec.get("corpus") == "nu5" and full:
                 evidence.append(identity(runtime / "logs/primary-primitives.stdout.raw"))
+                # Attest the real checked worker against an executable faulting
+                # provider, replaying only the accepted native receipts from this run.
+                from qualification import run_process
+                recovery_script = root / "tools/history_worker_recovery.py"
+                inputs.append(identity(recovery_script))
+                recovery = []
+                _, log, _ = run_process(root, work, HISTORY_WORKER_RECOVERY, [
+                    sys.executable, "-B", str(recovery_script), "exercise",
+                    str(worker), str(runtime), str(work / "worker-recovery"),
+                ], recovery, timeout=30)
+                recovered = load_json(Path(log))
+                cases = recovered["cases"]
+                require(recovered["worker"] in binaries and
+                        [row["id"] for row in cases] == [HISTORY_WORKER_RECOVERY + "-" + case
+                                                        for case in HISTORY_WORKER_FAILURES],
+                        "checked history recovery omitted, substituted, or ran a different worker")
+                details[HISTORY_WORKER_RECOVERY] = len(cases)
+                details["historyWorkerRecovery"] = recovered
+                executed += len(cases)
+                evidence.extend([recovery[0]["stdout"], recovery[0]["stderr"], *recovered["original"]])
+                for case in cases:
+                    binaries.append(case["provider"])
+                    evidence.extend(case[key] for key in ("transcript", "sessions"))
             if spec.get("corpus") == "nu5-sprout" and full:
                 focus = proof_provider_regression(canopy, profile, work, details["fundedSprout"])
                 evidence.extend(details.pop("fundedSproutEvidence"))

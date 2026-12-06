@@ -70,10 +70,7 @@ private def exchange (backend : Backend) (trace : IO.Ref (Array Json))
       (fun _ => HistoryStaged.Error.malformedReply)
     pure (rows, replies)
   match decoded with
-  | .error error =>
-    -- A malformed or broken stream cannot supply the next candidate's replies.
-    try backend.stop catch _ => pure ()
-    return .error error
+  | .error error => return .error error
   | .ok (rows, replies) =>
     trace.modify (·.push (Json.mkObj [
       ("format", toJson (formatNumber call.epoch.format)), ("branchId", toJson call.epoch.branch.toNat),
@@ -103,6 +100,8 @@ private def failureResponse : FinalizeError → WorkerResponse × Bool
   | .checked (.history error) => (.operational (constructionReason error), false)
   | .checked .receiptDisagreement => (.operational "history receipt disagrees", false)
   | .checked .nativeHistoryFailure => (.operational "native history receipt failed", false)
+  | .checked .nativeHistoryShape => (.operational "native history receipt malformed", false)
+  | .checked .constructedHistoryShape => (.operational "constructed history invariant failed", false)
   | .checked .policy => (.operational "history epoch policy unavailable", false)
   | .checked .rawFraming => (.operational "history raw block framing failed", false)
   | .checked .rawMismatch => (.operational "history raw block fields disagree", false)
@@ -159,6 +158,15 @@ def finalize (backend : Backend) (worker : Worker) (receipts : List Receipt) :
     let (next, response) := workerFinalize worker receipts
     return (next, response, none)
   let result ← (construct backend prepared receipts).run
+  -- The staged checker is authoritative. A decoded but semantically invalid
+  -- frame may leave queued replies just like a malformed or broken stream.
+  -- Clear the session before publishing; OS cleanup errors cannot restore it.
+  match result with
+  | .error (.staged (.reply _))
+  | .error (.staged .malformedReply)
+  | .error (.staged .transportFailure) =>
+    try backend.stop catch _ => pure ()
+  | _ => pure ()
   let (next, response) := publish state prepared (result.map Prod.fst)
   return (next, response, result.toOption.map Prod.snd)
 

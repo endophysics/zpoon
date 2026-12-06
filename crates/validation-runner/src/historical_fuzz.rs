@@ -449,12 +449,14 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
     corpus: &Corpus, row: &PrefixEntry, raw: &str, receipts: &mut [Value]) -> Result<()> {
     let path = archive.root.join("snapshots/receipt-controls");
     let before = snapshot(&mut candidate.lean, &path.join("nu63-activation-before"))?;
+    let staged = std::env::var_os(historical_replay::HISTORY_BLAKE2B_ENV).is_some();
+    let mut checked = Vec::new();
     let mut checks = Vec::with_capacity(4);
-    for (name, kind, key, reason) in [
-        ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", "coinbase"),
-        ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", "history"),
-        ("nu63_wrong_v3_entry_width", 9, "/history/peaks/0/entry", "history"),
-        ("nu63_wrong_auth_commitment", 13, "/blockCommitment", "commitment"),
+    for (name, checked_name, kind, key, reason) in [
+        ("nu63_wrong_recovery_version", None, 17, "/recoveredOutputs/0/plaintextVersion", "coinbase"),
+        ("nu63_wrong_v3_node_count", Some("history-malformed-native-node-count"), 9, "/history/nodeCount", "history"),
+        ("nu63_wrong_v3_entry_width", Some("history-malformed-native-entry-width"), 9, "/history/peaks/0/entry", "history"),
+        ("nu63_wrong_auth_commitment", None, 13, "/blockCommitment", "commitment"),
     ] {
         let index = receipts.iter().position(|receipt| receipt.pointer("/job/kind").and_then(Value::as_u64) == Some(kind))
             .with_context(|| format!("activation lacks successful job {kind}"))?;
@@ -473,9 +475,16 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
         };
         let original = std::mem::replace(field, altered.clone());
         let response = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
-        require_outcome(&response, "rejected")?;
-        require_string(&response, "stage", "finalize")?;
-        require_string(&response, "reasonCode", reason)?;
+        if let Some(checked_name) = checked_name.filter(|_| staged) {
+            require_outcome(&response, "operational")?;
+            require_string(&response, "reason", "native history receipt malformed")?;
+            checked.push(json!({"name":checked_name,"stage":"native-history-shape","response":response,"fields":[
+                {"field":key,"job":job,"before":original,"supplied":altered}]}));
+        } else {
+            require_outcome(&response, "rejected")?;
+            require_string(&response, "stage", "finalize")?;
+            require_string(&response, "reasonCode", reason)?;
+        }
         let after = snapshot(&mut candidate.lean, &path.join(name))?;
         compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}.json")))?;
         *receipts[index].pointer_mut(key).context("activation receipt field disappeared")? = original.clone();
@@ -484,8 +493,7 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
         ensure!(restored.as_slice() == &*receipts, "activation repair changed a healthy native receipt");
         checks.push(json!({"name":name,"job":job,"field":key,"before":original,"supplied":altered,"response":response}));
     }
-    let mut checked = Vec::new();
-    if std::env::var_os(historical_replay::HISTORY_BLAKE2B_ENV).is_some() {
+    if staged {
         let history = receipts.iter().position(|receipt| receipt.pointer("/job/kind") == Some(&json!(9)))
             .context("checked activation lacks a native history receipt")?;
         let orchard = receipts.iter().position(|receipt| receipt.pointer("/job/kind") == Some(&json!(12)))
@@ -500,21 +508,27 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
         ensure!(original_root.len() == 64, "checked activation requires a valid-width history root");
         let replacement = if original_root.starts_with('0') { "1" } else { "0" };
         let wrong_root = format!("{}{}", replacement, &original_root[1..]);
-        for (name, changes) in [
-            ("history-altered-native-result", vec![(history, "/history/root", wrong_root)]),
-            ("history-swapped-post-pool-roots", vec![(orchard, "/orchardRoot", ironwood_root),
-                                                   (ironwood, "/ironwoodRoot", orchard_root)]),
+        ensure!(receipts[history].pointer("/history/branchId") == Some(&json!(0x37a5165bu32)),
+                "checked activation requires the original NU6.3 history branch");
+        // The substituted NU7 branch also has V3 entry width: only the branch is wrong.
+        for (name, stage, reason, changes) in [
+            ("history-malformed-native-branch", "native-history-shape", "native history receipt malformed",
+             vec![(history, "/history/branchId", json!(0x77190ad9u32))]),
+            ("history-altered-native-result", "constructed-history-comparison", "history receipt disagrees",
+             vec![(history, "/history/root", json!(wrong_root))]),
+            ("history-swapped-post-pool-roots", "constructed-history-comparison", "history receipt disagrees",
+             vec![(orchard, "/orchardRoot", json!(ironwood_root)), (ironwood, "/ironwoodRoot", json!(orchard_root))]),
         ] {
             let mut fields = Vec::with_capacity(changes.len());
             for (index, key, wrong) in changes {
                 let job = job_provenance(&receipts[index]["job"])?;
                 let field = receipts[index].pointer_mut(key).with_context(|| format!("missing {key}"))?;
-                let original = std::mem::replace(field, json!(wrong));
+                let original = std::mem::replace(field, wrong.clone());
                 fields.push((index, key, job, original, wrong));
             }
             let response = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;
             require_outcome(&response, "operational")?;
-            require_string(&response, "reason", "history receipt disagrees")?;
+            require_string(&response, "reason", reason)?;
             let after = snapshot(&mut candidate.lean, &path.join(name))?;
             compare_snapshots(&before, &after, &archive.root.join("diagnostics").join(format!("{name}.json")))?;
             for (index, key, _, original, _) in &fields {
@@ -525,7 +539,7 @@ fn nu63_activation_receipt_controls(archive: &mut Archive, candidate: &mut Candi
             ensure!(restored.as_slice() == &*receipts, "checked activation repair changed a healthy native receipt");
             let fields = fields.into_iter().map(|(_, key, job, before, supplied)|
                 json!({"field":key,"job":job,"before":before,"supplied":supplied})).collect::<Vec<_>>();
-            checked.push(json!({"name":name,"fields":fields,"response":response}));
+            checked.push(json!({"name":name,"stage":stage,"fields":fields,"response":response}));
         }
     }
     let repaired = candidate.lean.call(&FinalizeRequest { schema_version: 2, command: "finalize", receipts })?;

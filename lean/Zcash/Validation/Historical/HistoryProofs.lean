@@ -182,11 +182,30 @@ private theorem readCompletion_ok {prepared : Prepared} {receipts : List Receipt
   · simp only [readCompletion, failed, ↓reduceIte] at read
     split at read <;> contradiction
 
+/-- Once receipt association and the header check pass, malformed redundant
+history stops execution before either construction plan can run. -/
+theorem prepareFinalization_nativeHistoryShape {prepared : Prepared} {receipts : List Receipt}
+    {selected : Selection} {completed : Completion}
+    (policy : selectWindows prepared = .ok selected)
+    (folded : readCompletion prepared receipts = .ok completed)
+    (header : expectedCommitment prepared completed.sapling.root completed.blockCommitment = true)
+    (malformed : completedHistory prepared completed = .error .history) :
+    prepareFinalization prepared receipts = .error .nativeHistoryShape := by
+  simp [prepareFinalization, policy, folded, header, malformed, require, bind, Except.bind, Except.mapError]
+
+/-- Local construction failure takes precedence over comparing the two outputs. -/
+theorem install_constructedHistoryShape {prepared : Prepared} {completed : Completion}
+    {built : Option Zcash.Commitments.Historical.History} {reason : RejectReason}
+    (malformed : completedHistory prepared { completed with history := built } = .error reason) :
+    install prepared completed built = .error .constructedHistoryShape := by
+  simp [install, malformed, bind, Except.bind, Except.mapError]
+
 private theorem install_ok {prepared : Prepared} {completed : Completion}
     {built : Option Zcash.Commitments.Historical.History} {after : State}
     (installed : install prepared completed built = .ok after) :
     completed.history = built ∧ acceptPrepared prepared completed = .ok after := by
-  unfold install at installed
+  simp only [install, bind_ok, mapError_ok] at installed
+  obtain ⟨_, _, installed⟩ := installed
   split at installed
   · rename_i agree
     exact ⟨agree, by simpa [← agree] using mapError_ok.mp installed⟩

@@ -80,6 +80,12 @@ MANDATORY_CASES = {
         "test_missing_v1_v3_or_same_format_reset", "test_structural_substitutions_keep_same_cardinality",
         "test_native_backend_identity_must_close",
     },
+    "history_review_evidence_controls.py": {
+        "test_full_scope_healthy_and_minimum_timestamp_positives", "test_poison_inventory",
+        "test_review_reproduction_truncated_payload", "test_exact_inventory_handles_unrelated_diagnostics",
+        "test_every_individual_omission_and_substitution", "test_whole_family_cannot_disappear_or_be_replaced_by_markers",
+        "test_different_echo_and_same_error_is_not_the_named_case", "test_duplicate_keys_and_numeric_coercions_are_not_evidence",
+    },
     "catalog_requirements.py": {
         "test_backlog_cannot_precede_a_prerequisite",
         "test_primitive_job_cannot_disappear_from_its_routes",

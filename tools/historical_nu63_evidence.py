@@ -9,7 +9,7 @@ from pathlib import Path
 from historical_capture import SessionCapture, records
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import BALANCES, assert_bound_receipts, claim_value, compared
-from mixed_block_reference import _parse_old
+from mixed_block_reference import _authorization_tree, _parse_old
 from observations import identity
 from v5_cases import parse_v5
 from v6_reference import _feasible, _header, _read_compact, parse_v6
@@ -450,6 +450,72 @@ def _accepted_outcome(response: dict) -> dict:
     return {key: value for key, value in response.items() if key != "historyStage"}
 
 
+def _check_old_history_header(work: Path, event: dict, original: dict, rows: dict, comparisons: dict,
+                              projections: dict, receipts: dict, states: dict) -> list[dict]:
+    """Bind the existing re-mined H421 header and its original repair to the real worker."""
+    name = "nu63-old-history-root"
+    height = ACTIVATION + 1
+    control = event["control"]
+    old_id, original_id = (bound_raw(work, row) for row in (control, rows[height]))
+    old, healthy = (Path(artifact["path"]).read_bytes() for artifact in (old_id, original_id))
+    _, old_end = _header(old, 0, len(old))
+    _, healthy_end = _header(healthy, 0, len(healthy))
+    faulty = projections[control["rawSha256"]]
+    original_projection = projections[rows[height]["rawSha256"]]
+    require(len(faulty["transactions"]) == 2 and faulty["transactions"] == original_projection["transactions"]
+            and old[old_end:] == healthy[healthy_end:] and old[:68] == healthy[:68] and old[100:108] == healthy[100:108],
+            f"{name}: wrong commitment fixture changed data outside commitment and mining fields")
+    auth, _, _ = _authorization_tree([bytes.fromhex(tx["authDigest"])[::-1] if tx["authDigest"] is not None
+                                      else b"\xff" * 32 for tx in faulty["transactions"]])
+
+    def commitment(parent_height):
+        root = bytes.fromhex(states[parent_height]["history"]["root"])[::-1]
+        return blake2b(root + auth + bytes(32), digest_size=32, person=b"ZcashBlockCommit").digest()
+
+    require(old[68:100] == commitment(height - 2) != commitment(height - 1) == healthy[68:100]
+            and faulty["commitment"] == old[68:100][::-1].hex()
+            and original_projection["commitment"] == healthy[68:100][::-1].hex(),
+            f"{name}: original and re-mined commitments are not distinct old/retained epoch commitments")
+    bad_raw, good_raw = control["rawSha256"], rows[height]["rawSha256"]
+    submitted = receipts[bad_raw]
+    header_job, auth_job = (_one(submitted, kind) for kind in (0, 13))
+    require(header_job["mutated"] is False and header_job["merkleRoot"] == faulty["merkleRoot"]
+            and auth_job["blockCommitment"] == original_projection["commitment"]
+            and all(receipt["ok"] is True and receipt["code"] == "ok" for receipt in submitted)
+            and event["observedConsensusNegative"] is True,
+            f"{name}: re-mined header did not pass actual PoW/native work before the commitment verdict")
+    before, after = (compared(comparisons, height - 1, f"{name}-{suffix}", rows[height - 1]["blockHash"])
+                     for suffix in ("before", "after"))
+    require(before["snapshots"] == after["snapshots"]
+            and before["storedNsmValueBalances"] == after["storedNsmValueBalances"],
+            f"{name}: re-mined candidate changed the complete parent snapshot")
+    label = "primary-lean"
+    capture = SessionCapture.at(work, label)
+    raws = (bad_raw, good_raw)
+    preparations = capture.select_requests(lambda msg: msg.get("command") == "prepare"
+                                           and msg["block"]["rawSha256"] in raws)
+    finalizations = capture.select_requests(lambda msg: msg.get("command") == "finalize"
+                                             and any(row["job"]["rawSha256"] in raws for row in msg["receipts"]))
+    require(len(preparations) == len(finalizations) == 2 and finalizations[0] < preparations[1],
+            f"{name}: no actual ordered rejection and healthy repair in the primary worker")
+    rejected = {"schemaVersion": 2, "outcome": "rejected", "stage": "finalize", "reasonCode": "commitment"}
+    repaired = original["candidate"]["response"]
+    require(event["candidate"]["response"] == rejected and repaired["outcome"] == "accepted"
+            and repaired["height"] == height and repaired["blockHash"] == rows[height]["blockHash"],
+            f"{name}: wrong stage, classification, or healthy H421 repair")
+    for raw, prepare, finalize, expected in zip(raws, preparations, finalizations, (rejected, repaired), strict=True):
+        request, response, _ = capture.exchange(prepare)
+        require(records(request)[0]["block"] == projections[raw] and records(response) ==
+                [{"schemaVersion": 2, "outcome": "prepared", "jobs": [row["job"] for row in receipts[raw]]}],
+                f"{name}: missing raw-bound preparation with exact successful native schedule")
+        request, response, _ = capture.exchange(finalize)
+        require(finalize == prepare + 2 and records(request)[0]["receipts"] == receipts[raw]
+                and records(response) == [expected],
+                f"{name}: captured worker finalization missed the expected verdict")
+    return [old_id, original_id, *(identity(path) for path in capture.paths.values()),
+            identity(work / "frames" / f"{label}.jsonl")]
+
+
 def require_v5_restrictions(binding: dict | None, blocks: dict, comparisons: dict, rows: dict, profile: str) -> None:
     require(isinstance(binding, dict), "missing mandatory V5 supplied-projection worker probes")
     checks = {row["name"]: row for row in binding["controls"]}
@@ -608,6 +674,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             "H420: Ironwood coinbase lacks bound consensus recovery")
     entry = _one(activation_jobs, 9)["history"]["peaks"][0]["entry"]
     commitment = _one(activation_jobs, 13)["blockCommitment"]
+    staged = "historyStage" in blocks[ACTIVATION]["candidate"]["response"]
     expected_receipt_poisons = [
         ("nu63_wrong_recovery_version", 17, "/recoveredOutputs/0/plaintextVersion", 3, 2, "coinbase"),
         ("nu63_wrong_v3_node_count", 9, "/history/nodeCount", 1, 2, "history"),
@@ -622,9 +689,11 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and activation_binding["controls"] == [
                 {"name": name, "job": _job_provenance(_one(activation_jobs, kind)["job"]),
                  "field": field, "before": before, "supplied": supplied,
-                 "response": {"schemaVersion": 2, "outcome": "rejected", "stage": "finalize", "reasonCode": reason}}
+                 "response": ({"schemaVersion": 2, "outcome": "operational", "reason": "native history receipt malformed"}
+                              if staged and reason == "history" else
+                              {"schemaVersion": 2, "outcome": "rejected", "stage": "finalize", "reasonCode": reason})}
                 for name, kind, field, before, supplied, reason in expected_receipt_poisons],
-            "activation receipt controls missed the exact recovery, history format, or authorization rejection")
+            "activation receipt controls missed the exact recovery, history format, or authorization failure")
     for height in (421, 426):
         tx = originals[height][0][1]
         require(tx["version"] == 6 and tx["ironwood"]["enableSpends"] and tx["ironwood"]["enableCrossAddress"]
@@ -672,6 +741,12 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
             and pool_binding["repairResponse"]["blockHash"] == blocks[424]["blockHash"],
             "mixed-pool receipt controls lost their raw, context, failed stage, or repair binding")
     _require_controls(work, controls, blocks, comparisons, projections, receipts, profile, evidence)
+    history_classification = {}
+    if staged:
+        name = "nu63-old-history-root"
+        evidence.extend(_check_old_history_header(work, controls[name], blocks[421], rows, comparisons,
+                                                 projections, receipts, states))
+        history_classification["history-independent-header-commitment"] = 1
     omissions = {}
 
     def reject(name, diagnostic, check, *args):
@@ -693,6 +768,7 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
                {**v5_binding, "controls": [row for row in v5_binding["controls"] if row["name"] != name]},
                blocks, comparisons, rows, profile)
     return {
+        **history_classification,
         "nu63-profile-and-prefix-provenance": 1,
         "nu63-v6-format-and-conditional-fields": 7,
         "nu63-postnu63-circuit-primary-input": 3,

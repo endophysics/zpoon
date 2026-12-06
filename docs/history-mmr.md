@@ -20,6 +20,13 @@ selected by the bounded runner with `ZPOON_HISTORY_BLAKE2B`. It checks the
 exact replies for the old-epoch and candidate-epoch plans before publishing
 state. Legacy worker callers without this selection retain the old finalizer.
 
+A malformed native history receipt and a well-shaped receipt that disagrees
+with the construction are distinct operational failures, not block verdicts.
+An independently established bad header commitment is still a rejection.
+Neither publishes state. In checked mode only missing receipt coverage retains
+the preparation for retry; a failed primitive reply retires the stream before
+the next preparation can use it. It cannot remove a block from accepted history.
+
 `finalize_epoch_step` preserves the interpreted epoch segment given the
 parent's ancestry; `executionHistory_sound` establishes it along this route
 from genesis. Header hashing, post-block note roots, authorization, other
@@ -32,6 +39,13 @@ work. Its `U256 +` panics at `(2^256−1)+1`; Lean follows ZIP 221's permitted
 modular result. The SDK comparison is a component observation, not admission
 of an overflow history. Native cache capacity and stage budgets are separate
 from the mathematical MMR.
+
+The bounded gate distinguishes typed numeric and raw structural cases from
+original-block admission. It compares exact case observations against
+independent expectations, including original V5/V6 pool activity, and
+rejects omitted cases even when Lean exits successfully. Original blocks also
+exercise native receipt failure and checked-worker recovery through a newly
+started primitive process.
 
 ## Integration with ZIP 229 digests
 

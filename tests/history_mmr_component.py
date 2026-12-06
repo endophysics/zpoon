@@ -17,6 +17,7 @@ import sys
 
 from history_reference_controls import ANSWERS, leaf
 from historical_nu63_evidence import HistoryEpoch, HistoryPeak, PeakRange, peak_layout
+from history_review_evidence import load_json, require_exact
 
 BRANCHES = {1: 0xF5B9230B, 2: 0xC2D6D0B4, 3: 0x37A5165B}
 CHECKPOINTS = {1, 2, 7, 8, 9, 11, 31, 32, 33, 64}
@@ -62,7 +63,7 @@ def snapshot(epoch, peaks, root, leaves):
     }
 
 
-def expected_run(version, public):
+def expected_run(version, public, *, minimum_time=False):
     branch = BRANCHES[version] if public else 0x10203040 + version
     epoch = HistoryEpoch(version, branch)
     personalization = (b"ZcashHistory" + branch.to_bytes(4, "little")).hex()
@@ -75,19 +76,28 @@ def expected_run(version, public):
             "personalization": personalization, "input": message.hex(),
         }])
 
+    def merge(left, right):
+        merged = left.merge(epoch, right)
+        if not minimum_time:
+            return merged
+        # Only the first time changes; nBits and all other boundaries still
+        # come from their original sides. Ancestors hash the altered children.
+        first_time = min(int.from_bytes(node.first_header[:4], "little") for node in (left, right))
+        return replace(merged, first_header=first_time.to_bytes(4, "little") + merged.first_header[4:])
+
     @cache
     def perfect(start, size):
         if size == 1:
             return leaf(version, start)
         mid = size // 2
-        return perfect(start, mid).merge(epoch, perfect(start + mid, mid))
+        return merge(perfect(start, mid), perfect(start + mid, mid))
 
     def root(job, phase, peaks, *, right=False):
         leaves = sum(p.span.leaves for p in peaks)
 
         def bag(left, other, start, size):
             request(job, phase, "historyBag", start, size, left.preimage(epoch) + other.preimage(epoch))
-            return left.merge(epoch, other)
+            return merge(left, other)
 
         if right:
             node = peaks[-1].node
@@ -116,7 +126,13 @@ def expected_run(version, public):
             continue
         peaks = tuple(HistoryPeak(p, perfect(p.start, p.leaves)) for p in peak_layout(n))
         digest = root(100 + n, 1, peaks)
-        snapshots.append(snapshot(epoch, peaks, digest, n))
+        row = snapshot(epoch, peaks, digest, n)
+        if not minimum_time:
+            answer = (CONFIGURED.get((version, n)) if public else
+                      {11: ANSWERS[version][0], 64: ANSWERS[version][1]}.get(n))
+            if answer is not None:
+                require(frozen_pair(row) == answer, f"V{version}/{n}: differs from frozen root/cache vector")
+        snapshots.append(row)
         if public and n in (11, 33):
             require(root(200 + n, 0, peaks) == digest, "reference import changed digest")
         if public and n == 11:
@@ -150,31 +166,27 @@ def frozen_pair(row):
     return row["root"], sha256(entries).hexdigest()
 
 
-def validate(observed):
+def validate(observed, *, minimum_time=False):
     lanes = [(version, public) for version in BRANCHES for public in (False, True)]
-    require(isinstance(observed, list) and len(observed) == len(lanes), "missing or extra epoch lanes")
+    require(type(observed) is list and len(observed) == len(lanes), "missing or extra epoch lanes")
     for actual, (version, public) in zip(observed, lanes):
-        expected = expected_run(version, public)
+        expected = expected_run(version, public, minimum_time=minimum_time)
         label = f"V{version} {'configured' if public else 'frozen-synthetic'}"
-        require(isinstance(actual, dict) and actual.keys() == expected.keys(), f"{label}: invalid observation schema")
+        require(type(actual) is dict and actual.keys() == expected.keys(), f"{label}: invalid observation schema")
         for field in ("version", "branch", "publicCache", "cacheControls", "capacity", "rightBag"):
-            require(actual[field] == expected[field], f"{label}: {field} mismatch")
+            require_exact(actual[field], expected[field], f"{label}.{field}")
         want = expected["snapshots"]
         got = actual["snapshots"]
-        require(isinstance(got, list) and len(got) == len(want), f"{label}: missing or extra checkpoints")
+        require(type(got) is list and len(got) == len(want), f"{label}: missing or extra checkpoints")
         for row, expected_row in zip(got, want):
             n = expected_row["leafCount"]
-            require(row == expected_row, f"{label}/{n}: exact root, count or padded peak bytes differ")
-            answer = (CONFIGURED.get((version, n)) if public else
-                      {11: ANSWERS[version][0], 64: ANSWERS[version][1]}.get(n))
-            if answer is not None:
-                require(frozen_pair(row) == answer, f"{label}/{n}: differs from frozen root/cache vector")
+            require_exact(row, expected_row, f"{label}/{n}")
         want, got = expected["requests"], actual["requests"]
-        require(isinstance(got, list) and len(got) == len(want), f"{label}: missing or extra staged requests")
+        require(type(got) is list and len(got) == len(want), f"{label}: missing or extra staged requests")
         for i, (row, expected_row) in enumerate(zip(got, want)):
             job = expected_row[0]["job"]
             stage = expected_row[0]["stage"]
-            require(row == expected_row, f"{label}: staged request {i} (job {job}, {stage}) differs")
+            require_exact(row, expected_row, f"{label}: staged request {i} (job {job}, {stage})")
     return {"verdicts": VERDICTS, "lane": "typed-node/supplied-cache", "epochs": len(lanes)}
 
 
@@ -217,7 +229,7 @@ def main():
         check_backend_scope(backend)
         output = subprocess.run([args.worker.resolve(strict=True), backend],
                                 capture_output=True, check=True, text=True, timeout=60)
-        observed = validate(json.loads(output.stdout))
+        observed = validate(load_json(output.stdout))
         observed["verdicts"] = [*observed["verdicts"], "history_mmr_shared_backend_scope"]
         print(json.dumps(observed, sort_keys=True))
     except subprocess.CalledProcessError as error:

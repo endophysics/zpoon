@@ -13,6 +13,8 @@ inductive Error where
   | history (error : Zcash.Commitments.History.Error)
   | receiptDisagreement
   | nativeHistoryFailure
+  | nativeHistoryShape
+  | constructedHistoryShape
   | policy
   | rawFraming
   | rawMismatch
@@ -56,14 +58,15 @@ def selectWindows (prepared : Prepared) : Except Error Selection := do
 
 private def retainedHeaderMismatch (prepared : Prepared) : Bool :=
   match prepared.effective.headerRoot with
-  | .activationZero | .parentHistory =>
-    !expectedCommitment prepared prepared.before.sapling.current.root
+  | .activationZero => !expectedCommitment prepared prepared.before.sapling.current.root
+  | .parentHistory =>
+    prepared.before.history.isSome && !expectedCommitment prepared prepared.before.sapling.current.root
   | _ => false
 
 /-- The pinned historical adapter checks the Heartwood sentinel and the
 retained V1 parent root during its history job. Preserve the existing
-rejection for that independently confirmed mismatch, not for other native
-MMR refusals. -/
+rejection for that mismatch against a retained accepted parent, not for other
+native MMR refusals. A supplied root does not establish parent ancestry. -/
 def readCompletion (prepared : Prepared) (receipts : List Receipt) : Except Error Completion :=
   if exactFailedPrefix prepared prepared.jobs receipts then
     if receipts.getLast?.any (fun receipt => receipt.job.kind == .historyAppend) &&
@@ -103,9 +106,12 @@ def nextPlan (height : Nat) (retained : Frontier) : Option (Window × Node) → 
 value through the existing acceptance checks, including old-parent commitment
 validation and all unrelated state effects. -/
 def install (prepared : Prepared) (completed : Completion)
-    (constructed : Option Zcash.Commitments.Historical.History) : Except Error State :=
+    (constructed : Option Zcash.Commitments.Historical.History) : Except Error State := do
+  let installation := { completed with history := constructed }
+  -- Check our own invariant before interpreting an inequality as provider disagreement.
+  let _ ← (completedHistory prepared installation).mapError fun _ => .constructedHistoryShape
   if completed.history = constructed then
-    (acceptPrepared prepared { completed with history := constructed }).mapError .rejected
+    (acceptPrepared prepared installation).mapError .rejected
   else .error .receiptDisagreement
 
 /-- Two serial phases. Decode/reconstruct the retained cache under its own
@@ -116,8 +122,12 @@ def prepareFinalization (prepared : Prepared) (receipts : List Receipt) :
   let selected ← selectWindows prepared
   let completed ← readCompletion prepared receipts
   require (expectedCommitment prepared completed.sapling.root completed.blockCommitment)
-    (.rejected .commitment)
-  let _ ← (completedHistory prepared completed).mapError .rejected
+    (match prepared.effective.headerRoot, prepared.before.history with
+     | .parentHistory, none | .historyAndAuthorization, none => .history .branch
+     | _, _ => .rejected .commitment)
+  let _ ← (completedHistory prepared completed).mapError fun
+    | .history => .nativeHistoryShape
+    | reason => .rejected reason
   let old ← retainedPlan prepared.before selected.retained
   let candidate ← candidateLeaf prepared completed selected.next
   pure (do
