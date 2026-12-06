@@ -297,7 +297,6 @@ def _semantic_definition_rows(declarations: Mapping[str, Mapping[str, Any]]) -> 
                 "name": name,
                 "kind": declaration["kind"],
                 "local_digest": local[name],
-                "transitive_owned_names": [item["name"] for item in transitive],
                 "semantic_digest": digest(
                     {
                         "local_digest": local[name],
