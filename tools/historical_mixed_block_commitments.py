@@ -27,6 +27,9 @@ FAMILIES = {
     "mixed-block-observation-poisons", "mixed-block-continuation", "mixed-block-continuation-reset-control",
     "mixed-block-v6-context", "mixed-block-v6-zebra", "mixed-block-v6-controls",
     "mixed-block-v6-continuation", "mixed-block-v6-continuation-reset-control",
+    "mixed-block-received-at", "mixed-block-v5-orchard-admission", "mixed-block-history-receipts",
+    "mixed-block-history-stream-recovery", "mixed-block-history-bypasses", "mixed-block-v6-common-mode",
+    "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
 }
 
 # Required IDs belong to the consumer independently of the case generator.
@@ -63,6 +66,22 @@ OCCURRENCE_REFUSALS = {
     "mixed-nested-noncanonical-compact": 0, "mixed-v6-malformed-refusal": 1,
     "mixed-v6-orchard-dto-refusal": 2, "mixed-v6-ironwood-dto-refusal": 2, "mixed-v6-late-malformed-refusal": 2,
 }
+RECEIVED_TOO_EARLY = "mixed-block-nu63-received-too-early"
+RAW_V5_REFUSALS = {
+    "mixed-block-nu63-v5-orchard-inflow": "orchard-restricted",
+    "mixed-block-nu63-v5-orchard-coinbase": "coinbase",
+}
+HISTORY_SHAPE = "mixed-block-v6-history-native-shape"
+HISTORY_DISAGREEMENT = "mixed-block-v6-history-disagreement"
+HISTORY_STREAMS = {
+    "mixed-block-v6-history-parent-foreign-echo": (0, "foreign"),
+    "mixed-block-v6-history-next-malformed": (1, "malformed"),
+    "mixed-block-v6-history-next-eof": (1, "eof"),
+}
+REVIEW_CONTEXTS = {RECEIVED_TOO_EARLY, *RAW_V5_REFUSALS, HISTORY_SHAPE, HISTORY_DISAGREEMENT, *HISTORY_STREAMS}
+H424 = "configured-regtest-nu63-h424-dual-v6-orchard-ironwood"
+H425 = "mixed-block-nu63-v6-combined-receipt-followup"
+
 CONTEXT_CASES = {
     "configured-regtest-nu5-h34-mixed-v4-v5", "mixed-block-heartwood-sentinel", "mixed-block-canopy-old-parent",
     "mixed-block-nu5-before", "mixed-block-nu5-at", "mixed-block-nu5-after-all-pre-v5", "mixed-block-nu5-wrong-branch",
@@ -80,6 +99,7 @@ CONTEXT_CASES = {
     "configured-regtest-nu63-h419-before-v6-activation", "mixed-block-nu63-activation-child-history-root",
     "mixed-block-nu63-v6-before-activation", "mixed-block-nu7-v4-post-activation",
     "mixed-block-nu63-v5-wrong-branch",
+    *REVIEW_CONTEXTS,
 }
 V6_COMPLETIONS = {
     "configured-regtest-nu63-h420-v6-ironwood": ("configured-regtest-nu63", 420, (), ("ironwood",)),
@@ -92,10 +112,12 @@ MUTATION_CASES = {
     "mixed-occurrence-reassociated", "mixed-authorization-padding", "mixed-combined-parent-composition",
     "mixed-pre-v5-placeholder-coupled", "mixed-combined-receipt-bypass",
     "mixed-fingerprint-header-representation-coupled",
-    "mixed-v6-authorization-placeholder", "mixed-v6-sha-transaction-id", "mixed-v6-omit-late-occurrence",
+    "mixed-v6-authorization-placeholder", "mixed-v6-single-sha-transaction-id", "mixed-v6-omit-late-occurrence",
     "mixed-v6-copy-next-occurrence", "mixed-v6-version-scope-cross-tag", "mixed-v6-crossed-identity-authorization",
     "mixed-v6-preflight-bypass", "mixed-v6-stale-refusal", "mixed-v6-contextual-header-bypass",
     "mixed-v6-authorization-source-exec-coupled",
+    "mixed-v6-authorization-leaf-whole-block-coupled", "mixed-v6-sha256d-transaction-id",
+    "mixed-v6-history-installation-bypass", "mixed-v6-history-stream-retirement-bypass",
 }
 # Keep legacy SHA and block authorization attacks. Also target an inherited
 # transaction-tree role in the last of two independently distinguished V6s.
@@ -828,9 +850,38 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
     mutation["executions"] += 2
 
 
+def _execution_accounting(counts: dict, cases: list[dict], launches: list[dict], tests: list[dict],
+                          mutations: list[dict], native: Path) -> dict:
+    """Keep family overlap, command records and framed session requests separate."""
+    sessions = {"sessions": 0, "submitted": 0, "observed": 0}
+    provider_starts = 0
+    for row in launches:
+        if row["command"][3:4] not in (["--continuation"], ["--continuation-reset-after-healthy"]):
+            continue
+        sessions["sessions"] += 1
+        for field, role in (("stdin", "submitted"), ("stdout", "observed")):
+            path = Path(row[field]["path"])
+            require(identity(path) == row[field], f"{row['label']}: session {field} changed before accounting")
+            sessions[role] += len(_read_frames(path, row["label"]))
+        if provider := row.get("historyProvider"):
+            ledger = provider["ledger"]
+            path = Path(ledger["path"])
+            require(identity(path) == ledger, f"{row['label']}: History provider ledger changed before accounting")
+            provider_starts += sum(event.get("event") == "start" for event in _read_frames(path, row["label"]))
+    native_command = [str(native.resolve(strict=True))]
+    probes = len(launches) - sum(row["command"] == native_command for row in launches)
+    commands = {"mixedProbe": probes, "nativeObserver": len(launches) - probes, "unittestScripts": len(tests),
+                "mutationProofAndWitness": sum(len(row.get("commands", [])) for row in mutations)}
+    return {"unit": "semantic-family hits", "semanticFamilyHits": sum(counts.values()), "logicalCaseRows": len(cases),
+            "directCommands": {**commands, "total": sum(commands.values())}, "mixedSessionRequests": sessions,
+            "recordedHistoryFaultProviderStarts": provider_starts}
+
+
 def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
+    from mixed_block_common_mode import run as common_mode
     from mixed_block_context import contexts
-    from mixed_block_mutations import run as mutations
+    from mixed_block_mutations import HISTORY_BYPASS_ID, STREAM_BYPASS_ID, run as mutations
+    from mixed_block_review_evidence import challenge_context_evidence, exercise_history_bypass, require_review_contexts
 
     partial: PartialQualification = arguments.partial_qualification
     launches, artifacts = [], partial.artifacts
@@ -889,25 +940,41 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     require(len(context_ids) == len(CONTEXT_CASES) and set(context_ids) == CONTEXT_CASES,
             "mixed-block contextual observation inventory differs")
     _require_v6_contexts(output, context.cases, context.launches, command, arguments.mixed_native)
+    require_review_contexts(root, output, context.cases, context.launches, command)
+    review_controls = challenge_context_evidence(root, output, context.cases, context.launches, command)
+    counts["mixed-block-context-evidence-controls"] = len(review_controls)
+    completed.extend(review_controls)
     counts.update(context.families)
     completed.extend(context.cases)
     artifacts.extend(context.artifacts)
     launches.extend(context.launches)
     mutation_rows, mutation_artifacts = mutations(root, output / "mixed-mutations")
+    artifacts.extend(mutation_artifacts)
+    header_mutation = next(row for row in mutation_rows if row["id"] == "mixed-v6-contextual-header-bypass")
+    _exercise_v6_header_bypass(root, output, command, header_mutation, launches, artifacts)
+    for identifier, retirement in ((HISTORY_BYPASS_ID, False), (STREAM_BYPASS_ID, True)):
+        mutation = next(row for row in mutation_rows if row["id"] == identifier)
+        exercise_history_bypass(root, output, command, mutation, launches, artifacts, retirement=retirement)
+    common, common_artifacts = common_mode(root, output / "mixed-mutations" / "mixed-v6-authorization-leaf-whole-block-coupled",
+                                          arguments.sha_backend, arguments.blake_backend)
+    mutation_rows.append(common)
+    artifacts.extend(common_artifacts)
     mutation_ids = {row["id"] for row in mutation_rows}
     require(len(mutation_rows) == len(MUTATION_CASES) and mutation_ids == MUTATION_CASES
             and all(row["outcome"] == ("accepted" if row["id"] == "mixed-mutation-literals-positive"
                                        else "semantic-mismatch") for row in mutation_rows),
             "mixed-block compiled mutation inventory or result differs")
     counts["mixed-block-mutations"] = len(mutation_rows)
+    counts["mixed-block-history-bypasses"] = 2
+    counts["mixed-block-v6-common-mode"] = 1
+    counts["mixed-block-v6-sha256d"] = 1
     completed.extend(mutation_rows)
-    artifacts.extend(mutation_artifacts)
-    header_mutation = next(row for row in mutation_rows if row["id"] == "mixed-v6-contextual-header-bypass")
-    _exercise_v6_header_bypass(root, output, command, header_mutation, launches, artifacts)
     require_current_bindings(binding, contract=read_contract(root / "requirements/current-contract.json")["digest"],
                              source=source_closure(root))
     require(set(counts) == FAMILIES and all(value > 0 for value in counts.values()), "mandatory mixed-block families missing")
     execution_log = output / "launches.json"
     _dump(execution_log, launches)
     artifacts.append(identity(execution_log))
+    partial.execution_accounting = _execution_accounting(counts, completed, launches, test_rows, mutation_rows,
+                                                          arguments.mixed_native)
     return dict(counts), completed, artifacts

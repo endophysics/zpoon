@@ -30,6 +30,7 @@ class PartialQualification:
     cases: list[dict[str, Any]] = field(default_factory=list)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     report: Callable[[], dict[str, Any]] | None = None
+    execution_accounting: dict[str, Any] | None = None
 
 
 class ProcessDeadline(QualificationError):
@@ -183,11 +184,15 @@ MANDATORY_CASES = {
         "test_runner_rejects_the_right_refusal_at_the_wrong_occurrence",
         "test_count_preserving_v5_only_inputs_cannot_replace_multi_v6",
         "test_genuine_scope_requires_bound_completion_and_nu7",
+        "test_exact_sha256d_inventory_rejects_the_executed_single_sha_role",
+        "test_mixed_accounting_does_not_count_overlapping_families_or_unsent_results_as_commands",
     },
     "mixed_block_context_regressions.py": {
         "test_retained_session_requires_poison_preservation_and_followup_consumption",
         "test_activation_constructs_the_old_root_before_the_new_epoch_root",
         "test_v6_pool_coverage_distinguishes_omitted_bundles_and_unflagged_aliases",
+        "test_foreign_history_echo_cannot_pass_truthful_trace",
+        "test_v5_compact_reader_rejects_noncanonical_wire",
     },
     "zip244_inventory_controls.py": {
         "test_exact_independent_inventory_accepts_the_canonical_cases",
@@ -711,6 +716,8 @@ def main() -> int:
     receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
                "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
                "failure": failure}
+    if partial.execution_accounting is not None:
+        receipt["executionAccounting"] = partial.execution_accounting
     if failure is not None and partial.report is not None:
         receipt["progress"] = partial.report()
     with (output / "receipt.json").open("x", encoding="utf-8") as stream:
@@ -719,7 +726,8 @@ def main() -> int:
     if failure:
         print(f"{arguments.gate}: {failure}", file=sys.stderr)
         return 1
-    print(f"{arguments.gate}: {receipt['executions']} executed controls", flush=True)
+    units = (partial.execution_accounting["unit"] if partial.execution_accounting is not None else "executed controls")
+    print(f"{arguments.gate}: {receipt['executions']} {units}", flush=True)
     return 0
 
 

@@ -1,3 +1,4 @@
+import Zcash.Validation.Historical.AdmissionProofs
 import Zcash.Validation.Historical.CompletionProofs
 import Zcash.Validation.Historical.HistoryChainProofs
 import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
@@ -155,11 +156,44 @@ theorem finish_success_history
       ⟨cursor.bytes.extract cursor.position cursor.limit, result.commitments.projection.block,
         state.height + 1, CheckedHistory.PoolRoots.ofState result.after⟩]) result.after := by
   obtain ⟨_, sameScope, _, _, _, finalized⟩ := finish_success_steps blake scope receipts result accepted
-  have binding := prepared.2.2.2.1
+  have binding := prepared.binding
   have prior : CheckedHistory.HistoryOf blake blocks scope.prepared.before := binding.1.symm ▸ ancestry
   have interpreted := CheckedHistory.finalize_epoch_step
     (cursor.bytes.extract cursor.position cursor.limit) prior finalized
   simpa only [Accepted.commitments, sameScope, binding.1, binding.2.1] using interpreted
+
+/-- The shared execution decomposition used by both source construction and
+the public operational bridge. -/
+private theorem prepareFromResult_success_steps (state : State)
+    (commitments : MixedBlockCommitments.Result) (receivedAt : Nat) (scope : Prepared)
+    (accepted : prepareFromResult state commitments receivedAt = .ok scope) :
+    scope.commitments = commitments ∧
+      commitments.transactionTree.root = commitments.projection.block.merkleRoot ∧
+        selectPolicy state.profile (candidate state) = .selected scope.selected ∧
+          PreparationBinding state commitments.projection.block scope.prepared ∧
+            scope.prepared.effective = scope.selected ∧
+              prepareBlock state commitments.projection.block receivedAt = .ok scope.prepared := by
+  by_cases roots : commitments.transactionTree.root = commitments.projection.block.merkleRoot
+  · cases selection : selectPolicy state.profile (candidate state) with
+    | selected selected =>
+        cases preparation : prepareBlock state commitments.projection.block receivedAt with
+        | ok prepared =>
+            by_cases era : prepared.era = selected.era
+            · by_cases policy : prepared.effective = selected
+              · have same : ⟨commitments, selected, prepared⟩ = scope := by
+                  simpa [prepareFromResult, selectNextPolicy, roots, selection, preparation, era, policy]
+                    using accepted
+                cases same
+                refine ⟨rfl, roots, ?_, ?_, policy, rfl⟩
+                · simp
+                · exact prepareBlock_success_binding state commitments.projection.block receivedAt prepared preparation
+              · simp [prepareFromResult, selectNextPolicy, roots, selection, preparation, era, policy] at accepted
+            · simp [prepareFromResult, selectNextPolicy, roots, selection, preparation, era] at accepted
+        | error error => simp [prepareFromResult, selectNextPolicy, roots, selection, preparation] at accepted
+    | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
+    | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
+  · simp [prepareFromResult, roots] at accepted
 
 /-- Successful component preparation establishes all executable guards, but
 requires a separate exact-source premise before it can be treated as an
@@ -172,28 +206,19 @@ theorem prepareFromResult_success (state : State) (commitments : MixedBlockCommi
         selectPolicy state.profile (candidate state) = .selected scope.selected ∧
           PreparationBinding state commitments.projection.block scope.prepared ∧
             scope.prepared.effective = scope.selected := by
-  by_cases roots : commitments.transactionTree.root = commitments.projection.block.merkleRoot
-  · cases selection : selectPolicy state.profile (candidate state) with
-    | selected selected =>
-        cases preparation : prepareBlock state commitments.projection.block receivedAt with
-        | ok prepared =>
-            by_cases era : prepared.era = selected.era
-            · by_cases policy : prepared.effective = selected
-              · have same : ⟨commitments, selected, prepared⟩ = scope := by
-                  simpa [prepareFromResult, selectNextPolicy, roots, selection, preparation, era, policy]
-                    using accepted
-                cases same
-                refine ⟨rfl, roots, ?_, ?_, ?_⟩
-                · simpa using selection
-                · exact prepareBlock_success_binding state commitments.projection.block receivedAt prepared preparation
-                · exact policy
-              · simp [prepareFromResult, selectNextPolicy, roots, selection, preparation, era, policy] at accepted
-            · simp [prepareFromResult, selectNextPolicy, roots, selection, preparation, era] at accepted
-        | error error => simp [prepareFromResult, selectNextPolicy, roots, selection, preparation] at accepted
-    | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-  · simp [prepareFromResult, roots] at accepted
+  obtain ⟨sameCommitments, roots, selection, binding, policy, _⟩ :=
+    prepareFromResult_success_steps state commitments receivedAt scope accepted
+  exact ⟨sameCommitments, roots, selection, binding, policy⟩
+
+/-- Mixed preparation success retains the exact ordinary preparation call on
+the same source-derived candidate and the actual receipt time. -/
+theorem prepareFromResult_success_preparation (state : State)
+    (commitments : MixedBlockCommitments.Result) (receivedAt : Nat) (scope : Prepared)
+    (accepted : prepareFromResult state commitments receivedAt = .ok scope) :
+    prepareBlock state scope.commitments.projection.block receivedAt = .ok scope.prepared := by
+  obtain ⟨sameCommitments, _, _, _, _, preparation⟩ :=
+    prepareFromResult_success_steps state commitments receivedAt scope accepted
+  simpa [sameCommitments] using preparation
 
 /-- Pairing the component result with the central exact-source relation is the
 point at which the contextual preparation becomes source-bound. -/
@@ -205,11 +230,19 @@ theorem prepareFromResult_success_source
     (source : MixedBlockCommitments.Source sha blake cursor commitments)
     (accepted : prepareFromResult state commitments receivedAt = .ok scope) :
     PreparedSource sha blake state cursor receivedAt scope := by
-  obtain ⟨sameCommitments, roots, selection, prepared, policy⟩ :=
+  obtain ⟨sameCommitments, roots, selection, binding, policy⟩ :=
     prepareFromResult_success state commitments receivedAt scope accepted
-  exact ⟨by simpa [sameCommitments] using source, by simpa [sameCommitments] using roots,
-    selection, by simpa [sameCommitments] using prepared, policy⟩
-
+  have preparation := prepareFromResult_success_preparation state commitments receivedAt scope accepted
+  refine {
+    commitments := by simpa [sameCommitments] using source
+    transactionRoot := by simpa [sameCommitments] using roots
+    selectedPolicy := selection
+    binding := by simpa [sameCommitments] using binding
+    effectivePolicy := policy
+    admission := ?_
+  }
+  exact prepareBlock_success_admission state scope.commitments.projection.block
+    receivedAt scope.prepared preparation
 
 /-- Exact construction followed by preparation is source-bound; this is the
 only preparation theorem that turns a mixed commitment result into an
@@ -228,6 +261,34 @@ theorem prepare_success_source
       exact prepareFromResult_success_source sha blake state cursor receivedAt commitments scope
         (MixedBlockCommitments.decodeExact_sound sha blake decoded) prepared
 
+/-- Pure raw preparation retains the exact ordinary preparation equation for
+the source-derived block and received time. -/
+theorem prepare_success_preparation
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
+    (accepted : prepare sha blake state cursor receivedAt = .ok scope) :
+    prepareBlock state scope.commitments.projection.block receivedAt = .ok scope.prepared := by
+  cases decoded : MixedBlockCommitments.decodeExact sha blake cursor with
+  | error error => simp [prepare, decoded] at accepted
+  | ok commitments =>
+      have scopedPreparation : prepareFromResult state commitments receivedAt = .ok scope := by
+        simpa [prepare, decoded] using accepted
+      exact prepareFromResult_success_preparation state commitments receivedAt scope scopedPreparation
+
+/-- Pure raw preparation carries independent ordinary admission for the same
+source-derived candidate and prepared aggregates. -/
+theorem prepare_success_admission
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
+    (accepted : prepare sha blake state cursor receivedAt = .ok scope) :
+    SourceBlockAdmission state scope.commitments.projection.block receivedAt scope.prepared.era
+      scope.prepared.feeTotal scope.prepared.deferredNetChange scope.prepared.totalSubsidy
+      scope.prepared.nextNsmValueBalance :=
+  prepareBlock_success_admission state scope.commitments.projection.block receivedAt scope.prepared
+    (prepare_success_preparation sha blake state cursor receivedAt scope accepted)
+
 /-- Success of the public raw endpoint derives the exact block construction,
 transaction-root/header equality, next-height policy, parent authorization
 component, receipt association, and accepted completion rules for one result. -/
@@ -245,6 +306,39 @@ theorem validateExact_success_source
         simpa [validateExact, prepared] using accepted
       exact finish_success_source sha blake state cursor receivedAt scope (receipts scope.prepared) result
         (prepare_success_source sha blake state cursor receivedAt scope prepared) finished
+
+/-- Full raw validation preserves the ordinary preparation equation for the
+scope actually installed by the accepted result. -/
+theorem validateExact_success_preparation
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
+    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    prepareBlock state result.commitments.projection.block receivedAt = .ok result.prepared := by
+  cases prepared : prepare sha blake state cursor receivedAt with
+  | error error => simp [validateExact, prepared] at accepted
+  | ok scope =>
+      have finished : finish blake scope (receipts scope.prepared) = .ok result := by
+        simpa [validateExact, prepared] using accepted
+      obtain ⟨_, sameScope, _, _, _, _⟩ := finish_success_steps blake scope
+        (receipts scope.prepared) result finished
+      have ordinary := prepare_success_preparation sha blake state cursor receivedAt scope prepared
+      simpa only [Accepted.commitments, Accepted.prepared, sameScope] using ordinary
+
+/-- Full raw validation exposes independent admission for the actual
+source-derived candidate and its installed preparation aggregates. -/
+theorem validateExact_success_admission
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
+    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    SourceBlockAdmission state result.commitments.projection.block receivedAt result.prepared.era
+      result.prepared.feeTotal result.prepared.deferredNetChange result.prepared.totalSubsidy
+      result.prepared.nextNsmValueBalance :=
+  prepareBlock_success_admission state result.commitments.projection.block receivedAt result.prepared
+    (validateExact_success_preparation sha blake state cursor receivedAt receipts result accepted)
 
 /-- With a truthful associated BLAKE2b reply, staged header checking is exactly
 the pure header check; the result still carries no externally supplied combined
@@ -335,5 +429,61 @@ theorem staged_success_source
         (prepareFromResult_success_source sha blake state cursor receivedAt commitments scope raw scopedPreparation)
         (finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth job scope receipts result
           accepted)
+
+/-- Truthful staged construction and completion retain the ordinary
+preparation equation for the scope actually installed by the result. -/
+theorem staged_success_preparation
+    (sha : Zcash.Primitives.Sha256.Interpretation) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (shaExchange : List Zcash.Primitives.Sha256.Batch.Request → List Zcash.Primitives.Sha256.Batch.Reply)
+    (blakeExchange : List Zcash.Primitives.Blake2b256.Batch.Request → List Zcash.Primitives.Blake2b256.Batch.Reply)
+    (shaTruth : ∀ requests, Zcash.Primitives.Sha256.Batch.Truthful sha requests (shaExchange requests))
+    (blakeTruth : ∀ requests, Zcash.Primitives.Blake2b256.Batch.Truthful blake requests (blakeExchange requests))
+    (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
+    (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
+      Truthful blake [request] replies)
+    (job : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
+    (planned : MixedBlockProjection.planExact cursor = .ok plan)
+    (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
+    (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
+    (scope : Prepared) (receipts : List Receipt) (result : Accepted)
+    (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
+    (accepted : finishM (m := Id) blakeExchange historyExchange job scope receipts = .ok result) :
+    prepareBlock state result.commitments.projection.block receivedAt = .ok result.prepared := by
+  cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id)
+      shaExchange blakeExchange job cursor with
+  | error error => simp [prepareExactM, decoded] at prepared
+  | ok commitments =>
+      have scopedPreparation : prepareFromResult state commitments receivedAt = .ok scope := by
+        simpa [prepareExactM, decoded] using prepared
+      have finished := finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth
+        job scope receipts result accepted
+      obtain ⟨_, sameScope, _, _, _, _⟩ := finish_success_steps blake scope receipts result finished
+      have ordinary := prepareFromResult_success_preparation state commitments receivedAt scope scopedPreparation
+      simpa only [Accepted.commitments, Accepted.prepared, sameScope] using ordinary
+
+/-- Truthful staged construction and completion expose independent admission
+for the exact source-derived candidate and the aggregates actually installed. -/
+theorem staged_success_admission
+    (sha : Zcash.Primitives.Sha256.Interpretation) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (shaExchange : List Zcash.Primitives.Sha256.Batch.Request → List Zcash.Primitives.Sha256.Batch.Reply)
+    (blakeExchange : List Zcash.Primitives.Blake2b256.Batch.Request → List Zcash.Primitives.Blake2b256.Batch.Reply)
+    (shaTruth : ∀ requests, Zcash.Primitives.Sha256.Batch.Truthful sha requests (shaExchange requests))
+    (blakeTruth : ∀ requests, Zcash.Primitives.Blake2b256.Batch.Truthful blake requests (blakeExchange requests))
+    (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
+    (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
+      Truthful blake [request] replies)
+    (job : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
+    (planned : MixedBlockProjection.planExact cursor = .ok plan)
+    (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
+    (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
+    (scope : Prepared) (receipts : List Receipt) (result : Accepted)
+    (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
+    (accepted : finishM (m := Id) blakeExchange historyExchange job scope receipts = .ok result) :
+    SourceBlockAdmission state result.commitments.projection.block receivedAt result.prepared.era
+      result.prepared.feeTotal result.prepared.deferredNetChange result.prepared.totalSubsidy
+      result.prepared.nextNsmValueBalance :=
+  prepareBlock_success_admission state result.commitments.projection.block receivedAt result.prepared
+    (staged_success_preparation sha blake shaExchange blakeExchange shaTruth blakeTruth historyExchange
+      historyTruth job state planned count bound receivedAt scope receipts result prepared accepted)
 
 end Zcash.Validation.Historical.MixedBlockValidation

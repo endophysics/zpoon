@@ -937,13 +937,23 @@ uses the retained parent history, then checks the corresponding native
 receipt and constructs and installs history through the checked MMR route.
 The configured NU5, NU6.3 and NU7 acceptance witnesses consume genuine
 receipts; NU6.3 covers nonempty V6 pool work. Structural mixtures,
-supplied-parent and header-only checks do not count as admission. See the
-[downstream example](../examples/downstream/MixedBlockCommitments.lean).
+supplied-parent and header-only checks do not count as completed acceptance.
+See the [downstream example](../examples/downstream/MixedBlockCommitments.lean).
+Successful raw or truthful staged completion also exposes the exact ordinary
+`prepareBlock` result and independent block-admission evidence for the
+source-derived block and its prepared aggregates. The downstream statements
+recover the local future-time bound at the caller's `receivedAt` without
+assuming a second successful preparation.
 
 The V6 boundary checks separately exercise a well-framed V6 before activation,
 a later V6 with an older encoded branch (recomputing the header roots solely
 for the Lean component), and retired V4 after NU7. The original typed-reader
 refusal and the Lean contextual refusal cover different boundaries.
+The V5 Orchard inflow and nonempty-coinbase refusals use serialized V5 inputs
+on the active NU6.3 parent and independently repaired roots. These header-only
+admission controls consume no successful native receipts. Unchanged H422
+remains the genuine nonempty V5 Orchard positive; unchanged H424 at a too-early
+`receivedAt` separately reaches the local future-time guard.
 
 The live continuation check uses one restored state in one compiled process:
 the poisoned combined receipt is rejected without installing a successor, the
@@ -952,6 +962,12 @@ original block uses that installed state. Resetting to the original parent
 before the third request makes it fail at parent binding. Supplied-parent
 controls distinguish the restored state from the effective argument to
 preparation.
+In the ordinary mixed gate, native History shape failure stops before
+hashing; a well-shaped false native root reaches comparison after both
+constructed phases. Parent foreign echo and next-phase malformed/EOF cases
+retire the bad persistent stream and accept the unchanged H424 and H425 on
+one replacement stream. The compiled installation and stream-retirement
+bypasses use those same witnesses, independently of the header-bypass test.
 
 The mixed staged probe caps the block at 2,000,000 bytes, backing input at
 2,100,000 bytes, and the authorization tree at 262,144 padded leaves. The
@@ -964,6 +980,20 @@ Every required SHA and BLAKE fault needs its own bound launch and targeted
 reply; an exact-width wrong digest with an exact echo fails independent
 comparison, not reply association. Each live poison challenges the consumer
 on the compiled observations and is counted separately from unittest
-regressions. Checked history is conditional on interpreted primitives and
+regressions. The pure SHA256d mutation is observed on
+the original V6 interval, with the single-SHA fault kept distinct. The coupled
+leaf fault rebuilds the mixed pure and staged refinement closure in isolation;
+both routes agree on the wrong leaves and an independently frozen expectation
+rejects them. The original correct-leaf statement is a separate integrity check.
+
+The mixed receipt's top-level `executions` counts semantic-family hits, not
+distinct commands. `executionAccounting` separately records logical case
+rows, direct probe/native/test/mutation commands, and submitted versus observed
+requests in the mixed continuation sessions. The History fault-provider
+ledger counts starts and replacements separately from probe commands; it
+does not estimate uninstrumented child-process invocations. One observation
+can support several families without implying another provider launch.
+
+Checked history is conditional on interpreted primitives and
 parent ancestry, not on an opaque history-append result; unrelated Script,
 proof and signature verification retain their native premises.

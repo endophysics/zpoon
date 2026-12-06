@@ -228,12 +228,15 @@ CONTROL_SCRIPTS = {
                   "atlas/source/zcash-zips-source/zips/zip-0244.rst"),
     MIXED_GATE: ("tools/historical_mixed_block_commitments.py", "tools/mixed_block_cases.py",
                  "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
+                 "tools/mixed_block_review_evidence.py", "tools/mixed_block_history_fault_provider.py",
+                 "tools/mixed_block_common_mode.py",
                  "tools/mixed_block_mutations.py", "tools/zip244_reference.py", "tools/zip229_reference.py",
                  "tests/mixed_block_reference_controls.py",
                  "tests/mixed_block_integrity.py", "tests/mixed_block_runner_controls.py",
                  "tests/mixed_block_context_regressions.py",
                  "lean/Tests/MixedAuthorizationTrees.lean",
                  "lean/Tests/MixedBlockMutations.lean",
+                 "lean/Tests/MixedBlockCommonMode.lean", "lean/Tests/MixedBlockSha256d.lean",
                  "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
                  "tools/v6_reference.py", "tools/v5_cases.py",
                  "crates/offline-native/src/bin/mixed-block-zebra-observe.rs"),
@@ -1704,6 +1707,14 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == MIXED_GATE:
+            accounting = details.get("executionAccounting")
+            require(isinstance(accounting, dict) and accounting.get("unit") == "semantic-family hits"
+                    and accounting.get("semanticFamilyHits") == details["executions"]
+                    and accounting.get("logicalCaseRows") == len(details["cases"])
+                    and accounting.get("directCommands", {}).get("total", 0) > 0
+                    and accounting.get("mixedSessionRequests", {}).get("submitted", 0) > 0,
+                    f"{gate}: missing or inconsistent mixed execution accounting")
         if gate == "historical-retention":
             scope = details["cases"][0].get("scope")
             require(scope == "configured Regtest only; no Mainnet validation claim",
@@ -1729,6 +1740,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
     row["scenarios"] = scenario_counts
     if receipt is not None:
         detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
+        if gate == MIXED_GATE and details.get("executionAccounting") is not None:
+            detail["executionAccounting"] = details["executionAccounting"]
         if gate in {ZIP244_GATE, ZIP229_GATE} and details.get("progress") is not None:
             progress = details["progress"]
             detail["progress"] = {**{key: progress[key] for key in ("phase", "lastEstablished", "generatedCount")},
@@ -1783,7 +1796,9 @@ def run_suite(root: Path, work: Path, selected: dict, *, scenarios: dict,
                                 nu5_evidence=native_observations.get("configured-regtest-nu5"))
             rows.append(row)
             diagnostic = f" — {row['failure']}" if row["failure"] else ""
-            print(f"{gate}: {row['status']}, {row['executions']} executions{diagnostic}", flush=True)
+            accounting = (row.get("detail") or {}).get("executionAccounting")
+            unit = accounting["unit"] if accounting is not None else "executions"
+            print(f"{gate}: {row['status']}, {row['executions']} {unit}{diagnostic}", flush=True)
     if source_closure(root) != source:
         raise ValueError("verification sources changed during execution; no current result promoted")
     required_lanes = [*selected, *CONTROL_GATES] if control_scenarios is not None else selected

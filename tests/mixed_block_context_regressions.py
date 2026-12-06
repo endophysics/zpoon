@@ -2,8 +2,10 @@
 """Focused regressions for retained mixed-block probe context evidence."""
 from copy import deepcopy
 from hashlib import blake2b
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 
@@ -11,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import mixed_block_cases as fixtures
 from mixed_block_context import (_assert_continuation_session, _assert_history_trace, _assert_reset_continuation_session,
-                                 _assert_v6_projection, _state_view)
+                                 _assert_trace, _assert_v6_projection, _compact, _history_finalize, _state_view)
 from mixed_block_reference import evaluate
 from qualification import QualificationError
 
@@ -91,6 +93,39 @@ class MixedBlockContextRegressions(unittest.TestCase):
                 del transaction[field]
             with self.subTest(field=field), self.assertRaisesRegex(QualificationError, f"DTO 1 {field} projection differs"):
                 _assert_v6_projection(altered, formats, coverage, "ironwood-only")
+
+    def test_foreign_history_echo_cannot_pass_truthful_trace(self):
+        request = {"job": 83_720, "occurrence": 0, "stage": "historyRoot", "index": 1,
+                   "personalization": (b"ZcashHistory" + (0x37A5165B).to_bytes(4, "little")).hex(),
+                   "input": "ab" * 32}
+        digest = blake2b(bytes.fromhex(request["input"]), digest_size=32,
+                         person=bytes.fromhex(request["personalization"])).hexdigest()
+        _assert_trace([{"requests": [request], "replies": [{**request, "digest": digest}]}], "honest")
+        with self.assertRaisesRegex(QualificationError, "exact echo"):
+            _assert_trace([{"requests": [request], "replies": [{**request, "job": 83_721, "digest": digest}]}],
+                          "foreign")
+
+    def test_native_history_poison_changes_only_the_result_not_its_echoed_job(self):
+        digest = "12" * 32
+        job = {"kind": 9, "history": {"branchId": 0x37A5165B, "root": digest}}
+        returned = {"branchId": 0x37A5165B, "root": digest, "leafCount": 5}
+        frame = {"command": "finalize", "receipts": [{"job": job, "history": returned}]}
+        with TemporaryDirectory() as work:
+            output = Path(work)
+            original = output / "original.jsonl"
+            original.write_text(json.dumps(frame) + "\n")
+            for field, value in (("branchId", 0x37A5165A), ("root", "02" + digest[2:])):
+                with self.subTest(field=field):
+                    observed = _history_finalize(output, SimpleNamespace(finalize=original), field, field=field)
+                    expected = deepcopy(frame)
+                    expected["receipts"][0]["history"][field] = value
+                    self.assertEqual(json.loads(observed.read_text()), expected)
+            self.assertEqual(json.loads(original.read_text()), frame)
+
+    def test_v5_compact_reader_rejects_noncanonical_wire(self):
+        self.assertEqual(_compact(b"\xfd\xfd\x00", 0, "canonical"), (253, 3))
+        with self.assertRaisesRegex(QualificationError, "noncanonical"):
+            _compact(b"\xfd\xfc\x00", 0, "noncanonical")
 
 
 if __name__ == "__main__":

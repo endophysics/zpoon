@@ -49,17 +49,22 @@ def candidate (state : State) : CandidateContext :=
 
 /-- Source meaning for a scope preparation. This relation separately binds the
 original exact block construction, transaction-root header check, deployment
-selection, and existing validator preparation; it does not treat a supplied
-`Result` as authentic and makes no claim that a foreign/native parser agrees.
-The supplied parent state remains a contextual premise, not an ancestry proof. -/
-def PreparedSource (sha : Zcash.Primitives.Sha256.Interpretation)
+selection, and existing validator preparation. Its independent admission
+result retains the actual receipt time and prepared aggregates without making
+this source specification depend on the executable preparation operation. The
+supplied parent state remains a contextual premise, not an ancestry proof. -/
+structure PreparedSource (sha : Zcash.Primitives.Sha256.Interpretation)
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
-    (cursor : Zcash.Encoding.Fields.Cursor) (_receivedAt : Nat) (scope : Prepared) : Prop :=
-  MixedBlockCommitments.Source sha blake cursor scope.commitments ∧
-    scope.commitments.transactionTree.root = scope.commitments.projection.block.merkleRoot ∧
-      selectPolicy state.profile (candidate state) = .selected scope.selected ∧
-        PreparationBinding state scope.commitments.projection.block scope.prepared ∧
-          scope.prepared.effective = scope.selected
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared) : Prop where
+  commitments : MixedBlockCommitments.Source sha blake cursor scope.commitments
+  transactionRoot : scope.commitments.transactionTree.root =
+    scope.commitments.projection.block.merkleRoot
+  selectedPolicy : selectPolicy state.profile (candidate state) = .selected scope.selected
+  binding : PreparationBinding state scope.commitments.projection.block scope.prepared
+  effectivePolicy : scope.prepared.effective = scope.selected
+  admission : SourceBlockAdmission state scope.commitments.projection.block receivedAt scope.prepared.era
+    scope.prepared.feeTotal scope.prepared.deferredNetChange scope.prepared.totalSubsidy
+    scope.prepared.nextNsmValueBalance
 
 /-- Source meaning for the header component. `PreparedSource` includes the
 existing `PreparationBinding`, whose `prepared.before = state` equality makes

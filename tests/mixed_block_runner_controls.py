@@ -22,9 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import historical_mixed_block_commitments as gate
 import mixed_block_cases as fixtures
+import mixed_block_common_mode
 import mixed_block_context
 import mixed_block_fault_backend as backend
 import mixed_block_mutations
+import mixed_block_review_evidence
 from observations import identity
 from qualification import PartialQualification, QualificationError
 
@@ -119,15 +121,23 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             "mixed-block-v6-context": 1, "mixed-block-v6-zebra": 1,
                                             "mixed-block-v6-controls": 1, "mixed-block-v6-continuation": 1,
                                             "mixed-block-v6-continuation-reset-control": 1,
-                                            "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1},
+                                            "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1,
+                                            "mixed-block-received-at": 1, "mixed-block-v5-orchard-admission": 2,
+                                            "mixed-block-history-receipts": 2, "mixed-block-history-stream-recovery": 3},
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
-                     for label in sorted(gate.MUTATION_CASES)]
+                     for label in sorted(gate.MUTATION_CASES - {mixed_block_common_mode.ID})]
         with ExitStack() as stack:
             for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
                                         (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
                                         (gate, "_require_v6_contexts", lambda *_: None),
                                         (gate, "_exercise_v6_header_bypass", lambda *_: None),
+                                        (mixed_block_review_evidence, "require_review_contexts", lambda *_: None),
+                                        (mixed_block_review_evidence, "challenge_context_evidence", lambda *_: [
+                                            {"id": "review-evidence-control", "executions": 1}]),
+                                        (mixed_block_review_evidence, "exercise_history_bypass", lambda *_, **_kw: None),
+                                        (mixed_block_common_mode, "run", lambda *_: (
+                                            {"id": mixed_block_common_mode.ID, "outcome": "semantic-mismatch"}, [])),
                                         (mixed_block_mutations, "run", lambda *_: (mutations, [])),
                                         (fixtures, "cases", lambda: originals if originals is not None else cls.originals),
                                         (fixtures, "native_overlap_cases", lambda _: cls.native)):
@@ -291,6 +301,39 @@ class MixedBlockRunnerControls(unittest.TestCase):
             stdout.write_text(json.dumps(header_probe) + " \n")
             with self.assertRaisesRegex(QualificationError, "genuine stdout identity changed"):
                 gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+
+    def test_exact_sha256d_inventory_rejects_the_executed_single_sha_role(self):
+        with tempfile.TemporaryDirectory() as work:
+            _, _, frozen = mixed_block_mutations._freeze_sha_witness(Path(work))
+        one_sha = {**frozen["projection"], "txid": frozen["display"]["singleSha"]}
+        mixed_block_mutations._require_sha_identity(one_sha, frozen, "singleSha")
+        with self.assertRaisesRegex(QualificationError, "V6 identity sha256d"):
+            mixed_block_mutations._require_sha_identity(one_sha, frozen, "sha256d")
+
+    def test_mixed_accounting_does_not_count_overlapping_families_or_unsent_results_as_commands(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            stdin, stdout = (path / name for name in ("sent.jsonl", "seen.jsonl"))
+            stdin.write_text('{"job":1}\n{"job":2}\n{"job":3}\n')
+            stdout.write_text('{"request":{"job":1}}\n{"request":{"job":2}}\n')
+            ledger = path / "provider.jsonl"
+            ledger.write_text('{"event":"start","pid":11}\n{"event":"fault"}\n{"event":"start","pid":12}\n')
+            native = Path(sys.executable).resolve()
+            commands = [
+                {"label": "refuse-second", "command": ["probe", "sha", "blake", "--continuation"],
+                 "stdin": identity(stdin), "stdout": identity(stdout), "historyProvider": {"ledger": identity(ledger)}},
+                {"label": "observed-native", "command": [str(native)]},
+            ]
+            accounting = gate._execution_accounting({"source": 2, "recovery": 2}, [{"executions": 3}],
+                                                    commands, [], [], native)
+            self.assertEqual(accounting["semanticFamilyHits"], 4)
+            self.assertEqual(accounting["logicalCaseRows"], 1)
+            self.assertEqual(accounting["directCommands"]["total"], 2)
+            self.assertEqual(accounting["mixedSessionRequests"], {"sessions": 1, "submitted": 3, "observed": 2})
+            self.assertEqual(accounting["recordedHistoryFaultProviderStarts"], 2)
+            stdout.write_text('{"request":{"job":3}}\n')
+            with self.assertRaisesRegex(QualificationError, "session stdout changed"):
+                gate._execution_accounting({"source": 2, "recovery": 2}, [], commands, [], [], native)
 
 
 if __name__ == "__main__":

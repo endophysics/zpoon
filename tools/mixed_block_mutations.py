@@ -1,18 +1,24 @@
 """Compile mixed block-commitment semantic mutants against frozen literals."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import subprocess
 import shutil
 from collections.abc import Callable
+from difflib import unified_diff
 from pathlib import Path
 
+import mixed_block_cases as fixtures
+import mixed_block_reference as reference
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, seed_overlay, substitute
 from v6_wire_mutations import _omit_late_v6_from_plan
 
 WITNESS = Path("Tests/MixedBlockMutations.lean")
+SHA_WITNESS = Path("Tests/MixedBlockSha256d.lean")
 V5_COMPUTED = Path("Zcash/Validation/Historical/V5ComputedProjectionExec.lean")
 PROJECTION_EXEC = Path("Zcash/Validation/Historical/MixedBlockProjectionExec.lean")
 PROJECTION_SPEC = Path("Zcash/Validation/Historical/MixedBlockProjectionSpec.lean")
@@ -29,6 +35,8 @@ V6_PROJECTION_PROOFS = Path("Zcash/Validation/Historical/V6ProjectionProofs.lean
 V6_COMPUTED_SPEC = Path("Zcash/Validation/Historical/V6ComputedProjectionSpec.lean")
 V6_COMPUTED_EXEC = Path("Zcash/Validation/Historical/V6ComputedProjectionExec.lean")
 V6_COMPUTED_PROOFS = Path("Zcash/Validation/Historical/V6ComputedProjectionProofs.lean")
+HISTORY_EXEC = Path("Zcash/Validation/Historical/HistoryExec.lean")
+MIXED_PROBE = Path("Zcash/Runtime/Historical/MixedBlockProbe.lean")
 
 # These identifiers are part of the mixed whole-block gate's integrity contract.
 MUTATION_IDS = (
@@ -40,7 +48,7 @@ MUTATION_IDS = (
     "mixed-combined-receipt-bypass",
     "mixed-fingerprint-header-representation-coupled",
     "mixed-v6-authorization-placeholder",
-    "mixed-v6-sha-transaction-id",
+    "mixed-v6-single-sha-transaction-id",
     "mixed-v6-omit-late-occurrence",
     "mixed-v6-copy-next-occurrence",
     "mixed-v6-version-scope-cross-tag",
@@ -49,9 +57,14 @@ MUTATION_IDS = (
     "mixed-v6-stale-refusal",
     "mixed-v6-contextual-header-bypass",
     "mixed-v6-authorization-source-exec-coupled",
+    "mixed-v6-sha256d-transaction-id",
 )
 POSITIVE_ID = "mixed-mutation-literals-positive"
 CONTEXTUAL_HEADER_ID = "mixed-v6-contextual-header-bypass"
+SHA_SINGLE_ID = "mixed-v6-single-sha-transaction-id"
+SHA_DOUBLE_ID = "mixed-v6-sha256d-transaction-id"
+HISTORY_BYPASS_ID = "mixed-v6-history-installation-bypass"
+STREAM_BYPASS_ID = "mixed-v6-history-stream-retirement-bypass"
 PROBE_TARGET = "mixed_block_commitments_probe"
 
 Mutation = dict[Path, Callable[[str], str]]
@@ -125,6 +138,30 @@ def _v6_sha_transaction_id(text: str) -> str:
         "  | .v6 view admission =>\n"
         "      let projected := Zcash.Validation.Historical.V6ComputedProjection.computed blake view admission\n"
         "      { projected with hash := digestWireValue (sha (view.span.extract view.bytes)) }")
+
+
+def _v6_sha256d_transaction_id(text: str) -> str:
+    return substitute(text,
+        "  | .v6 view admission =>\n"
+        "      Zcash.Validation.Historical.V6ComputedProjection.computed blake view admission",
+        "  | .v6 view admission =>\n"
+        "      let projected := Zcash.Validation.Historical.V6ComputedProjection.computed blake view admission\n"
+        "      { projected with hash := Zcash.Transaction.Identity.PreV5.identify sha (view.span.extract view.bytes) }")
+
+
+def _skip_constructed_history_comparison(text: str) -> str:
+    return substitute(text,
+        "  if completed.history = constructed then\n"
+        "    (acceptPrepared prepared installation).mapError .rejected\n"
+        "  else .error .receiptDisagreement",
+        "  (acceptPrepared prepared installation).mapError .rejected")
+
+
+def _skip_mixed_history_stream_retirement(text: str) -> str:
+    return substitute(text,
+        "  if let .error (.historyTransport error) := result then\n"
+        "    backend.retireRejectedStream error\n",
+        "")
 
 
 def _copy_next_v6_occurrence(text: str) -> str:
@@ -275,7 +312,7 @@ def experiments() -> tuple[Experiment, ...]:
          {PROJECTION_EXEC}, ("v6RolesLiteral", "v6StagedRolesLiteral")),
         (MUTATION_IDS[15], "integration-bypass", {VALIDATION_EXEC: _discard_checked_header_digest},
          {VALIDATION_EXEC}, ("checkedHeaderFalseDigestRejected",)),
-        (MUTATION_IDS[16], "coupled-source-execution-proof-preserving",
+        (MUTATION_IDS[16], "coupled-transaction-projection-proof-preserving",
          {V6_PROJECTION_SPEC: _v6_authorization_as_identity_source,
           V6_PROJECTION_PROOFS: _v6_projection_authorization_proofs_as_identity,
           V6_COMPUTED_SPEC: _v6_authorization_record_as_identity,
@@ -285,6 +322,8 @@ def experiments() -> tuple[Experiment, ...]:
           V6_COMPUTED_PROOFS, PROJECTION_SPEC, PROJECTION_EXEC, MIXED_COMMITMENTS_SPEC,
           MIXED_COMMITMENTS_EXEC, MIXED_STAGED_SPEC, MIXED_STAGED, VALIDATION_EXEC},
          ("v6RolesLiteral", "v6StagedRolesLiteral")),
+        (SHA_DOUBLE_ID, "implementation-only", {PROJECTION_EXEC: _v6_sha256d_transaction_id},
+         {PROJECTION_EXEC}, ("v6RolesLiteral", "v6StagedRolesLiteral")),
     )
 
 
@@ -306,18 +345,24 @@ def _positive_row(witness: dict, compiler: dict, commands: list[dict]) -> dict:
 def _build_contextual_probe(lean: Path, case: Path, compiler: dict, mutations: Mutation) -> tuple[dict, list[dict], list[dict]]:
     """Build the contextual mutant's executable in a source-isolated Lake project."""
     project = case / "probe-project"
-    project.mkdir()
+    project.mkdir(parents=True)
     seed_overlay(lean, project, set(mutations))
     inherited_build = project / ".lake"
     if inherited_build.is_symlink():
         inherited_build.unlink()
     elif inherited_build.exists():
         shutil.rmtree(inherited_build)
+    patch = []
     for relative, transform in mutations.items():
         original = (lean / relative).read_text()
         target = project / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(transform(original))
+        candidate = transform(original)
+        target.write_text(candidate)
+        patch.extend(unified_diff(original.splitlines(keepends=True), candidate.splitlines(keepends=True),
+                                  f"a/lean/{relative}", f"b/lean/{relative}"))
+    patch_path = case / "probe-source.diff"
+    patch_path.write_text("".join(patch))
 
     lake = os.environ.get("ZPOON_LAKE", "lake")
     commands: list[dict] = []
@@ -328,8 +373,56 @@ def _build_contextual_probe(lean: Path, case: Path, compiler: dict, mutations: M
     run_process(project, case, "build-contextual-probe", [lake, "build", PROBE_TARGET],
                 commands, timeout=120)
     probe = identity(project / ".lake" / "build" / "bin" / PROBE_TARGET, executable=True)
-    artifacts = [probe, *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
+    artifacts = [probe, identity(patch_path), *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
     return probe, commands, artifacts
+
+def _freeze_sha_witness(directory: Path) -> tuple[Path, Path, dict]:
+    request, = [case["request"] for case in fixtures.cases() if case["id"] == "mixed-count-1-v6"]
+    result = reference.evaluate(request)
+    occurrence, = result["occurrences"]
+    require(occurrence["format"] == "v6" and occurrence["ordinal"] == 0,
+            "SHA256d witness did not decode exactly one V6")
+    start, stop = occurrence["span"]
+    raw = bytes.fromhex(request["sourceHex"])[start:stop]
+    first = hashlib.sha256(raw).digest()
+    second = hashlib.sha256(first).digest()
+    anchor = {"ordinal": 0, "span": [start, stop], "version": 6, "txid": occurrence["txid"],
+              "authDigest": occurrence["authorizationLeaf"]}
+    displayed = {"zip229": anchor["txid"], "singleSha": first[::-1].hex(), "sha256d": second[::-1].hex()}
+    require(len(set(displayed.values())) == 3, "the SHA256d witness does not separate both SHA faults from ZIP 229")
+    frozen = {"blockRawSha256": result["block"]["rawSha256"], "transactionRawSha256": first.hex(),
+              "projection": anchor, "display": displayed}
+    expectations = directory / "sha-identity-expectations.json"
+    expectations.write_text(json.dumps(frozen, indent=2, sort_keys=True) + "\n")
+    query = directory / "sha-identity.request.jsonl"
+    replies = [reply for batch in reference.expected_trace(request, result) for reply in batch["replies"]
+               if reply.get("version") == 6 and reply.get("occurrence") == 0]
+    require(replies, "the SHA256d witness lacks the independently interpreted ZIP 229 messages")
+    query.write_text(json.dumps({**request, "sha": [
+        {"input": raw.hex(), "digest": first.hex()}, {"input": first.hex(), "digest": second.hex()}],
+        "blake": replies}) + "\n")
+    return query, expectations, frozen
+
+
+def _require_sha_identity(observed: dict, frozen: dict, role: str) -> None:
+    expected = {**frozen["projection"], "txid": frozen["display"][role]}
+    require(observed == expected, f"V6 identity {role}: expected {expected}, observed {observed}")
+
+
+def _observe_sha_identity(lean: Path, directory: Path, compiler: dict, oleans: Path, query: Path,
+                          expectations: Path, frozen: dict, role: str, commands: list[dict]) -> dict:
+    inputs = [identity(query), identity(expectations), identity(lean / SHA_WITNESS)]
+    _, stdout, _ = run_process(lean, directory, f"pure-v6-identity-{role}",
+                                [compiler["path"], "--run", str(SHA_WITNESS)], commands, timeout=30, stdin=query,
+                                env=os.environ | {"LEAN_PATH": str(oleans)})
+    observation = json.loads(Path(stdout).read_text())
+    _require_sha_identity(observation, frozen, role)
+    require([identity(Path(item["path"])) for item in inputs] == inputs,
+            "the original-byte SHA identity witness changed during execution")
+    return {"scope": "pure mixed original-byte projection", "role": role, "fixture": inputs[0],
+            "expectations": inputs[1], "witness": inputs[2], "expected": frozen, "observed": observation,
+            "stdout": commands[-1]["stdout"], "compiledTarget": identity((oleans / PROJECTION_EXEC).with_suffix(".olean"))}
+
 
 def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     """Retain an intact compiled positive and isolated semantic mutant kills."""
@@ -350,8 +443,12 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
                 [compiler["path"], "--json", str(WITNESS)], commands, timeout=30,
                 env=os.environ | {"LEAN_PATH": str(build)})
 
-    rows = [_positive_row(witness, compiler, commands)]
-    artifacts: list[dict] = [*(step[stream] for step in commands for stream in ("stdout", "stderr"))]
+    sha_query, sha_expectations, sha_frozen = _freeze_sha_witness(baseline)
+    positive = _observe_sha_identity(lean, baseline, compiler, build, sha_query, sha_expectations,
+                                     sha_frozen, "zip229", commands)
+    rows = [{**_positive_row(witness, compiler, commands), "shaIdentityWitness": positive}]
+    artifacts = [identity(sha_query), identity(sha_expectations),
+                 *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
     for identifier, group, mutations, rebuild, checks in experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS,
                                          mutations, rebuild, checks, group)
@@ -365,6 +462,13 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
             row["probe"] = probe
             row["commands"].extend(probe_commands)
             evidence.extend(probe_artifacts)
+        if identifier in {SHA_SINGLE_ID, SHA_DOUBLE_ID}:
+            case = output / identifier
+            observed = _observe_sha_identity(lean, case, compiler, case / "oleans", sha_query, sha_expectations,
+                                             sha_frozen, "sha256d" if identifier == SHA_DOUBLE_ID else "singleSha",
+                                             row["commands"])
+            row["shaIdentityWitness"] = observed
+            evidence.extend((observed["compiledTarget"], row["commands"][-1]["stdout"], row["commands"][-1]["stderr"]))
         rows.append(row)
         artifacts.extend(evidence)
 
@@ -374,4 +478,15 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
             "mixed block mutation did not fail its intended literal evaluation")
     require(identity(lean / WITNESS) == witness and identity(Path(compiler["path"]), executable=True) == compiler,
             "mixed block literal witness or compiler changed during mutation campaign")
+    # These are genuine compiled after-path experiments; a build alone earns no behavioral credit.
+    for identifier, change in (
+        (HISTORY_BYPASS_ID, {HISTORY_EXEC: _skip_constructed_history_comparison}),
+        (STREAM_BYPASS_ID, {MIXED_PROBE: _skip_mixed_history_stream_retirement}),
+    ):
+        probe, commands, evidence = _build_contextual_probe(lean, output / identifier, compiler, change)
+        patch = output / identifier / "probe-source.diff"
+        rows.append({"id": identifier, "class": "integration-bypass", "outcome": "compiled",
+                     "probe": probe, "patch": identity(patch), "compiler": compiler, "commands": commands,
+                     "rebuildTargets": [PROBE_TARGET]})
+        artifacts.extend(evidence)
     return rows, artifacts

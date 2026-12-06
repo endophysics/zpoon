@@ -5,6 +5,8 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from hashlib import blake2b, sha256
 import json
+import shlex
+import sys
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -110,6 +112,14 @@ IDS = {
     "v6_followup": "mixed-block-nu63-v6-combined-receipt-followup",
     "v6_continuation": "mixed-block-nu63-v6-live-continuation",
     "v6_continuation_reset": "mixed-block-nu63-v6-live-continuation-reset-control",
+    "received_early": "mixed-block-nu63-received-too-early",
+    "v5_orchard_inflow": "mixed-block-nu63-v5-orchard-inflow",
+    "v5_orchard_coinbase": "mixed-block-nu63-v5-orchard-coinbase",
+    "history_native_shape": "mixed-block-v6-history-native-shape",
+    "history_disagreement": "mixed-block-v6-history-disagreement",
+    "history_parent_foreign": "mixed-block-v6-history-parent-foreign-echo",
+    "history_next_malformed": "mixed-block-v6-history-next-malformed",
+    "history_next_eof": "mixed-block-v6-history-next-eof",
 }
 
 
@@ -736,13 +746,14 @@ def _assert_context_success(reference: Json, observed: Json, invocation: Context
 
 
 def _assert_failed_completion(observed: Json, invocation: ContextInvocation, label: str,
-                              *, before_height: int | None = None) -> None:
+                              *, before_height: int | None = None, history_trace: list[Json] | None = None) -> None:
     height = invocation.height - 1 if before_height is None else before_height
     before_frames = _snapshot_frames(invocation.stage, height, f"{label} before")
     require(observed.get("scope") == "completion" and "next" not in observed and "nextSnapshot" not in observed,
             f"{label}: failed completion installed successor state")
     _strict_equal(observed.get("beforeSnapshot"), before_frames, f"{label}.before-snapshot")
-    _strict_equal(observed.get("historyTrace"), [], f"{label}.history-trace")
+    _strict_equal(observed.get("historyTrace"), [] if history_trace is None else history_trace,
+                  f"{label}.history-trace")
 
 
 def _assert_component_refusal(observed: Json, invocation: ContextInvocation, *, kind: str, code: str, label: str,
@@ -955,6 +966,120 @@ def _rooted_component(identifier: str, raw: bytes, parent: str, job: int) -> tup
     roots = bytes.fromhex(result["transactionRoot"])[::-1] + bytes.fromhex(result["combinedCommitment"])[::-1]
     return _request(identifier, raw[:36] + roots + raw[100:], job=job), result
 
+def _compact(source: bytes, at: int, label: str) -> tuple[int, int]:
+    require(at < len(source), f"{label}: compact size is truncated")
+    marker = source[at]
+    widths = {253: 2, 254: 4, 255: 8}
+    if marker < 253:
+        return marker, at + 1
+    width = widths[marker]
+    require(at + 1 + width <= len(source), f"{label}: compact size body is truncated")
+    value = int.from_bytes(source[at + 1:at + 1 + width], "little")
+    minimum = {253: 253, 254: 1 << 16, 255: 1 << 32}[marker]
+    require(value >= minimum, f"{label}: compact size is noncanonical")
+    return value, at + 1 + width
+
+
+def _transparent_end(source: bytes, at: int, limit: int, label: str) -> int:
+    inputs, at = _compact(source, at, f"{label} inputs")
+    for number in range(inputs):
+        require(at + 36 <= limit, f"{label}: transparent input {number} is truncated")
+        at += 36
+        script, at = _compact(source, at, f"{label} input {number} script")
+        require(at + script + 4 <= limit, f"{label}: transparent input {number} body is truncated")
+        at += script + 4
+    outputs, at = _compact(source, at, f"{label} outputs")
+    for number in range(outputs):
+        require(at + 8 <= limit, f"{label}: transparent output {number} is truncated")
+        at += 8
+        script, at = _compact(source, at, f"{label} output {number} script")
+        require(at + script <= limit, f"{label}: transparent output {number} body is truncated")
+        at += script
+    return at
+
+
+def _v5_orchard_offsets(source: bytes, transaction: Any, label: str) -> tuple[int, int]:
+    require(not transaction.sapling_spends and not transaction.sapling_outputs and transaction.orchard_actions,
+            f"{label}: expected an Orchard-only V5 transaction")
+    at = _transparent_end(source, transaction.start + 20, transaction.stop, label)
+    spends, at = _compact(source, at, f"{label} sapling spends")
+    outputs, at = _compact(source, at, f"{label} sapling outputs")
+    require(spends == outputs == 0, f"{label}: nonempty Sapling bundle was not independently excluded")
+    actions, action_body = _compact(source, at, f"{label} orchard actions")
+    require(actions == len(transaction.orchard_actions), f"{label}: Orchard action count disagrees with decoder")
+    value_balance = action_body + 820 * actions + 1
+    require(value_balance + 8 <= transaction.stop, f"{label}: Orchard value balance is truncated")
+    return at, value_balance
+
+
+def _component_variant(base: ContextInvocation, output: Path, identifier: str, raw: bytes, *, job: int,
+                       construction: str) -> ContextInvocation:
+    parent = base.before["historyRoot"]
+    require(isinstance(parent, str), f"{identifier}: missing retained parent")
+    request, reference = _rooted_component(identifier, raw, parent, job)
+    prefix, _, received, _ = _prefix(base.stage, output, identifier, base.height, completion=False)
+    return replace(base, identifier=identifier, request=request,
+                   reference_request={**request, "parentHistoryRoot": parent}, prefix=prefix, received_at=received,
+                   finalize=None, after=None, receipts=(),
+                   original={"construction": construction, "donor": base.original, "repaired": reference})
+
+
+def _v5_orchard_inflow(base: ContextInvocation, output: Path, identifier: str, *, job: int) -> ContextInvocation:
+    raw = bytes.fromhex(base.request["sourceHex"])
+    reference = evaluate(base.reference_request)
+    occurrence = next(row for row in reference["occurrences"] if row["format"] == "v5")
+    transaction = parse_v5(raw, *occurrence["span"])
+    _, balance = _v5_orchard_offsets(raw, transaction, identifier)
+    require(transaction.orchard_value_balance is not None
+            and int.from_bytes(transaction.orchard_value_balance, "little", signed=True) >= 0,
+            f"{identifier}: original V5 Orchard balance is not a permitted admission baseline")
+    altered = bytearray(raw)
+    altered[balance:balance + 8] = (-1).to_bytes(8, "little", signed=True)
+    decoded = parse_v5(bytes(altered), *occurrence["span"])
+    require(decoded.orchard_value_balance == (-1).to_bytes(8, "little", signed=True)
+            and decoded.orchard_actions == transaction.orchard_actions,
+            f"{identifier}: negative value balance did not preserve the exact V5 Orchard bundle")
+    return _component_variant(base, output, identifier, bytes(altered), job=job,
+                              construction="H422 original V5 Orchard bundle with only value balance made negative; "
+                                           "transaction and combined header roots independently repaired")
+
+
+def _v5_orchard_coinbase(base: ContextInvocation, output: Path, identifier: str, *, job: int) -> ContextInvocation:
+    raw = bytes.fromhex(base.request["sourceHex"])
+    reference = evaluate(base.reference_request)
+    coinbase, ordinary = reference["occurrences"]
+    require(coinbase["format"] == "v6" and ordinary["format"] == "v5", f"{identifier}: H422 formats changed")
+    v5 = parse_v5(raw, *ordinary["span"])
+    orchard_at, _ = _v5_orchard_offsets(raw, v5, identifier)
+    coinbase_start, coinbase_stop = coinbase["span"]
+    transparent_end = _transparent_end(raw, coinbase_start + 20, coinbase_stop, f"{identifier} V6 coinbase")
+    require(raw[coinbase_start + 8:coinbase_start + 12] == raw[ordinary["span"][0] + 8:ordinary["span"][0] + 12],
+            f"{identifier}: coinbase and original V5 branches differ")
+    framed = (raw[ordinary["span"][0]:ordinary["span"][0] + 12] + raw[coinbase_start + 12:coinbase_start + 20]
+              + raw[coinbase_start + 20:transparent_end] + b"\x00\x00" + raw[orchard_at:ordinary["span"][1]])
+    decoded = parse_v5(framed)
+    require(len(decoded.inputs) == 1 and decoded.inputs[0].outpoint == b"\x00" * 32 + b"\xff" * 4
+            and decoded.orchard_actions and not decoded.sapling_spends and not decoded.sapling_outputs,
+            f"{identifier}: reconstructed V5 coinbase does not preserve nonempty Orchard content")
+    altered = raw[:coinbase_start] + framed + raw[coinbase_stop:]
+    return _component_variant(base, output, identifier, altered, job=job,
+                              construction="H422 V6 coinbase transparent section framed as V5 with the original "
+                                           "nonempty V5 Orchard bundle; transaction and combined header roots independently repaired")
+
+
+def _received_too_early(base: ContextInvocation, output: Path, identifier: str) -> ContextInvocation:
+    reference = evaluate(base.reference_request)
+    block_time = reference["block"]["time"]
+    allowance = base.stage.profile["consensus"]["exceptions"]["localFutureSeconds"]
+    require(type(block_time) is int and type(allowance) is int and block_time > allowance,
+            f"{identifier}: retained time cannot form a local future-time witness")
+    prefix, _, _, _ = _prefix(base.stage, output, identifier, base.height, completion=False)
+    return replace(base, identifier=identifier, prefix=prefix, received_at=block_time - allowance - 1,
+                   finalize=None, after=None, receipts=(),
+                   request={**base.request, "id": identifier}, reference_request={**base.reference_request, "id": identifier},
+                   original={"construction": "unchanged genuine H424 block and roots with receivedAt just before "
+                                            "the active local-future limit", "donor": base.original})
+
 
 def _v6_before_activation(original: ContextInvocation, output: Path, label: str, *, job: int) -> ContextInvocation:
     """Reframe the original transparent coinbase; this is a header component, not a mined block."""
@@ -1069,6 +1194,73 @@ def _missing_parent(invocation: ContextInvocation, identifier: str) -> ContextIn
                              {"source": "unchanged-original-without-history"}, (), invocation.stage)
 
 
+def _history_finalize(output: Path, invocation: ContextInvocation, identifier: str, *, field: str) -> Path:
+    require(invocation.finalize is not None, f"{identifier}: native history mutation needs a genuine completion frame")
+    final = _rows(invocation.finalize, f"{identifier} finalization")
+    require(len(final) == 1 and isinstance(final[0].get("receipts"), list),
+            f"{identifier}: finalization frame is malformed")
+    mutated = deepcopy(final[0])
+    candidates = [receipt for receipt in mutated["receipts"] if isinstance(receipt, dict)
+                  and isinstance(receipt.get("job"), dict) and receipt["job"].get("kind") == 9
+                  and isinstance(receipt.get("history"), dict)]
+    require(len(candidates) == 1, f"{identifier}: expected one redundant native history receipt")
+    history = candidates[0]["history"]
+    if field == "branchId":
+        value = history.get(field)
+        require(type(value) is int, f"{identifier}: history branch is absent")
+        history[field] = value ^ 1
+    elif field == "root":
+        value = history.get(field)
+        _hex32(value, f"{identifier}: history root")
+        history[field] = ("0" if value[0] != "0" else "1") + value[1:]
+    else:
+        raise ValueError(f"unsupported native history mutation: {field}")
+    path = output / f"{identifier}.finalize.jsonl"
+    _dump_lines(path, [mutated])
+    return path
+
+
+def _history_fault_wrapper(root: Path, output: Path, arguments: Any, identifier: str, *, fault: str,
+                           job: int) -> tuple[Path, Path, Json]:
+    provider = root / "tools/mixed_block_history_fault_provider.py"
+    backend = Path(arguments.blake_backend).resolve(strict=True)
+    require(provider.is_file(), f"{identifier}: history fault provider is missing")
+    ledger = output / f"{identifier}.history-ledger.jsonl"
+    wrapper = output / f"{identifier}.history-provider"
+    wrapper.write_text("#!/bin/sh\nexec " + shlex.join(
+        [sys.executable, "-B", str(provider.resolve()), str(backend), fault, str(job), str(ledger)]
+    ) + ' "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    return wrapper, ledger, {"wrapper": identity(wrapper, executable=True), "script": identity(provider)}
+
+
+def _history_fault_continuation(root: Path, output: Path, arguments: Any, identifier: str,
+                                mixed: ContextInvocation, poison: ContextInvocation, healthy: ContextInvocation,
+                                followup: ContextInvocation, wrapper: Path, commands: list[Json],
+                                artifacts: list[Json]) -> list[Json]:
+    require(mixed.finalize is not None and followup.finalize is not None, f"{identifier}: source boundaries missing")
+    request_path = output / f"{identifier}.request.jsonl"
+    _dump_lines(request_path, (poison.request, healthy.request, followup.request))
+    argv = [str(Path(arguments.mixed_probe).resolve(strict=True)), str(Path(arguments.sha_backend).resolve(strict=True)),
+            str(wrapper.resolve(strict=True)), "--continuation", str(mixed.prefix), str(mixed.received_at),
+            str(mixed.finalize), str(mixed.finalize), str(followup.received_at), str(followup.finalize)]
+    _, stdout, _ = run_process(root, output, identifier, argv, commands, timeout=120, stdin=request_path)
+    rows = _rows(Path(stdout), identifier)
+    require(len(rows) == 3 and tuple(row.get("request", {}).get("id") for row in rows) ==
+            (poison.identifier, healthy.identifier, followup.identifier),
+            f"{identifier}: live history session response order differs")
+    response_path = output / f"{identifier}.response.jsonl"
+    _dump_lines(response_path, rows)
+    command = commands[-1]
+    require(command["label"] == identifier, f"{identifier}: launch label drifted")
+    command.update(id=identifier, scope="retained-history-stream", executions=3,
+                   requestIds=[poison.identifier, healthy.identifier, followup.identifier],
+                   expectedTrace=[expected_trace(item.reference_request) for item in (poison, healthy, followup)])
+    artifacts.extend((identity(request_path), identity(response_path), command["stdout"], command["stderr"],
+                      identity(wrapper, executable=True)))
+    return rows
+
+
 def _poison_finalize(output: Path, invocation: ContextInvocation, identifier: str) -> Path:
     require(invocation.finalize is not None, "receipt poison requires a genuine completion frame")
     final = _rows(invocation.finalize, f"{invocation.identifier} finalization")
@@ -1180,6 +1372,24 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     cases: list[Json] = []
     artifacts: list[Json] = []
     expected: dict[str, Json] = {}
+    selected_responses: dict[str, Json] = {}
+
+    def bound_case(invocation: ContextInvocation, response: Json, *, kind: str | None = None,
+                   code: str | None = None, provider: Json | None = None) -> Json:
+        launch = commands[-1]
+        require(launch.get("label") == invocation.identifier, f"{invocation.identifier}: launch label drifted")
+        row = {"id": invocation.identifier, "height": invocation.height, "status": response["status"],
+               "scope": response["scope"], "input": {"request": invocation.request,
+               "sourceRawSha256": sha256(bytes.fromhex(invocation.request["sourceHex"])).hexdigest()},
+               "launch": launch, "state": {key: response.get(key) for key in
+                   ("restored", "effective", "before", "beforeSnapshot", "next", "nextSnapshot")},
+               "trace": response.get("trace"), "historyTrace": response.get("historyTrace"),
+               "executions": 1}
+        if kind is not None:
+            row.update(kind=kind, code=code)
+        if provider is not None:
+            row["historyProvider"] = provider
+        return row
     for invocation in invocations:
         expected[invocation.identifier] = _record_expected(output, invocation)
         artifacts.extend((expected[invocation.identifier]["artifact"], identity(invocation.prefix)))
@@ -1209,6 +1419,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
                           finalize=invocation.finalize)
         _assert_context_success(expected[invocation.identifier]["reference"], response, invocation, invocation.identifier)
         assert_genuine_native_receipt(invocation)
+        selected_responses[invocation.identifier] = response
         cases.append({"id": invocation.identifier, "height": invocation.height,
                       "sourceRawSha256": sha256(bytes.fromhex(invocation.request["sourceHex"])).hexdigest(),
                       "status": "ok", "scope": response["scope"], "headerRule": invocation.header_rule,
@@ -1254,6 +1465,21 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
                                   require_header=require_header)
         cases.append({"id": control.identifier, "height": control.height, "scope": "header-component",
                       "status": response["status"], "kind": kind, "code": code, "executions": 1})
+
+    received_early = _received_too_early(v6_context, output, IDS["received_early"])
+    v5_inflow = _v5_orchard_inflow(by_id[IDS["nu63_mixed"]], output, IDS["v5_orchard_inflow"], job=83_710)
+    v5_coinbase = _v5_orchard_coinbase(by_id[IDS["nu63_mixed"]], output, IDS["v5_orchard_coinbase"], job=83_711)
+    admission_controls = ((received_early, "header-time"),
+                          (v5_inflow, "orchard-restricted"), (v5_coinbase, "coinbase"))
+    for control, code in admission_controls:
+        expected[control.identifier] = _record_expected(output, control)
+        artifacts.extend((expected[control.identifier]["artifact"], identity(control.prefix)))
+        response = _probe(root, output, control.identifier, arguments, control, commands, artifacts, finalize=None)
+        _assert_component_refusal(response, control, kind="prepare", code=code, label=control.identifier)
+        case = bound_case(control, response, kind="prepare", code=code)
+        if control.identifier in {IDS["v5_orchard_inflow"], IDS["v5_orchard_coinbase"]}:
+            case["structuralAdmissionControl"] = "original-byte V5 Orchard admission"
+        cases.append(case)
 
     poisoned_finalize = _poison_finalize(output, mixed, IDS["poison"])
     artifacts.append(identity(poisoned_finalize))
@@ -1382,14 +1608,121 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
          "requests": [v6_poison.identifier, v6_healthy.identifier, v6_followup.identifier], "executions": 3},
     ))
 
+    native_shape = replace(v6_context, identifier=IDS["history_native_shape"],
+        request={**v6_context.request, "id": IDS["history_native_shape"]},
+        reference_request={**v6_context.reference_request, "id": IDS["history_native_shape"]},
+        finalize=_history_finalize(output, v6_context, IDS["history_native_shape"], field="branchId"))
+    native_disagreement = replace(v6_context, identifier=IDS["history_disagreement"],
+        request={**v6_context.request, "id": IDS["history_disagreement"]},
+        reference_request={**v6_context.reference_request, "id": IDS["history_disagreement"]},
+        finalize=_history_finalize(output, v6_context, IDS["history_disagreement"], field="root"))
+    for control, code, history in ((native_shape, "native-history-shape", []),
+                                   (native_disagreement, "receipt-disagreement",
+                                    selected_responses[IDS["nu63_dual"]]["historyTrace"])):
+        expected[control.identifier] = _record_expected(output, control)
+        artifacts.extend((expected[control.identifier]["artifact"], identity(control.finalize)))
+        response = _probe(root, output, control.identifier, arguments, control, commands, artifacts,
+                          finalize=control.finalize)
+        require(response.get("status") == "refused" and response.get("kind") == "history"
+                and response.get("code") == code, f"{control.identifier}: wrong native history refusal")
+        _assert_context_identity(response, control, control.identifier)
+        _strict_equal(response.get("trace"), expected[control.identifier]["trace"], f"{control.identifier}.trace")
+        _assert_trace(response.get("trace"), control.identifier)
+        _assert_failed_completion(response, control, control.identifier, history_trace=history)
+        cases.append(bound_case(control, response, kind="history", code=code))
+
+    def run_history_fault(identifier: str, fault: str, code: str, job: int) -> None:
+        poison = replace(v6_context, identifier=identifier,
+            request={**v6_context.request, "id": identifier, "job": job},
+            reference_request={**v6_context.reference_request, "id": identifier, "job": job})
+        healthy = replace(v6_context, identifier=identifier + "-healthy",
+            request={**v6_context.request, "id": identifier + "-healthy", "job": job + 1},
+            reference_request={**v6_context.reference_request, "id": identifier + "-healthy", "job": job + 1})
+        followup = _invocation(nu63, output, identifier + "-followup", 425, job=job + 2)
+        for invocation in (poison, healthy, followup):
+            expected[invocation.identifier] = _record_expected(output, invocation)
+            artifacts.append(expected[invocation.identifier]["artifact"])
+        artifacts.extend((identity(followup.prefix), identity(followup.finalize)))
+        wrapper, ledger, provider = _history_fault_wrapper(root, output, arguments, identifier, fault=fault, job=job)
+        poison_response, healthy_response, followup_response = _history_fault_continuation(
+            root, output, arguments, identifier, v6_context, poison, healthy, followup, wrapper, commands, artifacts)
+        require(poison_response.get("status") == "refused" and poison_response.get("kind") in {"association", "history"}
+                and poison_response.get("code") == code, f"{identifier}: wrong live stream refusal")
+        _assert_context_identity(poison_response, poison, identifier)
+        _strict_equal(poison_response.get("trace"), expected[poison.identifier]["trace"], f"{identifier}.trace")
+        _assert_trace(poison_response.get("trace"), identifier)
+        _assert_context_success(expected[healthy.identifier]["reference"], healthy_response, healthy, identifier + ".healthy")
+        _assert_context_success(expected[followup.identifier]["reference"], followup_response, followup,
+                                identifier + ".followup")
+        equality = (poison_response.get("stateEquality"), healthy_response.get("stateEquality"),
+                    followup_response.get("stateEquality"))
+        require(all(isinstance(row, dict) and row.get("scheme") == "State.fields" for row in equality)
+                and equality[0].get("initialRetained") is True
+                and equality[1].get("initialRetained") is True and equality[1].get("installed") is True
+                and equality[2].get("consumedInstalled") is True and equality[2].get("installed") is True,
+                f"{identifier}: rejected stream did not retain and recover complete state")
+        ledger_rows = _rows(ledger, f"{identifier} provider ledger")
+        fault_rows = [row for row in ledger_rows if row.get("event") == "fault"]
+        require(len(fault_rows) == 1 and fault_rows[0].get("fault") == fault,
+                f"{identifier}: provider did not fault exactly once")
+        fault_row = fault_rows[0]
+        history = poison_response.get("historyTrace")
+        require(isinstance(history, list), f"{identifier}: missing failed history trace")
+        if fault == "foreign":
+            require(len(history) == 1 and history[0].get("request") == fault_row["request"]
+                    and fault_row["request"].get("occurrence") == 0
+                    and history[0].get("replies") == fault_row["invalid"]
+                    and fault_row.get("queued") is not None,
+                    f"{identifier}: parent fault did not stop at the exact foreign echo")
+        else:
+            baseline_parent = []
+            for round_ in selected_responses[IDS["nu63_dual"]]["historyTrace"]:
+                if round_["request"]["occurrence"] != 0:
+                    break
+                rebound = deepcopy(round_)
+                rebound["request"]["job"] = job
+                for reply in rebound["replies"]:
+                    reply["job"] = job
+                baseline_parent.append(rebound)
+            _strict_equal(history, baseline_parent, f"{identifier}.retained-parent-history")
+            require(fault_row["request"].get("occurrence") == 1
+                    and ((fault == "eof" and fault_row.get("invalid") is None)
+                         or (fault == "malformed" and fault_row.get("invalid") == "not-json"
+                             and fault_row.get("queued") is not None)),
+                    f"{identifier}: next fault did not preserve the exact parent phase")
+            for number, round_ in enumerate(history):
+                _assert_trace([{"requests": [round_["request"]], "replies": round_["replies"]}],
+                              f"{identifier}.history-{number}")
+        starts = [row for row in ledger_rows if row.get("event") == "start"]
+        require(len(starts) == 2 and starts[0].get("pid") != starts[1].get("pid"),
+                f"{identifier}: failed history stream was not retired before healthy replacement")
+        provider["ledger"] = identity(ledger)
+        commands[-1]["historyProvider"] = provider
+        artifacts.append(provider["ledger"])
+        case = bound_case(poison, poison_response, kind=poison_response["kind"], code=code, provider=provider)
+        case["recovery"] = {
+            "healthy": {"request": healthy.request, "state": {key: healthy_response.get(key) for key in
+                        ("beforeSnapshot", "next", "nextSnapshot")}, "trace": healthy_response.get("trace"),
+                        "historyTrace": healthy_response.get("historyTrace")},
+            "followup": {"request": followup.request, "state": {key: followup_response.get(key) for key in
+                         ("beforeSnapshot", "next", "nextSnapshot")}, "trace": followup_response.get("trace"),
+                         "historyTrace": followup_response.get("historyTrace")},
+            "providerLedger": provider["ledger"],
+        }
+        cases.append(case)
+
+    run_history_fault(IDS["history_parent_foreign"], "foreign", "blake-echo", 83_720)
+    run_history_fault(IDS["history_next_malformed"], "malformed", "primitive-transport", 83_730)
+    run_history_fault(IDS["history_next_eof"], "eof", "primitive-transport", 83_740)
+
     for invocation in (by_id[IDS["nu63_activation"]], by_id[IDS["nu63_mixed"]], v6_context,
                        by_id[IDS["nu7_mixed"]], v6_followup):
         _native(root, output, arguments, invocation, expected[invocation.identifier]["reference"], commands, artifacts)
         next(row for row in cases if row["id"] == invocation.identifier).update(
             nativeScope="pinned-zebra-production", nativeExecutions=1)
 
-    all_invocations = (*invocations, *header_controls, poison, healthy, followup,
-                       v6_poison, v6_healthy, v6_followup)
+    all_invocations = (*invocations, *header_controls, *(item[0] for item in admission_controls),
+                       poison, healthy, followup, v6_poison, v6_healthy, v6_followup, native_shape, native_disagreement)
     for stage in (nu5, nu6, nu63, nu7):
         require(fresh_pass(stage.observation, contract=contract, source=source, toolchains=toolchains),
                 f"{stage.lane}: fresh source/profile/toolchain binding changed during contextual check")
@@ -1415,6 +1748,10 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         "mixed-block-continuation-reset-control": 1,
         "mixed-block-v6-continuation": 1,
         "mixed-block-v6-continuation-reset-control": 1,
+        "mixed-block-received-at": 1,
+        "mixed-block-history-receipts": 2,
+        "mixed-block-history-stream-recovery": 3,
+        "mixed-block-v5-orchard-admission": 2,
     }
     require(all(value > 0 for value in families.values()), "mixed block context omitted a mandatory evidence family")
     return ContextEvidence(families, cases, artifacts, commands)
