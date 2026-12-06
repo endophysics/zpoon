@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import sys
@@ -20,6 +21,32 @@ from qualification import PartialQualification, QualificationError, require, run
 GATE = "mixed-v1-v6-block-commitments"
 TARGET = "mixed_block_commitments_probe"
 ZEBRA_TARGET = "mixed-block-zebra-observe"
+ACCOUNTING_SOURCE = "cross_pool_accounting_source_probe"
+ACCOUNTING_PROBE = "cross_pool_accounting_probe"
+POOL_ACCOUNTING_FAMILIES = {
+    "cross-pool-complete-inventory", "cross-pool-gross-net", "cross-pool-checked-stages",
+    "cross-pool-authoritative-projection", "cross-pool-installed-roles", "cross-pool-source-mutations",
+    "cross-pool-coupled-mutation", "cross-pool-stage-mutations", "cross-pool-installed-mutations",
+    "cross-pool-evidence-controls",
+}
+POOL_MIXED_FAMILIES = {
+    "cross-pool-mixed-source-inventory", "cross-pool-mixed-original-route", "cross-pool-mixed-native-positive",
+    "cross-pool-mixed-state-association", "cross-pool-mixed-late-refusal-retry", "cross-pool-mixed-evidence-controls",
+    "cross-pool-mixed-state-mutations",
+}
+POOL_CONSUMERS = {
+    "Zcash.Chain.Historical.SourcePreparedStep.ledgerDelta",
+    "Zcash.Chain.Historical.SourcePreparedStep.poolComposition",
+    "Zcash.Chain.Historical.SourcePreparedStep.orchard_empty",
+    "Zcash.Chain.Historical.SourcePreparedStep.ironwood_empty",
+    "Zcash.Validation.Historical.PoolStateEffects.sourceInstalledPoolEffects_of_source",
+    "Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.poolComposition",
+    "Zcash.Validation.Historical.MixedBlockValidation.validateExact_success_poolComposition",
+    "Zcash.Validation.Historical.MixedBlockValidation.staged_success_poolComposition",
+    "Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.poolContext",
+    "Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory.poolHistory",
+}
+POOL_DEPENDENCIES = "cross-pool-consumer-dependencies"
 FAMILIES = {
     "mixed-block-source", "mixed-block-transaction-tree", "mixed-block-authorization-tree", "mixed-block-combined",
     "mixed-block-policy", "mixed-block-admission", "mixed-block-zebra", "mixed-block-transport",
@@ -30,6 +57,7 @@ FAMILIES = {
     "mixed-block-received-at", "mixed-block-v5-orchard-admission", "mixed-block-history-receipts",
     "mixed-block-history-stream-recovery", "mixed-block-history-bypasses", "mixed-block-v6-common-mode",
     "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
+    *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
 }
 
 # Required IDs belong to the consumer independently of the case generator.
@@ -851,12 +879,13 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
 
 
 def _execution_accounting(counts: dict, cases: list[dict], launches: list[dict], tests: list[dict],
-                          mutations: list[dict], native: Path) -> dict:
+                          mutations: list[dict], native: Path, *, accounting: Iterable[dict] = ()) -> dict:
     """Keep family overlap, command records and framed session requests separate."""
     sessions = {"sessions": 0, "submitted": 0, "observed": 0}
     provider_starts = 0
     for row in launches:
-        if row["command"][3:4] not in (["--continuation"], ["--continuation-reset-after-healthy"]):
+        if row["command"][3:4] not in (["--continuation"], ["--continuation-reset-after-healthy"],
+                                       ["--supplied-installed-total-continuation"]):
             continue
         sessions["sessions"] += 1
         for field, role in (("stdin", "submitted"), ("stdout", "observed")):
@@ -871,13 +900,29 @@ def _execution_accounting(counts: dict, cases: list[dict], launches: list[dict],
     native_command = [str(native.resolve(strict=True))]
     probes = len(launches) - sum(row["command"] == native_command for row in launches)
     commands = {"mixedProbe": probes, "nativeObserver": len(launches) - probes, "unittestScripts": len(tests),
-                "mutationProofAndWitness": sum(len(row.get("commands", [])) for row in mutations)}
+                "mutationProofAndWitness": sum(len(row.get("commands", [])) for row in mutations),
+                "crossPoolAccounting": sum(len(row.get("commands", [])) for row in accounting)}
     return {"unit": "semantic-family hits", "semanticFamilyHits": sum(counts.values()), "logicalCaseRows": len(cases),
             "directCommands": {**commands, "total": sum(commands.values())}, "mixedSessionRequests": sessions,
             "recordedHistoryFaultProviderStarts": provider_starts}
 
 
+def _audit_pool_consumers(root: Path, output: Path) -> tuple[dict, list[dict]]:
+    commands: list[dict] = []
+    _, stdout, _ = run_process(root / "lean", output, POOL_DEPENDENCIES,
+        [os.environ.get("ZPOON_LAKE", "lake"), "env", "lean", "Tests/CrossPoolDependencies.lean"],
+        commands, timeout=60)
+    declarations = [line.removeprefix("cross-pool-proof: ") for line in Path(stdout).read_text().splitlines()
+                    if line.startswith("cross-pool-proof: ")]
+    require(len(declarations) == len(POOL_CONSUMERS) and set(declarations) == POOL_CONSUMERS,
+            "cross-pool kernel consumer audit did not cover the required declarations")
+    return {"id": POOL_DEPENDENCIES, "declarations": declarations, "commands": commands,
+            "executions": 1}, [commands[0][stream] for stream in ("stdout", "stderr")]
+
+
 def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
+    from cross_pool_accounting_evidence import run as pool_accounting
+    from cross_pool_mixed_evidence import run as pool_mixed
     from mixed_block_common_mode import run as common_mode
     from mixed_block_context import contexts
     from mixed_block_mutations import HISTORY_BYPASS_ID, STREAM_BYPASS_ID, run as mutations
@@ -888,7 +933,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     completed = partial.cases
     partial.report = lambda: {"completed": [row["id"] for row in completed], "launched": launches}
     worker = [arguments.mixed_probe, arguments.sha_backend, arguments.blake_backend]
-    files = [*worker, arguments.mixed_native]
+    files = [*worker, arguments.mixed_native, arguments.pool_accounting_source, arguments.pool_accounting_probe]
     command = [str(path.resolve(strict=True)) for path in worker]
     reports = [arguments.nu5_observation, arguments.nu6_observation, arguments.nu63_observation, arguments.nu7_observation]
     binding = bind_inputs(root, arguments.inputs, files, reports, source=source_closure(root))
@@ -927,7 +972,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     counts["mixed-block-transport"] = len(transport)
     tests, test_rows, test_artifacts = run_unittest_controls(root, output, gate=GATE,
         tests=("mixed_block_reference_controls.py", "mixed_block_integrity.py", "mixed_block_runner_controls.py",
-               "mixed_block_context_regressions.py"),
+               "mixed_block_context_regressions.py", "cross_pool_accounting_evidence.py"),
         family="mixed-block-omission-controls")
     counts.update(tests)
     completed.extend({"id": row["label"], **row} for row in test_rows)
@@ -948,6 +993,23 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     completed.extend(context.cases)
     artifacts.extend(context.artifacts)
     launches.extend(context.launches)
+    arithmetic_families, arithmetic_cases, arithmetic_artifacts = pool_accounting(
+        root, output / "cross-pool-accounting", source_lean=arguments.pool_accounting_source,
+        projection_lean=arguments.pool_accounting_probe)
+    mixed_pools = pool_mixed(root, output, arguments, context)
+    require(set(arithmetic_families) == POOL_ACCOUNTING_FAMILIES and set(mixed_pools.families) == POOL_MIXED_FAMILIES,
+            "required cross-pool accounting or accepted-route evidence inventory differs")
+    pool_cases = [*arithmetic_cases, *mixed_pools.cases]
+    ids = {row["id"] for row in pool_cases}
+    require(arithmetic_cases and mixed_pools.cases and len(pool_cases) == len(ids),
+            "cross-pool evidence must contain distinct accounting and accepted-route case records")
+    dependencies, dependency_artifacts = _audit_pool_consumers(root, output)
+    counts[POOL_DEPENDENCIES] = len(dependencies["declarations"])
+    counts.update(arithmetic_families)
+    counts.update(mixed_pools.families)
+    completed.extend([*pool_cases, dependencies])
+    artifacts.extend((*arithmetic_artifacts, *mixed_pools.artifacts, *dependency_artifacts))
+    launches.extend(mixed_pools.launches)
     mutation_rows, mutation_artifacts = mutations(root, output / "mixed-mutations")
     artifacts.extend(mutation_artifacts)
     header_mutation = next(row for row in mutation_rows if row["id"] == "mixed-v6-contextual-header-bypass")
@@ -975,6 +1037,8 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     execution_log = output / "launches.json"
     _dump(execution_log, launches)
     artifacts.append(identity(execution_log))
-    partial.execution_accounting = _execution_accounting(counts, completed, launches, test_rows, mutation_rows,
-                                                          arguments.mixed_native)
+    partial.execution_accounting = _execution_accounting(
+        counts, completed, launches, [*test_rows, *(row for row in mixed_pools.cases if "testsRun" in row)],
+        mutation_rows, arguments.mixed_native,
+        accounting=[*arithmetic_cases, *mixed_pools.cases, dependencies])
     return dict(counts), completed, artifacts

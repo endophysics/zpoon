@@ -15,19 +15,20 @@ private abbrev Failure := String × String
 private structure Refusal where
   failure : Failure
   ordinal : Option Nat := none
+  detail : Option Json := none
 
 private abbrev Transport := ExceptT Refusal IO
 
 private def liftResult (result : Except Failure α) : Transport α :=
-  ExceptT.mk <| pure <| result.mapError (fun failure => ⟨failure, none⟩)
+  ExceptT.mk <| pure <| result.mapError (fun failure => { failure })
 
 private def liftRefusal (result : Except Refusal α) : Transport α :=
   ExceptT.mk <| pure result
 
-private def plain (failure : Failure) : Refusal := ⟨failure, none⟩
+private def plain (failure : Failure) : Refusal := { failure }
 
 private def attributed (ordinal : Nat) (failure : Failure) : Refusal :=
-  ⟨failure, some ordinal⟩
+  { failure, ordinal := some ordinal }
 
 -- The backing buffer may contain data outside the bounded block cursor.
 private def maxBackingBytes : Nat := 2_100_000
@@ -313,6 +314,29 @@ private def policyFields (state : State) : List (String × Json) :=
   | .ok selected => [("headerRule", toJson (headerRule selected.headerRoot)),
       ("historyReset", toJson selected.history.reset), ("branch", toJson selected.history.branch)]
 
+/-- Exposes the exact candidate tested by the final aggregate amount guard.
+It is emitted only for a completion `.amount` refusal, after both history
+rounds and receipt folding have succeeded. -/
+private def installedAmountWitness (scope : MixedBlockValidation.Prepared) : Json :=
+  let prepared := scope.prepared
+  let before := prepared.before
+  let consensus := before.profile.consensus
+  let coordinates : List (String × Int) :=
+    [("transparent", before.transparentValueBalance + prepared.transparentDelta),
+      ("sprout", before.sprout.valueBalance + prepared.sproutDelta),
+      ("sapling", before.sapling.valueBalance + prepared.saplingDelta),
+      ("orchard", before.orchard.valueBalance + prepared.orchardDelta),
+      ("ironwood", before.ironwood.valueBalance + prepared.ironwoodDelta),
+      ("deferred", before.deferredValueBalance + prepared.deferredNetChange)]
+  let total : Int := coordinates.foldl (fun sum (_, value) => sum + value) 0
+  Json.mkObj [("stage", toJson "post-history-issued-bounds"),
+    ("maxMoney", toJson consensus.subsidy.maxMoney),
+    ("coordinates", .arr <| coordinates.toArray.map fun (name, value) =>
+      Json.mkObj [("pool", toJson name), ("value", toJson value),
+        ("moneyRange", toJson (moneyRange consensus value))]),
+    ("allIndividualMoneyRange", toJson <| coordinates.all fun (_, value) => moneyRange consensus value),
+    ("total", toJson total), ("aggregateExceedsMax", toJson (decide (total > consensus.subsidy.maxMoney)))]
+
 private def finish (backend : History.Backend) (rounds : IO.Ref (Array Json))
     (blake : List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
     (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt) :
@@ -321,7 +345,11 @@ private def finish (backend : History.Backend) (rounds : IO.Ref (Array Json))
   let result ← MixedBlockValidation.finishM blake historyCall job scope receipts
   if let .error (.historyTransport error) := result then
     backend.retireRejectedStream error
-  result.mapError validationFailure |> liftRefusal
+  result.mapError (fun error =>
+    match error with
+    | .completion .amount =>
+        { validationFailure error with detail := some (installedAmountWitness scope) }
+    | _ => validationFailure error) |> liftRefusal
 
 private def runRequest (sha blake : String) (trace : IO.Ref (List Json)) (context : Option Context)
     (request : Request) : Transport (List (String × Json)) := do
@@ -422,6 +450,20 @@ private def loadParent (history : History.Backend) (path : System.FilePath) : IO
     | _, _, _ => throw (IO.userError "unaccepted transition in parent prefix")
   throw (IO.userError "parent prefix exceeds probe frame bound")
 
+/-- A deliberately supplied, non-authorizing parent for the late installed-total
+component control. It retains the accepted parent's trees, indexes, history and
+reserve, changing only issued-pool balances to values individually in range but
+collectively over the configured bound. -/
+private def suppliedInstalledTotalParent (state : State) : State :=
+  let half := state.profile.consensus.subsidy.maxMoney / 2
+  { state with
+    sprout := { state.sprout with valueBalance := half }
+    sapling := { state.sapling with valueBalance := half }
+    orchard := { state.orchard with valueBalance := half }
+    ironwood := { state.ironwood with valueBalance := half }
+    transparentValueBalance := half
+    deferredValueBalance := half }
+
 private def loadReceipts (path : System.FilePath) : IO (List Zcash.Primitives.Historical.Receipt) :=
   IO.FS.withFile path .read fun handle => do
     let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle handle) Protocol.maxFrameBytes
@@ -503,6 +545,9 @@ private def sessionRefusal (request : Json) (trace : List Json) (rounds : Array 
     ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds)] ++
     completionContextFields state ++ [("status", toJson "refused"), ("kind", toJson kind), ("code", toJson code),
       ("stateEquality", Json.mkObj equality)] ++
+      (match refusal.detail with
+      | none => []
+      | some detail => [("completionDetail", detail)]) ++
       match refusal.ordinal with
       | none => []
       | some ordinal => [("ordinal", toJson ordinal)]
@@ -533,12 +578,13 @@ private def requireSessionEnd (reader : Frames.Reader) : IO Unit := do
   | .ok (some _) => throw (IO.userError "continuation has an unexpected request")
   | .error reason => throw (IO.userError reason)
 
-private def serveContinuation (sha blake : String) (history : History.Backend) (initial : State) (received : Nat)
+private def serveContinuation (sha blake : String) (history : History.Backend)
+    (poisonInitial : State) (suppliedReset : Option State) (received : Nat)
     (poisoned healthy : List Zcash.Primitives.Historical.Receipt) (nextReceived : Nat)
     (nextReceipts : List Zcash.Primitives.Historical.Receipt) (resetAfterHealthy : Bool) : IO Unit := do
   let reader ← Frames.Reader.ofStream (← IO.getStdin) maxLineBytes
   let output ← IO.getStdout
-  let retained ← IO.mkRef initial
+  let retained ← IO.mkRef poisonInitial
   let (poisonJson, poisonRequest) ← readSessionRequest reader
   let poisonTrace ← IO.mkRef []
   let rounds ← IO.mkRef #[]
@@ -546,7 +592,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
   let poisonResult ← (sessionStep sha blake history poisonTrace rounds poisonBefore received poisoned poisonRequest).run
   let poisonAfter ← retained.get
   let poisonEquality := [("scheme", toJson "State.fields"),
-    ("initialRetained", toJson (sameStateFields initial poisonAfter))]
+    ("initialRetained", toJson (sameStateFields poisonInitial poisonAfter))]
   match poisonResult with
   | .error refusal =>
       writeSessionResponse output (← sessionRefusal poisonJson (← poisonTrace.get).reverse (← rounds.get)
@@ -555,6 +601,8 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       writeSessionResponse output (← sessionSuccess poisonJson (← poisonTrace.get).reverse (← rounds.get)
         poisonBefore accepted poisonEquality)
       throw (IO.userError "poisoned completion was accepted")
+  if let some parent := suppliedReset then retained.set parent
+  let healthyInitial := suppliedReset.getD poisonInitial
   let (healthyJson, healthyRequest) ← readSessionRequest reader
   if poisonRequest.cursor != healthyRequest.cursor then
     throw (IO.userError "healthy continuation does not repeat the poisoned source")
@@ -565,18 +613,19 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
   let healthyBefore ← retained.get
   let healthyResult ← (sessionStep sha blake history healthyTrace rounds healthyBefore received healthy healthyRequest).run
   let healthyEquality (after : State) := [("scheme", toJson "State.fields"),
-    ("initialRetained", toJson (sameStateFields initial healthyBefore)),
+    ("initialRetained", toJson (sameStateFields healthyInitial healthyBefore)),
     ("installed", toJson (!(sameStateFields healthyBefore after)))]
   let healthyAccepted ← match healthyResult with
     | .error refusal =>
         writeSessionResponse output (← sessionRefusal healthyJson (← healthyTrace.get).reverse (← rounds.get) healthyBefore
-          [("scheme", toJson "State.fields"), ("initialRetained", toJson (sameStateFields initial healthyBefore))] refusal)
+          [("scheme", toJson "State.fields"),
+            ("initialRetained", toJson (sameStateFields healthyInitial healthyBefore))] refusal)
         throw (IO.userError "healthy continuation was refused")
     | .ok accepted => pure accepted
   retained.set healthyAccepted.after
   writeSessionResponse output (← sessionSuccess healthyJson (← healthyTrace.get).reverse (← rounds.get)
     healthyBefore healthyAccepted (healthyEquality healthyAccepted.after))
-  if resetAfterHealthy then retained.set initial
+  if resetAfterHealthy then retained.set healthyInitial
   let (followupJson, followupRequest) ← readSessionRequest reader
   if followupRequest.id = poisonRequest.id || followupRequest.id = healthyRequest.id ||
       followupRequest.job = poisonRequest.job || followupRequest.job = healthyRequest.job then
@@ -585,7 +634,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
   rounds.set #[]
   let followupBefore ← retained.get
   let followupResult ← (sessionStep sha blake history followupTrace rounds followupBefore nextReceived nextReceipts followupRequest).run
-  let resetApplied := resetAfterHealthy && sameStateFields initial followupBefore
+  let resetApplied := resetAfterHealthy && sameStateFields healthyInitial followupBefore
   match followupResult with
   | .error refusal =>
       writeSessionResponse output (← sessionRefusal followupJson (← followupTrace.get).reverse (← rounds.get) followupBefore
@@ -604,7 +653,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [FINALIZE_FRAME | --without-history] | --continuation PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [FINALIZE_FRAME | --without-history] | --continuation PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE | --supplied-installed-total-continuation PREFIX TIME FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -622,10 +671,17 @@ def run (args : List String) : IO UInt32 := do
           let completion : CompletionContext := ⟨history, ← loadReceipts finalize, ← IO.mkRef #[]⟩
           serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, some completion, false⟩)
       | [mode, prefixPath, received, poisoned, healthy, nextReceived, next] =>
-          if mode != "--continuation" && mode != "--continuation-reset-after-healthy" then return ← usage
-          serveContinuation sha blake history (← loadParent history prefixPath) (← receivedTime received)
-            (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime nextReceived)
-            (← loadReceipts next) (mode == "--continuation-reset-after-healthy")
+          let accepted ← loadParent history prefixPath
+          let afterHealthy := mode == "--continuation-reset-after-healthy"
+          if mode == "--continuation" || afterHealthy then
+            serveContinuation sha blake history accepted none (← receivedTime received)
+              (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime nextReceived)
+              (← loadReceipts next) afterHealthy
+          else if mode == "--supplied-installed-total-continuation" then
+            serveContinuation sha blake history (suppliedInstalledTotalParent accepted) (some accepted) (← receivedTime received)
+              (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime nextReceived)
+              (← loadReceipts next) false
+          else return ← usage
       | _ => return ← usage
     finally
       history.stop

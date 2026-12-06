@@ -1055,3 +1055,29 @@ The bounded active-epoch mutation must still install NU5 H30 with the same
 checked MMR and unrelated state, but lose live UTXOs. The gate requires the
 candidate inventory comparison to reject that alteration. An earlier
 rejection, build error, or missing observation is not a behavioral kill.
+
+### Checked cross-pool composition
+
+The [Lean example](../examples/downstream/CrossPoolComposition.lean) reads five
+transaction-pool contributions: transparent, Sprout, Sapling, Orchard, and
+Ironwood. A positive delta adds to that chain pool. Ordinary contributions
+sum to minus the fee only after checked input, output, and shielded stages
+succeed. Coinbase supplies the initial contribution; deferred changes the
+issued total once, and the NSM reserve is not issued value. The checked
+prefix and installed bounds retain their respective historical scopes.
+
+The mixed V1–V6 bounded gate requires original field and occurrence
+comparisons, not just totals or acceptance verdicts. Supplied reduced limits
+exercise stage, prefix, and installed-bound distinctions. The genuine
+configured lane binds a NU5 same-block spend and the NU6.3 and NU7
+Orchard/Ironwood paths to their own receipts and installed state. Empty
+activation can change a flag and insert an anchor; zero public balance does
+not erase serialized actions. Pool-local receipt refusal and the supplied
+installed-total control are reported separately from native acceptance.
+
+Pure and truthful staged success derive these effects from actual
+preparation and checked MMR installation. The same recorded execution cut
+retains the UTXO and monetary-history guarantees, including stored seed
+credit and permitted earlier losses. Neither the accounting proof nor
+the bounded evidence establishes public ancestry, native pool-tree or
+authorization correctness, or the seed-to-underclaim premise.

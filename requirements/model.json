@@ -933,7 +933,20 @@
     {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-raw-ordinary-preparation","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.validateExact"]},
     {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-staged-ordinary-preparation","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]},
     {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-raw-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.validateExact"]},
-    {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-staged-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]}
+    {"operation":"operation:validation:mixed-block-context","claim":"claim:validation:mixed-block-staged-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]},
+    {"operation":"operation:accounting:checked-pool-contributions","claim":"claim:accounting:pool-contribution-readback","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourceTransactionContributions"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-contributions","claim":"claim:accounting:pool-checked-schedule","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourceCheckedSchedule","Zcash.Validation.Historical.SourceConservation"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-contributions","claim":"claim:accounting:pool-negative-fee","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourceTransactionContributions","Zcash.Validation.Historical.PoolEffects.SourceCheckedSchedule"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-contributions","claim":"claim:accounting:pool-ordinary-suffix","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourceOrdinaryEffects"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-contributions","claim":"claim:accounting:pool-preparation","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourcePreparedComposition","Zcash.Validation.Historical.StateInvariant"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:accounting:checked-pool-installation","claim":"claim:accounting:pool-coinbase-stages","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.PoolLedger.SourceCheckedCoinbaseStages","Zcash.Validation.Historical.sourceCoinbaseOutputValue"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-installation","claim":"claim:accounting:pool-installed-effects","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep","Zcash.Validation.Historical.PoolStateEffects.SourceInstalledPoolEffects"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-installation","claim":"claim:accounting:pool-installed-ledger","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.PoolLedger.SourceInstalledPoolComposition","Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":[]},
+    {"operation":"operation:accounting:checked-pool-installation","claim":"claim:accounting:pool-refusal-frame","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.workerFinalize","Zcash.Validation.Historical.finalizePrepared"]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:raw-pool-composition","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.AcceptedHistory","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.validateExact"]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:staged-pool-composition","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.AcceptedHistory","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:original-pool-occurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.HistoryDerivedContext","Zcash.Validation.Historical.MixedBlockProjection.TransactionSource","Zcash.Validation.Historical.PoolStateEffects.SourcePoolEventReadback","Zcash.Validation.Historical.PoolEffects.SourceOrdinaryEffect"],"executable_predicates":[]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:pool-history-cut","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory","Zcash.Validation.Historical.UtxoProvenance.CertifiedParent","Zcash.Validation.Historical.CheckedHistory.HistoryOf","Zcash.Chain.Historical.PoolLedger.SourceMonetaryHistory"],"executable_predicates":[]}
   ],
   "sources": [
     {
@@ -3428,6 +3441,43 @@
       "scenarios": ["scenario:mixed-v1-v6-block-commitments"],
       "discrepancies": ["discrepancy:historical-transaction-merkle-authority"],
       "incomplete_reason": "General native projection fidelity, primitive algorithm correctness, parent ancestry, note-tree construction, Script and proof verification remain outside the composition."
+    },
+    {
+      "id": "rule:accounting:historical-cross-pool-composition",
+      "owner": "Zcash.Chain.Historical", "domain": "accounting",
+      "upgrades": ["Sprout", "Overwinter", "Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
+      "source_refs": ["source:protocol:transactions", "source:protocol:chainvaluepoolbalances", "source:protocol:txnconsensus", "source:zip:zip-0209-rst", "source:zip:zip-0229-md", "source:zip:zip-0235-md", "source:zip:zip-0237-md", "source:zip:zip-0244-rst", "source:zip:zip-0258-md", "source:zip:zip-0271-md", "source:zip:zip-2003-rst"],
+      "depends_on": [
+        {"rule":"rule:accounting:coinbase-conservation","kind":"semantic","status":"resolved"},
+        {"rule":"rule:accounting:historical-checked-block-pools","kind":"composition","status":"resolved"},
+        {"rule":"rule:pool:ironwood-historical","kind":"composition","status":"resolved"},
+        {"rule":"rule:accounting:nu63-six-coordinate","kind":"composition","status":"resolved"},
+        {"rule":"rule:accounting:nu61-funding-and-deferred","kind":"composition","status":"resolved"},
+        {"rule":"rule:accounting:nu7-reserve-conservation","kind":"composition","status":"resolved"},
+        {"rule":"rule:transparent:history-derived-provenance","kind":"composition","status":"resolved"},
+        {"rule":"rule:commitments:mixed-block-commitments","kind":"composition","status":"resolved"}
+      ],
+      "spec": ["Zcash.Validation.Historical.PoolEffects.SourceTransactionContributions", "Zcash.Validation.Historical.PoolEffects.SourceCheckedSchedule", "Zcash.Validation.Historical.PoolEffects.SourcePreparedComposition", "Zcash.Validation.Historical.PoolStateEffects.SourcePoolEventReadback", "Zcash.Validation.Historical.PoolStateEffects.SourceInstalledPoolEffects", "Zcash.Chain.Historical.PoolLedger.SourceInstalledBalances", "Zcash.Chain.Historical.PoolLedger.SourceInstalledPoolComposition", "Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition", "Zcash.Chain.Historical.PoolLedger.SourceMonetaryHistory"],
+      "exec": ["Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.finalizePrepared", "Zcash.Validation.Historical.workerFinalize", "Zcash.Validation.Historical.MixedBlockValidation.validateExact", "Zcash.Validation.Historical.MixedBlockValidation.prepareExactM", "Zcash.Validation.Historical.MixedBlockValidation.finishM"],
+      "claims": [
+        {"id":"claim:accounting:pool-contribution-readback","declaration":"Zcash.Validation.Historical.PoolEffects.sourceContributions_sound","kind":"property","properties":["five-coordinate-field-readback"],"subject":"Each ordinary contribution reads its own source field; transparent reads all ordered previous outputs and outputs, and Sprout retains gross amounts","scope":"Pure supplied fields; actual resolution and admission are carried by the separate ordered certificate."},
+        {"id":"claim:accounting:pool-checked-schedule","declaration":"Zcash.Validation.Historical.PoolEffects.sourceCheckedSchedule_iff","kind":"equivalence","subject":"The staged accounting contract is equivalent to the existing conservation predicate","scope":"Retains the shielded, combined, output, fee and amount stages, not just the net equation."},
+        {"id":"claim:accounting:pool-negative-fee","declaration":"Zcash.Validation.Historical.PoolEffects.sourceContributions_cancel_fee","kind":"property","properties":["checked-negative-fee"],"subject":"The sum of five chain deltas is minus the actual ordinary fee","scope":"Checked conservation and a transparent input total read from the same previous-output vector."},
+        {"id":"claim:accounting:pool-ordinary-suffix","declaration":"Zcash.Validation.Historical.PoolEffects.SourceOrdinaryEffects.total_delta","kind":"property","properties":["ordered-occurrence-fee-balance"],"subject":"The checked ordinary suffix sums to minus its ordered fee list","scope":"Indexed source trace for the ordered suffix, excluding the coinbase, deferred change and reserve."},
+        {"id":"claim:accounting:pool-preparation","declaration":"Zcash.Validation.Historical.PoolEffects.prepareBlock_success_composition","kind":"soundness","subject":"Actual preparation yields the checked coinbase prefix and the exact ordered candidate fold","scope":"Existing parent state invariant; prepared UTXOs, nullifiers, Script vectors, fees, all transaction deltas and counts are retained."},
+        {"id":"claim:accounting:pool-coinbase-stages","declaration":"Zcash.Chain.Historical.PoolLedger.coinbase_checked_iff","kind":"equivalence","subject":"The checked coinbase value retains the output total and all three signed subtraction stages","scope":"Pure amount relation; independent coinbase bundle, recovery, funding and claim rules still apply."},
+        {"id":"claim:accounting:pool-installed-effects","declaration":"Zcash.Chain.Historical.SourcePreparedStep.poolStateEffects","kind":"soundness","subject":"Installed source effects use distinct Orchard and Ironwood state and append roles, and the explicit shared write footprint","scope":"Exact ordered event fields and associated receipt sequence; native note-tree and cryptographic semantics are not proved."},
+        {"id":"claim:accounting:pool-installed-ledger","declaration":"Zcash.Chain.Historical.SourcePreparedStep.poolComposition","kind":"soundness","subject":"Source installation yields the named bounds, checked coinbase and ledger delta from ordered transaction composition","scope":"Keeps the existing signed prefix scope, historical checkpoint exceptions, and the six issued balances plus a non-issued reserve."},
+        {"id":"claim:accounting:pool-refusal-frame","declaration":"Zcash.Validation.Historical.PoolStateEffects.workerFinalize_refusal_preserves_pool_state","kind":"property","properties":["no-state-installation-on-refusal"],"subject":"A finalization rejection leaves the entire committed state unchanged","scope":"The worker can clear a failed plan; receipt association refusal retains its pending plan."},
+        {"id":"claim:accounting:raw-pool-composition","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact_success_poolComposition","kind":"soundness","subject":"Actual pure mixed validation yields checked pool composition on the exact byte-derived candidate and result","scope":"Existing accepted parent; the actual ordinary preparation and checked MMR installation are used. Native receipt truth remains distinct."},
+        {"id":"claim:accounting:staged-pool-composition","declaration":"Zcash.Validation.Historical.MixedBlockValidation.staged_success_poolComposition","kind":"soundness","subject":"Truthful staged mixed validation yields the same pool composition on the exact candidate and receipt sequence","scope":"Retains exact planning and declared resource domain, SHA and BLAKE and checked-MMR exchange truth, and the existing accepted parent."},
+        {"id":"claim:accounting:original-pool-occurrence","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.poolContext","kind":"soundness","subject":"At an ordinary original ordinal the complete format-specific DTO, ordered events, and checked fee trace use the same certified previous outputs","scope":"Same observed parent history and actual Script vector; an earlier creator is attributed to the same candidate and its original index."},
+        {"id":"claim:accounting:pool-history-cut","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory.poolHistory","kind":"soundness","subject":"The same mixed execution history supplies checked MMR semantics, a certified UTXO parent, and the monetary recurrence","scope":"Same recorded raw occurrences and installed leaf roots; counts stored seed credit and actual nonnegative underclaims without proving seed coverage or public ancestry."}
+      ],
+      "native_premises": ["Associated receipts do not prove Script, signature, proof, recovery, Equihash, or non-history tree truth. SHA and BLAKE are interpreted operations; mixed MMR construction is checked, not an opaque append premise."],
+      "scenarios": ["scenario:mixed-v1-v6-block-commitments"],
+      "discrepancies": ["discrepancy:ironwood-coinbase-accounting", "discrepancy:nu61-predecessor-debit-order"],
+      "incomplete_reason": "No authenticated public ancestry, hidden-note conservation, fork choice, or proof that public underclaims cover the configured seed. The scoped checker does not strengthen ZIP 271's local deferred ordering."
     }
   ],
   "obligations": [
@@ -5172,6 +5222,19 @@
         {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":771,"line_end":800,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800","digest":"dd76d4cd38b484ff5ea3033f095bc3df619f8a6a8a404ccf4f32b26232371ab7"}
       ],
       "rules": ["rule:commitments:mixed-block-commitments"]
+    },
+    {
+      "id":"obligation:accounting:five-pool-ordinary-conservation",
+      "subject":"Actual ordered transparent previous outputs and independent shielded fields account for all ordinary fees",
+      "scope":"Transparent release and deposit, the gross Sprout pair, and separate signed Sapling, Orchard, and Ironwood values at each original transaction occurrence; the coinbase and block-only monetary roles are not ordinary transactions.",
+      "support":"partial",
+      "unknown_gaps":["The checked source amount stages and declared deployed-format domain are required. This is not a proof of hidden note values, public ancestry, or native authorization."],
+      "provisions":[
+        {"container":"source:protocol:transactions","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":4141,"line_end":4169,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4141-4169","digest":"60e1ccde4a7cb77db094ecb9501a33a4fb5db5c40e8f1bed4305c0873d3ad771"},
+        {"container":"source:protocol:chainvaluepoolbalances","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7841,"line_end":7880,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7841-7880","digest":"3868b4b9bff44b54a1d49f593f4c9c9c3773496cb4be2a05faffa465966324c6"},
+        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14201,"line_end":14219,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219","digest":"e4320a85c176db6f1dd97a7706ca7247e25fa1770b83ceb6f0b7075e88fed4eb"}
+      ],
+      "rules":["rule:accounting:historical-cross-pool-composition"]
     }
   ],
   "reviewed_obligations": [
@@ -5328,7 +5391,8 @@
     "obligation:header:transaction-merkle-root",
     "obligation:inherited:transaction-merkle-root",
     "obligation:inherited:historical-tail-mutation",
-    "obligation:inherited:transaction-id-uniqueness"
+    "obligation:inherited:transaction-id-uniqueness",
+    "obligation:accounting:five-pool-ordinary-conservation"
   ],
   "operations": [
     {
@@ -8607,6 +8671,45 @@
       "support":"partial",
       "provisions":[{"obligation":"obligation:commitments:zip244-block-authorization-tree","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769"}],
       "unknown_gaps":["Truthful cryptographic replies are separate assumptions; no process availability or support beyond the caps."]
+    },
+    {
+      "id":"operation:accounting:checked-pool-contributions","rule":"rule:accounting:historical-cross-pool-composition",
+      "subject":"Five independent transaction-pool contributions and the checked ordered fold","revision":"historical-cross-pool",
+      "upgrades":["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],"transaction_formats":[1,2,3,4,5,6],
+      "definition_scope":"Exact field readback, gross Sprout schedules, fee cancellation, and checked prefixes at the actual preparation occurrences.",
+      "application_conditions":"Existing historical admission and parent-derived format policy. The signed prefix guard is applied only in its existing Zebra scope.",
+      "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.PoolEffects.SourcePreparedComposition"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.prepareBlock"}],
+      "claims":["claim:accounting:pool-contribution-readback","claim:accounting:pool-checked-schedule","claim:accounting:pool-negative-fee","claim:accounting:pool-ordinary-suffix","claim:accounting:pool-preparation"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:accounting:five-pool-ordinary-conservation","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4141-4169"},{"obligation":"obligation:accounting:five-pool-ordinary-conservation","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},{"obligation":"obligation:zebra:checked-block-pool-prefix","locator":"vendor/zebra/zebra-chain/src/block.rs:326-354"}],
+      "unknown_gaps":["Public contributions are not private-note witnesses. The algebra alone is not transaction admission."]
+    },
+    {
+      "id":"operation:accounting:checked-pool-installation","rule":"rule:accounting:historical-cross-pool-composition",
+      "subject":"Exact pool-local ownership, checked coinbase, and installed ledger","revision":"historical-cross-pool",
+      "upgrades":["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "definition_scope":"Read the six issued balances, including deferred once and inherited frozen Sprout, and the separate reserve. Install only the owning pool's events and append result, with checked history and other shared state separate.",
+      "application_conditions":"Accepted source step; selected bounds, turnstile and admitted coinbase/recovery rules continue to apply. Empty active bundles retain trees but may insert anchors or activate the slice.",
+      "definition":{"kind":"lean","declaration":"Zcash.Chain.Historical.PoolLedger.SourceInstalledPoolComposition"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.finalizePrepared"},{"kind":"lean","declaration":"Zcash.Validation.Historical.workerFinalize"}],
+      "claims":["claim:accounting:pool-coinbase-stages","claim:accounting:pool-installed-effects","claim:accounting:pool-installed-ledger","claim:accounting:pool-refusal-frame"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:nu63:coinbase-shape-and-ironwood-recovery","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14151-14229"},{"obligation":"obligation:nu63:ironwood-separate-state-and-recovery-domain","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4422-4435"},{"obligation":"obligation:nu63:six-coordinate-accounting","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7900-7990"},{"obligation":"obligation:nu61:checked-net-deferred","locator":"atlas/source/zcash-zips-source/zips/zip-0271.md:56-90"},{"obligation":"obligation:nu7:nsm-seed-reissuance-and-ledger","locator":"atlas/source/zcash-zips-source/zips/zip-0237.md:181-223"}],
+      "unknown_gaps":["Receipt association does not establish a correct tree, proof, or signature. ZIP 271's pre-debit condition remains stronger than the checked net installation for arbitrary parents."]
+    },
+    {
+      "id":"operation:accounting:mixed-pool-history","rule":"rule:accounting:historical-cross-pool-composition",
+      "subject":"Original mixed execution, checked MMR, certified UTXOs and monetary recurrence","revision":"historical-cross-pool",
+      "upgrades":["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],"transaction_formats":[1,2,3,4,5,6],
+      "definition_scope":"Follow the actual prepared result on original V1–V6 bytes through checked completion. Preserve original ordinals, exact receipt sequence, accepted-history reachability, installed MMR roots and the certified transparent inventory at the same cut.",
+      "application_conditions":"Existing accepted parent, exact source framing, and truthful staged primitive exchange within the existing resource limits. The monetary history starts at the configured genesis.",
+      "definition":{"kind":"lean","declaration":"Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishM"}],
+      "claims":["claim:accounting:raw-pool-composition","claim:accounting:staged-pool-composition","claim:accounting:original-pool-occurrence","claim:accounting:pool-history-cut"],
+      "support":"partial",
+      "provisions":[{"obligation":"obligation:accounting:five-pool-ordinary-conservation","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"},{"obligation":"obligation:nu7:nsm-seed-reissuance-and-ledger","locator":"atlas/source/zcash-zips-source/zips/zip-0237.md:229-285"}],
+      "unknown_gaps":["No public ancestry, seed-to-underclaim justification, hidden note validity, or native primitive verification is inferred from successful configured execution."]
     }
   ],
   "scenarios": [
@@ -9240,11 +9343,11 @@
     },
     {
       "id":"scenario:mixed-v1-v6-block-commitments","owner":"Zcash.Validation.Historical.MixedBlockCommitments","mode":"control","gate":"mixed-v1-v6-block-commitments",
-      "domains":["transaction","encoding","commitments","header","validation","runtime"],
+      "domains":["transaction","encoding","commitments","header","validation","runtime","accounting"],
       "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
-      "required_families":["mixed-block-source","mixed-block-transaction-tree","mixed-block-authorization-tree","mixed-block-combined","mixed-block-policy","mixed-block-admission","mixed-block-zebra","mixed-block-transport","mixed-block-noninterference","mixed-block-mutations","mixed-block-omission-controls","mixed-block-observation-poisons","mixed-block-continuation","mixed-block-continuation-reset-control","mixed-block-v6-context","mixed-block-v6-zebra","mixed-block-v6-controls","mixed-block-v6-continuation","mixed-block-v6-continuation-reset-control","mixed-block-received-at","mixed-block-v5-orchard-admission","mixed-block-history-receipts","mixed-block-history-stream-recovery","mixed-block-history-bypasses","mixed-block-v6-common-mode","mixed-block-context-evidence-controls","mixed-block-v6-sha256d"],
-      "expected":"Compare full original V1–V6 projection, both ordered trees, and exact primitive phases; compare pinned Zebra final values in its typed domain. Require genuine NU6.3 and NU7 completion, retained parent before epoch installation, full state equality, raw V5 Orchard refusals, and actual received-at refusal. Distinguish invalid native History shape, well-shaped disagreement after construction, and live parent/next stream failures that retire and recover. Detect compiled header, MMR installation and stream-retirement bypasses. Distinguish SHA256d from single SHA on a frozen original V6 interval and reject a shared wrong V6 leaf even when fresh pure/staged refinements agree. Count overlapping family hits separately from command and session observations.",
-      "anchors":[{"path":"tools/historical_mixed_block_commitments.py","anchor":"def run("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _consume_transport("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _require_v6_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def require_review_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def exercise_history_bypass("},{"path":"tools/mixed_block_common_mode.py","anchor":"def run("},{"path":"tools/mixed_block_mutations.py","anchor":"def _v6_sha256d_transaction_id("},{"path":"lean/Zcash/Runtime/Historical/MixedBlockProbe.lean","anchor":"MixedBlockValidation.prepareExactM"}]
+      "required_families":["mixed-block-source","mixed-block-transaction-tree","mixed-block-authorization-tree","mixed-block-combined","mixed-block-policy","mixed-block-admission","mixed-block-zebra","mixed-block-transport","mixed-block-noninterference","mixed-block-mutations","mixed-block-omission-controls","mixed-block-observation-poisons","mixed-block-continuation","mixed-block-continuation-reset-control","mixed-block-v6-context","mixed-block-v6-zebra","mixed-block-v6-controls","mixed-block-v6-continuation","mixed-block-v6-continuation-reset-control","mixed-block-received-at","mixed-block-v5-orchard-admission","mixed-block-history-receipts","mixed-block-history-stream-recovery","mixed-block-history-bypasses","mixed-block-v6-common-mode","mixed-block-context-evidence-controls","mixed-block-v6-sha256d","cross-pool-complete-inventory","cross-pool-gross-net","cross-pool-checked-stages","cross-pool-authoritative-projection","cross-pool-installed-roles","cross-pool-source-mutations","cross-pool-coupled-mutation","cross-pool-stage-mutations","cross-pool-installed-mutations","cross-pool-evidence-controls","cross-pool-mixed-source-inventory","cross-pool-mixed-original-route","cross-pool-mixed-native-positive","cross-pool-mixed-state-association","cross-pool-mixed-late-refusal-retry","cross-pool-mixed-evidence-controls","cross-pool-mixed-state-mutations","cross-pool-consumer-dependencies"],
+      "expected":"Compare full original V1–V6 projection, both ordered trees, and exact primitive phases; compare pinned Zebra final values in its typed domain. Require genuine NU6.3 and NU7 completion, retained parent before epoch installation, full state equality, raw V5 Orchard refusals, and actual received-at refusal. Distinguish invalid native History shape, well-shaped disagreement after construction, and live parent/next stream failures that retire and recover. Detect compiled header, MMR installation and stream-retirement bypasses. Distinguish SHA256d from single SHA on a frozen original V6 interval and reject a shared wrong V6 leaf even when fresh pure/staged refinements agree. Compare independent five-pool contributions and amount stages; keep six issued balances separate from the reserve, and require original-occurrence, same-block spend, exact pool-local effects, continued state, and kernel consumer evidence. Reject omissions, scope errors, count-preserving substitutions, and a coupled source and projection error. Count overlapping family hits separately from command and session observations.",
+      "anchors":[{"path":"tools/historical_mixed_block_commitments.py","anchor":"def run("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _consume_transport("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _require_v6_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def require_review_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def exercise_history_bypass("},{"path":"tools/mixed_block_common_mode.py","anchor":"def run("},{"path":"tools/mixed_block_mutations.py","anchor":"def _v6_sha256d_transaction_id("},{"path":"lean/Zcash/Runtime/Historical/MixedBlockProbe.lean","anchor":"MixedBlockValidation.prepareExactM"},{"path":"tools/cross_pool_accounting_evidence.py","anchor":"def run("},{"path":"tools/cross_pool_mixed_evidence.py","anchor":"def run("},{"path":"lean/Tests/CrossPoolDependencies.lean","anchor":"getUsedConstantsAsSet"}]
     }
   ],
   "discrepancies": [

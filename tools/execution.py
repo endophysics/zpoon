@@ -65,6 +65,7 @@ from historical_v5_digests import (
     FAMILIES as ZIP244_FAMILIES, GATE as ZIP244_GATE, TARGET as ZIP244_PROBE, input_identities as zip244_inputs,
 )
 from historical_mixed_block_commitments import (
+    ACCOUNTING_PROBE as POOL_ACCOUNTING_PROBE, ACCOUNTING_SOURCE as POOL_ACCOUNTING_SOURCE,
     FAMILIES as MIXED_FAMILIES, GATE as MIXED_GATE, TARGET as MIXED_PROBE, ZEBRA_TARGET as MIXED_ZEBRA,
     input_identities as mixed_inputs,
 )
@@ -250,10 +251,22 @@ CONTROL_SCRIPTS = {
                  "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
                  "tools/mixed_block_review_evidence.py", "tools/mixed_block_history_fault_provider.py",
                  "tools/mixed_block_common_mode.py",
+                 "tools/cross_pool_accounting_evidence.py", "tools/cross_pool_mixed_evidence.py",
+                 "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
+                 "lean/Tests/CrossPoolDependencies.lean",
+                 "lean/Zcash/Accounting/PoolEffects/Spec.lean",
+                 "lean/Zcash/Validation/Historical/PoolEffectsSpec.lean",
+                 "lean/Zcash/Validation/Historical/PoolEffectsProofs.lean",
+                 "lean/Zcash/Validation/Historical/PoolStateEffectsSpec.lean",
+                 "lean/Zcash/Validation/Historical/PoolStateEffectsProofs.lean",
+                 "lean/Zcash/Validation/Historical/PoolReceiptOwnership.lean",
+                 "lean/Zcash/Chain/Historical/PoolLedgerSpec.lean",
+                 "lean/Zcash/Chain/Historical/PoolCompositionProofs.lean",
                  "tools/mixed_block_mutations.py", "tools/zip244_reference.py", "tools/zip229_reference.py",
                  "tests/mixed_block_reference_controls.py",
                  "tests/mixed_block_integrity.py", "tests/mixed_block_runner_controls.py",
                  "tests/mixed_block_context_regressions.py",
+                 "tests/cross_pool_accounting_evidence.py", "tests/cross_pool_mixed_evidence.py",
                  "lean/Tests/MixedAuthorizationTrees.lean",
                  "lean/Tests/MixedBlockMutations.lean",
                  "lean/Tests/MixedBlockCommonMode.lean", "lean/Tests/MixedBlockSha256d.lean",
@@ -1104,6 +1117,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 targets.append(IDENTITY_PROBE)
             if ZIP244_GATE in group:
                 targets.append("Zcash.Validation.Historical.V5PreparedEndpointProofs")
+            if MIXED_GATE in group:
+                targets.extend((POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE))
             if ZIP229_GATE in group:
                 targets.extend((ZIP244_PROBE, "Zcash.Validation.Historical.V6SignatureDigestProofs",
                                 "Zcash.Validation.Historical.V6PreparedSigningStagedProofs",
@@ -1629,6 +1644,8 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError(f"{MIXED_GATE} requires current NU5, NU6, NU6.3 and NU7 observations and --inputs")
         command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
                     "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
+                    "--pool-accounting-source", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_SOURCE),
+                    "--pool-accounting-probe", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_PROBE),
                     "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence),
                     "--nu63-observation", str(nu63_evidence), "--nu7-observation", str(nu7_evidence)]
     if gate == V6_GATE:
@@ -1708,6 +1725,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             if any(path is None for path in reports):
                 raise FileNotFoundError(f"{MIXED_GATE} lacks a current NU5, NU6, NU6.3 or NU7 observation")
             inputs.extend(identity(path) for path in reports)
+            binaries.extend(identity(root / "lean/.lake/build/bin" / target, executable=True)
+                            for target in (POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE))
         if gate in OFFLINE_NATIVE_COMPONENTS:
             binaries.append(identity(target_dir(root / "crates/offline-native") / "release" /
                                      OFFLINE_NATIVE_COMPONENTS[gate], executable=True))

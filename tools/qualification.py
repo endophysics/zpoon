@@ -94,6 +94,18 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "cross_pool_accounting_evidence.py": {
+        "test_source_inventory_is_complete_and_separating",
+        "test_source_consumer_rejects_omission_and_same_count_substitution",
+        "test_projection_inventory_keeps_pool_association_and_gross_flows",
+        "test_mutation_inventory_covers_each_separating_arithmetic_role",
+    },
+    "cross_pool_mixed_evidence.py": {
+        "test_ordered_flow_keeps_gross_pool_contributions_and_fee",
+        "test_inventory_and_same_count_occurrence_substitution_are_rejected",
+        "test_synthetic_equal_bytes_keep_disabled_zero_balance_namespaces_separate",
+        "test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry",
+    },
     "v6_original_reference_controls.py": {
         "test_frozen_ids_families_and_strict_requests",
         "test_every_frozen_expectation_is_rederived_from_its_original_request",
@@ -692,6 +704,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     mixed = subcommands.add_parser(historical_mixed_block_commitments.GATE)
     mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
     for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
+                  "pool-accounting-source", "pool-accounting-probe",
                   "inputs", "nu5-observation", "nu6-observation", "nu63-observation", "nu7-observation"):
         mixed.add_argument("--" + field, type=Path, required=True)
     v6 = subcommands.add_parser(historical_v6_bytes.GATE)

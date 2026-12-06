@@ -20,6 +20,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import cross_pool_accounting_evidence
+import cross_pool_mixed_evidence
 import historical_mixed_block_commitments as gate
 import mixed_block_cases as fixtures
 import mixed_block_common_mode
@@ -76,7 +78,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
         staged_process = gate.run_process
         executable = Path(sys.executable)
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
-        args.update(mixed_native=executable, inputs=None, partial_qualification=PartialQualification())
+        args.update(mixed_native=executable, pool_accounting_source=executable, pool_accounting_probe=executable,
+                    inputs=None, partial_qualification=PartialQualification())
         args.update({f"{era}_observation": executable for era in ("nu5", "nu6", "nu63", "nu7")})
 
         def process(root, directory, label, command, launches, *, timeout, stdin):
@@ -131,6 +134,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
             for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
                                         (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
                                         (gate, "_require_v6_contexts", lambda *_: None),
+                                        (gate, "_audit_pool_consumers", lambda *_: (
+                                            {"id": gate.POOL_DEPENDENCIES, "declarations": sorted(gate.POOL_CONSUMERS)}, [])),
                                         (gate, "_exercise_v6_header_bypass", lambda *_: None),
                                         (mixed_block_review_evidence, "require_review_contexts", lambda *_: None),
                                         (mixed_block_review_evidence, "challenge_context_evidence", lambda *_: [
@@ -139,6 +144,12 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                         (mixed_block_common_mode, "run", lambda *_: (
                                             {"id": mixed_block_common_mode.ID, "outcome": "semantic-mismatch"}, [])),
                                         (mixed_block_mutations, "run", lambda *_: (mutations, [])),
+                                        (cross_pool_accounting_evidence, "run", lambda *_, **_kw: (
+                                            dict.fromkeys(gate.POOL_ACCOUNTING_FAMILIES, 1),
+                                            [{"id": "stand-in-arithmetic"}], [])),
+                                        (cross_pool_mixed_evidence, "run", lambda *_: SimpleNamespace(
+                                            families=dict.fromkeys(gate.POOL_MIXED_FAMILIES, 1),
+                                            cases=[{"id": "stand-in-route"}], artifacts=[], launches=[])),
                                         (fixtures, "cases", lambda: originals if originals is not None else cls.originals),
                                         (fixtures, "native_overlap_cases", lambda _: cls.native)):
                 stack.enter_context(patch.object(module, name, value))

@@ -129,3 +129,11 @@ root = "Tests.UtxoProvenance"
 [[lean_exe]]
 name = "historical_utxo_mixed_probe"
 root = "Tests.UtxoMixedExecution"
+
+[[lean_exe]]
+name = "cross_pool_accounting_source_probe"
+root = "Tests.CrossPoolAccountingSource"
+
+[[lean_exe]]
+name = "cross_pool_accounting_probe"
+root = "Tests.CrossPoolAccounting"
