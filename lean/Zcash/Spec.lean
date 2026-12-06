@@ -92,6 +92,7 @@ import Zcash.Validation.Historical.V5PrefixSpec
 import Zcash.Validation.Historical.SupportedIdentitySpec
 import Zcash.Validation.Historical.StateInvariantSpec
 import Zcash.Chain.Historical.Spec
+import Zcash.Chain.Historical.UtxoBytesSpec
 import Zcash.Chain.Historical.Domain
 import Zcash.Validation.Offline.Contracts
 import Zcash.Validation.Offline.Spec

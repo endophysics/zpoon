@@ -261,6 +261,23 @@ MANDATORY_CASES = {
         "test_signed_obligation_registry_rejects_id_preserved_value_and_ordinal_substitutions",
         "test_signed_validator_accepts_r3_job_normalization_but_not_noninteger_jobs",
     },
+    "utxo_provenance_controls.py": {
+        "test_six_disjoint_transaction_domains_and_exact_intervals",
+        "test_existing_mixed_bytes_preserve_repeated_occurrences_without_authorization_claim",
+        "test_genesis_empty_and_exact_original_identity",
+        "test_modern_vector_order_selection_shielded_and_anyonecanpay",
+        "test_script_boundary_skips_numbering_and_accounting",
+        "test_lifetime_reuse_and_parent_id_vacancy",
+        "test_input_cut_refusals_and_configured_maturity",
+        "test_permuted_inputs_are_not_inferred_from_net_inventory",
+        "test_exact_snapshot_and_native_scope",
+        "test_correct_key_changed_or_missing_fields",
+        "test_same_length_and_tip_do_not_bind_alternate_parent",
+        "test_missing_and_duplicate_pages_on_a_real_second_boundary",
+        "test_header_window_is_bounded_but_original_prefix_is_complete",
+        "test_native_rejection_must_end_at_the_targeted_job",
+        "test_execution_report_rejects_omitted_and_substituted_evidence",
+    },
     "adversarial_controls.py": {
         "test_same_verdict_does_not_hide_changed_decoded_input",
         "test_changed_operator_commitment_refuses_to_run",
@@ -601,6 +618,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     history.add_argument("--history-component", type=Path, required=True)
     history.add_argument("--blake-backend", type=Path, required=True)
     history.add_argument("--lake", default="lake")
+    import utxo_provenance_component
+    utxos = subcommands.add_parser(utxo_provenance_component.GATE)
+    utxos.set_defaults(run_component=utxo_provenance_component.run)
+    utxos.add_argument("--utxo-component", type=Path, required=True)
     supervisor = subcommands.add_parser("linux-supervisor")
     supervisor.set_defaults(test="measure_mainnet_stage_regressions.py", family="whole-job-supervision")
     preflight = subcommands.add_parser("mainnet-preflight-fixtures")

@@ -997,3 +997,30 @@ can support several families without implying another provider launch.
 Checked history is conditional on interpreted primitives and
 parent ancestry, not on an opaque history-append result; unrelated Script,
 proof and signature verification retain their native premises.
+
+### History-derived transparent coins
+
+The [public example](../examples/downstream/UtxoProvenance.lean) starts at
+the prescribed genesis and uses the actual checked-MMR sequence. Each lookup
+returns a coin exactly when its original creation is live at that cut. The
+coin keeps its original value, script, height, coinbase status, and version.
+An MMR epoch reset does not reset transparent state. Output numbering includes
+skipped scripts, and a failed candidate does not install its transparent
+effects.
+
+The V5 and V6 prepared signing corollaries derive the same ordered
+previous-output vector used by the digest. For parent coins they require an
+exact byte certificate at each recorded occurrence. The landed V1–V5
+whole-block producer supplies that certificate in its domain; the landed V6
+producer supplies an individual occurrence, not a whole block. Neither
+proof authenticates a supplied snapshot or predicts the Script request,
+candidate acceptance, or a public chain.
+
+The `history-utxo-provenance-component` gate compares complete Lean tables
+and ordered contexts with the independent event model. It includes
+structural byte and signing cases, not genuine approval of the fixture
+transactions. For configured history, keep the full Lean table comparison
+separate from native tracked-key lookups; Zebra does not enumerate its whole
+inventory in this lane, and its observer gets the origin version from the
+tracked raw creator. Qualification of the computed V1–V6 history and actual
+modern signing route needs current bounded observations from that route.

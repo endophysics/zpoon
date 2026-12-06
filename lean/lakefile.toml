@@ -121,3 +121,7 @@ root = "Zcash.Runtime.SignatureDigest.V6Probe"
 [[lean_exe]]
 name = "historical_history_component"
 root = "Tests.HistoryMmrComponent"
+
+[[lean_exe]]
+name = "historical_utxo_provenance_probe"
+root = "Tests.UtxoProvenance"

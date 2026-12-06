@@ -414,12 +414,13 @@ theorem preparedShieldedAuthorizationAtRaw_spec {sha : LegacyHash} {hash : V6Has
 /-- A successful public transparent endpoint yields the independently specified
 V6 digest for its actual prepared context. Script provenance remains external:
 it is not needed to establish the mathematical digest result. -/
-theorem preparedTransparentAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+theorem preparedTransparentAtRaw_semantics_with_context {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
     {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
     {request : TransparentRequest} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
     (invariant : StateInvariant state)
     (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
     ∃ view prepared previous,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
         V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
           request.hashType = Int.ofNat request.hashTypeByte.toNat ∧
@@ -442,18 +443,36 @@ theorem preparedTransparentAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {r
     have valid := semantic.2.1
     simp only [Zcash.Transaction.SignatureDigest.V6.ContextValid, transparentContext, signingContext] at valid
     exact valid.2.2.2.1
-  exact ⟨view, prepared, previous, ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation,
+  exact ⟨view, prepared, previous, context, ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation,
     branch, coinbase, ordinary⟩, guarded.1, guarded.2.1, framing.1, framing.2.1, legal, semantic.2.1,
     semantic⟩
 
+theorem preparedTransparentAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
+    {request : TransparentRequest} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
+    ∃ view prepared previous,
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          request.hashType = Int.ofNat request.hashTypeByte.toNat ∧
+            request.signatureWithHashType = request.signature.push request.hashTypeByte ∧
+              Zcash.Transaction.SignatureDigest.V6.LegalHashType request.hashType ∧
+                Zcash.Transaction.SignatureDigest.V6.ContextValid view (transparentContext request previous) ∧
+                  Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view
+                    (transparentContext request previous) signature := by
+  obtain ⟨view, prepared, previous, _, source⟩ := preparedTransparentAtRaw_semantics_with_context invariant accepted
+  exact ⟨view, prepared, previous, source⟩
+
 /-- A successful public shielded endpoint retains the same actual source use
 for its authorization locator and the independently specified common digest. -/
-theorem preparedShieldedUseAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+theorem preparedShieldedUseAtRaw_semantics_with_context {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
     {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
     {use : ShieldedUse} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
     (invariant : StateInvariant state)
     (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
     ∃ view prepared previous span first last,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
       PreparedOriginalContext sha hash raw state block index view prepared previous ∧
         V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
           ShieldedUseAllowed view prepared use ∧
@@ -478,10 +497,29 @@ theorem preparedShieldedUseAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {r
   have semantic :=
     (Zcash.Transaction.SignatureDigest.V6.digest_independent_iff hash
       (shieldedContext previous) occurrence.v6_source signature).mp guarded.2.2
-  exact ⟨view, prepared, previous, span, first, last,
+  exact ⟨view, prepared, previous, span, first, last, context,
     ⟨blockView, transaction, originalView, occurrence, prefixProof, preparation, branch, coinbase, ordinary⟩,
     guarded.1, guarded.2.1, allowed, locator, selected, fieldSource, sourceBytes, sourceLimit,
     semantic.2.1, semantic⟩
+
+theorem preparedShieldedUseAtRaw_semantics {sha : LegacyHash} {hash : V6Hash} {raw : ByteArray}
+    {state : State} {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat}
+    {use : ShieldedUse} {signature : Zcash.Transaction.SignatureDigest.V6.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
+    ∃ view prepared previous span first last,
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+        V6EraAllowed prepared ∧ V6BranchAgreement view prepared ∧
+          ShieldedUseAllowed view prepared use ∧
+            preparedShieldedAuthorizationAtRaw sha hash raw state block receivedAt index use = .ok span ∧
+              ShieldedAuthorizationAt view use span ∧ BytesSpec 64 first span last ∧
+                first.bytes = raw ∧ first.limit = view.cursor.limit ∧
+                  Zcash.Transaction.SignatureDigest.V6.ContextValid view (shieldedContext previous) ∧
+                    Zcash.Transaction.SignatureDigest.V6.DigestSpec hash view (shieldedContext previous) signature := by
+  obtain ⟨view, prepared, previous, span, first, last, _, source⟩ :=
+    preparedShieldedUseAtRaw_semantics_with_context invariant accepted
+  exact ⟨view, prepared, previous, span, first, last, source⟩
+
 /-- A successful transparent endpoint is tied to the source-proved prepared
 occurrence and exact request payload. Header, suffix, parent-output fidelity,
 and Script correctness remain explicit external premises. -/

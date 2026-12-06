@@ -78,6 +78,7 @@ from historical_v6_digests import (
 )
 from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HISTORY_GATE, TARGET as HISTORY_COMPONENT
 from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
+from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -122,6 +123,7 @@ HISTORY_EPOCHS = (
 
 CONTROL_GATES = {
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
+    UTXO_GATE: {"families": UTXO_FAMILIES},
     "catalog-integrity": {"families": {"catalog-structural"}},
     "lean-integrity": {"families": {"elaborated-mutations"}},
     "historical-retention": {"families": {"fast-parity", "canopy-parity", "nu6-parity", "nu63-parity", "handoff-mismatch"}},
@@ -147,6 +149,11 @@ CONTROL_GATES = {
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
 CONTROL_SCRIPTS = {
+    UTXO_GATE: ("tools/utxo_provenance_component.py", "tools/utxo_provenance_evidence.py",
+                "tools/utxo_provenance_reference.py", "tests/utxo_provenance_controls.py",
+                "tools/mixed_block_cases.py", "tools/mixed_block_reference.py", "tools/zip244_reference.py",
+                "tools/zip229_reference.py", "tools/historical_mutation.py", "profiles/configured-regtest-nu5.json",
+                "lean/Tests/UtxoProvenance.lean", "lean/Tests/UtxoProvenanceSource.lean"),
     HISTORY_GATE: ("tools/history_mmr_qualification.py", "tools/historical_nu63_evidence.py",
                    "tools/historical_history_evidence.py", "tests/historical_history_evidence_controls.py",
                    "tests/history_mmr_component.py", "tests/history_reference_controls.py",
@@ -1068,6 +1075,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if "historical" not in modes:
                 gates.append(({HISTORY_GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                                    "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
+        if UTXO_GATE in control_scenarios:
+            gates.append(({UTXO_GATE}, root / "lean", [lake, "build", UTXO_COMPONENT], UTXO_COMPONENT))
         probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
@@ -1578,6 +1587,8 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
                     "--lake", os.environ.get("ZPOON_LAKE", "lake")]
+    if gate == UTXO_GATE:
+        command += ["--utxo-component", str(root / "lean/.lake/build/bin" / UTXO_COMPONENT)]
     if gate == "historical-retention":
         if assets is None or archives is None:
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
@@ -1642,6 +1653,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         if gate == HISTORY_GATE:
             binaries.extend(identity(path, executable=True) for path in (
                 root / "lean/.lake/build/bin" / HISTORY_COMPONENT, target_dir(root) / "release" / HISTORY_BACKEND))
+        if gate == UTXO_GATE:
+            binaries.append(identity(root / "lean/.lake/build/bin" / UTXO_COMPONENT, executable=True))
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
         if gate in BYTE_COMPONENTS:

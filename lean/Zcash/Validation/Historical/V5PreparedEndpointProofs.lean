@@ -343,12 +343,14 @@ theorem shieldedUseDigest_success {hash : V5Hash} {view : Zcash.Transaction.V5.V
 /-- A successful public transparent check has an independently specified
 digest from the actual original context. Script-request provenance is a
 separate premise about the exact selected signature and suffix. -/
-theorem preparedTransparentAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
+theorem preparedTransparentAtRaw_spec_with_context {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
     {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat} {request : TransparentRequest}
     {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
     (invariant : StateInvariant state)
     (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
-    ∃ view prepared previous, PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+    ∃ view prepared previous,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧
       DigestSpec hash view (transparentContext request previous) signature ∧
       (∀ check, FaithfulTransparentRequest check view request →
@@ -361,19 +363,35 @@ theorem preparedTransparentAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : 
   have guards := rawDigest_success_guards (by simpa [transparentDigest] using digest)
   have spec := (digest_independent_iff hash (transparentContext request previous)
     occurrence.v5_source signature).mp guards.2.2
-  refine ⟨view, prepared, previous, original, guards.1, guards.2.1, spec, ?_⟩
+  refine ⟨view, prepared, previous, selected, original, guards.1, guards.2.1, spec, ?_⟩
   intro check faithful
   have valid := spec.2.1
   exact ⟨faithful_request_suffix faithful, faithful_request_hashType faithful ▸ valid.2.2.2.1⟩
 
+theorem preparedTransparentAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
+    {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat} {request : TransparentRequest}
+    {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedTransparentAtRaw sha hash raw state block receivedAt index request = .ok signature) :
+    ∃ view prepared previous, PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+      V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧
+      DigestSpec hash view (transparentContext request previous) signature ∧
+      (∀ check, FaithfulTransparentRequest check view request →
+        request.signatureWithHashType = request.signature.push request.hashTypeByte ∧
+          LegalHashType (Int.ofNat request.hashTypeByte.toNat)) := by
+  obtain ⟨view, prepared, previous, _, source⟩ := preparedTransparentAtRaw_spec_with_context invariant accepted
+  exact ⟨view, prepared, previous, source⟩
+
 /-- Every checked shielded use, including a coinbase or output-only binding,
 has the same independent common-digest semantics and original context. -/
-theorem preparedShieldedUseAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
+theorem preparedShieldedUseAtRaw_spec_with_context {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
     {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat} {use : ShieldedUse}
     {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
     (invariant : StateInvariant state)
     (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
-    ∃ view prepared previous, PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+    ∃ view prepared previous,
+      preparedContextAtRaw sha hash raw state block receivedAt index = .ok (view, prepared, previous) ∧
+      PreparedOriginalContext sha hash raw state block index view prepared previous ∧
       V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧ RealShieldedUse view use ∧
       DigestSpec hash view (shieldedContext previous) signature := by
   obtain ⟨view, prepared, previous, selected, digest⟩ := preparedShieldedUseAtRaw_context accepted
@@ -382,7 +400,18 @@ theorem preparedShieldedUseAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : 
   obtain ⟨_, _, occurrence, _⟩ := atOccurrence
   have located := shieldedUseDigest_success digest
   have guards := rawDigest_success_guards located.2
-  exact ⟨view, prepared, previous, original, guards.1, guards.2.1, located.1,
+  exact ⟨view, prepared, previous, selected, original, guards.1, guards.2.1, located.1,
     (digest_independent_iff hash (shieldedContext previous) occurrence.v5_source signature).mp guards.2.2⟩
+
+theorem preparedShieldedUseAtRaw_spec {sha : LegacyHash} {hash : V5Hash} {raw : ByteArray} {state : State}
+    {block : Zcash.Primitives.Historical.Block} {receivedAt index : Nat} {use : ShieldedUse}
+    {signature : Zcash.Transaction.SignatureDigest.V5.Signature}
+    (invariant : StateInvariant state)
+    (accepted : preparedShieldedUseAtRaw sha hash raw state block receivedAt index use = .ok signature) :
+    ∃ view prepared previous, PreparedOriginalContext sha hash raw state block index view prepared previous ∧
+      V5EraAllowed prepared ∧ V5BranchAgreement view prepared ∧ RealShieldedUse view use ∧
+      DigestSpec hash view (shieldedContext previous) signature := by
+  obtain ⟨view, prepared, previous, _, source⟩ := preparedShieldedUseAtRaw_spec_with_context invariant accepted
+  exact ⟨view, prepared, previous, source⟩
 
 end Zcash.Validation.Historical.V5SignatureDigest
