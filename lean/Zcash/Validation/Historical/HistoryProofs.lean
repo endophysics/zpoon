@@ -191,7 +191,8 @@ theorem prepareFinalization_nativeHistoryShape {prepared : Prepared} {receipts :
     (header : expectedCommitment prepared completed.sapling.root completed.blockCommitment = true)
     (malformed : completedHistory prepared completed = .error .history) :
     prepareFinalization prepared receipts = .error .nativeHistoryShape := by
-  simp [prepareFinalization, policy, folded, header, malformed, require, bind, Except.bind, Except.mapError]
+  simp [prepareFinalization, planFinalization, Option.all, policy, folded, header, malformed,
+    require, bind, Except.bind, Except.mapError]
 
 /-- Local construction failure takes precedence over comparing the two outputs. -/
 theorem install_constructedHistoryShape {prepared : Prepared} {completed : Completion}

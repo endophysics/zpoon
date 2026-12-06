@@ -223,6 +223,8 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .completion .commitment => plain ("complete", "legacy-header-commitment")
   | .completion _ => plain ("complete", "historical-receipts")
   | .history .receiptDisagreement => plain ("history", "receipt-disagreement")
+  | .history .nativeHistoryShape => plain ("history", "native-history-shape")
+  | .history .constructedHistoryShape => plain ("history", "constructed-history-shape")
   | .history (.history .rootMismatch) => plain ("history", "parent-root")
   | .history _ => plain ("history", "checked-finalization")
   | .historyTransport (.reply error) => plain (blakeFailure error)
@@ -313,7 +315,10 @@ private def finish (backend : History.Backend) (rounds : IO.Ref (Array Json))
     (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt) :
     Transport MixedBlockValidation.Accepted := do
   let historyCall := fun call request => ExceptT.mk (Except.ok <$> backend.exchange rounds call request)
-  (← MixedBlockValidation.finishM blake historyCall job scope receipts) |>.mapError validationFailure |> liftRefusal
+  let result ← MixedBlockValidation.finishM blake historyCall job scope receipts
+  if let .error (.historyTransport error) := result then
+    backend.retireRejectedStream error
+  result.mapError validationFailure |> liftRefusal
 
 private def runRequest (sha blake : String) (trace : IO.Ref (List Json)) (context : Option Context)
     (request : Request) : Transport (List (String × Json)) := do

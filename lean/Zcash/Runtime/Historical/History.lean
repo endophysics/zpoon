@@ -39,6 +39,12 @@ def Backend.stop (backend : Backend) : IO Unit := do
       let _ ← session.child.wait
       pure ()
 
+/-- A rejected reply may leave a readable frame in the pipe. Retire that
+session before a checked consumer returns its refusal, even if cleanup fails. -/
+def Backend.retireRejectedStream (backend : Backend) : HistoryStaged.Error → IO Unit
+  | .reply _ | .malformedReply | .transportFailure => try backend.stop catch _ => pure ()
+  | _ => pure ()
+
 private def formatNumber : Zcash.Commitments.History.Format → Nat
   | .v1 => 1
   | .v2 => 2
@@ -159,15 +165,8 @@ def finalize (backend : Backend) (worker : Worker) (receipts : List Receipt) :
     let (next, response) := workerFinalize worker receipts
     return (next, response, none)
   let result ← (construct backend prepared receipts).run
-  -- The staged checker is authoritative. A decoded but semantically invalid
-  -- frame may leave queued replies just like a malformed or broken stream.
-  -- Clear the session before publishing; OS cleanup errors cannot restore it.
-  match result with
-  | .error (.staged (.reply _))
-  | .error (.staged .malformedReply)
-  | .error (.staged .transportFailure) =>
-    try backend.stop catch _ => pure ()
-  | _ => pure ()
+  if let .error (.staged error) := result then
+    backend.retireRejectedStream error
   let (next, response) := publish state prepared (result.map Prod.fst)
   return (next, response, result.toOption.map Prod.snd)
 
