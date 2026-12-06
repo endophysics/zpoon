@@ -1,5 +1,7 @@
 import Zcash.Chain.Historical.AcceptanceProofs
 import Zcash.Chain.Historical.Domain
+import Zcash.Chain.Historical.PoolLedgerSpec
+import Zcash.Validation.Historical.PoolEffectsProofs
 
 namespace Zcash.Chain.Historical
 
@@ -7,187 +9,63 @@ open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Valida
 open Zcash.Primitives.Historical
 open Zcash.Pools.Orchard.Historical (balance)
 
-private theorem checkedAdd_value {c : Consensus} {a b value : Int}
-    (checked : sourceCheckedAdd c a b = some value) : value = a + b := by
-  unfold sourceCheckedAdd at checked
-  dsimp only at checked
-  split at checked <;> simp_all
+open Zcash.Accounting.PoolEffects (Flow Deltas IssuedBalances)
+open PoolLedger
 
-private theorem checkedSub_value {c : Consensus} {a b value : Int}
-    (checked : sourceCheckedSignedSub c a b = some value) : value = a - b := by
-  unfold sourceCheckedSignedSub at checked
-  dsimp only at checked
-  split at checked <;> simp_all
+/-- Deferred contributes to the six-coordinate total; the reserve is separately
+read back from storage. Neither readback depends on spendable UTXOs. -/
+theorem PoolLedger.balances_roles (state : State) :
+    (balances state).issued.total = trackedLedgerValue state ∧
+      (balances state).issued.deferred = state.deferredValueBalance ∧
+      (balances state).reserve = state.nsmValueBalance :=
+  ⟨rfl, rfl, rfl⟩
 
-private theorem checkedSum_value {c : Consensus} {values : List Int} {value : Int}
-    (checked : sourceSumMoney c values = some value) : value = values.sum := by
-  induction values generalizing value with
-  | nil => simpa [sourceSumMoney, eq_comm] using checked
-  | cons first rest ih =>
-      simp only [sourceSumMoney, bind, Option.bind_eq_some_iff] at checked
-      obtain ⟨partialSum, restChecked, added⟩ := checked
-      simpa only [List.sum_cons, ih restChecked] using checkedAdd_value added
+theorem PoolLedger.coinbase_checked_iff {consensus : Consensus} {coinbase : Transaction} {claimed : Int} :
+    sourceCoinbaseOutputValue consensus coinbase = some claimed ↔
+      SourceCheckedCoinbaseStages consensus coinbase claimed := by
+  constructor
+  · intro checked
+    simp only [sourceCoinbaseOutputValue, bind, Option.bind_eq_some_iff] at checked
+    obtain ⟨transparent, hₜ, sapling, hₛ, orchard, hₒ, hᵢ⟩ := checked
+    exact ⟨transparent, sapling, orchard, hₜ, hₛ, hₒ, hᵢ⟩
+  · rintro ⟨transparent, sapling, orchard, hₜ, hₛ, hₒ, hᵢ⟩
+    simp [sourceCoinbaseOutputValue, hₜ, hₛ, hₒ, hᵢ]
 
-private theorem insertion_value {tx : Transaction} {height index : Nat} {coinbase : Bool}
-    {table after : UtxoTable} {amount total : Int} {outputs : List Output}
-    (inserted : SourceOutputInsertion tx height coinbase index table amount outputs after total) :
-    total = amount + (outputs.map Output.value).sum := by
-  induction inserted with
-  | empty => simp
-  | skip _ _ ih => simpa [Int.add_assoc] using ih
-  | insert _ _ _ ih => simpa [Int.add_assoc] using ih
+theorem PoolLedger.SourceCheckedCoinbaseStages.value {consensus : Consensus}
+    {coinbase : Transaction} {claimed : Int}
+    (checked : SourceCheckedCoinbaseStages consensus coinbase claimed) :
+    claimed = (coinbase.outputs.map Output.value).sum - coinbase.saplingBalance -
+      balance coinbase.orchard - balance coinbase.ironwood := by
+  obtain ⟨_, _, _, transparent, sapling, orchard, ironwood⟩ := checked
+  rw [PoolEffects.checkedSignedSub_eq ironwood, PoolEffects.checkedSignedSub_eq orchard,
+    PoolEffects.checkedSignedSub_eq sapling,
+    PoolEffects.checkedSum_eq transparent]
 
-private theorem sourceCoinbase_value {c : Consensus} {tx : Transaction} {value : Int}
-    (checked : sourceCoinbaseOutputValue c tx = some value) :
-    value = (tx.outputs.map Output.value).sum - tx.saplingBalance - balance tx.orchard -
-      balance tx.ironwood := by
-  simp only [sourceCoinbaseOutputValue, bind, Option.bind_eq_some_iff] at checked
-  obtain ⟨transparent, t, sapling, s, orchard, o, i⟩ := checked
-  rw [checkedSub_value i, checkedSub_value o, checkedSub_value s, checkedSum_value t]
+/-- The coinbase's initial transaction-pool delta is its checked signed claim,
+not the ordinary negative-fee law. A coinbase has no Sprout JoinSplits. -/
+theorem PoolLedger.SourceCheckedCoinbaseStages.contribution_total {consensus : Consensus}
+    {coinbase : Transaction} {claimed : Int} (noSprout : coinbase.joinSplits = [])
+    (checked : SourceCheckedCoinbaseStages consensus coinbase claimed) :
+    (PoolEffects.sourceContributions coinbase []).deltas.total = claimed := by
+  change ((coinbase.outputs.map Output.value).sum - 0) +
+    ((coinbase.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubOld).sum -
+      (coinbase.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew).sum) +
+    (Flow.ofBalance coinbase.saplingBalance).delta +
+    (Flow.ofBalance (balance coinbase.orchard)).delta +
+    (Flow.ofBalance (balance coinbase.ironwood)).delta = claimed
+  simp only [noSprout, List.map_nil, List.sum_nil, Int.sub_zero, Int.add_zero, Flow.ofBalance_delta]
+  have claimValue := checked.value
+  omega
 
-private theorem sourceStagedOut_value {c : Consensus} {before after : Int}
-    (orchard ironwood : Option Zcash.Pools.Orchard.Historical.Bundle)
-    (checked :
-      (match orchard with
-      | none =>
-          (some before).bind fun withOrchard =>
-            match ironwood with
-            | none => some withOrchard
-            | some raw => sourceCheckedAdd c withOrchard (max (-raw.valueBalance) 0)
-      | some raw =>
-          (sourceCheckedAdd c before (max (-raw.valueBalance) 0)).bind fun withOrchard =>
-            match ironwood with
-            | none => some withOrchard
-            | some inner => sourceCheckedAdd c withOrchard (max (-inner.valueBalance) 0)) = some after) :
-    after = before + max (-balance orchard) 0 + max (-balance ironwood) 0 := by
-  cases orchard with
-  | none =>
-      cases ironwood with
-      | none =>
-          simp [bind] at checked
-          simpa [balance] using checked.symm
-      | some raw =>
-          have added : sourceCheckedAdd c before (max (-raw.valueBalance) 0) = some after := by
-            simpa [bind] using checked
-          simpa [balance] using checkedAdd_value added
-  | some orchard =>
-      cases ironwood with
-      | none =>
-          cases orchardResult : sourceCheckedAdd c before (max (-orchard.valueBalance) 0) with
-          | none => simp [bind, orchardResult] at checked
-          | some withOrchard =>
-              simp [bind, orchardResult] at checked
-              rw [← checked, checkedAdd_value orchardResult]
-              simp [balance]
-      | some ironwood =>
-          cases orchardResult : sourceCheckedAdd c before (max (-orchard.valueBalance) 0) with
-          | none => simp [bind, orchardResult] at checked
-          | some withOrchard =>
-              cases ironwoodResult : sourceCheckedAdd c withOrchard (max (-ironwood.valueBalance) 0) with
-              | none => simp [bind, orchardResult, ironwoodResult] at checked
-              | some result =>
-                  simp [bind, orchardResult, ironwoodResult] at checked
-                  rw [← checked, checkedAdd_value ironwoodResult, checkedAdd_value orchardResult]
-                  simp [balance]
-
-private theorem sourceStagedIn_value {c : Consensus} {before after : Int}
-    (orchard ironwood : Option Zcash.Pools.Orchard.Historical.Bundle)
-    (checked :
-      (match orchard with
-      | none =>
-          (some before).bind fun withOrchard =>
-            match ironwood with
-            | none => some withOrchard
-            | some raw => sourceCheckedAdd c withOrchard (max raw.valueBalance 0)
-      | some raw =>
-          (sourceCheckedAdd c before (max raw.valueBalance 0)).bind fun withOrchard =>
-            match ironwood with
-            | none => some withOrchard
-            | some inner => sourceCheckedAdd c withOrchard (max inner.valueBalance 0)) = some after) :
-    after = before + max (balance orchard) 0 + max (balance ironwood) 0 := by
-  cases orchard with
-  | none =>
-      cases ironwood with
-      | none =>
-          simp [bind] at checked
-          simpa [balance] using checked.symm
-      | some raw =>
-          have added : sourceCheckedAdd c before (max raw.valueBalance 0) = some after := by
-            simpa [bind] using checked
-          simpa [balance] using checkedAdd_value added
-  | some orchard =>
-      cases ironwood with
-      | none =>
-          cases orchardResult : sourceCheckedAdd c before (max orchard.valueBalance 0) with
-          | none => simp [bind, orchardResult] at checked
-          | some withOrchard =>
-              simp [bind, orchardResult] at checked
-              rw [← checked, checkedAdd_value orchardResult]
-              simp [balance]
-      | some ironwood =>
-          cases orchardResult : sourceCheckedAdd c before (max orchard.valueBalance 0) with
-          | none => simp [bind, orchardResult] at checked
-          | some withOrchard =>
-              cases ironwoodResult : sourceCheckedAdd c withOrchard (max ironwood.valueBalance 0) with
-              | none => simp [bind, orchardResult, ironwoodResult] at checked
-              | some result =>
-                  simp [bind, orchardResult, ironwoodResult] at checked
-                  rw [← checked, checkedAdd_value ironwoodResult, checkedAdd_value orchardResult]
-                  simp [balance]
-
-
-private theorem sourceValueOut_value {c : Consensus} {tx : Transaction} {value : Int}
-    (checked : sourceValueOut c tx = some value) :
-    value = (tx.outputs.map Output.value).sum +
-      (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubOld).sum +
-      (if tx.saplingBalance < 0 then -tx.saplingBalance else 0) + max (-balance tx.orchard) 0 +
-        max (-balance tx.ironwood) 0 := by
-  simp only [sourceValueOut, bind, Option.bind_eq_some_iff] at checked
-  obtain ⟨transparent, t, sprout, j, withSprout, b, withSapling, s, final⟩ := checked
-  have subtotal := checkedAdd_value s
-  rw [checkedAdd_value b, checkedSum_value t, checkedSum_value j] at subtotal
-  have staged := sourceStagedOut_value tx.orchard tx.ironwood final
-  rw [staged, subtotal]
-
-private theorem sourceShieldedIn_value {c : Consensus} {tx : Transaction} {value : Int}
-    (checked : sourceShieldedIn c tx = some value) :
-    value = (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew).sum +
-      (if tx.saplingBalance > 0 then tx.saplingBalance else 0) + max (balance tx.orchard) 0 +
-        max (balance tx.ironwood) 0 := by
-  simp only [sourceShieldedIn, bind, Option.bind_eq_some_iff] at checked
-  obtain ⟨sprout, j, withSapling, s, final⟩ := checked
-  have subtotal := checkedAdd_value s
-  rw [checkedSum_value j] at subtotal
-  have staged := sourceStagedIn_value tx.orchard tx.ironwood final
-  rw [staged, subtotal]
-
-private def foldLedger (fold : Fold) : Int :=
-  fold.transparentValueDelta + fold.sproutValueDelta + fold.saplingValueDelta + fold.orchardValueDelta +
-    fold.ironwoodValueDelta
-
-/-- The ordinary fold cancels the exact fees derived from its resolved inputs
-and installed outputs; this includes spends of earlier outputs in the block. -/
-private theorem ordinaryLedger_cancels {state : State} {height : Nat}
-    {before after : Fold} {txs : List Transaction} (ordered : SourceOrdinaries state height before txs after) :
-    foldLedger after + after.fees = foldLedger before + before.fees := by
-  induction ordered with
-  | empty => rfl
-  | @append first middle last tx txs step ordered ih =>
-      obtain ⟨_, _, inputs, _, fee, added, _, _, conservation, insertion, _, fees, transparent⟩ := step.spendAndReplace
-      obtain ⟨_, incoming, outgoing, shielded, paid, output, _, difference, _⟩ := conservation
-      have inValue := checkedAdd_value paid
-      rw [sourceShieldedIn_value shielded] at inValue
-      have outValue := sourceValueOut_value output
-      have addedValue := insertion_value insertion
-      have sprout := step.sproutDelta
-      have sapling := step.saplingDelta
-      have orchard := step.orchardDelta
-      have ironwood := step.ironwoodDelta
-      rw [ih]
-      unfold foldLedger
-      simp only [Int.max_def] at inValue outValue
-      split at inValue <;> split at inValue <;> split at inValue <;>
-        split at outValue <;> split at outValue <;> split at outValue <;> omega
+theorem SourcePreparedStep.coinbaseAccounting {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceCoinbaseAccounting before block prepared := by
+  obtain ⟨coinbase, ordinary, txs, shape, bip34, bundles, founders, claimed, checked, claim⟩ :=
+    step.admission.coinbase
+  have stages := coinbase_checked_iff.mp checked
+  exact ⟨coinbase, ordinary, claimed, _, txs, shape, bip34, bundles, founders,
+    PoolEffects.sourceContributions_sound, stages, stages.contribution_total bundles.1, claim⟩
 
 private theorem noJoinSplits_of_sourceCount {txs : List Transaction}
     (zero : (sourceNu7ShieldedCounts txs).joinSplits = 0) :
@@ -284,6 +162,26 @@ private theorem inactiveIronwood_ordinary {state : State} {height : Nat} {before
       rw [ih (fun later member => absent later (List.mem_cons_of_mem tx member)), step.ironwoodDelta]
       simp [absent tx (by simp), balance]
 
+theorem prepared_orchard_absent_delta {state : State} {block : Block} {prepared : Prepared}
+    (fold : SourcePreparedFold state block prepared)
+    (absent : ∀ tx ∈ block.transactions, tx.orchard = none) : prepared.orchardDelta = 0 := by
+  obtain ⟨coinbase, ordinary, _, _, _, _, _, txs, _, _, _, _, _, _, ordered, _, _, _, _, _, _,
+    _, _, _, delta, _⟩ := fold
+  have cbNone := absent coinbase (by simp [txs])
+  have restNone : ∀ tx ∈ ordinary, tx.orchard = none := fun tx mem => absent tx (by simp [txs, mem])
+  rw [delta, inactiveOrchard_ordinary ordered restNone]
+  simp [sourceCoinbaseFold, cbNone, balance]
+
+theorem prepared_ironwood_absent_delta {state : State} {block : Block} {prepared : Prepared}
+    (fold : SourcePreparedFold state block prepared)
+    (absent : ∀ tx ∈ block.transactions, tx.ironwood = none) : prepared.ironwoodDelta = 0 := by
+  obtain ⟨coinbase, ordinary, _, _, _, _, _, txs, _, _, _, _, _, _, ordered, _, _, _, _, _, _,
+    _, _, _, _, delta, _⟩ := fold
+  have cbNone := absent coinbase (by simp [txs])
+  have restNone : ∀ tx ∈ ordinary, tx.ironwood = none := fun tx mem => absent tx (by simp [txs, mem])
+  rw [delta, inactiveIronwood_ordinary ordered restNone]
+  simp [sourceCoinbaseFold, cbNone, balance]
+
 private theorem sourceOrdinaries_orchard_nonincrease {state : State} {era : Era} {height time : Nat}
     {before after : Fold} {txs : List Transaction} (ordered : SourceOrdinaries state height before txs after)
     (contexts : ∀ tx ∈ txs, SourceTransaction state.profile.consensus era height time tx)
@@ -346,19 +244,17 @@ theorem SourcePreparedStep.orchard_nonincrease {before : State} {block : Block} 
   rw [installedBalance]
   omega
 
-theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receivedAt : Nat}
+/-- Refine the selected installation to the complete named ledger inventory.
+Dormant modern slices retain their whole state; source admission and the same
+ordered fold show their monetary deltas are zero. -/
+theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {receivedAt : Nat}
     {prepared : Prepared} {receipts : List Receipt} {after : State}
     (step : SourcePreparedStep before block receivedAt prepared receipts after) :
-    SourceLedgerDelta before block prepared.feeTotal after := by
+    SourceInstalledBalances before prepared after := by
   have supported := step.admission.supportedEra
-  obtain ⟨coinbase, ordinary, table, amount, orchardNullifiers, ironwoodNullifiers, fold, txs,
-    insertion, _, _, _, _, _, ordered, _, _, _, _, _, _, fees, sp, sa, or, ir, tr, _, _, _, _⟩ :=
-    step.transactionEffects
-  obtain ⟨cb, rest, shape, _, _, _, _, claimed, checked, checkedClaim⟩ := step.admission.coinbase
-  have sameCoinbase := (List.cons.inj (shape.symm.trans txs)).1
-  subst cb
-  obtain ⟨result, _, completed⟩ := step.completion
-  obtain ⟨_, _, _, _, _, _, _, _, _, effects, orchard, _, _, _, _, _, ironwood, _, _, _⟩ := completed
+  obtain ⟨_, _, completed⟩ := step.completion
+  obtain ⟨_, _, _, _, _, _, _, _, turnstile, effects, orchard, orchardMoney, deferredMoney,
+    bounded, _, _, ironwood, ironwoodMoney, _, reserveMoney⟩ := completed
   have bound := step.binding.1
   simp only [SourceCompletionEffects, bound] at effects
   obtain ⟨_, _, _, _, _, _, _, _, _, sproutAfter, _, _, _, _, saplingAfter, transparentAfter,
@@ -372,11 +268,7 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
         have untouched : after.orchard = before.orchard := by simpa [active] using installed
         have noBundle : ∀ tx ∈ block.transactions, tx.orchard = none := fun tx mem =>
           noOrchard_before_nu5 active supported (step.transactions tx mem)
-        have cbNone := noBundle coinbase (by simp [txs])
-        have restNone : ∀ tx ∈ ordinary, tx.orchard = none := fun tx mem => noBundle tx (by simp [txs, mem])
-        have zero := inactiveOrchard_ordinary ordered restNone
-        rw [untouched, or, zero]
-        simp [sourceCoinbaseFold, cbNone, balance]
+        simp [untouched, prepared_orchard_absent_delta step.transactionEffects noBundle]
   have ironwoodAfter : after.ironwood.valueBalance = before.ironwood.valueBalance + prepared.ironwoodDelta := by
     simp only [SourceIronwoodEffects, bound] at ironwood
     obtain ⟨_, _, installed⟩ := ironwood
@@ -386,20 +278,39 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
         have untouched : after.ironwood = before.ironwood := by simpa [active] using installed
         have noBundle : ∀ tx ∈ block.transactions, tx.ironwood = none := fun tx mem =>
           noIronwood_before_nu6_3 active supported (step.transactions tx mem)
-        have cbNone := noBundle coinbase (by simp [txs])
-        have restNone : ∀ tx ∈ ordinary, tx.ironwood = none := fun tx mem => noBundle tx (by simp [txs, mem])
-        have zero := inactiveIronwood_ordinary ordered restNone
-        rw [untouched, ir, zero]
-        simp [sourceCoinbaseFold, cbNone, balance]
-  have cancel := ordinaryLedger_cancels ordered
-  have added := insertion_value insertion
-  have positiveClaim := sourceCoinbase_value checked
-  simp [foldLedger, sourceCoinbaseFold, added] at cancel
+        simp [untouched, prepared_ironwood_absent_delta step.transactionEffects noBundle]
+  refine ⟨transparentAfter, sproutAfter, saplingAfter, orchardAfter, ironwoodAfter, deferredAfter,
+    nsmAfter, turnstile, ?_, ?_, ?_, ?_, ?_⟩
+  · simpa only [bound, ← orchardAfter] using orchardMoney
+  · simpa only [bound, ← ironwoodAfter] using ironwoodMoney
+  · simpa only [bound, ← deferredAfter] using deferredMoney
+  · simpa only [bound, ← nsmAfter] using reserveMoney
+  · intro scope
+    simp only [SourceInstalledPoolAmounts, bound] at bounded
+    simpa [SourceIssuedBounds, balances, IssuedBalances.pools, IssuedBalances.total, Deltas.total,
+      transparentAfter, sproutAfter, saplingAfter, orchardAfter, ironwoodAfter, deferredAfter] using
+      bounded scope
+
+theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceLedgerDelta before block prepared.feeTotal after := by
+  obtain ⟨coinbase, ordinary, _, amount, _, _, _, txs, insertion, _, _, _, _, _, ordered,
+    _, _, _, _, _, _, fees, sp, sa, or, ir, tr, _, _, _, _⟩ := step.transactionEffects
+  obtain ⟨cb, _, shape, _, _, _, _, claimed, checked, checkedClaim⟩ := step.admission.coinbase
+  have sameCoinbase := (List.cons.inj (shape.symm.trans txs)).1
+  subst cb
+  have installed := step.installedBalances
+  have cancel := PoolEffects.ordinary_cancel ordered
+  have added : amount = (coinbase.outputs.map Output.value).sum := by
+    simpa only [Int.zero_add] using PoolEffects.outputInsertion_value insertion
+  have positiveClaim := (coinbase_checked_iff.mp checked).value
+  simp only [PoolEffects.foldDeltas, Deltas.total, sourceCoinbaseFold, added, Int.add_zero] at cancel
   have net : trackedLedgerValue after - trackedLedgerValue before =
       claimed - prepared.feeTotal + prepared.deferredNetChange := by
     unfold trackedLedgerValue
-    rw [sproutAfter, saplingAfter, transparentAfter, orchardAfter, ironwoodAfter, deferredAfter,
-      fees, sp, sa, or, ir, tr]
+    rw [installed.sprout, installed.sapling, installed.transparent, installed.orchard,
+      installed.ironwood, installed.deferred, fees, sp, sa, or, ir, tr]
     omega
   let consensus := before.profile.consensus
   let height := before.height + 1
@@ -437,7 +348,7 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
     simp only [sourceTotalBlockSubsidy]
     dsimp [consensus, height] at feeSplit
     omega
-  · rw [nsmAfter, step.admission.nextNsm_eq]
+  · rw [installed.reserve, step.admission.nextNsm_eq]
   · intro nu6Active
     have exact :
         claimed + sourceDeferredNetChange consensus height totalSubsidy =
@@ -971,11 +882,42 @@ theorem SourceAcceptedHistory.nsm_zero_before_nu7 (primitives : HistoricalPrimit
         simpa [afterProfile, afterHeight] using inactive
       exact step.nsm_zero_before_nu7 childInactive
 
-/-- Every source history has a genesis-derived issued-plus-stored-reserve
-conservation law. The seed appears once as an explicit stored credit at
-activation; its predecessor-only logical projection is not an additional
-issuance. Loss witnesses come exclusively from independent source steps, so
-this theorem has no executable initialization or successful-prepare premise. -/
+theorem GenesisOrigin.monetary {profile : Profile} {block : Block} {state : State}
+    (origin : GenesisOrigin profile block state) : SourceMonetaryHistory state := by
+  have height := origin.2.1
+  have ledgerZero := GenesisOrigin.trackedLedgerValue_zero origin
+  have reserveZero := GenesisOrigin.nsmValueBalance_zero origin
+  have profileBound := origin.1
+  have seedZero : storedNsmSeedCredit profile.consensus 0 = 0 := by
+    cases scheduled : profile.consensus.nu7 <;>
+      cases activationPresent : profile.consensus.activations.nu7 <;>
+        simp [storedNsmSeedCredit, scheduled, activationPresent] <;> omega
+  exact ⟨[], by simp [height], by simp,
+    by simpa [height, scheduledTotal, ledgerZero, reserveZero, profileBound] using seedZero.symm⟩
+
+/-- Add the same accepted candidate's issuance, loss, and stored reserve
+change to a prior monetary history. Receipt shape is not native truth. -/
+theorem SourcePreparedStep.monetary {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    (prior : SourceMonetaryHistory before) : SourceMonetaryHistory after := by
+  obtain ⟨losses, len, nonnegative, earlierTotal⟩ := prior
+  obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, issued, _, _⟩ := step.ledgerDelta
+  obtain ⟨afterProfile, afterHeight, _⟩ := step.nsm_installation
+  have reserve := step.stored_nsm_delta
+  refine ⟨losses ++ [loss], ?_, ?_, ?_⟩
+  · simp [afterHeight, len]
+  · intro value member
+    simp only [List.mem_append, List.mem_singleton] at member
+    rcases member with beforeValue | rfl
+    · exact nonnegative value beforeValue
+    · exact lossNonnegative
+  · rw [afterProfile, afterHeight, scheduledTotal_next, List.sum_append]
+    simp only [List.sum_cons, List.sum_nil, Int.add_zero]
+    omega
+
+/-- The complete source history uses the same step law as the original mixed
+route, with one stored seed credit and the actually permitted losses. -/
 theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives) (state : State)
     (history : SourceAcceptedHistory primitives state) :
     ∃ losses : List Int, losses.length = state.height ∧ (∀ loss ∈ losses, 0 ≤ loss) ∧
@@ -983,33 +925,10 @@ theorem SourceAcceptedHistory.monetary_sound (primitives : HistoricalPrimitives)
         scheduledTotal (sourceBlockSubsidy state.profile.consensus) state.height +
           storedNsmSeedCredit state.profile.consensus state.height - losses.sum := by
   induction history with
-  | genesis raw profile block receipt state origin projection provider =>
-      have height := origin.2.1
-      have ledgerZero := GenesisOrigin.trackedLedgerValue_zero origin
-      have reserveZero := GenesisOrigin.nsmValueBalance_zero origin
-      have profileBound := origin.1
-      have seedZero : storedNsmSeedCredit profile.consensus 0 = 0 := by
-        cases scheduled : profile.consensus.nu7 <;>
-          cases activationPresent : profile.consensus.activations.nu7 <;>
-            simp [storedNsmSeedCredit, scheduled, activationPresent] <;> omega
-      exact ⟨[], by simp [height], by simp,
-        by simpa [height, scheduledTotal, ledgerZero, reserveZero, profileBound] using seedZero.symm⟩
-  | step raw before block receivedAt receipts after ancestor transition ih =>
-      obtain ⟨losses, len, nonnegative, earlierTotal⟩ := ih
-      obtain ⟨_, prepared, step, _⟩ := transition
-      obtain ⟨_, _, _, loss, _, _, _, _, lossNonnegative, issued, _, _⟩ := step.ledgerDelta
-      obtain ⟨afterProfile, afterHeight, _⟩ := step.nsm_installation
-      have reserve := step.stored_nsm_delta
-      refine ⟨losses ++ [loss], ?_, ?_, ?_⟩
-      · simp [afterHeight, len]
-      · intro value member
-        simp only [List.mem_append, List.mem_singleton] at member
-        rcases member with beforeValue | rfl
-        · exact nonnegative value beforeValue
-        · exact lossNonnegative
-      · rw [afterProfile, afterHeight, scheduledTotal_next, List.sum_append]
-        simp only [List.sum_cons, List.sum_nil, Int.add_zero]
-        omega
+  | genesis _ _ _ _ _ origin _ _ => exact GenesisOrigin.monetary origin
+  | step _ _ _ _ _ _ _ transition ih =>
+      obtain ⟨_, _, step, _⟩ := transition
+      exact step.monetary ih
 
 /-- The inherited issued-only accounting statement is retained in its exact
 pre-NU7 scope; neither the logical seed nor the stored reserve is folded into

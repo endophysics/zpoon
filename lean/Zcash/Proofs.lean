@@ -117,6 +117,7 @@ import Zcash.Header.Wire.Proofs
 import Zcash.Pools.Transparent.Proofs
 import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs
+import Zcash.Chain.Historical.PoolCompositionProofs
 import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs
 

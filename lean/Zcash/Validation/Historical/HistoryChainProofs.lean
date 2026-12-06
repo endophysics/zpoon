@@ -208,7 +208,8 @@ inductive ExecutionHistory (hash : Interpretation) (primitives : HistoricalPrimi
       ExecutionHistory hash primitives
         (blocks ++ [⟨raw, block, before.height + 1, PoolRoots.ofState after⟩]) after
 
-private theorem initialize_history {hash : Interpretation} {profile : Profile} {block : Block}
+/-- Genesis initializes no positive-height occurrence and no selected epoch. -/
+theorem initialize_history {hash : Interpretation} {profile : Profile} {block : Block}
     {receipt : Receipt} {state : State} (initialized : initializeGenesis profile block receipt = .ok state) :
     HistoryOf hash [] state := by
   have origin := initializeGenesis_success_origin profile block receipt state initialized

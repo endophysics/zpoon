@@ -41,6 +41,7 @@ import Zcash.Transaction.SignatureDigest.V6.Spec
 import Zcash.Transaction.ContextSpec
 import Zcash.Accounting.Spec
 import Zcash.Accounting.Offline
+import Zcash.Accounting.PoolEffects.Spec
 import Zcash.Pools.Sprout.Wire.Spec
 import Zcash.Pools.Sprout.Groth16Wire.Spec
 import Zcash.Pools.Sapling.WireV4.Spec
@@ -91,7 +92,10 @@ import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.V5PrefixSpec
 import Zcash.Validation.Historical.SupportedIdentitySpec
 import Zcash.Validation.Historical.StateInvariantSpec
+import Zcash.Validation.Historical.PoolEffectsSpec
+import Zcash.Validation.Historical.PoolStateEffectsSpec
 import Zcash.Chain.Historical.Spec
+import Zcash.Chain.Historical.PoolLedgerSpec
 import Zcash.Chain.Historical.UtxoBytesSpec
 import Zcash.Chain.Historical.Domain
 import Zcash.Validation.Offline.Contracts

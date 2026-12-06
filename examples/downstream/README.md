@@ -101,3 +101,15 @@ retained context, not transaction roots. Run `lake build MixedBlockCommitments`.
 history, then composes a checked Canopy reset with the retained-parent header
 rule. It supplies the primitive hash interpretation rather than an MMR
 provider or a desired root. Run `lake build HistoryMmr`.
+
+## Checked cross-pool accounting
+
+[`CrossPoolComposition.lean`](CrossPoolComposition.lean) reads separate Orchard
+and Ironwood contributions from supplied transaction fields. The independent
+example releases seven units from Orchard and deposits six in Ironwood;
+it makes no authorization claim. The accepted example starts at the exact
+original block bytes and derives both pool effects, installed balances, and
+the ledger delta from the real mixed completion. It requires accepted
+ancestry and the existing hash interpretations and receipts, not an
+assumption about the candidate's effect summary.
+Run `lake build CrossPoolComposition`.
