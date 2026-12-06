@@ -51,4 +51,29 @@ theorem exact_bytes_fingerprint_and_header_identity
   refine ⟨fingerprintWire, fingerprintDisplay, ?_⟩
   exact projectionSource.headerIdentity_wire
 
+/-- The accepted block contains the original V6 occurrence's complete DTO and
+both leaves at the same ordinal. Both tree relations refer to those same
+lists, and the checked header depends on the selected retained parent. -/
+theorem exact_v6_occurrence_and_trees
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Cursor) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
+    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result)
+    (ordinal : Nat) (view : Zcash.Transaction.V6.View)
+    (selected : result.commitments.projection.view.transactions[ordinal]? = some (.v6 view)) :
+    ∃ tx authorization,
+      result.commitments.projection.block.transactions[ordinal]? = some tx ∧
+      result.commitments.projection.transactionLeaves[ordinal]? = some tx.hash ∧
+      result.commitments.projection.authorizationLeaves[ordinal]? = some authorization ∧
+      tx.authDigest = some authorization ∧
+      V6ComputedProjection.Record blake view.bytes view tx ∧
+      MixedBlockCommitments.Source sha blake cursor result.commitments ∧ HeaderSource blake result.checked := by
+  have source := validateExact_success_source sha blake state cursor receivedAt receipts result accepted
+  obtain ⟨_, tx, _, authorization, dto, identityLeaf, authLeaf, record, _, authSource, _, _⟩ :=
+    source.1.1.projection.v6_leaves_at selected
+  obtain ⟨other, otherSource, present⟩ := record.authorization
+  have agree := authSource.canonical.trans otherSource.canonical.symm
+  exact ⟨tx, _, dto, identityLeaf, authLeaf, by simpa only [← agree] using present, record, source.1.1, source.2.1⟩
+
 end Downstream.MixedBlockCommitments

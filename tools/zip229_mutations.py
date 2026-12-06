@@ -47,7 +47,7 @@ MUTATION_INVENTORY = (
     ("zip229-selected-script-from-input", "executable"),
     ("zip229-truncate-hash-type", "executable"),
     ("zip229-single-output-guard-removed", "executable"),
-    ("zip229-weaken-mixed-v6-capability", "executable"),
+    ("zip229-omit-late-v6", "executable"),
     ("zip229-trust-v6-predecessor-dto", "consumer"),
     ("zip229-copy-orchard-action-signature-to-ironwood", "consumer"),
     ("zip229-collapse-script-request-identity", "consumer"),
@@ -225,9 +225,9 @@ def experiments():
     for name, file, old, new, witness in cases:
         rebuild = {file, IDENTITY, SIGN} if file == EFFECT else {file}
         yield f"zip229-{name}", "executable", {file: _swap(old, new)}, rebuild, WITNESS, (witness,)
-    yield ("zip229-weaken-mixed-v6-capability", "executable",
+    yield ("zip229-omit-late-v6", "executable",
            {MIXED_PROJECTION: _omit_late_v6_from_plan}, {MIXED_PROJECTION, MIXED_COMMITMENTS, MIXED_STAGED},
-           WITNESS, ("zip229WholeBlockStillRefuses",))
+           WITNESS, ("zip229WholeBlockRetainsFinalV6", "zip229LateV6AdmissionNoExchange"))
     yield ("zip229-trust-v6-predecessor-dto", "consumer",
            {PREFIX: _swap("    if projected ≠ dto then throw (.mismatch ordinal)",
                           "    match view with\n"
@@ -271,6 +271,7 @@ def run(root, output, commands, artifacts):
     baseline_steps = []
     targets = ["Tests.Zip229Mutations", "Tests.WireV6Mutations", "Tests.WirePreV5IdentityDomain",
                "Zcash.Transaction.Identity.V6.Proofs", "Zcash.Transaction.SignatureDigest.V6.Proofs",
+               "Zcash.Validation.Historical.V6SignatureDigestProofs",
                "Zcash.Validation.Historical.V6PreparedSigningStaged"]
     run_process(lean, baseline, "unchanged-literals", [lake, "build", *targets], baseline_steps, timeout=120)
     _successful_lake_build(baseline, "ZIP229 baseline")

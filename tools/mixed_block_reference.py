@@ -1,7 +1,8 @@
-"""Independent exact bounded V1--V5 block framing and commitment reference.
+"""Independent exact bounded V1--V6 block framing and commitment reference.
 
-This module reads original bytes itself. It uses only ``zip244_reference`` for the
-already independent ZIP-244 V5 effect and authorization digest trees.
+Block framing, ordered tree construction and parent combination are local to
+this reference. Modern transaction decoding and digest trees share the
+independently authored `zip244_reference` and `zip229_reference` modules.
 """
 from __future__ import annotations
 
@@ -9,12 +10,13 @@ from dataclasses import dataclass
 import hashlib
 from typing import Any
 
+import zip229_reference
 import zip244_reference
 
 Json = dict[str, Any]
 V3_WORD, V3_GROUP = 0x80000003, 0x03C48270
 V4_WORD, V4_GROUP = 0x80000004, 0x892F2085
-V5_WORD, V5_GROUP, V6_WORD = 0x80000005, 0x26A7270A, 0x80000006
+V5_WORD, V5_GROUP, V6_WORD, V6_GROUP = 0x80000005, 0x26A7270A, 0x80000006, 0xD884B698
 HEADER_FIXED_BYTES = 140
 BCTV14_JOINSPLIT_BYTES, GROTH16_JOINSPLIT_BYTES = 1802, 1698
 SAPLING_V4_SPEND_BYTES, SAPLING_V4_OUTPUT_BYTES = 384, 948
@@ -39,7 +41,7 @@ class _ParsedTransaction:
     dto: Json
     amounts: list[Json]
     v5: zip244_reference.V5Transaction | None
-
+    v6: zip229_reference.V6Transaction | None
 
 @dataclass
 class _SourcePlan:
@@ -160,8 +162,6 @@ def _dto(*, version: int, overwintered: bool, group: int, expiry: int, size: int
 def _parse_old(source: bytes, start: int, limit: int) -> tuple[str, int, Json, list[Json]]:
     reader = _Reader(source, start, limit)
     word = int.from_bytes(reader.take(4, "transaction version"), "little")
-    if word == V6_WORD:
-        raise ReferenceError("source", "unsupported-v6")
     flagged, version, amounts = bool(word >> 31), word & 0x7fffffff, []
     if flagged:
         group = int.from_bytes(reader.take(4, "version group ID"), "little")
@@ -249,6 +249,115 @@ def _parse_v5(source: bytes, start: int, limit: int) -> tuple[int, Json, zip244_
     return tx.stop, _v5_dto(tx), tx
 
 
+def _compact_payload(field: bytes, label: str) -> bytes:
+    reader = _Reader(field, 0, len(field))
+    length, _, _ = reader.compact(label)
+    payload = reader.take(length, label)
+    if reader.at != reader.limit:
+        raise AssertionError(f"{label} field boundary")
+    return payload
+
+
+def _v6_component_dto(component: zip229_reference.Component) -> Json | None:
+    if not component.actions:
+        return None
+    assert component.flags is not None and component.value_balance is not None
+    assert component.anchor is not None and component.proof is not None
+    return {
+        "enableSpends": bool(component.flags[0] & 1),
+        "enableOutputs": bool(component.flags[0] & 2),
+        "enableCrossAddress": bool(component.flags[0] & 4),
+        "valueBalance": int.from_bytes(component.value_balance, "little", signed=True),
+        "anchor": _display(component.anchor),
+        "actions": [{"nullifier": _display(row.nullifier), "commitment": _display(row.cmx)}
+                    for row in component.actions],
+        "proofLength": len(component.proof),
+    }
+
+
+def _v6_dto(tx: zip229_reference.V6Transaction) -> Json:
+    inputs = [{"prevHash": _display(row.outpoint[:32]), "index": int.from_bytes(row.outpoint[32:], "little"),
+               "sequence": int.from_bytes(row.sequence, "little"),
+               "scriptSig": _compact_payload(row.script_sig_field, "V6 transparent input script").hex()}
+              for row in tx.inputs]
+    outputs = [{"value": int.from_bytes(row.value, "little", signed=True), "scriptPubKey": row.script_pub_key.hex()}
+               for row in tx.outputs]
+    spends = [] if tx.sapling_anchor is None else [
+        {"anchor": _display(tx.sapling_anchor), "nullifier": _display(row.nullifier)} for row in tx.sapling_spends]
+    balance = 0 if tx.sapling_value_balance is None else int.from_bytes(tx.sapling_value_balance, "little", signed=True)
+    result = _dto(version=6, overwintered=True, group=V6_GROUP, expiry=int.from_bytes(tx.expiry_height, "little"),
+                  size=tx.stop-tx.start, lock=int.from_bytes(tx.lock_time, "little"), inputs=inputs, outputs=outputs,
+                  joinsplits=[], balance=balance, spends=spends,
+                  commitments=[_display(x.cmu) for x in tx.sapling_outputs],
+                  branch=int.from_bytes(tx.branch, "little"), orchard=_v6_component_dto(tx.orchard))
+    if ironwood := _v6_component_dto(tx.ironwood):
+        result["ironwood"] = ironwood
+    return result
+
+
+def _v6_fixed_fields(source: bytes, start: int, limit: int) -> None:
+    for field, relative in (("consensus branch", 8), ("lock time", 12), ("expiry height", 16)):
+        at = start + relative
+        if at > limit - 4:
+            raise ReferenceError("source", "truncated", f"truncated V6 {field}")
+
+
+def _parse_v6(source: bytes, start: int, limit: int) -> tuple[int, Json, zip229_reference.V6Transaction]:
+    try:
+        tx = zip229_reference.parse(source, start, limit)
+    except zip229_reference.ReferenceError as error:
+        code = "truncated" if error.kind == "source" and error.code == "count-overflow" else error.code
+        code = {"not-v6": "unsupported-version"}.get(code, code)
+        raise ReferenceError(error.kind, code, str(error)) from error
+    return tx.stop, _v6_dto(tx), tx
+
+
+def _skip_v6_component(reader: _Reader, component: zip229_reference.Component, label: str) -> int | None:
+    reader.compact(f"{label} action")
+    reader.take(820 * len(component.actions), f"{label} actions")
+    if not component.actions:
+        return None
+    flags_at = reader.at
+    reader.take(1, f"{label} flags")
+    reader.take(8 + 32, f"{label} balance and anchor")
+    proof_length, _, _ = reader.compact(f"{label} proof")
+    reader.take(proof_length, f"{label} proof")
+    reader.take(64 * (len(component.actions) + 1), f"{label} signatures")
+    return flags_at
+
+
+def _v6_component_flags_offset(source: bytes, tx: zip229_reference.V6Transaction, pool: str) -> int:
+    reader = _Reader(source, tx.start + 20, tx.stop)
+    reader.compact("V6 transparent input")
+    for input_ in tx.inputs:
+        reader.take(36 + len(input_.script_sig_field) + 4, "V6 transparent input")
+    reader.compact("V6 transparent output")
+    for output in tx.outputs:
+        reader.take(len(output.wire), "V6 transparent output")
+    reader.compact("V6 Sapling spend")
+    reader.take(96 * len(tx.sapling_spends), "V6 Sapling spends")
+    reader.compact("V6 Sapling output")
+    reader.take(756 * len(tx.sapling_outputs), "V6 Sapling outputs")
+    if tx.sapling_spends or tx.sapling_outputs:
+        reader.take(8 + (32 if tx.sapling_spends else 0), "V6 Sapling balance and anchor")
+        reader.take(192 * len(tx.sapling_spends), "V6 Sapling spend proofs")
+        reader.take(64 * len(tx.sapling_spends), "V6 Sapling spend signatures")
+        reader.take(192 * len(tx.sapling_outputs) + 64, "V6 Sapling output proofs and binding")
+    orchard = _skip_v6_component(reader, tx.orchard, "Orchard")
+    if pool == "orchard":
+        assert orchard is not None
+        return orchard
+    ironwood = _skip_v6_component(reader, tx.ironwood, "Ironwood")
+    assert ironwood is not None
+    return ironwood
+
+
+def _admit_v6(tx: zip229_reference.V6Transaction) -> None:
+    for name, component in (("orchard", tx.orchard), ("ironwood", tx.ironwood)):
+        if component.flags is not None and component.flags[0] >= 8:
+            raise ReferenceError("dto", f"{name}-flags")
+
+
 def _orchard_flags_offset(source: bytes, tx: zip244_reference.V5Transaction) -> int:
     """Rewalk a parsed V5 prefix solely to identify the admitted flag byte."""
     reader = _Reader(source, tx.start + 20, tx.stop)
@@ -283,7 +392,8 @@ def _admit_v5(tx: zip244_reference.V5Transaction) -> None:
         raise ReferenceError("dto", "orchard-flags")
 
 
-def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json, list[Json], zip244_reference.V5Transaction | None]:
+def _transaction(source: bytes, start: int, limit: int) -> tuple[
+        str, int, Json, list[Json], zip244_reference.V5Transaction | None, zip229_reference.V6Transaction | None]:
     if start > limit - 4:
         raise ReferenceError("source", "truncated")
     word = int.from_bytes(source[start:start+4], "little")
@@ -294,21 +404,17 @@ def _transaction(source: bytes, start: int, limit: int) -> tuple[str, int, Json,
             raise ReferenceError("source", "unsupported-version")
         _v5_fixed_fields(source, start, limit)
         stop, dto, tx = _parse_v5(source, start, limit)
-        return "v5", stop, dto, [], tx
+        return "v5", stop, dto, [], tx, None
     if word == V6_WORD:
-        from v6_reference import ReferenceError as V6Refusal, parse_v6
-
-        try:
-            v6 = parse_v6(source, start, limit)
-        except V6Refusal as error:
-            if error.kind == "resource":
-                raise ReferenceError("resource", "transaction-count") from error
-            code = {"groupTruncated": "truncated", "nonCanonical": "noncanonical-compact",
-                    "outOfRange": "count-overflow", "unsupported": "unsupported-version"}.get(error.code, error.code)
-            raise ReferenceError("source", code) from error
-        return "v6", v6["stop"], {}, [], None
+        if start > limit - 8:
+            raise ReferenceError("source", "truncated")
+        if int.from_bytes(source[start+4:start+8], "little") != V6_GROUP:
+            raise ReferenceError("source", "unsupported-version")
+        _v6_fixed_fields(source, start, limit)
+        stop, dto, tx = _parse_v6(source, start, limit)
+        return "v6", stop, dto, [], None, tx
     format_, stop, dto, amounts = _parse_old(source, start, limit)
-    return format_, stop, dto, amounts, None
+    return format_, stop, dto, amounts, None, None
 
 
 def _header(source: bytes, start: int, limit: int) -> tuple[int, Json]:
@@ -381,7 +487,7 @@ def _request(request: dict) -> tuple[str, int, bytes, int, int, bytes | None]:
     return identifier, job, source, start, limit, parent
 
 
-def _zip_layers(tree: Json, occurrence: int, batch: str, out: list[Json]) -> None:
+def _zip_layers(tree: Json, occurrence: int, batch: str, out: list[Json], *, version: int | None = None) -> None:
     """Emit ready-frontier batches without scheduling a dependent parent early."""
     completed: set[int] = set()
     frontier = 0
@@ -400,12 +506,15 @@ def _zip_layers(tree: Json, occurrence: int, batch: str, out: list[Json]) -> Non
 
         visit(tree)
         if not ready:
-            raise AssertionError("ZIP-244 tree has no ready frontier")
+            raise AssertionError("ZIP digest tree has no ready frontier")
         for node in ready:
-            out.append({"batch": f"{batch}:{frontier}", "stage": node["stage"], "algorithm": "blake2b256",
-                        "occurrence": occurrence, "index": 0, "level": None,
-                        "personalization": node["personalization"], "input": node["input"],
-                        "digest": bytes.fromhex(node["digest"]).hex()})
+            event = {"batch": f"{batch}:{frontier}", "stage": node["stage"], "algorithm": "blake2b256",
+                     "occurrence": occurrence, "index": 0, "level": None,
+                     "personalization": node["personalization"], "input": node["input"],
+                     "digest": bytes.fromhex(node["digest"]).hex()}
+            if version is not None:
+                event["version"] = version
+            out.append(event)
             completed.add(id(node))
         frontier += 1
 
@@ -417,7 +526,8 @@ def _primitive_events(source: bytes, block: bytes, header: bytes, job: int, occu
         {"batch": "header:first", "stage": "blockHeader:first", "algorithm": "sha256", "occurrence": None, "index": 0, "level": None, "personalization": None, "input": header.hex(), "digest": hashlib.sha256(header).hexdigest()},
         {"batch": "header:second", "stage": "blockHeader:second", "algorithm": "sha256", "occurrence": None, "index": 0, "level": None, "personalization": None, "input": hashlib.sha256(header).hexdigest(), "digest": _sha256d(header).hex()},
     ]
-    old = [(ordinal, item, txids[ordinal]) for ordinal, item in enumerate(occurrences) if item["format"] != "v5"]
+    old = [(ordinal, item, txids[ordinal]) for ordinal, item in enumerate(occurrences)
+           if item["format"] not in {"v5", "v6"}]
     for ordinal, item, _ in old:
         raw = source[item["span"][0]:item["span"][1]]
         events.append({"batch": "transactions:first", "stage": "transactions:first", "algorithm": "sha256", "occurrence": ordinal, "index": ordinal, "level": None, "personalization": None, "input": raw.hex(), "digest": hashlib.sha256(raw).hexdigest()})
@@ -430,6 +540,11 @@ def _primitive_events(source: bytes, block: bytes, header: bytes, job: int, occu
             parsed = zip244_reference.parse(source, item["span"][0], item["span"][1])
             _zip_layers(zip244_reference.txid_tree(parsed), ordinal, f"v5:{ordinal}:txid", events)
             _zip_layers(zip244_reference.authorization_tree(parsed), ordinal, f"v5:{ordinal}:authorization", events)
+        elif item["format"] == "v6":
+            parsed = zip229_reference.parse(source, item["span"][0], item["span"][1])
+            _zip_layers(zip229_reference.txid_tree(parsed), ordinal, f"v6:{ordinal}:txid", events, version=6)
+            _zip_layers(zip229_reference.authorization_tree(parsed), ordinal, f"v6:{ordinal}:authorization", events,
+                        version=6)
     for layer in tx_parents:
         for phase in ("first", "second"):
             for node in layer["nodes"]:
@@ -466,12 +581,20 @@ def _format_and_envelope(source: bytes, start: int, limit: int) -> tuple[str, Js
 
 
 def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
-                  tx: zip244_reference.V5Transaction | None = None, *, stop: int | None = None) -> Json:
+                  tx: zip244_reference.V5Transaction | zip229_reference.V6Transaction | None = None) -> Json:
     format_, envelope = _format_and_envelope(source, start, limit)
     if error.kind == "dto" and error.code == "orchard-flags":
-        assert tx is not None and tx.orchard_flags is not None
-        return {"format": format_, "envelope": envelope, "field": "orchardFlags",
-                "offset": _orchard_flags_offset(source, tx), "raw": tx.orchard_flags.hex()}
+        if isinstance(tx, zip244_reference.V5Transaction):
+            assert tx.orchard_flags is not None
+            offset, raw = _orchard_flags_offset(source, tx), tx.orchard_flags.hex()
+        else:
+            assert isinstance(tx, zip229_reference.V6Transaction) and tx.orchard.flags is not None
+            offset, raw = _v6_component_flags_offset(source, tx, "orchard"), tx.orchard.flags.hex()
+        return {"format": format_, "envelope": envelope, "field": "orchardFlags", "offset": offset, "raw": raw}
+    if error.kind == "dto" and error.code == "ironwood-flags":
+        assert isinstance(tx, zip229_reference.V6Transaction) and tx.ironwood.flags is not None
+        return {"format": format_, "envelope": envelope, "field": "ironwoodFlags",
+                "offset": _v6_component_flags_offset(source, tx, "ironwood"), "raw": tx.ironwood.flags.hex()}
     if format_ in ("v5", "v6") and error.kind == "source" and error.code == "truncated":
         for field, relative in (("consensusBranchId", 8), ("lockTime", 12), ("expiryHeight", 16)):
             offset = start + relative
@@ -479,10 +602,6 @@ def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
             if available < 4:
                 return {"format": format_, "envelope": envelope, "field": field, "offset": offset,
                         "available": available, "required": 4}
-    if format_ == "v6" and error.kind == "capability" and error.code == "unsupported-v6":
-        assert stop is not None
-        return {"format": format_, "envelope": envelope, "field": "digest-capability",
-                "offset": start, "span": [start, stop]}
     if format_ == "v1" and error.kind == "source" and error.code == "noncanonical-compact":
         offset = start + 4
         return {"format": format_, "field": "transparentInputCount", "offset": offset,
@@ -494,15 +613,15 @@ def _failure_site(source: bytes, start: int, limit: int, error: ReferenceError,
 
 
 def _occurrence_failure(plan: _SourcePlan, ordinal: int, start: int, error: ReferenceError,
-                        tx: zip244_reference.V5Transaction | None = None,
-                        prefix: list[_ParsedTransaction] | None = None, *, stop: int | None = None) -> ReferenceError:
+                        tx: zip244_reference.V5Transaction | zip229_reference.V6Transaction | None = None,
+                        prefix: list[_ParsedTransaction] | None = None) -> ReferenceError:
     witness = {
         "kind": error.kind, "code": error.code, "ordinal": ordinal,
         "headerSpan": [plan.start, plan.header_stop], "countSpan": [plan.count_start, plan.count_stop],
         "count": plan.count,
         "validOccurrences": [{"ordinal": item.ordinal, "format": item.format, "span": [item.start, item.stop]}
                              for item in (plan.parsed if prefix is None else prefix)],
-        "failure": _failure_site(plan.source, start, plan.limit, error, tx, stop=stop),
+        "failure": _failure_site(plan.source, start, plan.limit, error, tx),
     }
     return ReferenceError(error.kind, error.code, str(error), ordinal=ordinal, witness=witness)
 
@@ -511,32 +630,32 @@ def _plan(request: dict) -> _SourcePlan:
     identifier, job, source, start, limit, parent = _request(request)
     header_stop, header_fields = _header(source, start, limit)
     counter = _Reader(source, header_stop, limit)
-    count, count_start, count_stop = counter.count("block transaction", 4)
+    # Even the smallest admitted V1 body has a 4-byte word, two count
+    # prefixes and a 4-byte lock time. An infeasible block count fails first.
+    count, count_start, count_stop = counter.count("block transaction", 10)
     plan = _SourcePlan(identifier, job, source, start, limit, parent, header_stop, header_fields,
                        count_start, count_stop, count, [])
     at = count_stop
     for ordinal in range(count):
         tx_start = at
         try:
-            format_, at, dto, amounts, v5 = _transaction(source, at, limit)
+            format_, at, dto, amounts, v5, v6 = _transaction(source, at, limit)
         except ReferenceError as error:
             raise _occurrence_failure(plan, ordinal, tx_start, error) from error
-        plan.parsed.append(_ParsedTransaction(ordinal, format_, tx_start, at, dto, amounts, v5))
+        plan.parsed.append(_ParsedTransaction(ordinal, format_, tx_start, at, dto, amounts, v5, v6))
     if at != limit:
         raise ReferenceError("source", "trailing-bytes")
     if not plan.parsed:
         raise ReferenceError("authorization", "empty-leaves")
     for item in plan.parsed:
-        if item.format == "v6":
-            error = ReferenceError("capability", "unsupported-v6")
-            raise _occurrence_failure(plan, item.ordinal, item.start, error,
-                                      prefix=plan.parsed[:item.ordinal], stop=item.stop)
-        if item.v5 is None:
-            continue
         try:
-            _admit_v5(item.v5)
+            if item.v5 is not None:
+                _admit_v5(item.v5)
+            elif item.v6 is not None:
+                _admit_v6(item.v6)
         except ReferenceError as error:
-            raise _occurrence_failure(plan, item.ordinal, item.start, error, item.v5,
+            tx = item.v5 if item.v5 is not None else item.v6
+            raise _occurrence_failure(plan, item.ordinal, item.start, error, tx,
                                       plan.parsed[:item.ordinal]) from error
     return plan
 
@@ -568,6 +687,10 @@ def evaluate(request: dict) -> Json:
         if item.v5 is not None:
             txid = bytes.fromhex(zip244_reference.txid_tree(item.v5)["digest"])
             auth = bytes.fromhex(zip244_reference.authorization_tree(item.v5)["digest"])
+            item.dto["hash"], item.dto["authDigest"] = _display(txid), _display(auth)
+        elif item.v6 is not None:
+            txid = bytes.fromhex(zip229_reference.txid_tree(item.v6)["digest"])
+            auth = bytes.fromhex(zip229_reference.authorization_tree(item.v6)["digest"])
             item.dto["hash"], item.dto["authDigest"] = _display(txid), _display(auth)
         else:
             txid, auth = _sha256d(source[item.start:item.stop]), PRE_V5_AUTHORIZATION_LEAF
@@ -624,6 +747,8 @@ def trace_from_events(events: list[Json]) -> list[Json]:
             request_fields["personalization"] = event["personalization"]
         if event["algorithm"] == "blake2b256":
             request_fields["occurrence"] = event["occurrence"]
+            if "version" in event:
+                request_fields["version"] = event["version"]
         trace[-1]["requests"].append(request_fields)
         trace[-1]["replies"].append({**request_fields, "digest": event["digest"]})
     for batch in trace:

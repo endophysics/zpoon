@@ -50,8 +50,10 @@ class MixedBlockRunnerControls(unittest.TestCase):
         wrapper, = [Path(arg) for arg in command[1:] if arg.endswith(".provider.sh")]
         _, _, _, primitive, job, stage, occurrence, fault = shlex.split(wrapper.read_text().splitlines()[1])
         trace = candidate["trace"]
-        at, = [i for i, batch in enumerate(trace) if batch["requests"][0]["stage"] == stage
-               and batch["requests"][0].get("occurrence") == (None if occurrence == "-" else int(occurrence))]
+        target = None if occurrence == "-" else int(occurrence)
+        at = next(i for i, batch in enumerate(trace) if any(
+            request["stage"] == stage and request.get("occurrence") == target
+            for request in batch["requests"]))
         poisoned = StringIO()
         true_reply = SimpleNamespace(stdout=json.dumps(trace[at]["replies"]).encode())
         with patch.object(sys, "stdin", SimpleNamespace(buffer=BytesIO(json.dumps(trace[at]["requests"]).encode()))), \
@@ -60,7 +62,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
         trace[at]["replies"] = json.loads(poisoned.getvalue())
         algorithm = "sha" if occurrence == "-" else "blake"
         if fault == "false-digest":
-            root = "transactionRoot" if algorithm == "sha" else "authorizationRoot"
+            root = "authorizationRoot" if stage == "blockAuthParent" else "transactionRoot"
             candidate[root] = "00" * 32
         else:
             code = {"missing": "cardinality", "width": "width"}.get(fault, "echo")
@@ -73,6 +75,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
         executable = Path(sys.executable)
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
         args.update(mixed_native=executable, inputs=None, partial_qualification=PartialQualification())
+        args.update({f"{era}_observation": executable for era in ("nu5", "nu6", "nu63", "nu7")})
 
         def process(root, directory, label, command, launches, *, timeout, stdin):
             requests = gate._read_frames(stdin, label)
@@ -96,7 +99,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
                 elif label != "mixed-staged":
                     cls._transport_frames(rows, command)
             if wrong_ordinal and label == "mixed-staged":
-                next(row for row in rows if row["request"]["id"] == "mixed-v6-refusal")["ordinal"] = 0
+                next(row for row in rows if row["request"]["id"] == "mixed-v6-ironwood-dto-refusal")["ordinal"] = 0
             stdout, stderr = (directory / f"{label}.{stream}.log" for stream in ("stdout", "stderr"))
             with stdout.open("x") as out:
                 for row in rows:
@@ -113,6 +116,9 @@ class MixedBlockRunnerControls(unittest.TestCase):
 
         context = SimpleNamespace(cases=[{"id": label} for label in sorted(gate.CONTEXT_CASES)],
                                   families={"mixed-block-policy": 1, "mixed-block-admission": 1,
+                                            "mixed-block-v6-context": 1, "mixed-block-v6-zebra": 1,
+                                            "mixed-block-v6-controls": 1, "mixed-block-v6-continuation": 1,
+                                            "mixed-block-v6-continuation-reset-control": 1,
                                             "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1},
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
@@ -120,6 +126,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
         with ExitStack() as stack:
             for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
                                         (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
+                                        (gate, "_require_v6_contexts", lambda *_: None),
+                                        (gate, "_exercise_v6_header_bypass", lambda *_: None),
                                         (mixed_block_mutations, "run", lambda *_: (mutations, [])),
                                         (fixtures, "cases", lambda: originals if originals is not None else cls.originals),
                                         (fixtures, "native_overlap_cases", lambda _: cls.native)):
@@ -135,12 +143,17 @@ class MixedBlockRunnerControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             counts, cases, _ = self.campaign(Path(work))
         by_id = {row["id"]: row for row in cases}
-        self.assertEqual(counts["mixed-block-transport"], 12)
-        self.assertEqual(counts["mixed-block-observation-poisons"], 11)
+        self.assertEqual(counts["mixed-block-transport"], 20)
+        self.assertEqual(counts["mixed-block-observation-poisons"], 14)
         self.assertEqual(counts["mixed-block-omission-controls"], 1)
         self.assertEqual(by_id["mixed-sha-missing"]["target"]["stage"], "transactions:second")
         self.assertEqual(by_id["mixed-blake-width"]["target"]["occurrence"], 0)
         self.assertEqual(by_id["mixed-sha-false-digest"]["kind"], "independent-comparison")
+        echo = by_id["mixed-zip229-v5-echo"]
+        self.assertEqual(echo["kind"], "checked-association")
+        self.assertEqual({key: echo["target"][key] for key in ("stage", "occurrence", "version")},
+                         {"stage": "v5Header", "occurrence": 3, "version": 6})
+        self.assertEqual(by_id["mixed-zip229-false-digest"]["kind"], "independent-comparison")
 
     def test_runner_rejects_missing_or_count_preserving_transport_launches(self):
         real, dispatch = gate._exercise_transport, gate._dispatch
@@ -148,9 +161,10 @@ class MixedBlockRunnerControls(unittest.TestCase):
         first = "mixed-sha-missing"
         for selected, copies, missing in ((set(), 0, "mixed-blake-duplicate"),
                                           ({first}, 1, "mixed-blake-duplicate"),
-                                          ({first}, 12, "mixed-blake-duplicate"),
+                                          ({first}, len(ids), "mixed-blake-duplicate"),
                                           (ids - {"mixed-sha-width"}, 1, "mixed-sha-width"),
-                                          (ids - {"mixed-blake-width"}, 1, "mixed-blake-width")):
+                                          (ids - {"mixed-blake-width"}, 1, "mixed-blake-width"),
+                                          (ids - {"mixed-zip229-v5-echo"}, 1, "mixed-zip229-v5-echo")):
             def selective(root, out, label, *args):
                 if label in selected:
                     dispatch(root, out, label, *args)
@@ -159,13 +173,13 @@ class MixedBlockRunnerControls(unittest.TestCase):
                 start = len(launches)
                 with patch.object(gate, "_dispatch", selective):
                     real(root, out, command, rows, launches, artifacts)
-                if copies == 12:
+                if copies == len(ids):
                     launches[start:] = launches[start:] * copies
 
             with self.subTest(selected=len(selected), copies=copies, missing=missing), tempfile.TemporaryDirectory() as work, \
                  patch.object(gate, "_exercise_transport", altered), self.assertRaisesRegex(
                      QualificationError, r"mixed-block transport executions differ: missing=.*" + missing
-                     + (r".*duplicate=.*mixed-sha-missing" if copies == 12 else "")):
+                     + (r".*duplicate=.*mixed-sha-missing" if copies == len(ids) else "")):
                 self.campaign(Path(work))
 
     def test_runner_rejects_a_summary_or_stale_transcript_in_place_of_launch(self):
@@ -213,7 +227,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
     def test_runner_rejects_early_site_and_count_preserving_negative_substitutions(self):
         for name, change, reason in (
                 ("mixed-late-malformed-refusal", "header-only", "original bytes do not refuse at the reviewed occurrence"),
-                ("mixed-v6-refusal", "first", "valid prefix differs|failing ordinal differs"),
+                ("mixed-v6-malformed-refusal", "first",
+                 "valid prefix differs|failing ordinal differs|original bytes do not refuse at the reviewed occurrence"),
                 ("mixed-v5-dto-refusal", "first", "valid prefix differs|failing ordinal differs"),
                 ("mixed-v5-dto-refusal", "duplicate", "failed field or classification differs")):
             cases = deepcopy(self.originals)
@@ -233,8 +248,49 @@ class MixedBlockRunnerControls(unittest.TestCase):
 
     def test_runner_rejects_the_right_refusal_at_the_wrong_occurrence(self):
         with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(
-                QualificationError, r"mixed-v6-refusal\.ordinal: JSON value differs"):
+                QualificationError, r"mixed-v6-ironwood-dto-refusal\.ordinal: JSON value differs"):
             self.campaign(Path(work), wrong_ordinal=True)
+
+    def test_count_preserving_v5_only_inputs_cannot_replace_multi_v6(self):
+        cases = deepcopy(self.originals)
+        victim = next(i for i, case in enumerate(cases) if case["id"] == "mixed-legacy-v5-v6")
+        donor = self.rows["mixed-count-1-v5"]
+        old = cases[victim]
+        cases[victim] = {**old, "rawSha256": donor["block"]["rawSha256"], "expected": {"formats": ["v5"]},
+                         "request": {**donor["request"], "id": old["id"], "job": old["request"]["job"]}}
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(
+                QualificationError, "mixed V5/V6 structural formats changed"):
+            self.campaign(Path(work), originals=cases)
+
+    def test_genuine_scope_requires_bound_completion_and_nu7(self):
+        all_cases = [{"id": name, "scope": "completion", "status": "ok"} for name in gate.V6_COMPLETIONS]
+        label = "configured-regtest-nu63-h420-v6-ironwood"
+        executable = Path(sys.executable).resolve()
+        command = [str(executable)] * 3
+        header_probe = {**deepcopy(self.rows["mixed-count-1-v6"]), "scope": "header-component"}
+        header_probe["request"]["id"] = label
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            for altered, reason in (([case for case in all_cases if "nu7" not in case["id"]], "NU7 completion"),
+                                    (all_cases, "missing or duplicate genuine execution")):
+                with self.assertRaisesRegex(QualificationError, reason):
+                    gate._require_v6_contexts(output, altered, [], command, executable)
+            stdout = output / f"{label}.stdout.log"
+            stdout.write_text(json.dumps(header_probe) + "\n")
+            launch = {"label": label, "command": command + ["prefix", "2", "finalize"],
+                      "exitCode": 0, "timedOut": False, "stdout": identity(stdout)}
+            with self.assertRaisesRegex(QualificationError, "actual invocation did not install"):
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+            launch["command"] = command + ["prefix", "2"]
+            with self.assertRaisesRegex(QualificationError, "wrong genuine execution scope"):
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+            launch["command"] = [str(output / "unselected-worker"), *command[1:], "prefix", "2", "finalize"]
+            with self.assertRaisesRegex(QualificationError, "wrong genuine execution scope or executable"):
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+            launch["command"] = command + ["prefix", "2", "finalize"]
+            stdout.write_text(json.dumps(header_probe) + " \n")
+            with self.assertRaisesRegex(QualificationError, "genuine stdout identity changed"):
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
 
 
 if __name__ == "__main__":

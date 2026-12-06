@@ -1,4 +1,5 @@
 import Zcash.Runtime.Historical.Frames
+import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.SignatureDigest.Blake2b
@@ -97,8 +98,7 @@ private def wireFailure : DecodeError → Failure
   | .invalidCursor => ("source", "interval")
   | .resourceRefused => ("resource", "framing-count")
 
-private def unsupportedFailure (envelope : Zcash.Transaction.Envelope.Value) : Failure :=
-  ("source", if envelope.version.overwintered && envelope.version.raw == 6 then "unsupported-v6" else "unsupported-version")
+private def unsupportedFailure : Failure := ("source", "unsupported-version")
 
 private def envelopeFailure : Zcash.Transaction.Envelope.Error → Failure
   | .version error | .group error => wireFailure error
@@ -106,43 +106,41 @@ private def envelopeFailure : Zcash.Transaction.Envelope.Error → Failure
 
 private def v1Failure : Zcash.Transaction.V1.Error → Failure
   | .malformed error => wireFailure error
-  | .unsupportedVersion word =>
-      ("source", if word.overwintered && word.raw == 6 then "unsupported-v6" else "unsupported-version")
+  | .unsupportedVersion _ => unsupportedFailure
   | .resourceRefused => ("resource", "transaction-count")
 
 private def effectiveV2Failure : Zcash.Transaction.EffectiveV2.Error → Failure
   | .malformed error => wireFailure error
-  | .unsupportedVersion word =>
-      ("source", if word.overwintered && word.raw == 6 then "unsupported-v6" else "unsupported-version")
+  | .unsupportedVersion _ => unsupportedFailure
   | .resourceRefused => ("resource", "transaction-count")
 
 private def v3Failure : Zcash.Transaction.V3.Error → Failure
   | .envelope error => envelopeFailure error
-  | .unsupported envelope => unsupportedFailure envelope
+  | .unsupported _ => unsupportedFailure
   | .malformed error => wireFailure error
   | .resourceRefused => ("resource", "transaction-count")
 
 private def v4Failure : Zcash.Transaction.V4.Error → Failure
   | .envelope error => envelopeFailure error
-  | .unsupported envelope => unsupportedFailure envelope
+  | .unsupported _ => unsupportedFailure
   | .malformed error => wireFailure error
   | .resourceRefused => ("resource", "transaction-count")
 
 private def v5Failure : Zcash.Transaction.V5.Error → Failure
   | .envelope error => envelopeFailure error
-  | .unsupported envelope => unsupportedFailure envelope
+  | .unsupported _ => unsupportedFailure
   | .malformed error => wireFailure error
   | .resourceRefused => ("resource", "transaction-count")
 
 private def v6Failure : Zcash.Transaction.V6.Error → Failure
   | .envelope error => envelopeFailure error
-  | .unsupported envelope => unsupportedFailure envelope
+  | .unsupported _ => unsupportedFailure
   | .malformed error => wireFailure error
   | .resourceRefused => ("resource", "transaction-count")
 
 private def transactionFailure : Zcash.Transaction.Supported.Error → Failure
   | .envelope error => envelopeFailure error
-  | .unsupported envelope => unsupportedFailure envelope
+  | .unsupported _ => unsupportedFailure
   | .v1 error => v1Failure error
   | .effectiveV2 error => effectiveV2Failure error
   | .v3 error => v3Failure error
@@ -158,13 +156,19 @@ private def v5AdmissionFailure : Zcash.Validation.Historical.V5ComputedProjectio
   | .dtoAdmission .saplingAnchor => ("dto", "sapling-spends-without-anchor")
   | .notV5 => ("source", "unsupported-version")
 
+private def v6AdmissionFailure : V6Projection.GuardError → Failure
+  | .outputsBounded => ("resource", "output-ordinal")
+  | .saplingAnchor => ("dto", "sapling-spends-without-anchor")
+  | .orchardFlags => ("dto", "orchard-flags")
+  | .ironwoodFlags => ("dto", "ironwood-flags")
+
 private def projectionFailure : MixedBlockProjection.Error → Refusal
   | .wire (.malformed error) => plain (wireFailure error)
   | .wire .resourceRefused => plain ("resource", "framing-count")
   | .wire (.transaction ordinal error) => attributed ordinal (transactionFailure error)
   | .outputOrdinalRange ordinal => attributed ordinal ("resource", "output-ordinal")
   | .v5Admission ordinal error => attributed ordinal (v5AdmissionFailure error)
-  | .unsupportedV6 ordinal => attributed ordinal ("capability", "unsupported-v6")
+  | .v6Admission ordinal error => attributed ordinal (v6AdmissionFailure error)
 
 private def shaFailure : Zcash.Primitives.Sha256.Batch.Error → Failure
   | .inputLimit => ("resource", "sha-message")
@@ -195,11 +199,12 @@ private def stagedFailure : MixedBlockCommitments.Staged.Error → Refusal
   | .commitment error => commitmentFailure error
   | .rawLimit => plain ("resource", "raw-limit")
   | .v5Resource _ => plain ("resource", "v5-digest-message")
+  | .v6Resource ordinal => attributed ordinal ("resource", "v6-digest-message")
   | .sha error | .transactionMerkle (.sha error) => plain (shaFailure error)
   | .transactionMerkle .levelLimit => plain ("resource", "transaction-level")
   | .authorization error => plain (authFailure error)
-  | .v5 (.batch error) => plain (blakeFailure error)
-  | .v5 .schedule | .schedule => plain ("operational", "schedule")
+  | .v5 (.batch error) | .v6 (.batch error) => plain (blakeFailure error)
+  | .v5 .schedule | .v6 .schedule | .schedule => plain ("operational", "schedule")
 
 private def validationFailure : MixedBlockValidation.Error → Refusal
   | .commitments error => commitmentFailure error
@@ -217,6 +222,11 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .combinedReceipt => plain ("complete", "combined-receipt")
   | .completion .commitment => plain ("complete", "legacy-header-commitment")
   | .completion _ => plain ("complete", "historical-receipts")
+  | .history .receiptDisagreement => plain ("history", "receipt-disagreement")
+  | .history (.history .rootMismatch) => plain ("history", "parent-root")
+  | .history _ => plain ("history", "checked-finalization")
+  | .historyTransport (.reply error) => plain (blakeFailure error)
+  | .historyTransport _ => plain ("history", "primitive-transport")
 
 private def hashJson (hash : Hash32) : Json := .str hash.displayHex
 private def optionalHash (hash : Option Hash32) : Json := hash.map hashJson |>.getD .null
@@ -255,6 +265,18 @@ private def stateJson (state : State) : Json := Json.mkObj [
   ("historyRoot", optionalHash (state.history.map (·.root))),
   ("historyBranch", toJson (state.history.map (·.branchId))), ("historyLeaves", toJson (state.history.map (·.leafCount)))]
 
+private def snapshotJson (state : State) : IO Json := do
+  let mut cursor := Protocol.snapshotCursor state
+  let mut frames := #[]
+  while true do
+    let some (frame, next) := Protocol.nextSnapshotFrame cursor | break
+    frames := frames.push frame
+    cursor := next
+  return .arr frames
+
+private def nextFields (after : State) : IO (List (String × Json)) := do
+  return [("next", stateJson after), ("nextSnapshot", ← snapshotJson after)]
+
 private def headerRule : HeaderRoot → String
   | .unchecked => "unchecked"
   | .sapling => "sapling"
@@ -262,15 +284,20 @@ private def headerRule : HeaderRoot → String
   | .parentHistory => "parent-history"
   | .historyAndAuthorization => "history-and-authorization"
 
+private structure CompletionContext where
+  backend : History.Backend
+  receipts : List Zcash.Primitives.Historical.Receipt
+  trace : IO.Ref (Array Json)
+
 private structure Context where
   state : State
   receivedAt : Nat
-  -- A component observation cannot finalize or publish a successor.
-  receipts : Option (List Zcash.Primitives.Historical.Receipt)
+  -- A component observation has neither a receipt plan nor an installation result.
+  completion : Option CompletionContext
   withoutHistory : Bool := false
 
 private def effectiveState (context : Context) (request : Request) : Except Failure State :=
-  match context.receipts, request.parentRoot with
+  match context.completion, request.parentRoot with
   | some _, some _ => .error ("protocol", "supplied-context-parent")
   | _, some root => .ok { context.state with history := context.state.history.map (fun history => { history with root }) }
   | _, none => .ok <| if context.withoutHistory then { context.state with history := none } else context.state
@@ -280,6 +307,13 @@ private def policyFields (state : State) : List (String × Json) :=
   | .error _ => []
   | .ok selected => [("headerRule", toJson (headerRule selected.headerRoot)),
       ("historyReset", toJson selected.history.reset), ("branch", toJson selected.history.branch)]
+
+private def finish (backend : History.Backend) (rounds : IO.Ref (Array Json))
+    (blake : List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
+    (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt) :
+    Transport MixedBlockValidation.Accepted := do
+  let historyCall := fun call request => ExceptT.mk (Except.ok <$> backend.exchange rounds call request)
+  (← MixedBlockValidation.finishM blake historyCall job scope receipts) |>.mapError validationFailure |> liftRefusal
 
 private def runRequest (sha blake : String) (trace : IO.Ref (List Json)) (context : Option Context)
     (request : Request) : Transport (List (String × Json)) := do
@@ -299,16 +333,17 @@ private def runRequest (sha blake : String) (trace : IO.Ref (List Json)) (contex
       let state ← liftResult (effectiveState context request)
       let scope ← (← MixedBlockValidation.prepareExactM shaCall blakeCall request.job state request.cursor context.receivedAt)
         |>.mapError validationFailure |> liftRefusal
-      match context.receipts with
+      match context.completion with
       | none =>
           let checked ← (← MixedBlockValidation.checkHeaderM blakeCall request.job scope) |>.mapError validationFailure |> liftRefusal
           return resultFields scope.commitments checked.combined
-      | some receipts =>
-          let accepted ← (← MixedBlockValidation.finishM blakeCall request.job scope receipts) |>.mapError validationFailure |> liftRefusal
-          return [("next", stateJson accepted.after)] ++ resultFields scope.commitments accepted.checked.combined
+      | some completion =>
+          let accepted ← finish completion.backend completion.trace blakeCall request.job scope completion.receipts
+          return (← nextFields accepted.after) ++ resultFields accepted.commitments accepted.checked.combined
 
 private def evaluate (sha blake : String) (context : Option Context) (request : Json) : IO Json := do
   let trace ← IO.mkRef []
+  if let some completion := context.bind (·.completion) then completion.trace.set #[]
   let decoded := decode request
   let result ← match decoded with
     | .error failure => pure (.error (plain failure))
@@ -319,15 +354,22 @@ private def evaluate (sha blake : String) (context : Option Context) (request : 
         | .ok effective =>
             [("restored", stateJson context.state), ("effective", stateJson effective),
               ("before", stateJson effective),
-              ("scope", toJson (if context.receipts.isSome then "completion" else "header-component"))] ++
+              ("scope", toJson (if context.completion.isSome then "completion" else "header-component"))] ++
               policyFields effective
         | .error _ => [("restored", stateJson context.state),
-          ("scope", toJson (if context.receipts.isSome then "completion" else "header-component"))]
+          ("scope", toJson (if context.completion.isSome then "completion" else "header-component"))]
     | some context, .error _ => [("restored", stateJson context.state),
-      ("scope", toJson (if context.receipts.isSome then "completion" else "header-component"))]
+      ("scope", toJson (if context.completion.isSome then "completion" else "header-component"))]
     | none, _ => []
+  let completionFields ← match context with
+    | some context =>
+      match context.completion with
+      | some completion =>
+        pure [("beforeSnapshot", ← snapshotJson context.state), ("historyTrace", .arr (← completion.trace.get))]
+      | none => pure []
+    | none => pure []
   return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson (← trace.get).reverse)] ++
-    contextFields ++ match result with
+    contextFields ++ completionFields ++ match result with
     | .ok fields => ("status", toJson "ok") :: fields
     | .error refusal =>
         let (kind, code) := refusal.failure
@@ -353,10 +395,9 @@ private def ioResult (result : Except String α) : IO α :=
   | .ok value => pure value
   | .error reason => throw (IO.userError reason)
 
-/-- The qualification context is restored by feeding accepted original prefix
-frames to the unchanged worker. No snapshot-import or arbitrary-state decoder
-is added to the historical worker. -/
-private def loadParent (path : System.FilePath) : IO State := IO.FS.withFile path .read fun handle => do
+/-- Restore the actual parent by replaying the retained protocol with the
+normal checked worker. No state or root snapshot is imported. -/
+private def loadParent (history : History.Backend) (path : System.FilePath) : IO State := IO.FS.withFile path .read fun handle => do
   let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle handle) Protocol.maxFrameBytes
   let mut worker : Worker := .cold
   for _ in [:1024] do
@@ -364,7 +405,7 @@ private def loadParent (path : System.FilePath) : IO State := IO.FS.withFile pat
       | match worker with
         | .ready state none => return state
         | _ => throw (IO.userError "prefix does not end at an accepted parent")
-    let (next, output) := Protocol.processLine worker line
+    let (next, output) ← Protocol.processLineWith (History.finalize history) worker line
     let .single frame := output | throw (IO.userError "non-transition frame in parent prefix")
     match worker, next, (frame.getObjValAs? String "outcome").toOption with
     | .cold, .ready _ none, some "initialized"
@@ -437,41 +478,41 @@ private def completionContextFields (state : State) : List (String × Json) :=
   [("restored", stateJson state), ("effective", stateJson state), ("before", stateJson state),
     ("scope", toJson "completion")] ++ policyFields state
 
-private def sessionStep (sha blake : String) (trace : IO.Ref (List Json)) (state : State)
+private def sessionStep (sha blake : String) (history : History.Backend) (trace : IO.Ref (List Json))
+    (rounds : IO.Ref (Array Json)) (state : State)
     (receivedAt : Nat) (receipts : List Zcash.Primitives.Historical.Receipt)
-    (request : Request) : Transport (MixedBlockValidation.Prepared × MixedBlockValidation.Accepted) := do
+    (request : Request) : Transport MixedBlockValidation.Accepted := do
   let shaCall := shaExchange sha trace
   let blakeCall := blakeExchange blake trace
   let scope ← (← MixedBlockValidation.prepareExactM shaCall blakeCall request.job state request.cursor receivedAt)
     |>.mapError validationFailure |> liftRefusal
-  let accepted ← (← MixedBlockValidation.finishM blakeCall request.job scope receipts)
-    |>.mapError validationFailure |> liftRefusal
-  pure (scope, accepted)
+  finish history rounds blakeCall request.job scope receipts
 
-private def sessionRefusal (request : Json) (trace : List Json) (state : State)
-    (equality : List (String × Json)) (refusal : Refusal) : Json :=
+private def sessionRefusal (request : Json) (trace : List Json) (rounds : Array Json) (state : State)
+    (equality : List (String × Json)) (refusal : Refusal) : IO Json := do
   let (kind, code) := refusal.failure
-  Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace)] ++
+  return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace),
+    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds)] ++
     completionContextFields state ++ [("status", toJson "refused"), ("kind", toJson kind), ("code", toJson code),
       ("stateEquality", Json.mkObj equality)] ++
       match refusal.ordinal with
       | none => []
       | some ordinal => [("ordinal", toJson ordinal)]
 
-private def sessionSuccess (request : Json) (trace : List Json) (state : State)
-    (scope : MixedBlockValidation.Prepared) (accepted : MixedBlockValidation.Accepted)
-    (equality : List (String × Json)) : Json :=
-  Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace)] ++
-    completionContextFields state ++ [("status", toJson "ok"), ("next", stateJson accepted.after),
-      ("stateEquality", Json.mkObj equality)] ++
-    resultFields scope.commitments accepted.checked.combined
+private def sessionSuccess (request : Json) (trace : List Json) (rounds : Array Json) (state : State)
+    (accepted : MixedBlockValidation.Accepted)
+    (equality : List (String × Json)) : IO Json := do
+  return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace),
+    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds)] ++
+    completionContextFields state ++ [("status", toJson "ok"), ("stateEquality", Json.mkObj equality)] ++
+    (← nextFields accepted.after) ++ resultFields accepted.commitments accepted.checked.combined
 
-private def readSessionRequest (reader : Frames.Reader) (expected : String) : IO (Json × Request) := do
+private def readSessionRequest (reader : Frames.Reader) : IO (Json × Request) := do
   let some line ← ioResult (← reader.readFrame) | throw (IO.userError "continuation request is missing")
   let request := (Json.parse line).toOption.getD .null
   let decoded ← ioResult <| (decode request).mapError fun (_, code) => code
-  if decoded.id != expected || decoded.parentRoot.isSome then
-    throw (IO.userError "continuation request identity or parent context differs")
+  if decoded.parentRoot.isSome then
+    throw (IO.userError "continuation cannot import a parent root")
   pure (request, decoded)
 
 private def writeSessionResponse (output : IO.FS.Stream) (response : Json) : IO Unit := do
@@ -484,83 +525,103 @@ private def requireSessionEnd (reader : Frames.Reader) : IO Unit := do
   | .ok (some _) => throw (IO.userError "continuation has an unexpected request")
   | .error reason => throw (IO.userError reason)
 
-private def serveContinuation (sha blake : String) (initial : State) (h34Received : Nat)
-    (poisoned healthy : List Zcash.Primitives.Historical.Receipt) (h35Received : Nat)
-    (h35Receipts : List Zcash.Primitives.Historical.Receipt) (resetAfterHealthy : Bool) : IO Unit := do
+private def serveContinuation (sha blake : String) (history : History.Backend) (initial : State) (received : Nat)
+    (poisoned healthy : List Zcash.Primitives.Historical.Receipt) (nextReceived : Nat)
+    (nextReceipts : List Zcash.Primitives.Historical.Receipt) (resetAfterHealthy : Bool) : IO Unit := do
   let reader ← Frames.Reader.ofStream (← IO.getStdin) maxLineBytes
   let output ← IO.getStdout
   let retained ← IO.mkRef initial
-  let (poisonJson, poisonRequest) ← readSessionRequest reader "mixed-block-native-combined-receipt-poison"
+  let (poisonJson, poisonRequest) ← readSessionRequest reader
   let poisonTrace ← IO.mkRef []
+  let rounds ← IO.mkRef #[]
   let poisonBefore ← retained.get
-  let poisonResult ← (sessionStep sha blake poisonTrace poisonBefore h34Received poisoned poisonRequest).run
+  let poisonResult ← (sessionStep sha blake history poisonTrace rounds poisonBefore received poisoned poisonRequest).run
   let poisonAfter ← retained.get
   let poisonEquality := [("scheme", toJson "State.fields"),
     ("initialRetained", toJson (sameStateFields initial poisonAfter))]
   match poisonResult with
   | .error refusal =>
-      writeSessionResponse output (sessionRefusal poisonJson (← poisonTrace.get).reverse poisonBefore poisonEquality refusal)
-  | .ok (scope, accepted) =>
-      writeSessionResponse output (sessionSuccess poisonJson (← poisonTrace.get).reverse poisonBefore scope accepted poisonEquality)
+      writeSessionResponse output (← sessionRefusal poisonJson (← poisonTrace.get).reverse (← rounds.get)
+        poisonBefore poisonEquality refusal)
+  | .ok accepted =>
+      writeSessionResponse output (← sessionSuccess poisonJson (← poisonTrace.get).reverse (← rounds.get)
+        poisonBefore accepted poisonEquality)
       throw (IO.userError "poisoned completion was accepted")
-  let (healthyJson, healthyRequest) ← readSessionRequest reader "mixed-block-native-combined-receipt-healthy"
+  let (healthyJson, healthyRequest) ← readSessionRequest reader
   if poisonRequest.cursor != healthyRequest.cursor then
     throw (IO.userError "healthy continuation does not repeat the poisoned source")
+  if healthyRequest.id = poisonRequest.id || healthyRequest.job = poisonRequest.job then
+    throw (IO.userError "healthy continuation repeats the poisoned invocation")
   let healthyTrace ← IO.mkRef []
+  rounds.set #[]
   let healthyBefore ← retained.get
-  let healthyResult ← (sessionStep sha blake healthyTrace healthyBefore h34Received healthy healthyRequest).run
+  let healthyResult ← (sessionStep sha blake history healthyTrace rounds healthyBefore received healthy healthyRequest).run
   let healthyEquality (after : State) := [("scheme", toJson "State.fields"),
     ("initialRetained", toJson (sameStateFields initial healthyBefore)),
     ("installed", toJson (!(sameStateFields healthyBefore after)))]
-  let (healthyScope, healthyAccepted) ← match healthyResult with
+  let healthyAccepted ← match healthyResult with
     | .error refusal =>
-        writeSessionResponse output (sessionRefusal healthyJson (← healthyTrace.get).reverse healthyBefore
+        writeSessionResponse output (← sessionRefusal healthyJson (← healthyTrace.get).reverse (← rounds.get) healthyBefore
           [("scheme", toJson "State.fields"), ("initialRetained", toJson (sameStateFields initial healthyBefore))] refusal)
         throw (IO.userError "healthy continuation was refused")
     | .ok accepted => pure accepted
   retained.set healthyAccepted.after
-  writeSessionResponse output (sessionSuccess healthyJson (← healthyTrace.get).reverse healthyBefore healthyScope healthyAccepted
-    (healthyEquality healthyAccepted.after))
+  writeSessionResponse output (← sessionSuccess healthyJson (← healthyTrace.get).reverse (← rounds.get)
+    healthyBefore healthyAccepted (healthyEquality healthyAccepted.after))
   if resetAfterHealthy then retained.set initial
-  let (followupJson, followupRequest) ← readSessionRequest reader "mixed-block-native-combined-receipt-followup"
+  let (followupJson, followupRequest) ← readSessionRequest reader
+  if followupRequest.id = poisonRequest.id || followupRequest.id = healthyRequest.id ||
+      followupRequest.job = poisonRequest.job || followupRequest.job = healthyRequest.job then
+    throw (IO.userError "followup repeats a prior invocation")
   let followupTrace ← IO.mkRef []
+  rounds.set #[]
   let followupBefore ← retained.get
-  let followupResult ← (sessionStep sha blake followupTrace followupBefore h35Received h35Receipts followupRequest).run
+  let followupResult ← (sessionStep sha blake history followupTrace rounds followupBefore nextReceived nextReceipts followupRequest).run
   let resetApplied := resetAfterHealthy && sameStateFields initial followupBefore
   match followupResult with
   | .error refusal =>
-      writeSessionResponse output (sessionRefusal followupJson (← followupTrace.get).reverse followupBefore
+      writeSessionResponse output (← sessionRefusal followupJson (← followupTrace.get).reverse (← rounds.get) followupBefore
         [("scheme", toJson "State.fields"), ("consumedInstalled", toJson false),
           ("resetAfterHealthy", toJson resetApplied)] refusal)
       if resetAfterHealthy then requireSessionEnd reader
       else throw (IO.userError "followup continuation was refused")
-  | .ok (followupScope, followupAccepted) =>
-      let consumed := sameStateFields healthyAccepted.after followupScope.prepared.before &&
+  | .ok followupAccepted =>
+      let consumed := sameStateFields healthyAccepted.after followupAccepted.prepared.before &&
         sameStateFields healthyAccepted.after followupBefore
       retained.set followupAccepted.after
-      writeSessionResponse output (sessionSuccess followupJson (← followupTrace.get).reverse followupBefore followupScope followupAccepted
+      writeSessionResponse output (← sessionSuccess followupJson (← followupTrace.get).reverse (← rounds.get)
+        followupBefore followupAccepted
         [("scheme", toJson "State.fields"), ("consumedInstalled", toJson consumed),
           ("installed", toJson (!(sameStateFields followupBefore followupAccepted.after)))])
       requireSessionEnd reader
 
+private def usage : IO UInt32 := do
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [FINALIZE_FRAME | --without-history] | --continuation PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE]"
+  return 2
+
 def run (args : List String) : IO UInt32 := do
   match args with
   | [sha, blake] => serve sha blake none
-  | [sha, blake, prefixPath, received] =>
-      serve sha blake (some ⟨← loadParent prefixPath, ← receivedTime received, none, false⟩)
-  | [sha, blake, prefixPath, received, "--without-history"] =>
-      serve sha blake (some ⟨← loadParent prefixPath, ← receivedTime received, none, true⟩)
-  | [sha, blake, prefixPath, received, finalize] =>
-      serve sha blake (some ⟨← loadParent prefixPath, ← receivedTime received, some (← loadReceipts finalize), false⟩)
-  | [sha, blake, "--continuation-reset-after-healthy", prefixPath, h34Received, poisoned, healthy, h35Received, h35] =>
-      serveContinuation sha blake (← loadParent prefixPath) (← receivedTime h34Received)
-        (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime h35Received) (← loadReceipts h35) true
-  | [sha, blake, "--continuation", prefixPath, h34Received, poisoned, healthy, h35Received, h35] =>
-      serveContinuation sha blake (← loadParent prefixPath) (← receivedTime h34Received)
-        (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime h35Received) (← loadReceipts h35) false
-  | _ =>
-      IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [FINALIZE_FRAME | --without-history] | --continuation PREFIX H34_TIME POISON_FINALIZE H34_FINALIZE H35_TIME H35_FINALIZE]"
-      return 2
+  | sha :: blake :: options =>
+    let history ← History.Backend.create blake
+    try
+      match options with
+      | [prefixPath, received] =>
+          serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, none, false⟩)
+      | [prefixPath, received, "--without-history"] =>
+          serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, none, true⟩)
+      | [prefixPath, received, finalize] =>
+          let completion : CompletionContext := ⟨history, ← loadReceipts finalize, ← IO.mkRef #[]⟩
+          serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, some completion, false⟩)
+      | [mode, prefixPath, received, poisoned, healthy, nextReceived, next] =>
+          if mode != "--continuation" && mode != "--continuation-reset-after-healthy" then return ← usage
+          serveContinuation sha blake history (← loadParent history prefixPath) (← receivedTime received)
+            (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime nextReceived)
+            (← loadReceipts next) (mode == "--continuation-reset-after-healthy")
+      | _ => return ← usage
+    finally
+      history.stop
+  | _ => return ← usage
   return 0
 
 end Zcash.Runtime.Historical.MixedBlockProbe

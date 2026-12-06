@@ -12,6 +12,7 @@ inductive Error where
   | rejected (reason : RejectReason)
   | history (error : Zcash.Commitments.History.Error)
   | receiptDisagreement
+  | combinedReceipt
   | nativeHistoryFailure
   | nativeHistoryShape
   | constructedHistoryShape
@@ -114,13 +115,14 @@ def install (prepared : Prepared) (completed : Completion)
     (acceptPrepared prepared installation).mapError .rejected
   else .error .receiptDisagreement
 
-/-- Two serial phases. Decode/reconstruct the retained cache under its own
-branch before making any candidate-epoch requests. The header comparison
-reads the retained parent, even when the candidate starts a new epoch. -/
-def prepareFinalization (prepared : Prepared) (receipts : List Receipt) :
-    Except Error (Plan (Plan (Except Error State))) := do
+/-- Bind the receipt fold and both history phases to the same candidate. A
+source-bound header consumer can require its computed combined value before
+either history phase, without supplying pool roots or folding receipts again. -/
+def planFinalization (prepared : Prepared) (receipts : List Receipt) (requiredCombined : Option Hash32) :
+    Except Error (Completion × Plan (Plan (Except Error State))) := do
   let selected ← selectWindows prepared
   let completed ← readCompletion prepared receipts
+  require (requiredCombined.all fun expected => completed.blockCommitment == some expected) .combinedReceipt
   require (expectedCommitment prepared completed.sapling.root completed.blockCommitment)
     (match prepared.effective.headerRoot, prepared.before.history with
      | .parentHistory, none | .historyAndAuthorization, none => .history .branch
@@ -130,11 +132,18 @@ def prepareFinalization (prepared : Prepared) (receipts : List Receipt) :
     | reason => .rejected reason
   let old ← retainedPlan prepared.before selected.retained
   let candidate ← candidateLeaf prepared completed selected.next
-  pure (do
+  pure (completed, do
     let retained ← old
     pure (do
       let built ← nextPlan (prepared.before.height + 1) retained candidate
       pure (install prepared completed built)))
+
+/-- Reconstruct the retained cache under its own branch before starting the
+candidate phase. The ordinary worker has no separate computed header value. -/
+def prepareFinalization (prepared : Prepared) (receipts : List Receipt) :
+    Except Error (Plan (Plan (Except Error State))) := do
+  let (_, parent) ← planFinalization prepared receipts none
+  pure parent
 
 /-- Checked pure entry point for a `Prepared` produced by `prepareBlock`.
 The staging counterpart consumes exactly the two plans above. -/

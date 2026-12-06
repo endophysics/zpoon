@@ -211,6 +211,22 @@ private theorem install_ok {prepared : Prepared} {completed : Completion}
     exact ⟨agree, by simpa [← agree] using mapError_ok.mp installed⟩
   · contradiction
 
+/-- The mixed consumer's added combined-value guard does not change the
+ordinary checked construction, receipt fold, or installation it selects. -/
+theorem planFinalization_success {prepared : Prepared} {receipts : List Receipt}
+    {required : Option Hash32} {completed : Completion} {parent : Plan (Plan (Except Error State))}
+    (planned : planFinalization prepared receipts required = .ok (completed, parent)) :
+    completeReceipts prepared prepared.jobs receipts 0 = .ok completed ∧
+      required.all (fun value => completed.blockCommitment == some value) = true ∧
+      prepareFinalization prepared receipts = .ok parent := by
+  simp only [planFinalization, bind_ok, require_ok, mapError_ok, exists_unit,
+    pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at planned
+  obtain ⟨selected, chosen, folded, read, combined, header, history, completedOk,
+    old, retained, candidate, candidateOk, rfl, rfl⟩ := planned
+  exact ⟨(readCompletion_ok read).2, combined, by
+    simp [prepareFinalization, planFinalization, bind, Except.bind, pure, Except.pure, Except.mapError,
+      chosen, read, require, header, completedOk, retained, candidateOk]⟩
+
 /-- Successful pure execution exposes the concrete receipt fold, ancestor
 reconstruction and next construction passed through the exact installation
 check. None of these is an arbitrary callback result. -/
@@ -227,10 +243,13 @@ theorem finalize_success_stages {hash : Zcash.Primitives.Blake2b256.Interpretati
       install prepared completed built = .ok after := by
   simp only [finalize, bind_ok, mapError_ok] at accepted
   obtain ⟨outer, staged, inner, parentRun, result, nextRun, accepted⟩ := accepted
-  simp only [prepareFinalization, bind_ok, require_ok, mapError_ok, exists_unit,
-    pure, Except.pure, Except.ok.injEq] at staged
+  change (planFinalization prepared receipts none >>= fun pair => .ok pair.2) = .ok outer at staged
+  obtain ⟨paired, phasePlan, outerEq⟩ := (bind_ok _ _ _).mp staged
+  simp only [planFinalization, Option.all, bind_ok, require_ok, mapError_ok,
+    exists_unit, pure, Except.pure, Except.ok.injEq, true_and] at phasePlan
   obtain ⟨selected, selectedOk, completed, completedOk, commitment, _, _, old, oldOk,
-    candidate, candidateOk, rfl⟩ := staged
+    candidate, candidateOk, rfl⟩ := phasePlan
+  cases outerEq
   simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at parentRun
   obtain ⟨retained, parentRun, rfl⟩ := parentRun
   simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at nextRun
@@ -246,6 +265,14 @@ theorem finalize_refines {hash : Zcash.Primitives.Blake2b256.Interpretation}
   obtain ⟨_, _, _, _, _, _, _, completed, _, _, _, _, _, installed⟩ := finalize_success_stages accepted
   obtain ⟨notFailed, coverage⟩ := readCompletion_ok completed
   simp [finalizePrepared, notFailed, coverage, (install_ok installed).2, bind, Except.bind]
+
+theorem finalize_success_completion {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (accepted : finalize hash prepared receipts = .ok after) :
+    ∃ completed, completeReceipts prepared prepared.jobs receipts 0 = .ok completed ∧
+      acceptPrepared prepared completed = .ok after := by
+  obtain ⟨_, completed, _, _, _, _, _, read, _, _, _, _, _, installed⟩ := finalize_success_stages accepted
+  exact ⟨completed, (readCompletion_ok read).2, (install_ok installed).2⟩
 
 private theorem completedHistory_exact {prepared : Prepared} {completed : Completion}
     {history : Option Zcash.Commitments.Historical.History}

@@ -1,7 +1,10 @@
 import Zcash.Commitments.AuthorizationMerkle.BatchProofs
 import Zcash.Commitments.TransactionMerkle.BatchProofs
 import Zcash.Primitives.Sha256.Batch.Proofs
+import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
 import Zcash.Transaction.Digest.V5.StagedProofs
+import Zcash.Transaction.Digest.V6.StagedProofs
+import Zcash.Transaction.Identity.V6.Proofs
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
 
@@ -50,12 +53,27 @@ private theorem V5WithinLimit.executable {view : Zcash.Transaction.V5.View}
   obtain ⟨⟨identity, identitySpec, identityLimit⟩, ⟨authorization, authorizationSpec, authorizationLimit⟩⟩ := within
   exact ⟨identitySpec.canonical ▸ identityLimit, authorizationSpec.unique ▸ authorizationLimit⟩
 
+private theorem V6WithinLimit.executable {view : Zcash.Transaction.V6.View}
+    (within : V6WithinLimit view) :
+    Zcash.Transaction.Digest.V5.Staged.WithinLimit (Zcash.Transaction.Identity.V6.tree view) ∧
+    Zcash.Transaction.Digest.V5.Staged.WithinLimit
+      (Zcash.Transaction.AuthorizationCommitment.V6.tree view) := by
+  obtain ⟨⟨identity, identitySpec, identityLimit⟩, ⟨authorization, authorizationSpec, authorizationLimit⟩⟩ := within
+  exact ⟨identitySpec.canonical ▸ identityLimit, authorizationSpec.canonical ▸ authorizationLimit⟩
+
 theorem checkV5Resources_success (index : Nat) (view : Zcash.Transaction.V5.View)
     (within : V5WithinLimit view) : checkV5Resources index view = .ok () := by
   obtain ⟨identity, authorization⟩ := within.executable
   have identityValue := (v5Fits_iff _).mpr identity
   have authorizationValue := (v5Fits_iff _).mpr authorization
   simp [checkV5Resources, identityValue, authorizationValue]
+
+theorem checkV6Resources_success (index : Nat) (view : Zcash.Transaction.V6.View)
+    (within : V6WithinLimit view) : checkV6Resources index view = .ok () := by
+  obtain ⟨identity, authorization⟩ := within.executable
+  have identityValue := (v5Fits_iff _).mpr identity
+  have authorizationValue := (v5Fits_iff _).mpr authorization
+  simp [checkV6Resources, identityValue, authorizationValue]
 
 theorem checkPlanResources_success (index : Nat) (transactions : List MixedBlockProjection.PlannedTransaction)
     (within : PlanWithinLimit transactions) : checkPlanResources index transactions = .ok () := by
@@ -67,6 +85,10 @@ theorem checkPlanResources_success (index : Nat) (transactions : List MixedBlock
           simpa [checkPlanResources] using induction (index + 1) within
       | v5 view admission =>
           have checked := checkV5Resources_success index view within.1
+          have continued := induction (index + 1) within.2
+          simp [checkPlanResources, checked, continued]
+      | v6 view admission =>
+          have checked := checkV6Resources_success index view within.1
           have continued := induction (index + 1) within.2
           simp [checkPlanResources, checked, continued]
 
@@ -97,6 +119,7 @@ def expectedLegacyIdentities (sha : Interpretation) : Nat →
           (Zcash.Validation.Historical.SupportedBlockProjection.restrictedCursor view)) ::
         expectedLegacyIdentities sha (index + 1) transactions
   | index, .v5 _ _ :: transactions => expectedLegacyIdentities sha (index + 1) transactions
+  | index, .v6 _ _ :: transactions => expectedLegacyIdentities sha (index + 1) transactions
 
 theorem legacyInputs_hashes (sha : Interpretation) (index : Nat)
     (transactions : List MixedBlockProjection.PlannedTransaction) :
@@ -167,6 +190,19 @@ theorem projectTransactionsM_truthful
             Zcash.Validation.Historical.V5ComputedProjection.computed,
             Zcash.Transaction.Identity.V5.digest,
             Zcash.Transaction.AuthorizationCommitment.V5.digest]
+      | v6 view admission =>
+          let scope := Zcash.Transaction.Digest.V6.Staged.scope job index 0 none
+          obtain ⟨identityBound, authorizationBound⟩ := within.1.executable
+          have transactionId := Zcash.Transaction.Digest.V6.Staged.identity_truthful
+            blake exchange truth job index Zcash.Primitives.Blake2b256.Batch.maxInputBytes view identityBound
+          have authorization := Zcash.Transaction.Digest.V6.Staged.authorization_truthful
+            blake exchange truth job index Zcash.Primitives.Blake2b256.Batch.maxInputBytes view authorizationBound
+          have rest := induction (index + 1) within.2
+          simp [projectTransactionsM, expectedLegacyIdentities, transactionId, authorization,
+            rest, MixedBlockProjection.projectTransactions, MixedBlockProjection.projectTransaction,
+            Zcash.Validation.Historical.V6ComputedProjection.computed,
+            Zcash.Transaction.Identity.V6.digest,
+            Zcash.Transaction.AuthorizationCommitment.V6.digest]
 
 /-- A preflight refusal is already an outcome in the ambient transport;
 neither exchange is involved in obtaining it. -/

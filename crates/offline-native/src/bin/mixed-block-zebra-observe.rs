@@ -1,4 +1,4 @@
-//! Observe source-bound V1–V5 block commitments through pinned Zebra production APIs.
+//! Observe source-bound V1–V6 block commitments through pinned Zebra production APIs.
 //!
 //! Stdin and stdout are JSON Lines. Each input must be exactly:
 //! ```text
@@ -29,7 +29,7 @@
 //!   `parent-history-root`, or `job-range`;
 //! - `resource`: `id-length`, `source-length`, or `selected-length`;
 //! - `typed-reader`: `truncated`, `coinbase-sapling-spends`, `money-range`,
-//!   `rejected`, `cursor-position`, `empty-transactions`, or `unsupported-v6`;
+//!   `rejected`, `cursor-position`, or `empty-transactions`;
 //! - `source-fidelity`: `trailing-bytes`, `serialization`,
 //!   `serialization-normalized`, or `historical-projection`.
 //!
@@ -51,7 +51,6 @@ use zebra_chain::{
         ChainHistoryMmrRootHash,
     },
     serialization::{SerializationError, ZcashDeserialize, ZcashSerialize},
-    transaction::TxVersion,
 };
 
 const MAX_REQUEST_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -266,14 +265,6 @@ fn observe_inner(
     let parsed = parse_exact_block(request)?;
     if parsed.block.transactions.is_empty() {
         return Err(Refusal::new("typed-reader", "empty-transactions"));
-    }
-    if parsed
-        .block
-        .transactions
-        .iter()
-        .any(|transaction| transaction.tx_version() == TxVersion::V6)
-    {
-        return Err(Refusal::new("typed-reader", "unsupported-v6"));
     }
 
     let transaction_root: TransactionMerkleRoot = parsed

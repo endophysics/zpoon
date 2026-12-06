@@ -55,7 +55,7 @@ POOL_SUBSTITUTION_ID = "v6-coupled-pool-substitution"
 FIELD_ORDER_ID = "v6-coupled-field-order"
 MISSING_IRONWOOD_COUNT_ID = "v6-missing-ironwood-count"
 CROSS_ADDRESS_ERASURE_ID = "v6-ironwood-cross-address-erasure"
-LATE_CAPABILITY_ID = "v6-late-capability-widening"
+LATE_V6_OMISSION_ID = "v6-omit-late-v6"
 CROSS_POOL_PROOF_BUDGET_ASSOCIATION_ID = "v6-coupled-cross-pool-proof-budget-association"
 IRONWOOD_BUDGET_ASSOCIATION_ID = "v6-coupled-ironwood-budget-association"
 SAPLING_BALANCE_ERASURE_ID = "v6-assembled-sapling-balance-erasure"
@@ -68,7 +68,7 @@ MUTATION_IDS = (
     FIELD_ORDER_ID,
     MISSING_IRONWOOD_COUNT_ID,
     CROSS_ADDRESS_ERASURE_ID,
-    LATE_CAPABILITY_ID,
+    LATE_V6_OMISSION_ID,
     CROSS_POOL_PROOF_BUDGET_ASSOCIATION_ID,
     IRONWOOD_BUDGET_ASSOCIATION_ID,
     SAPLING_BALANCE_ERASURE_ID,
@@ -80,7 +80,7 @@ POOL_WITNESS = "v6SeparatePools"
 WORD_WITNESS = "v6WordOrder"
 COUNT_WITNESS = "v6MandatoryIronwoodCount"
 CROSS_ADDRESS_WITNESS = "v6IronwoodCrossAddress"
-CAPABILITY_WITNESS = "v6LateCapability"
+CAPABILITY_WITNESS = "v6LateV6Retained"
 CROSS_POOL_PROOF_BUDGET_ASSOCIATION_WITNESS = "v6CrossPoolProofBudgetAssociation"
 IRONWOOD_BUDGET_ASSOCIATION_WITNESS = "v6IronwoodBudgetAssociation"
 SAPLING_BALANCE_WITNESS = "v6AssembledSaplingBalance"
@@ -281,7 +281,7 @@ def experiments() -> tuple[Experiment, ...]:
          {V6_EXEC}, (COUNT_WITNESS,)),
         (CROSS_ADDRESS_ERASURE_ID, "implementation-only", {V6_PROJECTION: _erase_ironwood_cross_address},
          {V6_PROJECTION}, (CROSS_ADDRESS_WITNESS,)),
-        (LATE_CAPABILITY_ID, "implementation-only", {MIXED_PROJECTION: _omit_late_v6_from_plan},
+        (LATE_V6_OMISSION_ID, "implementation-only", {MIXED_PROJECTION: _omit_late_v6_from_plan},
          {MIXED_PROJECTION}, (CAPABILITY_WITNESS,)),
         (CROSS_POOL_PROOF_BUDGET_ASSOCIATION_ID, "coupled-source-execution-proof-preserving",
          {V6_SPEC: _transpose_cross_pool_proof_budget_relation,

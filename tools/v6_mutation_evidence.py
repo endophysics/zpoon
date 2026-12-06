@@ -27,7 +27,7 @@ from v5_wire_mutations import compilation_order
 MUTATIONS = {
     "v6-unchanged-literals": ("unchanged-positive", "accepted", (
         "v6SeparatePools", "v6WordOrder", "v6MandatoryIronwoodCount",
-        "v6IronwoodCrossAddress", "v6LateCapability", "v6CrossPoolProofBudgetAssociation",
+        "v6IronwoodCrossAddress", "v6LateV6Retained", "v6CrossPoolProofBudgetAssociation",
         "v6IronwoodBudgetAssociation", "v6AssembledSaplingBalance",
         "v6AssembledTransparentOrder", "v6AssembledPoolPayloads")),
     "v6-coupled-pool-substitution": ("coupled-source-execution-nonproof-preserving", "semantic-mismatch", (
@@ -38,8 +38,8 @@ MUTATIONS = {
         "v6MandatoryIronwoodCount",)),
     "v6-ironwood-cross-address-erasure": ("implementation-only", "semantic-mismatch", (
         "v6IronwoodCrossAddress",)),
-    "v6-late-capability-widening": ("implementation-only", "semantic-mismatch", (
-        "v6LateCapability",)),
+    "v6-omit-late-v6": ("implementation-only", "semantic-mismatch", (
+        "v6LateV6Retained",)),
     "v6-coupled-cross-pool-proof-budget-association": ("coupled-source-execution-proof-preserving", "semantic-mismatch", (
         "v6CrossPoolProofBudgetAssociation",)),
     "v6-coupled-ironwood-budget-association": ("coupled-source-execution-proof-preserving", "semantic-mismatch", (
@@ -84,7 +84,7 @@ PATCH_AND_REBUILD = {
     "v6-coupled-pool-substitution": (V6_CODEC, V6_CODEC),
     "v6-coupled-field-order": (V5_CODEC, V5_CODEC | V6_CODEC),
     "v6-missing-ironwood-count": (_lean_modules("Zcash/Transaction/V6", "Exec"),) * 2,
-    "v6-late-capability-widening": (MIXED_PROJECTION, MIXED_PROJECTION),
+    "v6-omit-late-v6": (MIXED_PROJECTION, MIXED_PROJECTION),
     **{identifier: (V6_COUPLED_PATCH, COUPLED_REBUILD) for identifier in REQUIRED_PROOF_ROOTS},
     **{identifier: (PROJECTION_SPEC, PROJECTION_SPEC) for identifier in (
         "v6-ironwood-cross-address-erasure", "v6-assembled-sapling-balance-erasure",

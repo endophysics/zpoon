@@ -51,7 +51,7 @@ private def parseHistoryReply (row : Json) : Except String Reply := do
     throw "unexpected history reply field"
   Zcash.Runtime.SignatureDigest.parseReply row
 
-private def exchange (backend : Backend) (trace : IO.Ref (Array Json))
+def Backend.exchange (backend : Backend) (trace : IO.Ref (Array Json))
     (call : HashCall) (request : Request) : IO (Except HistoryStaged.Error (List Reply)) := do
   let requestJson := Zcash.Runtime.SignatureDigest.requestJson request
   let line := (Json.arr #[requestJson]).compress
@@ -98,6 +98,7 @@ private def failureResponse : FinalizeError → WorkerResponse × Bool
   | .checked (.rejected .receipt) => (.operational "receipt coverage failed", true)
   | .checked (.rejected reason) => (.rejected .finalize reason, false)
   | .checked (.history error) => (.operational (constructionReason error), false)
+  | .checked .combinedReceipt => (.rejected .finalize .commitment, false)
   | .checked .receiptDisagreement => (.operational "history receipt disagrees", false)
   | .checked .nativeHistoryFailure => (.operational "native history receipt failed", false)
   | .checked .nativeHistoryShape => (.operational "native history receipt malformed", false)
@@ -137,9 +138,9 @@ private def construct (backend : Backend) (prepared : Prepared) (receipts : List
   let parent ← ExceptT.mk (pure ((CheckedHistory.prepareFinalization prepared receipts).mapError FinalizeError.checked))
   let trace ← IO.mkRef #[]
   let next ← ExceptT.mk ((·.mapError FinalizeError.staged) <$>
-    HistoryStaged.run (exchange backend trace) job .parent parent)
+    HistoryStaged.run (backend.exchange trace) job .parent parent)
   let result ← ExceptT.mk ((·.mapError FinalizeError.staged) <$>
-    HistoryStaged.run (exchange backend trace) job .next next)
+    HistoryStaged.run (backend.exchange trace) job .next next)
   let accepted ← ExceptT.mk (pure (result.mapError FinalizeError.checked))
   let evidence := Json.mkObj [
     ("mode", "zip221-checked-v1"), ("backend", toJson backend.path), ("job", toJson job),

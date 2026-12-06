@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused independent checks for the mixed V1--V5 reference and fixtures."""
+"""Focused independent checks for the mixed V1--V6 reference and fixtures."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
+import zip229_reference
 
 
 class MixedBlockReferenceTests(unittest.TestCase):
@@ -26,10 +27,46 @@ class MixedBlockReferenceTests(unittest.TestCase):
     def _result(self, identifier: str) -> dict:
         return reference.evaluate(self.by_id[identifier]["request"])
 
+    def _assert_v6_source_bindings(self, result: dict, request: dict) -> None:
+        source = bytes.fromhex(request["sourceHex"])
+        for occurrence, transaction in zip(result["occurrences"], result["block"]["transactions"], strict=True):
+            if occurrence["format"] != "v6":
+                continue
+            start, stop = occurrence["span"]
+            parsed = zip229_reference.parse(source, start, stop)
+            self.assertEqual(parsed.stop, stop)
+            self.assertEqual(transaction["version"], 6)
+            self.assertEqual(transaction["versionGroupId"], 0xD884B698)
+            self.assertEqual(transaction["rawSize"], stop - start)
+            self.assertEqual(transaction["hash"], bytes.fromhex(zip229_reference.txid_tree(parsed)["digest"])[::-1].hex())
+            self.assertEqual(occurrence["authorizationLeaf"],
+                             bytes.fromhex(zip229_reference.authorization_tree(parsed)["digest"])[::-1].hex())
+            self.assertEqual(len(transaction["inputs"]), len(parsed.inputs))
+            self.assertEqual(len(transaction["outputs"]), len(parsed.outputs))
+            self.assertEqual(transaction["saplingBalance"], 0 if parsed.sapling_value_balance is None else
+                             int.from_bytes(parsed.sapling_value_balance, "little", signed=True))
+            self.assertEqual(transaction["saplingCommitments"], [row.cmu[::-1].hex() for row in parsed.sapling_outputs])
+            for name, component in (("orchard", parsed.orchard), ("ironwood", parsed.ironwood)):
+                if not component.actions:
+                    self.assertNotIn(name, transaction)
+                    continue
+                assert component.flags is not None and component.value_balance is not None
+                assert component.anchor is not None and component.proof is not None
+                self.assertEqual(transaction[name], {
+                    "enableSpends": bool(component.flags[0] & 1),
+                    "enableOutputs": bool(component.flags[0] & 2),
+                    "enableCrossAddress": bool(component.flags[0] & 4),
+                    "valueBalance": int.from_bytes(component.value_balance, "little", signed=True),
+                    "anchor": component.anchor[::-1].hex(),
+                    "actions": [{"nullifier": row.nullifier[::-1].hex(), "commitment": row.cmx[::-1].hex()}
+                                for row in component.actions],
+                    "proofLength": len(component.proof),
+                })
+
     def test_static_identity_set_and_semantic_boundaries(self) -> None:
         self.assertEqual(tuple(self.by_id), fixtures.CASE_IDS)
         self.assertEqual(self.negative_witnesses, fixtures.NEGATIVE_WITNESSES)
-        self.assertEqual(fixtures.BOUNDARIES["counts"], [0, 1, 2, 3, 5, 8])
+        self.assertEqual(fixtures.BOUNDARIES["counts"], [0, 1, 2, 3, 4, 5, 8])
         self.assertEqual(fixtures.BOUNDARIES["offset"], 17)
         self.assertEqual(self.by_id["mixed-count-5-all-formats"]["expected"]["formats"], fixtures.BOUNDARIES["formats"])
         direct = fixtures.requests()
@@ -69,8 +106,9 @@ class MixedBlockReferenceTests(unittest.TestCase):
                     self.assertEqual(occurrence["txid"], transaction["hash"])
                     self.assertEqual(set(occurrence), {"ordinal", "format", "span", "txid", "authorizationLeaf"})
                     self.assertEqual(set(transaction) >= required, True)
-                    if occurrence["format"] == "v5":
-                        self.assertEqual(set(transaction) & {"consensusBranchId", "authDigest"}, {"consensusBranchId", "authDigest"})
+                    if occurrence["format"] in {"v5", "v6"}:
+                        self.assertEqual(set(transaction) & {"consensusBranchId", "authDigest"},
+                                         {"consensusBranchId", "authDigest"})
                     else:
                         self.assertFalse({"consensusBranchId", "authDigest", "orchard", "ironwood"} & set(transaction))
 
@@ -86,7 +124,7 @@ class MixedBlockReferenceTests(unittest.TestCase):
         self.assertEqual(result["block"]["hash"], header_raw[::-1].hex())
         self.assertNotEqual(result["block"]["rawSha256"], bytes.fromhex(raw)[::-1].hex())
 
-    def test_effective_v2_raw_word_five_is_not_v5(self) -> None:
+    def test_effective_v2_raw_words_five_and_six_are_not_flagged_formats(self) -> None:
         result = self._result("mixed-count-5-all-formats")
         occurrence = result["occurrences"][1]
         self.assertEqual(occurrence["format"], "effective-v2")
@@ -94,12 +132,48 @@ class MixedBlockReferenceTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(source[occurrence["span"][0]:occurrence["span"][0] + 4], "little"), 5)
         self.assertEqual(result["block"]["transactions"][1]["version"], 5)
         self.assertNotIn("authDigest", result["block"]["transactions"][1])
+        unflagged = self._result("mixed-unflagged-v6-effective-v2")
+        occurrence = unflagged["occurrences"][1]
+        source = bytes.fromhex(self.by_id["mixed-unflagged-v6-effective-v2"]["request"]["sourceHex"])
+        self.assertEqual((occurrence["format"], int.from_bytes(source[occurrence["span"][0]:occurrence["span"][0] + 4],
+                                                               "little")), ("effective-v2", 6))
+        self.assertNotIn("authDigest", unflagged["block"]["transactions"][1])
 
     def test_positive_orchard_bundle_uses_the_admitted_flag_subset(self) -> None:
         orchard = self._result("mixed-count-5-all-formats")["block"]["transactions"][4]["orchard"]
         self.assertEqual(orchard["enableSpends"], True)
         self.assertEqual(orchard["enableOutputs"], True)
         self.assertEqual(orchard["enableCrossAddress"], False)
+
+    def test_complete_v6_dto_is_bound_to_independently_decoded_source_fields(self) -> None:
+        row = self.by_id["mixed-count-1-v6"]
+        result = self._result(row["id"])
+        self._assert_v6_source_bindings(result, row["request"])
+        source = bytes.fromhex(row["request"]["sourceHex"])
+        occurrence, dto = result["occurrences"][0], result["block"]["transactions"][0]
+        parsed = zip229_reference.parse(source, *occurrence["span"])
+        self.assertEqual(dto["inputs"][0], {
+            "prevHash": parsed.inputs[0].outpoint[:32][::-1].hex(),
+            "index": int.from_bytes(parsed.inputs[0].outpoint[32:], "little"),
+            "sequence": int.from_bytes(parsed.inputs[0].sequence, "little"),
+            "scriptSig": parsed.inputs[0].script_sig_field[1:].hex(),
+        })
+        self.assertEqual(dto["outputs"][0], {
+            "value": int.from_bytes(parsed.outputs[0].value, "little", signed=True),
+            "scriptPubKey": parsed.outputs[0].script_pub_key.hex(),
+        })
+        self.assertEqual(dto["saplingSpends"], [{
+            "anchor": parsed.sapling_anchor[::-1].hex(), "nullifier": parsed.sapling_spends[0].nullifier[::-1].hex(),
+        }])
+        self.assertEqual(set(dto) & {"orchard", "ironwood"}, {"orchard", "ironwood"})
+        self.assertEqual((dto["orchard"]["proofLength"], dto["ironwood"]["proofLength"]), (3, 2))
+        repeated = self._result("mixed-count-8-repeated-v6")
+        self._assert_v6_source_bindings(repeated, self.by_id["mixed-count-8-repeated-v6"]["request"])
+        reassociated = deepcopy(repeated)
+        reassociated["block"]["transactions"][5], reassociated["block"]["transactions"][7] = (
+            reassociated["block"]["transactions"][7], reassociated["block"]["transactions"][5])
+        with self.assertRaises(AssertionError):
+            self._assert_v6_source_bindings(reassociated, self.by_id["mixed-count-8-repeated-v6"]["request"])
 
     def test_authorization_tree_uses_ff_placeholders_leaf_padding_and_raw_child_order(self) -> None:
         result = self._result("mixed-count-3-pre-v5")
@@ -125,6 +199,37 @@ class MixedBlockReferenceTests(unittest.TestCase):
                          result["referenceLayers"]["authorizationTree"]["paddedLeaves"])
         padded = self._result("mixed-count-5-all-formats")["referenceLayers"]["authorizationTree"]["paddedLeaves"]
         self.assertEqual((len(padded), padded.count("00" * 32)), (8, 3))
+
+    def test_v6_leaves_distinguish_real_authorization_odd_parity_and_repeated_ordinals(self) -> None:
+        singleton = self._result("mixed-count-1-v6")
+        self.assertEqual(singleton["occurrences"][0]["authorizationLeaf"],
+                         singleton["block"]["transactions"][0]["authDigest"])
+        self.assertNotIn(singleton["occurrences"][0]["authorizationLeaf"], {"00" * 32, "ff" * 32})
+        padded = self._result("mixed-v6-nonempty-pools")
+        tree = padded["referenceLayers"]["authorizationTree"]
+        self.assertEqual((len(tree["leaves"]), len(tree["paddedLeaves"]), tree["paddedLeaves"][-1]), (3, 4, "00" * 32))
+        self.assertEqual(tree["leaves"][0], "ff" * 32)
+        self.assertTrue(all(leaf not in {"00" * 32, "ff" * 32} for leaf in tree["leaves"][1:]))
+        self.assertTrue(padded["referenceLayers"]["transactionMerkle"]["parents"][0]["nodes"][1]["oddDuplicate"])
+        self.assertNotEqual(padded["block"]["transactions"][1]["orchard"], padded["block"]["transactions"][2]["orchard"])
+        self.assertNotEqual(padded["block"]["transactions"][1]["ironwood"], padded["block"]["transactions"][2]["ironwood"])
+        repeated = self._result("mixed-count-8-repeated-v6")
+        self.assertEqual(repeated["occurrences"][5]["txid"], repeated["occurrences"][6]["txid"])
+        self.assertNotEqual(repeated["occurrences"][6]["txid"], repeated["occurrences"][7]["txid"])
+        self.assertNotEqual(repeated["occurrences"][5]["span"], repeated["occurrences"][6]["span"])
+
+    def test_v6_auth_only_proof_change_preserves_effects_and_shifts_later_source_intervals(self) -> None:
+        before = self._result("mixed-v6-auth-only-change-before")
+        after = self._result("mixed-v6-auth-only-change-after")
+        self.assertEqual(before["transactionRoot"], after["transactionRoot"])
+        self.assertEqual([item["txid"] for item in before["occurrences"]], [item["txid"] for item in after["occurrences"]])
+        self.assertNotEqual(before["authorizationRoot"], after["authorizationRoot"])
+        self.assertNotEqual(before["occurrences"][0]["authorizationLeaf"], after["occurrences"][0]["authorizationLeaf"])
+        self.assertEqual((before["block"]["transactions"][0]["orchard"]["proofLength"],
+                          after["block"]["transactions"][0]["orchard"]["proofLength"]), (1, 4))
+        self.assertEqual(after["occurrences"][1]["span"][0] - before["occurrences"][1]["span"][0], 3)
+        self._assert_v6_source_bindings(before, self.by_id["mixed-v6-auth-only-change-before"]["request"])
+        self._assert_v6_source_bindings(after, self.by_id["mixed-v6-auth-only-change-after"]["request"])
 
     def test_non_tail_duplicate_is_not_the_historical_tail_mutation(self) -> None:
         result = self._result("mixed-duplicate-not-tail")
@@ -164,10 +269,19 @@ class MixedBlockReferenceTests(unittest.TestCase):
         self.assertGreater(offset["headerSpan"][0], 0)
         request = self.by_id["mixed-offset-exact"]["request"]
         self.assertEqual(len(bytes.fromhex(request["sourceHex"])) - request["limit"], 2)
+        v6_base = self._result("mixed-legacy-v5-v6")
+        v6_offset = self._result("mixed-v6-offset-exact")
+        self.assertEqual(v6_offset["block"], v6_base["block"])
+        self.assertEqual(v6_offset["span"][0], fixtures.BOUNDARIES["offset"])
+        self.assertEqual([item["span"][0] - fixtures.BOUNDARIES["offset"] for item in v6_offset["occurrences"]],
+                         [item["span"][0] for item in v6_base["occurrences"]])
+        self._assert_v6_source_bindings(v6_offset, self.by_id["mixed-v6-offset-exact"]["request"])
 
     def test_refusals_are_prehash_and_modelled_individually(self) -> None:
         for identifier in ("mixed-count-0-empty", "mixed-trailing-refusal", "mixed-late-malformed-refusal",
-                           "mixed-v6-refusal", "mixed-v6-malformed-refusal", "mixed-v5-dto-refusal",
+                           "mixed-v6-malformed-refusal", "mixed-v6-late-malformed-refusal",
+                           "mixed-v6-unknown-group-refusal", "mixed-v5-dto-refusal",
+                           "mixed-v6-orchard-dto-refusal", "mixed-v6-ironwood-dto-refusal",
                            "mixed-nested-noncanonical-compact"):
             row = self.by_id[identifier]
             failure = row["expected"]["failure"]
@@ -187,31 +301,29 @@ class MixedBlockReferenceTests(unittest.TestCase):
             with self.subTest(case=identifier):
                 row = self.by_id[identifier]
                 self.assertEqual(fixtures.validate_negative_case(row), expected)
-                if expected["ordinal"] == 1:
-                    self.assertEqual(expected["count"], 2)
-                    self.assertEqual(expected["validOccurrences"], [{
-                        "ordinal": 0, "format": "v1", "span": [145, 155],
-                    }])
-                else:
-                    self.assertEqual((expected["count"], expected["validOccurrences"]), (1, []))
-        malformed = fixtures.NEGATIVE_WITNESSES["mixed-late-malformed-refusal"]["failure"]
+                self.assertEqual(expected["ordinal"], row["expected"]["failure"]["ordinal"])
+        wrong_group = self.by_id["mixed-v6-unknown-group-refusal"]["request"]
+        end_of_selector = 155 + 8
+        short = {**wrong_group, "limit": end_of_selector}
+        with self.assertRaises(reference.ReferenceError) as raised:
+            reference.evaluate(short)
+        self.assertEqual((raised.exception.kind, raised.exception.code, raised.exception.ordinal),
+                         ("source", "truncated", None))
+        malformed = fixtures.NEGATIVE_WITNESSES["mixed-v6-late-malformed-refusal"]["failure"]
         self.assertEqual(malformed, {
-            "format": "v5", "envelope": {"versionWord": 0x80000005, "groupId": 0x26A7270A},
-            "field": "consensusBranchId", "offset": 163, "available": 2, "required": 4,
-        })
-        v6 = fixtures.NEGATIVE_WITNESSES["mixed-v6-refusal"]["failure"]
-        self.assertEqual(v6, {
             "format": "v6", "envelope": {"versionWord": 0x80000006, "groupId": 0xD884B698},
-            "field": "digest-capability", "offset": 155, "span": [155, 181],
+            "field": "consensusBranchId", "offset": 4643, "available": 2, "required": 4,
         })
-        orchard = fixtures.NEGATIVE_WITNESSES["mixed-v5-dto-refusal"]["failure"]
-        self.assertEqual(orchard, {
-            "format": "v5", "envelope": {"versionWord": 0x80000005, "groupId": 0x26A7270A},
-            "field": "orchardFlags", "offset": 1000, "raw": "80",
-        })
+        orchard = fixtures.NEGATIVE_WITNESSES["mixed-v6-orchard-dto-refusal"]["failure"]
+        ironwood = fixtures.NEGATIVE_WITNESSES["mixed-v6-ironwood-dto-refusal"]["failure"]
+        self.assertEqual((orchard["field"], orchard["raw"], ironwood["field"], ironwood["raw"]),
+                         ("orchardFlags", "08", "ironwoodFlags", "08"))
+        self.assertEqual([row["format"] for row in fixtures.NEGATIVE_WITNESSES[
+            "mixed-v6-orchard-dto-refusal"]["validOccurrences"]], ["v5", "v6"])
 
     def test_negative_witnesses_reject_rotated_early_failures(self) -> None:
-        for identifier in ("mixed-late-malformed-refusal", "mixed-v6-refusal", "mixed-v5-dto-refusal"):
+        for identifier in ("mixed-late-malformed-refusal", "mixed-v6-orchard-dto-refusal",
+                           "mixed-v6-ironwood-dto-refusal"):
             expected = fixtures.NEGATIVE_WITNESSES[identifier]
             row = self.by_id[identifier]
             raw = bytes.fromhex(row["request"]["sourceHex"])
@@ -274,6 +386,19 @@ class MixedBlockReferenceTests(unittest.TestCase):
         with self.assertRaises(reference.ReferenceError) as raised:
             reference.expected_trace(null_request, stale)
         self.assertEqual((raised.exception.kind, raised.exception.code), ("request", "computed-association"))
+
+    def test_v6_blake_transport_version_is_explicit_while_v5_and_sha_stay_legacy(self) -> None:
+        request = self.by_id["mixed-legacy-v5-v6"]["request"]
+        trace = reference.expected_trace(request)
+        requests = [item for batch in trace for item in batch["requests"]]
+        v5 = [item for item in requests if item.get("occurrence") == 1 and item["stage"].startswith("v5")]
+        v6 = [item for item in requests if item.get("occurrence") in {2, 3}]
+        self.assertTrue(v5)
+        self.assertTrue(v6)
+        self.assertTrue(all("version" not in item for item in v5))
+        self.assertTrue(all(item.get("version") == 6 for item in v6))
+        self.assertTrue(any(item["stage"] == "v5Header" and item["occurrence"] == 3 for item in v6))
+        self.assertTrue(all("version" not in item for item in requests if "occurrence" not in item))
 
     def test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission(self) -> None:
         row, = fixtures.native_overlap_cases(ROOT)

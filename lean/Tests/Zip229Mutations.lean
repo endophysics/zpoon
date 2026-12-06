@@ -340,12 +340,39 @@ private def zip229RejectSingleWithoutOutput : Bool := checked onlyOneOutput fun 
   | _, _ => false
 #guard zip229RejectSingleWithoutOutput
 
-/-- A late V6 after two valid earlier formats never reaches either primitive
-of the existing mixed V1–V5 commitment executor. -/
-private def zip229WholeBlockStillRefuses : Bool := Id.run do
+/-- A valid late V6 is retained through actual source-bound construction with
+its computed authorization role, rather than being treated as an unsupported
+tail occurrence. -/
+private def zip229WholeBlockRetainsFinalV6 : Bool :=
   let v1 := ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   let v5 := ByteArray.mk #[5, 0, 0, 128, 10, 39, 167, 38, 91, 22, 165, 55] ++ fill 13 0
-  let raw := fill 141 0 ++ ByteArray.mk #[3] ++ v1 ++ v5 ++ empty
+  let raw := fill 140 0 ++ ByteArray.mk #[0, 3] ++ v1 ++ v5 ++ rich
+  let sha : Zcash.Primitives.Sha256.Interpretation := fun _ =>
+    ⟨fill 32 0x19, by simp only [fill, ByteArray.size, Array.size_replicate]⟩
+  let blake : Zcash.Primitives.Blake2b256.Interpretation := fun _ _ =>
+    ⟨fill 32 0x29, by simp only [fill, ByteArray.size, Array.size_replicate]⟩
+  match Zcash.Validation.Historical.MixedBlockCommitments.decodeExact sha blake
+      ⟨raw, 0, raw.size⟩ with
+  | .ok result =>
+      match result.projection.block.transactions, result.projection.authorizationLeaves with
+      | [preV5, v5Transaction, v6Transaction], [preV5Authorization, v5Authorization, v6Authorization] =>
+          preV5.version == 1 && preV5.authDigest.isNone &&
+            v5Transaction.version == 5 && v5Transaction.authDigest == some v5Authorization &&
+              v6Transaction.version == 6 && v6Transaction.authDigest == some v6Authorization &&
+                v6Transaction.orchard.isSome && v6Transaction.ironwood.isSome &&
+                  preV5Authorization == Zcash.Commitments.AuthorizationMerkle.preV5Leaf &&
+                    v5Authorization != preV5Authorization && v6Authorization != preV5Authorization
+      | _, _ => false
+  | .error _ => false
+
+#guard zip229WholeBlockRetainsFinalV6
+
+/-- A malformed final V6 fails complete preflight before either primitive
+exchange can be reached. -/
+private def zip229LateMalformedV6NoExchange : Bool := Id.run do
+  let v1 := ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let v5 := ByteArray.mk #[5, 0, 0, 128, 10, 39, 167, 38, 91, 22, 165, 55] ++ fill 13 0
+  let raw := fill 140 0 ++ ByteArray.mk #[0, 3] ++ v1 ++ v5 ++ header
   let observe {α β : Type} (_ : List α) : StateM Nat (List β) := do
     modify Nat.succ
     pure []
@@ -353,8 +380,28 @@ private def zip229WholeBlockStillRefuses : Bool := Id.run do
     (Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM
       observe observe 229 ⟨raw, 0, raw.size⟩).run 0
   return match result with
-    | .error (.projection (.unsupportedV6 2)) => calls == 0
+    | .error (.projection (.wire _)) => calls == 0
     | _ => false
-#guard zip229WholeBlockStillRefuses
+
+#guard zip229LateMalformedV6NoExchange
+
+/-- A syntactically valid final V6 whose historical DTO cannot retain its
+Orchard flags also fails before either primitive exchange. -/
+private def zip229LateV6AdmissionNoExchange : Bool := Id.run do
+  let v1 := ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let v5 := ByteArray.mk #[5, 0, 0, 128, 10, 39, 167, 38, 91, 22, 165, 55] ++ fill 13 0
+  let invalid := header ++ inputs ++ outputs ++ sapling ++ pool 8 9 0x41 0x42 0x43 0x44 0x45 ++ ironwood
+  let raw := fill 140 0 ++ ByteArray.mk #[0, 3] ++ v1 ++ v5 ++ invalid
+  let observe {α β : Type} (_ : List α) : StateM Nat (List β) := do
+    modify Nat.succ
+    pure []
+  let (result, calls) :=
+    (Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM
+      observe observe 229 ⟨raw, 0, raw.size⟩).run 0
+  return match result with
+    | .error (.projection (.v6Admission 2 .orchardFlags)) => calls == 0
+    | _ => false
+
+#guard zip229LateV6AdmissionNoExchange
 
 end Tests.Zip229Mutations

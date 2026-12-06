@@ -2,7 +2,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockProjectionProofs
 import Zcash.Validation.Historical.SupportedIdentityProofs
 import Zcash.Commitments.AuthorizationMerkle.Proofs
-import Zcash.Transaction.Identity.V5.Properties
+import Zcash.Transaction.Digest.V6.EffectProperties
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments
 
@@ -109,6 +109,7 @@ private theorem preV5_fields (sha : Interpretation) (blake : Zcash.Primitives.Bl
   | @preV5 index view guard bound transaction plans transactions _ value _ ih =>
       exact .cons ⟨guard, bound, value⟩ (ih domain.2)
   | v5 _ _ _ _ _ => exact False.elim domain.1
+  | v6 _ _ _ => exact False.elim domain.1
 
 /-- On the explicit old representation domain the old exact entrypoint
 returns the same DTO, IDs, root, tail event, header comparison and duplicate-ID
@@ -147,6 +148,75 @@ theorem transactionTree_eq_of_transactionLeaves {sha : Interpretation}
     left.transactionTree = right.transactionTree := by
   rw [← leftSource.transactionTree.reduce_eq, ← rightSource.transactionTree.reduce_eq, same]
 
+/-- Whole-block locality respects both independent tree relations. Equality of
+returned digests does not identify the two backing views. -/
+theorem Source.backing_locality {sha : Interpretation}
+    {blake : Zcash.Primitives.Blake2b256.Interpretation} {cursor replacement : Cursor}
+    {result : Result} (source : Source sha blake cursor result)
+    (frame : cursor.Replacement { cursor with position := cursor.limit } replacement) :
+    ∃ relocated : Result,
+      Source sha blake { replacement with limit := cursor.limit } relocated ∧
+      relocated.projection.view = Zcash.Block.Supported.View.replaceSource result.projection.view
+        { replacement with limit := cursor.limit } ∧
+      relocated.projection.block = result.projection.block ∧
+      relocated.projection.transactionLeaves = result.projection.transactionLeaves ∧
+      relocated.projection.authorizationLeaves = result.projection.authorizationLeaves ∧
+      relocated.transactionTree = result.transactionTree ∧
+      relocated.authorizationRoot = result.authorizationRoot := by
+  obtain ⟨projection, decoded, view, block, txids, authorizations⟩ := source.projection.backing_locality frame
+  refine ⟨⟨projection, result.transactionTree, result.authorizationRoot⟩, ?_, view, block,
+    txids, authorizations, rfl, rfl⟩
+  refine ⟨MixedBlockProjection.decodeExact_sound sha blake decoded, ?_, ?_⟩
+  · simpa only [txids] using source.transactionTree
+  · simpa only [authorizations] using source.authorizationTree
+
+private theorem decodeExact_after_projection {sha : Interpretation}
+    {blake : Zcash.Primitives.Blake2b256.Interpretation} {cursor : Cursor} {projection : Projection}
+    (decoded : MixedBlockProjection.decodeExact sha blake cursor = .ok projection) :
+    decodeExact sha blake cursor =
+      (checkCount projection.view.transactions.length >>= fun _ => fromProjection sha blake projection) := by
+  cases planned : MixedBlockProjection.planExact cursor with
+  | error error => simp [MixedBlockProjection.decodeExact, planned, Except.map] at decoded
+  | ok plan =>
+      have same : plan.project sha blake = projection :=
+        Except.ok.inj (by simpa only [MixedBlockProjection.decodeExact, planned, Except.map] using decoded)
+      subst projection
+      rw [decodeExact, planned] <;> rfl
+
+/-- The actual bounded constructor can decode the replacement without changing
+any result other than the location of the retained source view. -/
+theorem decodeExact_backing_locality {sha : Interpretation}
+    {blake : Zcash.Primitives.Blake2b256.Interpretation} {cursor replacement : Cursor}
+    {result : Result} (accepted : decodeExact sha blake cursor = .ok result)
+    (frame : cursor.Replacement { cursor with position := cursor.limit } replacement) :
+    ∃ relocated : Result,
+      decodeExact sha blake { replacement with limit := cursor.limit } = .ok relocated ∧
+      relocated.projection.view = Zcash.Block.Supported.View.replaceSource result.projection.view
+        { replacement with limit := cursor.limit } ∧
+      relocated.projection.block = result.projection.block ∧
+      relocated.transactionTree = result.transactionTree ∧
+      relocated.authorizationRoot = result.authorizationRoot := by
+  have source := (decodeExact_sound sha blake accepted).projection
+  obtain ⟨projection, decoded, view, block, txids, authorizations⟩ := source.backing_locality frame
+  have newSource := MixedBlockProjection.decodeExact_sound sha blake decoded
+  have count : projection.view.transactions.length = result.projection.view.transactions.length :=
+    newSource.occurrence_lengths.trans
+      ((congrArg (fun value : Zcash.Primitives.Historical.Block => value.transactions.length) block).trans
+        source.occurrence_lengths.symm)
+  let relocate (prior : Result) : Result := { prior with projection }
+  have moved : decodeExact sha blake { replacement with limit := cursor.limit } =
+      (decodeExact sha blake cursor).map relocate := by
+    rw [decodeExact_after_projection decoded,
+      decodeExact_after_projection (MixedBlockProjection.decodeExact_of_source sha blake source), count]
+    simp only [fromProjection, txids, authorizations]
+    cases checkCount result.projection.view.transactions.length with
+    | error error => rfl
+    | ok _ =>
+      cases Zcash.Commitments.AuthorizationMerkle.reduce blake result.projection.authorizationLeaves
+        maxPaddedLeaves <;> rfl
+  rw [accepted] at moved
+  exact ⟨relocate result, moved, view, block, rfl, rfl⟩
+
 private theorem AuthorizationOnly.ids {sha : Interpretation} {blake : Zcash.Primitives.Blake2b256.Interpretation}
     {left right : List PlannedTransaction} (edits : AuthorizationOnly left right)
     {index : Nat} {leftTransactions rightTransactions : List Transaction}
@@ -177,9 +247,26 @@ private theorem AuthorizationOnly.ids {sha : Interpretation} {blake : Zcash.Prim
             rw [lFields, rFields]
             exact congrArg (fun id : Zcash.Transaction.Identity.V5.TxId => V5ComputedProjection.digestHash32 id.raw) id
           · exact ih lRest rRest
+  | v6 lWire rWire same _ ih =>
+      cases leftSource with
+      | v6 lRecord lRest =>
+        cases rightSource with
+        | v6 rRecord rRest =>
+          simp only [List.map_cons]
+          congr 1
+          · obtain ⟨lId, lIdSource, lHash⟩ := lRecord.identity
+            obtain ⟨rId, rIdSource, rHash⟩ := rRecord.identity
+            have id := lIdSource.canonical.trans
+              ((Zcash.Transaction.Digest.V6.Fields.txid_eq_of_effectPayload
+                blake lWire rWire same).trans rIdSource.canonical.symm)
+            rw [lHash, rHash]
+            exact congrArg (fun id : Zcash.Transaction.Identity.V6.TxId =>
+              V6ComputedProjection.hash32 id.raw) id
+          · exact ih lRest rRest
 
 /-- Authorization-only edits can change the raw fingerprint, authorization
-root and admission. Only the ordered TxIDs and resulting tree are invariant. -/
+root and admission. Only the ordered V1–V6 TxIDs and resulting transaction
+tree are invariant. -/
 theorem source_transactionTree_eq_of_authorizationOnly {sha : Interpretation}
     {blake : Zcash.Primitives.Blake2b256.Interpretation} {lc rc : Cursor} {left right : Result}
     (leftSource : Source sha blake lc left) (rightSource : Source sha blake rc right)

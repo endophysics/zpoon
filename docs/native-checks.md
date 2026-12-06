@@ -336,14 +336,14 @@ checked digest or evidence that the signing context is valid. The staged
 BLAKE helper comparison checks request/reply shape and finite observations;
 it does not discharge the Truthful primitive premise.
 
-### Mixed V1–V5 block commitments
+### Mixed V1–V6 block commitments
 
-The ordinary `verify --suite bounded --inputs "$INPUTS"` command runs this
-gate after the current configured NU5 and NU6 lanes. It binds their retained
-originals, profiles, accepted parent frames, and receipt identities; an old
-stage receipt is not a substitute. The independent structural transcript and
-the production Zebra observations answer different questions: Zebra supplies
-the exact typed projection and final roots, not intermediate tree nodes.
+The bounded suite runs this gate after the current configured NU5, NU6,
+NU6.3 and NU7 lanes. It uses their original payloads and genuine receipts,
+restores the parent through the checked worker, and compares complete states
+in the declared completion cases. An earlier pass cannot qualify a new
+source identity. Production Zebra supplies the complete typed projection and
+final roots; the independent reference supplies intermediate messages.
 
 To build just the comparison tools:
 

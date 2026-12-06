@@ -40,6 +40,28 @@ private def v5 : ByteArray :=
     0x21, 0x43, 0x65, 0x87, 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0]
 private def source : ByteArray := header ++ ByteArray.mk #[2] ++ v1 ++ v5
 private def cursor : Cursor := ⟨source, 0, source.size⟩
+
+private def v6Header : ByteArray :=
+  ByteArray.mk #[6, 0, 0, 128, 152, 182, 132, 216, 91, 22, 165, 55,
+    16, 0, 0, 0, 17, 0, 0, 0]
+
+private def v6Pool (flags balance action anchor proof signature binding : UInt8) : ByteArray :=
+  ByteArray.mk #[1] ++ fill 820 action ++ ByteArray.mk #[flags] ++
+    ByteArray.mk #[balance, 0, 0, 0, 0, 0, 0, 0] ++ fill 32 anchor ++
+      ByteArray.mk #[2, proof, proof] ++ fill 64 signature ++ fill 64 binding
+
+private def v6WithPools (orchardFlags orchardAction ironwoodAction authorizationByte : UInt8) : ByteArray :=
+  v6Header ++ ByteArray.mk #[0, 0, 0, 0] ++
+    v6Pool orchardFlags 9 orchardAction 0x42 authorizationByte authorizationByte authorizationByte ++
+      v6Pool 6 10 ironwoodAction 0x52 authorizationByte authorizationByte authorizationByte
+
+private def firstV6 : ByteArray := v6WithPools 3 0x41 0x61 0x44
+private def secondV6 : ByteArray := v6WithPools 3 0x71 0x91 0x64
+private def invalidV6 : ByteArray := v6WithPools 8 0x41 0x61 0x44
+private def multiV6Source : ByteArray := header ++ ByteArray.mk #[4] ++ v1 ++ v5 ++ firstV6 ++ secondV6
+private def multiV6Cursor : Cursor := ⟨multiV6Source, 0, multiV6Source.size⟩
+private def invalidV6Source : ByteArray := header ++ ByteArray.mk #[2] ++ v1 ++ invalidV6
+private def invalidV6Cursor : Cursor := ⟨invalidV6Source, 0, invalidV6Source.size⟩
 private def fingerprintBytes : ByteArray :=
   ByteArray.mk #[0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde,
     0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
@@ -117,6 +139,86 @@ private def occurrenceAssociationLiteral : Bool :=
 
 #guard occurrenceAssociationLiteral
 
+/-- Two nonidentical V6 occurrences retain separately computed ZIP 229 TxID
+and authorization roles at their original block ordinals. -/
+private def v6RolesLiteral : Bool :=
+  match planExact multiV6Cursor with
+  | .error _ => false
+  | .ok plan =>
+      let projection := plan.project fakeSha fakeBlake
+      match plan.transactions, projection.block.transactions, projection.authorizationLeaves with
+      | [.preV5 _ _ _, .v5 _ _, .v6 first _, .v6 second _],
+          [_, _, firstTransaction, secondTransaction],
+          [preV5Authorization, _, firstAuthorization, secondAuthorization] =>
+          firstTransaction.version == 6 && secondTransaction.version == 6 &&
+            firstTransaction.hash == Zcash.Validation.Historical.V6ComputedProjection.hash32
+              (Zcash.Transaction.Identity.V6.digest fakeBlake first).raw &&
+              secondTransaction.hash == Zcash.Validation.Historical.V6ComputedProjection.hash32
+                (Zcash.Transaction.Identity.V6.digest fakeBlake second).raw &&
+                firstTransaction.authDigest == some
+                  (Zcash.Validation.Historical.V6ComputedProjection.hash32
+                    (Zcash.Transaction.AuthorizationCommitment.V6.digest fakeBlake first).raw) &&
+                  secondTransaction.authDigest == some
+                    (Zcash.Validation.Historical.V6ComputedProjection.hash32
+                      (Zcash.Transaction.AuthorizationCommitment.V6.digest fakeBlake second).raw) &&
+                    firstAuthorization == firstTransaction.authDigest.getD Hash32.zero &&
+                      secondAuthorization == secondTransaction.authDigest.getD Hash32.zero &&
+                        firstAuthorization != preV5Authorization &&
+                          secondAuthorization != preV5Authorization &&
+                            firstTransaction.hash != secondTransaction.hash &&
+                              firstAuthorization != secondAuthorization
+      | _, _, _ => false
+
+#guard v6RolesLiteral
+
+
+/-- The checked staged route preserves V6 scope version tags and agrees with
+the independently recomputed pure DTOs for both distinct V6 occurrences. -/
+private def v6StagedRolesLiteral : Bool := Id.run do
+  let shaExchange (requests : List Zcash.Primitives.Sha256.Batch.Request) :
+      StateM (List Zcash.Primitives.Blake2b256.Batch.Request)
+        (List Zcash.Primitives.Sha256.Batch.Reply) :=
+    pure (requests.map fun request => ⟨request, (fakeSha request.input).val⟩)
+  let blakeExchange (requests : List Zcash.Primitives.Blake2b256.Batch.Request) :
+      StateM (List Zcash.Primitives.Blake2b256.Batch.Request)
+        (List Zcash.Primitives.Blake2b256.Batch.Reply) := do
+    modify fun seen => seen ++ requests
+    pure (requests.map fun request =>
+      ⟨request, (fakeBlake request.personalization request.input).val⟩)
+  let (staged, seen) :=
+    (Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM
+      (m := StateM (List Zcash.Primitives.Blake2b256.Batch.Request))
+      shaExchange blakeExchange 47 multiV6Cursor).run []
+  match staged, Zcash.Validation.Historical.MixedBlockCommitments.decodeExact
+      fakeSha fakeBlake multiV6Cursor with
+  | .ok stagedResult, .ok pureResult =>
+      match stagedResult.projection.block.transactions, pureResult.projection.block.transactions with
+      | [_, _, stagedFirst, stagedSecond], [_, _, pureFirst, pureSecond] =>
+          stagedFirst == pureFirst && stagedSecond == pureSecond &&
+            seen.any (fun request => request.occurrence == 2 && request.version == some 6) &&
+              seen.any (fun request => request.occurrence == 3 && request.version == some 6) &&
+                seen.all (fun request =>
+                  (request.occurrence != 2 && request.occurrence != 3) || request.version == some 6)
+      | _, _ => false
+  | _, _ => false
+
+#guard v6StagedRolesLiteral
+
+/-- A valid earlier occurrence cannot mask a late V6 DTO refusal: complete
+preflight performs no SHA or BLAKE exchange. -/
+private def v6LateAdmissionNoExchange : Bool := Id.run do
+  let observe {α β : Type} (_ : List α) : StateM Nat (List β) := do
+    modify Nat.succ
+    pure []
+  let (result, calls) :=
+    (Zcash.Validation.Historical.MixedBlockCommitments.Staged.decodeExactM
+      observe observe 47 invalidV6Cursor).run 0
+  return match result with
+    | .error (.projection (.v6Admission 1 .orchardFlags)) => calls == 0
+    | _ => false
+
+#guard v6LateAdmissionNoExchange
+
 private def manualAuthorizationParent (left right : Hash32) : Hash32 :=
   Zcash.Commitments.AuthorizationMerkle.digestHash
     (fakeBlake Zcash.Commitments.AuthorizationMerkle.parentPersonalization
@@ -181,6 +283,17 @@ private def parentHistory : Zcash.Commitments.Historical.History :=
 
 private def parentState : State := { controlState with history := some parentHistory }
 
+/-- A genuine post-NU5 parent selection for the isolated checked-history
+receipt guard. The source-genesis fixture ends at Canopy; this valid extension
+schedules NU5 and its later NU6 boundary around the retained parent. -/
+private def historicalParentState : State :=
+  { parentState with
+    profile := { parentState.profile with consensus := { parentState.profile.consensus with
+      activations := { parentState.profile.consensus.activations with
+        nu5 := some 6
+        nu6 := some 8 } } }
+    height := 6 }
+
 private def exchange (requests : List Zcash.Primitives.Blake2b256.Batch.Request) :
     List Zcash.Primitives.Blake2b256.Batch.Reply :=
   requests.map fun request => ⟨request, (fakeBlake request.personalization request.input).val⟩
@@ -204,12 +317,17 @@ private def emptyReceipt (job : Job) (commitment : Hash32) : Receipt :=
     bindingSignatures := 0
     blockCommitment := some commitment }
 
-/-- Construct a genuine derived-header scope, then poison only the native
-history/authorization receipt.  Both `finish` and `finishM` must reject at the
-shared receipt comparison, after their header check has succeeded. -/
-private def combinedReceiptLiteral : Bool :=
+/-- Keep the actual derived header together with the exact history receipt
+comparison input.  This fixture isolates the receipt guard before any history
+geometry is evaluated; it is not an acceptance witness. -/
+private structure DerivedHeaderScope where
+  scope : MixedBlockValidation.Prepared
+  job : Job
+  combined : Hash32
+
+private def derivedHeaderScope : Option DerivedHeaderScope :=
   match Zcash.Validation.Historical.MixedBlockCommitments.decodeExact fakeSha fakeBlake cursor with
-  | .error _ => false
+  | .error _ => none
   | .ok result =>
       let combined := Zcash.Commitments.HistoryAuthorization.combine fakeBlake parentHistory.root
         result.authorizationRoot
@@ -217,11 +335,11 @@ private def combinedReceiptLiteral : Bool :=
         block := { result.projection.block with commitment := combined } } }
       let job : Job :=
         { kind := .historyAuthCommitment
-          height := parentState.height + 1
-          parentHash := parentState.tip
+          height := historicalParentState.height + 1
+          parentHash := historicalParentState.tip
           blockHash := commitments.projection.block.hash
           rawSha256 := commitments.projection.block.rawSha256
-          profileSha256 := parentState.profile.profileSha256
+          profileSha256 := historicalParentState.profile.profileSha256
           txIndex := 0
           joinSplitIndex := 0
           previousOutputs := []
@@ -231,11 +349,11 @@ private def combinedReceiptLiteral : Bool :=
           history := some parentHistory }
       let prepared : Zcash.Validation.Historical.Prepared :=
         { block := commitments.projection.block
-          before := parentState
+          before := historicalParentState
           era := .nu5
-          candidateUtxos := parentState.utxos
-          candidateSproutNullifiers := parentState.sprout.nullifiers
-          candidateSaplingNullifiers := parentState.sapling.nullifiers
+          candidateUtxos := historicalParentState.utxos
+          candidateSproutNullifiers := historicalParentState.sprout.nullifiers
+          candidateSaplingNullifiers := historicalParentState.sapling.nullifiers
           scriptContexts := []
           feeTotal := 0
           deferredNetChange := 0
@@ -245,15 +363,40 @@ private def combinedReceiptLiteral : Bool :=
           sproutCommitments := 0
           saplingCommitments := 0
           jobs := [job] }
-      let selected := { policy parentState.profile.consensus (parentState.height + 1) .nu5 with
+      let selected := { policy historicalParentState.profile.consensus
+        (historicalParentState.height + 1) .nu5 with
         headerRoot := .historyAndAuthorization }
-      let scope : MixedBlockValidation.Prepared := ⟨commitments, selected, prepared⟩
-      let poisoned := [emptyReceipt job (combined + 1)]
-      match checkHeader fakeBlake scope, finish fakeBlake scope poisoned,
-          finishM (m := Id) exchange 71 scope poisoned with
-      | .ok _, .error .combinedReceipt, .error .combinedReceipt => true
-      | _, _, _ => false
+      some ⟨⟨commitments, selected, prepared⟩, job, combined⟩
 
-#guard combinedReceiptLiteral
+/-- The checked history finalizer classifies a poisoned block-commitment
+receipt before it reaches retained-parent or candidate geometry. -/
+private def combinedReceiptClassificationLiteral : Bool :=
+  match derivedHeaderScope with
+  | none => false
+  | some derived =>
+      match Zcash.Validation.Historical.CheckedHistory.planFinalization derived.scope.prepared
+          [emptyReceipt derived.job (derived.combined + 1)] (some derived.combined) with
+      | .error .combinedReceipt => true
+      | _ => false
+
+#guard combinedReceiptClassificationLiteral
+
+
+/-- A checked but false BLAKE reply cannot be silently discarded by the
+computed-header transport check. The full acceptance after-path is exercised
+by the contextual runner with real history geometry. -/
+private def checkedHeaderFalseDigestRejected : Bool :=
+  match derivedHeaderScope with
+  | none => false
+  | some derived =>
+      let wrongExchange (requests : List Zcash.Primitives.Blake2b256.Batch.Request) :
+          List Zcash.Primitives.Blake2b256.Batch.Reply :=
+        requests.map fun request => ⟨request, fill 32 0⟩
+      derived.combined != Hash32.zero &&
+        match checkHeaderM (m := Id) wrongExchange 83 derived.scope with
+        | .error .headerCommitment => true
+        | _ => false
+
+#guard checkedHeaderFalseDigestRejected
 
 end Tests.MixedBlockMutations

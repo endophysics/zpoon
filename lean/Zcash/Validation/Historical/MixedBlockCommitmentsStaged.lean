@@ -1,8 +1,12 @@
 import Zcash.Commitments.AuthorizationMerkle.Batches
 import Zcash.Commitments.TransactionMerkle.Batches
+import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 import Zcash.Transaction.Digest.V5.Staged
+import Zcash.Transaction.Digest.V6.Staged
+import Zcash.Transaction.Identity.V6.Exec
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
+import Zcash.Validation.Historical.V6ComputedProjectionSpec
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments.Staged
 
@@ -14,8 +18,10 @@ inductive Error where
   | commitment (error : MixedBlockCommitments.Error)
   | rawLimit
   | v5Resource (index : Nat)
+  | v6Resource (index : Nat)
   | sha (error : Zcash.Primitives.Sha256.Batch.Error)
   | v5 (error : Zcash.Transaction.Digest.V5.Staged.Error)
+  | v6 (error : Zcash.Transaction.Digest.V5.Staged.Error)
   | transactionMerkle (error : Zcash.Commitments.TransactionMerkle.BatchError)
   | authorization (error : Zcash.Commitments.AuthorizationMerkle.Error)
   | schedule
@@ -50,6 +56,14 @@ def checkV5Resources (index : Nat) (view : Zcash.Transaction.V5.View) :
     else .error (.v5Resource index)
   else .error (.v5Resource index)
 
+def checkV6Resources (index : Nat) (view : Zcash.Transaction.V6.View) :
+    Except Error Unit :=
+  if v5Fits (Zcash.Transaction.Identity.V6.tree view) then
+    if v5Fits (Zcash.Transaction.AuthorizationCommitment.V6.tree view) then
+      .ok ()
+    else .error (.v6Resource index)
+  else .error (.v6Resource index)
+
 def checkPlanResources : Nat → List MixedBlockProjection.PlannedTransaction →
     Except Error Unit
   | _, [] => .ok ()
@@ -57,6 +71,9 @@ def checkPlanResources : Nat → List MixedBlockProjection.PlannedTransaction �
       checkPlanResources (index + 1) transactions
   | index, .v5 view _ :: transactions => do
       checkV5Resources index view
+      checkPlanResources (index + 1) transactions
+  | index, .v6 view _ :: transactions => do
+      checkV6Resources index view
       checkPlanResources (index + 1) transactions
 
 def checkResources (plan : MixedBlockProjection.Plan) : Except Error Unit := do
@@ -69,7 +86,7 @@ def checkResources (plan : MixedBlockProjection.Plan) : Except Error Unit := do
   else throw .rawLimit
   checkPlanResources 0 plan.transactions
 
-/-- Complete framing, DTO admission, count, raw-size, and V5 work checks all
+/-- Complete framing, DTO admission, count, raw-size, and V5/V6 work checks all
 finish before this entrypoint exposes either primitive exchange. -/
 def preflight (cursor : Cursor) : Except Error MixedBlockProjection.Plan := do
   let plan ← MixedBlockProjection.planExact cursor |>.mapError .projection
@@ -111,6 +128,23 @@ def projectTransactionsM [Monad m]
               (Zcash.Validation.Historical.V5Projection.Scope.ofView index view)
               (Zcash.Validation.Historical.V5Projection.fields view) admission
               ⟨transactionId⟩ ⟨authorization⟩ ⟨rfl, rfl, rfl⟩ :: projected))
+  | index, .v6 view admission :: transactions, identities => do
+      let scope := Zcash.Transaction.Digest.V6.Staged.scope job index 0 none
+      match ← Zcash.Transaction.Digest.V5.Staged.runM blakeExchange scope
+          (Zcash.Transaction.Identity.V6.tree view) with
+      | .error error => pure (.error (.v6 error))
+      | .ok transactionId =>
+        match ← Zcash.Transaction.Digest.V5.Staged.runM blakeExchange scope
+            (Zcash.Transaction.AuthorizationCommitment.V6.tree view) with
+        | .error error => pure (.error (.v6 error))
+        | .ok authorization =>
+          match ← projectTransactionsM blakeExchange job (index + 1) transactions identities with
+          | .error error => pure (.error error)
+          | .ok projected =>
+            pure (.ok (Zcash.Validation.Historical.V6Projection.assembleDigests
+              (Zcash.Validation.Historical.V6Projection.fields view) admission
+              (Zcash.Validation.Historical.V6ComputedProjection.hash32 transactionId)
+              (Zcash.Validation.Historical.V6ComputedProjection.hash32 authorization) :: projected))
 
 def fingerprintM [Monad m]
     (shaExchange : List Zcash.Primitives.Sha256.Batch.Request →

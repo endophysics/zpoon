@@ -159,6 +159,10 @@ MANDATORY_CASES = {
         "test_leading_zero_fingerprint_is_raw_and_distinct_from_header_identity",
         "test_trace_is_grouped_raw_and_reuses_a_computed_observation",
         "test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission",
+        "test_complete_v6_dto_is_bound_to_independently_decoded_source_fields",
+        "test_v6_leaves_distinguish_real_authorization_odd_parity_and_repeated_ordinals",
+        "test_v6_auth_only_proof_change_preserves_effects_and_shifts_later_source_intervals",
+        "test_v6_blake_transport_version_is_explicit_while_v5_and_sha_stay_legacy",
     },
     "mixed_block_integrity.py": {
         "test_intact_observations_are_accepted",
@@ -177,6 +181,8 @@ MANDATORY_CASES = {
         "test_runner_rejects_missing_live_poisons_even_with_executed_unit_tests",
         "test_runner_rejects_early_site_and_count_preserving_negative_substitutions",
         "test_runner_rejects_the_right_refusal_at_the_wrong_occurrence",
+        "test_count_preserving_v5_only_inputs_cannot_replace_multi_v6",
+        "test_genuine_scope_requires_bound_completion_and_nu7",
     },
     "mixed_block_context_regressions.py": {
         "test_retained_session_requires_poison_preservation_and_followup_consumption",
@@ -639,7 +645,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     mixed = subcommands.add_parser(historical_mixed_block_commitments.GATE)
     mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
     for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
-                  "inputs", "nu5-observation", "nu6-observation"):
+                  "inputs", "nu5-observation", "nu6-observation", "nu63-observation", "nu7-observation"):
         mixed.add_argument("--" + field, type=Path, required=True)
     v6 = subcommands.add_parser(historical_v6_bytes.GATE)
     v6.set_defaults(run_component=historical_v6_bytes.run)

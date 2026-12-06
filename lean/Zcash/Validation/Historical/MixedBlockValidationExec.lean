@@ -1,4 +1,6 @@
 import Zcash.Validation.Historical.Exec
+import Zcash.Validation.Historical.HistoryExec
+import Zcash.Validation.Historical.HistoryStaged
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
@@ -10,6 +12,7 @@ open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
+open Zcash.Commitments.History (HashCall Plan)
 open Zcash.Primitives.Historical
 
 /-- Failures introduced by the source-bound mixed-block adapter. Existing
@@ -27,6 +30,8 @@ inductive Error where
   | headerCommitment
   | combinedReceipt
   | completion (error : RejectReason)
+  | history (error : CheckedHistory.Error)
+  | historyTransport (error : HistoryStaged.Error)
   deriving DecidableEq
 
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -71,105 +76,25 @@ def checkHeader (blake : Zcash.Primitives.Blake2b256.Interpretation)
           else .error .headerCommitment
   | _ => .ok ⟨scope, none⟩
 
-private theorem checkHeader_success_scope (blake : Zcash.Primitives.Blake2b256.Interpretation)
-    (scope : Prepared) (checked : HeaderChecked)
-    (accepted : checkHeader blake scope = .ok checked) : checked.scope = scope := by
-  cases selected : scope.selected.headerRoot with
-  | historyAndAuthorization =>
-      cases parent : scope.prepared.before.history with
-      | none => simp [checkHeader, selected, parent] at accepted
-      | some history =>
-          let combined := Zcash.Commitments.HistoryAuthorization.combine blake history.root
-            scope.commitments.authorizationRoot
-          by_cases agrees : scope.prepared.block.commitment = combined
-          · have same : ⟨scope, some combined⟩ = checked := by
-              simpa [checkHeader, selected, parent, combined, agrees] using accepted
-            exact (congrArg HeaderChecked.scope same).symm
-          · simp [checkHeader, selected, parent, combined, agrees] at accepted
-  | unchecked =>
-      have same : ⟨scope, none⟩ = checked := by
-        simpa [checkHeader, selected] using accepted
-      exact (congrArg HeaderChecked.scope same).symm
-  | sapling =>
-      have same : ⟨scope, none⟩ = checked := by
-        simpa [checkHeader, selected] using accepted
-      exact (congrArg HeaderChecked.scope same).symm
-  | activationZero =>
-      have same : ⟨scope, none⟩ = checked := by
-        simpa [checkHeader, selected] using accepted
-      exact (congrArg HeaderChecked.scope same).symm
-  | parentHistory =>
-      have same : ⟨scope, none⟩ = checked := by
-        simpa [checkHeader, selected] using accepted
-      exact (congrArg HeaderChecked.scope same).symm
 
 
-private def checkCombinedReceipt (computed received : Option Hash32) : Except Error Unit :=
-  match computed with
-  | none => .ok ()
-  | some combined =>
-      if received = some combined then .ok () else .error .combinedReceipt
+private def historyFailure : CheckedHistory.Error → Error
+  | .combinedReceipt => .combinedReceipt
+  | .rejected reason => .completion reason
+  | error => .history error
 
-/-- Complete the unchanged native receipt plan only after the caller has a
-header component checked by `checkHeader` or `checkHeaderM`. -/
-private def finishChecked (checked : HeaderChecked) (receipts : List Receipt) : Except Error Accepted := do
-  let completion ← (completeReceipts checked.scope.prepared checked.scope.prepared.jobs receipts 0)
-    |>.mapError .completion
-  checkCombinedReceipt checked.combined completion.blockCommitment
-  let after ← (acceptPrepared checked.scope.prepared completion).mapError .completion
-  pure ⟨checked, receipts, completion, after⟩
-
-private theorem finishChecked_success_steps (checked : HeaderChecked) (receipts : List Receipt)
-    (result : Accepted) (accepted : finishChecked checked receipts = .ok result) :
-    result.checked = checked ∧ result.receipts = receipts ∧
-      completeReceipts checked.scope.prepared checked.scope.prepared.jobs receipts 0 = .ok result.completion ∧
-      acceptPrepared checked.scope.prepared result.completion = .ok result.after := by
-  cases completed : completeReceipts checked.scope.prepared checked.scope.prepared.jobs receipts 0 with
-  | error error => simp [finishChecked, completed] at accepted
-  | ok completion =>
-      cases agreement : checkCombinedReceipt checked.combined completion.blockCommitment with
-      | error error => simp [finishChecked, completed, agreement] at accepted
-      | ok _ =>
-          cases installed : acceptPrepared checked.scope.prepared completion with
-          | error error => simp [finishChecked, completed, agreement, installed] at accepted
-          | ok after =>
-              have same : ⟨checked, receipts, completion, after⟩ = result := by
-                simpa [finishChecked, completed, agreement, installed] using accepted
-              subst result
-              exact ⟨rfl, rfl, rfl, by simpa [installed]⟩
-
-
-/-- Pure completion route. It leaves the existing pre-NU5 commitment cases to
-`acceptPrepared`, while requiring the source-derived combined value in the
-history-and-authorization case. -/
+/-- The combined check precedes the retained-parent and candidate history
+phases. The existing checked finalizer derives both from this preparation
+and its exact receipt fold. -/
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
   let checked ← checkHeader blake scope
-  finishChecked checked receipts
-
-/-- The private completion entry point is reached only after header checking.
-Expose execution equations for refinement without exposing a bypass API. -/
-theorem finish_success_steps
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (scope : Prepared)
-    (receipts : List Receipt) (result : Accepted)
-    (accepted : finish blake scope receipts = .ok result) :
-    checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
-      result.receipts = receipts ∧
-      completeReceipts result.checked.scope.prepared result.checked.scope.prepared.jobs receipts 0 =
-        .ok result.completion ∧
-      acceptPrepared result.checked.scope.prepared result.completion = .ok result.after := by
-  cases header : checkHeader blake scope with
-  | error error => simp [finish, header] at accepted
-  | ok checked =>
-      have finished : finishChecked checked receipts = .ok result := by
-        simpa [finish, header] using accepted
-      obtain ⟨sameChecked, sameReceipts, completed, installed⟩ :=
-        finishChecked_success_steps checked receipts result finished
-      refine ⟨by rw [sameChecked], ?_, sameReceipts, ?_, ?_⟩
-      · rw [sameChecked]
-        exact checkHeader_success_scope blake scope checked header
-      · simpa only [sameChecked] using completed
-      · simpa only [sameChecked] using installed
+  let (completed, parent) ← (CheckedHistory.planFinalization scope.prepared receipts checked.combined)
+    |>.mapError historyFailure
+  let next ← (Plan.eval blake parent).mapError (fun e => .history (.history e))
+  let installed ← (Plan.eval blake next).mapError (fun e => .history (.history e))
+  let after ← installed.mapError historyFailure
+  pure ⟨checked, receipts, completed, after⟩
 
 /-- Execute the component header check through the associated BLAKE2b batch
 interface. Transport checking remains inside `combineM`; truthfulness is a
@@ -190,13 +115,24 @@ def checkHeaderM [Monad m] (exchange : List Request → m (List Reply)) (job : N
               else pure (.error .headerCommitment)
   | _ => pure (.ok ⟨scope, none⟩)
 
-/-- Staged completion uses the same checked-plan consumer as the pure route;
-it never accepts a combined value supplied outside the associated batch call. -/
-def finishM [Monad m] (exchange : List Request → m (List Reply)) (job : Nat)
-    (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) := do
+/-- The same checked finalization plans consume actual history replies, in
+order. A checked combined reply, not a caller-supplied root, selects this path. -/
+def finishM [Monad m] (exchange : List Request → m (List Reply))
+    (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
+    (job : Nat) (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) := do
   match ← checkHeaderM exchange job scope with
   | .error error => pure (.error error)
-  | .ok checked => pure (finishChecked checked receipts)
+  | .ok checked =>
+    match CheckedHistory.planFinalization scope.prepared receipts checked.combined with
+    | .error error => pure (.error (historyFailure error))
+    | .ok (completed, parent) =>
+      match ← HistoryStaged.run historyExchange job .parent parent with
+      | .error error => pure (.error (.historyTransport error))
+      | .ok next =>
+        match ← HistoryStaged.run historyExchange job .next next with
+        | .error error => pure (.error (.historyTransport error))
+        | .ok installed =>
+          pure (installed.mapError historyFailure |>.map (fun after => ⟨checked, receipts, completed, after⟩))
 
 /-- Staged exact construction followed immediately by the same root, policy,
 and preparation guards as `prepareFromResult`. No caller-supplied projection

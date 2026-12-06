@@ -87,6 +87,14 @@ correctness. The example neither verifies the signatures nor authenticates
 the header or other unselected block suffix.
 Run `lake build Zip229`.
 
+## V1–V6 block commitments
+
+[`MixedBlockCommitments.lean`](MixedBlockCommitments.lean) starts at the
+original block bytes and checked completion. It locates the full V6 DTO and
+both digest leaves at the same index, with both tree relations and the actual
+parent-selected header check. The caller supplies interpreted primitives and
+retained context, not transaction roots. Run `lake build MixedBlockCommitments`.
+
 ## History MMR
 
 [`HistoryMmr.lean`](HistoryMmr.lean) constructs and interprets a two-leaf

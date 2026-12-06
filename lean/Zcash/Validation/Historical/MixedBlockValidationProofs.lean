@@ -1,4 +1,5 @@
 import Zcash.Validation.Historical.CompletionProofs
+import Zcash.Validation.Historical.HistoryChainProofs
 import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 import Zcash.Validation.Historical.MixedBlockValidationExec
@@ -10,7 +11,9 @@ open Zcash.Types
 open Zcash.Network.Historical
 open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
+open Zcash.Commitments.History (HashCall Plan)
 open Zcash.Primitives.Historical
+open Zcash.Primitives.Blake2b256.Batch (Reply Request Truthful)
 
 attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError
 
@@ -53,6 +56,69 @@ theorem checkHeader_success_source (blake : Zcash.Primitives.Blake2b256.Interpre
         simpa [checkHeader, selected] using accepted
       subst checked
       simp [HeaderSource, selected]
+private theorem checkHeader_success_scope (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Prepared) (checked : HeaderChecked)
+    (accepted : checkHeader blake scope = .ok checked) : checked.scope = scope := by
+  cases selected : scope.selected.headerRoot with
+  | historyAndAuthorization =>
+      cases parent : scope.prepared.before.history with
+      | none => simp [checkHeader, selected, parent] at accepted
+      | some history =>
+          let combined := Zcash.Commitments.HistoryAuthorization.combine blake history.root
+            scope.commitments.authorizationRoot
+          by_cases agrees : scope.prepared.block.commitment = combined
+          · have same : ⟨scope, some combined⟩ = checked := by
+              simpa [checkHeader, selected, parent, combined, agrees] using accepted
+            exact (congrArg HeaderChecked.scope same).symm
+          · simp [checkHeader, selected, parent, combined, agrees] at accepted
+  | unchecked =>
+      have same : ⟨scope, none⟩ = checked := by
+        simpa [checkHeader, selected] using accepted
+      exact (congrArg HeaderChecked.scope same).symm
+  | sapling =>
+      have same : ⟨scope, none⟩ = checked := by
+        simpa [checkHeader, selected] using accepted
+      exact (congrArg HeaderChecked.scope same).symm
+  | activationZero =>
+      have same : ⟨scope, none⟩ = checked := by
+        simpa [checkHeader, selected] using accepted
+      exact (congrArg HeaderChecked.scope same).symm
+  | parentHistory =>
+      have same : ⟨scope, none⟩ = checked := by
+        simpa [checkHeader, selected] using accepted
+      exact (congrArg HeaderChecked.scope same).symm
+
+/-- Exact execution equations include the checked history finalizer and the
+receipt value that agreed with the independently computed combined digest. -/
+theorem finish_success_steps (blake : Zcash.Primitives.Blake2b256.Interpretation) (scope : Prepared)
+    (receipts : List Receipt) (result : Accepted) (accepted : finish blake scope receipts = .ok result) :
+    checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
+      result.receipts = receipts ∧
+      completeReceipts scope.prepared scope.prepared.jobs receipts 0 = .ok result.completion ∧
+      result.checked.combined.all (fun value => result.completion.blockCommitment == some value) = true ∧
+      CheckedHistory.finalize blake scope.prepared receipts = .ok result.after := by
+  cases header : checkHeader blake scope with
+  | error error => simp [finish, header] at accepted
+  | ok checked =>
+    cases planEq : CheckedHistory.planFinalization scope.prepared receipts checked.combined with
+    | error error => simp [finish, header, planEq] at accepted
+    | ok planned =>
+      obtain ⟨completion, parent⟩ := planned
+      cases parentEval : Plan.eval blake parent with
+      | error error => simp [finish, header, planEq, parentEval] at accepted
+      | ok next =>
+        cases nextEval : Plan.eval blake next with
+        | error error => simp [finish, header, planEq, parentEval, nextEval] at accepted
+        | ok installed =>
+          cases installedEq : installed with
+          | error error => simp [finish, header, planEq, parentEval, nextEval, installedEq] at accepted
+          | ok after =>
+            have same : (⟨checked, receipts, completion, after⟩ : Accepted) = result := by
+              simpa [finish, header, planEq, parentEval, nextEval, installedEq] using accepted
+            subst result
+            obtain ⟨folded, combined, ordinary⟩ := CheckedHistory.planFinalization_success planEq
+            exact ⟨rfl, checkHeader_success_scope blake scope checked header, rfl, folded, combined, by
+              simp [CheckedHistory.finalize, ordinary, parentEval, nextEval, installedEq]⟩
 
 /-- Pure completion composes the checked original header with receipt
 association and the existing accepted-state rules. -/
@@ -64,13 +130,36 @@ theorem finish_success_source
     (preparedSource : PreparedSource sha blake state cursor receivedAt scope)
     (accepted : finish blake scope receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
-  obtain ⟨header, sameScope, sameReceipts, completed, installed⟩ :=
+  obtain ⟨header, sameScope, sameReceipts, completed, combined, finalized⟩ :=
     finish_success_steps blake scope receipts result accepted
-  refine ⟨?_, checkHeader_success_source blake scope result.checked header, ?_, ?_⟩
+  obtain ⟨completion, sameFold, installed⟩ := CheckedHistory.finalize_success_completion finalized
+  have sameCompletion : completion = result.completion := Except.ok.inj (sameFold.symm.trans completed)
+  subst completion
+  refine ⟨?_, checkHeader_success_source blake scope result.checked header, ?_, combined, ?_⟩
   · simpa only [sameScope] using preparedSource
-  · rw [sameReceipts]
-    exact completeReceipts_success_source_completion _ _ _ _ _ completed
-  · exact acceptPrepared_success_completion_rules _ _ _ installed
+  · simpa only [sameScope, sameReceipts] using completeReceipts_success_source_completion _ _ _ _ _ completed
+  · simpa only [sameScope] using acceptPrepared_success_completion_rules _ _ _ installed
+
+/-- The state installed by exact mixed completion extends the interpreted
+history over this same block and its installed pool roots. It needs the
+parent's ancestry; no native history-append interpretation is required. -/
+theorem finish_success_history
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
+    (receipts : List Receipt) (result : Accepted) (blocks : List CheckedHistory.AcceptedOccurrence)
+    (prepared : PreparedSource sha blake state cursor receivedAt scope)
+    (ancestry : CheckedHistory.HistoryOf blake blocks state)
+    (accepted : finish blake scope receipts = .ok result) :
+    CheckedHistory.HistoryOf blake (blocks ++ [
+      ⟨cursor.bytes.extract cursor.position cursor.limit, result.commitments.projection.block,
+        state.height + 1, CheckedHistory.PoolRoots.ofState result.after⟩]) result.after := by
+  obtain ⟨_, sameScope, _, _, _, finalized⟩ := finish_success_steps blake scope receipts result accepted
+  have binding := prepared.2.2.2.1
+  have prior : CheckedHistory.HistoryOf blake blocks scope.prepared.before := binding.1.symm ▸ ancestry
+  have interpreted := CheckedHistory.finalize_epoch_step
+    (cursor.bytes.extract cursor.position cursor.limit) prior finalized
+  simpa only [Accepted.commitments, sameScope, binding.1, binding.2.1] using interpreted
 
 /-- Successful component preparation establishes all executable guards, but
 requires a separate exact-source premise before it can be treated as an
@@ -179,18 +268,41 @@ theorem checkHeaderM_truthful (blake : Zcash.Primitives.Blake2b256.Interpretatio
   | activationZero => simp [checkHeaderM, checkHeader, selected]
   | parentHistory => simp [checkHeaderM, checkHeader, selected]
 
-/-- Staging the final combination preserves all subsequent receipt and
-installation checks when the BLAKE2b exchange is truthful. -/
-theorem finishM_truthful (blake : Zcash.Primitives.Blake2b256.Interpretation)
-    (exchange : List Zcash.Primitives.Blake2b256.Batch.Request →
-      List Zcash.Primitives.Blake2b256.Batch.Reply)
-    (truth : ∀ requests, Zcash.Primitives.Blake2b256.Batch.Truthful blake requests (exchange requests))
-    (job : Nat) (scope : Prepared) (receipts : List Receipt) :
-    finishM (m := Id) exchange job scope receipts = finish blake scope receipts := by
-  have bindId {α β : Type} (value : α) (next : α → Id β) : value >>= next = next value := rfl
-  unfold finishM finish
-  rw [bindId, checkHeaderM_truthful blake exchange truth job scope]
-  cases checkHeader blake scope <;> rfl
+/-- Successful staging refines pure completion when both independent primitive
+channels are truthful. A width- and echo-checked digest is not that premise. -/
+theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (exchange : List Request → List Reply) (truth : ∀ requests, Truthful blake requests (exchange requests))
+    (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
+    (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
+      Truthful blake [request] replies) (job : Nat) (scope : Prepared) (receipts : List Receipt)
+    (result : Accepted)
+    (accepted : finishM (m := Id) exchange historyExchange job scope receipts = .ok result) :
+    finish blake scope receipts = .ok result := by
+  have truthfulHeader := checkHeaderM_truthful blake exchange truth job scope
+  cases header : checkHeader blake scope with
+  | error error => simp [finishM, truthfulHeader, header] at accepted
+  | ok checked =>
+    cases plans : CheckedHistory.planFinalization scope.prepared receipts checked.combined with
+    | error error => simp [finishM, truthfulHeader, header, plans] at accepted
+    | ok planned =>
+      obtain ⟨completion, parent⟩ := planned
+      cases parentRun : HistoryStaged.run (m := Id) historyExchange job .parent parent with
+      | error error => simp [finishM, truthfulHeader, header, plans, parentRun] at accepted
+      | ok next =>
+        cases nextRun : HistoryStaged.run (m := Id) historyExchange job .next next with
+        | error error => simp [finishM, truthfulHeader, header, plans, parentRun, nextRun] at accepted
+        | ok installed =>
+          have parentEval := HistoryStaged.run_success_eval historyExchange historyTruth job .parent parentRun
+          have nextEval := HistoryStaged.run_success_eval historyExchange historyTruth job .next nextRun
+          cases installed with
+          | error error => simp [finishM, truthfulHeader, header, plans, parentRun, nextRun] at accepted
+          | ok after =>
+            let value : Accepted := ⟨checked, receipts, completion, after⟩
+            have staged : finishM (m := Id) exchange historyExchange job scope receipts = .ok value := by
+              simp [finishM, truthfulHeader, header, plans, parentRun, nextRun, value]
+            have direct : finish blake scope receipts = .ok value := by
+              simp [finish, header, plans, parentEval, nextEval, value]
+            exact direct.trans (staged.symm.trans accepted)
 
 /-- The two checked stages used by the compiled probe establish the
 whole-source and actual-parent validation relation, with the same residual
@@ -201,13 +313,16 @@ theorem staged_success_source
     (blakeExchange : List Zcash.Primitives.Blake2b256.Batch.Request → List Zcash.Primitives.Blake2b256.Batch.Reply)
     (shaTruth : ∀ requests, Zcash.Primitives.Sha256.Batch.Truthful sha requests (shaExchange requests))
     (blakeTruth : ∀ requests, Zcash.Primitives.Blake2b256.Batch.Truthful blake requests (blakeExchange requests))
+    (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
+    (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
+      Truthful blake [request] replies)
     (job : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
     (planned : MixedBlockProjection.planExact cursor = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
     (scope : Prepared) (receipts : List Receipt) (result : Accepted)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange job scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange job scope receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
   cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor with
   | error error => simp [prepareExactM, decoded] at prepared
@@ -218,6 +333,7 @@ theorem staged_success_source
         simpa [prepareExactM, decoded] using prepared
       exact finish_success_source sha blake state cursor receivedAt scope receipts result
         (prepareFromResult_success_source sha blake state cursor receivedAt commitments scope raw scopedPreparation)
-        ((finishM_truthful blake blakeExchange blakeTruth job scope receipts) ▸ accepted)
+        (finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth job scope receipts result
+          accepted)
 
 end Zcash.Validation.Historical.MixedBlockValidation

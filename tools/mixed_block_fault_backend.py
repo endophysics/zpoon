@@ -10,25 +10,32 @@ def main(backend: str, job: str, stage: str, occurrence: str, fault: str) -> Non
     wire = sys.stdin.buffer.read()
     requests = json.loads(wire)
     process = subprocess.run([backend], input=wire, capture_output=True, check=True)
-    if not requests or not all(row["job"] == int(job) and row["stage"] == stage
-                               and row.get("occurrence") == (None if occurrence == "-" else int(occurrence))
-                               for row in requests):
+    slot = next((index for index, row in enumerate(requests)
+                 if row["job"] == int(job) and row["stage"] == stage
+                 and row.get("occurrence") == (None if occurrence == "-" else int(occurrence))), None)
+    if slot is None:
         sys.stdout.buffer.write(process.stdout)
         return
     replies = json.loads(process.stdout)
+    peer = 1 if slot == 0 else 0
     if fault == "missing":
-        replies.pop()
+        # An intact prefix reaches the cardinality check rather than a shifted echo.
+        del replies[slot:]
     elif fault == "duplicate":
-        replies[0] = replies[1]
+        replies[slot] = replies[peer]
     elif fault == "reordered":
-        replies[0], replies[1] = replies[1], replies[0]
+        replies[slot], replies[peer] = replies[peer], replies[slot]
     elif fault == "foreign":
-        replies[0]["job"] += 1
+        replies[slot]["job"] += 1
+    elif fault == "other-occurrence":
+        replies[slot]["occurrence"] -= 1
+    elif fault == "v5-echo":
+        del replies[slot]["version"]
     elif fault == "width":
-        replies[0]["digest"] = replies[0]["digest"][2:]
+        replies[slot]["digest"] = replies[slot]["digest"][2:]
     elif fault == "false-digest":
-        original = bytes.fromhex(replies[0]["digest"])
-        replies[0]["digest"] = (bytes((original[0] ^ 1,)) + original[1:]).hex()
+        original = bytes.fromhex(replies[slot]["digest"])
+        replies[slot]["digest"] = (bytes((original[0] ^ 1,)) + original[1:]).hex()
     else:
         raise ValueError(f"unknown mixed-block fault: {fault}")
     json.dump(replies, sys.stdout)

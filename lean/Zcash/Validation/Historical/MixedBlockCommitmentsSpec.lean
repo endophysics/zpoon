@@ -1,6 +1,7 @@
 import Zcash.Commitments.AuthorizationMerkle.Spec
 import Zcash.Commitments.TransactionMerkle.Spec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
+import Zcash.Transaction.Digest.V6.Fields
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments
 
@@ -28,8 +29,8 @@ def ConstructionDomain (cursor : Cursor) : Prop :=
 open Zcash.Transaction in
 open MixedBlockProjection in
 /-- Pair the same original ordinals in two complete blocks. Legacy bytes
-must agree; V5 witnesses retain their own exact wire intervals and may differ
-in authorization payload and size but not in their effect payload. -/
+must agree; V5 and V6 witnesses retain their own exact wire intervals and may
+differ in authorization payload and size but not in their effect payload. -/
 inductive AuthorizationOnly : List PlannedTransaction → List PlannedTransaction → Prop where
   | nil : AuthorizationOnly [] []
   | preV5 {left right : Supported.View}
@@ -49,10 +50,19 @@ inductive AuthorizationOnly : List PlannedTransaction → List PlannedTransactio
       Digest.V5.Fields.effectPayload left = Digest.V5.Fields.effectPayload right →
       AuthorizationOnly leftRest rightRest →
       AuthorizationOnly (.v5 left leftGuard :: leftRest) (.v5 right rightGuard :: rightRest)
+  | v6 {left right : V6.View}
+      {leftGuard : V6Projection.DTOAdmission (V6Projection.fields left)}
+      {rightGuard : V6Projection.DTOAdmission (V6Projection.fields right)}
+      {leftRest rightRest : List PlannedTransaction} :
+      V6.ViewWireSpec left.cursor left left.next →
+      V6.ViewWireSpec right.cursor right right.next →
+      Digest.V6.Fields.effectPayload left = Digest.V6.Fields.effectPayload right →
+      AuthorizationOnly leftRest rightRest →
+      AuthorizationOnly (.v6 left leftGuard :: leftRest) (.v6 right rightGuard :: rightRest)
 
 /-- Two independently framed exact sources linked by their ordered effect
-roles. In particular, changed V5 authorization lengths do not borrow the
-other source's intervals. -/
+roles. In particular, changed V5 or V6 authorization lengths do not borrow
+the other source's intervals. -/
 def AuthorizationOnlySource (left right : Cursor) : Prop :=
   ∃ (l r : MixedBlockProjection.Plan),
     Zcash.Block.Supported.ViewWireSpec left l.view { left with position := left.limit } ∧ l.Framed ∧

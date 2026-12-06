@@ -5,6 +5,7 @@ import Zcash.Transaction.Identity.PreV5.Spec
 import Zcash.Validation.Historical.BlockProjectionSpec
 import Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionSpec
+import Zcash.Validation.Historical.V6ComputedProjectionSpec
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 
@@ -60,11 +61,13 @@ def authorizationLeavesOf : List Zcash.Transaction.Supported.View →
   | _, [] => []
   | .v5 _ :: views, transaction :: transactions =>
       transaction.authDigest.getD Hash32.zero :: authorizationLeavesOf views transactions
+  | .v6 _ :: views, transaction :: transactions =>
+      transaction.authDigest.getD Hash32.zero :: authorizationLeavesOf views transactions
   | _ :: views, _ :: transactions =>
       Zcash.Commitments.AuthorizationMerkle.preV5Leaf :: authorizationLeavesOf views transactions
 
 /-- Authorization leaves retain occurrence order. On a source-related
-projection every V5 branch is known to contain its computed authorization
+projection every V5 or V6 branch is known to contain its computed authorization
 commitment; the total fallback exists only for arbitrary, unqualified records. -/
 def authorizationLeaves (projection : Projection) : List Hash32 :=
   authorizationLeavesOf projection.view.transactions projection.block.transactions
@@ -80,12 +83,16 @@ inductive PlannedTransaction where
   | v5 (view : Zcash.Transaction.V5.View)
       (admission : Zcash.Validation.Historical.V5Projection.DTOAdmission
         (Zcash.Validation.Historical.V5Projection.fields view))
+  | v6 (view : Zcash.Transaction.V6.View)
+      (admission : Zcash.Validation.Historical.V6Projection.DTOAdmission
+        (Zcash.Validation.Historical.V6Projection.fields view))
 
 namespace PlannedTransaction
 
 def view : PlannedTransaction → Zcash.Transaction.Supported.View
   | .preV5 view _ _ => view
   | .v5 view _ => .v5 view
+  | .v6 view _ => .v6 view
 
 end PlannedTransaction
 
@@ -150,6 +157,14 @@ inductive TransactionSource (sha : Zcash.Primitives.Sha256.Interpretation)
         ⟨rfl, rfl, rfl⟩ →
       TransactionSource sha blake (index + 1) plans transactions →
       TransactionSource sha blake index (.v5 view admission :: plans) (transaction :: transactions)
+  | v6 {index : Nat} {view : Zcash.Transaction.V6.View}
+      {admission : Zcash.Validation.Historical.V6Projection.DTOAdmission
+        (Zcash.Validation.Historical.V6Projection.fields view)}
+      {transaction : Zcash.Validation.Historical.Transaction}
+      {plans : List PlannedTransaction} {transactions : List Zcash.Validation.Historical.Transaction} :
+      Zcash.Validation.Historical.V6ComputedProjection.Record blake view.bytes view transaction →
+      TransactionSource sha blake (index + 1) plans transactions →
+      TransactionSource sha blake index (.v6 view admission :: plans) (transaction :: transactions)
 
 /-- Exact whole-block source relation. It has an independently framed original
 block, a one-to-one preflight plan, independently specified identity roles for

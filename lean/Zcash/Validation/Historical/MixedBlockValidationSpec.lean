@@ -26,8 +26,8 @@ structure HeaderChecked where
   scope : Prepared
   combined : Option Hash32
 
-/-- The source-bound route returns every constructed value only after the
-unchanged receipt fold and `acceptPrepared` have accepted the same plan. -/
+/-- The source-bound route returns this candidate and the exact completion
+only after installing the checked history and applying `acceptPrepared`. -/
 structure Accepted where
   checked : HeaderChecked
   receipts : List Receipt
@@ -87,6 +87,7 @@ def Source (sha : Zcash.Primitives.Sha256.Interpretation)
     HeaderSource blake accepted.checked ∧
       SourceReceiptCompletion accepted.checked.scope.prepared
         accepted.checked.scope.prepared.jobs accepted.receipts 0 accepted.completion ∧
+        accepted.checked.combined.all (fun value => accepted.completion.blockCommitment == some value) = true ∧
         SourceCompletionRules accepted.checked.scope.prepared accepted.completion accepted.after
 
 end Zcash.Validation.Historical.MixedBlockValidation

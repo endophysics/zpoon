@@ -228,7 +228,8 @@ CONTROL_SCRIPTS = {
                   "atlas/source/zcash-zips-source/zips/zip-0244.rst"),
     MIXED_GATE: ("tools/historical_mixed_block_commitments.py", "tools/mixed_block_cases.py",
                  "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
-                 "tools/mixed_block_mutations.py", "tools/zip244_reference.py", "tests/mixed_block_reference_controls.py",
+                 "tools/mixed_block_mutations.py", "tools/zip244_reference.py", "tools/zip229_reference.py",
+                 "tests/mixed_block_reference_controls.py",
                  "tests/mixed_block_integrity.py", "tests/mixed_block_runner_controls.py",
                  "tests/mixed_block_context_regressions.py",
                  "lean/Tests/MixedAuthorizationTrees.lean",
@@ -1587,11 +1588,12 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
     for flag, binary in COMPONENT_BACKENDS.get(gate, {}).items():
         command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
     if gate == MIXED_GATE:
-        if assets is None or nu5_evidence is None or nu6_evidence is None:
-            raise FileNotFoundError(f"{MIXED_GATE} requires current configured NU5 and NU6 observations and --inputs")
+        if assets is None or any(path is None for path in (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)):
+            raise FileNotFoundError(f"{MIXED_GATE} requires current NU5, NU6, NU6.3 and NU7 observations and --inputs")
         command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
                     "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
-                    "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence)]
+                    "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence),
+                    "--nu63-observation", str(nu63_evidence), "--nu7-observation", str(nu7_evidence)]
     if gate == V6_GATE:
         if assets is None:
             raise FileNotFoundError(f"{V6_GATE} requires the original configured NU6.3 corpus (--inputs)")
@@ -1655,9 +1657,10 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
                             for binary in COMPONENT_BACKENDS.get(gate, {}).values())
         if gate == MIXED_GATE:
-            if nu5_evidence is None or nu6_evidence is None:
-                raise FileNotFoundError(f"{MIXED_GATE} lacks a current NU5 or NU6 observation")
-            inputs.extend(identity(path) for path in (nu5_evidence, nu6_evidence))
+            reports = (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)
+            if any(path is None for path in reports):
+                raise FileNotFoundError(f"{MIXED_GATE} lacks a current NU5, NU6, NU6.3 or NU7 observation")
+            inputs.extend(identity(path) for path in reports)
         if gate in OFFLINE_NATIVE_COMPONENTS:
             binaries.append(identity(target_dir(root / "crates/offline-native") / "release" /
                                      OFFLINE_NATIVE_COMPONENTS[gate], executable=True))

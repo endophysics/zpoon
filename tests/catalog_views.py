@@ -1040,7 +1040,7 @@ class CatalogViews(unittest.TestCase):
         operations = {row["id"]: row for row in self.catalog["operations"]}
         self.assertEqual(operations["operation:transaction:supported-wire"]["transaction_formats"], [1, 2, 3, 4, 5, 6])
         self.assertEqual(operations["operation:encoding:supported-block-framing"]["transaction_formats"], [1, 2, 3, 4, 5, 6])
-        self.assertEqual(operations["operation:validation:mixed-block-projection"]["transaction_formats"], [1, 2, 3, 4, 5])
+        self.assertEqual(operations["operation:validation:mixed-block-projection"]["transaction_formats"], [1, 2, 3, 4, 5, 6])
         self.assertEqual(operations["operation:validation:supported-original-fields"]["transaction_formats"], [1, 2, 3, 4])
         self.assertEqual(operations["operation:validation:supported-block-projection"]["transaction_formats"], [1, 2, 3, 4])
         self.assertEqual(operations["operation:transaction:pre-v5-identity"]["transaction_formats"], [1, 2, 3, 4])
@@ -1348,7 +1348,7 @@ class CatalogViews(unittest.TestCase):
             else:
                 self.assertIn(scenario["mode"], {"required", "investigative"})
         self.assertEqual(gates, set(CONTROL_GATES))
-        self.assertLessEqual({"history-mmr-component", "v6-zip229-digests"}, gates)
+        self.assertLessEqual({"history-mmr-component", "v6-zip229-digests", "mixed-v1-v6-block-commitments"}, gates)
 
     def test_source_obligation_and_unknown_upgrade_queries_fail_closed(self) -> None:
         query = catalog.obligation_view(self.catalog, source="source:zip:zip-0213-rst")

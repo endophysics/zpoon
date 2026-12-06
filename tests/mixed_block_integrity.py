@@ -65,7 +65,7 @@ class MixedBlockIntegrity(unittest.TestCase):
             invocation = ContextInvocation(identifier=label, lane="component", height=34, request=body["request"],
                 reference_request=body["request"], prefix=Path("unused-prefix"), received_at=0, finalize=None,
                 before=restored, effective=effective, after=None, header_rule="history-and-authorization",
-                branch=0xC2D6D0B4, history_reset=False, original={}, receipts=())
+                branch=0xC2D6D0B4, history_reset=False, original={}, receipts=(), stage=None)
             observed = {"request": invocation.request, "provider": "lean-staged", "status": "refused",
                         "kind": "header", "code": "combined-commitment", "scope": "header-component",
                         "restored": restored, "effective": effective, "before": effective,

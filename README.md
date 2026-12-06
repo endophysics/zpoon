@@ -37,7 +37,7 @@ the command front end needs Python 3.11 or later.
 | Command | Gate |
 |---|---|
 | `python3 tools/zpoon.py check` | Pure build, elaborated integrity, source-inventory controls, downstream and pure examples |
-| `python3 tools/zpoon.py verify --suite bounded --inputs DIR` | Required profiles, including both historical NU7 lanes and the separate offline NU7 regression, and mandatory control gates |
+| `python3 tools/zpoon.py verify --suite bounded --inputs DIR` | Required historical and offline profiles, exact mixed V1–V6 block commitments and completion, and mandatory control gates |
 | `python3 tools/zpoon.py verify --suite integration --profile NAME --inputs DIR` | One profile with its required check families; unsupported or missing work is not a pass |
 | `python3 tools/zpoon.py adversarial --tier fast` | PR/push gate: required curated cases, proofs, evidence controls, and the declared small semantic mutation set; no native corpus |
 | `python3 tools/zpoon.py adversarial --domain funding` | Fast provision-derived historical cases for one domain |
@@ -156,8 +156,9 @@ wall-clock limits without claiming a resident-memory measurement.
 - Seeded transparent and configured NU7 offline modes assume supplied
   parent provenance. Neither a trusted seed nor Testnet address encoding
   establishes public Testnet validation.
-- Native parsing, scripts, proofs, signatures, tree updates, and hash
-  correctness remain explicit premises of any applicable Lean theorem.
+- Native parsing, scripts, proofs, signatures, non-history pool-tree updates,
+  and hash correctness retain their explicit premises. Checked history is
+  constructed under interpreted hashes and retained parent ancestry.
 - The released specification resolved [ZIP #1456](https://github.com/zcash/zips/issues/1456)
   consistently with the existing separate Ironwood subtraction. That does
   not qualify public Ironwood accounting or discharge supplied-context premises.

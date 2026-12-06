@@ -2,6 +2,7 @@ import Zcash.Block.Supported.Exec
 import Zcash.Transaction.Identity.PreV5.Exec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.V5ComputedProjectionExec
+import Zcash.Validation.Historical.V6ComputedProjectionExec
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 
@@ -11,7 +12,7 @@ inductive Error where
   | wire (error : Zcash.Block.Supported.Error)
   | outputOrdinalRange (index : Nat)
   | v5Admission (index : Nat) (error : Zcash.Validation.Historical.V5ComputedProjection.Error)
-  | unsupportedV6 (index : Nat)
+  | v6Admission (index : Nat) (error : Zcash.Validation.Historical.V6Projection.GuardError)
   deriving DecidableEq, Repr
 
 /-- Preflight one selected transaction without evaluating either SHA-256 or
@@ -25,7 +26,11 @@ def planTransaction (index : Nat) (view : Zcash.Transaction.Supported.View) :
           (Zcash.Validation.Historical.V5Projection.fields body) with
       | .ok admission => pure (.v5 body admission.down)
       | .error error => throw (.v5Admission index error)
-  | .v6 _ => throw (.unsupportedV6 index)
+  | .v6 body =>
+      match Zcash.Validation.Historical.V6Projection.checkAdmission
+          (Zcash.Validation.Historical.V6Projection.fields body) with
+      | .ok admission => pure (.v6 body admission.down)
+      | .error error => throw (.v6Admission index error)
   | _ =>
       if domain : Zcash.Transaction.Identity.PreV5.IdentityDomain view then
         if bounded : view.outputs.length ≤ UInt32.size then
@@ -65,6 +70,8 @@ def projectTransaction (sha : Zcash.Primitives.Sha256.Interpretation)
         view domain bounded
   | .v5 view admission =>
       Zcash.Validation.Historical.V5ComputedProjection.computed blake index view admission
+  | .v6 view admission =>
+      Zcash.Validation.Historical.V6ComputedProjection.computed blake view admission
 
 /-- All digest evaluation is reached only through a complete successful plan. -/
 def projectTransactions (sha : Zcash.Primitives.Sha256.Interpretation)

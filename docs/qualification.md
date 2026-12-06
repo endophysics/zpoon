@@ -306,8 +306,9 @@ balance remain distinct in the raw view; the historical record holds only
 the number. The Orchard contextual rejection for bit 2 is not an Ironwood
 restriction.
 
-The computed V1–V5 commitment path refuses V6 before invoking either hash
-provider. The existing native-backed V6 admission path is unchanged.
+The mixed V1–V6 executor derives both V6 digest roles; see
+[mixed block commitments](#mixed-v1v6-block-commitments). Its complete
+framing, DTO and resource checks run before either constructor hash provider.
 
 The ordinary bounded suite requires `v6-original-byte-component`. To run
 that component alone with the provisioned original NU6.3 corpus:
@@ -465,8 +466,8 @@ suffix splice is also tested with an over-range transparent output. All
 these rows retain raw digest success. Native typed reader refusals and
 observer guards such as an unavailable `SINGLE` output are separate
 observations; neither is a raw-grammar or consensus verdict.
-V5 keeps its original anchor-sensitive effect path; selected V6 does not
-enter the V1–V5 whole-block commitment executor.
+V5 keeps its original anchor-sensitive effect path; a later V6 in the mixed
+block route must now be included with both ZIP 229 roles, not refused or dropped.
 
 The pinned `zcash_primitives 0.31.0` has a fixed empty NU7 V6 header, TxID,
 and shielded signature hash. It has no applicable fixed V6 authorization or
@@ -916,24 +917,33 @@ python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
   "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
 
-### Mixed V1–V5 block commitments
+### Mixed V1–V6 block commitments
 
-The bounded `mixed-v1-v5-block-commitments` gate derives the complete historical
+The bounded `mixed-v1-v6-block-commitments` gate derives the complete historical
 record, original intervals, and both ordered trees from each exact payload.
-Pre-V5 transactions use SHA-256d and contribute `ff` leaves only to the
-authorization tree; flagged V5 transactions contribute their separate ZIP 244
-TxID and authorizing-data commitment. Authorization leaves are padded once
-with zero leaves. The transaction tree retains the historical final-real-pair
-and duplicate-ID observations without equating either to modern admission.
+Pre-V5 transactions use SHA-256d and contribute `ff` only to the authorization
+tree. Flagged V5 and V6 contribute their separate ZIP 244 and ZIP 229 identity
+and authorization digests; only V6 transaction requests carry version 6.
+The unchanged authorization tree pads with zero leaves. The transaction tree
+keeps the historical final-real-pair and duplicate-ID observations distinct
+from modern admission.
+At fixed framing coordinates, an agreeing bounded source replacement
+preserves the full DTO, both leaf lists, and both roots even when the
+surrounding bytes differ.
 
-The compiled validation path uses the derived DTO for preparation and checks
-the original header's transaction root. Where the next-height policy selects
-the combined commitment, it uses the actual retained parent history root,
-compares the computed header and native receipt values, and only then permits
-completion and history installation. The configured NU5 V4/V5 original is
-an admission witness with genuine unrelated receipts. Structural all-format
-mixtures, supplied-parent comparisons, and header-component negatives do
-not count as admission. See the [pure downstream example](../examples/downstream/MixedBlockCommitments.lean).
+The compiled validation path prepares the derived DTO and checks its
+transaction root against the original header. For the combined commitment it
+uses the retained parent history, then checks the corresponding native
+receipt and constructs and installs history through the checked MMR route.
+The configured NU5, NU6.3 and NU7 acceptance witnesses consume genuine
+receipts; NU6.3 covers nonempty V6 pool work. Structural mixtures,
+supplied-parent and header-only checks do not count as admission. See the
+[downstream example](../examples/downstream/MixedBlockCommitments.lean).
+
+The V6 boundary checks separately exercise a well-framed V6 before activation,
+a later V6 with an older encoded branch (recomputing the header roots solely
+for the Lean component), and retired V4 after NU7. The original typed-reader
+refusal and the Lean contextual refusal cover different boundaries.
 
 The live continuation check uses one restored state in one compiled process:
 the poisoned combined receipt is rejected without installing a successor, the
@@ -954,5 +964,6 @@ Every required SHA and BLAKE fault needs its own bound launch and targeted
 reply; an exact-width wrong digest with an exact echo fails independent
 comparison, not reply association. Each live poison challenges the consumer
 on the compiled observations and is counted separately from unittest
-regressions. These witnesses do not prove concrete primitive truth,
-parent-history construction, or accepted ancestry.
+regressions. Checked history is conditional on interpreted primitives and
+parent ancestry, not on an opaque history-append result; unrelated Script,
+proof and signature verification retain their native premises.

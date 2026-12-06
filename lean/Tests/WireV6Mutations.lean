@@ -223,19 +223,25 @@ private def v1 : ByteArray := ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 private def blockBytes : ByteArray := fill 140 0 ++ ByteArray.mk #[0, 2] ++ v1 ++ empty
 private def blockCursor : Cursor := ⟨blockBytes, 0, blockBytes.size⟩
 
-/-- A healthy earlier V1 is planned, but a later genuine V6 must refuse before
-any digest primitive becomes reachable. -/
-private def v6LateCapability : Bool :=
-  match Zcash.Block.Supported.decodeExact blockCursor with
+/-- Planning and projection retain the actual final V6 occurrence and install
+the two ZIP 229 roles, rather than rejecting or silently dropping it. -/
+private def v6LateV6Retained : Bool :=
+  let sha : Zcash.Primitives.Sha256.Interpretation := fun _ =>
+    ⟨fill 32 0x19, by simp only [fill, ByteArray.size, Array.size_replicate]⟩
+  let blake : Zcash.Primitives.Blake2b256.Interpretation := fun _ _ =>
+    ⟨fill 32 0x29, by simp only [fill, ByteArray.size, Array.size_replicate]⟩
+  match planExact blockCursor with
   | .error _ => false
-  | .ok block =>
-      match block.transactions with
-      | earlier :: .v6 _ :: [] =>
-          match planTransactions 0 [earlier], planExact blockCursor with
-          | .ok _, .error (.unsupportedV6 1) => true
-          | _, _ => false
-      | _ => false
+  | .ok plan =>
+      match plan.transactions, projectTransactions sha blake 0 plan.transactions with
+      | [.preV5 _ _ _, .v6 view _], [_, transaction] =>
+          transaction.version == 6 &&
+            transaction.hash == V6ComputedProjection.hash32
+              (Zcash.Transaction.Identity.V6.digest blake view).raw &&
+              transaction.authDigest == some (V6ComputedProjection.hash32
+                (Zcash.Transaction.AuthorizationCommitment.V6.digest blake view).raw)
+      | _, _ => false
 
-#guard v6LateCapability
+#guard v6LateV6Retained
 
 end Tests.WireV6Mutations

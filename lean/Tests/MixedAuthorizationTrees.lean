@@ -16,6 +16,14 @@ private def singletonPreserved : Bool :=
   | .ok root => root == preV5Leaf
   | .error _ => false
 
+
+/-- Once selected by the mixed projection, a V6 authorization digest is an
+ordinary non-padding tree leaf: singleton reduction preserves it verbatim. -/
+private def v6LeafPreserved : Bool :=
+  let v6 : Hash32 := 0x22
+  match reduce zeroHash [v6] 1 with
+  | .ok root => root == v6 && v6 != preV5Leaf && v6 != Hash32.zero
+  | .error _ => false
 private def emptyRefused : Bool :=
   match reduce zeroHash [] 1 with
   | .error .empty => true
@@ -28,6 +36,7 @@ private def paddedLimitRefused : Bool :=
 
 #guard singletonPreserved
 #guard emptyRefused
+#guard v6LeafPreserved
 #guard paddedLimitRefused
 #guard preV5Leaf != Hash32.zero
 #guard (parentInput 1 2).size == 64
