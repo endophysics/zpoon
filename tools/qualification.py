@@ -144,7 +144,7 @@ MANDATORY_CASES = {
         "test_frozen_whole_block_anchors_match_complete_observations",
         "test_every_positive_has_exact_complete_occurrences_and_dto_fields",
         "test_header_identity_and_raw_fingerprint_use_different_hex_conventions",
-        "test_effective_v2_raw_word_five_is_not_v5",
+        "test_effective_v2_raw_words_five_and_six_are_not_flagged_formats",
         "test_positive_orchard_bundle_uses_the_admitted_flag_subset",
         "test_authorization_tree_uses_ff_placeholders_leaf_padding_and_raw_child_order",
         "test_tree_shapes_repetition_and_named_observations_are_distinct",
@@ -186,6 +186,7 @@ MANDATORY_CASES = {
     },
     "mixed_block_context_regressions.py": {
         "test_retained_session_requires_poison_preservation_and_followup_consumption",
+        "test_activation_constructs_the_old_root_before_the_new_epoch_root",
     },
     "zip244_inventory_controls.py": {
         "test_exact_independent_inventory_accepts_the_canonical_cases",
