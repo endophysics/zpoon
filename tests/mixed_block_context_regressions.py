@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focused regressions for retained mixed-block probe context evidence."""
+from copy import deepcopy
 from hashlib import blake2b
 from pathlib import Path
 import sys
@@ -8,7 +9,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from mixed_block_context import _assert_continuation_session, _assert_history_trace, _assert_reset_continuation_session, _state_view
+import mixed_block_cases as fixtures
+from mixed_block_context import (_assert_continuation_session, _assert_history_trace, _assert_reset_continuation_session,
+                                 _assert_v6_projection, _state_view)
+from mixed_block_reference import evaluate
 from qualification import QualificationError
 
 
@@ -70,6 +74,23 @@ class MixedBlockContextRegressions(unittest.TestCase):
                                   ([foreign_root, new], "retained phase root"), ([old], "both history roots")):
             with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(QualificationError, diagnostic):
                 _assert_history_trace(trace, invocation, before, after, "activation")
+
+    def test_v6_pool_coverage_distinguishes_omitted_bundles_and_unflagged_aliases(self):
+        ironwood = fixtures._v6_component([fixtures._v6_action(0x71)], tag=0x70, flags=1, balance=11, proof=b"\xa5")
+        raw = fixtures._block([fixtures._effective_v2(6, 2), fixtures._v6()[:-1] + ironwood])
+        reference = evaluate(fixtures._request("context-ironwood-only", raw))
+        formats = ("effective-v2", "v6")
+        coverage = ((0, 0, 0, 1),)
+        _assert_v6_projection(reference, formats, coverage, "ironwood-only")
+        for field in ("orchard", "ironwood"):
+            altered = deepcopy(reference)
+            transaction = altered["block"]["transactions"][1]
+            if field == "orchard":
+                transaction[field] = {"actions": []}
+            else:
+                del transaction[field]
+            with self.subTest(field=field), self.assertRaisesRegex(QualificationError, f"DTO 1 {field} projection differs"):
+                _assert_v6_projection(altered, formats, coverage, "ironwood-only")
 
 
 if __name__ == "__main__":

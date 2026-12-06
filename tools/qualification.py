@@ -187,6 +187,7 @@ MANDATORY_CASES = {
     "mixed_block_context_regressions.py": {
         "test_retained_session_requires_poison_preservation_and_followup_consumption",
         "test_activation_constructs_the_old_root_before_the_new_epoch_root",
+        "test_v6_pool_coverage_distinguishes_omitted_bundles_and_unflagged_aliases",
     },
     "zip244_inventory_controls.py": {
         "test_exact_independent_inventory_accepts_the_canonical_cases",

@@ -678,22 +678,25 @@ def _assert_v6_projection(reference: Json, formats: tuple[str, ...],
                           components: tuple[tuple[int, int, int, int], ...], label: str) -> None:
     occurrences, transactions = reference.get("occurrences"), reference.get("block", {}).get("transactions")
     require(isinstance(occurrences, list) and isinstance(transactions, list)
-            and len(occurrences) == len(transactions) and tuple(row.get("format") for row in occurrences) == formats,
+            and len(occurrences) == len(transactions) and all(isinstance(row, dict) for row in occurrences)
+            and tuple(row.get("format") for row in occurrences) == formats,
             f"{label}: retained source formats differ")
-    v6 = [transaction for transaction in transactions if isinstance(transaction, dict) and transaction.get("version") == 6]
+    v6 = [(ordinal, transaction) for ordinal, (occurrence, transaction) in
+          enumerate(zip(occurrences, transactions, strict=True)) if occurrence["format"] == "v6"]
     require(len(v6) == len(components), f"{label}: V6 occurrence count differs")
-    for ordinal, (transaction, expected) in enumerate(zip(v6, components, strict=True)):
-        require(type(transaction.get("consensusBranchId")) is int and "authDigest" in transaction
-                and "orchard" in transaction and "ironwood" in transaction,
+    for (ordinal, transaction), (spends, outputs, orchard, ironwood) in zip(v6, components, strict=True):
+        require(isinstance(transaction, dict) and transaction.get("version") == 6
+                and transaction.get("overwintered") is True and type(transaction.get("consensusBranchId")) is int,
                 f"{label}: V6 DTO {ordinal} is incomplete")
         _hex32(transaction.get("authDigest"), f"{label}: V6 DTO {ordinal} authorization digest")
-        orchard, ironwood = transaction.get("orchard"), transaction.get("ironwood")
-        orchard_actions = len(orchard.get("actions", [])) if isinstance(orchard, dict) else 0
-        ironwood_actions = len(ironwood.get("actions", [])) if isinstance(ironwood, dict) else 0
         require(isinstance(transaction.get("saplingSpends"), list) and isinstance(transaction.get("saplingCommitments"), list)
-                and (len(transaction["saplingSpends"]), len(transaction["saplingCommitments"]),
-                     orchard_actions, ironwood_actions) == expected,
-                f"{label}: V6 DTO {ordinal} pool projection differs")
+                and (len(transaction["saplingSpends"]), len(transaction["saplingCommitments"])) == (spends, outputs),
+                f"{label}: V6 DTO {ordinal} Sapling projection differs")
+        for name, count in (("orchard", orchard), ("ironwood", ironwood)):
+            bundle = transaction.get(name)
+            require(name not in transaction if count == 0 else
+                    isinstance(bundle, dict) and isinstance(bundle.get("actions"), list) and len(bundle["actions"]) == count,
+                    f"{label}: V6 DTO {ordinal} {name} projection differs")
 
 
 def _assert_context_identity(observed: Json, invocation: ContextInvocation, label: str) -> None:
