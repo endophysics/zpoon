@@ -7,10 +7,10 @@ from pathlib import Path
 import shutil
 from typing import Any
 
-from historical_mutation import Edit, build_lean, frozen_paths, isolated_lean, unchanged
-from historical_v5_bytes import _strict_equal, _strict_load
+from historical_mutation import Edit, InvalidMutation, build_lean, frozen_paths, isolated_lean, unchanged
+from historical_v5_bytes import _dump, _strict_equal, _strict_load
 from observations import identity
-from qualification import QualificationError, require, run_process
+from qualification import ProcessDeadline, ProcessResourceLimit, QualificationError, require, run_process
 
 
 SOURCE_TARGET = "cross_pool_accounting_source_probe"
@@ -215,34 +215,46 @@ def _mutation_family(kind: str) -> str:
     }[kind]
 
 
+def _json_shape(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _json_shape(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_shape(item) for item in value]
+    return type(value).__name__
+
+
+def _probe_cases(document: dict[str, Any], schema: str, expected: dict[str, dict[str, Any]],
+                 label: str) -> dict[str, dict[str, Any]]:
+    require(type(document) is dict and set(document) == {"schema", "cases"}, f"{label} envelope differs")
+    require(document["schema"] == schema, f"{label} schema differs")
+    cases = document["cases"]
+    require(type(cases) is dict, f"{label} has no case object")
+    require(cases.keys() == expected.keys(), f"{label} case inventory differs")
+    _strict_equal(_json_shape(cases), _json_shape(expected), f"{label} case structure")
+    return cases
+
+
 def _validate_source(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    require(document.get("schema") == SOURCE_SCHEMA, "cross-pool source probe schema differs")
-    cases = document.get("cases")
-    require(isinstance(cases, dict), "cross-pool source probe has no case object")
     expected = reference_cases()
-    require(set(cases) == set(expected), "cross-pool source case inventory differs")
+    cases = _probe_cases(document, SOURCE_SCHEMA, expected, "cross-pool source")
     for name, value in expected.items():
         _strict_equal(cases[name], value, f"cross-pool source case {name}")
     return cases
 
 
 def _validate_projection(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    require(document.get("schema") == PROJECTION_SCHEMA, "cross-pool projection probe schema differs")
-    cases = document.get("cases")
-    require(isinstance(cases, dict), "cross-pool projection probe has no case object")
     expected = reference_projection_cases()
-    require(set(cases) == set(expected), "cross-pool projection case inventory differs")
+    cases = _probe_cases(document, PROJECTION_SCHEMA, expected, "cross-pool projection")
     for name, value in expected.items():
         _strict_equal(cases[name], value, f"cross-pool projection case {name}")
     return cases
 
 
-def _control_rejection(candidate: dict[str, Any], validator: Any) -> str:
-    try:
-        validator(candidate)
-    except QualificationError as error:
-        return str(error)
-    raise QualificationError("cross-pool accounting evidence control was accepted")
+class _MutationFailure(QualificationError):
+    def __init__(self, classification: str, diagnostic: str):
+        super().__init__(f"{classification}: {diagnostic}")
+        self.classification = classification
+        self.diagnostic = diagnostic
 
 
 def _evidence_controls(baseline: dict[str, Any]) -> dict[str, str]:
@@ -251,16 +263,25 @@ def _evidence_controls(baseline: dict[str, Any]) -> dict[str, str]:
     substituted = json.loads(json.dumps(baseline))
     substituted["cases"]["same-count-ironwood-substitution"] = substituted["cases"].pop(
         "ironwood-source-execution")
-    return {
-        "omission": _control_rejection(omitted, _validate_source),
-        "same-count-substitution": _control_rejection(substituted, _validate_source),
-    }
+    diagnostics = {}
+    expected = reference_cases()
+    for name, candidate in (("omission", omitted), ("same-count-substitution", substituted)):
+        try:
+            _probe_cases(candidate, SOURCE_SCHEMA, expected, "cross-pool source")
+        except QualificationError as error:
+            diagnostics[name] = str(error)
+        else:
+            raise QualificationError(f"{name}: cross-pool accounting accepted an incomplete inventory")
+    return diagnostics
 
 
 def _read_probe(root: Path, output: Path, binary: Path, label: str, commands: list[dict[str, Any]]) -> dict[str, Any]:
     _, stdout, _ = run_process(root, output, label, [str(binary)], commands, timeout=60)
-    document = _strict_load(Path(stdout).read_text(encoding="utf-8"), label)
-    require(isinstance(document, dict), f"{label}: expected an accounting observation object")
+    try:
+        document = _strict_load(Path(stdout).read_text(encoding="utf-8"), label)
+        require(type(document) is dict, f"{label}: expected an accounting observation object")
+    except (UnicodeError, QualificationError) as error:
+        raise _MutationFailure("structural-evidence-failure", str(error)) from error
     return document
 
 
@@ -410,57 +431,155 @@ def _projection_mutations() -> dict[str, tuple[str, tuple[Edit, ...]]]:
     }
 
 
-# Rebuilding is necessary but insufficient: require each intended semantic
-# discriminator at its original stage before invoking the full comparator.
-MUTATION_WITNESSES = {
-    "source-only-drop-ironwood": ("ironwood-source-execution", ("source_correct",), False),
-    "coupled-drop-ironwood": ("ironwood-source-execution", ("execution_correct",), False),
-    "coupled-double-ironwood": ("ironwood-source-execution", ("execution_correct",), False),
-    "coupled-sign-erases-intermediate": ("coinbase-signed-intermediate", ("source_rejected",), False),
-    "coupled-gross-erases-stage": ("gross-sprout-invalid", ("source_rejected",), False),
-    "execution-erases-signed-prefix": ("signed-prefix-scope-on", ("rejected",), False),
-    "installed-omits-individual-bound": ("installed-individual-bound", ("rejected",), False),
-    "installed-doubles-deferred": ("deferred-installed-once", ("after",), 11),
-    "issued-drops-frozen-sprout": ("issued-retains-frozen-sprout", ("issued",), 13),
-    "issued-counts-reserve": ("issued-retains-frozen-sprout", ("issued",), 119),
-    "execution-merges-nullifier-namespaces": ("zero-balance-modern-namespaces", ("equal_bytes_in_both",), False),
-    "source-ignores-zero-value-ironwood-events": ("zero-balance-modern-namespaces", ("ordered_zero_value_events",), False),
-    "projection-drops-ironwood": ("projection-modern-distinct", ("ironwood", "delta"), 0),
-    "projection-doubles-ironwood": ("projection-modern-distinct", ("ironwood", "delta"), 12),
-    "projection-reverses-ironwood": ("projection-modern-distinct", ("ironwood", "delta"), -6),
-    "projection-uses-orchard-for-ironwood": ("projection-modern-distinct", ("ironwood", "delta"), -7),
+@dataclass(frozen=True)
+class MutationImpact:
+    witness: str
+    positive: str
+    fields: dict[str, dict[str, Any]]
+
+
+def _projection_impact(balance: int) -> MutationImpact:
+    flow = _shielded(balance)
+    return MutationImpact("projection-modern-distinct", "projection-coordinate-inventory", {
+        "projection-modern-distinct": {
+            "ironwood": flow.__dict__, "outcome": "rejected", "total_delta": -7 + flow.delta,
+        },
+        "projection-gross-not-net": {
+            "ironwood_deposit": flow.deposit, "outcome": "rejected",
+            **({"ironwood_release": flow.release} if flow.release else {}),
+        },
+        "projection-ironwood-not-orchard": {"ironwood_delta": flow.delta, "outcome": "rejected"},
+    })
+
+
+# Exact changes from the independent baseline, including secondary effects.
+# All fields not listed here must be unchanged, even in a coupled mutant.
+MUTATION_IMPACTS = {
+    "source-only-drop-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
+        "ironwood-source-execution": {"source_correct": False, "outcome": "rejected"},
+    }),
+    "coupled-drop-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
+        "ironwood-source-execution": {"source_correct": False, "execution_correct": False, "outcome": "rejected"},
+    }),
+    "coupled-double-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
+        "ironwood-source-execution": {"source_correct": False, "execution_correct": False, "outcome": "rejected"},
+    }),
+    "coupled-sign-erases-intermediate": MutationImpact("coinbase-signed-intermediate", "gross-sprout-boundary", {
+        "coinbase-signed-intermediate": {"source_rejected": False, "outcome": "accepted"},
+    }),
+    "coupled-gross-erases-stage": MutationImpact("gross-sprout-invalid", "gross-sprout-boundary", {
+        "gross-sprout-invalid": {"source_rejected": False, "outcome": "accepted"},
+        "operand-intermediate-bound": {"source_rejected": False, "outcome": "accepted"},
+    }),
+    "execution-erases-signed-prefix": MutationImpact("signed-prefix-scope-on", "signed-prefix-scope-off", {
+        "signed-prefix-scope-on": {"rejected": False, "outcome": "accepted"},
+    }),
+    "installed-omits-individual-bound": MutationImpact("installed-individual-bound", "deferred-installed-once", {
+        "installed-individual-bound": {"rejected": False, "outcome": "accepted"},
+    }),
+    "installed-doubles-deferred": MutationImpact("deferred-installed-once", "issued-retains-frozen-sprout", {
+        "deferred-installed-once": {"accepted": False, "outcome": "rejected", "after": 11},
+    }),
+    "issued-drops-frozen-sprout": MutationImpact("issued-retains-frozen-sprout", "deferred-installed-once", {
+        "issued-retains-frozen-sprout": {"issued": 13, "outcome": "rejected"},
+    }),
+    "issued-counts-reserve": MutationImpact("issued-retains-frozen-sprout", "deferred-installed-once", {
+        "issued-retains-frozen-sprout": {"issued": 119, "outcome": "rejected"},
+    }),
+    "execution-merges-nullifier-namespaces": MutationImpact(
+        "zero-balance-modern-namespaces", "complete-contribution-inventory", {
+            "zero-balance-modern-namespaces": {
+                "equal_bytes_in_both": False, "within_pool_duplicate_rejected": False, "outcome": "rejected",
+            },
+        }),
+    "source-ignores-zero-value-ironwood-events": MutationImpact(
+        "zero-balance-modern-namespaces", "complete-contribution-inventory", {
+            "zero-balance-modern-namespaces": {"ordered_zero_value_events": False},
+        }),
+    "projection-drops-ironwood": _projection_impact(0),
+    "projection-doubles-ironwood": _projection_impact(-12),
+    "projection-reverses-ironwood": _projection_impact(6),
+    "projection-uses-orchard-for-ironwood": _projection_impact(7),
 }
 
 
+def _assert_mutation(observed: dict[str, Any], name: str, target: str) -> dict[str, Any]:
+    if target == SOURCE_TARGET:
+        schema, expected = SOURCE_SCHEMA, reference_cases()
+    else:
+        require(target == PROJECTION_TARGET, f"{name}: unknown mutation target {target}")
+        schema, expected = PROJECTION_SCHEMA, reference_projection_cases()
+    try:
+        cases = _probe_cases(observed, schema, expected, name)
+    except QualificationError as error:
+        raise _MutationFailure("structural-evidence-failure", str(error)) from error
+
+    impact = MUTATION_IMPACTS[name]
+    witness, positive = impact.witness, impact.positive
+    try:
+        require(witness in impact.fields and positive not in impact.fields
+                and expected[positive]["outcome"] == "accepted", f"{name}: invalid witness or positive")
+        _strict_equal(cases[positive], expected[positive], f"{name} unchanged positive {positive}")
+        changes = {}
+        for case, fields in impact.fields.items():
+            original = expected[case]
+            require(set(fields) <= original.keys() and fields.keys().isdisjoint({"stage", "scope"}),
+                    f"{name}.{case}: impact changes the schema or reached stage")
+            require(fields and all(original[field] != after for field, after in fields.items()),
+                    f"{name}.{case}: non-distinguishing impact")
+            expected[case] = {**original, **fields}
+            changes[case] = {
+                "stage": original["stage"],
+                "fields": {field: {"before": original[field], "after": after} for field, after in fields.items()},
+            }
+        for case, row in expected.items():
+            _strict_equal(cases[case], row, f"{name}.{case}")
+    except QualificationError as error:
+        raise _MutationFailure("invalid-experiment", str(error)) from error
+    return {
+        "outcome": "behavioral-kill", "witness": witness, "stage": changes[witness]["stage"],
+        "diagnostic": f"{name}: exact impact at {witness}; {positive} unchanged",
+        "inventory": {"schema": schema, "caseIds": sorted(cases)},
+        "semanticChanges": changes, "unaffectedPositive": {"id": positive, "observation": cases[positive]},
+    }
+
+
 def _run_mutation(root: Path, output: Path, name: str, kind: str, edits: tuple[Edit, ...], *,
-                  target: str, validator: Any) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+                  target: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     work = output / name
     work.mkdir()
     commands: list[dict[str, Any]] = []
-    receipt: dict[str, Any] = {"id": name, "kind": kind, "expected": "behavioral-detection", "target": target}
-    with isolated_lean(root, work, edits, receipt) as mutant:
-        build_lean(mutant, work, target, commands, seconds=180, memory_mib=4096)
-        binary = mutant / ".lake" / "build" / "bin" / target
-        archived = work / target
-        shutil.copy2(binary, archived)
-        receipt["executable"] = identity(archived, executable=True)
-        observed = _read_probe(root, work, archived, "mutant", commands)
-    case, fields, altered = MUTATION_WITNESSES[name]
-    original = (reference_cases() if target == SOURCE_TARGET else reference_projection_cases())[case]
-    candidate = observed.get("cases", {}).get(case, {})
-    stage = original["stage"]
-    _strict_equal(candidate.get("stage"), stage, f"{name}.stage")
-    for field in fields:
-        original, candidate = original[field], candidate[field]
-    require(type(original) is type(altered) and original != altered, f"{name}: non-distinguishing fixture")
-    _strict_equal(candidate, altered, f"{name}.{'/'.join(fields)}")
-    receipt.update(witness=case, stage=stage, changedField=list(fields), changedValue=altered)
-    diagnostic = _control_rejection(observed, validator)
-    receipt["outcome"] = "behavioral-kill"
-    receipt["diagnostic"] = diagnostic
-    receipt["commands"] = commands
+    receipt: dict[str, Any] = {"id": name, "kind": kind, "expected": "behavioral-detection",
+                               "target": target, "commands": commands}
     record = work / "receipt.json"
-    record.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        with isolated_lean(root, work, edits, receipt) as mutant:
+            build_lean(mutant, work, target, commands, seconds=180, memory_mib=4096)
+            binary = mutant / ".lake" / "build" / "bin" / target
+            if not binary.is_file():
+                raise _MutationFailure("invalid-experiment", f"{name}: build produced no probe")
+            archived = work / target
+            shutil.copy2(binary, archived)
+            receipt["executable"] = identity(archived, executable=True)
+            observed = _read_probe(root, work, archived, "mutant", commands)
+        receipt.update(_assert_mutation(observed, name, target))
+    except (QualificationError, InvalidMutation, OSError) as cause:
+        if isinstance(cause, _MutationFailure):
+            failure = cause
+        elif isinstance(cause, (ProcessDeadline, ProcessResourceLimit, FileNotFoundError)):
+            failure = _MutationFailure("blocked", str(cause))
+        elif isinstance(cause, InvalidMutation):
+            failure = _MutationFailure("invalid-experiment", str(cause))
+        else:
+            # These operators require an executing probe. Neither a compiler
+            # refusal nor a failed launch is evidence of a behavioral kill.
+            failure = _MutationFailure("unrelated-execution-failure", str(cause))
+        receipt.update(outcome=failure.classification, diagnostic=failure.diagnostic)
+        _dump(record, receipt)
+        if failure is cause:
+            raise
+        raise failure from cause
+    _dump(record, receipt)
     artifacts = [identity(record), receipt["patch"], receipt["executable"],
                  *(row[key] for row in commands for key in ("stdout", "stderr"))]
     return receipt, artifacts, commands
@@ -502,11 +621,11 @@ def run(root: Path, output: Path, *, source_lean: Path | None = None,
     ]
     source_mutations = _mutations()
     mutation_plans = {**source_mutations, **_projection_mutations()}
+    require(tuple(mutation_plans) == MUTATION_IDS == tuple(MUTATION_IMPACTS),
+            "cross-pool accounting mutation or impact inventory differs")
     for name, (kind, edits) in mutation_plans.items():
-        target, validator = ((SOURCE_TARGET, _validate_source) if name in source_mutations
-                             else (PROJECTION_TARGET, _validate_projection))
-        mutation, mutation_artifacts, _ = _run_mutation(root, output, name, kind, edits,
-                                                       target=target, validator=validator)
+        target = SOURCE_TARGET if name in source_mutations else PROJECTION_TARGET
+        mutation, mutation_artifacts, _ = _run_mutation(root, output, name, kind, edits, target=target)
         mutations.append(mutation)
         artifacts.extend(mutation_artifacts)
     require(unchanged(sealed), "cross-pool accounting baseline changed during evidence collection")
@@ -552,10 +671,11 @@ def run(root: Path, output: Path, *, source_lean: Path | None = None,
                  "level": "authoritative-projection", "executions": 1, **projection_cases[name]}
                 for name in FAMILIES["cross-pool-authoritative-projection"])
     rows.extend({"id": name, "family": "cross-pool-evidence-controls", "level": "evidence-control",
-                 "outcome": "behavioral-kill", "diagnostic": diagnostic, "executions": 1}
+                 "outcome": "structural-evidence-failure", "diagnostic": diagnostic, "executions": 1}
                 for name, diagnostic in controls.items())
     rows.extend({"id": item["id"], "family": _mutation_family(item["kind"]), "level": item["kind"],
                  "outcome": item["outcome"], "diagnostic": item["diagnostic"], "witness": item["witness"],
-                 "stage": item["stage"], "changedField": item["changedField"], "changedValue": item["changedValue"],
+                 "stage": item["stage"], "inventory": item["inventory"], "semanticChanges": item["semanticChanges"],
+                 "unaffectedPositive": item["unaffectedPositive"],
                  "commands": item["commands"], "executions": 1} for item in mutations)
     return counts, rows, artifacts

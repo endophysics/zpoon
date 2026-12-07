@@ -99,6 +99,11 @@ MANDATORY_CASES = {
         "test_source_consumer_rejects_omission_and_same_count_substitution",
         "test_projection_inventory_keeps_pool_association_and_gross_flows",
         "test_mutation_inventory_covers_each_separating_arithmetic_role",
+        "test_mutation_refuses_incomplete_or_substituted_inventory",
+        "test_mutation_refuses_wrong_schema_types_and_duplicate_keys",
+        "test_mutation_refuses_reject_all_unrelated_change_and_wrong_stage",
+        "test_mutation_separates_execution_failure_and_blocked_run",
+        "test_mutation_requires_precise_impact_and_unchanged_positive",
     },
     "cross_pool_mixed_evidence.py": {
         "test_ordered_flow_keeps_gross_pool_contributions_and_fee",
