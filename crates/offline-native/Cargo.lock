@@ -1915,6 +1915,7 @@ dependencies = [
  "incrementalmerkletree",
  "libzcash_script",
  "orchard",
+ "pasta_curves",
  "rand 0.10.3",
  "sapling-crypto",
  "serde",
