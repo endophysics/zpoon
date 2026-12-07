@@ -1058,9 +1058,11 @@ rejection, build error, or missing observation is not a behavioral kill.
 
 ### Checked cross-pool composition
 
-The [Lean example](../examples/downstream/CrossPoolComposition.lean) reads five
-transaction-pool contributions: transparent, Sprout, Sapling, Orchard, and
-Ironwood. A positive delta adds to that chain pool. Ordinary contributions
+The [Lean example](../examples/downstream/CrossPoolComposition.lean) checks a
+supplied Orchard-to-Ironwood transfer and derives its fee through the public
+composition theorem. It reads five transaction-pool contributions:
+transparent, Sprout, Sapling, Orchard, and Ironwood.
+A positive delta adds to that chain pool. Ordinary contributions
 sum to minus the fee only after checked input, output, and shielded stages
 succeed. Coinbase supplies the initial contribution; deferred changes the
 issued total once, and the NSM reserve is not issued value. The checked
@@ -1068,12 +1070,35 @@ prefix and installed bounds retain their respective historical scopes.
 
 The mixed V1–V6 bounded gate requires original field and occurrence
 comparisons, not just totals or acceptance verdicts. Supplied reduced limits
-exercise stage, prefix, and installed-bound distinctions. The genuine
-configured lane binds a NU5 same-block spend and the NU6.3 and NU7
-Orchard/Ironwood paths to their own receipts and installed state. Empty
-activation can change a flag and insert an anchor; zero public balance does
-not erase serialized actions. Pool-local receipt refusal and the supplied
-installed-total control are reported separately from native acceptance.
+exercise stage, prefix, and installed-bound distinctions. The arithmetic
+checked-add boundary does not count as a fee derivation. The configured NU6
+pool-fold gate checks the same ordered transactions at the exact fee cap and
+one unit over it with a supplied prior fee. The deferred component fixes
+previous balance 9, contribution 1, and disbursement 10: checked net
+installation reaches zero, while a separate pre-debit would reach −1.
+
+The genuine configured lane binds a NU5 same-block spend and the NU6.3 and
+NU7 Orchard/Ironwood paths to their own receipts and installed state. State
+comparison checks each retained Sprout anchor's frontier and leaf count,
+dormant namespaces, and the separate deferred and reserve amounts. The
+nonempty Sprout component distinguishes same-transaction intermediate anchors
+from cross-transaction reuse. Empty modern activation can change a flag and
+insert an anchor; zero public balance does not erase serialized actions.
+The example's accepted-route frame preserves the active-empty Orchard tree,
+nullifiers and balance without ruling out its anchor insertion.
+
+Use matching historical snapshot producers: each Sprout anchor now carries
+`root`, `frontier`, and `leafCount`. Earlier captures do not establish that
+payload. The modern dormant comparison checks the absent pages and metadata
+against the configured activation and accepted-state invariant; it does not
+infer bounds for arbitrary unobserved states.
+
+A behavioral kill must execute the intended stage, match the exact expected
+changes throughout a complete report, and retain a named unaffected positive.
+Malformed reports and blocked executions are not kills. The pool receipt
+poison retries on the retained genuine parent. The supplied installed-total
+control preserves its supplied parent on refusal, then explicitly resets to
+the genuine parent before the healthy route.
 
 Pure and truthful staged success derive these effects from actual
 preparation and checked MMR installation. The same recorded execution cut

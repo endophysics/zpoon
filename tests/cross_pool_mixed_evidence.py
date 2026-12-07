@@ -12,8 +12,10 @@ from cross_pool_mixed_evidence import (  # noqa: E402
     _REQUIRED_SOURCE,
     _assert_case_inventory,
     _assert_late_session,
+    _assert_receipts,
     _assert_selection_witnesses,
     _assert_sprout_mapping,
+    _assert_sprout_trace,
     _assert_synthetic_namespace_component,
     _control_snapshot,
     _flow,
@@ -52,9 +54,8 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
         }
         return [{"id": identifier, "lane": lane, "height": height, "receiptLevel": level, "flows": flows[identifier],
                  "feeTotal": {IDS["nu63_h424"]: 10_000, IDS["nu7_h481"]: 1}.get(identifier, 0),
-                 "sproutTrace": {
-                     "mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0,
-                 },
+                 "sproutTrace": _assert_sprout_trace(
+                     {"block": {"transactions": [{"joinSplits": []}]}}, [], (), identifier),
                  "sharedAccounting": {
                      "authority": "profile-consensus-and-original-byte-flow",
                      "deferred": {"contribution": 0, "disbursement": 0},
@@ -114,6 +115,10 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
         associated[3]["flows"][0]["commitments"]["ironwood"] = 2
         with self.assertRaises(QualificationError):
             _assert_selection_witnesses(associated)
+        inconsistent_trace = deepcopy(rows)
+        inconsistent_trace[0]["sproutTrace"]["steps"].append({"txIndex": 0})
+        with self.assertRaisesRegex(QualificationError, r"sprout-trace-domain\.steps"):
+            _assert_selection_witnesses(inconsistent_trace)
 
     def test_synthetic_equal_bytes_keep_disabled_zero_balance_namespaces_separate(self):
         same = "aa" * 32
@@ -181,7 +186,24 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
         with self.assertRaisesRegex(QualificationError, "TreeState payload"):
             _sprout_anchor_map([{"root": "44" * 32, "frontier": "aa", "leafCount": True}], "ill-typed")
         trace = _sprout_trace_controls()
-        self.assertEqual([row["outcome"] for row in trace], ["accepted", "accepted", "refused", "refused", "refused"])
+        self.assertEqual([row["outcome"] for row in trace], ["accepted", "accepted", "refused", "refused", "refused", "refused"])
+
+    def test_sprout_append_requires_associated_parent_and_installed_tree(self):
+        reference = {"block": {"transactions": [{"joinSplits": [{"anchor": "11" * 32}]}],
+                               "hash": "22" * 32, "rawSha256": "33" * 32}}
+        before = {"tip": "44" * 32, "sproutFrontier": "aa"}
+        after = {"height": 2, "sproutRoot": "55" * 32, "sproutFrontier": "bb"}
+        block = {"height": 2, "parentHash": before["tip"], "blockHash": reference["block"]["hash"],
+                 "rawSha256": reference["block"]["rawSha256"]}
+        script = {"ok": True, "code": "ok", "job": {**block, "kind": 1, "txIndex": 0, "previousOutputs": []}}
+        append = {"ok": True, "code": "ok", "job": {**block, "kind": 4, "sproutFrontier": "aa"},
+                  "sproutRoot": "55" * 32, "sproutFrontier": "bb"}
+        flows = [{"ordinal": 0, "previousOutputs": []}]
+        _assert_receipts((script, append), reference, flows, before, after, "original")
+        for wrong in (append | {"sproutFrontier": "cc"},
+                      append | {"job": append["job"] | {"sproutFrontier": "cc"}}):
+            with self.assertRaisesRegex(QualificationError, "Sprout append receipt"):
+                _assert_receipts((script, wrong), reference, flows, before, after, "mismatched")
 
     def test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry(self):
         maximum = 100

@@ -73,6 +73,7 @@ IDS = {
     "shared_accounting": "cross-pool-evidence-shared-accounting-mutation",
     "sprout_trace_parent": "cross-pool-evidence-sprout-trace-parent-anchor",
     "sprout_trace_local": "cross-pool-evidence-sprout-trace-transaction-local",
+    "sprout_trace_job_anchors": "cross-pool-evidence-sprout-trace-unselected-job-anchor",
     "sprout_trace_cross_transaction": "cross-pool-evidence-sprout-trace-cross-transaction-reuse",
     "sprout_trace_frontier": "cross-pool-evidence-sprout-trace-wrong-input-frontier",
     "sprout_trace_order": "cross-pool-evidence-sprout-trace-reordered-occurrence",
@@ -339,6 +340,12 @@ def _assert_receipts(receipts: tuple[Json, ...], reference: Json, flows: list[Js
         job = scripts[flow["ordinal"]]["job"]
         _strict(job.get("previousOutputs"), flow["previousOutputs"],
                 f"{label}.occurrence-{flow['ordinal']}.ordered-previous-outputs")
+    sprout_appends = [row for row in receipts if row["job"].get("kind") == 4]
+    require(len(sprout_appends) == 1
+            and sprout_appends[0]["job"].get("sproutFrontier") == before["sproutFrontier"]
+            and sprout_appends[0].get("sproutRoot") == after["sproutRoot"]
+            and sprout_appends[0].get("sproutFrontier") == after["sproutFrontier"],
+            f"{label}: Sprout append receipt does not bind parent frontier and installed tree")
     for pool, verify, append in (("orchard", 11, 12), ("ironwood", 15, 16)):
         expected = [flow["ordinal"] for flow, transaction in zip(flows, transactions, strict=True)
                     if transaction.get(pool)]
@@ -738,61 +745,54 @@ def _assert_sprout_trace(reference: Json, parent_entries: list[Any], receipts: t
     transactions = reference.get("block", {}).get("transactions")
     require(isinstance(transactions, list) and all(isinstance(transaction, dict) for transaction in transactions),
             f"{label}: source transaction trace differs")
-    expected = [(tx_index, join_split_index, join_split)
-                for tx_index, transaction in enumerate(transactions)
-                for join_split_index, join_split in enumerate(transaction.get("joinSplits", ()))
-                if isinstance(join_split, dict)]
-    require(sum(len(transaction.get("joinSplits", ())) for transaction in transactions) == len(expected),
-            f"{label}: source JoinSplit trace is malformed")
+    expected = []
+    for tx_index, transaction in enumerate(transactions):
+        join_splits = transaction.get("joinSplits", [])
+        require(isinstance(join_splits, list), f"{label}: source JoinSplit inventory differs")
+        for join_split_index, join_split in enumerate(join_splits):
+            coordinate = f"{label}.source[{tx_index}][{join_split_index}]"
+            require(isinstance(join_split, dict), f"{coordinate}: source JoinSplit shape differs")
+            anchor = _hash32(join_split.get("anchor"), coordinate + ".anchor")
+            expected.append((tx_index, join_split_index, anchor))
     trace_receipts = [receipt for receipt in receipts
                       if receipt.get("job", {}).get("kind") == 8]
     if not expected:
         require(not trace_receipts, f"{label}: empty Sprout route has a trace receipt")
-        return {"mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0}
+        return {"mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0, "steps": []}
     require(len(trace_receipts) == 1 and isinstance(trace_receipts[0].get("anchorTrace"), list),
             f"{label}: missing exact Sprout trace receipt")
     trace = trace_receipts[0]["anchorTrace"]
     require(len(trace) == len(expected), f"{label}: Sprout trace length differs")
     parent = _sprout_anchor_map(parent_entries, label + ".parent-anchors")
     job_trees = trace_receipts[0].get("job", {}).get("sproutAnchorTrees")
-    require(isinstance(job_trees, list), f"{label}: trace job lacks parent anchor trees")
-    trace_parent: dict[str, str] = {}
-    for ordinal, tree in enumerate(job_trees):
-        require(isinstance(tree, dict) and set(tree) == {"root", "frontier"},
-                f"{label}: trace job anchor tree shape differs")
-        root = _hash32(tree["root"], f"{label}.trace-job[{ordinal}].root")
-        require(isinstance(tree["frontier"], str) and len(tree["frontier"]) % 2 == 0
-                and all(character in "0123456789abcdef" for character in tree["frontier"])
-                and root not in trace_parent, f"{label}: trace job anchor tree payload differs")
-        trace_parent[root] = tree["frontier"]
-    require(trace_parent == {root: tree["frontier"] for root, tree in parent.items()},
-            f"{label}: trace job parent anchor mapping differs")
+    # Only original referenced parent roots are sent, once each in encounter
+    # order. Other retained entries still matter to the full state mapping.
+    selected = dict.fromkeys(anchor for _, _, anchor in expected if anchor in parent)
+    _strict(job_trees, [{"root": root, "frontier": parent[root]["frontier"]} for root in selected],
+            label + ".trace-job.selected-parent-anchors")
     intermediates: dict[str, Json] = {}
+    steps = []
     current_transaction: int | None = None
-    for ordinal, ((tx_index, join_split_index, join_split), row) in enumerate(zip(expected, trace, strict=True)):
+    for ordinal, ((tx_index, join_split_index, anchor), row) in enumerate(zip(expected, trace, strict=True)):
         if current_transaction != tx_index:
             current_transaction, intermediates = tx_index, {}
         require(isinstance(row, dict) and set(row) == {
             "txIndex", "joinSplitIndex", "inputRoot", "inputFrontier", "outputRoot", "outputFrontier",
         }, f"{label}.trace[{ordinal}]: trace shape differs")
         input_root = _hash32(row["inputRoot"], f"{label}.trace[{ordinal}].inputRoot")
-        output_root = _hash32(row["outputRoot"], f"{label}.trace[{ordinal}].outputRoot")
         require(type(row["txIndex"]) is int and type(row["joinSplitIndex"]) is int
-                and isinstance(row["inputFrontier"], str) and isinstance(row["outputFrontier"], str)
-                and (row["txIndex"], row["joinSplitIndex"], input_root) == (
-                    tx_index, join_split_index, _hash32(join_split.get("anchor"), f"{label}.source[{ordinal}].anchor")),
+                and (row["txIndex"], row["joinSplitIndex"], input_root) == (tx_index, join_split_index, anchor),
                 f"{label}.trace[{ordinal}]: transaction, JoinSplit, or input-root binding differs")
         input_tree = intermediates.get(input_root, parent.get(input_root))
         require(input_tree is not None, f"{label}.trace[{ordinal}]: input root is outside parent and transaction-local maps")
         require(input_tree["frontier"] == row["inputFrontier"],
                 f"{label}.trace[{ordinal}]: input frontier differs")
-        intermediates[output_root] = {
-            "root": output_root,
-            "frontier": row["outputFrontier"],
-            "leaves": input_tree["leaves"] + 2,
-        }
+        output = _tree_state({"root": row["outputRoot"], "frontier": row["outputFrontier"],
+                              "leafCount": input_tree["leaves"] + 2}, f"{label}.trace[{ordinal}].output")
+        intermediates[output["root"]] = output
+        steps.append({**row, "inputLeafCount": input_tree["leaves"], "outputLeafCount": output["leaves"]})
     return {"mode": "receipt-bound-transaction-local", "joinSplitCount": len(expected), "traceCount": len(trace),
-            "leafCounts": [tree["leaves"] for tree in intermediates.values()]}
+            "steps": steps}
 
 
 def _assert_trace_refused(reference: Json, parent: list[Any], receipts: tuple[Json, ...], identifier: str,
@@ -807,7 +807,8 @@ def _assert_trace_refused(reference: Json, parent: list[Any], receipts: tuple[Js
 
 def _sprout_trace_controls() -> list[Json]:
     a, b, c = ("11" * 32, "22" * 32, "33" * 32)
-    parent = [{"root": a, "frontier": "aa", "leafCount": 4}]
+    unused = {"root": "55" * 32, "frontier": "dd"}
+    parent = [{"root": a, "frontier": "aa", "leafCount": 4}, {**unused, "leafCount": 2}]
     parent_only = {
         "block": {"transactions": [{"joinSplits": [{"anchor": a}]}]},
     }
@@ -824,10 +825,14 @@ def _sprout_trace_controls() -> list[Json]:
         {"txIndex": 0, "joinSplitIndex": 1, "inputRoot": b, "inputFrontier": "bb",
          "outputRoot": c, "outputFrontier": "cc"},
     ]},)
-    require(_assert_sprout_trace(parent_only, parent, parent_receipts, IDS["sprout_trace_parent"])["traceCount"] == 1,
+    parent_trace = _assert_sprout_trace(parent_only, parent, parent_receipts, IDS["sprout_trace_parent"])
+    local_trace = _assert_sprout_trace(local, parent, local_receipts, IDS["sprout_trace_local"])
+    require([(step["inputLeafCount"], step["outputLeafCount"]) for step in parent_trace["steps"]] == [(4, 6)],
             "Sprout parent-anchor component lost its positive")
-    require(_assert_sprout_trace(local, parent, local_receipts, IDS["sprout_trace_local"])["leafCounts"] == [6, 8],
+    require([(step["inputLeafCount"], step["outputLeafCount"]) for step in local_trace["steps"]] == [(4, 6), (6, 8)],
             "Sprout same-transaction component lost leaf-count evolution")
+    unselected = deepcopy(local_receipts)
+    unselected[0]["job"]["sproutAnchorTrees"].append(unused)
     cross_transaction = deepcopy(local)
     cross_transaction["block"]["transactions"] = [{"joinSplits": [{"anchor": a}]}, {"joinSplits": [{"anchor": b}]}]
     cross_receipts = deepcopy(local_receipts)
@@ -838,8 +843,10 @@ def _sprout_trace_controls() -> list[Json]:
     reordered = deepcopy(local_receipts)
     reordered[0]["anchorTrace"].reverse()
     return [
-        {"id": IDS["sprout_trace_parent"], "outcome": "accepted", "executions": 1},
-        {"id": IDS["sprout_trace_local"], "outcome": "accepted", "executions": 1},
+        {"id": IDS["sprout_trace_parent"], "outcome": "accepted", "trace": parent_trace, "executions": 1},
+        {"id": IDS["sprout_trace_local"], "outcome": "accepted", "trace": local_trace, "executions": 1},
+        _assert_trace_refused(local, parent, tuple(unselected), IDS["sprout_trace_job_anchors"],
+                              "trace-job.selected-parent-anchors"),
         _assert_trace_refused(cross_transaction, parent, tuple(cross_receipts), IDS["sprout_trace_cross_transaction"],
                               "input root is outside parent and transaction-local maps"),
         _assert_trace_refused(local, parent, tuple(wrong_frontier), IDS["sprout_trace_frontier"], "input frontier"),
@@ -903,7 +910,10 @@ def _exact_state_reference_controls(stages: dict[str, Any], source_rows: list[Js
     after, _ = _snapshot(_snapshot_frames(stage, source["height"], "shared-control-after"),
                          "shared-control-after", pool_effects=True)
     poisoned_after = deepcopy(after)
+    # Keep logical and stored projections coherent so the independent
+    # installation check, not the representation check, must reject.
     poisoned_after["storedNsmValueBalance"] += 1
+    poisoned_after["nsmValueBalance"] += 1
     return [
         {"id": IDS["sprout_anchor_positive"], "outcome": "accepted", "executions": 1},
         _refused_exact_control(IDS["sprout_anchor_payload"],
@@ -1084,10 +1094,10 @@ def _assert_selection_witnesses(rows: list[Json]) -> None:
             and all(not flow["commitments"]["ironwood"] for flow in h481["flows"])
             and h481["feeTotal"] == 1,
             "NU7 H481 lacks the V5/V6 Orchard effects and the unchanged Ironwood slice")
-    require(all(row.get("sproutTrace") == {
-                "mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0}
-                for row in rows),
-            "selected original-byte routes unexpectedly lack an explicit empty Sprout trace domain")
+    for row in rows:
+        _strict(row.get("sproutTrace"), {
+            "mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0, "steps": [],
+        }, f"{row['id']}.sprout-trace-domain")
     require(all(row.get("sharedAccounting", {}).get("authority") == "profile-consensus-and-original-byte-flow"
                 and row["sharedAccounting"].get("deferred", {}).get("contribution") == 0
                 and row["sharedAccounting"].get("deferred", {}).get("disbursement") == 0

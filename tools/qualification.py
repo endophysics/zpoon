@@ -104,12 +104,16 @@ MANDATORY_CASES = {
         "test_mutation_refuses_reject_all_unrelated_change_and_wrong_stage",
         "test_mutation_separates_execution_failure_and_blocked_run",
         "test_mutation_requires_precise_impact_and_unchanged_positive",
+        "test_source_witnesses_reject_wrong_sign_schedule_and_fee_stage",
     },
     "cross_pool_mixed_evidence.py": {
         "test_ordered_flow_keeps_gross_pool_contributions_and_fee",
         "test_inventory_and_same_count_occurrence_substitution_are_rejected",
         "test_synthetic_equal_bytes_keep_disabled_zero_balance_namespaces_separate",
         "test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry",
+        "test_exact_sprout_mapping_rejects_same_key_payload_and_silent_extra",
+        "test_snapshot_schema_and_trace_reference_refuse_malformed_state",
+        "test_sprout_append_requires_associated_parent_and_installed_tree",
     },
     "v6_original_reference_controls.py": {
         "test_frozen_ids_families_and_strict_requests",
