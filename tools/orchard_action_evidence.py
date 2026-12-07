@@ -83,6 +83,7 @@ _CONTROL_TESTS = frozenset({
     "test_evidence_case_omission_substitution_and_relabel",
     "test_unconsumed_foreign_action_plan_is_rejected",
     "test_selected_negative_requires_same_object_observation", "test_row_key_and_shape_substitution",
+    "test_repair_gap_with_paged_snapshots", "test_repair_gap_refuses_interposed_state_changes",
 })
 
 
@@ -284,6 +285,38 @@ def _expectations(trace: Trace, height: int, profile: bytes, selectors: tuple, n
     return expected, bundles
 
 
+def _check_repair_gap(worker: SessionCapture, first: int, stop: int, name: str) -> Json:
+    """Only snapshots and unsuccessful candidate attempts can intervene."""
+    messages = worker.messages(first, stop)
+    responses = {"prepare": ("prepared", "rejected"), "finalize": ("rejected",)}
+    counts = {"snapshots": 0, "snapshotPages": 0, "prepares": 0, "finalizes": 0, "rejections": 0}
+
+    def response(*allowed: str) -> str:
+        selected = next(messages, None)
+        require(selected is not None, f"{name}: truncated intervening worker reply")
+        frame, message = selected
+        outcome = message.get("outcome")
+        require(frame["direction"] == "response" and type(message.get("schemaVersion")) is int
+                and message["schemaVersion"] == 2 and outcome in allowed,
+                f"{name}: unexpected intervening worker reply at sequence {frame['sequence']}")
+        return outcome
+
+    for frame, message in messages:
+        command = message.get("command")
+        require(frame["direction"] == "request" and type(message.get("schemaVersion")) is int
+                and message["schemaVersion"] == 2 and command in ("snapshot", "prepare", "finalize"),
+                f"{name}: unexpected intervening worker request at sequence {frame['sequence']}")
+        if command == "snapshot":
+            response("snapshot_begin")
+            counts["snapshots"] += 1
+            while response("snapshot_page", "snapshot_end") == "snapshot_page":
+                counts["snapshotPages"] += 1
+        else:
+            counts[command + "s"] += 1
+            counts["rejections"] += response(*responses[command]) == "rejected"
+    return {"firstSequence": first, "nextPrepareSequence": stop, **counts}
+
+
 def _inventory(cases: list[Json]) -> None:
     typed = {case["id"]: case["receiptLevel"] for case in cases}
     require(len(typed) == len(cases) and typed == _CASE_LEVELS,
@@ -404,15 +437,12 @@ def run(stage: _Stage, output: Path, profile_path: Path) -> tuple[dict[str, int]
             snapshot_orders.append(at)
         require(snapshot_orders[0] < order < snapshot_orders[1] < good_order
                 and route["finalizeSequence"] < good_route["prepareSequence"], f"{name}: healthy repair is not after rejection")
-        worker = captures[1]
-        for sequence in range(route["finalizeSequence"] + 2, good_route["prepareSequence"], 2):
-            _, response, _ = worker.exchange(sequence)
-            require(records(response)[0].get("outcome") not in {"initialized", "accepted"},
-                    f"{name}: worker state advanced before the same-parent healthy repair")
+        gap = _check_repair_gap(captures[1], route["finalizeSequence"] + 2, good_route["prepareSequence"], name)
         cases.append({"id": name, "receiptLevel": "genuine-native-rejected", "executions": 1,
                       "scope": alternative.blocks[height].record(height), "raw": retained_raw, "bundles": bundles,
                       "targetNativeKind": item.kind, "control": item.name, "frames": route["frames"], "eventOrder": order,
                       "unchangedParent": stage.snapshots[height - 1], "comparisonEventOrders": snapshot_orders,
+                      "sameWorkerGap": gap,
                       "healthySameParent": _ORIGINAL_IDS[height]})
 
     test_counts, tests, _ = run_unittest_controls(profile_path.parent.parent, output, gate="orchard-action-reference",

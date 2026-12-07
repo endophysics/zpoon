@@ -252,7 +252,7 @@ CONTROL_SCRIPTS = {
                  "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
                  "tools/mixed_block_review_evidence.py", "tools/mixed_block_history_fault_provider.py",
                  "tools/mixed_block_common_mode.py",
-                 "tools/orchard_action_mutation.py", "tools/historical_mutation.py",
+                 "tools/orchard_action_mutation.py", "tools/historical_mutation.py", "tools/historical_capture.py",
                  "tools/cross_pool_accounting_evidence.py", "tools/cross_pool_mixed_evidence.py",
                  "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
                  "tools/orchard_action_evidence.py", "tools/orchard_action_reference.py",

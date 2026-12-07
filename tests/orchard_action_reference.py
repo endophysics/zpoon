@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic source and observation controls, not proof-verification fixtures."""
 from copy import deepcopy
+from hashlib import sha256
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -341,6 +344,51 @@ class EvidenceInventoryControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "prepared job kinds are not exact integers"):
             _check_action_plan([orchard, ironwood, {**ironwood, "kind": "15"}], bundles, "untyped-extra")
 
+
+    @staticmethod
+    def repair_gap(messages, first=1, stop=None):
+        from historical_capture import SessionCapture
+        from orchard_action_evidence import _check_repair_gap
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            stdin, stdout, ledger = (root / part for part in ("stdin", "stdout", "frames"))
+            frames, streams = [], {"request": bytearray(), "response": bytearray()}
+            for number, (direction, tag) in enumerate(messages, 1):
+                field = "command" if direction == "request" else "outcome"
+                raw = json.dumps({"schemaVersion": 2, field: tag}).encode()
+                stream = streams[direction]
+                row = {"sequence": number, "direction": direction, "offset": len(stream),
+                       "bytes": len(raw), "sha256": sha256(raw).hexdigest()}
+                frames.append(json.dumps(row) + "\n")
+                stream.extend(raw + b"\n")
+            stdin.write_bytes(streams["request"])
+            stdout.write_bytes(streams["response"])
+            ledger.write_text("".join(frames))
+            return _check_repair_gap(SessionCapture(stdin, stdout, ledger), first,
+                                     len(frames) + 1 if stop is None else stop, "repair")
+
+    def test_repair_gap_with_paged_snapshots(self):
+        # A later acceptance belongs to the healthy request, not the gap.
+        rows = [("request", "finalize"), ("response", "rejected"), ("request", "snapshot"),
+                ("response", "snapshot_begin"), ("response", "snapshot_page"), ("response", "snapshot_page"),
+                ("response", "snapshot_end"), ("request", "prepare"), ("response", "prepared"),
+                ("request", "finalize"), ("response", "rejected"), ("request", "prepare"),
+                ("response", "prepared"), ("request", "finalize"), ("response", "accepted")]
+        self.assertEqual(self.repair_gap(rows, first=3, stop=12),
+                         {"firstSequence": 3, "nextPrepareSequence": 12, "snapshots": 1,
+                          "snapshotPages": 2, "prepares": 1, "finalizes": 1, "rejections": 1})
+
+    def test_repair_gap_refuses_interposed_state_changes(self):
+        for rows, diagnostic in (
+            ([("request", "init"), ("response", "initialized")], "unexpected intervening worker request"),
+            ([("request", "finalize"), ("response", "accepted")], "unexpected intervening worker reply"),
+            ([("request", "snapshot"), ("response", "snapshot_begin"), ("response", "accepted")],
+             "unexpected intervening worker reply"),
+            ([("request", "snapshot"), ("response", "snapshot_begin")], "truncated intervening worker reply"),
+        ):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, diagnostic):
+                self.repair_gap(rows)
 
 if __name__ == "__main__":
     unittest.main()

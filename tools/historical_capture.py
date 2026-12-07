@@ -1,6 +1,7 @@
 """Select exact exchanges from full historical protocol captures without copying the logs."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -58,6 +59,16 @@ class SessionCapture:
         require(len(line) == frame["bytes"] + 1 and line.endswith(b"\n") and
                 sha256(line[:-1]).hexdigest() == frame["sha256"], "captured historical frame bytes changed")
         return line
+
+    def messages(self, start: int, stop: int) -> Iterator[tuple[dict, dict]]:
+        """Read a half-open sequence window, including streamed replies."""
+        require(1 <= start <= stop <= len(self.frames) + 1, "invalid historical capture window")
+        with self.paths["request"].open("rb") as stdin, self.paths["response"].open("rb") as stdout:
+            streams = {"request": stdin, "response": stdout}
+            for sequence in range(start, stop):
+                frame = self.frames[sequence - 1]
+                message, = records(self._read(streams[frame["direction"]], frame))
+                yield frame, message
 
     def exchange(self, sequence: int) -> tuple[bytes, bytes, list[dict]]:
         require(1 <= sequence < len(self.frames), "missing request/response pair")
