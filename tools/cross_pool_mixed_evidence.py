@@ -26,6 +26,7 @@ from monetary_cases import model_deferred_recurrence
 from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require, run_process, run_unittest_controls
 from utxo_provenance_reference import read_original, replay_original
+import orchard_action_evidence
 
 Json = dict[str, Any]
 EMPTY_MODERN_ROOT = "2fd8e51a03d9bbe2dd809831b1497aeb68a6e37ddf707ced4aa2d8dff13529ae"
@@ -39,7 +40,7 @@ FAMILIES = frozenset({
     "cross-pool-mixed-state-mutations",
     "cross-pool-mixed-exact-state-reference",
     "cross-pool-mixed-evidence-controls",
-})
+}) | orchard_action_evidence.FAMILIES
 
 # These are evidence identities, not a classification inferred from a verdict.
 IDS = {
@@ -1476,6 +1477,16 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
         "cross-pool-mixed-exact-state-reference": len(exact_controls),
         "cross-pool-mixed-evidence-controls": test_counts["cross-pool-mixed-evidence-controls"] + 1,
     }
+    action_profile = root / "profiles" / f"{orchard_action_evidence.LANE}.json"
+    action_families, action_cases, action_artifacts = orchard_action_evidence.run(
+        stage, output / "orchard-action", action_profile)
+    require(set(action_families) == orchard_action_evidence.FAMILIES
+            and len(action_cases) == len(orchard_action_evidence.CASE_IDS)
+            and {row["id"] for row in action_cases} == orchard_action_evidence.CASE_IDS,
+            "required exact Action source cases or families differ")
+    families.update(action_families)
+    cases.extend(action_cases)
+    artifacts.extend(action_artifacts)
     require(set(families) == FAMILIES and all(value > 0 for value in families.values()),
             "cross-pool mixed evidence omitted a mandatory family")
     return CrossPoolMixedEvidence(families, cases, artifacts, launches)

@@ -112,4 +112,8 @@ original block bytes and derives both pool effects, installed balances, and
 the ledger delta from the real mixed completion. It requires accepted
 ancestry and the existing hash interpretations and receipts, not an
 assumption about the candidate's effect summary.
+`exact_installed_action` selects the first original Action in either pool's
+accepted bundle. It recovers its instance, spend signature, conditional
+statement witness, pool-local net delta, and the same checked installation.
+Extraction and commitment security are explicit premises.
 Run `lake build CrossPoolComposition`.

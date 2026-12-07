@@ -7,12 +7,19 @@
 use std::{
     collections::BTreeMap,
     convert::TryFrom,
-    io::Cursor,
+    io::{self, Cursor, Write},
+    ops::Range,
     path::Path,
     sync::Arc,
 };
 
 use incrementalmerkletree::frontier::Frontier;
+use orchard::{bundle::Authorized, circuit::OrchardCircuitVersion};
+use pasta_curves::{
+    arithmetic::{CurveAffine, CurveExt},
+    group::{ff::PrimeField, Curve, Group, GroupEncoding},
+    pallas,
+};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -21,11 +28,12 @@ use zebra_chain::{
     block::{Block, ChainHistoryBlockTxAuthCommitmentHash, ChainHistoryMmrRootHash, Height},
     parameters::{Network, NetworkUpgrade},
     primitives::zcash_history::{BlockCommitmentTreeRoots, Entry, Tree, V2, V3},
-    serialization::{ZcashDeserialize, ZcashSerialize},
-    transaction::{HashType, Transaction, TxVersion},
+    serialization::{CompactSizeMessage, ZcashDeserialize, ZcashSerialize},
+    transaction::{HashType, SigHash, Transaction, TxVersion},
     transparent,
 };
 use zebra_script::{CachedFfiTransaction, Sigops};
+use zcash_protocol::value::ZatBalance;
 
 use super::profile;
 use offline_native::project_historical_block;
@@ -51,6 +59,8 @@ pub(super) struct Session {
 
 struct Candidate {
     block: Arc<Block>,
+    raw: Vec<u8>,
+    transaction_spans: Vec<Range<usize>>,
     raw_sha256: String,
     block_hash: String,
     parent_hash: String,
@@ -148,12 +158,11 @@ impl Session {
             Ok(block) => block,
             Err(error) => return Ok(project_rejection(&error.to_string())),
         };
-        let mut canonical = Vec::with_capacity(raw.len());
-        block.zcash_serialize(&mut canonical)
-            .map_err(|error| format!("serializing parsed block: {error}"))?;
-        if canonical != raw {
+        let Some(transaction_spans) = original_transaction_spans(&block, &raw)
+            .map_err(|error| format!("serializing parsed block: {error}"))?
+        else {
             return Ok(project_rejection("rawBlock did not round-trip exactly"));
-        }
+        };
         // A claimed coinbase height is untrusted. Only Lean's accepted parent
         // establishes the context for admission and primitive selection.
         let candidate = Candidate {
@@ -161,8 +170,10 @@ impl Session {
             block_hash: display_hash(block.hash().0),
             parent_hash: display_hash(block.header.previous_block_hash.0),
             block: Arc::new(block),
+            raw,
+            transaction_spans,
         };
-        let projection = project_historical_block(&raw, candidate.block.as_ref())?;
+        let projection = project_historical_block(&candidate.raw, candidate.block.as_ref())?;
         self.candidate = Some(candidate);
         Ok(reply(json!({ "block": projection })))
     }
@@ -632,30 +643,18 @@ impl Session {
                 pool.name()
             ));
         }
-        // The authenticated raw bundle supplies flags, anchor, Actions, proof, and signatures.
-        // `sighash` rejects a branch mismatch and commits to the complete previous-output context.
+        let span = &candidate.transaction_spans[job.tx_index as usize];
+        let raw_transaction = &candidate.raw[span.clone()];
+        let trailing_ironwood = match (pool, transaction.tx_version()) {
+            (ActionPool::Orchard, TxVersion::V6) => Some(transaction.ironwood_bundle()),
+            _ => None,
+        };
+        let source = original_action_component(raw_transaction, trailing_ironwood, bundle)?;
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, previous, None)
             .map_err(|error| format!("computing {} sighash: {error}", pool.name()))?;
-        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);
-        let valid = match upgrade {
-            NetworkUpgrade::Nu5 | NetworkUpgrade::Nu6 | NetworkUpgrade::Nu6_1 => {
-                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2)
-            }
-            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2),
-            NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7 => {
-                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)
-            }
-            _ => return Err("Action primitive has no selected verifying key".into()),
-        };
-        if !valid {
-            return Ok(receipt(job, false, pool.invalid_code()));
-        }
-        let mut result = receipt(job, true, "ok");
-        result["proofs"] = json!(1);
-        result["spendSignatures"] = json!(bundle.actions().len());
-        result["bindingSignatures"] = json!(1);
-        Ok(result)
+        PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)
+            .map(PreparedActionVerification::verify)
     }
 
     fn orchard_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
@@ -816,6 +815,340 @@ impl Session {
         result["recoveredOutputs"] = Value::Array(recovered);
         Ok(result)
     }
+}
+
+/// Stream the canonical serialization against the immutable original bytes. The pinned
+/// Block serializer writes its header, the canonical transaction count, and each
+/// transaction in order. Collect occurrence spans at those same serialization boundaries.
+fn original_transaction_spans(
+    block: &Block,
+    raw: &[u8],
+) -> io::Result<Option<Vec<Range<usize>>>> {
+    let mut matcher = SourceRoundtrip {
+        remaining: raw,
+        mismatched: false,
+    };
+    let mut spans = Vec::with_capacity(block.transactions.len());
+    let serialized = (|| {
+        block.header.zcash_serialize(&mut matcher)?;
+        CompactSizeMessage::try_from(block.transactions.len())
+            .map_err(io::Error::other)?
+            .zcash_serialize(&mut matcher)?;
+        for transaction in &block.transactions {
+            let start = raw.len() - matcher.remaining.len();
+            transaction.zcash_serialize(&mut matcher)?;
+            spans.push(start..raw.len() - matcher.remaining.len());
+        }
+        Ok(())
+    })();
+    if matcher.mismatched || serialized.is_ok() && !matcher.remaining.is_empty() {
+        Ok(None)
+    } else {
+        serialized.map(|()| Some(spans))
+    }
+}
+
+struct SourceRoundtrip<'a> {
+    remaining: &'a [u8],
+    mismatched: bool,
+}
+
+impl Write for SourceRoundtrip<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let Some(rest) = self.remaining.strip_prefix(bytes) else {
+            self.mismatched = true;
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "canonical source mismatch"));
+        };
+        self.remaining = rest;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
+
+#[cfg(test)]
+#[path = "nu5_action_tests.rs"]
+mod action_tests;
+
+// cv, nullifier, rk, cmx, epk, encCiphertext and outCiphertext.
+const ACTION_WIRE_BYTES: usize = 5 * 32 + 580 + 80;
+const ACTION_SIGNATURE_BYTES: usize = 64;
+
+fn compact_size_width(value: usize) -> usize {
+    match value {
+        0..=252 => 1,
+        253..=0xffff => 3,
+        0x1_0000..=0xffff_ffff => 5,
+        _ => 9,
+    }
+}
+
+fn action_component_width(bundle: &AuthorizedActionBundle) -> usize {
+    // Both dimensions come from the already parsed MAX_BLOCK_BYTES-bounded candidate.
+    // Do not substitute the activated expected proof length: old proofs are lenient.
+    let count = bundle.actions().len();
+    let proof = bundle.authorization().proof().as_ref().len();
+    compact_size_width(count) + count * (ACTION_WIRE_BYTES + ACTION_SIGNATURE_BYTES)
+        + 1 + 8 + 32 + compact_size_width(proof) + proof + ACTION_SIGNATURE_BYTES
+}
+
+fn original_action_component<'a>(
+    raw_transaction: &'a [u8],
+    trailing_ironwood: Option<Option<&AuthorizedActionBundle>>,
+    selected: &AuthorizedActionBundle,
+) -> Result<&'a [u8], String> {
+    // V5 ends in Orchard; V6 ends in Orchard then Ironwood. Each absent slot is
+    // one byte. No search for content that might repeat in another Action or pool.
+    let end = match trailing_ironwood {
+        None => raw_transaction.len(),
+        Some(None) => raw_transaction.strip_suffix(&[0x00])
+            .ok_or("missing absent Ironwood source marker")?.len(),
+        Some(Some(ironwood)) => raw_transaction.len()
+            .checked_sub(action_component_width(ironwood))
+            .ok_or("Ironwood source region is outside the original transaction")?,
+    };
+    let start = end.checked_sub(action_component_width(selected))
+        .ok_or("selected Action source region is outside the original transaction")?;
+    Ok(&raw_transaction[start..end])
+}
+
+fn match_action_bytes(
+    source: &mut &[u8],
+    expected: &[u8],
+    role: &str,
+) -> Result<(), String> {
+    *source = source.strip_prefix(expected)
+        .ok_or_else(|| format!("{role} differs between original Action source and SDK bundle"))?;
+    Ok(())
+}
+
+fn match_action_compact_size(source: &mut &[u8], expected: usize, role: &str) -> Result<(), String> {
+    let mut width = 0;
+    let actual = read_compact_size(source, &mut width)
+        .map_err(|error| format!("original Action {role}: {error}"))?;
+    if actual != expected as u64 {
+        return Err(format!("{role} differs between original Action source and SDK bundle"));
+    }
+    *source = &source[width..];
+    Ok(())
+}
+
+fn check_action_source<'a>(
+    mut source: &'a [u8],
+    bundle: &AuthorizedActionBundle,
+) -> Result<&'a [u8], String> {
+    match_action_compact_size(&mut source, bundle.actions().len(), "Action count")?;
+    for (ordinal, action) in bundle.actions().iter().enumerate() {
+        let encrypted = action.encrypted_note();
+        let mut check_fields = || {
+            match_action_bytes(&mut source, &action.cv_net().to_bytes(), "cv")?;
+            match_action_bytes(&mut source, &action.nullifier().to_bytes(), "nullifier")?;
+            match_action_bytes(&mut source, &<[u8; 32]>::from(action.rk()), "rk")?;
+            match_action_bytes(&mut source, &action.cmx().to_bytes(), "cmx")?;
+            match_action_bytes(&mut source, &encrypted.epk_bytes, "ephemeral key")?;
+            match_action_bytes(&mut source, &encrypted.enc_ciphertext.0, "encCiphertext")?;
+            match_action_bytes(&mut source, &encrypted.out_ciphertext, "outCiphertext")
+        };
+        check_fields().map_err(|error| format!("Action {ordinal}: {error}"))?;
+    }
+    match_action_bytes(&mut source, &[bundle.flag_byte()], "flags")?;
+    match_action_bytes(&mut source, &bundle.value_balance().to_i64_le_bytes(), "balance")?;
+    match_action_bytes(&mut source, &bundle.anchor().to_bytes(), "anchor")?;
+    let proof = bundle.authorization().proof().as_ref();
+    match_action_compact_size(&mut source, proof.len(), "aggregate proof length")?;
+    let after_proof_length = source;
+    match_action_bytes(&mut source, proof, "aggregate proof")?;
+    let source_proof = &after_proof_length[..proof.len()];
+    for (ordinal, action) in bundle.actions().iter().enumerate() {
+        match_action_bytes(&mut source, &<[u8; 64]>::from(action.authorization()), "spend signature")
+            .map_err(|error| format!("Action {ordinal}: {error}"))?;
+    }
+    match_action_bytes(
+        &mut source,
+        &<[u8; 64]>::from(bundle.authorization().binding_signature()),
+        "binding signature",
+    )?;
+    if !source.is_empty() {
+        return Err("unconsumed bytes in original Action source".into());
+    }
+    Ok(source_proof)
+}
+
+/// One pool occurrence and its immutable verification input. The ordered typed bundle is
+/// the proof/signature inventory itself; the only copy is the one handed to Zebra's Item.
+/// The enclosing bound job identifies the source block, transaction and ordered prevouts.
+struct PreparedActionVerification<'a> {
+    job: &'a BoundJob,
+    pool: ActionPool,
+    format: u32,
+    revision: OrchardCircuitVersion,
+    bundle: &'a AuthorizedActionBundle,
+    source_proof: &'a [u8],
+    sighash: SigHash,
+    binding_key: [u8; 32],
+    instances: Vec<[pallas::Base; 10]>,
+}
+
+impl<'a> PreparedActionVerification<'a> {
+    fn new(
+        job: &'a BoundJob,
+        pool: ActionPool,
+        format: u32,
+        bundle: &'a AuthorizedActionBundle,
+        source: &'a [u8],
+        sighash: SigHash,
+    ) -> Result<Self, String> {
+        let source_proof = check_action_source(source, bundle)
+            .map_err(|error| format!("{} verification input: {error}", pool.name()))?;
+        // The caller checked the parsed bundle version against the bound era and pool.
+        // Flags were parsed by Flags::from_byte under this version, so flag_byte() recovers
+        // the original byte (including Ironwood's bit 2, never a synthesized Orchard bit).
+        let revision = bundle.bundle_version().circuit_version();
+        let flags = bundle.flags();
+        let cross_address_disabled = !flags.cross_address_enabled();
+        if cross_address_disabled && revision != OrchardCircuitVersion::PostNu6_3 {
+            return Err("pre-NU6.3 Action bundle has a cross-address restriction".into());
+        }
+
+        // The SDK parser enforces canonical field bytes and compressed points. Action::from_parts
+        // additionally enforces nonidentity rk and epk, independently of the flag bits.
+        // Bundle::to_instances calls Action::to_instance on these same typed Actions with
+        // these same flags and anchor. The resulting Instance fields and Halo2 rows are private.
+        // Reconstruct the rows from those public accessors, not a purported private-row trace.
+        let anchor = action_field(bundle.anchor().to_bytes())?;
+        let spend = pallas::Base::from(u64::from(flags.spends_enabled()));
+        let output = pallas::Base::from(u64::from(flags.outputs_enabled()));
+        let cross = pallas::Base::from(u64::from(cross_address_disabled));
+        let mut instances = Vec::with_capacity(bundle.actions().len());
+        let mut commitment_sum = pallas::Point::identity();
+        for action in bundle.actions() {
+            let cv = action_point(action.cv_net().to_bytes())?;
+            let rk = action_point(action.rk().into())?;
+            commitment_sum += cv;
+            let (cv_x, cv_y) = action_coordinates(cv);
+            let (rk_x, rk_y) = action_coordinates(rk);
+            instances.push([
+                anchor,
+                cv_x,
+                cv_y,
+                action_field(action.nullifier().to_bytes())?,
+                rk_x,
+                rk_y,
+                action_field(action.cmx().to_bytes())?,
+                spend,
+                output,
+                cross,
+            ]);
+        }
+        let binding_key = action_binding_key(commitment_sum, (*bundle.value_balance()).into());
+        if binding_key != <[u8; 32]>::from(bundle.binding_validating_key()) {
+            return Err(format!("{} binding key differs from the SDK verifier input", pool.name()));
+        }
+        Ok(Self {
+            job, pool, format, revision, bundle, source_proof, sighash, binding_key, instances,
+        })
+    }
+
+    fn verify(self) -> Value {
+        use OrchardCircuitVersion::*;
+        use zebra_consensus::halo2::*;
+
+        let observation = self.observation();
+        let actions = self.bundle.actions().len();
+        // Item queues this very bundle. BatchValidator::add_bundle queues every Action
+        // signature and the binding signature with the same digest, and the one aggregate
+        // proof with Bundle::to_instances; no signature is conditioned on a flag or amount.
+        let item = Item::new(self.bundle.clone(), self.sighash);
+        let valid = match self.revision {
+            InsecurePreNu6_2 => item.verify_single(&VERIFYING_KEY_PRE_NU6_2),
+            FixedPostNu6_2 => item.verify_single(&VERIFYING_KEY_NU6_2),
+            PostNu6_3 => item.verify_single(&VERIFYING_KEY_NU6_3_ONWARD),
+        };
+        let mut result = receipt(self.job, valid, if valid { "ok" } else { self.pool.invalid_code() });
+        result["actionAuthorization"] = observation;
+        if valid {
+            result["proofs"] = json!(1);
+            result["spendSignatures"] = json!(actions);
+            result["bindingSignatures"] = json!(1);
+        }
+        result
+    }
+
+    fn observation(&self) -> Value {
+        use OrchardCircuitVersion::*;
+
+        // The pinned SDK emits ten private rows in every era. Its last row is zero
+        // for pre-NU6.3, commitment-identical to the historical nine logical inputs.
+        let (revision, logical_arity) = match self.revision {
+            InsecurePreNu6_2 => ("insecurePreNu62", 9),
+            FixedPostNu6_2 => ("fixedPostNu62", 9),
+            PostNu6_3 => ("postNu63", 10),
+        };
+        let actions: Vec<_> = self.bundle.actions().iter().enumerate()
+            .map(|(ordinal, action)| {
+                let instance: Vec<_> = self.instances[ordinal][..logical_arity].iter()
+                    .map(|field| hex::encode(field.to_repr())).collect();
+                json!({
+                    "ordinal": ordinal,
+                    "cv": hex::encode(action.cv_net().to_bytes()),
+                    "nullifier": hex::encode(action.nullifier().to_bytes()),
+                    "rk": hex::encode(<[u8; 32]>::from(action.rk())),
+                    "cmx": hex::encode(action.cmx().to_bytes()),
+                    "ephemeralKey": hex::encode(action.encrypted_note().epk_bytes),
+                    "signature": hex::encode(<[u8; 64]>::from(action.authorization())),
+                    "instance": instance,
+                })
+            }).collect();
+        json!({
+            "source": "zebra-halo2-item-input",
+            "pool": self.pool.invalid_code(),
+            "format": self.format,
+            "revision": revision,
+            "flags": self.bundle.flag_byte(),
+            "balance": i64::from(*self.bundle.value_balance()),
+            "anchor": hex::encode(self.bundle.anchor().to_bytes()),
+            "sighash": hex::encode(self.sighash.0),
+            "proof": hex::encode(self.source_proof),
+            "bindingKey": hex::encode(self.binding_key),
+            "bindingSignature": hex::encode(<[u8; 64]>::from(self.bundle.authorization().binding_signature())),
+            "actions": actions,
+        })
+    }
+}
+
+fn action_field(bytes: [u8; 32]) -> Result<pallas::Base, String> {
+    Option::from(pallas::Base::from_repr(bytes))
+        .ok_or_else(|| "typed Action field has a noncanonical encoding".into())
+}
+
+fn action_point(bytes: [u8; 32]) -> Result<pallas::Point, String> {
+    Option::from(pallas::Point::from_bytes(&bytes))
+        .ok_or_else(|| "typed Action point has a noncanonical encoding".into())
+}
+
+fn action_coordinates(point: pallas::Point) -> (pallas::Base, pallas::Base) {
+    let affine = point.to_affine();
+    if let Some(coordinates) = Option::from(affine.coordinates()) {
+        let coordinates: pasta_curves::arithmetic::Coordinates<pallas::Affine> = coordinates;
+        (*coordinates.x(), *coordinates.y())
+    } else {
+        (pallas::Base::zero(), pallas::Base::zero())
+    }
+}
+
+fn action_binding_key(commitment_sum: pallas::Point, balance: i64) -> [u8; 32] {
+    // ValueCommit(0, b) is b times V. Don't call the bundle's own commitment fold
+    // here: the SDK key is the separately checked result. ValueSum::from_raw and
+    // ValueCommitTrapdoor::zero are crate-private at the pinned Orchard revision.
+    static VALUE_BASE: std::sync::LazyLock<pallas::Point> =
+        std::sync::LazyLock::new(|| pallas::Point::hash_to_curve("z.cash:Orchard-cv")(b"v"));
+    let magnitude = pallas::Scalar::from(balance.unsigned_abs());
+    let scalar = if balance < 0 { -magnitude } else { magnitude };
+    (commitment_sum - *VALUE_BASE * scalar).to_bytes()
 }
 
 fn action_bundle_version(

@@ -10,19 +10,59 @@ import os
 from pathlib import Path
 import shlex
 import sys
+from tempfile import TemporaryDirectory
 
 from historical_v5_bytes import _dump, _expect_refusal, _strict_equal, _strict_load
 from integrity import read_contract
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
 from observations import canonical_hash, identity, source_closure
-from qualification import PartialQualification, QualificationError, require, run_process, run_unittest_controls
+from orchard_action_evidence import FAMILIES as ACTION_SOURCE_FAMILIES
+from orchard_action_mutation import ID as ACTION_INSTANCE_MUTATION
+from qualification import (PartialQualification, QualificationError, require, run_action_source_refusal, run_process,
+                           run_unittest_controls)
 
 GATE = "mixed-v1-v6-block-commitments"
 TARGET = "mixed_block_commitments_probe"
 ZEBRA_TARGET = "mixed-block-zebra-observe"
 ACCOUNTING_SOURCE = "cross_pool_accounting_source_probe"
 ACCOUNTING_PROBE = "cross_pool_accounting_probe"
+ACTION_WITNESS = "orchard_action_witness"
+ACTION_DEPENDENCIES = "orchard-action-consumer-dependencies"
+ACTION_GENERATION = "orchard-action-known-generation"
+ACTION_PROOF_MODELS = "orchard-action-model-counterexamples"
+ACTION_SOURCE_REFUSAL = "orchard-action-native-source-check-refusal"
+ACTION_SOURCE_TEST = "nu5_primitives::action_tests::original_action_component_rejects_reordered_source_signatures"
+_AUTHORIZATION = "Zcash.Validation.Historical.ActionAuthorization."
+_OBSERVED = "Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation."
+ACTION_CONSUMERS = frozenset({
+    "Tests.OrchardActionConsumers.original_action", "Tests.OrchardActionConsumers.ordinary_both",
+    "Tests.OrchardActionConsumers.installed_both",
+    *(_OBSERVED + name for name in ("actionAuthorization", "actionComposition", "actionInstalledDeltas")),
+    *(_AUTHORIZATION + name for name in ("AcceptedUse.hiddenBalance", "installed_action_deltas",
+                                        "buildPlan_sound", "buildPlan_complete", "canonical_verify_jobs",
+                                        "SourcePlan.instanceAt")),
+})
+ACTION_MODELS = frozenset("Tests.OrchardActionStatement." + name for name in (
+    "modelPreNu62", "modelFixedPreNu63", "modelPostNu63", "instanceOrderAndArity",
+    "oldNoteSeparates", "newNoteSeparates", "addressSeparates", "merkleSeparates",
+    "commitmentSeparates", "nullifierSeparates", "spendAuthoritySeparates", "enableSpendSeparates",
+    "enableOutputSeparates", "exceptionalCommitmentsAndAddress", "exceptionalMerkleHash", "dummyEnabledSpend",
+    "crossAddressSeparatesDummyBase", "crossAddressSeparatesDummyTransmission",
+    "fieldBoundary", "pointEncodingsAndNonidentity", "noncanonicalPointX", "nonCurveXStillAField",
+    "nonexceptionalConclusions", "dummyWithDisabledFlags", "crossAddressPermittedDummyPostNu63",
+    "crossAddressPermittedDummyPreNu63", "authorizationKeyBothSigns", "valueAndRandomnessDomains",
+    "canonicalScalarSeparates", "nullifierReducesInBaseFieldBeforeLift", "newNoteRhoIsPublicNullifier",
+    "noteCommitMessageOrder", "merkleOrderAndNoncanonical", "bindingKeySignAndMultiplicity",
+    "presentZeroCanHaveGrossFlow", "oppositePoolErrorsMustNotCancel", "residualSharpSingleAction",
+    "smallModelNoWrapRequired",
+))
+_ACTION_GENERATION_FIXTURES = (("orchard-v5", "orchard", 5), ("ironwood-v6", "ironwood", 6))
+_ACTION_GENERATION_STAGES = (
+    ("original", None), ("wrong-spend-signature", "spend-authorization"),
+    ("wrong-binding-signature", "binding-authorization"), ("wrong-anchor", "aggregate-proof"),
+    ("wrong-message", "binding-authorization"),
+)
 POOL_ACCOUNTING_FAMILIES = {
     "cross-pool-complete-inventory", "cross-pool-gross-net", "cross-pool-checked-stages",
     "cross-pool-authoritative-projection", "cross-pool-installed-roles", "cross-pool-source-mutations",
@@ -33,7 +73,7 @@ POOL_MIXED_FAMILIES = {
     "cross-pool-mixed-source-inventory", "cross-pool-mixed-original-route", "cross-pool-mixed-native-positive",
     "cross-pool-mixed-state-association", "cross-pool-mixed-late-refusal-retry", "cross-pool-mixed-evidence-controls",
     "cross-pool-mixed-state-mutations", "cross-pool-mixed-exact-state-reference",
-}
+} | ACTION_SOURCE_FAMILIES
 POOL_CONSUMERS = {
     "Zcash.Chain.Historical.SourcePreparedStep.ledgerDelta",
     "Zcash.Chain.Historical.SourcePreparedStep.poolComposition",
@@ -58,6 +98,7 @@ FAMILIES = {
     "mixed-block-history-stream-recovery", "mixed-block-history-bypasses", "mixed-block-v6-common-mode",
     "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
     *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
+    ACTION_DEPENDENCIES, ACTION_GENERATION, ACTION_PROOF_MODELS, ACTION_INSTANCE_MUTATION, ACTION_SOURCE_REFUSAL,
 }
 
 # Required IDs belong to the consumer independently of the case generator.
@@ -146,6 +187,7 @@ MUTATION_CASES = {
     "mixed-v6-authorization-source-exec-coupled",
     "mixed-v6-authorization-leaf-whole-block-coupled", "mixed-v6-sha256d-transaction-id",
     "mixed-v6-history-installation-bypass", "mixed-v6-history-stream-retirement-bypass",
+    ACTION_INSTANCE_MUTATION,
 }
 # Keep legacy SHA and block authorization attacks. Also target an inherited
 # transaction-tree role in the last of two independently distinguished V6s.
@@ -901,7 +943,7 @@ def _execution_accounting(counts: dict, cases: list[dict], launches: list[dict],
     probes = len(launches) - sum(row["command"] == native_command for row in launches)
     commands = {"mixedProbe": probes, "nativeObserver": len(launches) - probes, "unittestScripts": len(tests),
                 "mutationProofAndWitness": sum(len(row.get("commands", [])) for row in mutations),
-                "crossPoolAccounting": sum(len(row.get("commands", [])) for row in accounting)}
+                "proofAndComponent": sum(len(row.get("commands", [])) for row in accounting)}
     return {"unit": "semantic-family hits", "semanticFamilyHits": sum(counts.values()), "logicalCaseRows": len(cases),
             "directCommands": {**commands, "total": sum(commands.values())}, "mixedSessionRequests": sessions,
             "recordedHistoryFaultProviderStarts": provider_starts}
@@ -919,6 +961,56 @@ def _audit_pool_consumers(root: Path, output: Path) -> tuple[dict, list[dict]]:
     return {"id": POOL_DEPENDENCIES, "declarations": declarations, "commands": commands,
             "executions": 1}, [commands[0][stream] for stream in ("stdout", "stderr")]
 
+def _require_action_audit(proofs: list[str]) -> None:
+    expected = ACTION_CONSUMERS | ACTION_MODELS
+    counts = Counter(proofs)
+    missing = expected - counts.keys()
+    extra = counts.keys() - expected
+    duplicate = {name for name, count in counts.items() if count != 1}
+    require(not (missing or extra or duplicate), "Action audit declaration inventory differs: "
+            f"missing={sorted(missing)}, unexpected={sorted(extra)}, duplicate={sorted(duplicate)}")
+
+
+def _require_action_generation(rows: list[dict]) -> None:
+    expected = [
+        {"case": f"{fixture}/{control}", "pool": pool, "version": version,
+         "itemAccepted": stage is None, **({"directRejected": stage} if stage is not None else {})}
+        for fixture, pool, version in _ACTION_GENERATION_FIXTURES
+        for control, stage in _ACTION_GENERATION_STAGES
+    ]
+    fields = ("case", "pool", "version", "itemAccepted", "directRejected")
+    _strict_equal([{key: row[key] for key in fields if key in row} for row in rows], expected,
+                  "known-generation exact case identities and verification stages")
+
+
+def _action_component_evidence(root: Path, output: Path, executable: Path) -> tuple[dict, list[dict], list[dict]]:
+    from orchard_action_witness import run
+
+    commands: list[dict] = []
+    _, stdout, _ = run_process(root / "lean", output, ACTION_DEPENDENCIES,
+        [os.environ.get("ZPOON_LAKE", "lake"), "env", "lean", "Tests/OrchardActionConsumers.lean"],
+        commands, timeout=60)
+    prefix = "orchard-action-proof: "
+    proofs = [line.removeprefix(prefix) for line in Path(stdout).read_text().splitlines() if line.startswith(prefix)]
+    _require_action_audit(proofs)
+
+    native = identity(executable, executable=True)
+    with TemporaryDirectory(prefix="known-action-", dir=output) as temp:
+        fixture = Path(temp) / "generated"
+        run_process(root, output, ACTION_GENERATION, [native["path"], str(fixture)], commands, timeout=120)
+        report = run(fixture)
+    require(identity(executable, executable=True) == native, "known-generation executable changed")
+    _require_action_generation(report["cases"])
+    receipt = output / "orchard-action-known-generation.json"
+    _dump(receipt, {**report, "executable": native})
+    cases = [{"id": ACTION_DEPENDENCIES, "declarations": proofs, "commands": commands[:1], "executions": 1},
+             {"id": ACTION_GENERATION, "cases": report["cases"], "commands": commands[1:],
+              "receipt": identity(receipt), "executions": len(report["cases"])}]
+    return {ACTION_DEPENDENCIES: len(ACTION_CONSUMERS), ACTION_PROOF_MODELS: len(ACTION_MODELS),
+            ACTION_GENERATION: len(report["cases"])}, cases, [identity(receipt), *(
+                launch[stream] for launch in commands for stream in ("stdout", "stderr"))]
+
+
 
 def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
     from cross_pool_accounting_evidence import run as pool_accounting
@@ -927,13 +1019,15 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     from mixed_block_context import contexts
     from mixed_block_mutations import HISTORY_BYPASS_ID, STREAM_BYPASS_ID, run as mutations
     from mixed_block_review_evidence import challenge_context_evidence, exercise_history_bypass, require_review_contexts
+    from orchard_action_mutation import run as mutate_action_instance
 
     partial: PartialQualification = arguments.partial_qualification
     launches, artifacts = [], partial.artifacts
     completed = partial.cases
     partial.report = lambda: {"completed": [row["id"] for row in completed], "launched": launches}
     worker = [arguments.mixed_probe, arguments.sha_backend, arguments.blake_backend]
-    files = [*worker, arguments.mixed_native, arguments.pool_accounting_source, arguments.pool_accounting_probe]
+    files = [*worker, arguments.mixed_native, arguments.pool_accounting_source, arguments.pool_accounting_probe,
+             arguments.action_witness]
     command = [str(path.resolve(strict=True)) for path in worker]
     reports = [arguments.nu5_observation, arguments.nu6_observation, arguments.nu63_observation, arguments.nu7_observation]
     binding = bind_inputs(root, arguments.inputs, files, reports, source=source_closure(root))
@@ -1009,6 +1103,15 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     counts.update(mixed_pools.families)
     completed.extend([*pool_cases, dependencies])
     artifacts.extend((*arithmetic_artifacts, *mixed_pools.artifacts, *dependency_artifacts))
+    action_counts, action_cases, action_artifacts = _action_component_evidence(root, output, arguments.action_witness)
+    counts.update(action_counts)
+    completed.extend(action_cases)
+    artifacts.extend(action_artifacts)
+    source_refusal, source_refusal_artifacts = run_action_source_refusal(
+        root, output, ACTION_SOURCE_REFUSAL, ACTION_SOURCE_TEST)
+    counts[ACTION_SOURCE_REFUSAL] = source_refusal["executions"]
+    completed.append(source_refusal)
+    artifacts.extend(source_refusal_artifacts)
     launches.extend(mixed_pools.launches)
     mutation_rows, mutation_artifacts = mutations(root, output / "mixed-mutations")
     artifacts.extend(mutation_artifacts)
@@ -1021,6 +1124,10 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
                                           arguments.sha_backend, arguments.blake_backend)
     mutation_rows.append(common)
     artifacts.extend(common_artifacts)
+    action_mutation, action_mutation_artifacts = mutate_action_instance(
+        root, output / "mixed-mutations" / ACTION_INSTANCE_MUTATION)
+    mutation_rows.append(action_mutation)
+    artifacts.extend(action_mutation_artifacts)
     mutation_ids = {row["id"] for row in mutation_rows}
     require(len(mutation_rows) == len(MUTATION_CASES) and mutation_ids == MUTATION_CASES
             and all(row["outcome"] == ("accepted" if row["id"] == "mixed-mutation-literals-positive"
@@ -1030,6 +1137,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     counts["mixed-block-history-bypasses"] = 2
     counts["mixed-block-v6-common-mode"] = 1
     counts["mixed-block-v6-sha256d"] = 1
+    counts[ACTION_INSTANCE_MUTATION] = 1
     completed.extend(mutation_rows)
     require_current_bindings(binding, contract=read_contract(root / "requirements/current-contract.json")["digest"],
                              source=source_closure(root))
@@ -1040,5 +1148,5 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     partial.execution_accounting = _execution_accounting(
         counts, completed, launches, [*test_rows, *(row for row in mixed_pools.cases if "testsRun" in row)],
         mutation_rows, arguments.mixed_native,
-        accounting=[*arithmetic_cases, *mixed_pools.cases, dependencies])
+        accounting=[*arithmetic_cases, *mixed_pools.cases, dependencies, *action_cases, source_refusal])
     return dict(counts), completed, artifacts

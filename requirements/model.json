@@ -946,7 +946,38 @@
     {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:raw-pool-composition","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.AcceptedHistory","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.validateExact"]},
     {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:staged-pool-composition","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.AcceptedHistory","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"]},
     {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:original-pool-occurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.HistoryDerivedContext","Zcash.Validation.Historical.MixedBlockProjection.TransactionSource","Zcash.Validation.Historical.PoolStateEffects.SourcePoolEventReadback","Zcash.Validation.Historical.PoolEffects.SourceOrdinaryEffect"],"executable_predicates":[]},
-    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:pool-history-cut","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory","Zcash.Validation.Historical.UtxoProvenance.CertifiedParent","Zcash.Validation.Historical.CheckedHistory.HistoryOf","Zcash.Chain.Historical.PoolLedger.SourceMonetaryHistory"],"executable_predicates":[]}
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:pool-history-cut","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory","Zcash.Validation.Historical.UtxoProvenance.CertifiedParent","Zcash.Validation.Historical.CheckedHistory.HistoryOf","Zcash.Chain.Historical.PoolLedger.SourceMonetaryHistory"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-field-readback","role":"representation_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.BaseField"],"executable_predicates":["Zcash.Pools.Orchard.Statement.decodeBase"]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-point-readback","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.Point.Decodes"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-identity-readback","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.Point.Decodes"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-scalar-lift","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.BaseField.canonicalScalar"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-instance-arity","role":"representation_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.PublicInputs.CircuitDomain","Zcash.Pools.Orchard.Statement.instanceArity"],"executable_predicates":["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues"]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-old-note-nonexceptional","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.AuxiliaryInputs.oldCommitment"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-new-note-nonexceptional","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.AuxiliaryInputs.newCommitment"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-receiver-nonexceptional","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.AuxiliaryInputs.incomingViewingKey"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-ordinary-membership","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.MerklePath.Ordinary","Zcash.Pools.Orchard.Statement.Primitives.merkleCRH"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-disabled-spend","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-disabled-output","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-restricted-receiver","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.AuxiliaryInputs.SameReceiver"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-sound","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.TxView.Wire","Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":["Zcash.Validation.Historical.ActionAuthorization.buildPlan"]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.TxView.Wire","Zcash.Validation.Historical.ActionAuthorization.PlanDomain","Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder","Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":["Zcash.Validation.Historical.ActionAuthorization.buildPlan"]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-signed-tail-inventory","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.Occurrence.Original","Zcash.Pools.Orchard.Statement.SignedBalance"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-action-count","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-action-ordinal","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.SourcePlan","Zcash.Validation.Historical.ActionAuthorization.SourceAction","Zcash.Pools.Orchard.Statement.instanceArity"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-instance-ordinal","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.SourcePlan","Zcash.Validation.Historical.ActionAuthorization.SourceInstance","Zcash.Pools.Orchard.Statement.instanceArity"],"executable_predicates":["Zcash.Validation.Historical.ActionAuthorization.Plan.instances"]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-verification-jobs","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.CanonicalPlan","Zcash.Validation.Historical.ActionAuthorization.sourceVerifyJobs"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-accepted-authorization-owner","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation","Zcash.Chain.Historical.AcceptedHistory","Zcash.Validation.Historical.ActionAuthorization.Occurrence.Original"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-accepted-authorization","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation","Zcash.Chain.Historical.AcceptedHistory","Zcash.Validation.Historical.HistoricalProviderContract","Zcash.Validation.Historical.ActionAuthorization.AdapterMeaning","Zcash.Validation.Historical.ActionAuthorization.AcceptedUse"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-accepted-action-ordinal","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.AcceptedUse","Zcash.Validation.Historical.ActionAuthorization.SourceAction","Zcash.Pools.Orchard.Statement.instanceArity"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-binding-residual","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.SourcePlan","Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.OrderedActions","Zcash.Pools.Orchard.Statement.GroupLaws","Zcash.Pools.Orchard.Statement.residual"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-binding-distinct-openings","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.BundleOpenings","Zcash.Pools.Orchard.Statement.ZeroOpening","Zcash.Pools.Orchard.Statement.DistinctValueOpenings"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-residual-no-wrap","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.BundleOpenings","Zcash.Pools.Orchard.Statement.SignedBalance","Zcash.Pools.Orchard.Statement.residual"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-integer-zero-bridge","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.scalarOfInt"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-conditional-balance","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.BundleOpenings","Zcash.Pools.Orchard.Statement.ZeroOpening","Zcash.Pools.Orchard.Statement.TranscriptNoEquivocation","Zcash.Pools.Orchard.Statement.SignedBalance"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-accepted-hidden-balance","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.AcceptedUse","Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction","Zcash.Pools.Orchard.Statement.GroupLaws","Zcash.Pools.Orchard.Statement.OrderedActions","Zcash.Pools.Orchard.Statement.ActionRelation"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-accepted-pool-delta","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation","Zcash.Validation.Historical.ActionAuthorization.AcceptedUse","Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction","Zcash.Validation.Historical.ActionAuthorization.PoolNet","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-ordinary-fee-composition","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.PoolEffects.SourceOrdinaryEffect","Zcash.Validation.Historical.ActionAuthorization.PoolNet"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-conditional-composition","claim":"claim:orchard:action-installed-action-deltas","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation","Zcash.Chain.Historical.AcceptedHistory","Zcash.Validation.Historical.HistoricalProviderContract","Zcash.Validation.Historical.ActionAuthorization.AcceptedUse","Zcash.Validation.Historical.ActionAuthorization.AdapterMeaning","Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction","Zcash.Pools.Orchard.Statement.GroupLaws","Zcash.Validation.Historical.ActionAuthorization.PoolNet","Zcash.Pools.Orchard.Statement.OrderedActions","Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","Zcash.Chain.Historical.SourceLedgerDelta"],"executable_predicates":[]}
   ],
   "sources": [
     {
@@ -986,7 +1017,8 @@
         "txnconsensus": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Transaction consensus rules are direct obligations."},
         "actionencodingandconsensus": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Action encoding and consensus conditions are direct obligations."},
         "actions": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Orchard and Ironwood Action transfer, anchor, and balance rules are direct NU6.3 consensus obligations."},
-        "actiondesc": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Action proof statement and primary-input rules are direct NU6.3 consensus obligations."},
+        "actiondesc": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Original per-pool Action description, authorization inventory and verifier selection apply in their deployed eras. The logical instance relation, executable source readback and native verifier truth are separate facets."},
+        "actionstatement": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The intended Action domains, clauses, exceptions and logical public instances are modeled independently of proof acceptance. Concrete Halo2 correctness and selected-revision extraction are separate assumptions."},
         "notecommitmenttrees": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Ironwood note-tree capacity and root state are direct NU6.3 consensus obligations."},
         "txnencoding": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V6 conditional bundle encoding and field presence constrain consensus parsing."},
         "blockheader": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Header encoding and consensus conditions are direct obligations."},
@@ -997,7 +1029,8 @@
         "workdef": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Chain-work calculation is a consensus obligation."},
         "scripts": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Script-system changes constrain transparent validation."},
         "sighash": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The Overwinter digest construction is separated from signature checks, script execution and other transaction formats."},
-        "merklepath": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Merkle-path validity is a consensus obligation."},
+        "merklepath": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The Action Merkle relation retains the zero-old-value waiver, modulo-q layer decompositions and the distinct zero-compression exception. Native tree computations and historical anchor ancestry remain separate."},
+        "orchardbalance": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The binding key and signed balance formulas are pool local; the integer consequence uses explicit transcript extraction and commitment-security hypotheses."},
         "blockchain": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Chain state and block linkage are consensus obligations."},
         "chainvaluepoolbalances": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Chain value-pool balances are consensus obligations."},
         "sproutscan": {"classification": "excluded_scope", "status": "excluded", "rationale": "Wallet scanning is outside this validator's declared consensus scope."}
@@ -1054,7 +1087,7 @@
         "zip-0318.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 318 describes wallet recovery and scanning guidance, not block-consensus validity."},
         "zip-0326.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 326 describes wallet migration guidance, not block-consensus validity."},
         "zip-2005.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The NU6.3 lead-byte, pool-separation, and coinbase-recovery source slices are catalogued; Recovery Protocol wallet workflow remains excluded."},
-        "zip-2006.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Post-NU6.3 Orchard restrictions and the exact circuit primary input are catalogued without a historical implementation."}
+        "zip-2006.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Post-NU6.3 Orchard restrictions, logical instance encoding and original-source verifier inputs are catalogued separately; native API comparison does not establish concrete verifier soundness."}
       }
     },
     {
@@ -3197,9 +3230,9 @@
       "spec": ["Zcash.Primitives.Historical.SourceOrchardVerification", "Zcash.Validation.Historical.SourceCoinbaseBundles", "Zcash.Validation.Historical.SourceOrchardBundle"],
       "exec": ["Zcash.Validation.Historical.transactionChecks", "Zcash.Upgrades.Historical.Era.orchardCircuit"],
       "claims": [{"id": "claim:historical:nu63-orchard-nonincrease", "declaration": "Zcash.Chain.Historical.SourcePreparedStep.orchard_nonincrease", "kind": "soundness", "subject": "a source-certified NU6.3 step never increases Orchard's installed value", "scope": "All-version balance and coinbase restrictions, ordered effects, and installation."}],
-      "native_premises": ["Native proofs bind the raw bundle, effective branch, verifying key, previous outputs, and restricted primary inputs. The wire cross-address bit is not an explicit primary input before NU6.3. Supplied V5 projections exercise the Lean worker's Orchard inflow and coinbase guards without claiming a raw-block or cryptographic negative."],
+      "native_premises": ["The verifier is selected by the effective branch, not transaction format. The separate Action statement rule defines the source-bound instance rows, authorization inventory and native adapter contract. Before NU6.3 the logical instance has no cross-address input. Supplied V5 projections exercise the Lean worker's Orchard inflow and coinbase guards without claiming a raw-block or cryptographic negative."],
       "scenarios": ["scenario:nu63-historical-composition"],
-      "incomplete_reason": "Proof validity and cryptographic primary-input interpretation remain native premises."
+      "incomplete_reason": "Orchard nonincrease is a checked public-state rule; verification truth and conditional hidden-balance extraction are separate from it."
     },
     {
       "id": "rule:pool:ironwood-historical",
@@ -3477,7 +3510,119 @@
       "native_premises": ["Associated receipts do not prove Script, signature, proof, recovery, Equihash, or non-history tree truth. SHA and BLAKE are interpreted operations; mixed MMR construction is checked, not an opaque append premise."],
       "scenarios": ["scenario:mixed-v1-v6-block-commitments", "scenario:historical-checked-block-pools", "scenario:historical-adversarial"],
       "discrepancies": ["discrepancy:ironwood-coinbase-accounting", "discrepancy:nu61-predecessor-debit-order"],
-      "incomplete_reason": "No authenticated public ancestry, hidden-note conservation, fork choice, or proof that public underclaims cover the configured seed. The scoped checker does not strengthen ZIP 271's local deferred ordering."
+      "incomplete_reason": "No authenticated public ancestry, unconditional hidden-note conservation, fork choice, or proof that public underclaims cover the configured seed. The separate Action statement rule derives conditional Orchard and Ironwood deltas for the same mixed consumer. The scoped checker does not strengthen ZIP 271's local deferred ordering."
+    },
+    {
+      "id": "rule:orchard:action-statement-semantics",
+      "owner": "Zcash.Pools.Orchard.Statement",
+      "domain": "orchard",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "source_refs": [
+        "source:protocol:actionstatement",
+        "source:protocol:concretepairing",
+        "source:protocol:merklepath",
+        "source:protocol:actiondesc",
+        "source:zip:zip-0257-md",
+        "source:zip:zip-2006-md",
+        "source:zip:zip-0225-rst",
+        "source:zip:zip-0229-md",
+        "source:zip:zip-0244-rst",
+        "source:protocol:txnconsensus",
+        "source:protocol:orchardbalance",
+        "source:protocol:chainvaluepoolbalances"
+      ],
+      "depends_on": [
+        {"rule":"rule:orchard:v5-wire","kind":"refinement","status":"resolved"},
+        {"rule":"rule:validation:v6-original-fields","kind":"refinement","status":"resolved"},
+        {"rule":"rule:transaction:v5-zip244-digests","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:nu63-v6-digest-boundary","kind":"composition","status":"resolved"},
+        {"rule":"rule:orchard:nu61-temporary-restriction","kind":"semantic","status":"resolved"},
+        {"rule":"rule:orchard:nu62-circuit","kind":"semantic","status":"resolved"},
+        {"rule":"rule:orchard:nu62-proof-length","kind":"semantic","status":"resolved"},
+        {"rule":"rule:orchard:nu63-restrictions-and-circuit","kind":"semantic","status":"resolved"},
+        {"rule":"rule:pool:ironwood-historical","kind":"semantic","status":"resolved"},
+        {"rule":"rule:transparent:history-derived-provenance","kind":"composition","status":"resolved"},
+        {"rule":"rule:accounting:historical-cross-pool-composition","kind":"composition","status":"resolved"}
+      ],
+      "spec": [
+        "Zcash.Pools.Orchard.Statement.BaseField",
+        "Zcash.Pools.Orchard.Statement.Scalar",
+        "Zcash.Pools.Orchard.Statement.ScalarBits",
+        "Zcash.Pools.Orchard.Statement.Point.Decodes",
+        "Zcash.Pools.Orchard.Statement.PublicInputs",
+        "Zcash.Pools.Orchard.Statement.PublicInputs.CircuitDomain",
+        "Zcash.Pools.Orchard.Statement.PublicInputs.Admitted",
+        "Zcash.Pools.Orchard.Statement.AuxiliaryInputs",
+        "Zcash.Pools.Orchard.Statement.MerklePath.Valid",
+        "Zcash.Pools.Orchard.Statement.GroupOps.bindingKey",
+        "Zcash.Pools.Orchard.Statement.ActionRelation",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.domain",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.oldNoteCommitmentIntegrity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.merklePathValidity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.valueCommitmentIntegrity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.nullifierIntegrity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.spendAuthority",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.diversifiedAddressIntegrity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.newNoteCommitmentIntegrity",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.enableSpendCondition",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.enableOutputCondition",
+        "Zcash.Pools.Orchard.Statement.ActionRelation.crossAddressCondition",
+        "Zcash.Pools.Orchard.Statement.KnowledgeRevision",
+        "Zcash.Pools.Orchard.Statement.TranscriptNoEquivocation",
+        "Zcash.Validation.Historical.ActionAuthorization.Occurrence.Selected",
+        "Zcash.Validation.Historical.ActionAuthorization.Occurrence.Original",
+        "Zcash.Validation.Historical.ActionAuthorization.TxView.CommonMessage",
+        "Zcash.Validation.Historical.ActionAuthorization.SourceAction",
+        "Zcash.Validation.Historical.ActionAuthorization.SourceInstance",
+        "Zcash.Validation.Historical.ActionAuthorization.SourcePlan",
+        "Zcash.Validation.Historical.ActionAuthorization.PlanDomain",
+        "Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder",
+        "Zcash.Validation.Historical.ActionAuthorization.Verification",
+        "Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction",
+        "Zcash.Validation.Historical.ActionAuthorization.PoolNet"
+      ],
+      "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"],
+      "claims": [
+        {"id":"claim:orchard:action-field-readback","declaration":"Zcash.Pools.Orchard.Statement.decodeBase_eq_some_iff","kind":"property","properties":["field-readback"],"subject":"A decoded base-field element is the canonical integer of the original word.","scope":"Base field only; being a field element does not imply being a curve coordinate."},
+        {"id":"claim:orchard:action-point-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_affine_iff","kind":"property","properties":["point-readback"],"subject":"An affine point decodes exactly when the original x and sign bits agree.","scope":"The point is on Pallas with canonical coordinates; identity is treated separately."},
+        {"id":"claim:orchard:action-identity-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_zero_iff","kind":"property","properties":["identity-readback"],"subject":"Only identity decodes from the all-zero point representation.","scope":"An identity cv is allowed and gives coordinates (0,0); admitted rk and ephemeral public keys must be nonidentity."},
+        {"id":"claim:orchard:action-scalar-lift","declaration":"Zcash.Pools.Orchard.Statement.BaseField.canonicalScalar_val","kind":"property","properties":["scalar-lift"],"subject":"Canonical base-to-scalar lift preserves the underlying integer.","scope":"Used in nullifier derivation and old receiver integrity; 255-bit trapdoors are instead acted on modulo the group order."},
+        {"id":"claim:orchard:action-instance-arity","declaration":"Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues_length","kind":"property","properties":["instance-arity"],"subject":"The circuit domain determines the width of the ordered public instance.","scope":"Nine before NU6.3 and ten after activation; this is not a theorem about a concrete Halo2 array or its internal padding."},
+        {"id":"claim:orchard:action-old-note-nonexceptional","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.oldNote_of_nonexceptional","kind":"property","properties":["old-note-nonexceptional"],"subject":"The ordinary old note commitment equals the supplied old point.","scope":"Conditional on the old NoteCommit not returning the permitted incomplete-addition failure."},
+        {"id":"claim:orchard:action-new-note-nonexceptional","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.newNote_of_nonexceptional","kind":"property","properties":["new-note-nonexceptional"],"subject":"The ordinary new note commitment extracts the public cmx.","scope":"Uses the public nullifier as the new rho; conditional on the new NoteCommit not returning failure."},
+        {"id":"claim:orchard:action-receiver-nonexceptional","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.receiver_of_nonexceptional","kind":"property","properties":["receiver-nonexceptional"],"subject":"On a defined CommitIvk result the old transmission key is the diversified base scaled by its canonical scalar lift.","scope":"The source relation also permits the specified undefined CommitIvk result."},
+        {"id":"claim:orchard:action-ordinary-membership","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.ordinaryPath","kind":"property","properties":["ordinary-membership"],"subject":"A nonzero old note value and nonzero Merkle compressions require ordinary Merkle path validity.","scope":"Retains modulo-q layer decompositions; zero old value waives membership even when spending is enabled. No anchor ancestry conclusion."},
+        {"id":"claim:orchard:action-disabled-spend","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.oldValue_of_disabled","kind":"property","properties":["disabled-spend"],"subject":"A disabled spend forces the old value to zero.","scope":"An enabled spend may also be zero; signature requirements are independent."},
+        {"id":"claim:orchard:action-disabled-output","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.newValue_of_disabled","kind":"property","properties":["disabled-output"],"subject":"A disabled output forces the new value to zero.","scope":"An enabled output may also be zero."},
+        {"id":"claim:orchard:action-restricted-receiver","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation.sameReceiver_of_restricted","kind":"property","properties":["restricted-receiver"],"subject":"A restricted PostNu6_3 action has the same expanded receiver for both notes.","scope":"Equality covers both diversified points, including dummy actions."},
+        {"id":"claim:orchard:action-plan-sound","declaration":"Zcash.Validation.Historical.ActionAuthorization.buildPlan_sound","kind":"soundness","subject":"Successful typed construction implements the exact independent source plan.","scope":"Original wire framing discharges the V5 or V6 signing-core refinement. The result is not cryptographic authorization."},
+        {"id":"claim:orchard:action-plan-complete","declaration":"Zcash.Validation.Historical.ActionAuthorization.buildPlan_complete","kind":"completeness","subject":"Typed plan construction succeeds on its independent source domain with a faithful decoder.","scope":"Assumes original transaction wire framing, PlanDomain (canonical fields, admissible points, exact signature count and digest domain), and FaithfulPointDecoder. Success supplies SourcePlan, not authorization."},
+        {"id":"claim:orchard:action-signed-tail-inventory","declaration":"Zcash.Validation.Historical.ActionAuthorization.Occurrence.Original.signed_and_signatures","kind":"property","properties":["signed-tail-inventory"],"subject":"Original tail framing entails a signed-64-bit balance and exactly one signature span per Action.","scope":"Original V5 Orchard or V6 Orchard/Ironwood component, conditioned on an exact present selected occurrence."},
+        {"id":"claim:orchard:action-plan-action-count","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.actionCount","kind":"property","properties":["plan-action-count"],"subject":"A source plan has exactly as many typed rows as serialized Actions.","scope":"No omitted or surplus rows, whether the bundle balance is zero or spends/outputs are disabled."},
+        {"id":"claim:orchard:action-plan-action-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.actionAt","kind":"property","properties":["plan-action-ordinal"],"subject":"A plan row reads the original Action and signature at the same ordinal.","scope":"Includes point/field readback, bundle flags and the revision arity."},
+        {"id":"claim:orchard:action-plan-instance-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.instanceAt","kind":"property","properties":["plan-instance-ordinal"],"subject":"An ordered aggregate-proof instance reads back to the original Action and signature at the same index.","scope":"SourceInstance independently specifies the logical coordinates and positions; instance width follows the selected revision."},
+        {"id":"claim:orchard:action-verification-jobs","declaration":"Zcash.Validation.Historical.ActionAuthorization.canonical_verify_jobs","kind":"property","properties":["verification-jobs"],"subject":"The canonical prepared job order contains the exact modern Action verification inventory.","scope":"Pool and transaction index are preserved with the prepared previous outputs; absent bundles have no job."},
+        {"id":"claim:orchard:action-accepted-authorization-owner","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionAuthorizationOwner","kind":"property","properties":["accepted-authorization-owner"],"subject":"The accepted mixed observation selects the exact original pool, ordinal, bytes and shaped receipt.","scope":"Accepted parent and a present pool at the selected ordinal; receipt ownership alone does not assert verifier semantics."},
+        {"id":"claim:orchard:action-accepted-authorization","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionAuthorization","kind":"property","properties":["accepted-authorization"],"subject":"The actual accepted mixed step gives the selected present pool an exact source plan and complete authorization.","scope":"Requires the accepted parent, provider contract and AdapterMeaning; the conclusion retains the owning receipt, ordered original rows, common digest, aggregate proof, every Action signature and binding signature. Acceptance is not extraction."},
+        {"id":"claim:orchard:action-accepted-action-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.AcceptedUse.verifiedActionAt","kind":"property","properties":["accepted-action-ordinal"],"subject":"The exact original signature selected at an Action ordinal verifies with that row’s rk and common digest.","scope":"For any indexed row in the accepted plan, including dummy and admitted coinbase Actions; no caller-facing signing eligibility premise."},
+        {"id":"claim:orchard:action-binding-residual","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.bindingResidual","kind":"property","properties":["binding-residual"],"subject":"The exact source-derived binding key opens to the integer residual with summed Action randomness.","scope":"Ordered Action witnesses and the stated group laws; neither signature extraction nor the desired balance equality is assumed."},
+        {"id":"claim:orchard:action-binding-distinct-openings","declaration":"Zcash.Pools.Orchard.Statement.distinctOpenings_of_nonzero","kind":"property","properties":["binding-distinct-openings"],"subject":"A nonzero residual modulo the group order and a zero opening give distinct-value openings of the same key.","scope":"Both openings are explicit; no global commitment injectivity."},
+        {"id":"claim:orchard:action-residual-no-wrap","declaration":"Zcash.Pools.Orchard.Statement.residual_no_wrap","kind":"property","properties":["residual-no-wrap"],"subject":"The exact commitment count and signed wire balance bound the residual strictly between minus and plus the Pallas group order.","scope":"Count below 2^16 and unsigned 64-bit note values, with no signed-64-bit restriction on their difference."},
+        {"id":"claim:orchard:action-integer-zero-bridge","declaration":"Zcash.Pools.Orchard.Statement.scalarOfInt_eq_zero_iff","kind":"property","properties":["integer-zero-bridge"],"subject":"A zero Pallas scalar is equivalent to zero residue of its integer input.","scope":"Integer equality uses the separate strict residual bound and the generic no-wrap reduction, not this equivalence alone."},
+        {"id":"claim:orchard:action-conditional-balance","declaration":"Zcash.Pools.Orchard.Statement.conditionalBalance","kind":"property","properties":["conditional-balance"],"subject":"The serialized balance equals the integer sum of ordered net note values.","scope":"Group laws, ordered openings, actual count bound, signed wire value and a zero opening; no equivocation only for the pair obtained for the exact transcript, key and digest."},
+        {"id":"claim:orchard:action-accepted-hidden-balance","declaration":"Zcash.Validation.Historical.ActionAuthorization.AcceptedUse.hiddenBalance","kind":"property","properties":["accepted-hidden-balance"],"subject":"An accepted exact present-pool plan yields ordered Action witnesses and the matching signed balance.","scope":"Requires GroupLaws and FiniteExtraction on a supported knowledge revision, with protocol bases, Action witnesses, binding zero opening, and transcript-specific no equivocation. No InsecurePreNu6_2 extraction."},
+        {"id":"claim:orchard:action-accepted-pool-delta","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionComposition","kind":"property","properties":["accepted-pool-delta"],"subject":"An exact present pool occurrence yields its PoolNet and negative chain delta in the same checked mixed composition.","scope":"Requires native provider and adapter truth and occurrence-bound FiniteExtraction; the separate coinbase and ledger checks still come from the same observation."},
+        {"id":"claim:orchard:action-ordinary-fee-composition","declaration":"Zcash.Validation.Historical.ActionAuthorization.ordinary_action_composition","kind":"property","properties":["ordinary-fee-composition"],"subject":"The three other public pool contributions and the separate extracted Orchard and Ironwood nets sum to minus the checked ordinary fee.","scope":"Requires separate PoolNet evidence even if the two nets cancel; does not apply the ordinary fee law to coinbase or infer hidden values in other pools."},
+        {"id":"claim:orchard:action-installed-action-deltas","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionInstalledDeltas","kind":"property","properties":["installed-action-deltas"],"subject":"One accepted block derives separate ordered Orchard and Ironwood PoolNet lists and installs each parent pool balance minus the sum of its list.","scope":"Requires accepted exact per-pool authorizations under provider and adapter premises, GroupLaws, and block-wide FiniteExtraction on every present exact plan; absent bundles contribute zero without extraction. The lists follow the same checked block including coinbase."}
+      ],
+      "native_premises": [
+        "Formalization states the intended Action relation independently of verifier acceptance, including typed domains, canonical scalar uses, and the specified exceptional branches. Cryptographic operations and protocol bases are interpreted, not implemented proofs.",
+        "Executable refinement carries SourcePlan in each successful typed build and provides the converse under PlanDomain and FaithfulPointDecoder. Exact original ownership and receipt shape are separate from verification semantics.",
+        "Native comparison is scoped to the pinned Zebra/SDK production API inputs actually passed to verification and independent reference readback, not observed private Halo2 arrays. Historical key dispatch, native-positive and associated rejection/continuation are observations, not proof-system theorems.",
+        "HistoricalProviderContract and AdapterMeaning are assumptions for verification meaning. FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
+      ],
+      "scenarios": ["scenario:orchard-ironwood-action-statement"],
+      "incomplete_reason": "No proof of the concrete Halo2 or RedPallas implementations, provider truth, unscoped knowledge soundness, public ancestry, anchor lineage, or hidden value relations for other pools."
     }
   ],
   "obligations": [
@@ -4555,7 +4700,7 @@
       "subject": "At NU6.3, all-version Orchard actions have nonnegative balance, empty coinbase, and cross-address restrictions, while the specified proof statement uses the PostNu6_3 circuit primary input",
       "scope": "Applies to V4/V5/V6 as specified, without treating a V6-only field rule as an escape from all-version Orchard constraints.",
       "support": "partial",
-      "unknown_gaps": ["The source derives Orchard nonincrease; circuit verification and raw primary-input interpretation are native premises."],
+      "unknown_gaps": ["The source derives Orchard nonincrease. The intended instance and its source readback are separately catalogued; actual proof validity and native verifier truth are not inferred from them."],
       "provisions": [
         {"container": "source:zip:zip-0258-md", "path": "atlas/source/zcash-zips-source/zips/zip-0258.md", "line_start": 85, "line_end": 104, "locator": "atlas/source/zcash-zips-source/zips/zip-0258.md:85-104", "digest": "b6647fda12d8fdddf30b87e67c961b132fe17a27fc193f0d869c10856c60edc4"},
         {"container": "source:zip:zip-2006-md", "path": "atlas/source/zcash-zips-source/zips/zip-2006.md", "line_start": 119, "line_end": 178, "locator": "atlas/source/zcash-zips-source/zips/zip-2006.md:119-178", "digest": "70e6580068d59b6ed6436d18ded80fbbd287bbb559a5207f321bda345c905462"},
@@ -5235,6 +5380,256 @@
         {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14201,"line_end":14219,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219","digest":"e4320a85c176db6f1dd97a7706ca7247e25fa1770b83ceb6f0b7075e88fed4eb"}
       ],
       "rules":["rule:accounting:historical-cross-pool-composition"]
+    },
+    {
+      "id": "obligation:orchard:action-domains",
+      "subject": "Typed public and auxiliary Action domains",
+      "scope": "Base field, Pallas points, nonidentity receiver and authorization-key point domains, 32-layer path and UInt32 position, UInt64 old/new values and 255-bit randomness representatives. The admission-level nonidentity condition on rk is distinct from the in-circuit point domain; cv may be identity.",
+      "support": "partial",
+      "unknown_gaps": ["The domain model does not prove a native point decoder or circuit constraint implementation."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8310,"line_end":8345,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8310-8345","digest":"856155674d4fd4c7796299eb714b8e8f1cb1dd04c3b283bf09e174af644f75d4"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12285,"line_end":12363,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12285-12363","digest":"08dec9c887bacc56eb1c4a5565c3e34fb32bf1b70e4fb88bf9cb367995f4b8f5"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-old-note-commitment",
+      "subject": "Old note commitment integrity",
+      "scope": "ActionRelation.oldNoteCommitmentIntegrity binds the old receiver, value, rho, psi and commitment randomness to the old commitment, with the specified failure alternative.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8351,"line_end":8356,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8351-8356","digest":"58f2348b58349f7fc4dcd14ef7461b5023d933e89737f6ebcb360af954e09c5a"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-merkle-membership",
+      "subject": "Merkle path validity and zero-old-value waiver",
+      "scope": "ActionRelation.merklePathValidity requires the supplied anchor on the old path except when the old value is zero; the exception for a zero Merkle compression is distinct and per-layer decompositions are modulo q.",
+      "support": "partial",
+      "unknown_gaps": ["No historical anchor ancestry or Sinsemilla implementation proof."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8359,"line_end":8361,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8359-8361","digest":"66dd4114d5dc601b44d53a6cc6c478cd4ed8671b38287ffa8e4c08695262b893"},
+        {"container":"source:protocol:merklepath","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7019,"line_end":7108,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7019-7108","digest":"48d73de9b2ba29a62bef7b0d63c9bb1761c90ddda576b12b9affc09654789631"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-value-commitment",
+      "subject": "Net value commitment integrity",
+      "scope": "ActionRelation.valueCommitmentIntegrity commits to the integer old value minus new value with the given 255-bit trapdoor; do not constrain this difference to signed 64 bits.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8363,"line_end":8364,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8363-8364","digest":"07517f3fd83b5cdb2edd54a8513a1b6fad1e0c8b415b0ccdbc216d46e623b90e"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-nullifier",
+      "subject": "Nullifier integrity",
+      "scope": "ActionRelation.nullifierIntegrity derives the Pallas coordinate using the old rho, old psi, old commitment, and nk, with the canonical scalar lift of the base-field result.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8367,"line_end":8368,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8367-8368","digest":"468e8a8866d2a059fab2ad0d1d25cbd5166622809de9ba471e91be77175cb391"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-spend-authority",
+      "subject": "Spend authority",
+      "scope": "ActionRelation.spendAuthority randomizes ak using alpha and the spend base; the original row separately requires a nonidentity rk and a valid signature.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8370,"line_end":8371,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8370-8371","digest":"692d61b272fb97aa15018d3aa7d19c41abc1a88c7d08d6d31ec559ffe5360d30"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-diversified-address",
+      "subject": "Diversified address integrity",
+      "scope": "ActionRelation.diversifiedAddressIntegrity binds the old diversified transmission point using the canonical CommitIvk result, or admits the specified undefined result.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8373,"line_end":8375,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8373-8375","digest":"de64ee03eb02a68c6ddd0c68b492a4edc2ee5f64e3f32d9a016a215f46adca1f"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-new-note-commitment",
+      "subject": "New note commitment integrity",
+      "scope": "ActionRelation.newNoteCommitmentIntegrity extracts cmx from the new diversified points, value, public nullifier as rho, psi, and commitment randomness; the specified failure alternative is retained.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8377,"line_end":8383,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8377-8383","digest":"efea617451f5b8b1b36c8d59d4bc92e1100b99f937aed9f85722114293cf830f"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-enable-spends",
+      "subject": "Spend-enable value constraint",
+      "scope": "ActionRelation.enableSpendCondition forces a zero old value if spending is disabled; it does not force enabled spends to be nonzero or exempt any signature.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8386,"line_end":8387,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8386-8387","digest":"ab11dfcabf59d0d9dfac7ae9da5e264bcbaa687ee86aa24b71105d333914d0d6"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-enable-outputs",
+      "subject": "Output-enable value constraint",
+      "scope": "ActionRelation.enableOutputCondition forces a zero new value if outputs are disabled without forcing nonzero output when enabled.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8389,"line_end":8390,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8389-8390","digest":"3d00c99f2c6a2502e91a63523bad61b9b00d365b1bc934c88df86bb71bcbb44b"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-receiver-restriction",
+      "subject": "Restricted expanded receiver equality",
+      "scope": "ActionRelation.crossAddressCondition requires equality of both diversified points when PostNu6_3 restriction is enabled, including dummy Actions.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8393,"line_end":8395,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8393-8395","digest":"1cebc98d7d04048d27232ade6a2292fa6da07d2d0b7ee9cd3af118aae7d40842"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-instance-encoding",
+      "subject": "Revision-dependent 9/10 public field elements",
+      "scope": "PublicInputs.instanceValues is ordered anchor, cv.x, cv.y, nullifier, rk.x, rk.y, cmx, enableSpends, enableOutputs, then disableCrossAddress only for PostNu6_3. Identity coordinates are (0,0).",
+      "support": "partial",
+      "unknown_gaps": ["The source instance is not an assertion about private SDK memory layout. Older native acceptance is compatibility only."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8401,"line_end":8429,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8401-8429","digest":"bc1cf38cddf309379d266e40bdf4aeed98a3cab32384437d7ea66d95c1db6dc3"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12373,"line_end":12412,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12373-12412","digest":"f69c27ff5790a462a85298da91e8bb9ee3af17da5ae42274dd9c498b411cdf2c"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-scalar-and-extraction",
+      "subject": "Canonical scalar extraction and specified domain waivers",
+      "scope": "BaseField.canonicalScalar preserves the integer for nullifier and incoming viewing key use, while trapdoors may have noncanonical 255-bit representatives. Anchor and cmx are field elements, not required affine x-coordinates; Merkle layers do not require canonical decompositions.",
+      "support": "partial",
+      "unknown_gaps": ["The interpreted primitives and validity of any concrete prover or verifier are separate."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8430,"line_end":8464,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8430-8464","digest":"b5f10ef4945bc2d5dfeb162a86badb0011c22e2ea70450750956c4aab23b3183"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-exceptional-branches",
+      "subject": "Incomplete-addition exceptions and no ephemeral private witness",
+      "scope": "Old and new NoteCommit failure and CommitIvk failure are explicitly represented. The separate zero Merkle compression exception preserves ordinary membership on nonexceptional paths. The original ephemeral public key is encoding-only; do not introduce a circuit knowledge requirement for it.",
+      "support": "partial",
+      "unknown_gaps": ["Excluding exceptional values in the ordinary corollaries takes explicit hypotheses; no concrete hardness reduction is claimed."],
+      "provisions": [
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8477,"line_end":8491,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8477-8491","digest":"4ba7fd379ac153e76c416ba36c37d55f0d21672b71ededd5548f1057ce1cf104"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-revision-policy",
+      "subject": "Era-selected circuit and pool-specific flags",
+      "scope": "Select InsecurePreNu6_2, FixedPostNu6_2 or PostNu6_3 by effective era and pool, not version; V5 Orchard after NU6.3 uses PostNu6_3. Respect the NU6.1 temporary restriction interval and applicable proof lengths. Post-NU6.3 Orchard is restricted and Ironwood derives disableCrossAddress from its own flag.",
+      "support": "partial",
+      "unknown_gaps": ["Native key dispatch is a separate observed facet; the insecure revision has no soundness or extraction claim."],
+      "provisions": [
+        {"container":"source:protocol:actiondesc","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":6426,"line_end":6468,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468","digest":"b3950c97544dca40e3723e6d58a12f3e2f1c94586cd60574d35140f3a3ebff5d"},
+        {"container":"source:zip:zip-0257-md","path":"atlas/source/zcash-zips-source/zips/zip-0257.md","line_start":159,"line_end":167,"locator":"atlas/source/zcash-zips-source/zips/zip-0257.md:159-167","digest":"45858d978beaa7cfac267f0c4a0addf47a6a3038a4e914dc3b8d4927faead369"},
+        {"container":"source:zip:zip-2006-md","path":"atlas/source/zcash-zips-source/zips/zip-2006.md","line_start":119,"line_end":178,"locator":"atlas/source/zcash-zips-source/zips/zip-2006.md:119-178","digest":"70e6580068d59b6ed6436d18ded80fbbd287bbb559a5207f321bda345c905462"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-original-occurrence",
+      "subject": "Exact source fields, ordinal and full authorization layout",
+      "scope": "Read V5 Orchard and V6 Orchard/Ironwood from their own framed regions, preserving the original block and transaction ordinal, flags, balance, anchor, point and field encodings, Action rows, aggregate proof, and exact signature spans. Same bytes, same shape or coincident digest do not replace the owning occurrence.",
+      "support": "partial",
+      "unknown_gaps": ["Typed builder completeness needs PlanDomain and FaithfulPointDecoder. This is separate from raw framing acceptance and native projection fidelity."],
+      "provisions": [
+        {"container":"source:protocol:actiondesc","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":6410,"line_end":6442,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6410-6442","digest":"20d82c56c92d5cdbc8d2364944706e4705b2fd042925ad516c4da7a6c82c886a"},
+        {"container":"source:protocol:actiondesc","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":6469,"line_end":6488,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6469-6488","digest":"1a480c61992d9c020ae78a2c2548cbac4e7a598ad07e13a129fc7375b5430394"},
+        {"container":"source:zip:zip-0225-rst","path":"atlas/source/zcash-zips-source/zips/zip-0225.rst","line_start":237,"line_end":262,"locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:237-262","digest":"ac931394c0f625bf076f057993ad79052f31b66d5a2e4bc81f866ad7cd33e0a5"},
+        {"container":"source:zip:zip-0229-md","path":"atlas/source/zcash-zips-source/zips/zip-0229.md","line_start":197,"line_end":216,"locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:197-216","digest":"c6b4d90cf6e2d2f553e3b46342584281577319a0ea5a879cc8308cfd7ee0291e"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-common-message",
+      "subject": "Common source-bound shielded authorization digest",
+      "scope": "Use ZIP 244/229 shielded SIGHASH_ALL at the original ordinal, with the admitted branch and exact prepared previous-output vector including same-block predecessors where applicable; not caller-facing signing eligibility. V6 retains the moved anchor in the proof instance even where it is omitted from the digest.",
+      "support": "partial",
+      "unknown_gaps": ["BLAKE2b interpretation and truthful provider semantics are separate assumptions; no universal inequality of changed digest outputs."],
+      "provisions": [
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":450,"line_end":650,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:450-650","digest":"997ce3bbc8013e996dbc3fb9a0514eb7d2dac55f1a12cf03e3b5458eed65eb07"},
+        {"container":"source:zip:zip-0229-md","path":"atlas/source/zcash-zips-source/zips/zip-0229.md","line_start":393,"line_end":445,"locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:393-445","digest":"af58d07a64cb2fa43e81c28890ad68c9ed9b6eae7fedf2c55306686cb46090cb"},
+        {"container":"source:zip:zip-0229-md","path":"atlas/source/zcash-zips-source/zips/zip-0229.md","line_start":447,"line_end":482,"locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:447-482","digest":"10579311617e2ec890f3a8777f047dccf9a4ad084a905047a6a116bfa6cf86c7"},
+        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14201,"line_end":14219,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219","digest":"e4320a85c176db6f1dd97a7706ca7247e25fa1770b83ceb6f0b7075e88fed4eb"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-verification-inventory",
+      "subject": "One pool-local aggregate proof, every Action signature, and one binding signature",
+      "scope": "Verification keeps the same ordered instances and aggregate proof, each Action signature under its own rk, and the binding signature under the derived key, all using the common digest where applicable. Present zero-balance, disabled-spend and admitted coinbase bundles retain all verification roles; absence adds no verification job.",
+      "support": "partial",
+      "unknown_gaps": ["Exact receipt ownership and the AdapterMeaning hypothesis are distinct; observations of pinned API inputs are not a proof of Halo2 or RedPallas."],
+      "provisions": [
+        {"container":"source:protocol:actiondesc","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":6426,"line_end":6468,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468","digest":"b3950c97544dca40e3723e6d58a12f3e2f1c94586cd60574d35140f3a3ebff5d"},
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7509,"line_end":7538,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7509-7538","digest":"ceaeda6d29ef2f88f17764e43c22cfc48c91d0fb2a71388bf5e6581e41811b91"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":652,"line_end":741,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-741","digest":"d0b47c135d4ccd3d212a899e14ec0b6e24b9a879d8a4eecaa822b2ed722dd0b2"},
+        {"container":"source:zip:zip-0229-md","path":"atlas/source/zcash-zips-source/zips/zip-0229.md","line_start":484,"line_end":506,"locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:484-506","digest":"6878b7cb01aba6027adf1ee88119b93d3245ea46dcc1f34bac711a3540cbe490"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-binding-key",
+      "subject": "Pool-local binding-key derivation and residual opening",
+      "scope": "The key is the sum of all serialized cv commitments in that pool, retaining multiplicity, minus commitment to its signed public balance with zero randomness. Ordered openings and GroupLaws give the residual opening; verifying a binding signature is separate from extracting a zero opening.",
+      "support": "partial",
+      "unknown_gaps": ["Concrete group and generator interpretation, binding-signature extraction and commitment security remain premises."],
+      "provisions": [
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7509,"line_end":7538,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7509-7538","digest":"ceaeda6d29ef2f88f17764e43c22cfc48c91d0fb2a71388bf5e6581e41811b91"},
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7540,"line_end":7596,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7540-7596","digest":"70082ffd41e96641a34975575ea6b57ad366db85761b1633be6ff35d32e360f8"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-integer-balance",
+      "subject": "Transcript-specific distinct-opening argument and strict no-wrap bridge",
+      "scope": "The ordered opening count agrees with the exact source count, less than 2^16. Unsigned 64-bit note values and the signed 64-bit public balance give the asymmetric residual range, strictly inside plus or minus the Pallas group order. Distinct obtained openings contradict explicit finite-transcript commitment security; modular zero then entails integer zero.",
+      "support": "partial",
+      "unknown_gaps": ["No unconditional soundness of any historical verifier, universal extraction, or commitment injectivity."],
+      "provisions": [
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7597,"line_end":7639,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7597-7639","digest":"734d3efb5d5066c8489af10227c07dea250b59a8eb8d7632786f98ee0c2d40d9"},
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7640,"line_end":7650,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7640-7650","digest":"4592884fd1696e06a36939e782f611a9781b90442935443c683c746132b8981d"},
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8430,"line_end":8464,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8430-8464","digest":"b5f10ef4945bc2d5dfeb162a86badb0011c22e2ea70450750956c4aab23b3183"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:action-installed-consumer",
+      "subject": "Same accepted block, two ordered pool nets and two installed balance deltas",
+      "scope": "MixedStepObservation.actionInstalledDeltas derives both exact PoolNet lists and both installed deltas from accepted exact authorizations and block-wide FiniteExtraction on present plans. Absence contributes zero without extraction; coinbase keeps its checked accounting, and ordinary composition consumes each pool net separately even when they cancel.",
+      "support": "partial",
+      "unknown_gaps": ["No conclusion about hidden Sprout or Sapling balances, native primitive truth, or historical/public ancestry."],
+      "provisions": [
+        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14201,"line_end":14219,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219","digest":"e4320a85c176db6f1dd97a7706ca7247e25fa1770b83ceb6f0b7075e88fed4eb"},
+        {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7640,"line_end":7650,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7640-7650","digest":"4592884fd1696e06a36939e782f611a9781b90442935443c683c746132b8981d"},
+        {"container":"source:protocol:chainvaluepoolbalances","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7900,"line_end":7990,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7900-7990","digest":"61050938d93b28356a6457274d930f921fd2a975ac378982fa1caeafc7ebd6d2"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
     }
   ],
   "reviewed_obligations": [
@@ -5392,7 +5787,28 @@
     "obligation:inherited:transaction-merkle-root",
     "obligation:inherited:historical-tail-mutation",
     "obligation:inherited:transaction-id-uniqueness",
-    "obligation:accounting:five-pool-ordinary-conservation"
+    "obligation:accounting:five-pool-ordinary-conservation",
+    "obligation:orchard:action-domains",
+    "obligation:orchard:action-old-note-commitment",
+    "obligation:orchard:action-merkle-membership",
+    "obligation:orchard:action-value-commitment",
+    "obligation:orchard:action-nullifier",
+    "obligation:orchard:action-spend-authority",
+    "obligation:orchard:action-diversified-address",
+    "obligation:orchard:action-new-note-commitment",
+    "obligation:orchard:action-enable-spends",
+    "obligation:orchard:action-enable-outputs",
+    "obligation:orchard:action-receiver-restriction",
+    "obligation:orchard:action-instance-encoding",
+    "obligation:orchard:action-scalar-and-extraction",
+    "obligation:orchard:action-exceptional-branches",
+    "obligation:orchard:action-revision-policy",
+    "obligation:orchard:action-original-occurrence",
+    "obligation:orchard:action-common-message",
+    "obligation:orchard:action-verification-inventory",
+    "obligation:orchard:action-binding-key",
+    "obligation:orchard:action-integer-balance",
+    "obligation:orchard:action-installed-consumer"
   ],
   "operations": [
     {
@@ -7663,12 +8079,12 @@
       "subject": "all-version Orchard restrictions and PostNu6_3 circuit dispatch",
       "revision": "historical-nu63",
       "upgrades": ["NU6.3"],
-      "definition_scope": "Separate height-derived all-version Orchard restrictions from raw bundle primary-input and PostNu6_3 key selection.",
+      "definition_scope": "Check height-derived all-version Orchard restrictions independently of PostNu6_3 key dispatch and the separately specified original Action inputs.",
       "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Historical.SourceOrchardVerification", "meaning": "abstract-contract"},
       "executors": [{"kind": "lean", "declaration": "Zcash.Validation.Historical.transactionChecks"}, {"kind": "native", "path": "crates/offline-native/src/historical/nu5_primitives.rs", "symbol": "fn verify_action_bundle("}, {"kind": "native", "path": "vendor/zebra/zebra-consensus/src/primitives/halo2.rs", "symbol": "fn orchard_v5_verifier_for"}],
       "claims": ["claim:historical:nu63-orchard-nonincrease"],
       "support": "partial",
-      "unknown_gaps": ["The native proof and signature verifier still provides the actual cryptographic judgment."]
+      "unknown_gaps": ["Native verification truth remains separate from the logical Action relation, exact original-source readback and conditional extraction."]
     },
     {
       "id": "operation:pool:ironwood-historical",
@@ -8710,6 +9126,97 @@
       "support":"partial",
       "provisions":[{"obligation":"obligation:accounting:five-pool-ordinary-conservation","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"},{"obligation":"obligation:nu7:nsm-seed-reissuance-and-ledger","locator":"atlas/source/zcash-zips-source/zips/zip-0237.md:229-285"}],
       "unknown_gaps":["No public ancestry, seed-to-underclaim justification, hidden note validity, or native primitive verification is inferred from successful configured execution."]
+    },
+    {
+      "id": "operation:orchard:action-intended-statement",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Intended Action relation and logical public instance",
+      "revision": "historical-orchard-ironwood-action-statement",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Independent Action clauses and exceptional branches; typed public and auxiliary domains, canonical lifts, and exact ordered 9/10 logical instances.",
+      "application_conditions": "The interpreted protocol primitives are parameters. Before NU6.3 the last flag is absent; the pre-NU6.2 verifier is a compatibility implementation, not evidence for the intended relation.",
+      "definition": {"kind":"lean","declaration":"Zcash.Pools.Orchard.Statement.ActionRelation","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues"},{"kind":"lean","declaration":"Zcash.Pools.Orchard.Statement.decodeBase"}],
+      "claims": ["claim:orchard:action-field-readback","claim:orchard:action-point-readback","claim:orchard:action-identity-readback","claim:orchard:action-scalar-lift","claim:orchard:action-instance-arity","claim:orchard:action-old-note-nonexceptional","claim:orchard:action-new-note-nonexceptional","claim:orchard:action-receiver-nonexceptional","claim:orchard:action-ordinary-membership","claim:orchard:action-disabled-spend","claim:orchard:action-disabled-output","claim:orchard:action-restricted-receiver"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-domains","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8310-8345"},
+        {"obligation":"obligation:orchard:action-domains","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12285-12363"},
+        {"obligation":"obligation:orchard:action-old-note-commitment","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8351-8356"},
+        {"obligation":"obligation:orchard:action-merkle-membership","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8359-8361"},
+        {"obligation":"obligation:orchard:action-merkle-membership","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7019-7108"},
+        {"obligation":"obligation:orchard:action-value-commitment","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8363-8364"},
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8367-8368"},
+        {"obligation":"obligation:orchard:action-spend-authority","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8370-8371"},
+        {"obligation":"obligation:orchard:action-diversified-address","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8373-8375"},
+        {"obligation":"obligation:orchard:action-new-note-commitment","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8377-8383"},
+        {"obligation":"obligation:orchard:action-enable-spends","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8386-8387"},
+        {"obligation":"obligation:orchard:action-enable-outputs","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8389-8390"},
+        {"obligation":"obligation:orchard:action-receiver-restriction","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8393-8395"},
+        {"obligation":"obligation:orchard:action-instance-encoding","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8401-8429"},
+        {"obligation":"obligation:orchard:action-instance-encoding","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12373-12412"},
+        {"obligation":"obligation:orchard:action-scalar-and-extraction","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8430-8464"},
+        {"obligation":"obligation:orchard:action-exceptional-branches","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8477-8491"}
+      ],
+      "unknown_gaps": ["Does not prove native decoders, concrete cryptographic primitives, or Halo2 circuit correctness."]
+    },
+    {
+      "id": "operation:orchard:action-source-authorization",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Original-byte Action proof and authorization inputs",
+      "revision": "historical-orchard-ironwood-action-statement",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Exact pool and occurrence with complete ordered Action and signature inventory, selected revision, prepared previous outputs, common shielded digest and pool-local binding key.",
+      "application_conditions": "V5 Orchard and V6 Orchard/Ironwood in their deployed eras. The typed builder consumes original wire framing, and its converse requires PlanDomain and a FaithfulPointDecoder. Accepted authorization additionally requires provider and adapter truth.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.buildPlan"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Pool.revision"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Plan.instances"},{"kind":"native","path":"crates/offline-native/src/historical/nu5_primitives.rs","symbol":"fn verify_action_bundle("}],
+      "claims": ["claim:orchard:action-plan-sound","claim:orchard:action-plan-complete","claim:orchard:action-signed-tail-inventory","claim:orchard:action-plan-action-count","claim:orchard:action-plan-action-ordinal","claim:orchard:action-plan-instance-ordinal","claim:orchard:action-verification-jobs","claim:orchard:action-accepted-authorization-owner","claim:orchard:action-accepted-authorization","claim:orchard:action-accepted-action-ordinal"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-revision-policy","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468"},
+        {"obligation":"obligation:orchard:action-revision-policy","locator":"atlas/source/zcash-zips-source/zips/zip-0257.md:159-167"},
+        {"obligation":"obligation:orchard:action-revision-policy","locator":"atlas/source/zcash-zips-source/zips/zip-2006.md:119-178"},
+        {"obligation":"obligation:orchard:action-original-occurrence","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6410-6442"},
+        {"obligation":"obligation:orchard:action-original-occurrence","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6469-6488"},
+        {"obligation":"obligation:orchard:action-original-occurrence","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:237-262"},
+        {"obligation":"obligation:orchard:action-original-occurrence","locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:197-216"},
+        {"obligation":"obligation:orchard:action-common-message","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:450-650"},
+        {"obligation":"obligation:orchard:action-common-message","locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:393-445"},
+        {"obligation":"obligation:orchard:action-common-message","locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:447-482"},
+        {"obligation":"obligation:orchard:action-common-message","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},
+        {"obligation":"obligation:orchard:action-verification-inventory","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468"},
+        {"obligation":"obligation:orchard:action-verification-inventory","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7509-7538"},
+        {"obligation":"obligation:orchard:action-verification-inventory","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-741"},
+        {"obligation":"obligation:orchard:action-verification-inventory","locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:484-506"}
+      ],
+      "unknown_gaps": ["Native comparison observes selected production API inputs; private SDK instance arrays, inferred padding, and cryptographic validity are distinct from source readback. A verified receipt is not evidence of knowledge extraction."]
+    },
+    {
+      "id": "operation:orchard:action-conditional-composition",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Conditional accepted Action balance and installed ledger deltas",
+      "revision": "historical-orchard-ironwood-action-statement",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [1,2,3,4,5,6],
+      "definition_scope": "From exact accepted plans and the ordered openings, derive the residual, distinct-opening consequence, no-wrap integer equality, separate ordered PoolNet lists and both installed deltas in the same checked block.",
+      "application_conditions": "Exact accepted mixed step with accepted parent, provider and adapter truth, group laws and block-wide FiniteExtraction on present exact plans only. Absent bundles contribute zero without extraction; coinbase keeps its checked accounting.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction","meaning":"abstract-contract"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishM"}],
+      "claims": ["claim:orchard:action-binding-residual","claim:orchard:action-binding-distinct-openings","claim:orchard:action-residual-no-wrap","claim:orchard:action-integer-zero-bridge","claim:orchard:action-conditional-balance","claim:orchard:action-accepted-hidden-balance","claim:orchard:action-accepted-pool-delta","claim:orchard:action-ordinary-fee-composition","claim:orchard:action-installed-action-deltas"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-binding-key","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7509-7538"},
+        {"obligation":"obligation:orchard:action-binding-key","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7540-7596"},
+        {"obligation":"obligation:orchard:action-integer-balance","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7597-7639"},
+        {"obligation":"obligation:orchard:action-integer-balance","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7640-7650"},
+        {"obligation":"obligation:orchard:action-integer-balance","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8430-8464"},
+        {"obligation":"obligation:orchard:action-installed-consumer","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},
+        {"obligation":"obligation:orchard:action-installed-consumer","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7640-7650"},
+        {"obligation":"obligation:orchard:action-installed-consumer","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7900-7990"}
+      ],
+      "unknown_gaps": ["Extraction and transcript-specific commitment security are explicit premises; there is no extraction support for the insecure revision, and no claim about anchor ancestry, other pools’ hidden values, or public-chain authenticity."]
     }
   ],
   "scenarios": [
@@ -9348,6 +9855,34 @@
       "required_families":["mixed-block-source","mixed-block-transaction-tree","mixed-block-authorization-tree","mixed-block-combined","mixed-block-policy","mixed-block-admission","mixed-block-zebra","mixed-block-transport","mixed-block-noninterference","mixed-block-mutations","mixed-block-omission-controls","mixed-block-observation-poisons","mixed-block-continuation","mixed-block-continuation-reset-control","mixed-block-v6-context","mixed-block-v6-zebra","mixed-block-v6-controls","mixed-block-v6-continuation","mixed-block-v6-continuation-reset-control","mixed-block-received-at","mixed-block-v5-orchard-admission","mixed-block-history-receipts","mixed-block-history-stream-recovery","mixed-block-history-bypasses","mixed-block-v6-common-mode","mixed-block-context-evidence-controls","mixed-block-v6-sha256d","cross-pool-complete-inventory","cross-pool-gross-net","cross-pool-checked-stages","cross-pool-authoritative-projection","cross-pool-installed-roles","cross-pool-source-mutations","cross-pool-coupled-mutation","cross-pool-stage-mutations","cross-pool-installed-mutations","cross-pool-evidence-controls","cross-pool-mixed-source-inventory","cross-pool-mixed-original-route","cross-pool-mixed-native-positive","cross-pool-mixed-state-association","cross-pool-mixed-late-refusal-retry","cross-pool-mixed-evidence-controls","cross-pool-mixed-state-mutations","cross-pool-mixed-exact-state-reference","cross-pool-consumer-dependencies"],
       "expected":"Compare full original V1–V6 projection, both ordered trees, and exact primitive phases; compare pinned Zebra final values in its typed domain. Require genuine NU6.3 and NU7 completion, retained parent before epoch installation, full state equality, raw V5 Orchard refusals, and actual received-at refusal. Distinguish invalid native History shape, well-shaped disagreement after construction, and live parent/next stream failures that retire and recover. Detect compiled header, MMR installation and stream-retirement bypasses. Distinguish SHA256d from single SHA on a frozen original V6 interval and reject a shared wrong V6 leaf even when fresh pure/staged refinements agree. Compare independent five-pool contributions and amount stages, exact Sprout anchor payloads and transaction-local trace semantics, dormant namespaces, and independently bound deferred and reserve installation. Require complete, well-typed mutation inventories, precise changed fields, unchanged positives, original-occurrence, same-block spend, retained state, and kernel consumer evidence. Reject omissions, scope errors, count-preserving substitutions, and a coupled source and projection error. Count overlapping family hits separately from command and session observations.",
       "anchors":[{"path":"tools/historical_mixed_block_commitments.py","anchor":"def run("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _consume_transport("},{"path":"tools/historical_mixed_block_commitments.py","anchor":"def _require_v6_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def require_review_contexts("},{"path":"tools/mixed_block_review_evidence.py","anchor":"def exercise_history_bypass("},{"path":"tools/mixed_block_common_mode.py","anchor":"def run("},{"path":"tools/mixed_block_mutations.py","anchor":"def _v6_sha256d_transaction_id("},{"path":"lean/Zcash/Runtime/Historical/MixedBlockProbe.lean","anchor":"MixedBlockValidation.prepareExactM"},{"path":"tools/cross_pool_accounting_evidence.py","anchor":"def _assert_mutation("},{"path":"tools/cross_pool_mixed_evidence.py","anchor":"def _assert_pool_effects("},{"path":"lean/Tests/CrossPoolDependencies.lean","anchor":"getUsedConstantsAsSet"}]
+    },
+    {
+      "id": "scenario:orchard-ironwood-action-statement",
+      "owner": "Zcash.Pools.Orchard.Statement",
+      "mode": "control",
+      "gate": "mixed-v1-v6-block-commitments",
+      "domains": ["orchard","ironwood","transaction","validation","accounting"],
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "required_families": [
+        "orchard-action-native-source-inventory",
+        "orchard-action-native-revision",
+        "orchard-action-native-authorization",
+        "orchard-action-native-rejection-continuation",
+        "orchard-action-independent-controls",
+        "orchard-action-consumer-dependencies",
+        "orchard-action-known-generation",
+        "orchard-action-model-counterexamples",
+        "orchard-action-native-source-check-refusal",
+        "orchard-action-instance-order-coupled"
+      ],
+      "expected": "Require exact native accepted cases orchard-action-accepted-h407, orchard-action-accepted-h412, orchard-action-accepted-h413, orchard-action-accepted-h415, orchard-action-accepted-h420, orchard-action-accepted-h422 and orchard-action-accepted-h424 at genuine-native-accepted level, covering the old compatibility key, fixed key, post-NU6.3 V5, both V6 pools, coinbase, zero balance and all Action authorizations. Require orchard-action-rejected-h422-old-circuit and orchard-action-rejected-h424-ironwood-proof at genuine-native-rejected level, with the healthy same-parent continuations and unchanged Orchard in the mixed Ironwood negative. Require orchard-action-independent-reference-controls at standalone-reference level; compare typed public instances, exact spans, common message, binding key and verification inventory without crediting inferred private SDK values as observations. Require orchard-action-consumer-dependencies and its orchard-action-model-counterexamples family as Lean declaration and model evidence, not native verification. Require orchard-action-known-generation as component-level original generated transaction and witness evidence with native verification, not block acceptance or extraction. Require orchard-action-native-source-check-refusal at the adapter source-check boundary and orchard-action-instance-order-coupled as a coupled source/execution semantic mismatch rather than a parser or proof-system result.",
+      "anchors": [
+        {"path":"tools/orchard_action_evidence.py","anchor":"CASE_IDS ="},
+        {"path":"tools/historical_mixed_block_commitments.py","anchor":"def _action_component_evidence("},
+        {"path":"tools/orchard_action_witness.py","anchor":"REQUIRED_CASES ="},
+        {"path":"lean/Tests/OrchardActionConsumers.lean","anchor":"exactDependencies"},
+        {"path":"crates/offline-native/src/historical/nu5_primitives.rs","anchor":"PreparedActionVerification::new"}
+      ]
     }
   ],
   "discrepancies": [

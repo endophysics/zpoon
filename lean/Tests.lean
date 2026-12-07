@@ -31,6 +31,7 @@ import Tests.Zip244Coupled
 import Tests.Zip244History
 import Tests.Zip229Mutations
 import Tests.MixedAuthorizationTrees
+import Tests.OrchardActionConsumers
 import Tests.WirePreV5IdentityCoupled
 import Tests.WirePreV5IdentityDomain
 import Tests.WireTransactionMerkleCoupled

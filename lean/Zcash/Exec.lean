@@ -74,6 +74,7 @@ import Zcash.Validation.Historical.V6PreparedContextExec
 import Zcash.Validation.Historical.V6SignatureDigestExec
 import Zcash.Validation.Historical.V6PreparedSigningStaged
 import Zcash.Validation.Historical.MixedBlockProjectionExec
+import Zcash.Validation.Historical.ActionAuthorizationExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationExec

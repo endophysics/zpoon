@@ -552,6 +552,25 @@ def run_historical_retention(root: Path, output: Path, arguments: argparse.Names
             [cases[-1]["stdout"], cases[-1]["stderr"], cases[-1]["receipt"], identity(diagnostic)])
 
 
+def run_action_source_refusal(root: Path, output: Path, case: str, test: str) -> tuple[dict, list[dict]]:
+    from execution import rust_tests
+
+    target = "historical-canopy-reference"
+    counts, executable, receipt = rust_tests(
+        root, output, ["--manifest-path", str(root / "crates/offline-native/Cargo.toml"), "--bin", target],
+        target, {test: case})
+    require(counts == {case: 1}, "missing native Action source-check refusal")
+    report = load_json(Path(receipt["path"]))
+    result, = report["results"]
+    logs = {stream: identity(output / f"{target}.build.{suffix}")
+            for stream, suffix in (("stdout", "jsonl"), ("stderr", "log"))}
+    commands = [{"command": report["buildCommand"], "exitCode": 0, **logs},
+                {"command": result["command"], "exitCode": result["exitCode"], "receipt": receipt}]
+    return {"id": case, "test": test, "executions": 1, "executable": executable, "receipt": receipt,
+            "commands": commands, "outcome": "refused", "stage": "source-plan",
+            "scope": "structural source/provider disagreement"}, [receipt, *logs.values()]
+
+
 def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Namespace
                                ) -> tuple[dict[str, int], list[dict], list[dict]]:
     import catalog
@@ -626,10 +645,13 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
     for row in [*rows, *result["evidenceControls"], *boundary_controls]:
         families[groups[row["class"]]] += 1
         cases.append({"id": row["id"], "class": row["class"], "outcome": row["outcome"],
-                      "observationLevel": row["observationLevel"], "executions": 1})
+                      "observationLevel": row["observationLevel"], "executions": 1,
+                      **{key: row[key] for key in ("mutationStage", "mutationObservationScope") if key in row}})
         artifacts.extend(row[field] for field in ("patch", "mutantExecutable", "report", "selectedWire") if field in row)
         if row["id"] in INDEPENDENT_RULE_PROOFS:
             artifacts.extend(row["commands"][0][stream] for stream in ("stdout", "stderr"))
+        elif row["class"] == "native-boundary":
+            artifacts.extend(command[stream] for command in row["commands"] for stream in ("stdout", "stderr"))
         artifacts.extend(side["script"] for side in row.get("genesis", {}).values())
         for key in ("accountingCountermodel", "difficultyCountermodel"):
             for side in row.get(key, {}).values():
@@ -713,7 +735,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     mixed = subcommands.add_parser(historical_mixed_block_commitments.GATE)
     mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
     for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
-                  "pool-accounting-source", "pool-accounting-probe",
+                  "pool-accounting-source", "pool-accounting-probe", "action-witness",
                   "inputs", "nu5-observation", "nu6-observation", "nu63-observation", "nu7-observation"):
         mixed.add_argument("--" + field, type=Path, required=True)
     v6 = subcommands.add_parser(historical_v6_bytes.GATE)

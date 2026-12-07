@@ -38,6 +38,7 @@ class Experiment:
     control: str | None = None
     control_target: str | None = None
     control_receipt_index: int | None = None
+    consumer_edit: Edit | None = None
 
 
 V4 = Experiment(
@@ -90,46 +91,68 @@ NU7_OLD_BRANCH_SCRIPT = Experiment(
 ORCHARD_FIXED = Experiment(
     "native-nu62-orchard-constant-historical-key", "configured-regtest-nu62",
     "obligation:nu62:orchard-circuit", 412, 11, 0, "orchard", "genuine-configured-nu62-orchard",
-    Edit(SOURCE, "    fn verify_action_bundle(",
-         "            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2),\n",
-         "            NetworkUpgrade::Nu6_2 => item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_PRE_NU6_2),\n"),
+    Edit(SOURCE, "    fn verify(self) -> Value {",
+         "            FixedPostNu6_2 => item.verify_single(&VERIFYING_KEY_NU6_2),\n",
+         "            FixedPostNu6_2 => item.verify_single(&VERIFYING_KEY_PRE_NU6_2),\n"),
 )
 
 ORCHARD_POST = Experiment(
     "native-nu63-old-key-for-v5-orchard", "configured-regtest-nu63",
     "obligation:nu63:orchard-restrictions-and-post-circuit", 422, 11, 1, "orchard", "genuine-configured-nu63-v5-orchard",
-    Edit(SOURCE, "    fn verify_action_bundle(",
-         "                item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)\n",
-         "                if transaction.tx_version() == TxVersion::V5 {\n"
-         "                    item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_2)\n"
-         "                } else {\n"
-         "                    item.verify_single(&zebra_consensus::halo2::VERIFYING_KEY_NU6_3_ONWARD)\n"
-         "                }\n"),
+    Edit(SOURCE, "    fn verify(self) -> Value {",
+         "            PostNu6_3 => item.verify_single(&VERIFYING_KEY_NU6_3_ONWARD),\n",
+         "            PostNu6_3 if self.format == 5 => item.verify_single(&VERIFYING_KEY_NU6_2),\n"
+         "            PostNu6_3 => item.verify_single(&VERIFYING_KEY_NU6_3_ONWARD),\n"),
 )
+
+_ACTION_HANDOFF = (
+    "        PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)\n"
+    "            .map(PreparedActionVerification::verify)\n"
+)
+
+# Keep the successfully checked source plan and receipt intact. Only the
+# object queued by Item changes; the mutation reaches cryptographic verification.
+_ACTION_VERIFY = """    fn verify(self) -> Value {
+        use OrchardCircuitVersion::*;
+        use zebra_consensus::halo2::*;
+
+        let observation = self.observation();
+        let actions = self.bundle.actions().len();
+        // Item queues this very bundle. BatchValidator::add_bundle queues every Action
+        // signature and the binding signature with the same digest, and the one aggregate
+        // proof with Bundle::to_instances; no signature is conditioned on a flag or amount.
+        let item = Item::new(self.bundle.clone(), self.sighash);
+"""
+_ACTION_WRONG_ITEM = Edit(SOURCE, "    fn verify(self) -> Value {",
+    _ACTION_VERIFY,
+    _ACTION_VERIFY.replace("fn verify(self)", "fn verify(self, substituted: AuthorizedActionBundle)")
+                  .replace("Item::new(self.bundle.clone(),", "Item::new(substituted,"))
+
 
 IRONWOOD_ANCHOR = Experiment(
     "native-nu63-ironwood-uses-orchard-anchor", "configured-regtest-nu63",
     "obligation:nu63:ironwood-separate-state-and-recovery-domain", 424, 15, 1, "ironwood", "genuine-configured-nu63-ironwood-anchor",
-    Edit(SOURCE, "    fn verify_action_bundle(",
-         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
-         """        let target = match (pool, transaction.orchard_bundle()) {
+    Edit(SOURCE, "    fn verify_action_bundle(", _ACTION_HANDOFF,
+         """        let plan = PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)?;
+        let target = match (pool, transaction.orchard_bundle()) {
             (ActionPool::Ironwood, Some(other)) => orchard::Bundle::try_from_parts(
                 bundle.actions().clone(), *bundle.flags(), *bundle.value_balance(), *other.anchor(),
                 bundle.authorization().clone(), bundle.bundle_version(),
             ).map_err(|error| format!("substituting Orchard anchor: {error}"))?,
             _ => bundle.clone(),
         };
-        let item = zebra_consensus::halo2::Item::new(target, sighash);
+        Ok(plan.verify(target))
 """),
+    consumer_edit=_ACTION_WRONG_ITEM,
 )
 
 IRONWOOD_FLAGS = Experiment(
     "native-nu63-ironwood-reverses-cross-address-input", "configured-regtest-nu63",
     "obligation:nu63:ironwood-separate-state-and-recovery-domain", 421, 15, 1, "ironwood",
     "genuine-configured-nu63-ironwood-cross-address-input",
-    Edit(SOURCE, "    fn verify_action_bundle(",
-         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
-         """        let target = if matches!(pool, ActionPool::Ironwood) {
+    Edit(SOURCE, "    fn verify_action_bundle(", _ACTION_HANDOFF,
+         """        let plan = PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)?;
+        let target = if matches!(pool, ActionPool::Ironwood) {
             let revision = bundle.bundle_version();
             let flags = orchard::bundle::Flags::from_byte(bundle.flag_byte() ^ 4, revision)
                 .ok_or("Ironwood cross-address input cannot be reversed")?;
@@ -140,8 +163,9 @@ IRONWOOD_FLAGS = Experiment(
         } else {
             bundle.clone()
         };
-        let item = zebra_consensus::halo2::Item::new(target, sighash);
+        Ok(plan.verify(target))
 """),
+    consumer_edit=_ACTION_WRONG_ITEM,
 )
 
 IRONWOOD_RECOVERY = Experiment(
@@ -157,15 +181,16 @@ IRONWOOD_WHOLE_BUNDLE = Experiment(
     "native-nu63-ironwood-verifies-whole-orchard-bundle", "configured-regtest-nu63",
     "obligation:nu63:ironwood-separate-state-and-recovery-domain", 424, 15, 1, "ironwood",
     "genuine-configured-nu63-mixed-invalid-ironwood-after-valid-orchard",
-    Edit(SOURCE, "    fn verify_action_bundle(",
-         "        let item = zebra_consensus::halo2::Item::new(bundle.clone(), sighash);\n",
-         """        let verification_bundle = match (pool, transaction.orchard_bundle()) {
+    Edit(SOURCE, "    fn verify_action_bundle(", _ACTION_HANDOFF,
+         """        let plan = PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)?;
+        let verification_bundle = match (pool, transaction.orchard_bundle()) {
             (ActionPool::Ironwood, Some(orchard)) => orchard,
             _ => bundle,
         };
-        let item = zebra_consensus::halo2::Item::new(verification_bundle.clone(), sighash);
+        Ok(plan.verify(verification_bundle.clone()))
 """),
     direction=REJECT_TO_ACCEPT, control=MIXED_PROOF_CONTROL,
+    consumer_edit=_ACTION_WRONG_ITEM,
 )
 
 NATIVE_EXPERIMENTS = (
@@ -324,6 +349,7 @@ def _failure_receipt(expected: dict, experiment: Experiment) -> dict:
         "merkleRoot": "", "mutated": False, "ok": False, "proofs": 0, "recoveredOutputs": [],
         "saplingFrontier": "", "saplingRoot": "", "sigops": 0, "spendSignatures": 0,
         "sproutFrontier": "", "sproutRoot": "",
+        **({"actionAuthorization": expected["actionAuthorization"]} if experiment.kind in (11, 15) else {}),
     }
 
 
@@ -589,10 +615,17 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
             if experiment == IRONWOOD_WHOLE_BUNDLE:
                 require((repaired["proofs"], repaired["spendSignatures"], repaired["bindingSignatures"]) == (1, 1, 1),
                         "healthy original does not distinguish Ironwood and Orchard receipt counts")
+                require(expected["actionAuthorization"]["pool"] == repaired["actionAuthorization"]["pool"] == "ironwood"
+                        and expected["actionAuthorization"]["proof"] != repaired["actionAuthorization"]["proof"],
+                        "negative and healthy plans did not distinguish original Ironwood proof payloads")
             if experiment == NU7_OLD_BRANCH_SCRIPT:
                 require(expected["job"]["previousOutputs"] == repaired["job"]["previousOutputs"],
                         "NU7 script rejection and healthy repair did not bind the same spent output")
             mutated_expected = {**repaired, "job": expected["job"]}
+            if experiment == IRONWOOD_WHOLE_BUNDLE:
+                # The receipt retains preparation for the original negative. The substituted
+                # Item is an isolated fault; its inputs are not the receipt's reported plan.
+                mutated_expected["actionAuthorization"] = expected["actionAuthorization"]
             bound["healthyRawBlock"] = identity(original)
         else:
             mutated_expected = _failure_receipt(expected, experiment)
@@ -606,6 +639,9 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
                    wireSelection={"requestCount": len(request_plan), "targetIndex": request_plan.index(expected["job"]),
                                   "frames": captured},
                    acceptedParent=parent)
+        if experiment == IRONWOOD_WHOLE_BUNDLE:
+            row["mutationStage"] = "post-source-plan-verifier-item"
+            row["mutationObservationScope"] = "receipt Action inputs describe the checked original plan, not the substituted Item"
         frozen = frozen_paths(frozen)
         require(unchanged(frozen), "native mutation inputs changed before build")
 
@@ -623,7 +659,8 @@ def run(root: Path, output: Path, stage: dict, *, experiment: Experiment, profil
         row["baseline"] = {"executable": bound["reference"], "stdout": identity(baseline_stdout),
                            "projection": baseline_projection, "execution": baseline_execution}
 
-        with isolated_rust(root, output, (experiment.edit,), row) as (candidate, target):
+        edits = (experiment.edit,) if experiment.consumer_edit is None else (experiment.edit, experiment.consumer_edit)
+        with isolated_rust(root, output, edits, row) as (candidate, target):
             mutant = _build_candidate(candidate, target, reference, output, row["commands"])
             row["mutantExecutable"] = identity(mutant, executable=True)
             require(unchanged(frozen), "native mutation inputs changed before candidate execution")

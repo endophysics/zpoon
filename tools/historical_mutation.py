@@ -32,7 +32,7 @@ RUST_DECLARATION = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))? )?(?:async )?fn ", r
 
 
 def apply_rust_edit(text: str, edit: Edit) -> str:
-    """Apply a unique anchored edit wholly within one Rust function."""
+    """Apply a unique anchored edit wholly within one Rust declaration."""
     if (not edit.declaration or not edit.before or edit.before == edit.after
             or text.count(edit.declaration) != 1):
         raise InvalidMutation(f"non-unique or unchanged edit: {edit.path}: {edit.declaration}")
@@ -40,10 +40,12 @@ def apply_rust_edit(text: str, edit: Edit) -> str:
     following = RUST_DECLARATION.search(text, owner + len(edit.declaration))
     end = following.start() if following else len(text)
     opening = text.find("{", owner, end)
-    scope = text[opening + 1:end] if opening >= 0 else ""
-    if opening < 0 or scope.count(edit.before) != 1:
+    # A complete declaration anchor may also replace the function header.
+    start = owner if edit.before.startswith(edit.declaration) else opening + 1
+    scope = text[start:end] if opening >= 0 else ""
+    if scope.count(edit.before) != 1:
         raise InvalidMutation(f"non-unique or escaped Rust edit anchor: {edit.path}: {edit.declaration}")
-    start = opening + 1 + scope.index(edit.before)
+    start += scope.index(edit.before)
     return text[:start] + edit.after + text[start + len(edit.before):]
 
 

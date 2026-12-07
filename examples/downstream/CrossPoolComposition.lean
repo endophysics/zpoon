@@ -109,4 +109,46 @@ theorem exact_block_orchard_active_empty_frame
     MixedBlockValidation.validateExact_success_poolComposition parent accepted
   exact source.accepted.orchard_empty active absent
 
+open Zcash.Pools.Orchard.Statement Zcash.Primitives.Historical UtxoProvenance ActionAuthorization in
+/-- The first Action of the selected original Orchard or Ironwood bundle
+has its own instance, spend signature and extracted witness. Its pool delta
+uses the net of the entire bundle, not just the selected Action. -/
+theorem exact_installed_action
+    {group : GroupOps} {decoder : PointDecoder} {primitives : Primitives}
+    {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation} {algorithms : Algorithms}
+    {native : HistoricalPrimitives} {before : State} {raw : ByteArray}
+    {receivedAt ordinal : Nat} {result : MixedBlockValidation.Accepted} {pool : Pool}
+    {tx : Transaction} {bundle : Zcash.Pools.Orchard.Historical.Bundle}
+    (observed : MixedStepObservation sha hash before raw receivedAt result) (parent : AcceptedHistory before)
+    (provider : HistoricalProviderContract native raw before result.commitments.projection.block result.prepared result.receipts)
+    (adapter : AdapterMeaning group decoder hash algorithms native before raw result.prepared result.commitments.projection)
+    (laws : GroupLaws group) (atTx : result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (present : pool.projected tx = some bundle)
+    (security : ∀ source plan, source.pool = pool → source.job.txIndex = ordinal →
+      AcceptedUse group decoder hash algorithms source result.prepared result.commitments.projection raw result.receipts plan →
+      ∃ (transcript : Transcript), Nonempty (FiniteExtraction group primitives algorithms source plan transcript)) :
+    ∃ (source : Occurrence) (plan : Plan) (use : ActionUse) (row : List BaseField)
+      (witness : AuxiliaryInputs) (witnesses : List AuxiliaryInputs),
+      source.pool = pool ∧ source.job.txIndex = ordinal ∧
+      plan.actions[0]? = some use ∧ plan.instances[0]? = some row ∧ SourceInstance use.inputs row ∧
+      witnesses[0]? = some witness ∧ ActionRelation group primitives source.revision use.inputs witness ∧
+      algorithms.spendSignature use.inputs.rk plan.message (use.signature.extract raw) ∧
+      PoolNet group primitives pool tx (totalNet witnesses) ∧
+      (pool.flow (PoolEffects.sourceContributions tx source.job.previousOutputs)).delta = -totalNet witnesses ∧
+      SourceInstalledBalances before result.prepared result.after := by
+  obtain ⟨composition, _, source, plan, witnesses, samePool, sameOrdinal, accepted, ordered, _, net, delta⟩ :=
+    observed.actionComposition parent provider adapter laws atTx present security
+  have nonempty : 0 < plan.actions.length := by
+    rw [accepted.inputs.actionCount]
+    exact accepted.original.selected.size.1
+  cases rows : plan.actions with
+  | nil => simp [rows] at nonempty
+  | cons use rest =>
+    have selected : plan.actions[0]? = some use := by simp [rows]
+    obtain ⟨_, _, row, _, _, _, atRow, instanceSource, _⟩ := accepted.inputs.instanceAt selected
+    obtain ⟨_, signature, _, _, original, _, verified⟩ := accepted.verifiedActionAt selected
+    obtain ⟨witness, atWitness, relation⟩ := ordered_action_at ordered selected
+    exact ⟨source, plan, use, row, witness, witnesses, samePool, sameOrdinal, selected, atRow, instanceSource,
+      atWitness, relation, by simpa only [original.signatureAt] using verified, net, delta, composition.composition.installed⟩
+
 end Downstream.CrossPoolComposition

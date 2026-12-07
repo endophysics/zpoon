@@ -66,6 +66,7 @@ from historical_v5_digests import (
 )
 from historical_mixed_block_commitments import (
     ACCOUNTING_PROBE as POOL_ACCOUNTING_PROBE, ACCOUNTING_SOURCE as POOL_ACCOUNTING_SOURCE,
+    ACTION_WITNESS,
     FAMILIES as MIXED_FAMILIES, GATE as MIXED_GATE, TARGET as MIXED_PROBE, ZEBRA_TARGET as MIXED_ZEBRA,
     input_identities as mixed_inputs,
 )
@@ -251,8 +252,21 @@ CONTROL_SCRIPTS = {
                  "tools/mixed_block_reference.py", "tools/mixed_block_context.py", "tools/mixed_block_fault_backend.py",
                  "tools/mixed_block_review_evidence.py", "tools/mixed_block_history_fault_provider.py",
                  "tools/mixed_block_common_mode.py",
+                 "tools/orchard_action_mutation.py", "tools/historical_mutation.py",
                  "tools/cross_pool_accounting_evidence.py", "tools/cross_pool_mixed_evidence.py",
                  "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
+                 "tools/orchard_action_evidence.py", "tools/orchard_action_reference.py",
+                 "tools/orchard_action_witness.py", "tests/orchard_action_reference.py",
+                 "lean/Tests/OrchardActionStatement.lean", "lean/Tests/OrchardActionConsumers.lean",
+                 "lean/Zcash/Pools/Orchard/Statement/Spec.lean", "lean/Zcash/Pools/Orchard/Statement/Balance.lean",
+                 "lean/Zcash/Validation/Historical/ActionAuthorizationSpec.lean",
+                 "lean/Zcash/Validation/Historical/ActionAuthorizationExec.lean",
+                 "lean/Zcash/Validation/Historical/ActionAuthorizationProofs.lean",
+                 "lean/Zcash/Validation/Historical/ActionAuthorizationOwnership.lean",
+                 "lean/Zcash/Chain/Historical/ActionCompositionProofs.lean",
+                 "crates/offline-native/examples/orchard_action_witness.rs",
+                 "crates/offline-native/src/historical/nu5_action_tests.rs",
+                 "crates/offline-native/src/historical/nu5_primitives.rs",
                  "lean/Tests/CrossPoolDependencies.lean",
                  "lean/Zcash/Accounting/PoolEffects/Spec.lean",
                  "lean/Zcash/Validation/Historical/PoolEffectsSpec.lean",
@@ -971,16 +985,17 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     results = []
     receipt = work / (test_target + ".tested.json")
     for name, family in tests.items():
-        outcome = subprocess.run([str(executables[0]), "--exact", name, "--test-threads=1", "--show-output"],
-                                 cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        command = [str(executables[0]), "--exact", name, "--test-threads=1", "--show-output"]
+        outcome = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, check=False)
         require(outcome.returncode == 0 and f"test {name} ... ok" in outcome.stdout.splitlines()
                 and "1 passed; 0 failed; 0 ignored" in outcome.stdout, f"required regression did not pass: {name}\n{outcome.stdout}")
         statuses[family] = statuses.get(family, 0) + 1
-        results.append({"test": name, "exitCode": outcome.returncode, "stdout": outcome.stdout})
+        results.append({"test": name, "command": command, "exitCode": outcome.returncode, "stdout": outcome.stdout})
     require(identity(executables[0], executable=True) == test_binary, f"test executable changed during {test_target}")
     with receipt.open("x") as out:
         json.dump({"executedTests": list(tests), "executionsByFamily": statuses, "executable": test_binary,
-                   "results": results}, out, indent=2)
+                   "buildCommand": cmd, "results": results}, out, indent=2)
     return statuses, test_binary, identity(receipt)
 
 
@@ -1118,7 +1133,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if ZIP244_GATE in group:
                 targets.append("Zcash.Validation.Historical.V5PreparedEndpointProofs")
             if MIXED_GATE in group:
-                targets.extend((POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE))
+                targets.extend((POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE, "Tests.OrchardActionConsumers"))
             if ZIP229_GATE in group:
                 targets.extend((ZIP244_PROBE, "Zcash.Validation.Historical.V6SignatureDigestProofs",
                                 "Zcash.Validation.Historical.V6PreparedSigningStagedProofs",
@@ -1135,6 +1150,10 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                 gates.append(({gate}, root,
                               [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                str(package / "Cargo.toml"), "--bin", target], f"{gate}-zebra"))
+        if MIXED_GATE in control_scenarios:
+            gates.append(({MIXED_GATE}, root,
+                          [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                           str(package / "Cargo.toml"), "--example", ACTION_WITNESS], ACTION_WITNESS))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1646,6 +1665,7 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
                     "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
                     "--pool-accounting-source", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_SOURCE),
                     "--pool-accounting-probe", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_PROBE),
+                    "--action-witness", str(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_WITNESS),
                     "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence),
                     "--nu63-observation", str(nu63_evidence), "--nu7-observation", str(nu7_evidence)]
     if gate == V6_GATE:
@@ -1727,6 +1747,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             inputs.extend(identity(path) for path in reports)
             binaries.extend(identity(root / "lean/.lake/build/bin" / target, executable=True)
                             for target in (POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE))
+            binaries.append(identity(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_WITNESS,
+                                     executable=True))
         if gate in OFFLINE_NATIVE_COMPONENTS:
             binaries.append(identity(target_dir(root / "crates/offline-native") / "release" /
                                      OFFLINE_NATIVE_COMPONENTS[gate], executable=True))

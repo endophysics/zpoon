@@ -23,12 +23,15 @@ sys.path.insert(0, str(ROOT / "tools"))
 import cross_pool_accounting_evidence
 import cross_pool_mixed_evidence
 import historical_mixed_block_commitments as gate
+from historical_mutation import isolated_rust
+from historical_native_mutation import IRONWOOD_WHOLE_BUNDLE
 import mixed_block_cases as fixtures
 import mixed_block_common_mode
 import mixed_block_context
 import mixed_block_fault_backend as backend
 import mixed_block_mutations
 import mixed_block_review_evidence
+import orchard_action_mutation
 from observations import identity
 from qualification import PartialQualification, QualificationError
 
@@ -79,7 +82,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
         executable = Path(sys.executable)
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
         args.update(mixed_native=executable, pool_accounting_source=executable, pool_accounting_probe=executable,
-                    inputs=None, partial_qualification=PartialQualification())
+                    action_witness=executable, inputs=None, partial_qualification=PartialQualification())
         args.update({f"{era}_observation": executable for era in ("nu5", "nu6", "nu63", "nu7")})
 
         def process(root, directory, label, command, launches, *, timeout, stdin):
@@ -129,13 +132,19 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             "mixed-block-history-receipts": 2, "mixed-block-history-stream-recovery": 3},
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
-                     for label in sorted(gate.MUTATION_CASES - {mixed_block_common_mode.ID})]
+                     for label in sorted(gate.MUTATION_CASES - {mixed_block_common_mode.ID, orchard_action_mutation.ID})]
         with ExitStack() as stack:
             for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
                                         (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
                                         (gate, "_require_v6_contexts", lambda *_: None),
                                         (gate, "_audit_pool_consumers", lambda *_: (
                                             {"id": gate.POOL_DEPENDENCIES, "declarations": sorted(gate.POOL_CONSUMERS)}, [])),
+                                        (gate, "_action_component_evidence", lambda *_: (
+                                            dict.fromkeys((gate.ACTION_DEPENDENCIES, gate.ACTION_PROOF_MODELS,
+                                                           gate.ACTION_GENERATION), 1),
+                                            [{"id": "stand-in-action-components"}], [])),
+                                        (gate, "run_action_source_refusal", lambda *args: (
+                                            {"id": args[-2], "executions": 1, "outcome": "refused", "stage": "source-plan"}, [])),
                                         (gate, "_exercise_v6_header_bypass", lambda *_: None),
                                         (mixed_block_review_evidence, "require_review_contexts", lambda *_: None),
                                         (mixed_block_review_evidence, "challenge_context_evidence", lambda *_: [
@@ -143,6 +152,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                         (mixed_block_review_evidence, "exercise_history_bypass", lambda *_, **_kw: None),
                                         (mixed_block_common_mode, "run", lambda *_: (
                                             {"id": mixed_block_common_mode.ID, "outcome": "semantic-mismatch"}, [])),
+                                        (orchard_action_mutation, "run", lambda *_: (
+                                            {"id": orchard_action_mutation.ID, "outcome": "semantic-mismatch"}, [])),
                                         (mixed_block_mutations, "run", lambda *_: (mutations, [])),
                                         (cross_pool_accounting_evidence, "run", lambda *_, **_kw: (
                                             dict.fromkeys(gate.POOL_ACCOUNTING_FAMILIES, 1),
@@ -175,6 +186,63 @@ class MixedBlockRunnerControls(unittest.TestCase):
         self.assertEqual({key: echo["target"][key] for key in ("stage", "occurrence", "version")},
                          {"stage": "v5Header", "occurrence": 3, "version": 6})
         self.assertEqual(by_id["mixed-zip229-false-digest"]["kind"], "independent-comparison")
+        self.assertEqual(counts[gate.ACTION_SOURCE_REFUSAL], 1)
+        self.assertEqual(by_id[gate.ACTION_SOURCE_REFUSAL]["stage"], "source-plan")
+        self.assertEqual(counts[orchard_action_mutation.ID], 1)
+        self.assertEqual(by_id[orchard_action_mutation.ID]["outcome"], "semantic-mismatch")
+
+    def test_action_audit_rejects_same_count_replacements_and_duplicates(self):
+        declarations = sorted(gate.ACTION_CONSUMERS | gate.ACTION_MODELS)
+        gate._require_action_audit(declarations)
+        for replacement in ("Tests.Unrelated.consumer", declarations[1]):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(
+                    QualificationError, "Action audit declaration inventory differs"):
+                gate._require_action_audit([replacement, *declarations[1:]])
+
+    def test_action_generation_refuses_wrong_stage_or_receipt_type(self):
+        rows = [
+            {"case": f"{fixture}/{control}", "pool": pool, "version": version,
+             "itemAccepted": stage is None, **({"directRejected": stage} if stage is not None else {})}
+            for fixture, pool, version in (("orchard-v5", "orchard", 5), ("ironwood-v6", "ironwood", 6))
+            for control, stage in (("original", None), ("wrong-spend-signature", "spend-authorization"),
+                                   ("wrong-binding-signature", "binding-authorization"),
+                                   ("wrong-anchor", "aggregate-proof"), ("wrong-message", "binding-authorization"))
+        ]
+        gate._require_action_generation(rows)
+        for index, key, wrong in ((0, "itemAccepted", 1), (3, "directRejected", "binding-authorization"),
+                                  (5, "pool", "orchard")):
+            altered = deepcopy(rows)
+            altered[index][key] = wrong
+            with self.subTest(key=key), self.assertRaisesRegex(QualificationError, "known-generation exact case"):
+                gate._require_action_generation(altered)
+
+    def test_native_action_edits_compose_in_one_isolated_source(self):
+        experiment = IRONWOOD_WHOLE_BUNDLE
+        edited = Path(experiment.edit.path)
+        with tempfile.TemporaryDirectory() as work:
+            receipt = {}
+            with isolated_rust(ROOT, Path(work), (experiment.edit, experiment.consumer_edit), receipt,
+                               (edited,)) as (candidate, _):
+                source = (candidate / edited).read_text()
+                self.assertIn(experiment.edit.after, source)
+                self.assertIn(experiment.consumer_edit.after, source)
+            self.assertEqual([row["path"] for row in receipt["changes"]], [edited.as_posix()])
+
+    def test_action_mutation_rejects_an_error_in_the_wrong_declaration(self):
+        error = {"severity": "error", "fileName": str(orchard_action_mutation.WITNESS),
+                 "pos": {"line": 25},
+                 "data": "Tactic `decide` proved that the proposition\n  inputs.instanceValues = expected\nis false"}
+        with tempfile.TemporaryDirectory() as work:
+            stdout = Path(work) / "lean.stdout"
+            for record, status, permitted in ((error, 1, True), (error, 0, False),
+                                             ({**error, "pos": {"line": 30}}, 1, False),
+                                             ({**error, "data": "unexpected token"}, 1, False)):
+                stdout.write_text(json.dumps(record) + "\n")
+                if permitted:
+                    orchard_action_mutation.require_separation(stdout, status, 20, 30)
+                else:
+                    with self.assertRaisesRegex(QualificationError, "instanceOrderAndArity"):
+                        orchard_action_mutation.require_separation(stdout, status, 20, 30)
 
     def test_runner_rejects_missing_or_count_preserving_transport_launches(self):
         real, dispatch = gate._exercise_transport, gate._dispatch

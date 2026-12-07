@@ -493,9 +493,21 @@ private def recoveredOutput (json : Json) : Decode RecoveredOutput := do
 
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
-    ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier"]
+    ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization"]
+  let requested ← job (← required object "job")
+  -- The verifier-input observation is public, raw runtime evidence; it never
+  -- supplies validity or changes any installed field. Only verification jobs
+  -- can carry it. Qualification checks the full observation against originals.
+  if let some observation := object.get? "actionAuthorization" then
+    let fields ← exactObject ["source", "pool", "format", "revision", "flags", "balance", "anchor", "sighash",
+      "proof", "bindingKey", "bindingSignature", "actions"] observation
+    let pool ← string (← required fields "pool")
+    let observed := (requested.kind == .orchardVerify && pool == "orchard") ||
+      (requested.kind == .ironwoodVerify && pool == "ironwood")
+    unless observed && (← string (← required fields "source")) == "zebra-halo2-item-input" do
+      fail "foreign Action authorization observation"
   pure {
-    job := ← job (← required object "job")
+    job := requested
     ok := ← boolean (← required object "ok")
     code := ← nativeCode (← required object "code")
     sigops := ← u32 (← required object "sigops")
