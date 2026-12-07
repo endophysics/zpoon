@@ -2,6 +2,7 @@ import Lean.Data.Json
 import Zcash.Chain.Historical.Spec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.PoolStateEffectsSpec
+import Zcash.Validation.Historical.CompletionSpec
 
 namespace Tests.CrossPoolAccountingSource
 
@@ -64,15 +65,52 @@ private def ironwoodDeposit : Transaction :=
     some (branchId .nu6_3), some 0, none,
     some ⟨false, true, -6, 0, [⟨1, 2⟩], 4992, false⟩⟩
 
+private def ironwoodSourceValueOut : Option Int :=
+  sourceValueOut configured ironwoodDeposit
+
+private def ironwoodExecutionValueOut : Option Int :=
+  transactionValueOut configured ironwoodDeposit
+
+private def ironwoodSourceExecutionCorrect : Bool :=
+  ironwoodSourceValueOut == some 6 && ironwoodExecutionValueOut == some 6
+
 private def withSprout (values : List (Int × Int)) : Transaction :=
   { ironwoodDeposit with
     joinSplits := values.map (fun (deposit, release) => ⟨deposit, release, 0, (0, 0), (0, 0)⟩)
     ironwood := none }
 
+private def grossSproutTransaction : Transaction :=
+  withSprout [(100, 0), (99, 0), (0, 100), (0, 100)]
+
+private def grossSproutFlows : List Flow :=
+  grossSproutTransaction.joinSplits.map fun joinSplit =>
+    sproutFlow joinSplit.vpubOld joinSplit.vpubNew
+
+private def grossSproutReleaseSum : Int :=
+  (grossSproutFlows.map fun flow => flow.release).sum
+
+private def grossSproutDepositSum : Int :=
+  (grossSproutFlows.map fun flow => flow.deposit).sum
+
+private def grossSproutFlowCorrect : Bool :=
+  grossSproutFlows.length == 4 &&
+    grossSproutFlows[0]!.release == 0 && grossSproutFlows[0]!.deposit == 100 &&
+      grossSproutFlows[0]!.delta == 100 &&
+    grossSproutFlows[1]!.release == 0 && grossSproutFlows[1]!.deposit == 99 &&
+      grossSproutFlows[1]!.delta == 99 &&
+    grossSproutFlows[2]!.release == 100 && grossSproutFlows[2]!.deposit == 0 &&
+      grossSproutFlows[2]!.delta == -100 &&
+    grossSproutFlows[3]!.release == 100 && grossSproutFlows[3]!.deposit == 0 &&
+      grossSproutFlows[3]!.delta == -100 &&
+    grossSproutDepositSum - grossSproutReleaseSum == -1 &&
+      totalDelta grossSproutFlows == -1
+
 private def stageGrossDTORejected : Bool :=
-  let tx := withSprout [(100, 0), (99, 0), (0, 100), (0, 100)]
-  sourceShieldedIn configured tx == none && transactionShieldedIn configured tx == none &&
-    sourceValueOut configured tx == none && transactionValueOut configured tx == none
+  sourceShieldedIn configured grossSproutTransaction == none &&
+    transactionShieldedIn configured grossSproutTransaction == none &&
+      sourceValueOut configured grossSproutTransaction == none &&
+        transactionValueOut configured grossSproutTransaction == none &&
+          grossSproutFlowCorrect
 
 private def stageGrossDTOBoundary : Bool :=
   let tx := withSprout [(0, 100), (99, 0)]
@@ -88,7 +126,7 @@ private def stageGrossPositive : Bool :=
 private def stageOperandRejected : Bool :=
   sourceCheckedAdd configured 100 1 == none && checkedAdd configured 100 1 == none
 
-private def stageFeeBounded : Bool :=
+private def stageAddBounded : Bool :=
   sourceCheckedAdd configured 99 1 == some 100 && checkedAdd configured 99 1 == some 100
 
 private def stageSignedRejected : Bool :=
@@ -195,9 +233,8 @@ private def preparedWith (before : State) (transparent sprout sapling orchard ir
 
 -- Supplied completion fields isolate the real installation checker without
 -- pretending the candidate was prepared from raw bytes or authorized.
-private def installed (before : State) (transparent sprout sapling orchard ironwood deferred : Int) :
-    Except RejectReason State :=
-  let prepared := preparedWith before transparent sprout sapling orchard ironwood deferred
+private def installPrepared (prepared : Prepared) : Except RejectReason State :=
+  let before := prepared.before
   let history := if prepared.effective.history.required then
     some (suppliedHistory prepared.era (if prepared.effective.history.reset then 1 else 2)) else none
   acceptPrepared prepared {
@@ -209,8 +246,12 @@ private def installed (before : State) (transparent sprout sapling orchard ironw
     recovered := []
     orchard := before.orchard.current
     ironwood := before.ironwood.current
-    blockCommitment := some header.commitment
+    blockCommitment := some prepared.block.commitment
   }
+
+private def installed (before : State) (transparent sprout sapling orchard ironwood deferred : Int) :
+    Except RejectReason State :=
+  installPrepared (preparedWith before transparent sprout sapling orchard ironwood deferred)
 
 private def amountRejected : Except RejectReason State → Bool
   | .error .amount => true
@@ -238,11 +279,65 @@ private def installedDeferredOnce : Bool :=
 cover a disbursement.  The selected operational path installs a signed net
 change.  This bounded witness records the non-equivalence without treating the
 stronger predecessor predicate as an executable acceptance rule. -/
-private def predecessorCoversDisbursement (previous disbursement : Int) : Bool :=
-  0 ≤ previous - disbursement
+private def preDebitConfigured : Consensus :=
+  { configured with
+    activations := { configured.activations with nu6_1 := some 10 }
+    subsidy := { configured.subsidy with
+      fundingStreams := #[{
+        id := 0
+        startHeight := 0
+        endHeight := 11
+        numerator := 1
+        denominator := 1
+        recipients := #[.deferred] }]
+      lockboxDisbursements := #[{
+        address := ""
+        scriptPubKey := ByteArray.empty
+        value := 10 }] } }
+
+private def preDebitBefore : State :=
+  { stateWith 0 0 0 0 0 9 0 with
+    profile := { profile true with consensus := preDebitConfigured } }
+
+private def preDebitHeight : Nat := preDebitBefore.height + 1
+
+private def preDebitContribution : Int :=
+  sourceDeferredContribution preDebitConfigured preDebitHeight 1
+
+private def preDebitDisbursement : Int :=
+  sourceDeferredDisbursement preDebitConfigured preDebitHeight
+
+private def preDebitNetChange : Int :=
+  preDebitContribution - preDebitDisbursement
+
+private def preDebitAmount : Int :=
+  preDebitBefore.deferredValueBalance - preDebitDisbursement
+
+private def preDebitCoinbase : Transaction :=
+  { withSprout [] with
+    outputs := [⟨10, ByteArray.empty⟩]
+    outputsBounded := by decide }
+
+private def preDebitPrepared : Prepared :=
+  { preparedWith preDebitBefore 0 0 0 0 0 preDebitNetChange with
+    block := { header with transactions := [preDebitCoinbase] }
+    totalSubsidy := 1 }
+
+private def preDebitSourceHolds : Bool :=
+  decide (preDebitDisbursement ≤ preDebitBefore.deferredValueBalance)
+
+private def preDebitInstalled : Option Int :=
+  match installPrepared preDebitPrepared with
+  | .ok after => some after.deferredValueBalance
+  | .error _ => none
+
+private def preDebitOperational : Bool :=
+  preDebitInstalled.isSome
 
 private def preDebitDistinguished : Bool :=
-  predecessorCoversDisbursement 9 10 == false && 9 + 1 == 10
+  preDebitContribution == 1 && preDebitDisbursement == 10 && preDebitNetChange == -9 &&
+    preDebitAmount == -1 && preDebitSourceHolds == false && preDebitOperational == true &&
+      preDebitInstalled == some 0
 
 private def issuedState : State := stateWith 10 7 0 0 0 3 99
 
@@ -256,28 +351,33 @@ private def observation (stage outcome : String) (fields : List (String × Json)
 private def outcome (accepted : Bool) : String := if accepted then "accepted" else "rejected"
 
 private def report : Json := Json.mkObj [
-  ("schema", .str "zpoon.cross-pool-accounting-source.v1"),
+  ("schema", .str "zpoon.cross-pool-accounting-source.v2"),
   ("cases", Json.mkObj [
     ("complete-contribution-inventory", observation "contribution-readback" (outcome modernFlowCorrect) [
       ("flows", .arr (modernFlows.toArray.map flowJson)), ("total_delta", toJson (totalDelta modernFlows)),
       ("fee", toJson (1 : Int))]),
     ("ironwood-source-execution", observation "transaction-value-out"
-      (outcome (sourceValueOut configured ironwoodDeposit == some 6 &&
-        transactionValueOut configured ironwoodDeposit == some 6)) [
-        ("source_correct", toJson (sourceValueOut configured ironwoodDeposit == some 6)),
-        ("execution_correct", toJson (transactionValueOut configured ironwoodDeposit == some 6)),
+      (outcome ironwoodSourceExecutionCorrect) [
+        ("source_value_out", toJson ironwoodSourceValueOut),
+        ("execution_value_out", toJson ironwoodExecutionValueOut),
+        ("source_correct", toJson (ironwoodSourceValueOut == some 6)),
+        ("execution_correct", toJson (ironwoodExecutionValueOut == some 6)),
         ("expected_value_out", toJson (6 : Int))]),
     ("gross-sprout-invalid", observation "sprout-gross" (outcome (!stageGrossRejected)) [
       ("source_rejected", toJson stageGrossRejected), ("dto_stages_rejected", toJson stageGrossDTORejected),
-      ("release_sum", toJson (200 : Int)), ("deposit_sum", toJson (199 : Int)), ("net_delta", toJson (1 : Int))]),
+      ("flows", .arr (grossSproutFlows.toArray.map flowJson)),
+      ("release_sum", toJson grossSproutReleaseSum), ("deposit_sum", toJson grossSproutDepositSum),
+      ("net_delta", toJson (totalDelta grossSproutFlows))]),
     ("gross-sprout-boundary", observation "sprout-gross" (outcome stageGrossPositive) [
       ("source_accepted", toJson stageGrossPositive), ("dto_stages_accepted", toJson stageGrossDTOBoundary),
       ("gross", toJson (100 : Int))]),
     ("operand-intermediate-bound", observation "checked-add" (outcome (!stageOperandRejected)) [
       ("source_rejected", toJson stageOperandRejected), ("left", toJson (100 : Int)),
       ("right", toJson (1 : Int))]),
-    ("fee-boundary", observation "fee-bound" (outcome stageFeeBounded) [
-      ("source_accepted", toJson stageFeeBounded), ("fee", toJson (100 : Int))]),
+    ("checked-add-boundary", observation "checked-add" (outcome stageAddBounded) [
+      ("source_accepted", toJson (sourceCheckedAdd configured 99 1 == some 100)),
+      ("execution_accepted", toJson (checkedAdd configured 99 1 == some 100)),
+      ("left", toJson (99 : Int)), ("right", toJson (1 : Int)), ("total", toJson (100 : Int))]),
     ("coinbase-signed-intermediate", observation "coinbase-sapling-subtraction" (outcome (!stageSignedRejected)) [
       ("source_rejected", toJson stageSignedRejected), ("transparent", toJson (80 : Int)),
       ("sapling_balance", toJson (-30 : Int)), ("intermediate", toJson (110 : Int)),
@@ -298,8 +398,11 @@ private def report : Json := Json.mkObj [
       ("accepted", toJson installedDeferredOnce), ("before", toJson (9 : Int)),
       ("net_change", toJson (1 : Int)), ("after", toJson installedDeferredAmount)]),
     ("deferred-predebit-unresolved", observation "deferred-predebit" (outcome preDebitDistinguished) [
-      ("predebit_holds", toJson (predecessorCoversDisbursement 9 10)),
-      ("operational_after", toJson (10 : Int))]),
+      ("previous_deferred", toJson preDebitBefore.deferredValueBalance),
+      ("contribution", toJson preDebitContribution), ("disbursement", toJson preDebitDisbursement),
+      ("net_change", toJson preDebitNetChange), ("predebit_amount", toJson preDebitAmount),
+      ("predebit_holds", toJson preDebitSourceHolds),
+      ("operational_accepted", toJson preDebitOperational), ("installed_after", toJson preDebitInstalled)]),
     ("issued-retains-frozen-sprout", observation "issued-ledger" 
       (outcome (trackedLedgerValue issuedState = 20)) [
         ("issued", toJson (trackedLedgerValue issuedState)), ("sprout", toJson (7 : Int)),
@@ -307,11 +410,19 @@ private def report : Json := Json.mkObj [
 
 example : modernFlowCorrect = true := by decide
 example : stageGrossRejected = true ∧ stageGrossPositive = true := by decide
-example : stageOperandRejected = true ∧ stageFeeBounded = true ∧ stageSignedRejected = true := by decide
+example : stageOperandRejected = true ∧ stageAddBounded = true ∧ stageSignedRejected = true := by decide
 example : stagePrefixOn = true ∧ stagePrefixOff = true := by decide
 set_option maxRecDepth 4096 in
 example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide
+set_option maxRecDepth 4096 in
 example : preDebitDistinguished = true ∧ trackedLedgerValue issuedState = 20 := by decide
+example : (preDebitSourceHolds = true) ↔ SourceDeferredPreDebit preDebitPrepared := by
+  have fails : ¬ SourceDeferredPreDebit preDebitPrepared := by
+    rintro ⟨remaining, ⟨nonnegative, _⟩, equation⟩
+    change (9 : Int) = 10 + remaining at equation
+    omega
+  have observed : preDebitSourceHolds = false := by decide
+  simp [observed, fails]
 example : sourceValueOut configured ironwoodDeposit = some 6 ∧
     transactionValueOut configured ironwoodDeposit = some 6 := by decide
 

@@ -9,6 +9,7 @@ import shutil
 from historical_mutants import ORDINARY_GUARD
 from historical_mutation import Edit, build_lean, isolated_lean
 from historical_nu5_evidence import require
+from monetary_cases import MAX_MONEY
 from observations import identity
 from qualification import run_process
 
@@ -18,10 +19,12 @@ ZEBRA_TARGET = "historical-pool-fold-probe"
 EXEC = Path("Zcash/Validation/Historical/Exec.lean")
 FOLD_STAGE = "Block::chain_value_pool_change"
 INSTALL_STAGE = "ValueBalance::add_chain_value_pool_change"
+FEE_CAP = "within-range-cancellation"
+FEE_OVERFLOW = "ordinary-fee-accumulation-over-cap"
 EXPECTED = {
     "overshoot-then-cancel": f"{FOLD_STAGE}: transparent",
     "balanced-transaction-staging": None,
-    "within-range-cancellation": None,
+    FEE_CAP: None,
     "coinbase-prefix": f"{FOLD_STAGE}: transparent",
     "deferred-once": None,
     **{
@@ -45,7 +48,8 @@ SEMANTIC_INPUT_FIELDS = {
 }
 IDENTICAL_INPUT = "identical-input"
 PAIRED_WITNESS = "paired-property-witness"
-EXTENSIONS = {"installed-negative-transparent": False, "funding-basis-excludes-positive-fees": True}
+EXTENSIONS = {"installed-negative-transparent": False, "funding-basis-excludes-positive-fees": True,
+              FEE_OVERFLOW: False}
 
 
 def _semantic_input_digest(value: object, source: str, case: str) -> str:
@@ -76,7 +80,31 @@ def _semantic_input_digest(value: object, source: str, case: str) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def _semantic_input_digests(lean: dict, zebra: dict) -> dict[str, dict[str, str]]:
+def _fee_boundary_input(value: dict, starting_fees: int) -> dict:
+    # NU6 V4: the first transaction withdraws from Sapling without a fee. The
+    # second spends exactly that earlier output and deposits zero. Only the
+    # supplied accumulator differs across the two executable observations.
+    maximum = str(MAX_MONEY)
+    no_other_flows = {"format": "v4", "sprout_vpub_old": "0", "sprout_vpub_new": "0",
+                      "orchard_value_balance": "0"}
+    transactions = [
+        {**no_other_flows, "kind": "sapling-withdrawal", "transparent_inputs": [],
+         "transparent_outputs": [maximum], "sapling_value_balance": maximum},
+        {**no_other_flows, "kind": "cancelling-transparent-spend", "transparent_inputs": [maximum],
+         "transparent_outputs": ["0"], "sapling_value_balance": "0"},
+    ]
+    require((value["entrypoint"], value["observation_stage"], value["direct_guard"]) ==
+            ("applyOrdinaries", "ordinary.fee-total", False)
+            and value["transactions"] == transactions
+            and value.get("supplied_components") == {
+                "supplied_fold": dict.fromkeys(("transparent", "sprout", "sapling", "orchard", "deferred"), "0"),
+                "starting_fees": str(starting_fees),
+            }, "pool-fold fee boundary has different checked inputs or stage")
+    return {"stage": "ordinary.fee-total", "feesInOrder": [0, MAX_MONEY], "startingFees": starting_fees,
+            "uncheckedTotal": starting_fees + MAX_MONEY, "maxMoney": MAX_MONEY}
+
+
+def _semantic_input_digests(lean: dict, zebra: dict) -> dict[str, dict[str, object]]:
     lean_inputs, zebra_inputs = lean.get("semantic_inputs"), zebra.get("semantic_inputs")
     require(isinstance(lean_inputs, dict) and isinstance(zebra_inputs, dict)
             and lean_inputs.keys() == zebra_inputs.keys() == EXPECTED.keys(),
@@ -97,6 +125,8 @@ def _semantic_input_digests(lean: dict, zebra: dict) -> dict[str, dict[str, str]
             "lean_sha256": lean_digest,
             "zebra_sha256": zebra_digest,
         }
+        if case == FEE_CAP:
+            bindings[case]["feeBoundary"] = _fee_boundary_input(lean_input, 0)
     return bindings
 
 
@@ -112,10 +142,12 @@ def _extension_input_digest(lean: dict) -> dict[str, object]:
                 f"pool-fold Lean extension verdict differs: {name}")
         bindings[name] = {"scope": extension["scope"], "accepted": accepted,
                           "lean_sha256": _semantic_input_digest(extension["input"], "Lean extension", name)}
+        if name == FEE_OVERFLOW:
+            bindings[name]["feeBoundary"] = _fee_boundary_input(extension["input"], 1)
     return bindings
 
 
-def compare(lean: dict, zebra: dict) -> tuple[dict[str, dict[str, str]], dict[str, object]]:
+def compare(lean: dict, zebra: dict) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
     require(lean.get("scope") == zebra.get("scope") == SCOPE, "pool-fold evidence has the wrong scope")
     require(lean["cases"].keys() == zebra["cases"].keys() == EXPECTED.keys(), "pool-fold case inventory differs")
     input_digests = _semantic_input_digests(lean, zebra)

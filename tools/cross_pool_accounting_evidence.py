@@ -15,7 +15,7 @@ from qualification import ProcessDeadline, ProcessResourceLimit, QualificationEr
 
 SOURCE_TARGET = "cross_pool_accounting_source_probe"
 PROJECTION_TARGET = "cross_pool_accounting_probe"
-SOURCE_SCHEMA = "zpoon.cross-pool-accounting-source.v1"
+SOURCE_SCHEMA = "zpoon.cross-pool-accounting-source.v2"
 PROJECTION_SCHEMA = "zpoon.cross-pool-accounting-projection.v1"
 SOURCE_SPEC = "Zcash/Validation/Historical/Spec.lean"
 EXEC = "Zcash/Accounting/Historical/Exec.lean"
@@ -27,6 +27,11 @@ POOL_STATE_EFFECTS = "Zcash/Validation/Historical/PoolStateEffectsSpec.lean"
 SOURCE_PROBE = "Tests/CrossPoolAccountingSource.lean"
 PROJECTION_PROBE = "Tests/CrossPoolAccounting.lean"
 CONTROL_SCRIPTS = ("tools/cross_pool_accounting_evidence.py", "tests/cross_pool_accounting_evidence.py")
+_SOURCE_OPTIONAL_AMOUNTS = frozenset({
+    ("ironwood-source-execution", "source_value_out"),
+    ("ironwood-source-execution", "execution_value_out"),
+    ("deferred-predebit-unresolved", "installed_after"),
+})
 
 
 @dataclass(frozen=True)
@@ -62,8 +67,20 @@ def reference_cases() -> dict[str, dict[str, Any]]:
     flows = (Flow(0, 0, 0), Flow(0, 0, 0), _shielded(0), _shielded(7), _shielded(-6))
     require(tuple(flow.delta for flow in flows) == (0, 0, 0, -7, 6), "reference flow signs drifted")
     require(sum(flow.delta for flow in flows) == -1, "reference fee equation drifted")
-    require(_source_sum((100, 100)) is None and _source_sum((100,)) == 100,
-            "reference gross-bound cases drifted")
+    sprout = tuple(Flow(new, old, old - new) for old, new in ((100, 0), (99, 0), (0, 100), (0, 100)))
+    release, deposit = sum(flow.release for flow in sprout), sum(flow.deposit for flow in sprout)
+    net = sum(flow.delta for flow in sprout)
+    require((release, deposit, net) == (200, 199, -1) and net == deposit - release,
+            "reference Sprout gross flows and chain delta disagree")
+    require(_source_sum(tuple(flow.release for flow in sprout)) is None
+            and _source_sum(tuple(flow.deposit for flow in sprout)) is None
+            and _source_sum((100,)) == 100, "reference gross-bound cases drifted")
+    deferred, contribution, disbursement = 9, 1, 10
+    change = contribution - disbursement
+    predebit = deferred - disbursement
+    installed = deferred + change
+    require((change, predebit, installed) == (-9, -1, 0)
+            and _installed((20, 10, 10, 10, 10, installed)), "reference pre-debit witness drifted")
     require(not _installed((-1, 0, 0, 0, 0, 0)), "reference individual bound drifted")
     require(not _installed((100, 0, 0, 0, 0, 1)), "reference total bound drifted")
     require(_installed((20, 10, 10, 10, 10, 10)), "reference deferred installation drifted")
@@ -75,11 +92,13 @@ def reference_cases() -> dict[str, dict[str, Any]]:
         "ironwood-source-execution": {
             "scope": "supplied-public-accounting-component", "stage": "transaction-value-out", "outcome": "accepted",
             "source_correct": True, "execution_correct": True, "expected_value_out": 6,
+            "source_value_out": 6, "execution_value_out": 6,
         },
         "gross-sprout-invalid": {
             "scope": "supplied-public-accounting-component", "stage": "sprout-gross", "outcome": "rejected",
             "source_rejected": True, "dto_stages_rejected": True,
-            "release_sum": 200, "deposit_sum": 199, "net_delta": 1,
+            "flows": [flow.__dict__ for flow in sprout],
+            "release_sum": release, "deposit_sum": deposit, "net_delta": net,
         },
         "gross-sprout-boundary": {
             "scope": "supplied-public-accounting-component", "stage": "sprout-gross", "outcome": "accepted",
@@ -89,9 +108,9 @@ def reference_cases() -> dict[str, dict[str, Any]]:
             "scope": "supplied-public-accounting-component", "stage": "checked-add", "outcome": "rejected",
             "source_rejected": True, "left": 100, "right": 1,
         },
-        "fee-boundary": {
-            "scope": "supplied-public-accounting-component", "stage": "fee-bound", "outcome": "accepted",
-            "source_accepted": True, "fee": 100,
+        "checked-add-boundary": {
+            "scope": "supplied-public-accounting-component", "stage": "checked-add", "outcome": "accepted",
+            "source_accepted": True, "execution_accepted": True, "left": 99, "right": 1, "total": 100,
         },
         "coinbase-signed-intermediate": {
             "scope": "supplied-public-accounting-component", "stage": "coinbase-sapling-subtraction", "outcome": "rejected",
@@ -125,7 +144,9 @@ def reference_cases() -> dict[str, dict[str, Any]]:
         },
         "deferred-predebit-unresolved": {
             "scope": "supplied-public-accounting-component", "stage": "deferred-predebit", "outcome": "accepted",
-            "predebit_holds": False, "operational_after": 10,
+            "previous_deferred": deferred, "contribution": contribution, "disbursement": disbursement,
+            "net_change": change, "predebit_amount": predebit, "predebit_holds": predebit >= 0,
+            "operational_accepted": True, "installed_after": installed,
         },
         "issued-retains-frozen-sprout": {
             "scope": "supplied-public-accounting-component", "stage": "issued-ledger", "outcome": "accepted",
@@ -174,7 +195,7 @@ FAMILIES: dict[str, tuple[str, ...]] = {
     "cross-pool-complete-inventory": ("complete-contribution-inventory", "ironwood-source-execution"),
     "cross-pool-gross-net": ("gross-sprout-invalid", "gross-sprout-boundary", "zero-balance-modern-namespaces"),
     "cross-pool-checked-stages": (
-        "operand-intermediate-bound", "fee-boundary", "coinbase-signed-intermediate",
+        "operand-intermediate-bound", "checked-add-boundary", "coinbase-signed-intermediate",
         "signed-prefix-scope-on", "signed-prefix-scope-off"),
     "cross-pool-installed-roles": (
         "installed-individual-bound", "installed-total-bound", "deferred-installed-once",
@@ -215,11 +236,14 @@ def _mutation_family(kind: str) -> str:
     }[kind]
 
 
-def _json_shape(value: object) -> object:
+def _json_shape(value: object, optional_amounts: frozenset[tuple[str, ...]],
+                path: tuple[str, ...] = ()) -> object:
     if isinstance(value, dict):
-        return {key: _json_shape(item) for key, item in value.items()}
+        return {key: _json_shape(item, optional_amounts, (*path, key)) for key, item in value.items()}
     if isinstance(value, list):
-        return [_json_shape(item) for item in value]
+        return [_json_shape(item, optional_amounts, (*path, str(index))) for index, item in enumerate(value)]
+    if path in optional_amounts and (value is None or type(value) is int):
+        return "optional-int"
     return type(value).__name__
 
 
@@ -230,7 +254,9 @@ def _probe_cases(document: dict[str, Any], schema: str, expected: dict[str, dict
     cases = document["cases"]
     require(type(cases) is dict, f"{label} has no case object")
     require(cases.keys() == expected.keys(), f"{label} case inventory differs")
-    _strict_equal(_json_shape(cases), _json_shape(expected), f"{label} case structure")
+    optional_amounts = _SOURCE_OPTIONAL_AMOUNTS if schema == SOURCE_SCHEMA else frozenset()
+    _strict_equal(_json_shape(cases, optional_amounts), _json_shape(expected, optional_amounts),
+                  f"{label} case structure")
     return cases
 
 
@@ -363,24 +389,28 @@ def _mutations() -> dict[str, tuple[str, tuple[Edit, ...]]]:
         "coupled-double-ironwood": ("coupled-source-execution", (source_double, exec_double, _proof_repair(12, 12))),
         "coupled-sign-erases-intermediate": ("coupled-source-execution", (signed_source, signed_exec,
             _example_repair(
-                "example : stageOperandRejected = true ∧ stageFeeBounded = true ∧ stageSignedRejected = true := by decide\n",
-                "example : stageOperandRejected = true ∧ stageFeeBounded = true ∧ stageSignedRejected = false := by decide\n"))),
+                "example : stageOperandRejected = true ∧ stageAddBounded = true ∧ stageSignedRejected = true := by decide\n",
+                "example : stageOperandRejected = true ∧ stageAddBounded = true ∧ stageSignedRejected = false := by decide\n"))),
         "coupled-gross-erases-stage": ("coupled-source-execution", (gross_source, gross_exec,
             _example_repair(
                 "example : stageGrossRejected = true ∧ stageGrossPositive = true := by decide\n",
                 "example : stageGrossRejected = false ∧ stageGrossPositive = true := by decide\n"),
             _example_repair(
-                "example : stageOperandRejected = true ∧ stageFeeBounded = true ∧ stageSignedRejected = true := by decide\n",
-                "example : stageOperandRejected = false ∧ stageFeeBounded = true ∧ stageSignedRejected = true := by decide\n"))),
+                "example : stageOperandRejected = true ∧ stageAddBounded = true ∧ stageSignedRejected = true := by decide\n",
+                "example : stageOperandRejected = false ∧ stageAddBounded = true ∧ stageSignedRejected = true := by decide\n"))),
         "execution-erases-signed-prefix": ("execution-stage", (prefix, _example_repair(
             "example : stagePrefixOn = true ∧ stagePrefixOff = true := by decide\n",
             "example : stagePrefixOn = false ∧ stagePrefixOff = true := by decide\n"))),
         "installed-omits-individual-bound": ("installed-component", (individual, _example_repair(
             "example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide\n",
             "example : installedIndividualRejected = false ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide\n"))),
-        "installed-doubles-deferred": ("installed-component", (deferred_install, _example_repair(
-            "example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide\n",
-            "example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = false := by decide\n"))),
+        "installed-doubles-deferred": ("installed-component", (deferred_install,
+            _example_repair(
+                "example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide\n",
+                "example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = false := by decide\n"),
+            _example_repair(
+                "example : preDebitDistinguished = true ∧ trackedLedgerValue issuedState = 20 := by decide\n",
+                "example : preDebitDistinguished = false ∧ trackedLedgerValue issuedState = 20 := by decide\n"))),
         "issued-drops-frozen-sprout": ("source-ledger", (frozen_sprout, _example_repair(
             "example : preDebitDistinguished = true ∧ trackedLedgerValue issuedState = 20 := by decide\n",
             "example : preDebitDistinguished = true ∧ trackedLedgerValue issuedState = 13 := by decide\n"))),
@@ -456,13 +486,19 @@ def _projection_impact(balance: int) -> MutationImpact:
 # All fields not listed here must be unchanged, even in a coupled mutant.
 MUTATION_IMPACTS = {
     "source-only-drop-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
-        "ironwood-source-execution": {"source_correct": False, "outcome": "rejected"},
+        "ironwood-source-execution": {"source_correct": False, "source_value_out": 0, "outcome": "rejected"},
     }),
     "coupled-drop-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
-        "ironwood-source-execution": {"source_correct": False, "execution_correct": False, "outcome": "rejected"},
+        "ironwood-source-execution": {
+            "source_correct": False, "source_value_out": 0,
+            "execution_correct": False, "execution_value_out": 0, "outcome": "rejected",
+        },
     }),
     "coupled-double-ironwood": MutationImpact("ironwood-source-execution", "complete-contribution-inventory", {
-        "ironwood-source-execution": {"source_correct": False, "execution_correct": False, "outcome": "rejected"},
+        "ironwood-source-execution": {
+            "source_correct": False, "source_value_out": 12,
+            "execution_correct": False, "execution_value_out": 12, "outcome": "rejected",
+        },
     }),
     "coupled-sign-erases-intermediate": MutationImpact("coinbase-signed-intermediate", "gross-sprout-boundary", {
         "coinbase-signed-intermediate": {"source_rejected": False, "outcome": "accepted"},
@@ -479,6 +515,7 @@ MUTATION_IMPACTS = {
     }),
     "installed-doubles-deferred": MutationImpact("deferred-installed-once", "issued-retains-frozen-sprout", {
         "deferred-installed-once": {"accepted": False, "outcome": "rejected", "after": 11},
+        "deferred-predebit-unresolved": {"operational_accepted": False, "installed_after": None, "outcome": "rejected"},
     }),
     "issued-drops-frozen-sprout": MutationImpact("issued-retains-frozen-sprout", "deferred-installed-once", {
         "issued-retains-frozen-sprout": {"issued": 13, "outcome": "rejected"},

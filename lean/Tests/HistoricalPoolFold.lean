@@ -321,6 +321,16 @@ private def probe (consensus : Consensus) : Except String Json := do
   let installedTotal := { zeroSapling with transparentValueBalance := max - 137500000 }
   let installedBoundary := { zeroSapling with transparentValueBalance := max - 156250000 }
   let installedNegative := { zeroSapling with transparentValueBalance := -137500001 }
+  let cancellation := [withdraw before max, v4 4 [spend withdrawalPoint] 0]
+  let withPriorFee := { start with fees := 1 }
+  let cancellationInput := fun seed => modelInput one "applyOrdinaries" "ordinary.fee-total" false
+    [withdrawalTransaction max,
+      transaction "cancelling-transparent-spend" "v4" [max] [0] 0 0 0 0]
+    ["No byte proof bundle is supplied to this accounting model"]
+    (Json.mkObj [("supplied_fold", foldAmounts seed), ("starting_fees", decimal seed.fees)])
+  let feeOverflow ← foldResult "ordinary-fee-accumulation-over-cap"
+    (ordinary one .nu6 height withPriorFee cancellation)
+    (fun after => after.transparentValueDelta == 0 && after.fees == max + 1)
   let cases : List ProbedCase := [
     { name := "overshoot-then-cancel", accepted := ← review before, input := reviewInput before },
     { name := "balanced-transaction-staging", accepted := ← foldResult "balanced-transaction-staging"
@@ -331,13 +341,9 @@ private def probe (consensus : Consensus) : Except String Json := do
         ["No byte proof bundle is supplied to this accounting model"]
         (Json.mkObj [("supplied_fold", foldAmounts checkedBoundary)]) },
     { name := "within-range-cancellation", accepted := ← foldResult "within-range-cancellation"
-        (ordinary one .nu6 height start [withdraw before max, v4 4 [spend withdrawalPoint] 0])
+        (ordinary one .nu6 height start cancellation)
         (fun after => after.transparentValueDelta == 0 && after.fees == max),
-      input := modelInput one "applyOrdinaries" "ordinary.amount" false
-        [withdrawalTransaction max,
-          transaction "cancelling-transparent-spend" "v4" [max] [0] 0 0 0 0]
-        ["No byte proof bundle is supplied to this accounting model"]
-        (Json.mkObj [("supplied_fold", foldAmounts start)]) },
+      input := cancellationInput start },
     { name := "coinbase-prefix", accepted := ← review coinbasePrefix, input := reviewInput coinbasePrefix },
     { name := "deferred-once", accepted := ← install deferredOnce true, input := installInput deferredOnce true },
     { name := "installed-pool-bound", accepted := ← install installedPool false, input := installInput installedPool false },
@@ -382,7 +388,9 @@ private def probe (consensus : Consensus) : Except String Json := do
         ("scope", "synthetic-supplied-parent"), ("accepted", extensionVerdict),
         ("input", installInput installedNegative false)]),
       ("funding-basis-excludes-positive-fees", Json.mkObj [
-        ("scope", "synthetic-supplied-parent"), ("accepted", feeBasisVerdict), ("input", feeBasisInput)])])]
+        ("scope", "synthetic-supplied-parent"), ("accepted", feeBasisVerdict), ("input", feeBasisInput)]),
+      ("ordinary-fee-accumulation-over-cap", Json.mkObj [
+        ("scope", "synthetic-supplied-parent"), ("accepted", feeOverflow), ("input", cancellationInput withPriorFee)])])]
 
 end Tests.HistoricalPoolFold
 

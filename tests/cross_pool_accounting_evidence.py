@@ -38,6 +38,27 @@ class CrossPoolAccountingEvidenceControls(unittest.TestCase):
         self.assertEqual(cases["complete-contribution-inventory"]["flows"][4],
                          {"release": 0, "deposit": 6, "delta": 6})
 
+    def test_source_witnesses_reject_wrong_sign_schedule_and_fee_stage(self):
+        cases = reference_cases()
+        gross = cases["gross-sprout-invalid"]
+        self.assertEqual((gross["release_sum"], gross["deposit_sum"], gross["net_delta"]), (200, 199, -1))
+        deferred = cases["deferred-predebit-unresolved"]
+        self.assertEqual((deferred["previous_deferred"], deferred["contribution"], deferred["disbursement"],
+                          deferred["net_change"], deferred["predebit_amount"], deferred["installed_after"]),
+                         (9, 1, 10, -9, -1, 0))
+        for case, field, altered in (
+            ("gross-sprout-invalid", "net_delta", 1),
+            ("gross-sprout-invalid", "flows", list(reversed(gross["flows"]))),
+            ("deferred-predebit-unresolved", "contribution", 11),
+            ("deferred-predebit-unresolved", "installed_after", 10),
+            ("checked-add-boundary", "stage", "fee-bound"),
+        ):
+            with self.subTest(case=case, field=field):
+                candidate = deepcopy(cases)
+                candidate[case][field] = altered
+                with self.assertRaisesRegex(QualificationError, rf"{case}\.{field}"):
+                    _validate_source({"schema": SOURCE_SCHEMA, "cases": candidate})
+
     def test_source_consumer_rejects_omission_and_same_count_substitution(self):
         document = {"schema": SOURCE_SCHEMA, "cases": deepcopy(reference_cases())}
         controls = _evidence_controls(document)
@@ -95,7 +116,7 @@ class ArithmeticMutationClassifier(unittest.TestCase):
 
     def intended_document(self):
         cases = reference_cases()
-        cases[self.target_case].update(source_correct=False, outcome="rejected")
+        cases[self.target_case].update(source_correct=False, source_value_out=0, outcome="rejected")
         return {"schema": SOURCE_SCHEMA, "cases": cases}
 
     def run_report(self, supplied, classification, diagnostic):
@@ -170,8 +191,8 @@ class ArithmeticMutationClassifier(unittest.TestCase):
         self.assertEqual(receipt["unaffectedPositive"], {
             "id": self.positive, "observation": reference_cases()[self.positive]})
         self.assertEqual(receipt["inventory"]["caseIds"], sorted(reference_cases()))
-        self.assertEqual(receipt["semanticChanges"][self.target_case]["fields"]["source_correct"],
-                         {"before": True, "after": False})
+        self.assertEqual(receipt["semanticChanges"][self.target_case]["fields"]["source_value_out"],
+                         {"before": 6, "after": 0})
 
 
 if __name__ == "__main__":
