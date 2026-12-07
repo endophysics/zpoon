@@ -18,9 +18,11 @@ from typing import Any, Iterable
 
 from historical_mixed_block_commitments import TARGET, compare_native
 from historical_mutation import Edit, build_lean, isolated_lean
+from historical_nu7_evidence import _nsm_coefficient, _source_halving
 from mixed_block_context import (ContextEvidence, IDS as CONTEXT_IDS, _assert_continuation_session,
                                  _invocation, _open_stage, _probe, _raw, _snapshot_frames)
 from mixed_block_reference import evaluate, expected_trace
+from monetary_cases import model_deferred_recurrence
 from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require, run_process, run_unittest_controls
 from utxo_provenance_reference import read_original, replay_original
@@ -35,6 +37,7 @@ FAMILIES = frozenset({
     "cross-pool-mixed-state-association",
     "cross-pool-mixed-late-refusal-retry",
     "cross-pool-mixed-state-mutations",
+    "cross-pool-mixed-exact-state-reference",
     "cross-pool-mixed-evidence-controls",
 })
 
@@ -60,8 +63,20 @@ IDS = {
     "namespace_mutation": "cross-pool-evidence-namespace-association-mutation",
     "wrong_occurrence_context": "cross-pool-evidence-same-aggregate-wrong-script-occurrence",
     "synthetic_component": "cross-pool-evidence-synthetic-namespace-component",
+    "sprout_anchor_payload": "cross-pool-evidence-sprout-anchor-payload-mutation",
+    "sprout_anchor_positive": "cross-pool-evidence-sprout-anchor-exact-positive",
+    "sprout_anchor_extra": "cross-pool-evidence-sprout-anchor-silent-extra-corruption",
+    "dormant_namespace": "cross-pool-evidence-dormant-namespace-mutation",
+    "snapshot_missing": "cross-pool-evidence-snapshot-missing-entry",
+    "snapshot_duplicate": "cross-pool-evidence-snapshot-duplicate-entry",
+    "snapshot_ill_typed": "cross-pool-evidence-snapshot-ill-typed-entry",
+    "shared_accounting": "cross-pool-evidence-shared-accounting-mutation",
+    "sprout_trace_parent": "cross-pool-evidence-sprout-trace-parent-anchor",
+    "sprout_trace_local": "cross-pool-evidence-sprout-trace-transaction-local",
+    "sprout_trace_cross_transaction": "cross-pool-evidence-sprout-trace-cross-transaction-reuse",
+    "sprout_trace_frontier": "cross-pool-evidence-sprout-trace-wrong-input-frontier",
+    "sprout_trace_order": "cross-pool-evidence-sprout-trace-reordered-occurrence",
 }
-
 _REQUIRED_SOURCE = {
     IDS["nu5_h34"]: ("configured-regtest-nu5", "nu5", "nu5_observation", 34, "genuine-native"),
     IDS["nu63_h420"]: ("configured-regtest-nu63", "nu63", "nu63_observation", 420, "accepted-configured-history"),
@@ -294,49 +309,18 @@ def _source_flows(raw: bytes, trace, height: int, maximum: int, label: str) -> t
     return reference, flows
 
 
-def _snapshot(frames: object, label: str) -> tuple[Json, dict[str, list[Any]]]:
-    require(isinstance(frames, list) and len(frames) >= 2 and isinstance(frames[0], dict)
-            and isinstance(frames[-1], dict), f"{label}: incomplete full snapshot")
-    begin, end = frames[0], frames[-1]
-    require(begin.get("outcome") == "snapshot_begin" and end.get("outcome") == "snapshot_end"
-            and isinstance(begin.get("state"), dict) and type(begin.get("storedNsmValueBalance")) is int
-            and isinstance(end.get("counts"), dict),
-            f"{label}: snapshot envelope differs")
-    entries: dict[str, list[Any]] = {}
-    ordinals: dict[str, int] = {}
-    for page in frames[1:-1]:
-        require(isinstance(page, dict) and page.get("outcome") == "snapshot_page", f"{label}: non-page frame")
-        name, ordinal, values = page.get("component"), page.get("ordinal"), page.get("entries")
-        require(isinstance(name, str) and isinstance(values, list) and ordinal == ordinals.get(name, 0) and values,
-                f"{label}: page order or entries differ")
-        ordinals[name] = ordinal + 1
-        entries.setdefault(name, []).extend(values)
-    counts = end["counts"]
-    require(all(type(value) is int and value >= 0 for value in counts.values()), f"{label}: untyped component count")
-    for name, count in counts.items():
-        require(len(entries.get(name, ())) == count, f"{label}: {name} snapshot count differs")
-    require(set(entries) <= set(counts), f"{label}: uncounted snapshot component")
-    return {**begin["state"], "storedNsmValueBalance": begin["storedNsmValueBalance"]}, entries
-
-
-def _pool_state(state: Json, pool: str, label: str) -> Json | None:
-    prefix = pool
-    if pool in {"orchard", "ironwood"} and pool in state.get("inactiveComponents", ()):
-        return None
-    fields = ("Root", "Frontier", "LeafCount", "ValueBalance")
-    values = {field: state.get(prefix + field) for field in fields}
-    require(isinstance(values["Root"], str) and isinstance(values["Frontier"], str)
-            and type(values["LeafCount"]) is int and type(values["ValueBalance"]) is int,
-            f"{label}: {pool} state is incomplete")
-    return {"root": values["Root"], "frontier": values["Frontier"], "leaves": values["LeafCount"],
-            "balance": values["ValueBalance"]}
-
-
-def _anchor_values(entries: list[Any], pool: str) -> set[str]:
-    if pool == "sprout":
-        return {row["root"] for row in entries if isinstance(row, dict) and isinstance(row.get("root"), str)}
-    return {row for row in entries if isinstance(row, str)}
-
+_SNAPSHOT_CORE_COMPONENTS = frozenset({
+    "headers", "utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors", "saplingNullifiers",
+    "historyPeaks", "prefix",
+})
+_SNAPSHOT_MODERN_COMPONENTS = {
+    "orchard": frozenset({"orchardAnchors", "orchardNullifiers"}),
+    "ironwood": frozenset({"ironwoodAnchors", "ironwoodNullifiers"}),
+}
+_ISSUED_COORDINATES = (
+    "transparentValueBalance", "sproutValueBalance", "saplingValueBalance", "orchardValueBalance",
+    "ironwoodValueBalance", "deferredValueBalance",
+)
 
 def _assert_receipts(receipts: tuple[Json, ...], reference: Json, flows: list[Json], before: Json, after: Json,
                      label: str) -> None:
@@ -356,7 +340,8 @@ def _assert_receipts(receipts: tuple[Json, ...], reference: Json, flows: list[Js
         _strict(job.get("previousOutputs"), flow["previousOutputs"],
                 f"{label}.occurrence-{flow['ordinal']}.ordered-previous-outputs")
     for pool, verify, append in (("orchard", 11, 12), ("ironwood", 15, 16)):
-        expected = [flow["ordinal"] for flow, tx in zip(flows, transactions, strict=True) if tx.get(pool)]
+        expected = [flow["ordinal"] for flow, transaction in zip(flows, transactions, strict=True)
+                    if transaction.get(pool)]
         actual = [row["job"].get("txIndex") for row in receipts if row["job"].get("kind") == verify]
         require(actual == expected, f"{label}: {pool} native verification selected a different occurrence")
         appended = [row for row in receipts if row["job"].get("kind") == append]
@@ -389,12 +374,294 @@ def _challenge_script_occurrence(receipts: tuple[Json, ...], reference: Json, fl
     raise QualificationError(f"{identifier}: comparator accepted the wrong original occurrence")
 
 
+def _snapshot(frames: object, label: str, *, pool_effects: bool = False) -> tuple[Json, dict[str, list[Any]]]:
+    require(isinstance(frames, list) and len(frames) >= 2 and isinstance(frames[0], dict)
+            and isinstance(frames[-1], dict), f"{label}: incomplete full snapshot")
+    begin, end = frames[0], frames[-1]
+    require(set(begin) == {"schemaVersion", "outcome", "state", "storedNsmValueBalance"}
+            and begin.get("schemaVersion") == 2 and begin.get("outcome") == "snapshot_begin"
+            and isinstance(begin.get("state"), dict) and type(begin.get("storedNsmValueBalance")) is int
+            and set(end) == {"schemaVersion", "outcome", "counts"} and end.get("schemaVersion") == 2
+            and end.get("outcome") == "snapshot_end" and isinstance(end.get("counts"), dict),
+            f"{label}: snapshot envelope differs")
+    state, counts = begin["state"], end["counts"]
+    require(all(isinstance(name, str) and type(value) is int and value >= 0 for name, value in counts.items()),
+            f"{label}: untyped component count")
+    require(not pool_effects or "inactiveComponents" in state,
+            f"{label}: snapshot inactive-component contract is absent")
+    inactive = state.get("inactiveComponents", [])
+    require(isinstance(inactive, list) and len(inactive) == len(set(inactive))
+            and set(inactive) <= set(_SNAPSHOT_MODERN_COMPONENTS),
+            f"{label}: inactive component domain differs")
+    if pool_effects:
+        expected = set(_SNAPSHOT_CORE_COMPONENTS)
+        expected.update(component for pool, components in _SNAPSHOT_MODERN_COMPONENTS.items()
+                        if pool not in inactive for component in components)
+        require(set(counts) == expected, f"{label}: snapshot component inventory differs")
+    pages: dict[str, list[Any]] = {}
+    ordinals: dict[str, int] = {}
+    for page in frames[1:-1]:
+        require(isinstance(page, dict) and set(page) == {"schemaVersion", "outcome", "component", "ordinal", "entries"}
+                and page.get("schemaVersion") == 2 and page.get("outcome") == "snapshot_page",
+                f"{label}: non-page frame")
+        name, ordinal, values = page["component"], page["ordinal"], page["entries"]
+        require(isinstance(name, str) and name in counts and type(ordinal) is int
+                and ordinal == ordinals.get(name, 0) and isinstance(values, list) and values,
+                f"{label}: page order or entries differ")
+        ordinals[name] = ordinal + 1
+        pages.setdefault(name, []).extend(values)
+    require(set(pages) <= set(counts), f"{label}: uncounted snapshot component")
+    entries = {name: pages.get(name, []) for name in counts}
+    for name, count in counts.items():
+        require(len(entries[name]) == count, f"{label}: {name} snapshot count differs")
+    return {**state, "storedNsmValueBalance": begin["storedNsmValueBalance"]}, entries
+
+
+def _hash32(value: object, label: str) -> str:
+    require(isinstance(value, str) and len(value) == 64 and value == value.lower()
+            and all(character in "0123456789abcdef" for character in value),
+            f"{label}: Hash32 differs")
+    return value
+
+
+def _tree_state(entry: object, label: str) -> Json:
+    require(isinstance(entry, dict) and set(entry) == {"root", "frontier", "leafCount"},
+            f"{label}: TreeState shape differs")
+    root, frontier, leaves = entry["root"], entry["frontier"], entry["leafCount"]
+    _hash32(root, label + ".root")
+    require(isinstance(frontier, str) and len(frontier) % 2 == 0
+            and all(character in "0123456789abcdef" for character in frontier)
+            and type(leaves) is int and leaves >= 0,
+            f"{label}: TreeState payload differs")
+    return {"root": root, "frontier": frontier, "leaves": leaves}
+
+
+def _sprout_anchor_map(entries: list[Any], label: str) -> dict[str, Json]:
+    mapping: dict[str, Json] = {}
+    for ordinal, entry in enumerate(entries):
+        tree = _tree_state(entry, f"{label}[{ordinal}]")
+        require(tree["root"] not in mapping, f"{label}: duplicate Sprout anchor key")
+        mapping[tree["root"]] = tree
+    return mapping
+
+def _assert_sprout_mapping(parent: dict[str, Json], installed: dict[str, Json], current: Json, label: str) -> None:
+    expected = dict(parent)
+    expected[current["root"]] = {
+        "root": current["root"], "frontier": current["frontier"], "leaves": current["leaves"],
+    }
+    require(installed == expected, f"{label}: Sprout exact TreeState mapping differs")
+
+
+def _hash_set(entries: list[Any], label: str) -> set[str]:
+    values = [_hash32(value, f"{label}[{ordinal}]") for ordinal, value in enumerate(entries)]
+    require(len(values) == len(set(values)), f"{label}: duplicate namespace key")
+    return set(values)
+
+
+def _pool_state(state: Json, pool: str, label: str) -> Json | None:
+    inactive = state.get("inactiveComponents")
+    require(isinstance(inactive, list) and set(inactive) <= {"orchard", "ironwood"},
+            f"{label}: inactive component domain differs")
+    if pool in {"orchard", "ironwood"} and pool in inactive:
+        require(all(pool + field not in state for field in ("Root", "Frontier", "LeafCount", "ValueBalance")),
+                f"{label}: dormant {pool} serialized state is not omitted")
+        return None
+    prefix = pool
+    fields = ("Root", "Frontier", "LeafCount", "ValueBalance")
+    values = {field: state.get(prefix + field) for field in fields}
+    _hash32(values["Root"], f"{label}.{pool}Root")
+    require(isinstance(values["Frontier"], str) and type(values["LeafCount"]) is int
+            and values["LeafCount"] >= 0 and type(values["ValueBalance"]) is int,
+            f"{label}: {pool} state is incomplete")
+    return {"root": values["Root"], "frontier": values["Frontier"], "leaves": values["LeafCount"],
+            "balance": values["ValueBalance"]}
+
+
+def _selected_anchors(transaction: Json, pool: str, label: str) -> list[str]:
+    if pool == "sapling":
+        selected = [row.get("anchor") for row in transaction.get("saplingSpends", ())]
+    else:
+        bundle = _pool_bundle(transaction, pool)
+        selected = [] if bundle is None else [bundle.get("anchor")]
+    return [_hash32(anchor, f"{label}.{pool}") for anchor in selected]
+
+
+def _source_subsidy(profile: Json, height: int, label: str) -> int:
+    consensus = profile.get("consensus")
+    require(isinstance(consensus, dict), f"{label}: profile consensus is absent")
+    subsidy, activations = consensus.get("subsidy"), consensus.get("activations")
+    require(isinstance(subsidy, dict) and isinstance(activations, dict), f"{label}: profile subsidy schedule is absent")
+    required = ("maxSubsidy", "slowStartInterval", "preBlossomHalvingInterval", "postBlossomHalvingInterval")
+    require(all(type(subsidy.get(field)) is int and subsidy[field] >= 0 for field in required)
+            and type(activations.get("blossom")) is int,
+            f"{label}: profile subsidy schedule is ill typed")
+    shift, blossom = subsidy["slowStartInterval"] // 2, activations["blossom"]
+    if height < shift:
+        require(subsidy["slowStartInterval"] > 0, f"{label}: zero slow-start denominator")
+        return subsidy["maxSubsidy"] // subsidy["slowStartInterval"] * height
+    if height < subsidy["slowStartInterval"]:
+        return subsidy["maxSubsidy"] // subsidy["slowStartInterval"] * (height + 1)
+    if height < blossom:
+        halving = (height - shift) // subsidy["preBlossomHalvingInterval"]
+        base = subsidy["maxSubsidy"]
+    else:
+        nu7 = activations.get("nu7")
+        require(subsidy["postBlossomHalvingInterval"] > 0, f"{label}: zero post-Blossom halving denominator")
+        halving = (_source_halving(consensus, height) if type(nu7) is int else
+                   (2 * (blossom - shift) + (height - blossom)) // subsidy["postBlossomHalvingInterval"])
+        base = subsidy["maxSubsidy"] // 2
+        if type(nu7) is int and height >= nu7:
+            base //= 3
+    return 0 if halving >= 64 else base // (2 ** halving)
+
+
+def _logical_reserve(stored: int, height: int, activation: int | None, seed: int) -> int:
+    return stored + seed if activation is not None and height == activation - 1 else stored
+
+def _issued_coordinate(state: Json, field: str, profile: Json, label: str, *, dormant_transport_checked: bool) -> tuple[int, bool]:
+    value = state.get(field)
+    if value is not None:
+        require(type(value) is int and value >= 0, f"{label}: issued coordinate {field} is ill typed")
+        return value, False
+    pool = {"orchardValueBalance": ("orchard", "nu5"), "ironwoodValueBalance": ("ironwood", "nu6_3")}.get(field)
+    require(pool is not None, f"{label}: issued coordinate {field} is absent")
+    name, activation_name = pool
+    inactive = state.get("inactiveComponents")
+    consensus = profile.get("consensus")
+    activations = consensus.get("activations") if isinstance(consensus, dict) else None
+    activation = activations.get(activation_name) if isinstance(activations, dict) else None
+    require(dormant_transport_checked and isinstance(inactive, list) and name in inactive
+            and (activation is None or type(activation) is int)
+            and (activation is None or state.get("height") < activation)
+            and all(name + suffix not in state for suffix in ("Root", "Frontier", "LeafCount", "ValueBalance")),
+            f"{label}: dormant {name} issued projection is not justified by its state/profile transport contract")
+    return 0, True
+
+
+def _deferred_contribution(subsidy: Json, height: int, total_subsidy: int, exact_coinbase: bool,
+                           label: str) -> int:
+    streams = subsidy.get("fundingStreams")
+    require(isinstance(streams, list), f"{label}: funding stream schedule is absent")
+    contribution = 0
+    for ordinal, stream in enumerate(streams):
+        require(isinstance(stream, dict) and all(type(stream.get(field)) is int for field in
+                ("id", "startHeight", "endHeight", "numerator", "denominator"))
+                and stream["startHeight"] <= stream["endHeight"] and stream["numerator"] >= 0
+                and stream["denominator"] > 0 and isinstance(stream.get("recipients"), list)
+                and stream["recipients"], f"{label}: funding stream {ordinal} is ill typed")
+        if not (exact_coinbase and stream["startHeight"] <= height < stream["endHeight"]):
+            continue
+        recipients = stream["recipients"]
+        require(all(isinstance(recipient, dict) and isinstance(recipient.get("kind"), str)
+                    for recipient in recipients), f"{label}: funding stream {ordinal} recipient is ill typed")
+        if recipients[0]["kind"] == "deferred":
+            require(len(recipients) == 1, f"{label}: deferred funding stream {ordinal} rotates unexpectedly")
+            contribution += total_subsidy * stream["numerator"] // stream["denominator"]
+    return contribution
+
+def _assert_shared_accounting(profile: Json, flows: list[Json], before: Json, after: Json, label: str,
+                              *, dormant_transport_checked: bool = False) -> Json:
+    consensus = profile.get("consensus")
+    require(isinstance(consensus, dict), f"{label}: shared accounting lacks consensus")
+    subsidy, activations = consensus.get("subsidy"), consensus.get("activations")
+    require(isinstance(subsidy, dict) and isinstance(activations, dict), f"{label}: shared accounting lacks schedule")
+    height = after.get("height")
+    require(type(height) is int and height == before.get("height", -1) + 1, f"{label}: shared height differs")
+    fees = _sum_money((flow["fee"] for flow in flows[1:]), subsidy.get("maxMoney"), label + ".fees")
+    nu6, nu61 = activations.get("nu6"), activations.get("nu6_1")
+    require(nu6 is None or type(nu6) is int, f"{label}: NU6 activation is ill typed")
+    require(nu61 is None or type(nu61) is int, f"{label}: NU6.1 activation is ill typed")
+    exact_coinbase = type(nu6) is int and height >= nu6
+    lockboxes = subsidy.get("lockboxDisbursements", [])
+    require(isinstance(lockboxes, list) and all(isinstance(row, dict) and type(row.get("value")) is int
+                and row["value"] >= 0 for row in lockboxes),
+            f"{label}: lockbox disbursement is ill typed")
+
+    parameters, activation = consensus.get("nu7"), activations.get("nu7")
+    require(parameters is None or isinstance(parameters, dict), f"{label}: NU7 parameters are ill typed")
+    require(activation is None or type(activation) is int, f"{label}: NU7 activation is ill typed")
+    if parameters is None or activation is None:
+        seed, reissuance, coefficient = 0, None, 0
+    else:
+        seed, reissuance = parameters.get("initialNsmValueBalance"), parameters.get("nsmReissuanceHeight")
+        require(type(seed) is int and seed >= 0 and type(reissuance) is int and reissuance >= activation,
+                f"{label}: NU7 reserve parameters differ")
+        coefficient = _nsm_coefficient(consensus)
+    stored_before, stored_after = before["storedNsmValueBalance"], after["storedNsmValueBalance"]
+    require(type(stored_before) is int and type(stored_after) is int and stored_before >= 0 and stored_after >= 0,
+            f"{label}: stored NSM reserve is ill typed")
+    logical_before = _logical_reserve(stored_before, before["height"], activation, seed)
+    logical_after = _logical_reserve(stored_after, height, activation, seed)
+    require(before["nsmValueBalance"] == logical_before and after["nsmValueBalance"] == logical_after,
+            f"{label}: logical/stored NSM reserve interpretation differs")
+    if activation is None or height < activation:
+        logical_parent, fee_contribution, additional, expected_stored = stored_before, 0, 0, 0
+    else:
+        logical_parent = seed if height == activation else stored_before
+        fee_contribution = 6 * fees // 10
+        additional = ((logical_parent * coefficient + 10_000_000_000 - 1) // 10_000_000_000
+                      if reissuance is not None and height >= reissuance else 0)
+        expected_stored = logical_parent - additional + fee_contribution
+    require(stored_after == expected_stored, f"{label}: installed NSM reserve differs")
+    scheduled = _source_subsidy(profile, height, label)
+    total_subsidy = scheduled + additional
+    contribution = _deferred_contribution(subsidy, height, total_subsidy, exact_coinbase, label)
+    disbursement = sum(row["value"] for row in lockboxes) if exact_coinbase and nu61 == height else 0
+    net = contribution - disbursement
+    deferred = model_deferred_recurrence(before["deferredValueBalance"], [contribution], [disbursement])
+    require(deferred["balances"] == [after["deferredValueBalance"]]
+            and after["deferredValueBalance"] == before["deferredValueBalance"] + net,
+            f"{label}: installed deferred C/L/delta differs")
+
+    issued_before_coordinates = {
+        field: _issued_coordinate(before, field, profile, label + ".before",
+                                  dormant_transport_checked=dormant_transport_checked)
+        for field in _ISSUED_COORDINATES
+    }
+    issued_after_coordinates = {
+        field: _issued_coordinate(after, field, profile, label + ".after",
+                                  dormant_transport_checked=dormant_transport_checked)
+        for field in _ISSUED_COORDINATES
+    }
+    issued_before = sum(value for value, _ in issued_before_coordinates.values())
+    issued_after = sum(value for value, _ in issued_after_coordinates.values())
+    claim = flows[0].get("coinbaseStages", {}).get("claim")
+    require(type(claim) is int, f"{label}: original coinbase claim is absent")
+    miner_fees = fees - fee_contribution
+    loss = total_subsidy + miner_fees - claim - net
+    require(loss >= 0 and (nu6 is None or height < nu6 or loss == 0),
+            f"{label}: original coinbase claim/loss differs")
+    require(issued_after - issued_before == scheduled + additional - fee_contribution - loss,
+            f"{label}: issued delta or reserve exclusion differs")
+    return {
+        "authority": "profile-consensus-and-original-byte-flow",
+        "height": height,
+        "fees": fees,
+        "deferred": {"contribution": contribution, "disbursement": disbursement, "netChange": net,
+                     "before": before["deferredValueBalance"], "after": after["deferredValueBalance"]},
+        "nsm": {"seed": seed, "storedBefore": stored_before, "logicalBefore": logical_before,
+                "logicalParent": logical_parent, "feeContribution": fee_contribution,
+                "additionalSubsidy": additional, "storedAfter": stored_after, "logicalAfter": logical_after},
+        "issued": {
+            "before": issued_before, "after": issued_after, "delta": issued_after - issued_before,
+            "loss": loss, "reserveExcluded": "nsmValueBalance" not in _ISSUED_COORDINATES,
+            "beforeCoordinates": {field: value for field, (value, _) in issued_before_coordinates.items()},
+            "afterCoordinates": {field: value for field, (value, _) in issued_after_coordinates.items()},
+            "dormantZero": {
+                "before": [field for field, (_, dormant) in issued_before_coordinates.items() if dormant],
+                "after": [field for field, (_, dormant) in issued_after_coordinates.items() if dormant],
+            },
+        },
+    }
+
+
 def _assert_pool_effects(reference: Json, flows: list[Json], before_frames: list[Json], after_frames: list[Json],
-                         label: str) -> Json:
-    before, before_entries = _snapshot(before_frames, label + ".before")
-    after, after_entries = _snapshot(after_frames, label + ".after")
+                         profile: Json, label: str) -> Json:
+    before, before_entries = _snapshot(before_frames, label + ".before", pool_effects=True)
+    after, after_entries = _snapshot(after_frames, label + ".after", pool_effects=True)
     require(after["height"] == before["height"] + 1, f"{label}: state height did not advance once")
     transactions = reference["block"]["transactions"]
+    dormant: dict[str, str] = {}
     for pool in ("sprout", "sapling", "orchard", "ironwood"):
         old, new = _pool_state(before, pool, label + ".before"), _pool_state(after, pool, label + ".after")
         delta = sum(flow["delta"][pool] for flow in flows)
@@ -402,46 +669,266 @@ def _assert_pool_effects(reference: Json, flows: list[Json], before_frames: list
         expected_nullifiers = [value for flow in flows for value in flow["nullifiers"][pool]]
         require(len(expected_nullifiers) == len(set(expected_nullifiers)),
                 f"{label}: duplicate {pool} nullifier escaped its selected namespace")
-        before_nullifiers = set(before_entries.get(pool + "Nullifiers", ()))
-        before_anchors = _anchor_values(before_entries.get(pool + "Anchors", []), pool)
+        names = (pool + "Anchors", pool + "Nullifiers")
         if old is None:
-            require(pool in {"orchard", "ironwood"} and not before_nullifiers,
+            require(all(name not in before_entries for name in names), f"{label}: dormant {pool} parent transport differs")
+            before_nullifiers: set[str] = set()
+            before_anchors: dict[str, Json] | set[str] = {} if pool == "sprout" else set()
+            if new is None:
+                require(all(name not in after_entries for name in names), f"{label}: dormant {pool} child transport differs")
+                after_nullifiers: set[str] = set()
+                after_anchors: dict[str, Json] | set[str] = {} if pool == "sprout" else set()
+            else:
+                require(all(name in after_entries for name in names), f"{label}: activated {pool} child transport differs")
+                after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers")
+                after_anchors = (_sprout_anchor_map(after_entries["sproutAnchors"], label + ".after.sprout.anchors")
+                                 if pool == "sprout" else
+                                 _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors"))
+        else:
+            require(new is not None and all(name in before_entries and name in after_entries for name in names),
+                    f"{label}: active {pool} transport boundary differs")
+            before_nullifiers = _hash_set(before_entries[pool + "Nullifiers"], label + f".before.{pool}.nullifiers")
+            after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers")
+            before_anchors = (_sprout_anchor_map(before_entries["sproutAnchors"], label + ".before.sprout.anchors")
+                              if pool == "sprout" else
+                              _hash_set(before_entries[pool + "Anchors"], label + f".before.{pool}.anchors"))
+            after_anchors = (_sprout_anchor_map(after_entries["sproutAnchors"], label + ".after.sprout.anchors")
+                             if pool == "sprout" else
+                             _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors"))
+        if old is None:
+            require(pool in {"orchard", "ironwood"} and not before_nullifiers and not before_anchors,
                     f"{label}: dormant {pool} parent has an unexpected namespace")
             if new is None:
-                require(delta == leaves == 0 and not expected_nullifiers, f"{label}: dormant {pool} changed")
+                require(delta == leaves == 0 and not expected_nullifiers and after_nullifiers == before_nullifiers
+                        and after_anchors == before_anchors, f"{label}: dormant {pool} changed")
+                dormant[pool] = (
+                    f"StateInvariant.{pool}Inactive plus Source{pool.title()}InstalledSlice.dormant"
+                )
                 continue
             old = {"balance": 0, "leaves": 0, "root": EMPTY_MODERN_ROOT, "frontier": "00"}
             before_anchors = {EMPTY_MODERN_ROOT}
+            dormant[pool] = f"StateInvariant.{pool}Inactive -> emptyOrchardState activation base"
         require(new is not None and new["balance"] == old["balance"] + delta
                 and new["leaves"] == old["leaves"] + leaves,
                 f"{label}: {pool} balance or commitment count differs")
         if leaves == 0:
             require(new["root"] == old["root"] and new["frontier"] == old["frontier"],
                     f"{label}: empty {pool} append changed its tree")
-        after_nullifiers = set(after_entries.get(pool + "Nullifiers", ()))
         require(after_nullifiers == before_nullifiers | set(expected_nullifiers)
                 and after_nullifiers - before_nullifiers == set(expected_nullifiers),
                 f"{label}: {pool} named nullifier insertion differs")
-        after_anchors = _anchor_values(after_entries.get(pool + "Anchors", []), pool)
-        require(after_anchors == before_anchors | {new["root"]}, f"{label}: {pool} anchor insertion differs")
-        for transaction in transactions:
-            if pool == "sprout":
-                selected = [row.get("anchor") for row in transaction.get("joinSplits", ())]
-            elif pool == "sapling":
-                selected = [row.get("anchor") for row in transaction.get("saplingSpends", ())]
-            else:
-                bundle = _pool_bundle(transaction, pool)
-                selected = [] if bundle is None else [bundle.get("anchor")]
-            require(all(anchor in before_anchors for anchor in selected),
+        if pool == "sprout":
+            _assert_sprout_mapping(before_anchors, after_anchors, new, label)
+        else:
+            require(after_anchors == before_anchors | {new["root"]}, f"{label}: {pool} anchor insertion differs")
+            require(all(anchor in before_anchors for transaction in transactions
+                        for anchor in _selected_anchors(transaction, pool, label)),
                     f"{label}: {pool} selected an anchor outside its parent namespace")
-    # All shared issued coordinates are deliberately separate from the ordinary fold.
-    for field in ("transparentValueBalance", "deferredValueBalance", "nsmValueBalance", "storedNsmValueBalance",
-                  "height", "tip", "history"):
+    for field in ("transparentValueBalance", "sproutValueBalance", "saplingValueBalance", "deferredValueBalance",
+                  "nsmValueBalance", "storedNsmValueBalance", "height", "tip", "history"):
         require(field in before and field in after, f"{label}: shared coordinate {field} is absent")
     transparent = sum(flow["delta"]["transparent"] for flow in flows)
     require(after["transparentValueBalance"] == before["transparentValueBalance"] + transparent,
             f"{label}: installed transparent balance differs")
-    return {"before": before, "after": after, "beforeEntries": before_entries, "afterEntries": after_entries}
+    shared = _assert_shared_accounting(profile, flows, before, after, label, dormant_transport_checked=True)
+    return {"before": before, "after": after, "beforeEntries": before_entries, "afterEntries": after_entries,
+            "dormant": dormant, "sharedAccounting": shared}
+
+def _assert_sprout_trace(reference: Json, parent_entries: list[Any], receipts: tuple[Json, ...], label: str) -> Json:
+    transactions = reference.get("block", {}).get("transactions")
+    require(isinstance(transactions, list) and all(isinstance(transaction, dict) for transaction in transactions),
+            f"{label}: source transaction trace differs")
+    expected = [(tx_index, join_split_index, join_split)
+                for tx_index, transaction in enumerate(transactions)
+                for join_split_index, join_split in enumerate(transaction.get("joinSplits", ()))
+                if isinstance(join_split, dict)]
+    require(sum(len(transaction.get("joinSplits", ())) for transaction in transactions) == len(expected),
+            f"{label}: source JoinSplit trace is malformed")
+    trace_receipts = [receipt for receipt in receipts
+                      if receipt.get("job", {}).get("kind") == 8]
+    if not expected:
+        require(not trace_receipts, f"{label}: empty Sprout route has a trace receipt")
+        return {"mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0}
+    require(len(trace_receipts) == 1 and isinstance(trace_receipts[0].get("anchorTrace"), list),
+            f"{label}: missing exact Sprout trace receipt")
+    trace = trace_receipts[0]["anchorTrace"]
+    require(len(trace) == len(expected), f"{label}: Sprout trace length differs")
+    parent = _sprout_anchor_map(parent_entries, label + ".parent-anchors")
+    job_trees = trace_receipts[0].get("job", {}).get("sproutAnchorTrees")
+    require(isinstance(job_trees, list), f"{label}: trace job lacks parent anchor trees")
+    trace_parent: dict[str, str] = {}
+    for ordinal, tree in enumerate(job_trees):
+        require(isinstance(tree, dict) and set(tree) == {"root", "frontier"},
+                f"{label}: trace job anchor tree shape differs")
+        root = _hash32(tree["root"], f"{label}.trace-job[{ordinal}].root")
+        require(isinstance(tree["frontier"], str) and len(tree["frontier"]) % 2 == 0
+                and all(character in "0123456789abcdef" for character in tree["frontier"])
+                and root not in trace_parent, f"{label}: trace job anchor tree payload differs")
+        trace_parent[root] = tree["frontier"]
+    require(trace_parent == {root: tree["frontier"] for root, tree in parent.items()},
+            f"{label}: trace job parent anchor mapping differs")
+    intermediates: dict[str, Json] = {}
+    current_transaction: int | None = None
+    for ordinal, ((tx_index, join_split_index, join_split), row) in enumerate(zip(expected, trace, strict=True)):
+        if current_transaction != tx_index:
+            current_transaction, intermediates = tx_index, {}
+        require(isinstance(row, dict) and set(row) == {
+            "txIndex", "joinSplitIndex", "inputRoot", "inputFrontier", "outputRoot", "outputFrontier",
+        }, f"{label}.trace[{ordinal}]: trace shape differs")
+        input_root = _hash32(row["inputRoot"], f"{label}.trace[{ordinal}].inputRoot")
+        output_root = _hash32(row["outputRoot"], f"{label}.trace[{ordinal}].outputRoot")
+        require(type(row["txIndex"]) is int and type(row["joinSplitIndex"]) is int
+                and isinstance(row["inputFrontier"], str) and isinstance(row["outputFrontier"], str)
+                and (row["txIndex"], row["joinSplitIndex"], input_root) == (
+                    tx_index, join_split_index, _hash32(join_split.get("anchor"), f"{label}.source[{ordinal}].anchor")),
+                f"{label}.trace[{ordinal}]: transaction, JoinSplit, or input-root binding differs")
+        input_tree = intermediates.get(input_root, parent.get(input_root))
+        require(input_tree is not None, f"{label}.trace[{ordinal}]: input root is outside parent and transaction-local maps")
+        require(input_tree["frontier"] == row["inputFrontier"],
+                f"{label}.trace[{ordinal}]: input frontier differs")
+        intermediates[output_root] = {
+            "root": output_root,
+            "frontier": row["outputFrontier"],
+            "leaves": input_tree["leaves"] + 2,
+        }
+    return {"mode": "receipt-bound-transaction-local", "joinSplitCount": len(expected), "traceCount": len(trace),
+            "leafCounts": [tree["leaves"] for tree in intermediates.values()]}
+
+
+def _assert_trace_refused(reference: Json, parent: list[Any], receipts: tuple[Json, ...], identifier: str,
+                          diagnostic: str) -> Json:
+    try:
+        _assert_sprout_trace(reference, parent, receipts, identifier)
+    except QualificationError as error:
+        require(diagnostic in str(error), f"{identifier}: trace mutation reached the wrong comparison: {error}")
+        return {"id": identifier, "outcome": "refused", "diagnostic": str(error), "executions": 1}
+    raise QualificationError(f"{identifier}: transaction-local Sprout trace mutation survived")
+
+
+def _sprout_trace_controls() -> list[Json]:
+    a, b, c = ("11" * 32, "22" * 32, "33" * 32)
+    parent = [{"root": a, "frontier": "aa", "leafCount": 4}]
+    parent_only = {
+        "block": {"transactions": [{"joinSplits": [{"anchor": a}]}]},
+    }
+    parent_receipts = ({"job": {"kind": 8, "sproutAnchorTrees": [{"root": a, "frontier": "aa"}]}, "anchorTrace": [{
+        "txIndex": 0, "joinSplitIndex": 0, "inputRoot": a, "inputFrontier": "aa",
+        "outputRoot": b, "outputFrontier": "bb",
+    }]},)
+    local = {
+        "block": {"transactions": [{"joinSplits": [{"anchor": a}, {"anchor": b}]}]},
+    }
+    local_receipts = ({"job": {"kind": 8, "sproutAnchorTrees": [{"root": a, "frontier": "aa"}]}, "anchorTrace": [
+        {"txIndex": 0, "joinSplitIndex": 0, "inputRoot": a, "inputFrontier": "aa",
+         "outputRoot": b, "outputFrontier": "bb"},
+        {"txIndex": 0, "joinSplitIndex": 1, "inputRoot": b, "inputFrontier": "bb",
+         "outputRoot": c, "outputFrontier": "cc"},
+    ]},)
+    require(_assert_sprout_trace(parent_only, parent, parent_receipts, IDS["sprout_trace_parent"])["traceCount"] == 1,
+            "Sprout parent-anchor component lost its positive")
+    require(_assert_sprout_trace(local, parent, local_receipts, IDS["sprout_trace_local"])["leafCounts"] == [6, 8],
+            "Sprout same-transaction component lost leaf-count evolution")
+    cross_transaction = deepcopy(local)
+    cross_transaction["block"]["transactions"] = [{"joinSplits": [{"anchor": a}]}, {"joinSplits": [{"anchor": b}]}]
+    cross_receipts = deepcopy(local_receipts)
+    cross_receipts[0]["anchorTrace"][1]["txIndex"] = 1
+    cross_receipts[0]["anchorTrace"][1]["joinSplitIndex"] = 0
+    wrong_frontier = deepcopy(local_receipts)
+    wrong_frontier[0]["anchorTrace"][1]["inputFrontier"] = "dd"
+    reordered = deepcopy(local_receipts)
+    reordered[0]["anchorTrace"].reverse()
+    return [
+        {"id": IDS["sprout_trace_parent"], "outcome": "accepted", "executions": 1},
+        {"id": IDS["sprout_trace_local"], "outcome": "accepted", "executions": 1},
+        _assert_trace_refused(cross_transaction, parent, tuple(cross_receipts), IDS["sprout_trace_cross_transaction"],
+                              "input root is outside parent and transaction-local maps"),
+        _assert_trace_refused(local, parent, tuple(wrong_frontier), IDS["sprout_trace_frontier"], "input frontier"),
+        _assert_trace_refused(local, parent, tuple(reordered), IDS["sprout_trace_order"],
+                              "transaction, JoinSplit, or input-root binding"),
+    ]
+
+def _refused_exact_control(identifier: str, action, diagnostic: str) -> Json:
+    try:
+        action()
+    except QualificationError as error:
+        require(diagnostic in str(error), f"{identifier}: wrong exact-state diagnostic: {error}")
+        return {"id": identifier, "outcome": "refused", "diagnostic": str(error), "executions": 1}
+    raise QualificationError(f"{identifier}: exact-state mutation survived")
+
+
+def _control_snapshot(entries: list[Any] | None = None) -> list[Json]:
+    components = {name: [] for name in _SNAPSHOT_CORE_COMPONENTS}
+    components["sproutAnchors"] = [] if entries is None else entries
+    frames: list[Json] = [{
+        "schemaVersion": 2, "outcome": "snapshot_begin", "storedNsmValueBalance": 0,
+        "state": {"inactiveComponents": ["orchard", "ironwood"]},
+    }]
+    for name in sorted(components):
+        if components[name]:
+            frames.append({"schemaVersion": 2, "outcome": "snapshot_page", "component": name,
+                           "ordinal": 0, "entries": components[name]})
+    frames.append({"schemaVersion": 2, "outcome": "snapshot_end",
+                   "counts": {name: len(values) for name, values in components.items()}})
+    return frames
+
+
+def _exact_state_reference_controls(stages: dict[str, Any], source_rows: list[Json]) -> list[Json]:
+    a, b, c = ("44" * 32, "55" * 32, "66" * 32)
+    parent = _sprout_anchor_map([{"root": a, "frontier": "aa", "leafCount": 4}], "exact-parent")
+    installed = _sprout_anchor_map([
+        {"root": a, "frontier": "aa", "leafCount": 4},
+        {"root": b, "frontier": "bb", "leafCount": 6},
+    ], "exact-installed")
+    current = {"root": b, "frontier": "bb", "leaves": 6}
+    _assert_sprout_mapping(parent, installed, current, "exact-positive")
+    payload = deepcopy(installed)
+    payload[a]["leaves"] = 5
+    extra = deepcopy(installed)
+    extra[c] = {"root": c, "frontier": "cc", "leaves": 8}
+    missing = _control_snapshot()
+    missing[-1]["counts"]["sproutAnchors"] = 1
+    duplicate = [
+        {"root": a, "frontier": "aa", "leafCount": 4},
+        {"root": a, "frontier": "bb", "leafCount": 4},
+    ]
+    ill_typed = [{"root": a, "frontier": "aa", "leafCount": True}]
+    dormant = _control_snapshot()
+    _snapshot(dormant, "dormant-positive", pool_effects=True)
+    dormant_corrupt = deepcopy(dormant)
+    dormant_corrupt[-1]["counts"]["orchardAnchors"] = 0
+    source = next(row for row in source_rows if row["id"] == IDS["nu7_h480"])
+    stage = stages[source["lane"]]
+    before, _ = _snapshot(_snapshot_frames(stage, source["height"] - 1, "shared-control-before"),
+                          "shared-control-before", pool_effects=True)
+    after, _ = _snapshot(_snapshot_frames(stage, source["height"], "shared-control-after"),
+                         "shared-control-after", pool_effects=True)
+    poisoned_after = deepcopy(after)
+    poisoned_after["storedNsmValueBalance"] += 1
+    return [
+        {"id": IDS["sprout_anchor_positive"], "outcome": "accepted", "executions": 1},
+        _refused_exact_control(IDS["sprout_anchor_payload"],
+                               lambda: _assert_sprout_mapping(parent, payload, current, IDS["sprout_anchor_payload"]),
+                               "Sprout exact TreeState mapping"),
+        _refused_exact_control(IDS["sprout_anchor_extra"],
+                               lambda: _assert_sprout_mapping(parent, extra, current, IDS["sprout_anchor_extra"]),
+                               "Sprout exact TreeState mapping"),
+        _refused_exact_control(IDS["snapshot_missing"],
+                               lambda: _snapshot(missing, IDS["snapshot_missing"], pool_effects=True),
+                               "sproutAnchors snapshot count"),
+        _refused_exact_control(IDS["snapshot_duplicate"],
+                               lambda: _sprout_anchor_map(duplicate, IDS["snapshot_duplicate"]),
+                               "duplicate Sprout anchor key"),
+        _refused_exact_control(IDS["snapshot_ill_typed"],
+                               lambda: _sprout_anchor_map(ill_typed, IDS["snapshot_ill_typed"]),
+                               "TreeState payload"),
+        _refused_exact_control(IDS["dormant_namespace"],
+                               lambda: _snapshot(dormant_corrupt, IDS["dormant_namespace"], pool_effects=True),
+                               "component inventory"),
+        _refused_exact_control(IDS["shared_accounting"],
+                               lambda: _assert_shared_accounting(stage.profile, source["flows"], before,
+                                                                  poisoned_after, IDS["shared_accounting"]),
+                               "installed NSM reserve"),
+    ]
 
 
 def _context_launch(context: ContextEvidence, label: str) -> Json:
@@ -507,13 +994,15 @@ def _assert_route(output: Path, context: ContextEvidence, stage, height: int, ca
             f"{case_id}: parsed original does not bind selected corpus occurrence")
     before_frames = _snapshot_frames(stage, height - 1, case_id + ".parent")
     after_frames = _snapshot_frames(stage, height, case_id + ".next")
-    state = _assert_pool_effects(reference, flows, before_frames, after_frames, case_id)
+    state = _assert_pool_effects(reference, flows, before_frames, after_frames, stage.profile, case_id)
     receipts = stage.transitions[height][3].get("receipts")
     require(isinstance(receipts, list), f"{case_id}: accepted native receipt list is absent")
     _assert_receipts(tuple(receipts), reference, flows, state["before"], state["after"], case_id)
+    sprout_trace = _assert_sprout_trace(reference, state["beforeEntries"]["sproutAnchors"], tuple(receipts), case_id)
     row = {"id": case_id, "height": height, "lane": stage.lane, "receiptLevel": level,
            "sourceRawSha256": reference["block"]["rawSha256"], "flows": flows,
-           "feeTotal": sum(flow["fee"] for flow in flows[1:]),
+           "feeTotal": sum(flow["fee"] for flow in flows[1:]), "sproutTrace": sprout_trace,
+           "sharedAccounting": state["sharedAccounting"], "dormantContracts": state["dormant"],
            "lifecycle": {"beforeInactiveComponents": state["before"]["inactiveComponents"],
                          "afterInactiveComponents": state["after"]["inactiveComponents"],
                          "beforeHistory": state["before"]["history"], "afterHistory": state["after"]["history"]},
@@ -595,6 +1084,16 @@ def _assert_selection_witnesses(rows: list[Json]) -> None:
             and all(not flow["commitments"]["ironwood"] for flow in h481["flows"])
             and h481["feeTotal"] == 1,
             "NU7 H481 lacks the V5/V6 Orchard effects and the unchanged Ironwood slice")
+    require(all(row.get("sproutTrace") == {
+                "mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0}
+                for row in rows),
+            "selected original-byte routes unexpectedly lack an explicit empty Sprout trace domain")
+    require(all(row.get("sharedAccounting", {}).get("authority") == "profile-consensus-and-original-byte-flow"
+                and row["sharedAccounting"].get("deferred", {}).get("contribution") == 0
+                and row["sharedAccounting"].get("deferred", {}).get("disbursement") == 0
+                and row["sharedAccounting"].get("issued", {}).get("reserveExcluded") is True
+                for row in rows),
+            "selected routes lack independent C/L/delta, reserve, and issued-reference binding")
 
 def _assert_synthetic_namespace_component(component: Json) -> None:
     """Check synthetic-only equal bytes without collapsing pool namespaces."""
@@ -833,7 +1332,7 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
         _strict(observed_entries, new_entries, label + ".all-other-state-entries")
         try:
             _assert_pool_effects(evaluate(invocation.reference_request), source["flows"], expected_before,
-                                 actual["nextSnapshot"], label)
+                                 actual["nextSnapshot"], stages[source["lane"]].profile, label)
         except QualificationError as error:
             require(str(error) == f"{label}: ironwood named nullifier insertion differs",
                     f"{label}: mutant failed outside its intended installed-state comparison: {error}")
@@ -876,7 +1375,8 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
 
     launches: list[Json] = []
     artifacts: list[Json] = []
-    cases = [*source_rows]
+    exact_controls = [*_exact_state_reference_controls(stages, source_rows), *_sprout_trace_controls()]
+    cases = [*source_rows, *exact_controls]
     h424_label, h425_label = CONTEXT_IDS["nu63_dual"], CONTEXT_IDS["v6_followup"]
     h424, h425 = _compiled_response(output, context, h424_label), _compiled_followup(output, context)
     _strict(h424["nextSnapshot"], h425["beforeSnapshot"], "H425 genuine retained parent")
@@ -963,6 +1463,7 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
         "cross-pool-mixed-state-association": len(source_rows),
         "cross-pool-mixed-late-refusal-retry": 2,
         "cross-pool-mixed-state-mutations": len(state_mutations),
+        "cross-pool-mixed-exact-state-reference": len(exact_controls),
         "cross-pool-mixed-evidence-controls": test_counts["cross-pool-mixed-evidence-controls"] + 1,
     }
     require(set(families) == FAMILIES and all(value > 0 for value in families.values()),

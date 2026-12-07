@@ -32,7 +32,7 @@ POOL_ACCOUNTING_FAMILIES = {
 POOL_MIXED_FAMILIES = {
     "cross-pool-mixed-source-inventory", "cross-pool-mixed-original-route", "cross-pool-mixed-native-positive",
     "cross-pool-mixed-state-association", "cross-pool-mixed-late-refusal-retry", "cross-pool-mixed-evidence-controls",
-    "cross-pool-mixed-state-mutations",
+    "cross-pool-mixed-state-mutations", "cross-pool-mixed-exact-state-reference",
 }
 POOL_CONSUMERS = {
     "Zcash.Chain.Historical.SourcePreparedStep.ledgerDelta",

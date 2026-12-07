@@ -534,6 +534,7 @@ impl Collector {
             json!({
                 "root": sprout_root,
                 "frontier": hex::encode(sprout_frontier_to_cdata(&self.sprout)?),
+                "leafCount": self.sprout.count(),
             }),
         );
 

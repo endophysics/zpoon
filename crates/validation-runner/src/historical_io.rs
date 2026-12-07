@@ -81,6 +81,23 @@ fn snapshot_components(state: &Value) -> Result<&'static [&'static str]> {
     Ok(components)
 }
 
+fn validate_snapshot_entry(component: &str, entry: &Value) -> Result<()> {
+    if component != "sproutAnchors" {
+        return Ok(());
+    }
+    let tree = entry.as_object().context("Sprout anchor entry must be an object")?;
+    ensure!(tree.len() == 3 && tree.contains_key("root") && tree.contains_key("frontier")
+        && tree.contains_key("leafCount"), "Sprout anchor entry must contain exactly root, frontier, and leafCount");
+    let root = tree.get("root").and_then(Value::as_str).context("Sprout anchor root must be a string")?;
+    ensure!(root.len() == 64 && root.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "Sprout anchor root must be canonical Hash32 text");
+    let frontier = tree.get("frontier").and_then(Value::as_str).context("Sprout anchor frontier must be a string")?;
+    ensure!(frontier.len() % 2 == 0 && frontier.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "Sprout anchor frontier must be canonical hex text");
+    tree.get("leafCount").and_then(Value::as_u64).context("Sprout anchor leaf count must be unsigned")?;
+    Ok(())
+}
+
 struct StrictValue(Value);
 
 impl<'de> Deserialize<'de> for StrictValue {
@@ -546,7 +563,11 @@ pub(crate) fn snapshot(session: &mut Session, directory: &Path) -> Result<Snapsh
                 let entries = response.get("entries").and_then(Value::as_array).context("snapshot entries missing")?;
                 ensure!(!entries.is_empty() && entries.len() <= 4096, "invalid snapshot page size");
                 counts[index] = counts[index].checked_add(entries.len() as u64).context("snapshot count overflow")?;
-                for entry in entries { serde_json::to_writer(&mut files[index], entry)?; files[index].write_all(b"\n")?; }
+                for entry in entries {
+                    validate_snapshot_entry(component, entry)?;
+                    serde_json::to_writer(&mut files[index], entry)?;
+                    files[index].write_all(b"\n")?;
+                }
             }
             Some("snapshot_end") => {
                 let reported = response.get("counts").and_then(Value::as_object).context("snapshot completion counts missing")?;
@@ -693,5 +714,24 @@ mod strict_protocol_tests {
             snapshot_components(&state).expect("complete NU7 snapshot"),
             &COMPONENTS[..],
         );
+    }
+    #[test]
+    fn sprout_anchor_snapshot_entries_bind_full_tree_state() {
+        let valid = json!({
+            "root":"0000000000000000000000000000000000000000000000000000000000000000",
+            "frontier":"00",
+            "leafCount":4,
+        });
+        validate_snapshot_entry("sproutAnchors", &valid).expect("full Sprout TreeState");
+        for malformed in [
+            json!({"root":"00", "frontier":"00", "leafCount":4}),
+            json!({"root":"0000000000000000000000000000000000000000000000000000000000000000", "frontier":"00"}),
+            json!({"root":"0000000000000000000000000000000000000000000000000000000000000000",
+                   "frontier":"00", "leafCount":true}),
+            json!({"root":"0000000000000000000000000000000000000000000000000000000000000000",
+                   "frontier":"00", "leafCount":4, "ignored":0}),
+        ] {
+            assert!(validate_snapshot_entry("sproutAnchors", &malformed).is_err(), "{malformed}");
+        }
     }
 }

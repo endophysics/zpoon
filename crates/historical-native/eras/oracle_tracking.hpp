@@ -9,10 +9,11 @@ namespace historical_eras {
 class SourceTracker {
     struct Header { std::string hash; uint64_t time; uint64_t bits; };
     struct Prefix { uint64_t height; std::string hash; std::string sha; };
+    struct SproutAnchor { std::vector<unsigned char> frontier; uint64_t leaf_count; };
     std::vector<Header> headers;
     std::vector<Prefix> prefix;
     std::map<std::string, uint256> transactions, sprout_nullifiers, sapling_nullifiers;
-    std::map<std::string, std::vector<unsigned char> > sprout_anchors;
+    std::map<std::string, SproutAnchor> sprout_anchors;
     std::map<std::string, uint256> sapling_anchors;
     CAmount transparent_pool = 0;
 
@@ -88,7 +89,7 @@ public:
         const uint256 sprout_root = pcoinsTip->GetBestAnchor(SPROUT), sapling_root = pcoinsTip->GetBestAnchor(SAPLING);
         if (!pcoinsTip->GetSproutAnchorAt(sprout_root, sprout) || !pcoinsTip->GetSaplingAnchorAt(sapling_root, sapling))
             throw WireError("source does not expose an accepted frontier");
-        sprout_anchors.emplace(sprout_root.GetHex(), Frontier(sprout));
+        sprout_anchors.emplace(sprout_root.GetHex(), SproutAnchor{Frontier(sprout), static_cast<uint64_t>(sprout.size())});
         sapling_anchors.emplace(sapling_root.GetHex(), sapling_root);
     }
     void Emit(const Profile& profile, const std::string& era, const UniValue& history, const UniValue& history_peaks) const {
@@ -125,7 +126,7 @@ public:
                 entry.pushKV("originHeight", Number(static_cast<uint64_t>(coins.nHeight))); entry.pushKV("coinbase", UniValue(coins.fCoinBase)); entry.pushKV("originVersion", Number(static_cast<int64_t>(coins.nVersion))); pages.Push(entry);
             }
         } counts.pushKV("utxos", Number(pages.Finish())); }
-        { Pages pages("sproutAnchors"); for (const auto& item : sprout_anchors) { SproutMerkleTree tree; if (!pcoinsTip->GetSproutAnchorAt(uint256S(item.first), tree) || Frontier(tree) != item.second) throw WireError("source historical Sprout frontier changed"); UniValue entry(UniValue::VOBJ); entry.pushKV("root", item.first); entry.pushKV("frontier", Hex(item.second)); pages.Push(entry); } counts.pushKV("sproutAnchors", Number(pages.Finish())); }
+        { Pages pages("sproutAnchors"); for (const auto& item : sprout_anchors) { SproutMerkleTree tree; if (!pcoinsTip->GetSproutAnchorAt(uint256S(item.first), tree) || Frontier(tree) != item.second.frontier || static_cast<uint64_t>(tree.size()) != item.second.leaf_count) throw WireError("source historical Sprout tree changed"); UniValue entry(UniValue::VOBJ); entry.pushKV("root", item.first); entry.pushKV("frontier", Hex(item.second.frontier)); entry.pushKV("leafCount", Number(item.second.leaf_count)); pages.Push(entry); } counts.pushKV("sproutAnchors", Number(pages.Finish())); }
         { Pages pages("sproutNullifiers"); for (const auto& item : sprout_nullifiers) { if (!pcoinsTip->GetNullifier(item.second, SPROUT)) throw WireError("source Sprout nullifier is absent"); pages.Push(UniValue(item.first)); } counts.pushKV("sproutNullifiers", Number(pages.Finish())); }
         { Pages pages("saplingAnchors"); for (const auto& item : sapling_anchors) { SaplingMerkleTree tree; if (!pcoinsTip->GetSaplingAnchorAt(item.second, tree)) throw WireError("source Sapling anchor is absent"); pages.Push(UniValue(item.first)); } counts.pushKV("saplingAnchors", Number(pages.Finish())); }
         { Pages pages("saplingNullifiers"); for (const auto& item : sapling_nullifiers) { if (!pcoinsTip->GetNullifier(item.second, SAPLING)) throw WireError("source Sapling nullifier is absent"); pages.Push(UniValue(item.first)); } counts.pushKV("saplingNullifiers", Number(pages.Finish())); }

@@ -781,7 +781,8 @@ private def componentEntries (state : State) (component : SnapshotComponent) (of
   | .sproutAnchors => indexedPage offset state.sprout.anchors.size fun index =>
     match state.sprout.anchors.entryAtIdx? index with
     | none => none
-    | some (_, tree) => some <| Json.mkObj [("root", hashText tree.root), ("frontier", hexOfBytes tree.frontier)]
+    | some (_, tree) => some <| Json.mkObj [("root", hashText tree.root), ("frontier", hexOfBytes tree.frontier),
+      ("leafCount", tree.leafCount)]
   | .sproutNullifiers => indexedPage offset state.sprout.nullifiers.size fun index =>
     match state.sprout.nullifiers.entryAtIdx? index with
     | none => none

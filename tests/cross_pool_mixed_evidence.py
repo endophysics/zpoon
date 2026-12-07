@@ -13,8 +13,15 @@ from cross_pool_mixed_evidence import (  # noqa: E402
     _assert_case_inventory,
     _assert_late_session,
     _assert_selection_witnesses,
+    _assert_sprout_mapping,
     _assert_synthetic_namespace_component,
+    _control_snapshot,
     _flow,
+    _snapshot,
+    _pool_state,
+    _issued_coordinate,
+    _sprout_anchor_map,
+    _sprout_trace_controls,
 )
 from qualification import QualificationError  # noqa: E402
 
@@ -45,6 +52,14 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
         }
         return [{"id": identifier, "lane": lane, "height": height, "receiptLevel": level, "flows": flows[identifier],
                  "feeTotal": {IDS["nu63_h424"]: 10_000, IDS["nu7_h481"]: 1}.get(identifier, 0),
+                 "sproutTrace": {
+                     "mode": "selected-original-empty-route", "joinSplitCount": 0, "traceCount": 0,
+                 },
+                 "sharedAccounting": {
+                     "authority": "profile-consensus-and-original-byte-flow",
+                     "deferred": {"contribution": 0, "disbursement": 0},
+                     "issued": {"reserveExcluded": True},
+                 },
                  "lifecycle": {
                      "beforeInactiveComponents": ["ironwood"] if identifier == IDS["nu63_h420"] else [],
                      "afterInactiveComponents": [],
@@ -56,8 +71,8 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
 
     @staticmethod
     def _snapshot(values):
-        return [{"outcome": "snapshot_begin", "state": values, "storedNsmValueBalance": 0},
-                {"outcome": "snapshot_end", "counts": {}}]
+        return [{"schemaVersion": 2, "outcome": "snapshot_begin", "state": values, "storedNsmValueBalance": 0},
+                {"schemaVersion": 2, "outcome": "snapshot_end", "counts": {}}]
 
     def test_ordered_flow_keeps_gross_pool_contributions_and_fee(self):
         nullifier = "ab" * 32
@@ -120,6 +135,53 @@ class CrossPoolMixedEvidenceControls(unittest.TestCase):
             mutate(altered)
             with self.assertRaises(QualificationError):
                 _assert_synthetic_namespace_component(altered)
+
+    def test_exact_sprout_mapping_rejects_same_key_payload_and_silent_extra(self):
+        a, b, c = ("11" * 32, "22" * 32, "33" * 32)
+        parent = _sprout_anchor_map([{"root": a, "frontier": "aa", "leafCount": 4}], "parent")
+        installed = _sprout_anchor_map([
+            {"root": a, "frontier": "aa", "leafCount": 4},
+            {"root": b, "frontier": "bb", "leafCount": 6},
+        ], "installed")
+        current = {"root": b, "frontier": "bb", "leaves": 6}
+        _assert_sprout_mapping(parent, installed, current, "positive")
+        same_key = deepcopy(installed)
+        same_key[a]["frontier"] = "cc"
+        with self.assertRaisesRegex(QualificationError, "exact TreeState mapping"):
+            _assert_sprout_mapping(parent, same_key, current, "same-key")
+        silent_extra = deepcopy(installed)
+        silent_extra[c] = {"root": c, "frontier": "cc", "leaves": 8}
+        with self.assertRaisesRegex(QualificationError, "exact TreeState mapping"):
+            _assert_sprout_mapping(parent, silent_extra, current, "extra")
+
+    def test_snapshot_schema_and_trace_reference_refuse_malformed_state(self):
+        accepted, entries = _snapshot(_control_snapshot(), "dormant", pool_effects=True)
+        self.assertEqual(accepted["inactiveComponents"], ["orchard", "ironwood"])
+        self.assertNotIn("orchardAnchors", entries)
+        with self.assertRaisesRegex(QualificationError, "serialized state is not omitted"):
+            _pool_state({"inactiveComponents": ["orchard", "ironwood"], "orchardRoot": "00" * 32},
+                        "orchard", "dormant-corruption")
+        profile = {"consensus": {"activations": {}}}
+        dormant_state = {"height": 34, "inactiveComponents": ["ironwood"]}
+        self.assertEqual(_issued_coordinate(dormant_state, "ironwoodValueBalance", profile, "accounting",
+                                            dormant_transport_checked=True), (0, True))
+        with self.assertRaisesRegex(QualificationError, "issued projection"):
+            _issued_coordinate(dormant_state, "ironwoodValueBalance", profile, "accounting",
+                               dormant_transport_checked=False)
+        with self.assertRaisesRegex(QualificationError, "issued projection"):
+            _issued_coordinate(dormant_state | {"ironwoodRoot": "00" * 32},
+                               "ironwoodValueBalance", profile, "accounting", dormant_transport_checked=True)
+        missing = _control_snapshot()
+        missing[-1]["counts"]["sproutAnchors"] = 1
+        with self.assertRaisesRegex(QualificationError, "sproutAnchors snapshot count"):
+            _snapshot(missing, "missing", pool_effects=True)
+        duplicate = [{"root": "44" * 32, "frontier": "aa", "leafCount": 4}] * 2
+        with self.assertRaisesRegex(QualificationError, "duplicate Sprout anchor key"):
+            _sprout_anchor_map(duplicate, "duplicate")
+        with self.assertRaisesRegex(QualificationError, "TreeState payload"):
+            _sprout_anchor_map([{"root": "44" * 32, "frontier": "aa", "leafCount": True}], "ill-typed")
+        trace = _sprout_trace_controls()
+        self.assertEqual([row["outcome"] for row in trace], ["accepted", "accepted", "refused", "refused", "refused"])
 
     def test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry(self):
         maximum = 100
