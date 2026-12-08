@@ -89,4 +89,6 @@ unused_must_use = "deny"
 
 [dev-dependencies]
 blake2b_simd = "=1.0.5"
+halo2_poseidon = "=0.2.0"
+sinsemilla = "=0.2.0"
 zcash_history = "=0.6.0"

@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "action_context_fixture.rs"]
+mod action_context_fixture;
+pub(super) use action_context_fixture::generate as generate_action_context;
+
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ovk};
 use sapling_crypto::{
     note_encryption::{try_sapling_note_decryption, Zip212Enforcement},
@@ -274,6 +278,8 @@ pub(super) async fn extend(
         &transparent_key.address,
         0xe3,
         &orchard_commitments,
+        &[],
+        Zatoshis::ZERO,
     )?;
     assert_bundle_shape(&v5_orchard, BundlePool::Orchard, 2)?;
     ensure(
@@ -1170,12 +1176,13 @@ fn v5_orchard_post_nu63(
     transparent_address: &TransparentAddress,
     domain: u8,
     prior_commitments: &[orchard::tree::MerkleHashOrchard],
+    inputs: &[SignedPrevout<'_>],
+    fee: Zatoshis,
 ) -> Result<(Arc<Transaction>, OwnedOrchard, SpendableTransparent)> {
     ensure(
-        u64::from(change_value)
-            .checked_add(u64::from(transparent_value))
-            == Some(u64::from(owned.value)),
-        "V5 Orchard spend does not conserve the retained note value",
+        u64::from(owned.value) + u64::from(transparent_input_total(inputs)?)
+            == u64::from(change_value) + u64::from(transparent_value) + u64::from(fee),
+        "V5 Orchard spend does not conserve its shielded and transparent inputs",
     )?;
     let fvk = orchard::keys::FullViewingKey::from(&owned.key);
     let mut builder = Builder::new(
@@ -1189,6 +1196,7 @@ fn v5_orchard_post_nu63(
             ironwood_padding: BundlePadding::UNPADDED,
         },
     );
+    let signing = add_p2pkh_inputs(&mut builder, inputs)?;
     builder
         .add_orchard_spend::<Infallible>(fvk.clone(), owned.note.clone(), owned.path.clone())
         .map_err(display)?;
@@ -1209,13 +1217,13 @@ fn v5_orchard_post_nu63(
     let _ = cached_orchard_proving_key(orchard::circuit::OrchardCircuitVersion::PostNu6_3);
     let built = builder
         .build(
-            &TransparentSigningSet::new(),
+            &signing,
             &[],
             &[orchard::keys::SpendAuthorizingKey::from(&owned.key)],
             StdRng::from_seed([domain; 32]),
             zebra_consensus::sapling_prover(),
             zebra_consensus::sapling_prover(),
-            &FeeRule::non_standard(Zatoshis::ZERO),
+            &FeeRule::non_standard(fee),
         )
         .map_err(display)?;
     let transaction = parsed_transaction(built.transaction())?;
@@ -1246,6 +1254,19 @@ pub(super) fn v6_orchard_to_ironwood(
     ironwood_commitments: &[orchard::tree::MerkleHashOrchard],
     domain: u8,
 ) -> Result<(Arc<Transaction>, OwnedIronwood)> {
+    v6_orchard_to_ironwood_with_context(
+        network, template, orchard_owned, ironwood_commitments, domain, None,
+    )
+}
+
+fn v6_orchard_to_ironwood_with_context(
+    network: &Network,
+    template: &CandidateTemplate,
+    orchard_owned: &OwnedOrchard,
+    ironwood_commitments: &[orchard::tree::MerkleHashOrchard],
+    domain: u8,
+    transparent_context: Option<(&[SignedPrevout<'_>], &TransparentAddress)>,
+) -> Result<(Arc<Transaction>, OwnedIronwood)> {
     let fee = Zatoshis::from_u64(TRANSPARENT_SPEND_FEE).map_err(display)?;
     let orchard_change_value = split_value(orchard_owned.value, 3, 0)?;
     let ironwood_value = subtract_value(
@@ -1266,6 +1287,15 @@ pub(super) fn v6_orchard_to_ironwood(
             ironwood_padding: BundlePadding::UNPADDED,
         },
     );
+    let signing = if let Some((inputs, recipient)) = transparent_context {
+        let signing = add_p2pkh_inputs(&mut builder, inputs)?;
+        builder
+            .add_transparent_output(recipient, transparent_input_total(inputs)?)
+            .map_err(display)?;
+        signing
+    } else {
+        TransparentSigningSet::new()
+    };
     builder
         .add_orchard_spend::<Infallible>(
             orchard_fvk.clone(),
@@ -1293,7 +1323,7 @@ pub(super) fn v6_orchard_to_ironwood(
     let _ = cached_orchard_proving_key(orchard::circuit::OrchardCircuitVersion::PostNu6_3);
     let built = builder
         .build(
-            &TransparentSigningSet::new(),
+            &signing,
             &[],
             &[orchard::keys::SpendAuthorizingKey::from(&orchard_owned.key)],
             StdRng::from_seed([domain; 32]),
@@ -1323,6 +1353,34 @@ pub(super) fn v6_orchard_to_ironwood(
         orchard::keys::Scope::External,
     )?;
     Ok((transaction, ironwood))
+}
+
+type SignedPrevout<'a> = (&'a SpendableTransparent, &'a TransparentKey);
+
+fn transparent_input_total(inputs: &[SignedPrevout<'_>]) -> Result<Zatoshis> {
+    inputs.iter().map(|(prevout, _)| prevout.value).sum::<Option<Zatoshis>>()
+        .ok_or_else(|| "fixture transparent input total exceeds the monetary range".into())
+}
+
+fn add_p2pkh_inputs(
+    builder: &mut Builder<&Network, ()>,
+    inputs: &[SignedPrevout<'_>],
+) -> Result<TransparentSigningSet> {
+    let mut signing = TransparentSigningSet::new();
+    for (prevout, key) in inputs {
+        let secret = key.account
+            .derive_external_secret_key(NonHardenedChildIndex::ZERO)
+            .map_err(display)?;
+        let public = signing.add_key(secret);
+        builder
+            .add_transparent_p2pkh_input(
+                public,
+                OutPoint::new(prevout.transaction.hash().0, prevout.output_index),
+                prevout.output.clone(),
+            )
+            .map_err(display)?;
+    }
+    Ok(signing)
 }
 
 fn v6_sapling_from_transparent(

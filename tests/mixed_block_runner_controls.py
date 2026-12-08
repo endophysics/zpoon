@@ -82,7 +82,8 @@ class MixedBlockRunnerControls(unittest.TestCase):
         executable = Path(sys.executable)
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
         args.update(mixed_native=executable, pool_accounting_source=executable, pool_accounting_probe=executable,
-                    action_witness=executable, inputs=None, partial_qualification=PartialQualification())
+                    action_witness=executable, action_primitives=executable, action_context_generator=executable,
+                    inputs=None, partial_qualification=PartialQualification())
         args.update({f"{era}_observation": executable for era in ("nu5", "nu6", "nu63", "nu7")})
 
         def process(root, directory, label, command, launches, *, timeout, stdin):
@@ -141,8 +142,16 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             {"id": gate.POOL_DEPENDENCIES, "declarations": sorted(gate.POOL_CONSUMERS)}, [])),
                                         (gate, "_action_component_evidence", lambda *_: (
                                             dict.fromkeys((gate.ACTION_DEPENDENCIES, gate.ACTION_PROOF_MODELS,
-                                                           gate.ACTION_GENERATION), 1),
+                                                gate.ACTION_GENERATION, gate.ACTION_SPEND_SLOTS, gate.ACTION_SLOT_CONTROLS,
+                                                *gate.action_relation.FAMILIES, gate.action_relation.MUTATION_ID), 1),
                                             [{"id": "stand-in-action-components"}], [])),
+                                        (gate.action_wiring, "run_clause", lambda *_: (
+                                            {"id": gate.action_wiring.CLAUSE_ID, "executions": 1}, [])),
+                                        (gate.action_balance, "run", lambda *_: (
+                                            dict.fromkeys((*gate.action_balance.REQUIRED_FAMILIES,
+                                                           gate.action_balance.OMISSION_ID), 1),
+                                            [{"id": "stand-in-action-balance"}], [])),
+                                        (gate.action_balance, "validate_families", lambda *_: None),
                                         (gate, "run_action_source_refusal", lambda *args: (
                                             {"id": args[-2], "executions": 1, "outcome": "refused", "stage": "source-plan"}, [])),
                                         (gate, "_exercise_v6_header_bypass", lambda *_: None),
@@ -203,14 +212,16 @@ class MixedBlockRunnerControls(unittest.TestCase):
         rows = [
             {"case": f"{fixture}/{control}", "pool": pool, "version": version,
              "itemAccepted": stage is None, **({"directRejected": stage} if stage is not None else {})}
-            for fixture, pool, version in (("orchard-v5", "orchard", 5), ("ironwood-v6", "ironwood", 6))
+            for fixture, pool, version in (("orchard-v5", "orchard", 5), ("ironwood-v6", "ironwood", 6),
+                                           ("ironwood-output-only", "ironwood", 6))
             for control, stage in (("original", None), ("wrong-spend-signature", "spend-authorization"),
+                                   ("wrong-spend-signature-1", "spend-authorization"),
                                    ("wrong-binding-signature", "binding-authorization"),
                                    ("wrong-anchor", "aggregate-proof"), ("wrong-message", "binding-authorization"))
         ]
         gate._require_action_generation(rows)
-        for index, key, wrong in ((0, "itemAccepted", 1), (3, "directRejected", "binding-authorization"),
-                                  (5, "pool", "orchard")):
+        for index, key, wrong in ((0, "itemAccepted", 1), (4, "directRejected", "binding-authorization"),
+                                  (6, "pool", "orchard")):
             altered = deepcopy(rows)
             altered[index][key] = wrong
             with self.subTest(key=key), self.assertRaisesRegex(QualificationError, "known-generation exact case"):

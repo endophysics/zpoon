@@ -207,7 +207,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<()> {
-    let arguments = parse_arguments(env::args_os().skip(1))?;
+    let mut arguments = env::args_os().skip(1).peekable();
+    if arguments.peek().is_some_and(|argument| argument == "--action-context") {
+        arguments.next();
+        let (Some(profile), Some(corpus), Some(output), None) =
+            (arguments.next(), arguments.next(), arguments.next(), arguments.next())
+        else {
+            return Err("usage: historical-nu5-fixture --action-context PROFILE CORPUS NEW_OUTPUT_DIR".into());
+        };
+        return nu63_fixture::generate_action_context(profile.into(), corpus.into(), output.into()).await;
+    }
+    let arguments = parse_arguments(arguments)?;
     let evidence_dir = arguments.state_dir.with_extension("evidence");
     ensure(
         !arguments.output.exists(),
@@ -822,7 +832,7 @@ fn parse_arguments(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> R
     while let Some(argument) = arguments.next() {
         let value = argument.to_string_lossy();
         if value == "--help" {
-            return Err("usage: historical-nu5-fixture --profile PATH --canopy-profile PATH --canopy-corpus PATH --output PATH --state-dir PATH".into());
+            return Err("usage: historical-nu5-fixture --profile PATH --canopy-profile PATH --canopy-corpus PATH --output PATH --state-dir PATH\n       historical-nu5-fixture --action-context PROFILE CORPUS NEW_OUTPUT_DIR".into());
         }
         let destination = match value.as_ref() {
             "--profile" => &mut profile,

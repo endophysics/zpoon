@@ -66,6 +66,14 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "orchard_action_context.py": {
+        "test_context_controls_change_the_named_ordered_fields",
+        "test_context_manifest_cannot_relabel_a_different_block",
+    },
+    "orchard_action_relation.py": {
+        "test_exact_echo_not_just_output_or_count", "test_null_is_not_a_missing_result_or_identity",
+        "test_total_primitive_canonical_field_result", "test_traces_distinguish_case_domain_and_bit_order",
+    },
     "history_reference_controls.py": {
         "test_published_zip221_singleton", "test_all_versions_through_64_leaves",
         "test_omissions_and_epoch_domain", "test_compact_boundaries_and_work",
@@ -736,6 +744,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
     for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
                   "pool-accounting-source", "pool-accounting-probe", "action-witness",
+                  "action-primitives", "action-context-generator",
                   "inputs", "nu5-observation", "nu6-observation", "nu63-observation", "nu7-observation"):
         mixed.add_argument("--" + field, type=Path, required=True)
     v6 = subcommands.add_parser(historical_v6_bytes.GATE)

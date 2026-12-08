@@ -66,7 +66,7 @@ from historical_v5_digests import (
 )
 from historical_mixed_block_commitments import (
     ACCOUNTING_PROBE as POOL_ACCOUNTING_PROBE, ACCOUNTING_SOURCE as POOL_ACCOUNTING_SOURCE,
-    ACTION_WITNESS,
+    ACTION_CONTEXT_GENERATOR, ACTION_PRIMITIVES, ACTION_WITNESS,
     FAMILIES as MIXED_FAMILIES, GATE as MIXED_GATE, TARGET as MIXED_PROBE, ZEBRA_TARGET as MIXED_ZEBRA,
     input_identities as mixed_inputs,
 )
@@ -257,6 +257,10 @@ CONTROL_SCRIPTS = {
                  "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
                  "tools/orchard_action_evidence.py", "tools/orchard_action_reference.py",
                  "tools/orchard_action_witness.py", "tests/orchard_action_reference.py",
+                 "tools/orchard_action_context.py", "tools/orchard_action_relation.py",
+                 "tools/orchard_action_wiring_mutation.py", "tools/orchard_action_balance_mutation.py",
+                 "tests/orchard_action_context.py", "tests/orchard_action_relation.py",
+                 "lean/Tests/OrchardActionReplay.lean", "lean/Tests/OrchardActionBalanceCorrections.lean",
                  "lean/Tests/OrchardActionStatement.lean", "lean/Tests/OrchardActionConsumers.lean",
                  "lean/Zcash/Pools/Orchard/Statement/Spec.lean", "lean/Zcash/Pools/Orchard/Statement/Balance.lean",
                  "lean/Zcash/Validation/Historical/ActionAuthorizationSpec.lean",
@@ -265,6 +269,8 @@ CONTROL_SCRIPTS = {
                  "lean/Zcash/Validation/Historical/ActionAuthorizationOwnership.lean",
                  "lean/Zcash/Chain/Historical/ActionCompositionProofs.lean",
                  "crates/offline-native/examples/orchard_action_witness.rs",
+                 "crates/offline-native/examples/orchard_action_primitives.rs",
+                 "crates/offline-native/src/historical/nu5_fixture.rs", "crates/offline-native/src/historical/nu63_fixture.rs",
                  "crates/offline-native/src/historical/nu5_action_tests.rs",
                  "crates/offline-native/src/historical/nu5_primitives.rs",
                  "lean/Tests/CrossPoolDependencies.lean",
@@ -1133,7 +1139,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if ZIP244_GATE in group:
                 targets.append("Zcash.Validation.Historical.V5PreparedEndpointProofs")
             if MIXED_GATE in group:
-                targets.extend((POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE, "Tests.OrchardActionConsumers"))
+                targets.extend((POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE, "Tests.OrchardActionConsumers",
+                                "Tests.OrchardActionReplay", "Tests.OrchardActionBalanceCorrections"))
             if ZIP229_GATE in group:
                 targets.extend((ZIP244_PROBE, "Zcash.Validation.Historical.V6SignatureDigestProofs",
                                 "Zcash.Validation.Historical.V6PreparedSigningStagedProofs",
@@ -1153,7 +1160,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         if MIXED_GATE in control_scenarios:
             gates.append(({MIXED_GATE}, root,
                           [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
-                           str(package / "Cargo.toml"), "--example", ACTION_WITNESS], ACTION_WITNESS))
+                           str(package / "Cargo.toml"), "--example", ACTION_WITNESS, "--example", ACTION_PRIMITIVES,
+                           "--bin", ACTION_CONTEXT_GENERATOR], "orchard-action-qualification"))
     if "offline" in modes:
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
@@ -1666,6 +1674,8 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
                     "--pool-accounting-source", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_SOURCE),
                     "--pool-accounting-probe", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_PROBE),
                     "--action-witness", str(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_WITNESS),
+                    "--action-primitives", str(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_PRIMITIVES),
+                    "--action-context-generator", str(target_dir(root / "crates/offline-native") / "release" / ACTION_CONTEXT_GENERATOR),
                     "--inputs", str(assets), "--nu5-observation", str(nu5_evidence), "--nu6-observation", str(nu6_evidence),
                     "--nu63-observation", str(nu63_evidence), "--nu7-observation", str(nu7_evidence)]
     if gate == V6_GATE:
@@ -1747,8 +1757,10 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             inputs.extend(identity(path) for path in reports)
             binaries.extend(identity(root / "lean/.lake/build/bin" / target, executable=True)
                             for target in (POOL_ACCOUNTING_SOURCE, POOL_ACCOUNTING_PROBE))
-            binaries.append(identity(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_WITNESS,
-                                     executable=True))
+            release = target_dir(root / "crates/offline-native") / "release"
+            binaries.extend(identity(path, executable=True) for path in
+                            (release / "examples" / ACTION_WITNESS, release / "examples" / ACTION_PRIMITIVES,
+                             release / ACTION_CONTEXT_GENERATOR))
         if gate in OFFLINE_NATIVE_COMPONENTS:
             binaries.append(identity(target_dir(root / "crates/offline-native") / "release" /
                                      OFFLINE_NATIVE_COMPONENTS[gate], executable=True))

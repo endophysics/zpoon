@@ -7,7 +7,7 @@ use std::{fs, path::Path, sync::Arc};
 use incrementalmerkletree::{Hashable, Level};
 use orchard::{
     builder::{Builder, BundleType},
-    bundle::{BundleVersion, EffectsOnly},
+    bundle::{BundleVersion, EffectsOnly, Flags},
     circuit::{OrchardCircuitVersion, ProvingKey},
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     note::{RandomSeed, Rho},
@@ -37,6 +37,7 @@ use zcash_protocol::{
     value::ZatBalance,
 };
 use zebra_chain::{
+    block::Block,
     parameters::NetworkUpgrade,
     serialization::{ZcashDeserialize, ZcashSerialize},
     transaction::{HashType, SigHash, Transaction},
@@ -56,6 +57,7 @@ impl Authorization for Effects {
 enum Fixture {
     OrchardV5,
     IronwoodV6,
+    IronwoodOutputOnly,
 }
 
 impl Fixture {
@@ -69,7 +71,7 @@ impl Fixture {
             Self::OrchardV5 => TransactionData::from_parts(
                 TxVersion::V5, branch, 0, expiry, None, None, None, Some(bundle),
             ),
-            Self::IronwoodV6 => TransactionData::from_parts_v6(
+            Self::IronwoodV6 | Self::IronwoodOutputOnly => TransactionData::from_parts_v6(
                 branch, 0, expiry, None, None, None, Some(bundle),
             ),
         }
@@ -78,7 +80,7 @@ impl Fixture {
     fn bundle(self, tx: &Transaction) -> Result<&Bundle<orchard::bundle::Authorized, ZatBalance>> {
         match self {
             Self::OrchardV5 => tx.orchard_bundle(),
-            Self::IronwoodV6 => tx.ironwood_bundle(),
+            Self::IronwoodV6 | Self::IronwoodOutputOnly => tx.ironwood_bundle(),
         }
         .ok_or_else(|| "parsed source omitted selected bundle".into())
     }
@@ -87,25 +89,38 @@ impl Fixture {
         let (name, pool, tx_version, bundle_version, seed) = match self {
             Self::OrchardV5 => ("orchard-v5", "orchard", 5, BundleVersion::orchard_v3(), 0x58),
             Self::IronwoodV6 => ("ironwood-v6", "ironwood", 6, BundleVersion::ironwood_v3(), 0x59),
+            Self::IronwoodOutputOnly => ("ironwood-output-only", "ironwood", 6, BundleVersion::ironwood_v3(), 0x59),
         };
+        let output_only = matches!(self, Self::IronwoodOutputOnly);
+        let balance = if output_only { -18 } else { 0 };
         let mut rng = StdRng::from_seed([seed; 32]);
         let sk = SpendingKey::from_bytes([seed + 1; 32]).into_option().ok_or("fixture key")?;
         let fvk = FullViewingKey::from(&sk);
         let sender = fvk.address_at(0u32, Scope::External);
         let receiver = fvk.address_at(1u32, Scope::External);
         let value = NoteValue::from_raw(71_000);
-        let rho = Rho::from_bytes(&pallas::Base::from(19).to_repr()).unwrap();
-        let rseed = RandomSeed::from_bytes([seed + 2; 32], &rho).into_option().ok_or("fixture rseed")?;
-        let note = Note::from_parts(sender, value, rho, rseed, bundle_version.note_version())
-            .into_option().ok_or("fixture note")?;
-        let path = MerklePath::from_parts(0, std::array::from_fn(|level| {
-            MerkleHashOrchard::empty_root(Level::from(level as u8))
-        }));
-        let anchor = path.root(note.commitment().into());
-        let flags = bundle_version.default_flags();
-        let mut builder = Builder::new(BundleType::DEFAULT, bundle_version, flags, anchor)?;
-        builder.add_spend(fvk.clone(), note, path)?;
-        builder.add_change_output(fvk, None, receiver, value, [0; 512])?;
+        let (builder, anchor, flags) = if output_only {
+            let flags = Flags::from_byte(6, bundle_version).ok_or("invalid output-only flags")?;
+            let anchor = orchard::Anchor::empty_tree();
+            let mut builder = Builder::new(BundleType::UNPADDED, bundle_version, flags, anchor)?;
+            builder.add_output(None, sender, NoteValue::from_raw(7), [0; 512])?;
+            builder.add_output(None, receiver, NoteValue::from_raw(11), [0; 512])?;
+            (builder, anchor, flags)
+        } else {
+            let rho = Rho::from_bytes(&pallas::Base::from(19).to_repr()).unwrap();
+            let rseed = RandomSeed::from_bytes([seed + 2; 32], &rho).into_option().ok_or("fixture rseed")?;
+            let note = Note::from_parts(sender, value, rho, rseed, bundle_version.note_version())
+                .into_option().ok_or("fixture note")?;
+            let path = MerklePath::from_parts(0, std::array::from_fn(|level| {
+                MerkleHashOrchard::empty_root(Level::from(level as u8))
+            }));
+            let anchor = path.root(note.commitment().into());
+            let flags = bundle_version.default_flags();
+            let mut builder = Builder::new(BundleType::DEFAULT, bundle_version, flags, anchor)?;
+            builder.add_spend(fvk.clone(), note, path)?;
+            builder.add_change_output(fvk, None, receiver, value, [0; 512])?;
+            (builder, anchor, flags)
+        };
         let (mut pczt, meta) = builder.build_for_pczt(&mut rng)?;
         let effects = pczt.extract_effects::<ZatBalance>()?.ok_or("missing fixture effects")?;
         let digests = PrecomputedSighashData::new(self.transaction::<Effects>(effects));
@@ -134,7 +149,7 @@ impl Fixture {
             net += i128::from(action.spend().value().ok_or("missing spend value")?.inner())
                 - i128::from(action.output().value().ok_or("missing output value")?.inner());
         }
-        if randomness.to_repr() != binding_scalar || net != 0 {
+        if randomness.to_repr() != binding_scalar || net != i128::from(balance) {
             return Err("witness randomness or value sum disagrees with finalized IO".into());
         }
         let binding_key = VerificationKey::from(bsk);
@@ -164,7 +179,7 @@ impl Fixture {
             || parsed_bundle.anchor() != pczt.anchor()
             || parsed_bundle.flag_byte() != pczt.flag_byte()
             || parsed_bundle.actions().len() != witness.len()
-            || i64::from(*parsed_bundle.value_balance()) != 0
+            || i64::from(*parsed_bundle.value_balance()) != balance
         {
             return Err("parsed source does not match the generated PCZT operation".into());
         }
@@ -196,7 +211,7 @@ impl Fixture {
         if !Item::new(parsed_bundle.clone(), parsed_digest).verify_single(&VERIFYING_KEY_NU6_3_ONWARD) {
             return Err("Zebra rejected the original transaction's proof or signatures".into());
         }
-        let controls = self.controls(&raw, parsed_bundle, parsed_digest, pk)?;
+        let controls = self.controls(&raw, &parsed, parsed_bundle, parsed_digest, pk)?;
         let report = json!({
             "format": "orchard-action-known-generation-v1",
             "operation": "build_for_pczt/finalize_io/sign/create_proof/extract/apply_binding_signature",
@@ -211,12 +226,12 @@ impl Fixture {
             "pool": pool, "transactionVersion": tx_version, "branchId": u32::from(BranchId::Nu6_3),
             "transactionFile": format!("{name}.bin"), "transactionSha256": hex::encode(Sha256::digest(&raw)),
             "previousOutputs": [], "shieldedDigest": hex::encode(sighash),
-            "anchor": hex::encode(parsed_bundle.anchor().to_bytes()), "flags": parsed_bundle.flag_byte(), "valueBalance": 0,
+            "anchor": hex::encode(parsed_bundle.anchor().to_bytes()), "flags": parsed_bundle.flag_byte(), "valueBalance": balance,
             "proof": hex::encode(generated_proof.as_ref()),
             "bindingSignature": hex::encode(binding_signature),
             "bindingValidatingKey": hex::encode(<[u8; 32]>::from(binding_key)),
             "bindingScalar": hex::encode(binding_scalar),
-            "realSpendOrdinal": meta.spend_action_index(0).ok_or("missing real spend index")?,
+            "realSpendOrdinal": meta.spend_action_index(0),
             "changeOutputOrdinal": meta.output_action_index(0).ok_or("missing change output index")?,
             "orderedActions": actions,
             "nativeControls": controls,
@@ -233,14 +248,85 @@ impl Fixture {
         Ok(())
     }
 
+    fn spend_controls(
+        self,
+        original: &[u8],
+        baseline: &Transaction,
+        bundle: &Bundle<orchard::bundle::Authorized, ZatBalance>,
+        digest: SigHash,
+        vk: &orchard::circuit::VerifyingKey,
+    ) -> Result<Vec<Value>> {
+        let binding = <[u8; 64]>::from(bundle.authorization().binding_signature());
+        let mut cases = Vec::with_capacity(bundle.actions().len());
+        for (ordinal, action) in bundle.actions().iter().enumerate() {
+            let signature = <[u8; 64]>::from(action.authorization());
+            let offset = unique_offset(original, &signature)? + 32;
+            let mut raw = original.to_vec();
+            raw[offset] ^= 1;
+            let tx = Transaction::zcash_deserialize(raw.as_slice())?;
+            let mut roundtrip = Vec::new();
+            tx.zcash_serialize(&mut roundtrip)?;
+            let candidate = self.bundle(&tx)?;
+            let message = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None)?;
+            if roundtrip != raw || tx.hash() != baseline.hash() || message != digest
+                || candidate.actions().len() != bundle.actions().len()
+                || candidate.authorization().proof().as_ref() != bundle.authorization().proof().as_ref()
+                || candidate.binding_validating_key() != bundle.binding_validating_key()
+                || <[u8; 64]>::from(candidate.authorization().binding_signature()) != binding
+            {
+                return Err("single-signature readback changed statement or binding inputs".into());
+            }
+            candidate.verify_proof(vk)?;
+            candidate.binding_validating_key().verify(&message.0, candidate.authorization().binding_signature())?;
+            let mut verified_spends = Vec::new();
+            for (index, (got, original_action)) in candidate.actions().iter().zip(bundle.actions()).enumerate() {
+                let mut expected = <[u8; 64]>::from(original_action.authorization());
+                if index == ordinal {
+                    expected[32] ^= 1;
+                }
+                if got.rk() != original_action.rk() || <[u8; 64]>::from(got.authorization()) != expected
+                    || got.rk().verify(&message.0, got.authorization()).is_ok() != (index != ordinal)
+                {
+                    return Err(format!("unexpected spend signature result at {index} for mutation {ordinal}").into());
+                }
+                if index != ordinal {
+                    verified_spends.push(index);
+                }
+            }
+            let sibling_rejected = |source: &Transaction| match self {
+                Self::OrchardV5 => source.ironwood_bundle(),
+                _ => source.orchard_bundle(),
+            }.is_some_and(|other| !accepts_item(other, message));
+            if accepts_item(candidate, message) || !accepts_item(bundle, digest)
+                || sibling_rejected(&tx) || sibling_rejected(baseline)
+            {
+                return Err(format!("unexpected Zebra Item rejection/retry at spend slot {ordinal}").into());
+            }
+            let mut changed_signature = signature;
+            changed_signature[32] ^= 1;
+            let case = if ordinal == 0 { "wrong-spend-signature".into() } else { format!("wrong-spend-signature-{ordinal}") };
+            cases.push(json!({
+                "case": case, "rawSha256": hex::encode(Sha256::digest(&raw)),
+                "digest": hex::encode(message.0), "offset": offset, "xor": 1,
+                "itemAccepted": false, "directRejected": "spend-authorization",
+                "ordinal": ordinal, "txid": hex::encode(tx.hash().0),
+                "rk": hex::encode(<[u8; 32]>::from(action.rk())),
+                "originalSignature": hex::encode(signature), "changedSignature": hex::encode(changed_signature),
+                "proofVerified": true, "bindingVerified": true, "verifiedSpends": verified_spends,
+                "healthyRetry": true,
+            }));
+        }
+        Ok(cases)
+    }
+
     fn controls(
         self,
         original: &[u8],
+        baseline: &Transaction,
         bundle: &Bundle<orchard::bundle::Authorized, ZatBalance>,
         digest: SigHash,
         pk: &ProvingKey,
     ) -> Result<Vec<Value>> {
-        let spend = <[u8; 64]>::from(bundle.actions().first().authorization());
         let binding = <[u8; 64]>::from(bundle.authorization().binding_signature());
         let anchor = bundle.anchor().to_bytes();
         let original_hash = hex::encode(Sha256::digest(original));
@@ -248,28 +334,18 @@ impl Fixture {
             "case": "original", "rawSha256": original_hash,
             "digest": hex::encode(digest.0), "itemAccepted": true,
         })];
+        cases.extend(self.spend_controls(original, baseline, bundle, digest, &pk.verifying_key())?);
         for (case, field, within) in [
-            ("wrong-spend-signature", spend.as_slice(), 32),
             ("wrong-binding-signature", binding.as_slice(), 32),
             ("wrong-anchor", anchor.as_slice(), 0),
         ] {
-            let mut locations = original.windows(field.len()).enumerate()
-                .filter_map(|(offset, window)| (window == field).then_some(offset));
-            let offset = locations.next().ok_or("mutation field missing")? + within;
-            if locations.next().is_some() {
-                return Err("mutation field has ambiguous location".into());
-            }
+            let offset = unique_offset(original, field)? + within;
             let mut raw = original.to_vec();
             raw[offset] ^= 1;
             let tx = Transaction::zcash_deserialize(raw.as_slice())?;
             let candidate = self.bundle(&tx)?;
             let message = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None)?;
             let (stage, rejected) = match case {
-                "wrong-spend-signature" => (
-                    "spend-authorization",
-                    message == digest && candidate.actions().first().rk()
-                        .verify(&message.0, candidate.actions().first().authorization()).is_err(),
-                ),
                 "wrong-binding-signature" => (
                     "binding-authorization",
                     message == digest && candidate.binding_validating_key()
@@ -301,6 +377,51 @@ impl Fixture {
         }));
         Ok(cases)
     }
+}
+
+fn accepts_item(bundle: &Bundle<orchard::bundle::Authorized, ZatBalance>, digest: SigHash) -> bool {
+    Item::new(bundle.clone(), digest).verify_single(&VERIFYING_KEY_NU6_3_ONWARD)
+}
+
+fn retained_controls(corpus: &Path, output: &Path, vk: &orchard::circuit::VerifyingKey) -> Result<()> {
+    let mut groups = Vec::new();
+    for (height, index, pools) in [
+        (420, 0, &[Fixture::IronwoodV6][..]),
+        (424, 1, &[Fixture::OrchardV5, Fixture::IronwoodV6][..]),
+    ] {
+        let block_bytes = fs::read(corpus.join(format!("blocks/{height:010}.raw")))?;
+        let block = Block::zcash_deserialize(block_bytes.as_slice())?;
+        let tx = block.transactions.get(index).ok_or("missing retained transaction occurrence")?;
+        let mut raw = Vec::new();
+        tx.zcash_serialize(&mut raw)?;
+        let digest = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None)?;
+        for &fixture in pools {
+            let bundle = fixture.bundle(tx)?;
+            if !accepts_item(bundle, digest) {
+                return Err("retained baseline Item rejected".into());
+            }
+            let pool = if matches!(fixture, Fixture::OrchardV5) { "orchard" } else { "ironwood" };
+            groups.push(json!({
+                "height": height, "transactionIndex": index, "pool": pool,
+                "blockSha256": hex::encode(Sha256::digest(&block_bytes)),
+                "transactionSha256": hex::encode(Sha256::digest(&raw)),
+                "flags": bundle.flag_byte(), "balance": i64::from(*bundle.value_balance()),
+                "baselineAccepted": true, "controls": fixture.spend_controls(&raw, tx, bundle, digest, vk)?,
+            }));
+        }
+    }
+    serde_json::to_writer_pretty(fs::File::create(output.join("retained-controls.json"))?, &groups)?;
+    Ok(())
+}
+
+fn unique_offset(raw: &[u8], field: &[u8]) -> Result<usize> {
+    let mut locations = raw.windows(field.len()).enumerate()
+        .filter_map(|(offset, window)| (window == field).then_some(offset));
+    let offset = locations.next().ok_or("mutation field missing")?;
+    if locations.next().is_some() {
+        return Err("mutation field has ambiguous location".into());
+    }
+    Ok(offset)
 }
 
 fn action_witness(action: &pczt::Action, anchor: orchard::Anchor, restricted: bool) -> Result<Value> {
@@ -416,10 +537,13 @@ fn note_commitment(gd: [u8; 32], pkd: [u8; 32], value: u64, rho: [u8; 32], psi: 
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let dir = args.next().ok_or("usage: orchard_action_witness NEW_OUTPUT_DIR")?;
-    if args.next().is_some() {
-        return Err("usage: orchard_action_witness NEW_OUTPUT_DIR".into());
-    }
+    let usage = "usage: orchard_action_witness NEW_OUTPUT_DIR [--retained NU63_CORPUS]";
+    let dir = args.next().ok_or(usage)?;
+    let retained = match args.next() {
+        None => None,
+        Some(flag) if flag == "--retained" => Some(args.next().filter(|_| args.next().is_none()).ok_or(usage)?),
+        Some(_) => return Err(usage.into()),
+    };
     let dir = Path::new(&dir);
     let mut output = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -430,5 +554,10 @@ fn main() -> Result<()> {
     output.create(dir)?;
     let pk = ProvingKey::build(OrchardCircuitVersion::PostNu6_3);
     Fixture::OrchardV5.generate(dir, &pk)?;
-    Fixture::IronwoodV6.generate(dir, &pk)
+    Fixture::IronwoodV6.generate(dir, &pk)?;
+    Fixture::IronwoodOutputOnly.generate(dir, &pk)?;
+    if let Some(corpus) = retained {
+        retained_controls(Path::new(&corpus), dir, &pk.verifying_key())?;
+    }
+    Ok(())
 }
