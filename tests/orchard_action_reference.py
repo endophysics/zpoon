@@ -390,5 +390,33 @@ class EvidenceInventoryControls(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, diagnostic):
                 self.repair_gap(rows)
 
+    def test_report_separates_and_rechecks_retained_inputs(self):
+        from observations import identity
+        from orchard_action_evidence import _publish
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            output = root / "mixed"
+            output.mkdir()
+            raw, script = root / "historical-input.raw", root / "reference.py"
+            stdout, stderr = output / "reference.stdout.log", output / "reference.stderr.log"
+            for path, data in ((raw, b"historical bytes"), (script, b"reference source"),
+                               (stdout, b"reference controls passed"), (stderr, b"")):
+                path.write_bytes(data)
+            control = {"script": identity(script), "stdout": identity(stdout), "stderr": identity(stderr)}
+            inputs = [identity(raw)]
+            artifacts = _publish(output, {"original-authorization": 1}, {}, [], inputs, control)
+            self.assertEqual({Path(item["path"]) for item in artifacts},
+                             {stdout, stderr, output / "orchard-action-evidence.json"})
+            report = json.loads((output / "orchard-action-evidence.json").read_bytes())
+            self.assertEqual(report["authorities"]["inputs"], [*inputs, identity(script)])
+            for path in (raw, script):
+                original = path.read_bytes()
+                path.write_bytes(original[:-1] + b"!")
+                with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "changed during qualification"):
+                    _publish(output, {"original-authorization": 1}, {}, [], inputs, control)
+                path.write_bytes(original)
+
+
 if __name__ == "__main__":
     unittest.main()

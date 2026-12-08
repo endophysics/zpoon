@@ -84,6 +84,7 @@ _CONTROL_TESTS = frozenset({
     "test_unconsumed_foreign_action_plan_is_rejected",
     "test_selected_negative_requires_same_object_observation", "test_row_key_and_shape_substitution",
     "test_repair_gap_with_paged_snapshots", "test_repair_gap_refuses_interposed_state_changes",
+    "test_report_separates_and_rechecks_retained_inputs",
 })
 
 
@@ -109,18 +110,18 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
     _strict_equal(_load(profile_path, "Action profile"), stage.profile, "Action profile/setup")
     require(stage.lane == stage.profile["profileId"] == LANE
             and profile["sha256"] == stage.manifest["profileSha256"], "Action evidence requires the retained NU6.3 lane")
-    artifacts = [profile, observation["receipt"], _bound(observation, runtime / "inputs/profile.json", "Action profile copy")]
-    require(artifacts[-1]["sha256"] == profile["sha256"], "Action runtime profile copy differs")
+    inputs = [profile, observation["receipt"], _bound(observation, runtime / "inputs/profile.json", "Action profile copy")]
+    require(inputs[-1]["sha256"] == profile["sha256"], "Action runtime profile copy differs")
     for name, digest in (("manifest.json", NU63_MANIFEST_SHA256), ("prefix.index.jsonl", NU63_INDEX_SHA256),
                          ("controls.index.jsonl", stage.manifest["controlsSha256"])):
         artifact = _bound(observation, stage.corpus / name, "Action corpus")
         require(artifact["sha256"] == digest, f"Action corpus {name} differs from its original pin")
-        artifacts.append(artifact)
+        inputs.append(artifact)
     for name in ("events.jsonl", "input-files.jsonl", "identities.json", "identities-after.json",
                  *(f"frames/{role}.jsonl" for role in ("primary-lean", "primary-modern-primitives")),
                  *(f"logs/{role}.{side}.raw" for role in ("primary-lean", "primary-modern-primitives")
                    for side in ("stdin", "stdout"))):
-        artifacts.append(_bound(observation, runtime / name, "Action historical capture"))
+        inputs.append(_bound(observation, runtime / name, "Action historical capture"))
     runtime_id = _load(runtime / "identities.json", "Action runtime identities")
     _strict_equal(_load(runtime / "identities-after.json", "Action final runtime identities"), runtime_id,
                   "Action source/profile/executable start/end identity")
@@ -135,7 +136,7 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
         require(actual in observation["executables"], f"Action {role} executable was not sealed by the stage")
         _strict_equal({key: actual[key] for key in ("bytes", "sha256")}, runtime_id["binaries"][role],
                       f"Action {role} runtime executable identity")
-        artifacts.append(actual)
+        inputs.append(actual)
         executables[role] = actual
 
     root = profile_path.parent.parent
@@ -154,11 +155,11 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
                 and type(package.get("checksum")) is str, f"Action SDK {name} pin differs")
         sdk[name] = {key: package[key] for key in ("version", "checksum")}
     sdk_artifact = identity(sdk_lock)
-    artifacts.extend((identity(protocol_lock), protocol_artifact, sdk_artifact))
-    return artifacts, {"profile": profile, "protocol": {"revision": _PROTOCOL, "artifact": protocol_artifact},
-                       "zebraRevision": _ZEBRA, "executables": executables, "sdkLock": sdk_artifact, "sdk": sdk,
-                       "stageSourceSha256": observation["sourceSha256"], "contractSha256": observation["contractSha256"],
-                       "toolchains": observation["toolchains"]}
+    inputs.extend((identity(protocol_lock), protocol_artifact, sdk_artifact))
+    return inputs, {"profile": profile, "protocol": {"revision": _PROTOCOL, "artifact": protocol_artifact},
+                    "zebraRevision": _ZEBRA, "executables": executables, "sdkLock": sdk_artifact, "sdk": sdk,
+                    "stageSourceSha256": observation["sourceSha256"], "contractSha256": observation["contractSha256"],
+                    "toolchains": observation["toolchains"]}
 
 
 def _retained_raw(stage: _Stage, entry: Json, label: str, retained: dict[str, Json]) -> tuple[bytes, Json]:
@@ -323,11 +324,27 @@ def _inventory(cases: list[Json]) -> None:
             "Action evidence missing, duplicate, substituted or mislabeled required cases")
 
 
+def _publish(output: Path, families: dict[str, int], authorities: Json, cases: list[Json],
+             inputs: list[Json], control: Json) -> list[Json]:
+    # Historical captures and the test source are sealed inputs, not files
+    # produced under this gate's output directory. Keep both identities.
+    inputs = [*inputs, control["script"]]
+    require(all(identity(Path(item["path"])) == item for item in inputs),
+            "Action source or historical capture changed during qualification")
+    report = output / "orchard-action-evidence.json"
+    with report.open("x", encoding="utf-8") as stream:
+        json.dump({"families": families, "authorities": {**authorities, "inputs": inputs}, "cases": cases,
+                   "referenceScope": "input comparison only, not verifier truth or soundness",
+                   "paddedRowsScope": "independent expectations; private SDK arrays were not observed"}, stream)
+        stream.write("\n")
+    return [control["stdout"], control["stderr"], identity(report)]
+
+
 def run(stage: _Stage, output: Path, profile_path: Path) -> tuple[dict[str, int], list[dict], list[dict]]:
     """Consume only the already-open fresh historical NU6.3 stage."""
     profile_path = profile_path.resolve(strict=True)
     output.mkdir(parents=True, exist_ok=True)
-    artifacts, authorities = _sealed(stage, profile_path)
+    inputs, authorities = _sealed(stage, profile_path)
     profile = profile_path.read_bytes()
     consensus = stage.profile["consensus"]
     from mixed_block_context import _raw
@@ -340,7 +357,7 @@ def run(stage: _Stage, output: Path, profile_path: Path) -> tuple[dict[str, int]
     entries = {**{name: stage.index[height] for height, name in _ORIGINAL_IDS.items()},
                **{item.identifier: controls[item.name] for item in _NEGATIVES}}
     raw_inputs = {name: _retained_raw(stage, entry, name, retained) for name, entry in entries.items()}
-    artifacts.extend(artifact for _, artifact in raw_inputs.values())
+    inputs.extend(artifact for _, artifact in raw_inputs.values())
     captures = _captures(stage, raw_inputs)
     control_states = {f"{name}-{side}" for name in controls for side in ("before", "after")}
     events = tuple((index, row) for index, row in enumerate(_rows(stage.runtime / "events.jsonl"))
@@ -449,18 +466,10 @@ def run(stage: _Stage, output: Path, profile_path: Path) -> tuple[dict[str, int]
                                                   tests=("orchard_action_reference.py",), family=_CONTROLS)
     [test] = tests
     require(_CONTROL_TESTS <= set(test["passedCases"]), "Action evidence is missing a required independent control")
-    artifacts.extend(test[key] for key in ("script", "stdout", "stderr"))
     cases.append({**test, "id": _CONTROL_ID, "receiptLevel": "standalone-reference"})
     _inventory(cases)
     families = {_SOURCE_INVENTORY: len(_SOURCES), _REVISIONS: len({_PRE, _FIXED, _POST}),
                 _AUTHORIZATION: sum(len(case["bundles"]) for case in cases if case["receiptLevel"] == "genuine-native-accepted"),
                 _REJECTIONS: len(_NEGATIVES), **test_counts}
     require(set(families) == FAMILIES and all(value > 0 for value in families.values()), "Action evidence family omitted")
-    report = output / "orchard-action-evidence.json"
-    with report.open("x", encoding="utf-8") as stream:
-        json.dump({"families": families, "authorities": authorities, "cases": cases,
-                   "referenceScope": "input comparison only, not verifier truth or soundness",
-                   "paddedRowsScope": "independent expectations; private SDK arrays were not observed"}, stream)
-        stream.write("\n")
-    artifacts.append(identity(report))
-    return families, cases, artifacts
+    return families, cases, _publish(output, families, authorities, cases, inputs, test)
