@@ -366,6 +366,7 @@ def _redirects(trials, unchanged_trials, output: Path):
         })
 
     stack = ExitStack()
+    stack.enter_context(patch.dict("os.environ", {"ZPOON_QUALIFICATION_JOBS": "1"}))
     stack.enter_context(patch.object(om, "_redpallas", fake_redpallas))
     stack.enter_context(patch.object(om, "_authority", fake_authority))
     stack.enter_context(patch.object(om, "_mutant", fake_mutant))

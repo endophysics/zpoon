@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from itertools import repeat
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,7 @@ from historical_native_mutation import MAINNET_FUNDING_CAP, NATIVE_EXPERIMENTS, 
 from historical_policy import compare_claim_projection
 from observations import canonical_hash, identity, source_closure
 from qualification import QualificationError, require
+from qualification_concurrency import mutation_jobs, ordered_mutation_map
 
 
 TARGETS = {
@@ -374,12 +376,14 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
                   nullifier_reference: Path | None = None, fast_checks: bool = False
                   ) -> tuple[list[dict], list[dict], list[dict], dict, dict | None]:
     require(selected or cases, "no cases or semantic mutations selected")
+    jobs = mutation_jobs()
     work.mkdir()
     commands: list[dict] = []
     programs, baselines, snapshot = {}, {}, {}
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
     frozen.extend(root / "tools" / file for file in (
         "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
+        "qualification_concurrency.py",
         "historical_genesis_mutants.py", "historical_nu7_accounting_mutants.py", "historical_difficulty_mutants.py",
         "historical_ironwood_monetary_mutants.py", "historical_ironwood_nullifier_mutants.py",
     ))
@@ -514,13 +518,16 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         fixed.extend((input_file, stdout, comparison_source["pin"], *comparison_source["files"]))
     require(unchanged(fixed), "reference, input, or baseline identity changed during setup")
     first_difficulty = next((operator.name for operator in selected if operator.name in DIFFICULTY_OMISSIONS), None)
-    results = [experiment(
-        root, work, operator,
+    results = ordered_mutation_map(
+        experiment, repeat(root), repeat(work), selected,
         (checked_proofs[operator.proof] if operator.probe in PROOF_PROBES else
-         witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]),
-        fixed, limits, capsules.get(operator.witness) if operator.probe == "neutral" else None,
-        difficulty_independence_controls if operator.name == first_difficulty else None,
-    ) for operator in selected]
+         witnesses[operator.witness] if operator.probe == "neutral" else baselines[operator.probe]
+         for operator in selected),
+        repeat(fixed), repeat(limits),
+        (capsules.get(operator.witness) if operator.probe == "neutral" else None for operator in selected),
+        (difficulty_independence_controls if operator.name == first_difficulty else None for operator in selected),
+        jobs=jobs,
+    )
     for group, binary in programs.items():
         after = _observe(root, work, "post-campaign-" + group, _argv(root, binary, group, capsules.get(group)),
                          commands, limits)

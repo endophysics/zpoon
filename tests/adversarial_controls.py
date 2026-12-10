@@ -4,7 +4,9 @@ from __future__ import annotations
 import copy
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import repeat
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,7 +21,33 @@ from historical_adversarial import command, settings
 from historical_cases import campaign_requirements, planned_inventory, received, require_inventory, select_cases
 from integrity import read_contract
 import transition_cases
-from qualification import QualificationError
+from qualification import QualificationError, run_process
+from qualification_concurrency import mutation_jobs, ordered_mutation_map
+
+
+_PAIRED_CHILD = """
+from pathlib import Path
+import sys
+import time
+
+work, name = Path(sys.argv[1]), sys.argv[2]
+(work / f"{name}.started").touch()
+other = "second.recorded" if name == "first" else "first.started"
+deadline = time.monotonic() + 5
+while not (work / other).is_file():
+    if time.monotonic() >= deadline:
+        raise SystemExit(f"{name} never saw {other}")
+    time.sleep(0.01)
+print(name)
+"""
+
+
+def _supervised_mutation_probe(work: Path, name: str) -> dict:
+    rows = []
+    run_process(ROOT, work, name, [sys.executable, "-B", "-c", _PAIRED_CHILD, str(work), name],
+                rows, timeout=8, resource_limit=(1024**3, 1))
+    (work / f"{name}.recorded").touch()
+    return rows[0]
 
 
 class AdversarialControls(unittest.TestCase):
@@ -103,6 +131,22 @@ class AdversarialControls(unittest.TestCase):
         with self.assertRaisesRegex(QualificationError, "transition/nullifier-ironwood-lcg-v1"):
             require_inventory(requirements, [replacement if row is missing else row for row in planned],
                               seed=seed, generated=generated)
+
+    def test_parallel_mutations_preserve_receipt_order_and_resource_scope(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-parallel-controls-") as work, \
+                patch.dict(os.environ, {"ZPOON_QUALIFICATION_JOBS": "2"}):
+            rows = ordered_mutation_map(_supervised_mutation_probe, repeat(Path(work)),
+                                        ("first", "second"), jobs=mutation_jobs())
+            self.assertEqual([row["label"] for row in rows], ["first", "second"])
+            for row in rows:
+                self.assertEqual(Path(row["stdout"]["path"]).read_text().strip(), row["label"])
+            if sys.platform == "linux":
+                self.assertEqual(rows[0]["sampledProcesses"], 1)
+
+    def test_bad_mutation_job_setting_is_refused(self):
+        with patch.dict(os.environ, {"ZPOON_QUALIFICATION_JOBS": "0"}), \
+                self.assertRaisesRegex(ValueError, "must be 1 or 2"):
+            mutation_jobs()
 
 
 if __name__ == "__main__":
