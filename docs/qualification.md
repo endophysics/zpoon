@@ -986,6 +986,52 @@ leaf fault rebuilds the mixed pure and staged refinement closure in isolation;
 both routes agree on the wrong leaves and an independently frozen expectation
 rejects them. The original correct-leaf statement is a separate integrity check.
 
+The Action gate independently requires the ten existing single-signature
+negatives to reach authorization refusal in the unmodified prepared native
+adapter. Each negative is projected from its own bytes, and the job binds that
+projection. The proof, binding signature, and unaffected spend signatures are
+checked separately on the same inputs. Require an accepted counterpart,
+acceptance of the unaffected pool on the mixed source, and a healthy retry in
+the same native process. The generated transactions use a retained header and
+coinbase for framing only; this component lane does not prepare or finalize
+blocks in the checked worker. Direct Zebra `Item` results and evidence-row
+omission controls cannot substitute for prepared results. This baseline does not
+test native verifier omission.
+
+The prepared gate retains the native request, response, and diagnostic
+streams, the frame index (including `close`), and the invocation manifest
+under its qualification output. After deleting the private fixture directory,
+the gate reopens those artifacts, replays the original exchanges against the
+independently bound inputs, and checks the same receipt and retry conditions.
+Missing or substituted streams cannot be replaced by a summary. A later
+failure keeps the captures already made but does not qualify the run.
+
+The gate also executes the registered native omission experiment on the frozen
+per-slot fixtures with two narrow operators: `first` omits Action
+spend-signature slot 0 in `BatchValidator::add_bundle`, and `final` omits each
+multi-Action bundle's final spend signature. Frozen valid counterparts,
+single-signature negatives, independently invalid aggregate-proof/V6-anchor
+negatives, and independently invalid binding-signature negatives go to the
+shipping provider and to each disposable mutant over the prepared protocol. The
+test oracle for invalid inputs stays `Reject`: rows are classified from the
+executed rule and observed verdict as omitted-check incorrect acceptance,
+retained-check rejection, proof rejection, binding rejection, or valid positive
+acceptance; the unaffected pool must be accepted with retained authorization
+under every mixed-pool case alongside healthy same-session retries. The
+operator's omitted slot is recorded separately from each input's corrupted
+ordinal. Matrix enforcement requires non-zero proof, binding, positive, and
+multi-Action final-slot classes for every operator; controls preserve the full
+ordered inventory, detect a checker that ignores the targeted binding, and
+refuse relabeled baselines, renamed rejections, missing classes, and swapped
+programs. The applied patch (verified to reconstruct the consumed copy from the
+pinned baseline), pre- and post-build consumed-copy identities, complete
+private-lock graph comparison, cargo overlay, build logs, and failure-safe
+session streams with distinct executed-program identities and observed
+accounting are retained and replayed from disk after private and
+transient-executable cleanup. Stubbed and rehearsed lifecycle checks are
+classified separately as unit tests, never as native evidence. The shipping
+dependency and release paths stay untouched.
+
 The mixed receipt's top-level `executions` counts semantic-family hits, not
 distinct commands. `executionAccounting` separately records logical case
 rows, direct probe/native/test/mutation commands, and submitted versus observed

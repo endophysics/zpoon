@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 from observations import canonical_hash, identity, sha256
-from qualification import ProcessDeadline, ProcessResourceLimit, run_process
+from qualification import ProcessDeadline, ProcessResourceLimit, require, run_process
 
 
 class InvalidMutation(ValueError):
@@ -140,6 +140,72 @@ def isolated_rust(root: Path, output: Path, edits: tuple[Edit, ...], receipt: di
     finally:
         if rust_inventory(root, source_roots) != original or rust_inventory(candidate, source_roots) != changed:
             raise InvalidMutation("baseline or mutant native source changed after sealing the edit")
+
+
+def _cargo_inventory(source: Path) -> dict[str, str]:
+    """Hash one vendored dependency folder; registry metadata never participates."""
+    if source.is_symlink() or not source.is_dir():
+        raise InvalidMutation(f"dependency source is missing or symlinked: {source}")
+    inventory: dict[str, str] = {}
+    for base, directories, files in os.walk(source, followlinks=False):
+        directories[:] = sorted(set(directories) - RUST_IGNORED_NAMES)
+        for name in sorted(files):
+            path = Path(base) / name
+            key = path.relative_to(source).as_posix()
+            if path.is_symlink():
+                raise InvalidMutation(f"dependency source may not contain a symlink: {path}")
+            if path.is_file():
+                inventory[key] = sha256(path)
+            else:
+                raise InvalidMutation(f"dependency source contains an unsupported input: {path}")
+    require(inventory, f"dependency source is empty: {source}")
+    return inventory
+
+
+@contextmanager
+def isolated_dependency(output: Path, registry: Path, crate: str, version: str, edits: tuple[Edit, ...],
+                        receipt: dict):
+    """Copy the pinned, resolved dependency source once and patch only that copy."""
+    layout = registry / "src" / "*" / f"{crate}-{version}"
+    matches = sorted(registry.glob(layout.relative_to(registry).as_posix()))
+    if len(matches) != 1:
+        raise InvalidMutation(f"dependency source is unresolved or ambiguous: {layout} ({len(matches)} matches)")
+    output.mkdir(parents=True, exist_ok=True)
+    candidate = output / "dependency-source"
+    if candidate.exists():
+        raise InvalidMutation("dependency mutation output already contains a candidate source")
+    shutil.copytree(matches[0], candidate, symlinks=False, ignore=RUST_IGNORES)
+    original = _cargo_inventory(candidate)
+    selected = {}
+    for edit in edits:
+        path = candidate / edit.path
+        if not path.is_file():
+            raise InvalidMutation(f"mutation path is not a dependency file: {edit.path}")
+        before, current = selected.get(edit.path, (None, None))
+        if before is None:
+            before = current = path.read_text()
+        selected[edit.path] = before, apply_rust_edit(current, edit)
+    for path, (_, text) in selected.items():
+        (candidate / path).write_text(text)
+    changed = _cargo_inventory(candidate)
+    if {path for path in changed if changed[path] != original[path]} != set(selected):
+        raise InvalidMutation("declared dependency paths did not all change")
+    patch = output / "dependency.patch"
+    patch.write_text("".join(
+        line for path, (before, after) in selected.items()
+        for line in difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(True),
+                                         f"a/[registry:{crate}-{version}]/{path}", f"b/[registry:{crate}-{version}]/{path}")
+    ))
+    checkout = matches[0].relative_to(registry).as_posix()
+    receipt.update(baselineDependencySha256=canonical_hash(original), mutantDependencySha256=canonical_hash(changed),
+                   patch=identity(patch), resolvedDependency=checkout,
+                   changes=[{"path": path, "before": original[path], "after": changed[path]} for path in sorted(selected)])
+    try:
+        yield candidate
+    finally:
+        if _cargo_inventory(matches[0]) != original or _cargo_inventory(candidate) != changed:
+            raise InvalidMutation("dependency source changed during the isolated experiment")
+        shutil.rmtree(candidate)
 
 
 def lean_inventory(root: Path) -> dict[str, str]:

@@ -19,7 +19,7 @@ from typing import Any, Iterable
 from historical_mixed_block_commitments import TARGET, compare_native
 from historical_mutation import Edit, build_lean, isolated_lean
 from historical_nu7_evidence import _nsm_coefficient, _source_halving
-from mixed_block_context import (ContextEvidence, IDS as CONTEXT_IDS, _assert_continuation_session,
+from mixed_block_context import (ContextEvidence, IDS as CONTEXT_IDS, _Stage, _assert_continuation_session,
                                  _invocation, _open_stage, _probe, _raw, _snapshot_frames)
 from mixed_block_reference import evaluate, expected_trace
 from monetary_cases import model_deferred_recurrence
@@ -106,6 +106,7 @@ class CrossPoolMixedEvidence:
     cases: list[Json]
     artifacts: list[Json]
     launches: list[Json]
+    action_stage: _Stage
 
 
 def _strict(actual: object, expected: object, label: str) -> None:
@@ -1499,4 +1500,4 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
     artifacts.extend(contextual_artifacts)
     require(set(families) == FAMILIES and all(value > 0 for value in families.values()),
             "cross-pool mixed evidence omitted a mandatory family")
-    return CrossPoolMixedEvidence(families, cases, artifacts, launches)
+    return CrossPoolMixedEvidence(families, cases, artifacts, launches, stage)

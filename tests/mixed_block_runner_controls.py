@@ -77,7 +77,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
                        "kind": "association", "code": f"{algorithm}-{code}", "trace": trace[:at + 1]}
 
     @classmethod
-    def campaign(cls, output, *, record=False, originals=None, wrong_ordinal=False, tests_ran=None):
+    def campaign(cls, output, *, record=False, originals=None, wrong_ordinal=False, tests_ran=None, omit_prepared=False, omit_omission=False):
         staged_process = gate.run_process
         executable = Path(sys.executable)
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
@@ -121,7 +121,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
         def tests(*_args, family, **_kwargs):
             if tests_ran is not None:
                 tests_ran.append(family)
-            return {family: 1}, [{"label": "unittest-stand-in", "executions": 1}], []
+            return {family: 1}, [{"label": family + "-stand-in", "executions": 1}], []
 
         context = SimpleNamespace(cases=[{"id": label} for label in sorted(gate.CONTEXT_CASES)],
                                   families={"mixed-block-policy": 1, "mixed-block-admission": 1,
@@ -134,6 +134,12 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
                      for label in sorted(gate.MUTATION_CASES - {mixed_block_common_mode.ID, orchard_action_mutation.ID})]
+        prepared = gate.action_prepared.FAMILIES
+        if omit_prepared:
+            prepared = prepared - {gate.action_prepared.FAMILY}
+        omission_families = gate.action_omission.FAMILIES
+        if omit_omission:
+            omission_families = omission_families - {gate.action_omission.FAMILY}
         with ExitStack() as stack:
             for module, name, value in ((gate, "run_process", process), (gate, "source_closure", lambda _: "runner-control"),
                                         (gate, "run_unittest_controls", tests), (mixed_block_context, "contexts", lambda *_: context),
@@ -143,6 +149,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                         (gate, "_action_component_evidence", lambda *_: (
                                             dict.fromkeys((gate.ACTION_DEPENDENCIES, gate.ACTION_PROOF_MODELS,
                                                 gate.ACTION_GENERATION, gate.ACTION_SPEND_SLOTS, gate.ACTION_SLOT_CONTROLS,
+                                                *prepared, *omission_families,
                                                 *gate.action_relation.FAMILIES, gate.action_relation.MUTATION_ID), 1),
                                             [{"id": "stand-in-action-components"}], [])),
                                         (gate.action_wiring, "run_clause", lambda *_: (
@@ -169,7 +176,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             [{"id": "stand-in-arithmetic"}], [])),
                                         (cross_pool_mixed_evidence, "run", lambda *_: SimpleNamespace(
                                             families=dict.fromkeys(gate.POOL_MIXED_FAMILIES, 1),
-                                            cases=[{"id": "stand-in-route"}], artifacts=[], launches=[])),
+                                            cases=[{"id": "stand-in-route"}], artifacts=[], launches=[], action_stage=None)),
                                         (fixtures, "cases", lambda: originals if originals is not None else cls.originals),
                                         (fixtures, "native_overlap_cases", lambda _: cls.native)):
                 stack.enter_context(patch.object(module, name, value))
@@ -323,6 +330,16 @@ class MixedBlockRunnerControls(unittest.TestCase):
                  self.assertRaisesRegex(QualificationError, diagnostic):
                 self.campaign(Path(work), tests_ran=tests_ran)
             self.assertEqual(tests_ran, ["mixed-block-omission-controls"])
+
+    def test_direct_slot_evidence_cannot_cover_a_missing_prepared_family(self):
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(
+                QualificationError, "mandatory mixed-block families missing"):
+            self.campaign(Path(work), omit_prepared=True)
+
+    def test_missing_omission_family_cannot_pass_gate(self):
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(
+                QualificationError, "mandatory mixed-block families missing"):
+            self.campaign(Path(work), omit_omission=True)
 
     def test_runner_rejects_early_site_and_count_preserving_negative_substitutions(self):
         for name, change, reason in (

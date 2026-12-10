@@ -19,6 +19,8 @@ import mixed_block_reference as reference
 from observations import canonical_hash, identity, source_closure
 import orchard_action_balance_mutation as action_balance
 import orchard_action_context as action_context
+import orchard_action_omission as action_omission
+import orchard_action_prepared as action_prepared
 import orchard_action_relation as action_relation
 import orchard_action_wiring_mutation as action_wiring
 from orchard_action_evidence import FAMILIES as ACTION_SOURCE_FAMILIES
@@ -110,7 +112,8 @@ FAMILIES = {
     *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
     ACTION_DEPENDENCIES, ACTION_GENERATION, ACTION_PROOF_MODELS, ACTION_INSTANCE_MUTATION, ACTION_SOURCE_REFUSAL,
     ACTION_SPEND_SLOTS, ACTION_SLOT_CONTROLS, action_relation.MUTATION_ID, action_wiring.CLAUSE_ID,
-    *action_relation.FAMILIES, *action_balance.REQUIRED_FAMILIES, action_balance.OMISSION_ID,
+    *action_prepared.FAMILIES, action_prepared.STREAM_CONTROLS, *action_omission.FAMILIES,
+    action_omission.UNIT_CONTROLS, *action_relation.FAMILIES, *action_balance.REQUIRED_FAMILIES, action_balance.OMISSION_ID,
 }
 
 # Required IDs belong to the consumer independently of the case generator.
@@ -251,7 +254,7 @@ def input_identities(root: Path, assets: Path | None, archives: Path | None) -> 
     if assets is not None:
         paths.extend(assets / "corpora" / era / name for era in ("nu5", "nu6", "nu63", "nu7")
                      for name in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
-        paths.extend(assets / f"corpora/nu63/blocks/{height:010}.raw" for height in (420, 424))
+        paths.extend(assets / f"corpora/nu63/blocks/{height:010}.raw" for height in (420, 422, 424))
     return [identity(path) for path in paths]
 
 
@@ -1000,8 +1003,23 @@ def _require_action_generation(rows: list[dict]) -> None:
                   "known-generation exact case identities and verification stages")
 
 
-def _action_component_evidence(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dict]]:
-    from orchard_action_witness import REQUIRED_OMISSION_CASES, REQUIRED_RETAINED_CASES, run
+def _action_fixture_evidence(root, output, arguments, stage, native, corpus, mutant_root, commands):
+    """Keep the witness only across the direct check, native acquisition and Lean replay."""
+    from orchard_action_witness import run
+
+    with TemporaryDirectory(prefix="known-action-", dir=output) as temp:
+        fixture = Path(temp) / "generated"
+        run_process(root, output, ACTION_GENERATION, [native["path"], str(fixture), "--retained", str(corpus)],
+                    commands, timeout=120)
+        report = run(fixture, corpus)
+        captured = action_prepared.capture(root, output / action_prepared.FAMILY, fixture, report, stage, native,
+                                           arguments.partial_qualification.artifacts)
+        replay = action_relation.run(root, output, fixture, arguments.action_primitives, mutant_root=mutant_root)
+    return report, captured, replay
+
+
+def _action_component_evidence(root: Path, output: Path, arguments, stage) -> tuple[dict, list[dict], list[dict]]:
+    from orchard_action_witness import REQUIRED_OMISSION_CASES, REQUIRED_RETAINED_CASES
 
     commands: list[dict] = []
     _, stdout, _ = run_process(root / "lean", output, ACTION_DEPENDENCIES,
@@ -1015,13 +1033,12 @@ def _action_component_evidence(root: Path, output: Path, arguments) -> tuple[dic
     corpus = Path(arguments.inputs) / "corpora/nu63"
     mutant_root, domain, domain_artifacts = action_wiring.prepare_domain(
         root, output / "mixed-mutations" / action_relation.MUTATION_ID)
-    with TemporaryDirectory(prefix="known-action-", dir=output) as temp:
-        fixture = Path(temp) / "generated"
-        run_process(root, output, ACTION_GENERATION, [native["path"], str(fixture), "--retained", str(corpus)],
-                    commands, timeout=120)
-        report = run(fixture, corpus)
-        replay, replay_cases, replay_artifacts = action_relation.run(
-            root, output, fixture, arguments.action_primitives, mutant_root=mutant_root)
+    report, captured, (replay, replay_cases, replay_artifacts) = _action_fixture_evidence(
+        root, output, arguments, stage, native, corpus, mutant_root, commands)
+    prepared, prepared_cases, prepared_artifacts = action_prepared.validate(captured)
+    profile_path = root / "profiles" / f"{action_prepared.LANE}.json"
+    omission, omission_cases, omission_artifacts = action_omission.run(
+        root, output, captured, stage, profile_path, arguments.partial_qualification.artifacts)
     _require_action_generation(report["cases"])
     _strict_equal([row["case"] for row in report["retainedCases"]], list(REQUIRED_RETAINED_CASES),
                   "retained original per-slot identities")
@@ -1049,11 +1066,12 @@ def _action_component_evidence(root: Path, output: Path, arguments) -> tuple[dic
               "receipt": identity(receipt), "executions": len(report["cases"])},
              {"id": ACTION_SPEND_SLOTS, "cases": slots, "executions": len(slots)},
              {"id": ACTION_SLOT_CONTROLS, "cases": report["omissionControls"],
-              "executions": len(report["omissionControls"])}, *replay_cases]
+              "executions": len(report["omissionControls"])},
+             *prepared_cases, *omission_cases, *replay_cases]
     return {ACTION_DEPENDENCIES: len(ACTION_CONSUMERS), ACTION_PROOF_MODELS: len(ACTION_MODELS),
             ACTION_GENERATION: len(report["cases"]), ACTION_SPEND_SLOTS: len(slots),
-            ACTION_SLOT_CONTROLS: len(report["omissionControls"]), **replay}, cases, [
-                identity(receipt), *domain_artifacts, *replay_artifacts,
+            ACTION_SLOT_CONTROLS: len(report["omissionControls"]), **prepared, **omission, **replay}, cases, [
+                identity(receipt), *prepared_artifacts, *omission_artifacts, *domain_artifacts, *replay_artifacts,
                 *(launch[stream] for launch in commands for stream in ("stdout", "stderr"))]
 
 
@@ -1113,7 +1131,8 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     tests, test_rows, test_artifacts = run_unittest_controls(root, output, gate=GATE,
         tests=("mixed_block_reference_controls.py", "mixed_block_integrity.py", "mixed_block_runner_controls.py",
                "mixed_block_context_regressions.py", "cross_pool_accounting_evidence.py",
-               "orchard_action_context.py", "orchard_action_relation.py"),
+               "orchard_action_context.py", "orchard_action_relation.py",
+               "orchard_action_omission_rehearsal_controls.py"),
         family="mixed-block-omission-controls")
     counts.update(tests)
     completed.extend({"id": row["label"], **row} for row in test_rows)
@@ -1150,10 +1169,20 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     counts.update(mixed_pools.families)
     completed.extend([*pool_cases, dependencies])
     artifacts.extend((*arithmetic_artifacts, *mixed_pools.artifacts, *dependency_artifacts))
-    action_counts, action_cases, action_artifacts = _action_component_evidence(root, output, arguments)
+    action_counts, action_cases, action_artifacts = _action_component_evidence(root, output, arguments, mixed_pools.action_stage)
     counts.update(action_counts)
     completed.extend(action_cases)
     artifacts.extend(action_artifacts)
+    stream_counts, stream_tests, stream_artifacts = run_unittest_controls(root, output, gate=GATE,
+        tests=("orchard_action_prepared.py",), family=action_prepared.STREAM_CONTROLS)
+    counts.update(stream_counts)
+    completed.extend({"id": row["label"], **row} for row in stream_tests)
+    artifacts.extend(stream_artifacts)
+    omission_unit_counts, omission_unit_tests, omission_unit_artifacts = run_unittest_controls(
+        root, output, gate=GATE, tests=("orchard_action_omission.py",), family=action_omission.UNIT_CONTROLS)
+    counts.update(omission_unit_counts)
+    completed.extend({"id": row["label"], **row} for row in omission_unit_tests)
+    artifacts.extend(omission_unit_artifacts)
     clause, clause_artifacts = action_wiring.run_clause(root, output / "mixed-mutations" / action_wiring.CLAUSE_ID)
     balance_counts, balance_cases, balance_artifacts = action_balance.run(root, output / "action-balance-mutations")
     action_balance.validate_families(balance_counts, balance_cases)
@@ -1200,7 +1229,7 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     _dump(execution_log, launches)
     artifacts.append(identity(execution_log))
     partial.execution_accounting = _execution_accounting(
-        counts, completed, launches, [*test_rows, *(row for row in mixed_pools.cases if "testsRun" in row)],
+        counts, completed, launches, [*test_rows, *stream_tests, *(row for row in mixed_pools.cases if "testsRun" in row)],
         mutation_rows, arguments.mixed_native,
         accounting=[*arithmetic_cases, *mixed_pools.cases, dependencies, *action_cases, source_refusal, clause,
                     *balance_cases])

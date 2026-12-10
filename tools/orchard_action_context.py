@@ -8,7 +8,7 @@ and the native signature message separately, not consensus for altered blocks.
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
@@ -205,8 +205,10 @@ def _encoded(row: dict) -> bytes:
 class _Session:
     """Bounded JSONL exchanges and exact wire offsets for the real selected binaries."""
 
-    def __init__(self, process, request, response, label):
+    def __init__(self, process, request, response, label, index):
         self.process, self.request, self.response, self.label = process, request, response, label
+        self.index = index
+        self.sequence = 0
         self.pending = bytearray()
         self.calls = Counter()
         self.replies = Counter()
@@ -227,6 +229,12 @@ class _Session:
             chunk = os.read(self.process.stdout.fileno(), 65536)
             require(chunk, f"{self.label}: EOF in response")
             self.pending.extend(chunk)
+
+    def _index(self, direction: str, offset: int, line: bytes) -> None:
+        if self.index is not None:
+            self.sequence += 1
+            self.index.write(_encoded({"direction": direction, "sequence": self.sequence, "offset": offset,
+                                       "bytes": len(line) - 1, "sha256": sha256(memoryview(line)[:-1]).hexdigest()}))
 
     def call(self, request: dict | bytes) -> tuple[dict | list[dict], dict]:
         if isinstance(request, bytes):
@@ -249,10 +257,12 @@ class _Session:
             except BlockingIOError:
                 continue
             sending = sending[written:]
+        self._index("request", req_at, wire)
         digest = sha256()
         frames = []
         while True:
             line = self._line(deadline)
+            self._index("response", self.response.tell(), line)
             self.response.write(line)
             digest.update(line)
             frame, = records(line)
@@ -272,13 +282,14 @@ class _Session:
 
 
 @contextmanager
-def _session(root: Path, output: Path, label: str, argv: list[str], launches: list[dict], *, env=None):
+def _session(root: Path, output: Path, label: str, argv: list[str], launches: list[dict], *, env=None, index=None):
     paths = {stream: output / f"{label}.{stream}.raw" for stream in ("stdin", "stdout", "stderr")}
-    with (paths["stdin"].open("xb") as request, paths["stdout"].open("xb") as response,
+    with ((index.open("xb") if index is not None else nullcontext()) as frame_index,
+          paths["stdin"].open("xb") as request, paths["stdout"].open("xb") as response,
           paths["stderr"].open("xb") as error,
           subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                            stderr=error, start_new_session=True) as process):
-        session = _Session(process, request, response, label)
+        session = _Session(process, request, response, label, frame_index)
         try:
             yield session
             closed, _ = session.call({**_SCHEMA, "command": "close"})

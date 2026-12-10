@@ -35,7 +35,8 @@ class SessionCapture:
         offsets = dict.fromkeys(self.paths, 0)
         for number, frame in enumerate(self.frames, 1):
             direction = frame["direction"]
-            require(direction in offsets and frame["sequence"] == number and frame["offset"] == offsets[direction]
+            require(direction in offsets and type(frame["sequence"]) is int and frame["sequence"] == number
+                    and type(frame["offset"]) is int and frame["offset"] == offsets[direction]
                     and type(frame["bytes"]) is int and 0 < frame["bytes"] < 64 * 1024**2,
                     "historical capture has a non-contiguous frame")
             offsets[direction] += frame["bytes"] + 1
