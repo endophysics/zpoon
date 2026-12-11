@@ -43,6 +43,15 @@ CONTROLS = ("checked-shielded-omitted-transition", "checked-shielded-compatibili
 CASE_IDS = frozenset(CHECKPOINTS.values()) | {REFUSAL, COVERAGE, *CONTROLS}
 
 
+def _require_fresh_refusal_actions(parent, bundles, label):
+    """Witness at least one new wire-order nullifier in each owning pool."""
+    for pool in POOLS:
+        require(any(bytes.fromhex(action["nullifier"]) not in parent.pools[pool].nullifiers
+                    for bundle in bundles if bundle.observation["pool"] == pool
+                    for action in bundle.observation["actions"]),
+                f"{label}: poison lacks fresh {pool} Actions")
+
+
 def _attempts(stage, source):
     attempts = []
     for height in range(1, max(CHECKPOINTS) + 1):
@@ -290,11 +299,7 @@ def run(root, output, arguments, stage, commands):
                 _assert_trace(row["trace"], label + ".refused-projection")
                 _strict_equal(check_note_trace(row["noteTreeTrace"], reference["block"], label, active=True),
                               sequence, label + ".refused-note-job")
-                for pool in POOLS:
-                    require(any(bytes.fromhex(action["nullifier"])[::-1] not in history.tip.pools[pool].nullifiers
-                                for bundle in actions[height] if bundle.observation["pool"] == pool
-                                for action in bundle.observation["actions"]),
-                            f"{label}: poison lacks fresh {pool} Actions")
+                _require_fresh_refusal_actions(history.tip, actions[height], label)
                 refusal = row
                 checkpoint(REFUSAL, history.tip, row, sequence, {}, attempted_height=height)
             else:

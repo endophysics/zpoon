@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from checked_shielded_history import _require_fresh_refusal_actions
 from qualification import QualificationError
 from mixed_block_context import IDS
 from shielded_history_evidence import compare_compatibility_cut, compare_continuation, compare_cut
@@ -122,6 +123,29 @@ class EvidenceControls(unittest.TestCase):
                 changed = dict(streams, orchard=[(*origin[0][:2], scalar, *origin[0][3:]), origin[1]])
                 with self.assertRaisesRegex(QualificationError, "malformed event coordinates"):
                     compare_cut(cut, snapshot, trees, changed, identity, "control")
+
+    def test_refusal_freshness_uses_owning_wire_nullifiers(self):
+        stored = bytes([1]) + bytes(31)
+        fresh = bytes([2]) + bytes(31)
+        peer_key = bytes([3]) + bytes(31)
+        peer_fresh = bytes([4]) + bytes(31)
+
+        def bundle(pool, *keys):
+            return SimpleNamespace(observation={"pool": pool, "actions": [{"nullifier": key.hex()} for key in keys]})
+
+        for owner, peer in (("orchard", "ironwood"), ("ironwood", "orchard")):
+            parent = SimpleNamespace(pools={
+                owner: SimpleNamespace(nullifiers={stored: stored}),
+                peer: SimpleNamespace(nullifiers={peer_key: peer_key}),
+            })
+            for name, keys in (("fresh beside reused", (stored, fresh)),
+                               ("reversal of stored", (stored[::-1],)),
+                               ("present only in peer", (peer_key,))):
+                with self.subTest(pool=owner, case=name):
+                    _require_fresh_refusal_actions(parent, [bundle(owner, *keys), bundle(peer, peer_fresh)], "poison")
+            with self.subTest(pool=owner, case="reused with absent reversal"):
+                with self.assertRaisesRegex(QualificationError, f"poison lacks fresh {owner} Actions"):
+                    _require_fresh_refusal_actions(parent, [bundle(owner, stored), bundle(peer, peer_fresh)], "poison")
 
     def test_continuation_requires_exact_retry_and_successor_generations(self):
         _, before, _, _ = self.fixture()
