@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from hashlib import blake2b, sha256
 from pathlib import Path
 
-from historical_capture import SessionCapture, records
+from historical_capture import SessionCapture, read_hash_map, records
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import BALANCES, assert_bound_receipts, claim_value, compared
 from mixed_block_reference import _authorization_tree, _parse_old
@@ -64,14 +64,14 @@ def _job_provenance(job: dict) -> dict:
     return {key: job[key] for key in ("height", "blockHash", "parentHash", "rawSha256", "profileSha256", "kind")}
 
 
-def _component(work: Path, snapshot: dict, height: int, name: str, evidence: list[dict]) -> set[str]:
+def _component(work: Path, snapshot: dict, height: int, name: str, evidence: list[dict]) -> dict[str, str]:
     binding = next(row["snapshot"] for row in snapshot["snapshots"] if row["source"] == "candidate")
     fields = {field["component"]: field["sha256"] for field in binding["componentSha256"]}
     path = work / "snapshots/primary" / f"{height:010d}-accepted" / "candidate" / f"{name}.jsonl"
     actual = identity(path)
     require(actual["sha256"] == fields[name], f"H{height}: retained {name} bytes differ from the comparison")
     evidence.append(actual)
-    return set(lines(path))
+    return read_hash_map(lines(path), f"H{height}: {name}")
 
 
 def _transaction_fees(transactions: list[dict], receipts: list[dict]) -> list[int]:
@@ -726,8 +726,10 @@ def qualify_nu63_ledger(work: Path, blocks: dict, comparisons: dict, controls: d
     for pool in ("orchard", "ironwood"):
         before = _component(work, parent, 423, pool + "Nullifiers", evidence)
         after = _component(work, child, 424, pool + "Nullifiers", evidence)
-        added = {action["nullifier"] for action in transfer[pool]["actions"]}
-        require(not before & added and after == before | added, f"H424: wrong {pool} nullifier namespace")
+        added = {action["nullifier"]: action["nullifier"] for action in transfer[pool]["actions"]}
+        require(all(key == value for key, value in before.items())
+                and before.keys().isdisjoint(added) and after == before | added,
+                f"H424: wrong {pool} nullifier namespace or stored value")
     require(isinstance(pool_binding, dict) and pool_binding["name"] == "nu63_action_proof_receipt_binding"
             and pool_binding["actualOriginalReceipts"] is True and pool_binding["acceptedStateUnchangedDuringPoison"] is True
             and pool_binding["consensusNegativeEvidence"] is False and pool_binding["txIndex"] == 1,
