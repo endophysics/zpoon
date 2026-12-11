@@ -409,23 +409,33 @@ def _snapshot(frames: object, label: str, *, pool_effects: bool = False) -> tupl
         expected.update(component for pool, components in _SNAPSHOT_MODERN_COMPONENTS.items()
                         if pool not in inactive for component in components)
         require(set(counts) == expected, f"{label}: snapshot component inventory differs")
+    return {**state, "storedNsmValueBalance": begin["storedNsmValueBalance"]}, _snapshot_pages(
+        counts, frames[1:-1], label)
+
+
+def _snapshot_pages(counts: dict[str, int], frames: list[Json], label: str, *, page_size: int | None = None
+                    ) -> dict[str, list[Any]]:
     pages: dict[str, list[Any]] = {}
     ordinals: dict[str, int] = {}
-    for page in frames[1:-1]:
+    for page in frames:
         require(isinstance(page, dict) and set(page) == {"schemaVersion", "outcome", "component", "ordinal", "entries"}
-                and page.get("schemaVersion") == 2 and page.get("outcome") == "snapshot_page",
+                and type(page.get("schemaVersion")) is int and page["schemaVersion"] == 2
+                and page.get("outcome") == "snapshot_page",
                 f"{label}: non-page frame")
         name, ordinal, values = page["component"], page["ordinal"], page["entries"]
         require(isinstance(name, str) and name in counts and type(ordinal) is int
                 and ordinal == ordinals.get(name, 0) and isinstance(values, list) and values,
                 f"{label}: page order or entries differ")
+        if page_size is not None:
+            require(len(values) == min(page_size, counts[name] - ordinal * page_size),
+                    f"{label}: {name} has a missing or surplus page entry")
         ordinals[name] = ordinal + 1
         pages.setdefault(name, []).extend(values)
     require(set(pages) <= set(counts), f"{label}: uncounted snapshot component")
     entries = {name: pages.get(name, []) for name in counts}
     for name, count in counts.items():
         require(len(entries[name]) == count, f"{label}: {name} snapshot count differs")
-    return {**state, "storedNsmValueBalance": begin["storedNsmValueBalance"]}, entries
+    return entries
 
 
 def _hash32(value: object, label: str) -> str:

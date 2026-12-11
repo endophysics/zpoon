@@ -122,6 +122,7 @@ FAMILIES = {
     "mixed-block-verified-note-installation", "mixed-block-note-comparison-continuations",
     NOTE_PREFLIGHT_FAMILY,
     SHIELDED_HISTORY_FAMILY,
+    "mixed-block-full-checked-shielded-history", "mixed-block-shielded-history-adequacy",
     "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
     *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
     ACTION_DEPENDENCIES, ACTION_GENERATION, ACTION_PROOF_MODELS, ACTION_INSTANCE_MUTATION, ACTION_SOURCE_REFUSAL,
@@ -207,6 +208,16 @@ CONTEXT_CASES = {
     "shielded-history-nu63-h419", "shielded-history-nu63-h420-reset", "shielded-history-nu63-h422",
     "shielded-history-nu63-h424", "shielded-history-nu63-h425-continuation",
     "shielded-history-nu7-h480-reset", "shielded-history-nu7-h481",
+    "checked-shielded-genesis", "checked-shielded-orchard-parent", "checked-shielded-orchard-activation",
+    "checked-shielded-fixed-v5-coinbase", "checked-shielded-multiple-orchard", "checked-shielded-zero-balance",
+    "checked-shielded-ironwood-parent", "checked-shielded-ironwood-activation", "checked-shielded-v5-after-activation",
+    "checked-shielded-live-refusal", "checked-shielded-mixed-replacement", "checked-shielded-live-successor",
+    "checked-shielded-nu7-reset", "checked-shielded-nu7-successor", "checked-shielded-full-route",
+    "checked-shielded-omitted-transition", "checked-shielded-compatibility-substitution",
+    "checked-shielded-fabricated-success", "checked-shielded-foreign-occurrence",
+    "checked-shielded-dormant-case-substitution", "checked-shielded-duplicate-transition",
+    "shielded-history-source-countermodels", "shielded-history-arbitrary-parent-premise",
+    "shielded-history-opaque-append-premise",
 }
 V6_COMPLETIONS = {
     "configured-regtest-nu63-h420-v6-ironwood": ("configured-regtest-nu63", 420, (), ("ironwood",)),
@@ -1051,6 +1062,10 @@ def _execution_accounting(counts: dict, cases: list[dict], launches: list[dict],
     result = {"unit": "semantic-family hits", "semanticFamilyHits": sum(counts.values()), "logicalCaseRows": len(cases),
               "directCommands": {**commands, "total": sum(commands.values())}, "mixedSessionRequests": sessions,
               "recordedHistoryFaultProviderStarts": provider_starts}
+    checked_history = [row["checkedHistory"] for row in launches if row["command"][3:4] == ["--checked-history"]]
+    if checked_history:
+        require(len(checked_history) == 1, "duplicate full checked history actor")
+        result["checkedHistory"] = {"sessions": 1, **checked_history[0]}
     corrective = {row["id"]: row["executionAccounting"] for row in accounting if "executionAccounting" in row}
     if corrective:
         result["correctiveActionEvidence"] = corrective
@@ -1324,5 +1339,5 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
         counts, completed, launches, [*test_rows, *stream_tests, *(row for row in mixed_pools.cases if "testsRun" in row)],
         mutation_rows, arguments.mixed_native,
         accounting=[*arithmetic_cases, *mixed_pools.cases, dependencies, *action_cases, source_refusal, clause,
-                    *balance_cases])
+                    *(row for row in context.cases if "commands" in row), *balance_cases])
     return dict(counts), completed, artifacts

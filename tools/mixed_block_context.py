@@ -617,7 +617,13 @@ def _assert_trace(trace: object, label: str) -> None:
                 require(sha256(message).digest() == actual, f"{label}: SHA reply is not truthful")
 
 def _assert_source_result(reference: Json, observed: Json, invocation: ContextInvocation, label: str) -> None:
-    require(observed.get("request") == invocation.request and observed.get("provider") == "lean-staged"
+    _assert_source_trace(reference, observed, invocation.request, invocation.reference_request,
+                         invocation.header_rule, label)
+
+
+def _assert_source_trace(reference: Json, observed: Json, request: Json, reference_request: Json,
+                         header_rule: str, label: str) -> None:
+    require(observed.get("request") == request and observed.get("provider") == "lean-staged"
             and observed.get("status") == "ok", f"{label}: probe did not accept the exact request")
     _strict_equal(observed.get("block"), reference["block"], f"{label}.block")
     for key in ("span", "headerSpan", "countSpan", "transactionRoot", "authorizationRoot", "legacyTailMutated", "duplicateTxids"):
@@ -626,9 +632,9 @@ def _assert_source_result(reference: Json, observed: Json, invocation: ContextIn
                             for row in reference["occurrences"]]
     _strict_equal(observed.get("occurrences"), expected_occurrences, f"{label}.occurrences")
     _strict_equal(observed.get("combined"),
-                  reference["combinedCommitment"] if invocation.header_rule == "history-and-authorization" else None,
+                  reference["combinedCommitment"] if header_rule == "history-and-authorization" else None,
                   f"{label}.combined")
-    _strict_equal(observed.get("trace"), expected_trace(invocation.reference_request, reference), f"{label}.trace")
+    _strict_equal(observed.get("trace"), expected_trace(reference_request, reference), f"{label}.trace")
     _assert_trace(observed.get("trace"), label)
 
 
@@ -1995,6 +2001,15 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         root, output, arguments, {"nu63": nu63, "nu7": nu7}, v6_continuation_launch)
     cases.extend(shielded_cases)
     artifacts.extend(shielded_artifacts)
+    import checked_shielded_history as checked
+    import shielded_history_adequacy as adequacy
+    checked_cases, checked_artifacts = checked.run(root, output / "checked-shielded-history", arguments, nu7, commands)
+    adequacy_families, adequacy_cases, adequacy_artifacts = adequacy.run(root, output / "shielded-history-adequacy")
+    require(len(adequacy_cases) == len(adequacy.IDS) and {row["id"] for row in adequacy_cases} == set(adequacy.IDS)
+            and adequacy_families == {adequacy.FAMILY: len(adequacy.IDS)},
+            "shielded history adequacy omitted, repeated, or substituted a required case or family")
+    cases.extend((*checked_cases, *adequacy_cases))
+    artifacts.extend((*checked_artifacts, *adequacy_artifacts))
 
 
     all_invocations = (*invocations, *header_controls, *(item[0] for item in admission_controls),
@@ -2011,7 +2026,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     _raw(nu7.corpus, nu7_v4_control.original, f"{nu7_v4_control.identifier} raw recheck")
     require(len({item.identifier for item in all_invocations}) == len(all_invocations),
             "context invocation identity collision")
-    required_cases = set(IDS.values()) | set(NOTE_COMPARISON_CONTROLS) | NOTE_PREFLIGHT_CASES.keys() | SHIELDED_CASES.keys()
+    required_cases = (set(IDS.values()) | set(NOTE_COMPARISON_CONTROLS) | NOTE_PREFLIGHT_CASES.keys()
+                      | SHIELDED_CASES.keys() | checked.CASE_IDS | set(adequacy.IDS))
     require(len(cases) == len({row["id"] for row in cases}) and {row["id"] for row in cases} == required_cases,
             "contextual evidence omitted, duplicated, or substituted a required case")
     families = {
@@ -2034,6 +2050,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         NOTE_PREFLIGHT_FAMILY: len(NOTE_PREFLIGHT_CASES),
         "mixed-block-v5-orchard-admission": 2,
         SHIELDED_FAMILY: len(SHIELDED_CASES),
+        checked.FAMILY: len(checked_cases),
+        **adequacy_families,
     }
     require(all(value > 0 for value in families.values()), "mixed block context omitted a mandatory evidence family")
     return ContextEvidence(families, cases, artifacts, commands)

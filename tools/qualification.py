@@ -77,6 +77,7 @@ MANDATORY_CASES = {
     "shielded_history_evidence.py": {
         "test_complete_pages_source_and_generation", "test_equal_count_stream_must_keep_order_and_occurrence",
         "test_continuation_requires_exact_retry_and_successor_generations",
+        "test_exact_dormant_observation", "test_snapshot_and_coordinates_reject_coercion",
     },
     "note_tree_trace_regressions.py": {
         "test_retained_successes_and_parent_refusal", "test_four_original_poisons",

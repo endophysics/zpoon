@@ -272,6 +272,8 @@ CONTROL_SCRIPTS = {
                  "tools/cross_pool_accounting_evidence.py", "tools/cross_pool_mixed_evidence.py",
                  "tools/shielded_history_reference.py", "tools/shielded_history_evidence.py",
                  "tests/shielded_history_reference.py", "tests/shielded_history_evidence.py",
+                 "tools/checked_shielded_history.py", "tools/shielded_history_adequacy.py",
+                 "lean/Tests/ShieldedHistoryAdequacy.lean",
                  "lean/Zcash/Runtime/Historical/Protocol.lean", "crates/offline-native/src/historical/snapshot.rs",
                  "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
                  "tools/orchard_action_evidence.py", "tools/orchard_action_reference.py",

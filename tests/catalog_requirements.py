@@ -606,6 +606,89 @@ class CatalogRequirements(unittest.TestCase):
         self.mutated_model_rejects(lambda model: model["obligations"].pop(),
                                    "reviewed obligation inventory must exactly enumerate")
 
+    def test_shielded_provenance_exact_catalog_registration(self) -> None:
+        expected = {
+            "operation:validation:shielded-source-history": {
+                "claim:shielded-history:original": ("source_property", ("Zcash.Chain.Historical.ShieldedHistory.SourceHistory", "Zcash.Validation.Historical.MixedBlockProjection.Source"), ()),
+                "claim:shielded-history:inventory": ("source_property", ("Zcash.Chain.Historical.ShieldedHistory.SourceHistory", "Zcash.Chain.Historical.ShieldedHistory.Inventory"), ()),
+                "claim:shielded-history:mixed": ("representation_property", ("Zcash.Chain.Historical.ShieldedHistory.SourceHistory",), ("Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory",)),
+            },
+            "operation:validation:shielded-checked-history": {
+                "claim:shielded-history:tree": ("representation_property", ("Zcash.Chain.Historical.ShieldedHistory.Inventory",), ("Zcash.Validation.Historical.UtxoProvenance.FixedNoteHistory", "Zcash.Validation.Historical.UtxoProvenance.CheckedTree")),
+                "claim:shielded-history:anchor": ("representation_property", ("Zcash.Chain.Historical.ShieldedHistory.registration",), ("Zcash.Validation.Historical.UtxoProvenance.FixedNoteHistory", "Zcash.Validation.Historical.UtxoProvenance.CheckedTree")),
+                "claim:shielded-history:position": ("representation_property", ("Zcash.Chain.Historical.ShieldedHistory.commitments", "Zcash.Validation.Historical.ShieldedEvents.blockEventsFrom"), ("Zcash.Validation.Historical.UtxoProvenance.FixedNoteStep", "Zcash.Validation.Historical.NoteTreeValidation.TreeRepresents")),
+                "claim:shielded-history:mmr": ("representation_property", ("Zcash.Commitments.History.SourceLeaf",), ("Zcash.Validation.Historical.UtxoProvenance.FixedNoteStep", "Zcash.Validation.Historical.CheckedHistory.candidateLeaf")),
+            },
+            "operation:validation:shielded-verified-action": {
+                "claim:shielded-history:verified": ("representation_property", ("Zcash.Validation.Historical.UtxoProvenance.ActionHistoryAt", "Zcash.Validation.Historical.UtxoProvenance.SelectedVerifierMeaning"), ("Zcash.Validation.Historical.ActionAuthorization.AcceptedUse", "Zcash.Validation.Historical.UtxoProvenance.FixedNoteStep")),
+            },
+            "operation:validation:shielded-action-contribution": {
+                "claim:shielded-history:contribution": ("representation_property", ("Zcash.Pools.Orchard.Statement.ActionRelation", "Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction"), ("Zcash.Validation.Historical.UtxoProvenance.FixedNoteStep", "Zcash.Validation.Historical.PoolEffects.sourceContributions")),
+            },
+            "operation:validation:shielded-publication": {
+                "claim:shielded-history:publication": ("executable_property", (), ("Zcash.Runtime.Historical.History.publish", "Zcash.Validation.Historical.UtxoProvenance.FixedNoteHistory")),
+            },
+        }
+        obligation = "obligation:validation:shielded-history-provenance"
+        definitions = {
+            "operation:validation:shielded-source-history": "Zcash.Validation.Historical.ShieldedInventory.Exact",
+            "operation:validation:shielded-checked-history": "Zcash.Validation.Historical.NoteTreeValidation.TreeRepresents",
+            "operation:validation:shielded-verified-action": "Zcash.Validation.Historical.MixedBlockProjection.Source",
+            "operation:validation:shielded-action-contribution": "Zcash.Pools.Orchard.Statement.ActionRelation",
+            "operation:validation:shielded-publication": "Zcash.Validation.Historical.ShieldedInventory.Exact",
+        }
+        def check(model):
+            operations = [row for row in model["operations"] if row["rule"] == "rule:validation:shielded-state-provenance"]
+            self.assertEqual(len(operations), len(expected))
+            self.assertEqual({row["id"] for row in operations}, set(expected))
+            for operation in operations:
+                self.assertEqual(operation["definition"], {"kind": "lean", "declaration": definitions[operation["id"]]})
+                self.assertCountEqual(operation["claims"], expected[operation["id"]])
+                self.assertTrue(any(item["obligation"] == obligation for item in operation["provisions"]))
+            roles = [row for row in model["theorem_roles"] if row["operation"] in expected]
+            self.assertEqual(len(roles), sum(map(len, expected.values())))
+            self.assertEqual({(row["operation"], row["claim"]) for row in roles},
+                             {(operation, claim) for operation, claims in expected.items() for claim in claims})
+            for row in roles:
+                role, source, executable = expected[row["operation"]][row["claim"]]
+                self.assertEqual((row["role"], row["direction"]), (role, "none"))
+                self.assertEqual(tuple(row["source_predicates"]), source)
+                self.assertEqual(tuple(row["executable_predicates"]), executable)
+            self.assertEqual(sum(row["id"] == obligation for row in model["obligations"]), 1)
+            self.assertEqual(model["reviewed_obligations"].count(obligation), 1)
+            scenario = next(row for row in model["scenarios"] if row["id"] == "scenario:mixed-v1-v6-block-commitments")
+            for family in ("mixed-block-genuine-shielded-history", "mixed-block-full-checked-shielded-history", "mixed-block-shielded-history-adequacy"):
+                self.assertEqual(scenario["required_families"].count(family), 1)
+
+        model = json.loads((ROOT / "requirements/model.json").read_text(encoding="utf-8"))
+        check(model)
+        import copy
+        mutations = []
+        missing_operation = copy.deepcopy(model)
+        missing_operation["operations"] = [row for row in missing_operation["operations"] if row["id"] != "operation:validation:shielded-source-history"]
+        mutations.append(missing_operation)
+        missing_role = copy.deepcopy(model)
+        missing_role["theorem_roles"] = [row for row in missing_role["theorem_roles"] if row["claim"] != "claim:shielded-history:original"]
+        mutations.append(missing_role)
+        substitute_role = copy.deepcopy(model)
+        next(row for row in substitute_role["theorem_roles"] if row["claim"] == "claim:shielded-history:original")["source_predicates"][1] = "Zcash.Validation.Historical.MixedBlockProjection.Projection"
+        mutations.append(substitute_role)
+        missing_obligation = copy.deepcopy(model)
+        missing_obligation["reviewed_obligations"].remove(obligation)
+        mutations.append(missing_obligation)
+        substitute_obligation = copy.deepcopy(model)
+        reviewed = substitute_obligation["reviewed_obligations"]
+        reviewed[reviewed.index(obligation)] = "obligation:note-tree:fixed-depth-geometry"
+        mutations.append(substitute_obligation)
+        substitute_family = copy.deepcopy(model)
+        families = next(row for row in substitute_family["scenarios"] if row["id"] == "scenario:mixed-v1-v6-block-commitments")["required_families"]
+        families[families.index("mixed-block-full-checked-shielded-history")] = "mixed-block-substitute-history"
+        mutations.append(substitute_family)
+        for mutant in mutations:
+            with self.assertRaises((AssertionError, KeyError)):
+                check(mutant)
+
+
     def test_historical_version_catalog_keeps_pinned_admission_split_and_controls(self) -> None:
         obligations = {row["id"]: row for row in self.catalog["obligations"]}
         expected = {

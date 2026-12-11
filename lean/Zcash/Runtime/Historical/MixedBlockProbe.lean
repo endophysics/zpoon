@@ -658,15 +658,17 @@ private def rawHealthyControl (trace : List Json) (state : State) (request : Req
       scope.prepared.effective == accepted.prepared.effective
 
 
+private def sessionPrepare (sha blake : String) (trace : IO.Ref (List Json)) (state : State)
+    (receivedAt : Nat) (request : Request) : Transport MixedBlockValidation.Prepared := do
+  (← MixedBlockValidation.prepareExactM (shaExchange sha trace) (blakeExchange blake trace)
+    request.job state request.cursor receivedAt) |>.mapError validationFailure |> liftRefusal
+
 private def sessionStep (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
     (trace : IO.Ref (List Json)) (rounds noteRounds : IO.Ref (Array Json)) (state : State)
     (receivedAt : Nat) (receipts : List Zcash.Primitives.Historical.Receipt)
     (request : Request) : Transport MixedBlockValidation.Accepted := do
-  let shaCall := shaExchange sha trace
-  let blakeCall := blakeExchange blake trace
-  let scope ← (← MixedBlockValidation.prepareExactM shaCall blakeCall request.job state request.cursor receivedAt)
-    |>.mapError validationFailure |> liftRefusal
-  finish history notes rounds noteRounds blakeCall request.job scope receipts
+  let scope ← sessionPrepare sha blake trace state receivedAt request
+  finish history notes rounds noteRounds (blakeExchange blake trace) request.job scope receipts
 
 private def sessionRefusal (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
     (equality : List (String × Json)) (refusal : Refusal) : IO Json := do
@@ -804,8 +806,65 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
           ("installed", toJson (!(sameStateFields followupBefore followupAccepted.after)))])
       requireSessionEnd reader
 
+private def readCheckedGenesis (path : System.FilePath) : IO (State × Json) :=
+  IO.FS.withFile path .read fun handle => do
+    let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle handle) Protocol.maxFrameBytes
+    let some line ← ioResult (← reader.readFrame) | throw (IO.userError "missing initialization")
+    let (.ready state none, .single reply) := Protocol.processLine .cold line
+      | throw (IO.userError "expected successful initialization")
+    unless (reply.getObjValAs? String "outcome").toOption == some "initialized" do
+      throw (IO.userError "unexpected initialization reply")
+    requireSessionEnd reader
+    return (state, reply)
+
+/-- Bounded live raw history. Only genesis can enter externally; every other
+state is the publication result of this actor's raw prepare/checked finish. -/
+private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
+    (genesis : System.FilePath) : IO Unit := do
+  let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
+  let output ← IO.getStdout
+  let (initial, reply) ← readCheckedGenesis genesis
+  let mut state := initial
+  writeSessionResponse output (Json.mkObj [
+    ("initialization", reply), ("installed", stateJson state), ("modern", Protocol.modernSnapshot state)])
+  for ordinal in [:1024] do
+    let some line ← ioResult (← reader.readFrame) | return ()
+    let frame ← ioResult (Json.parse line)
+    let object ← ioResult (frame.getObj?)
+    unless object.size == 3 do throw (IO.userError "invalid raw history frame fields")
+    let request ← ioResult (frame.getObjVal? "request")
+    let source ← ioResult ((decode request).mapError fun (_, code) => code)
+    let received ← ioResult (frame.getObjValAs? Nat "receivedAt")
+    unless source.job == ordinal + 1 && source.parentRoot.isNone && received < 2 ^ 64 &&
+        source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
+      throw (IO.userError "raw history requires an exact original block and fresh sequential job")
+    let finalize ← ioResult (frame.getObjVal? "finalize")
+    let receipts ← match Protocol.decodeFinalizeFrame finalize.compress with
+      | .ok receipts => pure receipts
+      | .error (.malformed reason) => throw (IO.userError reason)
+    let before := state
+    let trace ← IO.mkRef []
+    let rounds ← IO.mkRef #[]
+    let noteRounds ← IO.mkRef #[]
+    let preparation ← (sessionPrepare sha blake trace before received source).run
+    let result ← match preparation with
+      | .ok scope => (finish history notes rounds noteRounds (blakeExchange blake trace) source.job scope receipts).run
+      | .error refusal => pure (.error refusal)
+    state := MixedBlockValidation.publishState before result
+    let fields := [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
+      ("before", stateJson before), ("installed", stateJson state), ("modern", Protocol.modernSnapshot state),
+      ("preparedJobs", preparation.toOption.map (fun scope => Protocol.encodeJobs scope.prepared.jobs) |>.getD .null),
+      ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
+      ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
+    let verdict := match result with
+      | .ok accepted => [("status", toJson "ok")] ++ resultFields accepted.commitments accepted.checked.combined
+      | .error refusal => [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
+          ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))]
+    writeSessionResponse output (Json.mkObj (fields ++ verdict))
+  requireSessionEnd reader
+
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | --checked-history INITIALIZE --note-tree NATIVE]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -815,6 +874,13 @@ def run (args : List String) : IO UInt32 := do
     let history ← History.Backend.create blake
     try
       match options with
+      | ["--checked-history", genesis, "--note-tree", notePath] =>
+          let notes ← NoteTree.Backend.create notePath
+          try
+            serveCheckedHistory sha blake history notes genesis
+            return 0
+          finally
+            notes.stop
       | [prefixPath, received] =>
           serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, none, false⟩)
       | [prefixPath, received, "--without-history"] =>

@@ -346,11 +346,20 @@ it does not discharge the Truthful primitive premise.
 ### Mixed V1–V6 block commitments
 
 The bounded suite runs this gate after the current configured NU5, NU6,
-NU6.3 and NU7 lanes. It uses their original payloads and genuine receipts,
-restores the parent through the checked worker, and compares complete states
-in the declared completion cases. An earlier pass cannot qualify a new
-source identity. Production Zebra supplies the complete typed projection and
-final roots; the independent reference supplies intermediate messages.
+NU6.3 and NU7 lanes. Supplied-parent probes restore their prefix through the
+compatibility worker (checked MMR with native note-tree receipts). Their raw
+candidate and live continuation comparisons do not run that earlier prefix
+through raw mixed preparation. The compatibility history comparisons also
+omit dormant pool fields.
+
+The full checked history case requires one live NU7-prefix actor from
+initialization, raw mixed preparation and checked note/MMR installation at
+every positive height, and exact readback of both pools even while dormant.
+It reuses the bounded corpus's genuine associated authorization receipts,
+not the compatibility worker's installed states. The independent history
+reference shares native compression. Neither case authenticates public
+ancestry or gives an unconditional cryptographic verification theorem.
+An earlier pass cannot qualify a new source identity.
 
 To build just the comparison tools:
 

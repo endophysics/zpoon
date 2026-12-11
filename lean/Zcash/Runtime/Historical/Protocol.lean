@@ -652,6 +652,8 @@ private def jobJson (value : Job) : Json := Json.mkObj (([
   (if value.orchardFrontier.isEmpty then [] else [("orchardFrontier", Json.str (hexOfBytes value.orchardFrontier))]) ++
   (if value.ironwoodFrontier.isEmpty then [] else [("ironwoodFrontier", Json.str (hexOfBytes value.ironwoodFrontier))]))
 
+def encodeJobs (jobs : List Job) : Json := .arr (jobs.toArray.map jobJson)
+
 private def nativeCodeJson : NativeCode → String
   | .ok => "ok" | .equihash => "equihash" | .proofOfWork => "proof_of_work" | .merkle => "merkle" | .mutated => "mutated"
   | .script => "script" | .joinSplitSignature => "joinsplit_signature" | .phgr => "phgr" | .sproutGroth16 => "sprout_groth16"
@@ -696,7 +698,7 @@ private def unsupportedName : Unsupported → String
 private def responseJson (response : WorkerResponse) (historyStage : Option Json) : Json :=
   match response with
   | .initialized height blockHash => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "initialized"), ("height", height), ("blockHash", hashText blockHash)]
-  | .prepared jobs => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "prepared"), ("jobs", .arr (jobs.toArray.map jobJson))]
+  | .prepared jobs => Json.mkObj [("schemaVersion", workerSchemaVersion), ("outcome", "prepared"), ("jobs", encodeJobs jobs)]
   | .accepted height blockHash => Json.mkObj ([
       ("schemaVersion", toJson workerSchemaVersion), ("outcome", .str "accepted"),
       ("height", toJson height), ("blockHash", .str (hashText blockHash))] ++
@@ -780,6 +782,29 @@ private def indexedPage (offset count : Nat) (entry : Nat → Option Json) : Arr
 
 private def hashEntryJson (entry : Hash32 × Hash32) : Json :=
   Json.mkObj [("key", hashText entry.1), ("value", hashText entry.2)]
+
+/-- Read both modern pools from one immutable state, even while dormant.
+This probe view does not change the historical worker snapshot protocol. -/
+def modernSnapshot (state : State) : Json := Id.run do
+  let poolJson := fun (pool : NotePoolState) => Json.mkObj [
+    ("active", toJson pool.active), ("root", toJson (hashText pool.current.root)),
+    ("frontier", toJson (hexOfBytes pool.current.frontier)), ("leafCount", toJson pool.current.leafCount),
+    ("valueBalance", toJson pool.valueBalance)]
+  let maps : List (SnapshotComponent × HashSet) := [
+    (.orchardAnchors, state.orchard.anchors), (.orchardNullifiers, state.orchard.nullifiers),
+    (.ironwoodAnchors, state.ironwood.anchors), (.ironwoodNullifiers, state.ironwood.nullifiers)]
+  let mut pages := #[]
+  for (component, table) in maps do
+    for ordinal in [:(table.size + snapshotPageEntries - 1) / snapshotPageEntries] do
+      let entries := indexedPage (ordinal * snapshotPageEntries) table.size fun index =>
+        table.entryAtIdx? index |>.map hashEntryJson
+      pages := pages.push (snapshotPage (componentName component) ordinal entries)
+  return Json.mkObj [
+    ("schemaVersion", toJson workerSchemaVersion), ("height", toJson state.height),
+    ("tip", toJson (hashText state.tip)), ("profileSha256", toJson state.profile.profileSha256),
+    ("pools", Json.mkObj [("orchard", poolJson state.orchard), ("ironwood", poolJson state.ironwood)]),
+    ("counts", Json.mkObj (maps.map fun (component, table) => (componentName component, toJson table.size))),
+    ("pages", .arr pages)]
 
 private def componentEntries (state : State) (component : SnapshotComponent) (offset : Nat) : Array Json :=
   match component with
