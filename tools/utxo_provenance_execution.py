@@ -10,6 +10,10 @@ import runpy
 import sys
 
 from historical_capture import SessionCapture, records, require
+from historical_mixed_block_commitments import check_note_trace, note_tree_args
+from historical_note_tree_reference import decode_frontier
+from mixed_block_context import _assert_note_installation
+from mixed_block_reference import evaluate
 from observations import fresh_pass, identity, source_closure
 from utxo_provenance_evidence import (CASE_FIELDS, EXEC_SCOPE, GENUINE_CASES, KEYED_SCOPE, REJECTIONS, Corpus,
     _check_projection, check_current_projection, check_snapshot, expected_epoch, reconcile_genuine_prefix,
@@ -266,7 +270,8 @@ def _state(state: dict, corpus: Corpus, height: int, label: str) -> None:
 def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict], *, uses: list[dict] = (),
              digests: dict | None = None) -> dict:
     require(len(observations) == len(plan), "computed route omitted or duplicated a planned occurrence")
-    before, jobs = None, set()
+    before, jobs, last_note_job = None, set(), 0
+    note_parent = {}
     accepted, snapshots, snapshot_frames, refusals, consumers = [], {}, {}, {}, {}
     consumer_ids = []
     for step, response in zip(plan, observations, strict=True):
@@ -279,6 +284,44 @@ def _observe(corpus: Corpus, plan: list[_Step], observations: list[dict], *, use
         require(job is None or job not in jobs, label + ": repeated history job")
         if job is not None:
             jobs.add(job)
+        if step.height and (step.rejection is None or step.rejection["stage"] == "finalize"):
+            block_identity = {"hash": step.block.block_hash, "parentHash": step.block.parent_hash,
+                              "rawSha256": step.block.raw_sha256}
+            note_job = check_note_trace(response.get("noteTreeTrace"), block_identity, label,
+                active=step.rejection is None and step.height >= corpus.activations["nu5"])
+            require_exact(response["noteTreesBefore"], note_parent, label + "/retained note trees")
+            if step.rejection is None and note_job is not None:
+                receipts = step.request["finalize"]["receipts"]
+                note_after = response["noteTreesAfter"]
+                expected = {}
+                for pool, kind, era in (("orchard", 12, "nu5"), ("ironwood", 16, "nu6_3")):
+                    activation = corpus.activations.get(era)
+                    if activation is None or step.height < activation:
+                        continue
+                    matches = [row for row in receipts if row["job"]["kind"] == kind]
+                    require(len(matches) == 1, label + f": missing {pool} append receipt")
+                    receipt = matches[0]
+                    frontier = receipt[pool + "Frontier"]
+                    count, _ = decode_frontier(bytes.fromhex(frontier))
+                    expected.update({pool + "Root": receipt[pool + "Root"],
+                                     pool + "Frontier": frontier, pool + "LeafCount": count})
+                require_exact(note_after, expected, label + "/installed note trees versus redundant receipts")
+                raw = step.block.raw
+                original = evaluate({"id": label, "job": 1, "sourceHex": raw.hex(), "start": 0,
+                                     "limit": len(raw), "parentHistoryRoot": None})["block"]
+                require_exact({key: original[key] for key in block_identity}, block_identity,
+                              label + "/original note candidate")
+                _assert_note_installation(original, receipts, note_parent, note_after,
+                                          response["noteTreeTrace"], label)
+                note_parent = note_after
+            else:
+                require_exact(response["noteTreesAfter"], note_parent, label + "/unchanged note trees")
+            if note_job is not None:
+                require(note_job > last_note_job, label + ": reused or misordered note-tree job")
+                last_note_job = note_job
+        else:
+            require(not {"noteTreeTrace", "noteTreesBefore", "noteTreesAfter"}.intersection(response),
+                    label + ": structural response claimed note-tree finalization")
         if step.rejection is not None:
             require_exact(response["outcome"], "rejected", label)
             require_exact(response["after"], before, label + "/noninstallation")
@@ -372,7 +415,7 @@ def _case_evidence(case_id: str, prior: dict, projection: dict, snapshots: dict,
 
 
 def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: dict, *, source: str, contract: str,
-            observations: list[dict] | None = None) -> tuple[dict, list, list]:
+            note_tree_backend: Path, observations: list[dict] | None = None) -> tuple[dict, list, list]:
     from qualification import run_process
     import utxo_provenance_keyed_controls as keyed
     import utxo_provenance_reset as reset
@@ -391,6 +434,8 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: 
     command = [str(probe.resolve(strict=True)), sys.executable, str(root / PROVIDER)]
     binary = identity(Path(command[0]), executable=True)
     provider = identity(root / PROVIDER)
+    note_args = note_tree_args(note_tree_backend)
+    note_backend = identity(Path(note_args[-1]), executable=True)
     env = {**os.environ, "LEAN_ABORT_ON_PANIC": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     cases, artifacts = [], []
 
@@ -400,7 +445,11 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: 
             for row in requests:
                 stream.write(_wire(row))
         process = []
-        _, stdout, _ = run_process(root, output, label, command, process, stdin=wire, timeout=60, env=env)
+        finalizing = any(row["kind"] == "block" for row in requests)
+        argv = command + note_args if finalizing else command
+        _, stdout, _ = run_process(root, output, label, argv, process, stdin=wire, timeout=60, env=env)
+        if finalizing:
+            process[0]["noteTreeBackend"] = note_backend
         if counted:
             cases.extend(process)
         else:
@@ -470,11 +519,13 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: 
     keyed_result = keyed.run_controls(corpus, plan, launch)
     require_exact(tuple(row["id"] for row in keyed_result["cases"]), keyed.CASE_IDS, "keyed snapshot control identities")
     cases[-1].update(executions=len(keyed_result["cases"]), **keyed_result)
-    mutation, mutation_artifacts = reset.run_reset(root, output, probe, root / PROVIDER, corpus, plan)
+    mutation, mutation_artifacts = reset.run_reset(root, output, probe, root / PROVIDER, corpus, plan,
+                                                  note_tree_backend=note_tree_backend)
     cases.append(mutation)
     artifacts.extend(mutation_artifacts)
     prepared_families, prepared_cases, prepared_artifacts = structural.run(root, output, probe, case_data,
-        lambda label, requests: launch(label, requests, counted=False), signing_fixture)
+        lambda label, requests: launch(label, requests, counted=False), signing_fixture,
+        finalizing_args=command[1:] + note_args)
     cases.extend(prepared_cases)
     artifacts.extend(prepared_artifacts)
 
@@ -488,11 +539,13 @@ def collect(root: Path, output: Path, probe: Path, runtimes: dict, obligations: 
     report_path.write_bytes(_wire(report))
     freeze = output / "pinned-native-inputs.json"
     freeze.write_bytes(_wire({"source": source, "contract": contract, "probe": binary, "provider": provider,
+                              "noteTreeBackend": note_backend,
                               "nativeCaptures": inputs, "nativeObservations": observations,
                               "nativeScope": "current production tracked-key lookups" if observations is not None
                                              else "retained production tracked-key lookups (not a current native gate)"}))
     require(source_closure(root) == source and identity(Path(command[0]), executable=True) == binary
             and identity(root / PROVIDER) == provider and captured() == inputs
+            and identity(Path(note_args[-1]), executable=True) == note_backend
             and all(identity(Path(item["path"])) == item for item in observations or []),
             "source, probe or native capture changed during qualification")
     artifacts.extend((identity(report_path), identity(freeze)))
@@ -511,4 +564,4 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
     runtimes, observations = _current_authority(arguments.native_observation, source=source, contract=contract,
                                                  toolchains=json.loads(arguments.toolchains))
     return collect(root, output, arguments.utxo_mixed_probe, runtimes, inventory(required), source=source,
-                   contract=contract, observations=observations)
+                   contract=contract, note_tree_backend=arguments.note_tree_backend, observations=observations)

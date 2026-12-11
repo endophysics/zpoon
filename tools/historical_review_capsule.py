@@ -6,7 +6,8 @@ import argparse
 from difflib import unified_diff
 from hashlib import sha256 as hash_bytes
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
 import subprocess
 import sys
 
@@ -1792,6 +1793,170 @@ def verify_zip229(root: Path, expected: str) -> None:
             "ZIP229 capsule is not bound to the targeted artifacts and retained inputs")
 
 
+NOTE_TREE_MUTATION_CASES = ("carry-child-order", "strict-capacity", "opaque-append-truth",
+                            "coupled-uncommitted", "dropped-disabled-outputs")
+
+
+def _note_tree_section(targeted: Path):
+    """Resolve the receipt's runtime names, never its original absolute paths."""
+    from historical_note_tree_qualification import FAMILIES, GATE
+    from note_tree_wire_controls import FAULTS
+
+    path = targeted / "receipt.json"
+    receipt = strict_json(path.read_bytes(), path)
+    require(receipt["schemaVersion"] == 1 and receipt["gate"] == GATE and receipt["status"] == "passed"
+            and receipt["failure"] is None and set(receipt["families"]) == FAMILIES
+            and all(type(count) is int and count > 0 for count in receipt["families"].values())
+            and receipt["executions"] == sum(receipt["families"].values()),
+            "note-tree capsule requires a passing component receipt")
+    records_ = receipt["artifacts"]
+    binding, = [row for row in records_ if PurePosixPath(row["path"]).name == "bindings.json"]
+    origin = PurePosixPath(binding["path"]).parent
+    require(origin.is_absolute() and ".." not in origin.parts, "invalid note-tree runtime origin")
+
+    def relative(row):
+        path = PurePosixPath(row["path"])
+        require(path.is_relative_to(origin) and ".." not in path.parts and path.as_posix() == row["path"],
+                "note-tree witness outside its recorded runtime")
+        name = path.relative_to(origin).as_posix()
+        require(name not in (".", "receipt.json", "manifest.json") and type(row["bytes"]) is int
+                and row["bytes"] >= 0 and _hex(row["sha256"], name), "invalid note-tree witness descriptor")
+        return name
+
+    files = {relative(row): _identity_fields(row) for row in records_}
+    require(len(files) == len(records_), "duplicate note-tree witness descriptor")
+    required = {
+        "bindings.json", "model.stdin.jsonl", "model.stdout.log", "production-observations.jsonl",
+        "native-lean.stdin.jsonl", "native-lean.stdout.log", "original-occurrences.stdin.jsonl",
+        "original-occurrences.expected.jsonl", "original-occurrences.stdout.log", "wire-requests.jsonl",
+        "wire-launches.json", "opaque-append-truth/original-consumer.stdout.log",
+        "opaque-append-truth/mutant-consumer.stdout.log",
+        *(f"{name}/mutation.json" for name in NOTE_TREE_MUTATION_CASES),
+        *(f"wire-{fault}{suffix}" for fault in FAULTS for suffix in (".jsonl", ".stdout.log", ".stderr.log")),
+    }
+    require(required <= files.keys(), f"missing required note-tree witnesses: {sorted(required - files.keys())}")
+    detail = {}
+    for name in ("bindings.json", "wire-launches.json"):
+        path = targeted / name
+        require(path.is_file() and not path.is_symlink() and _file(path) == files[name],
+                f"note-tree witness differs: {name}")
+        detail[name] = strict_json(path.read_bytes(), path)
+    for row in _zip229_identities([receipt["cases"], *detail.values()]):
+        if PurePosixPath(row["path"]).is_relative_to(origin):
+            name, expected = relative(row), _identity_fields(row)
+            require(files.setdefault(name, expected) == expected, f"conflicting note-tree witness: {name}")
+    binding = detail["bindings.json"]
+    context = {key: _hex(binding[key], key) for key in ("sourceSha256", "contractSha256")}
+    return receipt, files, context
+
+
+def export_note_tree(targeted: Path, output: Path, expected_receipt: str) -> str:
+    """Keep the original receipt and every recorded runtime witness byte-for-byte."""
+    require(sha256(targeted / "receipt.json") == _hex(expected_receipt, "selected component receipt"),
+            "selected note-tree receipt digest differs")
+    receipt, files, context = _note_tree_section(targeted)
+    files["receipt.json"] = _file(targeted / "receipt.json")
+    require(files["receipt.json"]["sha256"] == expected_receipt, "note-tree receipt changed during export")
+    output.mkdir(parents=True, exist_ok=False)
+    for name, expected in files.items():
+        source = targeted / name
+        require(source.is_file() and source.resolve() == targeted.resolve() / name,
+                f"missing or nonregular note-tree witness: {name}")
+        dest = output / "component" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as incoming, dest.open("xb") as saved:
+            copyfileobj(incoming, saved)
+        require(_file(dest) == expected, f"note-tree witness differs: {name}")
+    _put(output, "manifest.json", {"schemaVersion": 1, "gate": receipt["gate"], **context,
+                                  "files": {f"component/{name}": expected for name, expected in files.items()}})
+    return sha256(output / "manifest.json")
+
+
+def _replay_note_tree(targeted: Path, receipt: dict) -> None:
+    from historical_note_tree_qualification import (check_native_inventory, check_native_lean, check_trace, compact,
+                                                     load_row, model_expectation, native_lean_cases)
+    from historical_note_tree_reference import EMPTY_ROOT, NativeCase, decode_frontier, small_cases
+    import note_tree_occurrence_controls
+    import note_tree_wire_controls as wire
+
+    def rows(name):
+        with (targeted / name).open(encoding="utf-8") as stream:
+            yield from map(load_row, stream)
+
+    count = 0
+    for case, request, observed in zip(small_cases(), rows("model.stdin.jsonl"), rows("model.stdout.log"), strict=True):
+        require(compact(request) == compact({"depth": case.depth, "batches": case.batches}) and
+                compact(observed) == compact(model_expectation(case)), f"restored bounded partition {count} differs")
+        count += 1
+    require(count == receipt["families"]["note-tree-bounded-partitions"], "restored bounded partition count differs")
+
+    native = [NativeCase(**row) for row in rows("production-observations.jsonl")]
+    check_native_inventory(native)
+    requests = list(rows("native-lean.stdin.jsonl"))
+    # These are the recorded native parent-only observations supplied to
+    # Lean, not fresh calls. Anchor known roots to the independent cases
+    # and derive each usable count by decoding the exact frontier bytes.
+    roots = {"00": EMPTY_ROOT} | {row.actual["frontier"]: row.actual["root"] for row in native
+                                  if "frontier" in row.actual}
+    parents = {}
+    for request in requests:
+        frontier = request["parentFrontier"]
+        if frontier in parents:
+            continue
+        try:
+            leaves, _ = decode_frontier(bytes.fromhex(frontier))
+        except ValueError:
+            parents[frontier] = {"root": EMPTY_ROOT, "count": 0}
+        else:
+            root = _hex(request["parentRoot"], "restored native parent root")
+            require(frontier not in roots or root == roots[frontier], "restored native parent root differs")
+            parents[frontier] = {"root": root, "count": leaves}
+    planned = list(native_lean_cases(native, parents.__getitem__))
+    require(compact(requests) == compact([item[0] for item in planned]), "restored Lean supplied cases differ")
+    by_id = {row["id"]: row for row in receipt["cases"]}
+    require(len(by_id) == len(receipt["cases"]), "duplicate note-tree case identity")
+    for name in NOTE_TREE_MUTATION_CASES:
+        path = targeted / name / "mutation.json"
+        require(strict_json(path.read_bytes(), path) == by_id[name],
+                f"restored mutation witness differs from the original case: {name}")
+    for case in check_native_lean(planned, targeted / "native-lean.stdout.log"):
+        require(case == by_id[case["id"]], "restored Lean comparison is not bound to its case")
+    for (_, request, want), actual_request, expected, actual in zip(
+            note_tree_occurrence_controls.cases(), rows("original-occurrences.stdin.jsonl"),
+            rows("original-occurrences.expected.jsonl"), rows("original-occurrences.stdout.log"), strict=True):
+        require(compact(request) == compact(actual_request) and compact(want) == compact(expected) == compact(actual),
+                "restored original-occurrence witness differs")
+
+    request, retry = rows("wire-requests.jsonl")
+    require(compact(request) == compact(retry) == compact(wire.REQUEST),
+            "restored wire retry uses a different candidate")
+    for fault in wire.FAULTS:
+        poisoned, healthy = rows(f"wire-{fault}.stdout.log")
+        outcome = wire.verify_exchange(fault, request, poisoned, healthy, list(rows(f"wire-{fault}.jsonl")),
+                                       wire.EXPECTED, check_trace)
+        require(by_id[f"wire/{fault}"]["outcome"] == outcome, f"restored wire outcome differs: {fault}")
+
+
+def verify_note_tree(root: Path, expected: str) -> None:
+    manifest_path = root / "manifest.json"
+    require(sha256(manifest_path) == _hex(expected, "selected note-tree manifest"),
+            "note-tree capsule manifest digest differs")
+    manifest = _json(manifest_path)
+    entries = list(root.rglob("*"))
+    require(all(not entry.is_symlink() and (entry.is_dir() or entry.is_file()) for entry in entries),
+            "note-tree capsule contains a nonregular entry")
+    actual = {path.relative_to(root).as_posix(): _file(path)
+              for path in entries if path.is_file() and path != manifest_path}
+    require(actual == manifest["files"], "note-tree capsule has missing, substituted, or surplus witness bytes")
+    targeted = root / "component"
+    receipt, files, context = _note_tree_section(targeted)
+    files["receipt.json"] = _file(targeted / "receipt.json")
+    require(manifest == {"schemaVersion": 1, "gate": receipt["gate"], **context,
+                         "files": {f"component/{name}": row for name, row in files.items()}},
+            "note-tree capsule witness layout disagrees with the original receipt")
+    _replay_note_tree(targeted, receipt)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1816,6 +1981,13 @@ def main() -> int:
     zip229_inspect = sub.add_parser("verify-zip229")
     zip229_inspect.add_argument("capsule", type=Path)
     zip229_inspect.add_argument("--expected-manifest-sha256", required=True)
+    note_produce = sub.add_parser("export-note-tree")
+    note_produce.add_argument("targeted", type=Path)
+    note_produce.add_argument("capsule", type=Path)
+    note_produce.add_argument("--expected-receipt-sha256", required=True)
+    note_inspect = sub.add_parser("verify-note-tree")
+    note_inspect.add_argument("capsule", type=Path)
+    note_inspect.add_argument("--expected-manifest-sha256", required=True)
     args = parser.parse_args()
     try:
         if args.command == "export":
@@ -1832,6 +2004,13 @@ def main() -> int:
             digest = export_zip229(args.targeted, args.inputs, args.capsule)
             verify_zip229(args.capsule, digest)
             print(f"portable capsule manifest SHA-256: {digest}")
+        elif args.command == "export-note-tree":
+            digest = export_note_tree(args.targeted, args.capsule, args.expected_receipt_sha256)
+            verify_note_tree(args.capsule, digest)
+            print(f"portable note-tree capsule manifest SHA-256: {digest}")
+        elif args.command == "verify-note-tree":
+            verify_note_tree(args.capsule, args.expected_manifest_sha256)
+            print("Note-tree component witness capsule verified (no new native execution)")
         else:
             verify_zip229(args.capsule, args.expected_manifest_sha256)
             print("ZIP229 targeted witness capsule verified")

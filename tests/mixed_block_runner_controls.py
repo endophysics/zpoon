@@ -83,6 +83,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
         args = dict(zip(("mixed_probe", "sha_backend", "blake_backend"), COMPILED or (executable,) * 3))
         args.update(mixed_native=executable, pool_accounting_source=executable, pool_accounting_probe=executable,
                     action_witness=executable, action_primitives=executable, action_context_generator=executable,
+                    note_tree_backend=executable,
                     inputs=None, partial_qualification=PartialQualification())
         args.update({f"{era}_observation": executable for era in ("nu5", "nu6", "nu63", "nu7")})
 
@@ -130,6 +131,9 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             "mixed-block-v6-continuation-reset-control": 1,
                                             "mixed-block-continuation": 1, "mixed-block-continuation-reset-control": 1,
                                             "mixed-block-received-at": 1, "mixed-block-v5-orchard-admission": 2,
+                                            "mixed-block-verified-note-installation": 4,
+                                            "mixed-block-note-comparison-continuations": 2,
+                                            gate.NOTE_PREFLIGHT_FAMILY: len(gate.NOTE_PREFLIGHT_CASES),
                                             "mixed-block-history-receipts": 2, "mixed-block-history-stream-recovery": 3},
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}
@@ -391,23 +395,29 @@ class MixedBlockRunnerControls(unittest.TestCase):
             for altered, reason in (([case for case in all_cases if "nu7" not in case["id"]], "NU7 completion"),
                                     (all_cases, "missing or duplicate genuine execution")):
                 with self.assertRaisesRegex(QualificationError, reason):
-                    gate._require_v6_contexts(output, altered, [], command, executable)
+                    gate._require_v6_contexts(output, altered, [], command, executable, executable)
             stdout = output / f"{label}.stdout.log"
             stdout.write_text(json.dumps(header_probe) + "\n")
-            launch = {"label": label, "command": command + ["prefix", "2", "finalize"],
+            note_args = ["--note-tree", str(executable)]
+            launch = {"label": label, "command": command + ["prefix", "2", "finalize", *note_args],
+                      "noteTreeBackend": identity(executable, executable=True),
                       "exitCode": 0, "timedOut": False, "stdout": identity(stdout)}
             with self.assertRaisesRegex(QualificationError, "actual invocation did not install"):
-                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable, executable)
             launch["command"] = command + ["prefix", "2"]
             with self.assertRaisesRegex(QualificationError, "wrong genuine execution scope"):
-                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
-            launch["command"] = [str(output / "unselected-worker"), *command[1:], "prefix", "2", "finalize"]
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable, executable)
+            launch["command"] = [str(output / "unselected-worker"), *command[1:], "prefix", "2", "finalize", *note_args]
             with self.assertRaisesRegex(QualificationError, "wrong genuine execution scope or executable"):
-                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
-            launch["command"] = command + ["prefix", "2", "finalize"]
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable, executable)
+            launch["command"] = command + ["prefix", "2", "finalize", *note_args]
+            launch["command"][-1] = str(output / "unselected-note-provider")
+            with self.assertRaisesRegex(QualificationError, "wrong note-tree backend binding"):
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable, executable)
+            launch["command"][-1] = str(executable)
             stdout.write_text(json.dumps(header_probe) + " \n")
             with self.assertRaisesRegex(QualificationError, "genuine stdout identity changed"):
-                gate._require_v6_contexts(output, all_cases, [launch], command, executable)
+                gate._require_v6_contexts(output, all_cases, [launch], command, executable, executable)
 
     def test_exact_sha256d_inventory_rejects_the_executed_single_sha_role(self):
         with tempfile.TemporaryDirectory() as work:

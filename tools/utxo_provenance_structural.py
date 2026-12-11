@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import shutil
-import sys
 
 from historical_capture import records, require
 from historical_mutation import Edit, build_lean, isolated_lean, run_bounded
@@ -199,7 +198,8 @@ def _relations(rows: list, label: str) -> None:
         require_exact(base[position]["digest"] == changed[position]["digest"], use == "transparent-acp", label + "/" + use)
 
 
-def run(root: Path, output: Path, probe: Path, case_data: dict, launch, signing_fixture) -> tuple[dict, list, list]:
+def run(root: Path, output: Path, probe: Path, case_data: dict, launch, signing_fixture, *,
+        finalizing_args: list[str]) -> tuple[dict, list, list]:
     """Replay installed original prefixes; compare positive and consumer-local mutant endpoints."""
     cases, artifacts, runs = [], [], []
     sapling, sapling_deposit, source = _sapling_source(case_data["v6-history-consumer"][0])
@@ -254,8 +254,7 @@ def run(root: Path, output: Path, probe: Path, case_data: dict, launch, signing_
             wire = work / f"{case_id}.requests.jsonl"
             wire.write_bytes(b"".join(map(_wire, requests)))
             _, stdout, _ = run_bounded(mutant, work, case_id,
-                ["env", "LEAN_ABORT_ON_PANIC=1", "PYTHONDONTWRITEBYTECODE=1", str(binary.resolve()), sys.executable,
-                 str((root / "tools/utxo_provenance_primitives.py").resolve())],
+                ["env", "LEAN_ABORT_ON_PANIC=1", "PYTHONDONTWRITEBYTECODE=1", str(binary.resolve()), *finalizing_args],
                 commands, seconds=60, memory_mib=4096, stdin=wire)
             stderr = work / f"{case_id}.stderr.log"
             require(not stderr.read_bytes(), case_id + ": wrong-index mutant emitted diagnostics")

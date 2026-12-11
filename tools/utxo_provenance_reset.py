@@ -15,15 +15,15 @@ FAMILY = "utxo-active-reset-behavioral-kill"
 CASE_ID = "nu5-active-reset-erases-installed-inventory"
 HEIGHT = 30
 EDIT = Edit("Zcash/Validation/Historical/MixedBlockValidationExec.lean", "def finishM ",
-    "pure (installed.mapError historyFailure |>.map (fun after => ⟨checked, receipts, completed, after⟩))",
-    """pure (installed.mapError historyFailure |>.map (fun after =>
-            let before := scope.prepared.before
-            let changed := before.history.isSome && before.history.map (·.branchId) != after.history.map (·.branchId)
-            let after := if changed then { after with utxos := ∅ } else after
-            ⟨checked, receipts, completed, after⟩))""")
+    "    pure (⟨checked, receipts, completed, after⟩ : Accepted)",
+    """    let before := scope.prepared.before
+    let changed := before.history.isSome && before.history.map (·.branchId) != after.history.map (·.branchId)
+    let after := if changed then { after with utxos := ∅ } else after
+    pure (⟨checked, receipts, completed, after⟩ : Accepted)""")
 
 
-def run_reset(root: Path, output: Path, probe: Path, provider: Path, corpus: Corpus, steps: list) -> tuple[dict, list]:
+def run_reset(root: Path, output: Path, probe: Path, provider: Path, corpus: Corpus, steps: list, *,
+              note_tree_backend: Path) -> tuple[dict, list]:
     """A kill must reach the same installed H30, and change only its live inventory."""
     work = output / CASE_ID
     work.mkdir()
@@ -42,8 +42,9 @@ def run_reset(root: Path, output: Path, probe: Path, provider: Path, corpus: Cor
         for step in prefix:
             stream.write(json.dumps(step.request | {"snapshot": step.height in (HEIGHT - 1, HEIGHT)}, sort_keys=True) + "\n")
     receipt, commands = {"id": CASE_ID, "sourceExpectation": identity(expect_path), "requests": identity(request),
-                         "baselineExecutable": identity(probe, executable=True)}, []
-    backend = [sys.executable, str(provider)]
+                         "baselineExecutable": identity(probe, executable=True),
+                         "noteTreeBackend": identity(note_tree_backend, executable=True)}, []
+    backend = [sys.executable, str(provider), "--note-tree", str(note_tree_backend.resolve(strict=True))]
     _, good, _ = run_bounded(root / "lean", work, "healthy", [str(probe), *backend], commands,
                              seconds=15, memory_mib=4096, stdin=request)
     baseline = records(good.read_bytes())
@@ -77,8 +78,9 @@ def run_reset(root: Path, output: Path, probe: Path, provider: Path, corpus: Cor
             receipt["mismatch"] = str(error)
         else:
             raise ValueError(CASE_ID + ": mutant satisfied the unchanged installed inventory")
-    require(identity(request) == receipt["requests"] and identity(expect_path) == receipt["sourceExpectation"],
-            CASE_ID + ": frozen request or expectation changed")
+    require(identity(request) == receipt["requests"] and identity(expect_path) == receipt["sourceExpectation"]
+            and identity(note_tree_backend, executable=True) == receipt["noteTreeBackend"],
+            CASE_ID + ": frozen request, expectation or note-tree backend changed")
     receipt.update(executions=1, outcome="behavioral-kill", installedHeight=HEIGHT, expectedLive=len(after["inventory"]),
                    actualLive=0, retainedAcrossReset=retained, commands=commands)
     path = work / "receipt.json"

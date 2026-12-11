@@ -115,13 +115,11 @@ def install (prepared : Prepared) (completed : Completion)
     (acceptPrepared prepared installation).mapError .rejected
   else .error .receiptDisagreement
 
-/-- Bind the receipt fold and both history phases to the same candidate. A
-source-bound header consumer can require its computed combined value before
-either history phase, without supplying pool roots or folding receipts again. -/
-def planFinalization (prepared : Prepared) (receipts : List Receipt) (requiredCombined : Option Hash32) :
-    Except Error (Completion × Plan (Plan (Except Error State))) := do
-  let selected ← selectWindows prepared
-  let completed ← readCompletion prepared receipts
+/-- The retained-parent commitment and both MMR phases consume the same
+completion. The raw mixed route supplies its already compared note trees;
+the projected compatibility route supplies the native receipt fold. -/
+def planCompleted (prepared : Prepared) (selected : Selection) (completed : Completion)
+    (requiredCombined : Option Hash32) : Except Error (Plan (Plan (Except Error State))) := do
   require (requiredCombined.all fun expected => completed.blockCommitment == some expected) .combinedReceipt
   require (expectedCommitment prepared completed.sapling.root completed.blockCommitment)
     (match prepared.effective.headerRoot, prepared.before.history with
@@ -132,11 +130,18 @@ def planFinalization (prepared : Prepared) (receipts : List Receipt) (requiredCo
     | reason => .rejected reason
   let old ← retainedPlan prepared.before selected.retained
   let candidate ← candidateLeaf prepared completed selected.next
-  pure (completed, do
+  pure (do
     let retained ← old
     pure (do
       let built ← nextPlan (prepared.before.height + 1) retained candidate
       pure (install prepared completed built)))
+
+def planFinalization (prepared : Prepared) (receipts : List Receipt) (requiredCombined : Option Hash32) :
+    Except Error (Completion × Plan (Plan (Except Error State))) := do
+  let selected ← selectWindows prepared
+  let completed ← readCompletion prepared receipts
+  let parent ← planCompleted prepared selected completed requiredCombined
+  pure (completed, parent)
 
 /-- Reconstruct the retained cache under its own branch before starting the
 candidate phase. The ordinary worker has no separate computed header value. -/

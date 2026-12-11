@@ -9,6 +9,7 @@ from historical_mixed_block_commitments import (
     H424, HISTORY_DISAGREEMENT, HISTORY_SHAPE, HISTORY_STREAMS,
     RAW_V5_REFUSALS, RECEIVED_TOO_EARLY, REVIEW_CONTEXTS,
     _context_frames, _read_frames, _strict_equal, _strict_load,
+    require_note_tree_launch,
 )
 import mixed_block_reference as reference
 from observations import canonical_hash, identity
@@ -27,13 +28,16 @@ def _bound_file(info: dict, path: Path, label: str, *, executable: bool = False)
 
 
 def _trial(output: Path, label: str, launches: list[dict], command: list[str], extra_args: int, frames: int,
-           *, root: Path | None = None) -> tuple[list[dict], dict]:
+           *, root: Path | None = None, note_tree_backend: Path | None = None) -> tuple[list[dict], dict]:
     matches = [row for row in launches if row.get("label") == label]
     require(len(matches) == 1, f"{label}: missing or duplicate review execution")
     launch, = matches
     args = launch.get("command")
-    require(isinstance(args, list) and len(args) == 3 + extra_args and args[:2] == command[:2],
+    width = 3 + extra_args + (2 if note_tree_backend is not None else 0)
+    require(isinstance(args, list) and len(args) == width and args[:2] == command[:2],
             f"{label}: wrong review executable or scope")
+    if note_tree_backend is not None:
+        require_note_tree_launch(launch, note_tree_backend, label)
     if root is None:
         require(args[2] == command[2], f"{label}: wrong review BLAKE backend")
     else:
@@ -76,7 +80,7 @@ def _refused(observed: dict, reason: tuple[str, str], before: dict, scope: str, 
     if scope == "completion":
         _strict_equal(observed.get("beforeSnapshot"), before["beforeSnapshot"], f"{label}.beforeSnapshot")
     else:
-        require("historyTrace" not in observed and "beforeSnapshot" not in observed,
+        require(not {"historyTrace", "noteTreeTrace", "beforeSnapshot"} & observed.keys(),
                 f"{label}: header-only refusal claimed an installation path")
 
 
@@ -136,8 +140,9 @@ def _rebound_rounds(original: dict, job: int) -> list[dict]:
              "replies": [{**reply, "job": job} for reply in step["replies"]]} for step in original["historyTrace"]]
 
 
-def _native_failure(output: Path, label: str, launches: list[dict], command: list[str], original: dict, launch: dict) -> None:
-    (observed,), call = _trial(output, label, launches, command, 3, 1)
+def _native_failure(output: Path, label: str, launches: list[dict], command: list[str], original: dict, launch: dict,
+                    note_tree_backend: Path) -> None:
+    (observed,), call = _trial(output, label, launches, command, 3, 1, note_tree_backend=note_tree_backend)
     require(observed["request"]["id"] == label, f"{label}: wrong native history request")
     _same_source(original["request"], observed["request"], label)
     _prefix_equals(call["command"][3], launch["command"][3], label)
@@ -145,8 +150,8 @@ def _native_failure(output: Path, label: str, launches: list[dict], command: lis
     shape = label == HISTORY_SHAPE
     _refused(observed, ("history", "native-history-shape" if shape else "receipt-disagreement"), original, "completion", label)
     field = "branchId" if shape else "root"
-    good = _read_frames(Path(launch["command"][-1]), label + ".original-receipts")
-    poisoned = _read_frames(Path(call["command"][-1]), label + ".poisoned-receipts")
+    good = _read_frames(Path(launch["command"][5]), label + ".original-receipts")
+    poisoned = _read_frames(Path(call["command"][5]), label + ".poisoned-receipts")
     require(len(good) == len(poisoned) == 1 and good[0].get("command") == "finalize", f"{label}: missing finalize frame")
     only = [idx for idx, row in enumerate(good[0]["receipts"]) if row["job"]["kind"] == 9]
     require(len(only) == 1, f"{label}: redundant native history receipt not uniquely present")
@@ -162,17 +167,19 @@ def _native_failure(output: Path, label: str, launches: list[dict], command: lis
     _source_reference(observed, reached_header=True)
     expected_history = [] if shape else _rebound_rounds(original, observed["request"]["job"])
     _strict_equal(observed.get("historyTrace"), expected_history, f"{label}.history-comparison-phase")
+    _strict_equal(observed.get("noteTreeTrace"), original["noteTreeTrace"], f"{label}.note-tree-comparison-phase")
 
 
 def _stream_failure(root: Path, output: Path, label: str, launches: list[dict], command: list[str],
-                     original: dict, launch: dict, successor: dict) -> None:
-    (refused, healthy, following), call = _trial(output, label, launches, command, 7, 3, root=root)
+                     original: dict, launch: dict, successor: dict, note_tree_backend: Path) -> None:
+    (refused, healthy, following), call = _trial(output, label, launches, command, 7, 3, root=root,
+                                                note_tree_backend=note_tree_backend)
     require([row["request"]["id"] for row in (refused, healthy, following)] ==
             [label, f"{label}-healthy", f"{label}-followup"], f"{label}: wrong continuation requests")
     args = call["command"]
     _prefix_equals(args[4], launch["command"][3], label)
     require(args[5] == launch["command"][4] and all(identity(Path(path))["sha256"] ==
-            identity(Path(launch["command"][-1]))["sha256"] for path in args[6:8]),
+            identity(Path(launch["command"][5]))["sha256"] for path in args[6:8]),
             f"{label}: stream witness changed the genuine receipts")
     phase, fault = HISTORY_STREAMS[label]
     _refused(refused, ("association", "blake-echo") if phase == 0 else ("history", "primitive-transport"),
@@ -223,28 +230,31 @@ def _stream_failure(root: Path, output: Path, label: str, launches: list[dict], 
                 f"{label}: persistent state comparison is incomplete")
 
 
-def require_review_contexts(root: Path, output: Path, cases: list[dict], launches: list[dict], command: list[str]) -> None:
+def require_review_contexts(root: Path, output: Path, cases: list[dict], launches: list[dict], command: list[str],
+                            note_tree_backend: Path) -> None:
     require(REVIEW_CONTEXTS <= {row["id"] for row in cases}, "missing mixed critical-review case")
     for label in sorted(REVIEW_CONTEXTS):
         require(sum(row.get("label") == label for row in launches) == 1, f"{label}: missing or duplicate review execution")
-    original, launch = _context_frames(output, H424, launches, command, 3)
-    older, older_launch = _context_frames(output, H422, launches, command, 3)
+    original, launch = _context_frames(output, H424, launches, command, 3, note_tree_backend=note_tree_backend)
+    older, older_launch = _context_frames(output, H422, launches, command, 3, note_tree_backend=note_tree_backend)
     admitted_v5 = _source_reference(older, reached_header=True)
     require(any(occurrence["format"] == "v5" and isinstance(tx.get("orchard"), dict)
                 and tx["orchard"]["actions"] and tx["orchard"]["valueBalance"] >= 0
                 for occurrence, tx in zip(admitted_v5["occurrences"], admitted_v5["block"]["transactions"], strict=True)),
             "H422: missing original admitted nonempty V5 Orchard bundle")
-    (_, _, successor), _ = _trial(output, V6_CONTINUATION, launches, command, 7, 3)
+    (_, _, successor), _ = _trial(output, V6_CONTINUATION, launches, command, 7, 3,
+                                  note_tree_backend=note_tree_backend)
     _admission_refusal(root, output, RECEIVED_TOO_EARLY, launches, command, original, launch)
     for label in RAW_V5_REFUSALS:
         _admission_refusal(root, output, label, launches, command, older, older_launch)
     for label in (HISTORY_SHAPE, HISTORY_DISAGREEMENT):
-        _native_failure(output, label, launches, command, original, launch)
+        _native_failure(output, label, launches, command, original, launch, note_tree_backend)
     for label in HISTORY_STREAMS:
-        _stream_failure(root, output, label, launches, command, original, launch, successor)
+        _stream_failure(root, output, label, launches, command, original, launch, successor, note_tree_backend)
 
 
-def challenge_context_evidence(root: Path, output: Path, cases: list[dict], launches: list[dict], command: list[str]) -> list[dict]:
+def challenge_context_evidence(root: Path, output: Path, cases: list[dict], launches: list[dict], command: list[str],
+                               note_tree_backend: Path) -> list[dict]:
     keyed = {row["label"]: row for row in launches}
     bad = [
         ("mixed-review-missing-timing-launch", RECEIVED_TOO_EARLY, None, "missing or duplicate review execution"),
@@ -264,7 +274,7 @@ def challenge_context_evidence(root: Path, output: Path, cases: list[dict], laun
         if forged is not None:
             altered = [forged if row["label"] == label else row for row in altered]
         try:
-            require_review_contexts(root, output, cases, altered, command)
+            require_review_contexts(root, output, cases, altered, command, note_tree_backend)
         except QualificationError as error:
             require(diagnostic in str(error), f"{identifier} failed at an unrelated evidence check: {error}")
             results.append({"id": identifier, "outcome": "refused", "target": label, "substitution": replacement,
@@ -288,7 +298,7 @@ def challenge_context_evidence(root: Path, output: Path, cases: list[dict], laun
 
 
 def exercise_history_bypass(root: Path, output: Path, command: list[str], mutation: dict, launches: list[dict],
-                            artifacts: list[dict], *, retirement: bool) -> None:
+                            artifacts: list[dict], note_tree_backend: Path, *, retirement: bool) -> None:
     identifier = mutation["id"]
     probe = mutation["probe"]
     binary = Path(probe["path"])
@@ -297,7 +307,7 @@ def exercise_history_bypass(root: Path, output: Path, command: list[str], mutati
     _bound_file(probe, binary, identifier, executable=True)
     label = "mixed-block-v6-history-next-eof" if retirement else HISTORY_DISAGREEMENT
     original, call = _trial(output, label, launches, command, 7 if retirement else 3, 3 if retirement else 1,
-                            root=root if retirement else None)
+                            root=root if retirement else None, note_tree_backend=note_tree_backend)
     argv = [str(binary), *call["command"][1:]]
     query = Path(call["stdin"]["path"])
     ledger = output / f"{identifier}.fault-ledger.jsonl"
@@ -306,6 +316,8 @@ def exercise_history_bypass(root: Path, output: Path, command: list[str], mutati
                                   check=not retirement, env=env)
     observed = _read_frames(Path(stdout), identifier)
     bound = launches[-1]
+    bound["noteTreeBackend"] = call["noteTreeBackend"]
+    require_note_tree_launch(bound, note_tree_backend, identifier)
     require(bound.get("stdin") == call.get("stdin") and not bound["timedOut"], f"{identifier}: mutated a different invocation")
     if retirement:
         require(code != 0 and len(observed) == 2, f"{identifier}: did not stop at the real healthy retry")
@@ -322,7 +334,7 @@ def exercise_history_bypass(root: Path, output: Path, command: list[str], mutati
         artifacts.append(bound["historyProvider"]["ledger"])
     else:
         accepted, = observed
-        genuine, _ = _context_frames(output, H424, launches, command, 3)
+        genuine, _ = _context_frames(output, H424, launches, command, 3, note_tree_backend=note_tree_backend)
         _source_reference(accepted, reached_header=True)
         _same_source(genuine["request"], accepted["request"], identifier)
         require(accepted.get("status") == "ok" and accepted.get("scope") == "completion"
@@ -330,6 +342,7 @@ def exercise_history_bypass(root: Path, output: Path, command: list[str], mutati
         for field in ("block", "beforeSnapshot", "nextSnapshot", "next", "combined", "occurrences"):
             _strict_equal(accepted.get(field), genuine[field], f"{identifier}.installed-{field}")
         _strict_equal(accepted.get("historyTrace"), original[0]["historyTrace"], f"{identifier}.same-computation")
+        _strict_equal(accepted.get("noteTreeTrace"), original[0]["noteTreeTrace"], f"{identifier}.same-note-computation")
     _bound_file(probe, binary, identifier, executable=True)
     artifacts.extend((bound["stdout"], bound["stderr"]))
     mutation.update(outcome="semantic-mismatch", executions=1,

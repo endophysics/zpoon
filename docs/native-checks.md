@@ -351,5 +351,59 @@ To build just the comparison tools:
 (cd lean && lake build mixed_block_commitments_probe)
 cargo build --locked --offline --release -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
 cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
-  --bin mixed-block-zebra-observe
+  --bin mixed-block-zebra-observe --bin historical-canopy-reference
 ```
+
+The raw completion probe needs `--note-tree NATIVE` for checked note
+compression; the qualification command names that provider through
+`--note-tree-backend`. A structural or prepare-only invocation does not
+perform note-tree installation.
+
+### Orchard-protocol note-tree component
+
+The bounded `note-tree-component` uses the locked `historical-canopy-reference`
+binary with its fixture factory disabled. It needs no proving parameters,
+historical adapters, or replay corpus. With the pinned sources and offline
+dependencies provisioned, run:
+
+```sh
+(cd lean && lake build historical_note_tree_component +Tests.NoteTreeDependencies)
+cargo build --locked --offline --release --no-default-features \
+  --manifest-path crates/offline-native/Cargo.toml --bin historical-canopy-reference
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/note-tree" note-tree-component \
+  --note-tree-component lean/.lake/build/bin/historical_note_tree_component \
+  --note-tree-backend "${CARGO_TARGET_DIR:-crates/offline-native/target}/release/historical-canopy-reference"
+```
+
+The observer uses `incrementalmerkletree` 0.9.0, `zcash_primitives` 0.31.0
+and selected production Zebra tree methods. It compares exact SDK
+frontier-v1 bytes, not RPC serialization. The live per-node transport
+uses the native `sinsemilla` 0.2.0 implementation; the bounded
+small-depth model instead tests the tree structure with an order-sensitive
+merge. Component evidence reconstructs the exact parent and output tree
+from the ordered primitive exchanges, including a refused parent prefix
+or the healthy retry after a wire fault. This checks what the execution
+consumed, not whether the native primitive is correct. The component
+does not establish genuine mixed-block acceptance. See
+[the qualification boundary](qualification.md#orchard-and-ironwood-note-trees).
+
+The proof-consumer target is required on a cold project cache. The gate
+executes it before testing whether reintroduced whole-append truth is
+detected; the component executable alone does not build that import closure.
+
+To retain a completed component directory, export its **unchanged** receipt
+and witnesses. Use the receipt digest recorded by the producing run:
+
+```sh
+python3 -B tools/historical_review_capsule.py export-note-tree \
+  "$RUN/note-tree" "$RUN/component-capsule" --expected-receipt-sha256 "$RECEIPT_SHA256"
+python3 -B tools/historical_review_capsule.py verify-note-tree \
+  "$RELOCATED_CAPSULE" --expected-manifest-sha256 "$MANIFEST_SHA256"
+```
+
+The exporter prints the manifest digest to pin separately. The capsule can
+be compressed for transfer. Verification resolves the retained witnesses
+relative to the capsule, checks their hashes, and reconsumes the reference
+comparisons without running Lean or a native provider. Absolute source,
+toolchain, and executable paths in the original receipts are provenance
+only, not restore prerequisites.

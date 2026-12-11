@@ -1102,6 +1102,86 @@ checked MMR and unrelated state, but lose live UTXOs. The gate requires the
 candidate inventory comparison to reject that alteration. An earlier
 rejection, build error, or missing observation is not a behavioral kill.
 
+### Orchard and Ironwood note trees
+
+The [pinned protocol](../atlas/source/zcash-zips-source/protocol/protocol.tex#L4388-L4435)
+defines a depth-32 append-only tree. Count may reach $2^{32}$; the last
+position is $2^{32}-1$. The root is at layer zero, and unfilled leaves are
+node `2`. Both pools use the same
+[Orchard MerkleCRH](../atlas/source/zcash-zips-source/protocol/protocol.tex#L9636-L9655):
+Sinsemilla under `z.cash:Orchard-MerkleCRH` over little-endian bit fields
+of widths 10, 255, and 255, in the order `31 − layer`, left child, right
+child. An exceptional result becomes node `0`, not a transport failure.
+Original `cmx` is a 32-byte little-endian value below the Pallas base modulus.
+[ZIP 258](../atlas/source/zcash-zips-source/zips/zip-0258.md#L151-L204)
+assigns Ironwood its own treestate and history leaf fields.
+
+The mixed raw route reads every V5 Orchard, V6 Orchard, and V6 Ironwood
+commitment in transaction and Action order, including disabled outputs
+and repeated bytes. It checks each policy-selected parent's canonical cache
+and derived count before capacity admission. A consistent full tree with a
+new leaf fails admission; an inconsistent stored count is a local-state error.
+Later, it recomputes the parent root, constructs the corresponding new tree,
+and checks agreement with the redundant native result before installation. The MMR
+leaf uses those same completion roots; the header check still uses
+retained parent history. A history epoch reset does not reset a note tree.
+The [downstream example](../examples/downstream/NoteTrees.lean) connects
+the verified Action's `cmx` to the installed node at that exact site. Both
+paths use the same canonical Pallas field decoder. Verification meaning
+for the owning receipt can be supplied under the residual native contract;
+neither the joint readback nor the tree construction requires whole-append
+truth or Action witness extraction.
+
+The cache format is the locked SDK's `write_frontier_v1`, not a
+transaction-wire rule or Zebra's RPC tree serialization. A malformed local
+cache or a native comparison disagreement is not a consensus verdict.
+Successfully checking local bytes, count and root does not supply the
+parent sequence needed by `finish_preserves_noteTree`. Staged refinement
+requires truthful per-node Sinsemilla replies beyond checked association.
+The ideal scheduler completes a prepared note plan within its proved
+position and round bounds. Successful construction and exact comparison
+additionally require a representing parent, initial-root agreement, and
+agreement of the redundant result with the represented mathematical tree.
+This does not establish process availability or full-block completeness.
+The legacy projected compatibility route retains its original projection
+and native-meaning premises. These results do not prove Action statements,
+canonical membership from an Action circuit path, or note ancestry.
+
+Installed-tree evidence separately checks each pool's ordered compression
+calls against exact original leaves and the decoded parent frontier; equal
+primitive inputs do not erase separate calls.
+
+Run [`note-tree-component`](native-checks.md#orchard-protocol-note-tree-component)
+for bounded comparisons: exhaustive small-depth partitions, protocol
+primitive messages, SDK and selected production Zebra tree observations,
+local-state and full-capacity boundaries, exact codec cases, and original
+V5/V6 occurrences with both pools, disabled outputs, and repeated
+commitments. It also checks reply faults with healthy restart, isolated
+carry, capacity and source mutations, and evidence omission, substitution
+and opaque-premise controls. Count, position, root and frontier bytes are
+compared together. Near-capacity supplied
+frontiers and model-only exceptions are not live-chain events. Shared
+native primitive code is not an independent Sinsemilla implementation.
+This component does not exercise authorized block admission; genuine
+mixed-block co-qualification is separate and cannot be inferred from it.
+
+The mixed-block gate uses fresh configured receipts and original block
+bytes to bind each verified Action's `cmx` to the corresponding installed
+leaf. It reconstructs the parent and next frontiers from bounded
+compression traces, then compares exact snapshots and the MMR. At NU6.3
+activation it substitutes a wrong Ironwood root; after activation it
+substitutes a different canonical frontier of the same count. Both must
+fail before candidate MMR construction, leave the same accepted state in
+the actor, and be followed by a healthy retry whose state is used by the
+next genuine block.
+
+For another pool, establish its node domain and compression first; then
+prove that a finite frontier represents its ordered, padded tree. Bind its
+stored codec, exact original event order, capacity and activation before
+installing any root. Give the pool its own state and reply identities,
+feed only the installed roots to the selected history format, and keep
+primitive truth and prior-sequence provenance separate.
+
 ### Checked cross-pool composition
 
 The [Lean example](../examples/downstream/CrossPoolComposition.lean) checks a

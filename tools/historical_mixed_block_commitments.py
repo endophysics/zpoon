@@ -13,6 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from historical_v5_bytes import _dump, _expect_refusal, _strict_equal, _strict_load
+from historical_note_tree_reference import DEPTH, EMPTY_VECTOR_LE, compression_request, read_node
 from integrity import read_contract
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
@@ -51,7 +52,7 @@ ACTION_CONSUMERS = frozenset({
     *(_OBSERVED + name for name in ("actionAuthorization", "actionComposition", "actionInstalledDeltas")),
     *(_AUTHORIZATION + name for name in ("AcceptedUse.hiddenBalance", "installed_action_deltas",
                                         "buildPlan_sound", "buildPlan_complete", "canonical_verify_jobs",
-                                        "SourcePlan.instanceAt")),
+                                        "SourcePlan.instanceAt", "accepted_use_of_receipt")),
 })
 ACTION_MODELS = frozenset("Tests.OrchardActionStatement." + name for name in (
     "modelPreNu62", "modelFixedPreNu63", "modelPostNu63", "instanceOrderAndArity",
@@ -99,6 +100,7 @@ POOL_CONSUMERS = {
     "Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory.poolHistory",
 }
 POOL_DEPENDENCIES = "cross-pool-consumer-dependencies"
+NOTE_PREFLIGHT_FAMILY = "mixed-block-note-preflight-continuations"
 FAMILIES = {
     "mixed-block-source", "mixed-block-transaction-tree", "mixed-block-authorization-tree", "mixed-block-combined",
     "mixed-block-policy", "mixed-block-admission", "mixed-block-zebra", "mixed-block-transport",
@@ -108,6 +110,8 @@ FAMILIES = {
     "mixed-block-v6-continuation", "mixed-block-v6-continuation-reset-control",
     "mixed-block-received-at", "mixed-block-v5-orchard-admission", "mixed-block-history-receipts",
     "mixed-block-history-stream-recovery", "mixed-block-history-bypasses", "mixed-block-v6-common-mode",
+    "mixed-block-verified-note-installation", "mixed-block-note-comparison-continuations",
+    NOTE_PREFLIGHT_FAMILY,
     "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
     *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
     ACTION_DEPENDENCIES, ACTION_GENERATION, ACTION_PROOF_MODELS, ACTION_INSTANCE_MUTATION, ACTION_SOURCE_REFUSAL,
@@ -165,6 +169,12 @@ HISTORY_STREAMS = {
 REVIEW_CONTEXTS = {RECEIVED_TOO_EARLY, *RAW_V5_REFUSALS, HISTORY_SHAPE, HISTORY_DISAGREEMENT, *HISTORY_STREAMS}
 H424 = "configured-regtest-nu63-h424-dual-v6-orchard-ironwood"
 H425 = "mixed-block-nu63-v6-combined-receipt-followup"
+NOTE_COMPARISON_CONTROLS = {
+    "mixed-block-note-activation-root-disagreement": (420, "ironwoodRoot"),
+    "mixed-block-note-continuation-frontier-disagreement": (424, "ironwoodFrontier"),
+}
+NOTE_PREFLIGHT_CASES = {f"mixed-block-note-preflight-{pool}-{fault}": (pool, fault)
+                        for pool in ("orchard", "ironwood") for fault in ("large", "full")}
 
 CONTEXT_CASES = {
     "configured-regtest-nu5-h34-mixed-v4-v5", "mixed-block-heartwood-sentinel", "mixed-block-canopy-old-parent",
@@ -183,7 +193,7 @@ CONTEXT_CASES = {
     "configured-regtest-nu63-h419-before-v6-activation", "mixed-block-nu63-activation-child-history-root",
     "mixed-block-nu63-v6-before-activation", "mixed-block-nu7-v4-post-activation",
     "mixed-block-nu63-v5-wrong-branch",
-    *REVIEW_CONTEXTS,
+    *REVIEW_CONTEXTS, *NOTE_COMPARISON_CONTROLS, *NOTE_PREFLIGHT_CASES,
 }
 V6_COMPLETIONS = {
     "configured-regtest-nu63-h420-v6-ironwood": ("configured-regtest-nu63", 420, (), ("ironwood",)),
@@ -817,14 +827,73 @@ def _consume_observation_poisons(output: Path, expected: list[dict], observed: l
     artifacts.append(identity(artifact))
     return completed
 
+def note_tree_args(backend: Path) -> list[str]:
+    return ["--note-tree", str(backend.resolve(strict=True))]
 
-def _context_frames(output: Path, label: str, launches: list[dict], command: list[str], extra_args: int) -> tuple[dict, dict]:
+
+def require_note_tree_launch(launch: dict, backend: Path, label: str) -> None:
+    require(launch["command"][-2:] == note_tree_args(backend)
+            and launch.get("noteTreeBackend") == identity(backend.resolve(strict=True), executable=True),
+            f"{label}: wrong note-tree backend binding")
+
+
+def check_note_trace(trace: object, block: dict, label: str, *, active: bool | None) -> int | None:
+    """Check trace framing and echoes only; callers must separately audit the schedule."""
+    require(isinstance(trace, list), f"{label}: completion omitted the note-tree trace")
+    if not trace:
+        require(active is not True, f"{label}: active completion omitted note-tree construction")
+        return None
+    require(active is not False and len(trace) >= DEPTH, f"{label}: wrong note-tree activation or missing empty roots")
+    require(all(isinstance(row, dict) and isinstance(row.get("request"), dict) for row in trace),
+            f"{label}: malformed note-tree trace")
+    job = trace[0].get("request", {}).get("job")
+    require(type(job) is int and 0 < job < 2**64, f"{label}: invalid note-tree job")
+    empty = EMPTY_VECTOR_LE[0]
+    for round_, row in enumerate(trace):
+        request = row.get("request", {})
+        pool, phase = request.get("pool"), request.get("phase")
+        position, level = request.get("position"), request.get("level")
+        require(type(position) is int and 0 <= position < 2**DEPTH and type(level) is int and 0 <= level < DEPTH,
+                f"{label}: invalid note-tree position or level at round {round_}")
+        if round_ < DEPTH:
+            require((pool, phase, position, level, request.get("left"), request.get("right"))
+                    == ("shared", "empty", 0, round_, empty, empty),
+                    f"{label}: disconnected shared empty-root chain at round {round_}")
+        else:
+            require(pool in ("orchard", "ironwood") and phase in ("parent", "append", "next"),
+                    f"{label}: invalid pool or phase at round {round_}")
+        try:
+            left, right = (read_node(bytes.fromhex(request[key])) for key in ("left", "right"))
+            replies = row["replies"]
+            require(isinstance(replies, list) and len(replies) == 1, f"{label}: invalid note-tree reply cardinality")
+            value = replies[0]["result"]
+            if value is not None:
+                require(read_node(bytes.fromhex(value)).to_bytes(32, "little").hex() == value,
+                        f"{label}: noncanonical note-tree result")
+        except (KeyError, TypeError, ValueError) as error:
+            raise QualificationError(f"{label}: malformed note-tree round {round_}") from error
+        expected = compression_request(DEPTH - 1 - level, left, right, job=job, round=round_,
+            candidate=block["hash"], parent=block["parentHash"], raw_sha256=block["rawSha256"],
+            pool=pool, phase=phase, position=position)
+        _strict_equal(row, {"request": expected, "replies": [{"request": expected, "result": value}]},
+                      f"{label}.noteTreeTrace[{round_}]")
+        if round_ < DEPTH:
+            empty = value if value is not None else "00" * 32
+    require(empty == EMPTY_VECTOR_LE[DEPTH], f"{label}: wrong shared empty note-tree root")
+    return job
+
+
+def _context_frames(output: Path, label: str, launches: list[dict], command: list[str], extra_args: int, *,
+                    note_tree_backend: Path | None = None) -> tuple[dict, dict]:
     matches = [launch for launch in launches if launch.get("label") == label]
     require(len(matches) == 1, f"{label}: missing or duplicate genuine execution")
     launch = matches[0]
     argv = launch.get("command")
-    require(isinstance(argv, list) and argv[:len(command)] == command and len(argv) == len(command) + extra_args,
+    width = len(command) + extra_args + (2 if note_tree_backend is not None else 0)
+    require(isinstance(argv, list) and argv[:len(command)] == command and len(argv) == width,
             f"{label}: wrong genuine execution scope or executable")
+    if note_tree_backend is not None:
+        require_note_tree_launch(launch, note_tree_backend, label)
     require(launch.get("exitCode") == 0 and launch.get("timedOut") is False,
             f"{label}: genuine execution did not complete")
     stdout = output / f"{label}.stdout.log"
@@ -836,18 +905,18 @@ def _context_frames(output: Path, label: str, launches: list[dict], command: lis
 
 
 def _require_v6_contexts(output: Path, cases: list[dict], launches: list[dict], command: list[str],
-                         native: Path) -> None:
+                         native: Path, note_tree_backend: Path) -> None:
     summaries = {row["id"]: row for row in cases}
     require(set(V6_COMPLETIONS) <= summaries.keys(), "missing required genuine NU6.3 or NU7 completion")
     for label, (profile, height, other_formats, pools) in V6_COMPLETIONS.items():
-        response, launch = _context_frames(output, label, launches, command, 3)
+        response, launch = _context_frames(output, label, launches, command, 3, note_tree_backend=note_tree_backend)
         require(response.get("status") == "ok" and response.get("scope") == "completion" and
                 response.get("provider") == "lean-staged", f"{label}: actual invocation did not install a candidate")
         request = response.get("request", {})
         require(request.get("id") == label and request.get("parentHistoryRoot") is None,
                 f"{label}: imported or mislabeled parent context")
         argv = launch["command"]
-        require(Path(argv[-1]).name == f"{label}.finalize.jsonl" and Path(argv[-3]).name == f"{label}.prefix.jsonl",
+        require(Path(argv[5]).name == f"{label}.finalize.jsonl" and Path(argv[3]).name == f"{label}.prefix.jsonl",
                 f"{label}: launch did not consume the retained prefix and finalize frames")
         query = output / f"{label}.request.jsonl"
         require(query.is_file() and not query.is_symlink() and launch.get("stdin") == identity(query),
@@ -874,6 +943,11 @@ def _require_v6_contexts(output: Path, cases: list[dict], launches: list[dict], 
                     item["format"] == "v6" and (bundle := tx.get(pool)) and bundle["actions"]
                     for item, tx in zip(expected["occurrences"], expected["block"]["transactions"], strict=True))
                     for pool in pools), f"{label}: decoded V6/pool coverage differs")
+        from mixed_block_context import _assert_note_installation
+        finalize, = _read_frames(Path(argv[5]), label + ".finalize")
+        _assert_note_installation(expected["block"], finalize["receipts"],
+                                  response["beforeSnapshot"][0]["state"], response["nextSnapshot"][0]["state"],
+                                  response.get("noteTreeTrace"), label)
         require(expected["combinedCommitment"] == response.get("combined") == expected["block"]["commitment"] and
                 expected["transactionRoot"] == expected["block"]["merkleRoot"] and
                 response["next"].get("tip") == expected["block"]["hash"] and
@@ -886,7 +960,7 @@ def _require_v6_contexts(output: Path, cases: list[dict], launches: list[dict], 
 
 
 def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mutation: dict,
-                               launches: list[dict], artifacts: list[dict]) -> None:
+                               launches: list[dict], artifacts: list[dict], note_tree_backend: Path) -> None:
     """Run the real consumer with the same genuine H424 input and a false, exact-width header reply."""
     identifier = mutation["id"]
     probe = mutation.get("probe")
@@ -896,7 +970,7 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
     require(binary.is_relative_to(output / "mixed-mutations" / identifier) and not binary.is_symlink() and
             identity(binary, executable=True) == probe, f"{identifier}: wrong contextual mutant binary")
     label = "configured-regtest-nu63-h424-dual-v6-orchard-ironwood"
-    genuine, launch = _context_frames(output, label, launches, command, 3)
+    genuine, launch = _context_frames(output, label, launches, command, 3, note_tree_backend=note_tree_backend)
     original = output / f"{label}.request.jsonl"
     require(identity(original) == launch["stdin"], f"{identifier}: original request changed")
     target = genuine["trace"][-1]
@@ -918,7 +992,8 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
         trial = f"{identifier}-{mode}"
         argv = [probe_path, command[1], str(wrapper), *selected]
         run_process(root, output, trial, argv, launches, timeout=120, stdin=original)
-        observation, bound = _context_frames(output, trial, launches, argv, 0)
+        launches[-1]["noteTreeBackend"] = launch["noteTreeBackend"]
+        observation, bound = _context_frames(output, trial, launches, argv[:3], 3, note_tree_backend=note_tree_backend)
         require(bound["stdin"] == launch["stdin"], f"{trial}: not the same genuine request")
         observations.append(observation)
         artifacts.extend((bound["stdout"], bound["stderr"]))
@@ -926,7 +1001,7 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
     kept = {field: genuine[field] for field in ("request", "provider", "scope", "before", "effective",
             "restored", "beforeSnapshot", "headerRule", "historyReset", "branch")}
     _strict_equal(refused, {**kept, "status": "refused", "kind": "header", "code": "combined-commitment",
-                            "trace": expected_trace, "historyTrace": []}, f"{identifier}.intact")
+                            "trace": expected_trace, "historyTrace": [], "noteTreeTrace": []}, f"{identifier}.intact")
     _strict_equal(accepted, {**genuine, "trace": expected_trace, "combined": None}, f"{identifier}.full-state-bypass")
     require(identity(binary, executable=True) == probe, f"{identifier}: mutant changed during execution")
     mutation["genuineAfterPath"] = {
@@ -1090,7 +1165,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     completed = partial.cases
     partial.report = lambda: {"completed": [row["id"] for row in completed], "launched": launches}
     worker = [arguments.mixed_probe, arguments.sha_backend, arguments.blake_backend]
-    files = [*worker, arguments.mixed_native, arguments.pool_accounting_source, arguments.pool_accounting_probe,
+    note_tree_backend = arguments.note_tree_backend
+    files = [*worker, arguments.mixed_native, note_tree_backend,
+             arguments.pool_accounting_source, arguments.pool_accounting_probe,
              arguments.action_witness, arguments.action_primitives, arguments.action_context_generator]
     command = [str(path.resolve(strict=True)) for path in worker]
     reports = [arguments.nu5_observation, arguments.nu6_observation, arguments.nu63_observation, arguments.nu7_observation]
@@ -1144,9 +1221,9 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     context_ids = [row["id"] for row in context.cases]
     require(len(context_ids) == len(CONTEXT_CASES) and set(context_ids) == CONTEXT_CASES,
             "mixed-block contextual observation inventory differs")
-    _require_v6_contexts(output, context.cases, context.launches, command, arguments.mixed_native)
-    require_review_contexts(root, output, context.cases, context.launches, command)
-    review_controls = challenge_context_evidence(root, output, context.cases, context.launches, command)
+    _require_v6_contexts(output, context.cases, context.launches, command, arguments.mixed_native, note_tree_backend)
+    require_review_contexts(root, output, context.cases, context.launches, command, note_tree_backend)
+    review_controls = challenge_context_evidence(root, output, context.cases, context.launches, command, note_tree_backend)
     counts["mixed-block-context-evidence-controls"] = len(review_controls)
     completed.extend(review_controls)
     counts.update(context.families)
@@ -1199,10 +1276,11 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
     mutation_rows, mutation_artifacts = mutations(root, output / "mixed-mutations")
     artifacts.extend(mutation_artifacts)
     header_mutation = next(row for row in mutation_rows if row["id"] == "mixed-v6-contextual-header-bypass")
-    _exercise_v6_header_bypass(root, output, command, header_mutation, launches, artifacts)
+    _exercise_v6_header_bypass(root, output, command, header_mutation, launches, artifacts, note_tree_backend)
     for identifier, retirement in ((HISTORY_BYPASS_ID, False), (STREAM_BYPASS_ID, True)):
         mutation = next(row for row in mutation_rows if row["id"] == identifier)
-        exercise_history_bypass(root, output, command, mutation, launches, artifacts, retirement=retirement)
+        exercise_history_bypass(root, output, command, mutation, launches, artifacts, note_tree_backend,
+                                retirement=retirement)
     common, common_artifacts = common_mode(root, output / "mixed-mutations" / "mixed-v6-authorization-leaf-whole-block-coupled",
                                           arguments.sha_backend, arguments.blake_backend)
     mutation_rows.append(common)

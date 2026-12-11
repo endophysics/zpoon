@@ -51,6 +51,7 @@ CATALOG_TESTS = (
     "adversarial_controls.py",
     "review_capsule_controls.py",
     "utxo_provenance_inventory_controls.py",
+    "note_tree_trace_regressions.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -66,6 +67,13 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "note_tree_trace_regressions.py": {
+        "test_retained_successes_and_parent_refusal", "test_four_original_poisons",
+        "test_same_count_foreign_observation_with_corrected_context", "test_nested_schema_and_serialized_types",
+        "test_native_lean_checks_causality_not_only_expected_result", "test_native_lean_early_and_hashed_refusals",
+        "test_hash_refusal_requires_actual_parent_root_disagreement",
+        "test_real_wire_restart_and_exceptional_zero",
+    },
     "orchard_action_context.py": {
         "test_context_controls_change_the_named_ordered_fields",
         "test_context_manifest_cannot_relabel_a_different_block",
@@ -704,6 +712,11 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     history.add_argument("--history-component", type=Path, required=True)
     history.add_argument("--blake-backend", type=Path, required=True)
     history.add_argument("--lake", default="lake")
+    import historical_note_tree_qualification
+    note_tree = subcommands.add_parser(historical_note_tree_qualification.GATE)
+    note_tree.set_defaults(run_component=historical_note_tree_qualification.run)
+    note_tree.add_argument("--note-tree-component", type=Path, required=True)
+    note_tree.add_argument("--note-tree-backend", type=Path, required=True)
     import utxo_provenance_component
     utxos = subcommands.add_parser(utxo_provenance_component.GATE)
     utxos.set_defaults(run_component=utxo_provenance_component.run)
@@ -712,6 +725,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)
     utxo_history.add_argument("--utxo-mixed-probe", type=Path, required=True)
+    utxo_history.add_argument("--note-tree-backend", type=Path, required=True)
     utxo_history.add_argument("--native-observation", type=Path, action="append", required=True)
     utxo_history.add_argument("--toolchains", required=True)
     supervisor = subcommands.add_parser("linux-supervisor")
@@ -764,7 +778,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     zip244.add_argument("--blake-backend", type=Path, required=True)
     mixed = subcommands.add_parser(historical_mixed_block_commitments.GATE)
     mixed.set_defaults(run_component=historical_mixed_block_commitments.run)
-    for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend",
+    for field in ("mixed-probe", "mixed-native", "sha-backend", "blake-backend", "note-tree-backend",
                   "pool-accounting-source", "pool-accounting-probe", "action-witness",
                   "action-primitives", "action-context-generator",
                   "inputs", "nu5-observation", "nu6-observation", "nu63-observation", "nu7-observation"):

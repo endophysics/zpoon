@@ -117,3 +117,17 @@ accepted bundle. It recovers its instance, spend signature, conditional
 statement witness, pool-local net delta, and the same checked installation.
 Extraction and commitment security are explicit premises.
 Run `lake build CrossPoolComposition`.
+
+## Orchard and Ironwood note trees
+
+[`NoteTrees.lean`](NoteTrees.lean) connects the original `cmx` occurrences
+to the checked mixed completion for each owning pool. An append index
+identifies an original commitment and its final leaf position. The
+installed frontier, count and root represent the supplied parent
+sequence extended by that pool's ordered stream. The history-leaf
+handoff uses those same completion roots.
+
+The example assumes the parent sequence representation and a Sinsemilla
+interpretation. It does not derive past leaves from cache bytes, prove
+Action validity, or authenticate accepted ancestry.
+Run `lake build NoteTrees`.

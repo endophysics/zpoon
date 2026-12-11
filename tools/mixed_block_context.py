@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from historical_capture import SessionCapture, records
-from historical_mixed_block_commitments import compare_native
+from historical_mixed_block_commitments import (
+    NOTE_COMPARISON_CONTROLS, NOTE_PREFLIGHT_CASES, NOTE_PREFLIGHT_FAMILY, check_note_trace, compare_native,
+    note_tree_args,
+)
+from historical_note_tree_reference import DEPTH, EMPTY_VECTOR_LE, PerfectTree, decode_frontier, encode_frontier, read_node
+from note_tree_schedule import check_schedule
 from historical_v5_bytes import _strict_equal, _strict_load
 from mixed_block_reference import evaluate, expected_trace
 from observations import fresh_pass, identity, source_closure
@@ -722,7 +727,88 @@ def _assert_context_identity(observed: Json, invocation: ContextInvocation, labe
         _strict_equal(invocation.effective, expected, f"{label}.history-deletion")
 
 
-def _assert_context_success(reference: Json, observed: Json, invocation: ContextInvocation, label: str) -> None:
+def _verified_note_streams(block: Json, receipts: Iterable[Json], label: str) -> dict[str, list[Json]]:
+    """Bind the native verifier's public cmx rows to the independent source projection."""
+    pools = {11: "orchard", 15: "ironwood"}
+    by_site = {}
+    for receipt in receipts:
+        job = receipt["job"]
+        if job["kind"] not in pools:
+            require("actionAuthorization" not in receipt, f"{label}: foreign verifier trace")
+            continue
+        site = (pools[job["kind"]], job["txIndex"])
+        require(site not in by_site, f"{label}: duplicate verifier receipt at {site}")
+        by_site[site] = receipt
+    streams = {pool: [] for pool in pools.values()}
+    for ordinal, tx in enumerate(block["transactions"]):
+        for pool, stream in streams.items():
+            if pool not in tx:
+                continue
+            site = (pool, ordinal)
+            receipt = by_site.pop(site, None)
+            require(receipt is not None, f"{label}: missing verifier receipt at {site}")
+            bundle = tx[pool]
+            verified = receipt.get("actionAuthorization")
+            require(isinstance(verified, dict) and isinstance(verified.get("actions"), list),
+                    f"{label}: missing verifier Action trace at {site}")
+            for key, value in (("source", "zebra-halo2-item-input"), ("pool", pool), ("format", tx["version"])):
+                _strict_equal(verified.get(key), value, f"{label}.{site}.{key}")
+            for key, value in (("ok", True), ("code", "ok"), ("proofs", 1), ("bindingSignatures", 1),
+                               ("spendSignatures", len(bundle["actions"]))):
+                _strict_equal(receipt.get(key), value, f"{label}.{site}.{key}")
+            source_cmx = [bytes.fromhex(action["commitment"])[::-1].hex() for action in bundle["actions"]]
+            _strict_equal([row.get("ordinal") for row in verified["actions"]], list(range(len(source_cmx))),
+                          f"{label}.{site}.action-ordinals")
+            _strict_equal([row.get("cmx") for row in verified["actions"]], source_cmx, f"{label}.{site}.cmx")
+            for index, (action, cmx) in enumerate(zip(verified["actions"], source_cmx, strict=True)):
+                instance = action.get("instance")
+                require(isinstance(instance, list) and len(instance) >= 7 and instance[6] == cmx,
+                        f"{label}.{site}: instance cmx differs at slot {index}")
+                stream.append({"transactionOrdinal": ordinal, "actionOrdinal": index, "cmxLE": cmx,
+                               "revision": verified["revision"]})
+    require(not by_site, f"{label}: surplus verifier receipts at {sorted(by_site)}")
+    return streams
+
+
+def _assert_note_installation(block: Json, receipts: Iterable[Json], before: Json, after: Json,
+                              trace: list[Json], label: str) -> dict[str, list[Json]]:
+    check_note_trace(trace, block, label, active="orchardRoot" in after)
+    streams = _verified_note_streams(block, receipts, label)
+    check_schedule(trace, before, after, streams, label)
+    results = {}
+    for row in trace:
+        request = row["request"]
+        key = (DEPTH - 1 - request["level"], read_node(bytes.fromhex(request["left"])),
+               read_node(bytes.fromhex(request["right"])))
+        reply = row["replies"][0]["result"]
+        result = None if reply is None else read_node(bytes.fromhex(reply))
+        require(results.setdefault(key, result) == result, f"{label}: inconsistent compression answers")
+
+    def compress(layer, left, right):
+        key = (layer, left, right)
+        require(key in results, f"{label}: missing compression of an original source interval")
+        return results[key]
+
+    for pool, stream in streams.items():
+        if pool + "Root" not in after:
+            require(not stream, f"{label}: inactive {pool} received source commitments")
+            continue
+        def compact(state):
+            if pool + "Root" not in state:
+                return (0, "00", bytes.fromhex(EMPTY_VECTOR_LE[DEPTH])[::-1].hex())
+            return (state[pool + "LeafCount"], state[pool + "Frontier"], state[pool + "Root"])
+        count, frontier, root = compact(before)
+        parent = PerfectTree((), compress, parent_frontier=bytes.fromhex(frontier)).observe()
+        _strict_equal((parent.count, parent.frontier, parent.root), (count, frontier, root), f"{label}.{pool}.parent")
+        leaves = [read_node(bytes.fromhex(row["cmxLE"])) for row in stream]
+        tree = PerfectTree(leaves, compress, parent_frontier=bytes.fromhex(frontier)).observe()
+        _strict_equal((tree.count, tree.frontier, tree.root), compact(after), f"{label}.{pool}.installed")
+        for offset, row in enumerate(stream):
+            row["position"] = count + offset
+    return streams
+
+
+def _assert_context_success(reference: Json, observed: Json, invocation: ContextInvocation, label: str) -> Json:
     _assert_source_result(reference, observed, invocation, label)
     _assert_context_identity(observed, invocation, label)
     scope = "completion" if invocation.finalize is not None else "header-component"
@@ -737,16 +823,21 @@ def _assert_context_success(reference: Json, observed: Json, invocation: Context
         _strict_equal(observed.get("beforeSnapshot"), before_frames, f"{label}.before-snapshot")
         _strict_equal(observed.get("nextSnapshot"), next_frames, f"{label}.next-snapshot")
         require(isinstance(observed.get("historyTrace"), list), f"{label}: completion omitted the history backend trace")
+        notes = _assert_note_installation(reference["block"], invocation.receipts, before_frames[0]["state"],
+                                          next_frames[0]["state"], observed.get("noteTreeTrace"), label)
         if invocation.header_rule == "history-and-authorization":
             _assert_history_trace(observed["historyTrace"], invocation, before_frames, next_frames, label)
+        return notes
     else:
         require("next" not in observed and all(field not in observed for field in
-                ("historyTrace", "beforeSnapshot", "nextSnapshot")),
+                ("historyTrace", "noteTreeTrace", "beforeSnapshot", "nextSnapshot")),
                 f"{label}: header component returned retained state")
+        return {}
 
 
 def _assert_failed_completion(observed: Json, invocation: ContextInvocation, label: str,
-                              *, before_height: int | None = None, history_trace: list[Json] | None = None) -> None:
+                              *, before_height: int | None = None, history_trace: list[Json] | None = None,
+                              note_trace: list[Json] | None = None) -> None:
     height = invocation.height - 1 if before_height is None else before_height
     before_frames = _snapshot_frames(invocation.stage, height, f"{label} before")
     require(observed.get("scope") == "completion" and "next" not in observed and "nextSnapshot" not in observed,
@@ -754,6 +845,8 @@ def _assert_failed_completion(observed: Json, invocation: ContextInvocation, lab
     _strict_equal(observed.get("beforeSnapshot"), before_frames, f"{label}.before-snapshot")
     _strict_equal(observed.get("historyTrace"), [] if history_trace is None else history_trace,
                   f"{label}.history-trace")
+    if note_trace is not None:
+        _strict_equal(observed.get("noteTreeTrace"), note_trace, f"{label}.note-tree-trace")
 
 
 def _assert_component_refusal(observed: Json, invocation: ContextInvocation, *, kind: str, code: str, label: str,
@@ -763,7 +856,7 @@ def _assert_component_refusal(observed: Json, invocation: ContextInvocation, *, 
             and observed.get("kind") == kind and observed.get("code") == code, f"{label}: wrong refusal")
     require(observed.get("scope") == "header-component" and "next" not in observed,
             f"{label}: component failure published a successor")
-    require(all(field not in observed for field in ("historyTrace", "beforeSnapshot", "nextSnapshot")),
+    require(all(field not in observed for field in ("historyTrace", "noteTreeTrace", "beforeSnapshot", "nextSnapshot")),
             f"{label}: refused component retained state")
     _assert_context_identity(observed, invocation, label)
     require(observed.get("headerRule") == invocation.header_rule and observed.get("branch") == invocation.branch
@@ -795,13 +888,15 @@ def _probe(root: Path, output: Path, label: str, arguments: Any, invocation: Con
         require(finalize is None, f"{label}: missing-history call cannot finalize")
         argv.append("--without-history")
     elif finalize is not None:
-        argv.append(str(finalize))
+        argv.extend((str(finalize), *note_tree_args(arguments.note_tree_backend)))
     _, stdout, _ = run_process(root, output, label, argv, commands, timeout=120, stdin=request_path)
     response = _read_response(Path(stdout), label)
     _strict_equal(response.get("request"), invocation.request, f"{label}.request")
     response_path = output / f"{label}.response.json"
     _dump(response_path, response)
     command = commands[-1]
+    if finalize is not None:
+        command["noteTreeBackend"] = identity(Path(argv[-1]), executable=True)
     command.update(id=label, invocation=invocation.identifier, height=invocation.height,
                    scope="completion" if finalize is not None else "header-component", executions=1,
                    expectedTrace=expected_trace(invocation.reference_request))
@@ -809,19 +904,20 @@ def _probe(root: Path, output: Path, label: str, arguments: Any, invocation: Con
     return response
 
 def _assert_continuation_session(rows: list[Json],
-                                 expected: tuple[str, str, str] | None = None) -> None:
+                                 expected: tuple[str, str, str] | None = None, *,
+                                 failure: tuple[str, str] = ("complete", "combined-receipt")) -> None:
     if expected is None:
         expected = (IDS["poison"], IDS["healthy"], IDS["followup"])
     require(len(rows) == len(expected) and tuple(row.get("request", {}).get("id") for row in rows) == expected,
             "continuation response IDs or order differ")
     poison, healthy, followup = rows
     require(poison.get("provider") == "lean-staged" and poison.get("status") == "refused"
-            and poison.get("kind") == "complete" and poison.get("code") == "combined-receipt",
-            "continuation poison did not fail at the combined receipt")
+            and (poison.get("kind"), poison.get("code")) == failure,
+            f"continuation did not refuse at {failure[0]}/{failure[1]}")
     require(healthy.get("provider") == "lean-staged" and healthy.get("status") == "ok",
-            "continuation healthy H34 was not accepted")
+            "continuation healthy replacement was not accepted")
     require(followup.get("provider") == "lean-staged" and followup.get("status") == "ok",
-            "continuation H35 was not accepted")
+            "continuation successor was not accepted")
     required = ((poison, ("initialRetained",)), (healthy, ("initialRetained", "installed")),
                 (followup, ("consumedInstalled", "installed")))
     for row, fields in required:
@@ -850,10 +946,25 @@ def _assert_reset_continuation_session(rows: list[Json],
             "reset control did not prove the forced state reset")
 
 
+def _assert_session_note_jobs(rows: list[Json], label: str) -> None:
+    poison, healthy, following = rows
+    active = "orchardRoot" in healthy["nextSnapshot"][0]["state"]
+    jobs = [check_note_trace(row.get("noteTreeTrace"), healthy["block"], label, active=active)
+            for row in (poison, healthy)]
+    if following["status"] == "ok":
+        jobs.append(check_note_trace(following.get("noteTreeTrace"), following["block"], label,
+                                    active="orchardRoot" in following["nextSnapshot"][0]["state"]))
+    else:
+        _strict_equal(following.get("noteTreeTrace"), [], f"{label}.unprepared-followup")
+    used = [job for job in jobs if job is not None]
+    require(used == sorted(set(used)), f"{label}: reused or misordered note-tree jobs")
+
+
 def _continuation(root: Path, output: Path, arguments: Any, mixed: ContextInvocation, poison: ContextInvocation,
                   healthy: ContextInvocation, followup: ContextInvocation, poisoned_finalize: Path,
                   commands: list[Json], artifacts: list[Json], label: str, reset_label: str,
-                  *, reset_after_healthy: bool = False) -> list[Json]:
+                  *, reset_after_healthy: bool = False,
+                  failure: tuple[str, str] = ("complete", "combined-receipt")) -> list[Json]:
     require(mixed.finalize is not None and followup.finalize is not None,
             "continuation lacks genuine source receipt boundaries")
     label = reset_label if reset_after_healthy else label
@@ -864,7 +975,8 @@ def _continuation(root: Path, output: Path, arguments: Any, mixed: ContextInvoca
             str(Path(arguments.sha_backend).resolve(strict=True)),
             str(Path(arguments.blake_backend).resolve(strict=True)),
             mode, str(mixed.prefix), str(mixed.received_at), str(poisoned_finalize),
-            str(mixed.finalize), str(followup.received_at), str(followup.finalize)]
+            str(mixed.finalize), str(followup.received_at), str(followup.finalize),
+            *note_tree_args(arguments.note_tree_backend)]
     _, stdout, _ = run_process(root, output, label, argv, commands, timeout=120, stdin=request_path)
     responses = _rows(Path(stdout), label)
     if reset_after_healthy:
@@ -876,10 +988,19 @@ def _continuation(root: Path, output: Path, arguments: Any, mixed: ContextInvoca
             raise QualificationError("reset control was accepted by the positive continuation comparator")
         _assert_reset_continuation_session(responses, (poison.identifier, healthy.identifier, followup.identifier))
     else:
-        _assert_continuation_session(responses, (poison.identifier, healthy.identifier, followup.identifier))
+        _assert_continuation_session(responses, (poison.identifier, healthy.identifier, followup.identifier),
+                                     failure=failure)
+    _assert_session_note_jobs(responses, label)
+    def without_note_job(rows):
+        return [({key: value for key, value in row["request"].items() if key != "job"},
+                  row["replies"][0]["result"]) for row in rows]
+    _strict_equal(without_note_job(responses[0]["noteTreeTrace"]),
+                  without_note_job(responses[1]["noteTreeTrace"]),
+                  f"{label}.failed-construction-matches-checked-retry")
     response_path = output / f"{label}.response.jsonl"
     _dump_lines(response_path, responses)
     command = commands[-1]
+    command["noteTreeBackend"] = identity(Path(argv[-1]), executable=True)
     command.update(id=label, scope="retained-continuation-reset-control" if reset_after_healthy else "retained-continuation",
                    executions=3, requestIds=[poison.identifier, healthy.identifier, followup.identifier],
                    receiptBoundaries=[identity(poisoned_finalize), identity(mixed.finalize), identity(followup.finalize)],
@@ -1243,15 +1364,18 @@ def _history_fault_continuation(root: Path, output: Path, arguments: Any, identi
     _dump_lines(request_path, (poison.request, healthy.request, followup.request))
     argv = [str(Path(arguments.mixed_probe).resolve(strict=True)), str(Path(arguments.sha_backend).resolve(strict=True)),
             str(wrapper.resolve(strict=True)), "--continuation", str(mixed.prefix), str(mixed.received_at),
-            str(mixed.finalize), str(mixed.finalize), str(followup.received_at), str(followup.finalize)]
+            str(mixed.finalize), str(mixed.finalize), str(followup.received_at), str(followup.finalize),
+            *note_tree_args(arguments.note_tree_backend)]
     _, stdout, _ = run_process(root, output, identifier, argv, commands, timeout=120, stdin=request_path)
     rows = _rows(Path(stdout), identifier)
     require(len(rows) == 3 and tuple(row.get("request", {}).get("id") for row in rows) ==
             (poison.identifier, healthy.identifier, followup.identifier),
             f"{identifier}: live history session response order differs")
+    _assert_session_note_jobs(rows, identifier)
     response_path = output / f"{identifier}.response.jsonl"
     _dump_lines(response_path, rows)
     command = commands[-1]
+    command["noteTreeBackend"] = identity(Path(argv[-1]), executable=True)
     require(command["label"] == identifier, f"{identifier}: launch label drifted")
     command.update(id=identifier, scope="retained-history-stream", executions=3,
                    requestIds=[poison.identifier, healthy.identifier, followup.identifier],
@@ -1276,6 +1400,83 @@ def _poison_finalize(output: Path, invocation: ContextInvocation, identifier: st
     path = output / f"{identifier}.finalize.jsonl"
     _dump_lines(path, [poisoned])
     return path
+
+
+def note_preflight_sessions(root: Path, output: Path, arguments: Any, base: ContextInvocation,
+                            commands: list[Json], artifacts: list[Json]) -> list[Json]:
+    """Run supplied-parent preflight controls using the original H424/H425 boundaries."""
+    require(base.height == 424 and base.finalize is not None, "preflight requires the original H424 completion")
+    parent_frames = _snapshot_frames(base.stage, 423, "preflight original parent")
+    cases = []
+    for ordinal, (identifier, (pool, fault)) in enumerate(NOTE_PREFLIGHT_CASES.items()):
+        job = 88_000 + ordinal * 3
+        def retag(name: str, number: int) -> ContextInvocation:
+            fields = {"id": name, "job": number}
+            return replace(base, identifier=name, request={**base.request, **fields},
+                           reference_request={**base.reference_request, **fields})
+        poison = retag(identifier, job)
+        healthy = retag(identifier + "-healthy", job + 1)
+        following = _invocation(base.stage, output, identifier + "-successor", 425, job=job + 2)
+        require(following.finalize is not None, f"{identifier}: missing successor receipts")
+        expectations = [_record_expected(output, item) for item in (poison, healthy, following)]
+        artifacts.extend(item["artifact"] for item in expectations)
+        artifacts.extend((identity(following.prefix), identity(following.finalize)))
+        request_path = output / f"{identifier}.request.jsonl"
+        _dump_lines(request_path, (poison.request, healthy.request, following.request))
+        argv = [str(Path(arguments.mixed_probe).resolve(strict=True)),
+                str(Path(arguments.sha_backend).resolve(strict=True)),
+                str(Path(arguments.blake_backend).resolve(strict=True)),
+                f"--supplied-{pool}-{fault}", str(base.prefix), str(base.received_at),
+                str(base.finalize), str(base.finalize), str(following.received_at),
+                str(following.finalize), *note_tree_args(arguments.note_tree_backend)]
+        _, stdout, _ = run_process(root, output, identifier, argv, commands, timeout=120, stdin=request_path)
+        rows = _rows(Path(stdout), identifier)
+        failure = ("note-tree", "parent-count") if fault == "large" else ("prepare", "historical-guard")
+        _assert_continuation_session(rows, (poison.identifier, healthy.identifier, following.identifier), failure=failure)
+        failed, retry, successor = rows
+        _strict_equal(failed.get("request"), poison.request, f"{identifier}.request")
+        _assert_context_identity(failed, poison, identifier)
+        require(failed.get("scope") == "completion" and "next" not in failed and "nextSnapshot" not in failed,
+                f"{identifier}: refusal installed a successor")
+        supplied = deepcopy(parent_frames)
+        state = supplied[0]["state"]
+        count = state[pool + "LeafCount"]
+        frontier = bytes.fromhex(state[pool + "Frontier"])
+        decoded, _ = decode_frontier(frontier)
+        require(type(count) is int and 0 < count < 2 ** DEPTH and decoded == count,
+                f"{identifier}: original parent is not canonical and nonempty")
+        state[pool + "LeafCount"] = 2 ** DEPTH
+        if fault == "full":
+            state[pool + "Frontier"] = encode_frontier(2 ** DEPTH, lambda _start, _width: 2, DEPTH).hex()
+        _strict_equal(failed.get("beforeSnapshot"), supplied, f"{identifier}.supplied-parent")
+        _strict_equal(failed.get("historyTrace"), [], f"{identifier}.history-trace")
+        _strict_equal(failed.get("noteTreeTrace"), [], f"{identifier}.note-tree-trace")
+        require(failed["stateEquality"].get("pureRawRefusal") is True
+                and retry["stateEquality"].get("pureRawPrepared") is True,
+                f"{identifier}: pure raw preflight and preparation differ")
+        if fault == "large":
+            detail = failed.get("completionDetail")
+            require(isinstance(detail, str) and pool in detail.lower(), f"{identifier}: refusing pool differs")
+        else:
+            require(failed.get("completionDetail") == "amount", f"{identifier}: capacity guard differs")
+        retry_sites = _assert_context_success(expectations[1]["reference"], retry, healthy, healthy.identifier)
+        successor_sites = _assert_context_success(expectations[2]["reference"], successor, following, following.identifier)
+        require(retry["noteTreeTrace"][0]["request"]["job"] < successor["noteTreeTrace"][0]["request"]["job"],
+                f"{identifier}: successor did not allocate a new note-tree job")
+        response_path = output / f"{identifier}.response.jsonl"
+        _dump_lines(response_path, rows)
+        command = commands[-1]
+        command["noteTreeBackend"] = identity(Path(argv[-1]), executable=True)
+        command.update(id=identifier, scope="supplied-note-preflight-continuation", executions=3,
+                       requestIds=[poison.identifier, healthy.identifier, following.identifier],
+                       receiptBoundaries=[identity(base.finalize), identity(following.finalize)],
+                       expectedTrace=[item["trace"] for item in expectations])
+        artifacts.extend((identity(request_path), identity(response_path), command["stdout"], command["stderr"]))
+        cases.append({"id": identifier, "height": 424, "scope": "supplied-note-preflight-continuation",
+                      "pool": pool, "fault": fault, "status": "passed", "kind": failure[0], "code": failure[1],
+                      "requests": [poison.identifier, healthy.identifier, following.identifier],
+                      "healthySites": retry_sites, "successorSites": successor_sites, "executions": 3})
+    return cases
 
 
 def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
@@ -1384,6 +1585,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
                "launch": launch, "state": {key: response.get(key) for key in
                    ("restored", "effective", "before", "beforeSnapshot", "next", "nextSnapshot")},
                "trace": response.get("trace"), "historyTrace": response.get("historyTrace"),
+               "noteTreeTrace": response.get("noteTreeTrace"),
                "executions": 1}
         if kind is not None:
             row.update(kind=kind, code=code)
@@ -1417,13 +1619,21 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     for invocation in selected:
         response = _probe(root, output, invocation.identifier, arguments, invocation, commands, artifacts,
                           finalize=invocation.finalize)
-        _assert_context_success(expected[invocation.identifier]["reference"], response, invocation, invocation.identifier)
+        sites = _assert_context_success(expected[invocation.identifier]["reference"], response, invocation,
+                                        invocation.identifier)
         assert_genuine_native_receipt(invocation)
         selected_responses[invocation.identifier] = response
         cases.append({"id": invocation.identifier, "height": invocation.height,
                       "sourceRawSha256": sha256(bytes.fromhex(invocation.request["sourceHex"])).hexdigest(),
                       "status": "ok", "scope": response["scope"], "headerRule": invocation.header_rule,
-                      "branch": invocation.branch, "historyReset": invocation.history_reset, "executions": 1})
+                      "branch": invocation.branch, "historyReset": invocation.history_reset,
+                      "noteActionSites": sites, "executions": 1})
+    selected_sites = {row["id"]: row["noteActionSites"] for row in cases}
+    for key, counts in (("mixed", (1, 0)), ("nu63_activation", (0, 1)), ("nu63_mixed", (2, 0)),
+                        ("nu63_dual", (2, 1))):
+        sites = selected_sites[IDS[key]]
+        require(tuple(len(sites[pool]) for pool in ("orchard", "ironwood")) == counts,
+                f"{IDS[key]}: missing required joined authorization/installation witness")
     cases.append({"id": IDS["echo"], "invocation": mixed.identifier, "height": mixed.height,
                   "scope": "decoded primitive exchanges", "status": "passed",
                   "kind": "transport", "code": "exact-echo-truthful", "executions": 1,
@@ -1517,7 +1727,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     require(reset_followup.get("provider") == "lean-staged" and reset_followup.get("status") == "refused"
             and reset_followup.get("kind") == "prepare" and reset_followup.get("code") == "parent",
             "reset control did not expose a failed H35 parent check")
-    _assert_failed_completion(reset_followup, followup, IDS["continuation_reset"], before_height=mixed.height - 1)
+    _assert_failed_completion(reset_followup, followup, IDS["continuation_reset"],
+                              before_height=mixed.height - 1, note_trace=[])
     for field in ("restored", "effective", "before"):
         _strict_equal(reset_followup.get(field), mixed.before, f"{IDS['continuation_reset']}.{field}")
     reset_trace = expected[followup.identifier]["trace"]
@@ -1583,7 +1794,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
             and v6_reset_followup.get("kind") == "prepare" and v6_reset_followup.get("code") == "parent",
             "V6 reset control did not expose the original-parent mismatch")
     _assert_failed_completion(v6_reset_followup, v6_followup, IDS["v6_continuation_reset"],
-                              before_height=v6_context.height - 1)
+                              before_height=v6_context.height - 1, note_trace=[])
     for field in ("restored", "effective", "before"):
         _strict_equal(v6_reset_followup.get(field), v6_context.before,
                       f"{IDS['v6_continuation_reset']}.{field}")
@@ -1608,6 +1819,59 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
          "requests": [v6_poison.identifier, v6_healthy.identifier, v6_followup.identifier], "executions": 3},
     ))
 
+    note_continuations = []
+    for identifier, (height, field) in NOTE_COMPARISON_CONTROLS.items():
+        base = {420: activation, 424: v6_context}[height]
+        def retag(name, job):
+            key = {"id": name, "job": job}
+            return replace(base, identifier=name, request={**base.request, **key},
+                           reference_request={**base.reference_request, **key})
+        broken = retag(identifier, 85_000 + height)
+        replacement = retag(identifier + "-healthy", 86_000 + height)
+        following = _invocation(nu63, output, identifier + "-successor", height + 1, job=87_000 + height)
+        broken_expected, replacement_expected, successor_expected = (
+            _record_expected(output, invocation) for invocation in (broken, replacement, following))
+        require(base.finalize is not None and following.finalize is not None, f"{identifier}: missing original receipts")
+        poison_frame = _strict_load(base.finalize.read_text(encoding="utf-8"), f"{identifier}.original-receipts")
+        [append] = [row for row in poison_frame["receipts"] if row["job"]["kind"] == 16]
+        original = append[field]
+        raw = bytes.fromhex(original)
+        if field == "ironwoodFrontier":
+            # Keep the canonical occupied geometry, count and claimed root.
+            count, _ = decode_frontier(raw)
+            require(len(raw) >= 41 and count > 1, f"{identifier}: missing canonical multi-leaf frontier")
+            node = bytes(32) if any(raw[9:41]) else b"\x01" + bytes(31)
+            altered = raw[:9] + node + raw[41:]
+            require(decode_frontier(altered)[0] == count, f"{identifier}: frontier fault changed count")
+        else:
+            altered = bytes(32) if any(raw) else b"\x01" + bytes(31)
+        append[field] = altered.hex()
+        poison_path = output / f"{identifier}.finalize.jsonl"
+        _dump_lines(poison_path, [poison_frame])
+        failed, retry, successor = _continuation(root, output, arguments, base, broken, replacement, following,
+                                                 poison_path, commands, artifacts, identifier, "",
+                                                 failure=("note-tree", "receipt-disagreement"))
+        _assert_context_identity(failed, broken, identifier)
+        _assert_failed_completion(failed, broken, identifier)
+        _strict_equal(failed.get("completionDetail"), {"pool": "ironwood"}, f"{identifier}.refusing-pool")
+        _strict_equal(failed.get("trace"), broken_expected["trace"], f"{identifier}.header-trace")
+        _assert_trace(failed.get("trace"), identifier)
+        def without_job(rounds):
+            return [({k: v for k, v in row["request"].items() if k != "job"}, row["replies"][0]["result"])
+                    for row in rounds]
+        _strict_equal(without_job(failed["noteTreeTrace"]), without_job(retry["noteTreeTrace"]),
+                      f"{identifier}.completed-construction-before-refusal")
+        retry_sites = _assert_context_success(replacement_expected["reference"], retry,
+                                             replacement, replacement.identifier)
+        successor_sites = _assert_context_success(successor_expected["reference"], successor, following, following.identifier)
+        artifacts.extend((identity(poison_path), identity(following.finalize),
+                          broken_expected["artifact"], replacement_expected["artifact"], successor_expected["artifact"]))
+        cases.append({"id": identifier, "height": height, "scope": "retained-note-tree-continuation",
+                      "faultField": field, "requests": [broken.identifier, replacement.identifier, following.identifier],
+                      "status": "passed", "refusal": failed["code"], "healthySites": retry_sites,
+                      "successorSites": successor_sites, "executions": 3})
+        note_continuations.extend((broken, replacement, following))
+
     native_shape = replace(v6_context, identifier=IDS["history_native_shape"],
         request={**v6_context.request, "id": IDS["history_native_shape"]},
         reference_request={**v6_context.reference_request, "id": IDS["history_native_shape"]},
@@ -1628,7 +1892,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         _assert_context_identity(response, control, control.identifier)
         _strict_equal(response.get("trace"), expected[control.identifier]["trace"], f"{control.identifier}.trace")
         _assert_trace(response.get("trace"), control.identifier)
-        _assert_failed_completion(response, control, control.identifier, history_trace=history)
+        _assert_failed_completion(response, control, control.identifier, history_trace=history,
+                                  note_trace=selected_responses[IDS["nu63_dual"]]["noteTreeTrace"])
         cases.append(bound_case(control, response, kind="history", code=code))
 
     def run_history_fault(identifier: str, fault: str, code: str, job: int) -> None:
@@ -1703,10 +1968,12 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         case["recovery"] = {
             "healthy": {"request": healthy.request, "state": {key: healthy_response.get(key) for key in
                         ("beforeSnapshot", "next", "nextSnapshot")}, "trace": healthy_response.get("trace"),
-                        "historyTrace": healthy_response.get("historyTrace")},
+                        "historyTrace": healthy_response.get("historyTrace"),
+                        "noteTreeTrace": healthy_response.get("noteTreeTrace")},
             "followup": {"request": followup.request, "state": {key: followup_response.get(key) for key in
                          ("beforeSnapshot", "next", "nextSnapshot")}, "trace": followup_response.get("trace"),
-                         "historyTrace": followup_response.get("historyTrace")},
+                         "historyTrace": followup_response.get("historyTrace"),
+                         "noteTreeTrace": followup_response.get("noteTreeTrace")},
             "providerLedger": provider["ledger"],
         }
         cases.append(case)
@@ -1714,6 +1981,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     run_history_fault(IDS["history_parent_foreign"], "foreign", "blake-echo", 83_720)
     run_history_fault(IDS["history_next_malformed"], "malformed", "primitive-transport", 83_730)
     run_history_fault(IDS["history_next_eof"], "eof", "primitive-transport", 83_740)
+    cases.extend(note_preflight_sessions(root, output, arguments, v6_context, commands, artifacts))
+
 
     for invocation in (by_id[IDS["nu63_activation"]], by_id[IDS["nu63_mixed"]], v6_context,
                        by_id[IDS["nu7_mixed"]], v6_followup):
@@ -1722,7 +1991,8 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
             nativeScope="pinned-zebra-production", nativeExecutions=1)
 
     all_invocations = (*invocations, *header_controls, *(item[0] for item in admission_controls),
-                       poison, healthy, followup, v6_poison, v6_healthy, v6_followup, native_shape, native_disagreement)
+                       poison, healthy, followup, v6_poison, v6_healthy, v6_followup, native_shape, native_disagreement,
+                       *note_continuations)
     for stage in (nu5, nu6, nu63, nu7):
         require(fresh_pass(stage.observation, contract=contract, source=source, toolchains=toolchains),
                 f"{stage.lane}: fresh source/profile/toolchain binding changed during contextual check")
@@ -1734,7 +2004,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     _raw(nu7.corpus, nu7_v4_control.original, f"{nu7_v4_control.identifier} raw recheck")
     require(len({item.identifier for item in all_invocations}) == len(all_invocations),
             "context invocation identity collision")
-    required_cases = set(IDS.values())
+    required_cases = set(IDS.values()) | set(NOTE_COMPARISON_CONTROLS) | NOTE_PREFLIGHT_CASES.keys()
     require(len(cases) == len({row["id"] for row in cases}) and {row["id"] for row in cases} == required_cases,
             "contextual evidence omitted, duplicated, or substituted a required case")
     families = {
@@ -1751,6 +2021,10 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         "mixed-block-received-at": 1,
         "mixed-block-history-receipts": 2,
         "mixed-block-history-stream-recovery": 3,
+        "mixed-block-verified-note-installation": sum(
+            bool(sites) and any(sites.values()) for sites in selected_sites.values()),
+        "mixed-block-note-comparison-continuations": len(note_continuations) // 3,
+        NOTE_PREFLIGHT_FAMILY: len(NOTE_PREFLIGHT_CASES),
         "mixed-block-v5-orchard-admission": 2,
     }
     require(all(value > 0 for value in families.values()), "mixed block context omitted a mandatory evidence family")

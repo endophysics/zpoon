@@ -79,6 +79,7 @@ from historical_v6_digests import (
     input_identities as zip229_inputs,
 )
 from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HISTORY_GATE, TARGET as HISTORY_COMPONENT
+from historical_note_tree_qualification import FAMILIES as NOTE_TREE_FAMILIES, GATE as NOTE_TREE_GATE, TARGET as NOTE_TREE_COMPONENT
 from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
 from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
 import utxo_provenance_execution as utxo_history
@@ -126,6 +127,7 @@ HISTORY_EPOCHS = (
 
 CONTROL_GATES = {
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
+    NOTE_TREE_GATE: {"families": NOTE_TREE_FAMILIES},
     UTXO_GATE: {"families": UTXO_FAMILIES},
     utxo_history.GATE: {"families": utxo_history.FAMILIES},
     "catalog-integrity": {"families": {"catalog-structural"}},
@@ -153,6 +155,13 @@ CONTROL_GATES = {
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
 CONTROL_SCRIPTS = {
+    NOTE_TREE_GATE: ("tools/historical_note_tree_qualification.py", "tools/historical_note_tree_reference.py",
+                     "tools/note_tree_semantic_mutations.py", "tools/note_tree_wire_controls.py",
+                     "tools/note_tree_schedule.py",
+                     "tools/note_tree_occurrence_controls.py", "tools/mixed_block_cases.py",
+                     "lean/Tests/NoteTreeDependencies.lean",
+                     "lean/Tests/NoteTreeComponent.lean", "crates/offline-native/src/historical/note_tree_probe.rs",
+                     "crates/offline-native/Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json"),
     UTXO_GATE: ("tools/utxo_provenance_component.py", "tools/utxo_provenance_evidence.py",
                 "tools/utxo_provenance_reference.py", "tests/utxo_provenance_controls.py",
                 "tests/utxo_provenance_inventory_controls.py", "tools/utxo_provenance_requirements.py",
@@ -163,11 +172,14 @@ CONTROL_SCRIPTS = {
     utxo_history.GATE: ("tools/utxo_provenance_execution.py", utxo_history.PROVIDER,
                         "tools/utxo_provenance_evidence.py", "tools/utxo_provenance_reference.py",
                         "tools/historical_capture.py", "tools/mixed_block_cases.py", "tools/mixed_block_reference.py",
+                        "tools/historical_mixed_block_commitments.py", "tools/historical_note_tree_reference.py",
+                        "tools/note_tree_schedule.py", "tools/mixed_block_context.py",
                         "tools/zip244_reference.py", "tools/zip229_reference.py", "tests/utxo_provenance_controls.py",
                         "tools/utxo_provenance_requirements.py", "tools/utxo_provenance_keyed_controls.py",
                         "tools/utxo_provenance_structural.py", "tools/utxo_provenance_reset.py", "tools/historical_mutation.py",
                         "requirements/current-contract.json",
                         "lean/Tests/UtxoMixedExecution.lean",
+                        "lean/Zcash/Runtime/Historical/NoteTree.lean",
                         *(f"profiles/{name}.json" for name in utxo_history.PROFILES)),
     HISTORY_GATE: ("tools/history_mmr_qualification.py", "tools/historical_nu63_evidence.py",
                    "tools/historical_history_evidence.py", "tests/historical_history_evidence_controls.py",
@@ -181,7 +193,9 @@ CONTROL_SCRIPTS = {
                    "tools/history_source_expectations.py", "tools/history_review_evidence.py",
                    "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
-    "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py"),
+    "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
+                          "tools/note_tree_schedule.py", "tools/note_tree_wire_controls.py",
+                          "tools/historical_note_tree_qualification.py", "fixtures/historical/note-tree-traces.json.gz"),
     "lean-integrity": ("tests/lean_integrity_mutations.py", "tests/offline_policy_drift.py",
                        "tests/upgrade_identity_lean_controls.py"),
     "historical-retention": ("tests/historical_retention.py",),
@@ -253,6 +267,8 @@ CONTROL_SCRIPTS = {
                  "tools/mixed_block_review_evidence.py", "tools/mixed_block_history_fault_provider.py",
                  "tools/mixed_block_common_mode.py",
                  "tools/orchard_action_mutation.py", "tools/historical_mutation.py", "tools/historical_capture.py",
+                 "tools/historical_note_tree_reference.py", "lean/Zcash/Runtime/Historical/NoteTree.lean",
+                 "tools/note_tree_schedule.py", "tests/mixed_block_context_regressions.py",
                  "tools/cross_pool_accounting_evidence.py", "tools/cross_pool_mixed_evidence.py",
                  "lean/Tests/CrossPoolAccountingSource.lean", "lean/Tests/CrossPoolAccounting.lean",
                  "tools/orchard_action_evidence.py", "tools/orchard_action_reference.py",
@@ -1125,6 +1141,9 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             if "historical" not in modes:
                 gates.append(({HISTORY_GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                                    "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
+        if NOTE_TREE_GATE in control_scenarios:
+            gates.append(({NOTE_TREE_GATE}, root / "lean",
+                          [lake, "build", NOTE_TREE_COMPONENT, "+Tests.NoteTreeDependencies"], NOTE_TREE_COMPONENT))
         if UTXO_GATE in control_scenarios:
             gates.append(({UTXO_GATE}, root / "lean", [lake, "build", UTXO_COMPONENT], UTXO_COMPONENT))
         if utxo_history.GATE in control_scenarios:
@@ -1169,13 +1188,16 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    if replay is None and (any(spec.get("canopyOracle") for spec in selected.values())
-                           or control_scenarios is not None and "historical-retention" in control_scenarios):
+    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE} & (control_scenarios or {}).keys()
+    historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
+                         or "historical-retention" in (control_scenarios or {}))
+    if replay is None and (historical_canopy or canopy_consumers):
         targets = ["--bin", "historical-canopy-reference"]
         if nu6_probes or nu61_probes:
             targets += ["--bin", POOL_FOLD_ZEBRA]
-        gates.append(({"historical"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
-                                             str(package / "Cargo.toml"), *targets], "canopy-reference"))
+        gates.append((canopy_consumers | ({"historical"} if historical_canopy else set()), root,
+                      [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
+                       str(package / "Cargo.toml"), *targets], "canopy-reference"))
     for observed_modes, cwd, cmd, name in gates:
         if observed_modes <= set(bad):
             continue
@@ -1650,10 +1672,14 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
                     "--lake", os.environ.get("ZPOON_LAKE", "lake")]
+    if gate == NOTE_TREE_GATE:
+        command += ["--note-tree-component", str(root / "lean/.lake/build/bin" / NOTE_TREE_COMPONENT),
+                    "--note-tree-backend", str(canopy)]
     if gate == UTXO_GATE:
         command += ["--utxo-component", str(root / "lean/.lake/build/bin" / UTXO_COMPONENT)]
     if gate == utxo_history.GATE:
         command += ["--utxo-mixed-probe", str(root / "lean/.lake/build/bin" / utxo_history.TARGET),
+                    "--note-tree-backend", str(canopy),
                     "--toolchains", json.dumps(toolchains, sort_keys=True)]
         for path in utxo_authorities:
             command += ["--native-observation", str(path)]
@@ -1674,6 +1700,7 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError(f"{MIXED_GATE} requires current NU5, NU6, NU6.3 and NU7 observations and --inputs")
         command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
                     "--mixed-native", str(target_dir(root / "crates/offline-native") / "release" / MIXED_ZEBRA),
+                    "--note-tree-backend", str(canopy),
                     "--pool-accounting-source", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_SOURCE),
                     "--pool-accounting-probe", str(root / "lean/.lake/build/bin" / POOL_ACCOUNTING_PROBE),
                     "--action-witness", str(target_dir(root / "crates/offline-native") / "release" / "examples" / ACTION_WITNESS),
@@ -1724,9 +1751,13 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
+        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE}:
+            binaries.append(identity(canopy, executable=True))
         if gate == HISTORY_GATE:
             binaries.extend(identity(path, executable=True) for path in (
                 root / "lean/.lake/build/bin" / HISTORY_COMPONENT, target_dir(root) / "release" / HISTORY_BACKEND))
+        if gate == NOTE_TREE_GATE:
+            binaries.append(identity(root / "lean/.lake/build/bin" / NOTE_TREE_COMPONENT, executable=True))
         if gate == UTXO_GATE:
             binaries.append(identity(root / "lean/.lake/build/bin" / UTXO_COMPONENT, executable=True))
         utxo_authorities = ()

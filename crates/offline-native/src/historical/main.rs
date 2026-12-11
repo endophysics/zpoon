@@ -4,6 +4,7 @@ mod checkpoint;
 #[cfg(not(test))]
 mod difficulty_observer;
 mod engine;
+mod note_tree_probe;
 mod nu5_primitives;
 mod profile;
 mod snapshot;
@@ -54,17 +55,20 @@ const MAX_FRAME_BYTES: usize = 4_500_000;
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
-    let result = if arguments.first().and_then(|argument| argument.to_str()) == Some("--observe-spend-conflicts") {
-        observe_spend_conflicts(&arguments[1..])
-    } else {
-        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                eprintln!("historical-canopy-reference: creating Tokio runtime: {error}");
-                return ExitCode::from(2);
-            }
-        };
-        runtime.block_on(run(arguments))
+    let result = match arguments.first().and_then(|argument| argument.to_str()) {
+        Some("--observe-spend-conflicts") => observe_spend_conflicts(&arguments[1..]),
+        Some("--note-tree-lines") => note_tree_probe::run_lines(&arguments[1..]),
+        Some("--observe-note-tree") => note_tree_probe::run_observation(&arguments[1..]),
+        _ => {
+            let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    eprintln!("historical-canopy-reference: creating Tokio runtime: {error}");
+                    return ExitCode::from(2);
+                }
+            };
+            runtime.block_on(run(arguments))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

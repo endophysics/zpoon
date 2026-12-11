@@ -211,20 +211,22 @@ open Zcash.Primitives
 open Zcash.Primitives.Historical (Receipt)
 open Zcash.Primitives.Blake2b256.Batch (Reply Request Truthful)
 open Zcash.Commitments.History (HashCall)
+open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open Zcash.Chain.Historical Zcash.Chain.Historical.PoolLedger
 open UtxoProvenance (MixedStepObservation)
 
 theorem validateExact_success_poolComposition {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {sinsemilla : Sinsemilla}
     {before : State} {raw : ByteArray} {receivedAt : Nat} {result : Accepted}
     {receipts : Zcash.Validation.Historical.Prepared → List Receipt}
     (parent : AcceptedHistory before)
-    (accepted : validateExact sha hash before ⟨raw, 0, raw.size⟩ receivedAt receipts = .ok result) :
+    (accepted : validateExact sha hash sinsemilla before ⟨raw, 0, raw.size⟩ receivedAt receipts = .ok result) :
     SourceMixedPoolComposition sha hash before raw receivedAt result ∧
       SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after := by
   cases prepared : prepare sha hash before ⟨raw, 0, raw.size⟩ receivedAt with
   | error error => simp [validateExact, prepared, bind, Except.bind] at accepted
   | ok scope =>
-      have completed : finish hash scope (receipts scope.prepared) = .ok result := by
+      have completed : finish hash sinsemilla scope (receipts scope.prepared) = .ok result := by
         simpa [validateExact, prepared, bind, Except.bind] using accepted
       exact (MixedStepObservation.pure prepared completed).poolComposition parent
 
@@ -239,16 +241,19 @@ theorem staged_success_poolComposition {sha : Sha256.Interpretation} {hash : Bla
     (blakeTruth : ∀ requests, Truthful hash requests (blakeExchange requests))
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
-      Truthful hash [request] replies) (job : Nat)
+      Truthful hash [request] replies)
+    {sinsemilla : Sinsemilla}
+    (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+    (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange) (job noteJob : Nat)
     (parent : AcceptedHistory before)
     (planned : MixedBlockProjection.planExact ⟨raw, 0, raw.size⟩ = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job before ⟨raw, 0, raw.size⟩ receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange historyExchange job scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
     SourceMixedPoolComposition sha hash before raw receivedAt result ∧
       SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after :=
   (MixedStepObservation.staged shaExchange blakeExchange shaTruth blakeTruth historyExchange historyTruth
-    job planned count bound prepared accepted).poolComposition parent
+    noteExchange noteTruth job noteJob planned count bound prepared accepted).poolComposition parent
 
 end Zcash.Validation.Historical.MixedBlockValidation
