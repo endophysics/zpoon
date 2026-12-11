@@ -1,11 +1,12 @@
 {
   "repository": "https://github.com/zcash/zips",
-  "commit": "d8c8008515e3b2755072a2678f8bcabf3e4e84db",
-  "commit_date": "2026-11-18T23:41:52Z",
-  "protocol_version": "v2026.9.1 [NU6.3]",
+  "commit": "fe4349d6a619e05226c261a9b2517c86a5fe18bf",
+  "commit_date": "2026-12-11T08:50:00Z",
+  "protocol_version": "v2026.9.1-194-gfe4349",
   "protocol_sha256": "a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8",
-  "numbered_zips": 131,
-  "unnumbered_drafts": 10,
+  "numbered_zips": 138,
+  "unnumbered_drafts": 9,
   "source_scope": "Full source union, not a compiled-edition semantic model.",
-  "generated_on": "2026-11-27"
+  "generated_on": "2026-12-11",
+  "selection_rationale": "Current upstream main resolved to this immutable commit for the December ZIP/protocol source refresh and NU8 planning. The protocol subtree is unchanged; the version label is the build Git description, not a compiled edition."
 }

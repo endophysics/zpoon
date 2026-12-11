@@ -39,11 +39,17 @@ $\mathsf{NSMFeeContribution}(\mathsf{height})$, and
 $\mathsf{MinerFees}(\mathsf{height})$ are to be interpreted as defined in
 ZIP 235. [#zip-0235]_
 
+The terms "funding stream" and "recipient identifier", the function
+$\mathsf{fs.Value}(\mathsf{height})$, and the constant $\mathsf{MAX\_MONEY}$
+are to be interpreted as defined in ZIP 207 [#zip-0207]_ and the Zcash Protocol
+Specification. [#protocol]_ The term "Deferred Dev Fund Lockbox" is to be
+interpreted as defined in ZIP 1015. [#zip-1015]_
+
 The terms below are to be interpreted as follows:
 
 v7 transaction format
   The transaction format defined by this ZIP, identified by transaction
-  version 7. Its version group ID is not yet assigned.
+  version 7. Its version group ID is ``0x8787A320``.
 
 v7 transaction
   A transaction that is encoded using the v7 transaction format.
@@ -58,6 +64,16 @@ transparent transaction value pool
   transaction bundles. When all of the effects of a transaction are accounted
   for, this balance is zero; i.e., the total of additions to the balance equals
   the total of subtractions from it.
+
+lockbox
+  A chain value pool balance that receives part of the block subsidy, as
+  allocated by funding streams, without any coinbase output. ZIP 2001 defines
+  the Deferred Dev Fund Lockbox, whose recipient identifier is
+  $\mathsf{DEFERRED\_POOL}$. [#zip-2001]_
+
+lockbox identifier
+  A nonnegative integer that identifies a lockbox in the v7 transaction format,
+  as assigned in the `Lockbox Identifier Registry`_.
 
 
 Abstract
@@ -127,11 +143,15 @@ Privacy Implications
 ====================
 
 This change alters the encoding of transactions, but does not alter the
-information content of the transaction. As such, the only implication of this
-change is that the use of this transaction format acts as a 1-bit distinguisher
-that reveals that the wallet that generated the transaction has been updated to
-be aware of the new format. This information leakage is unavoidable for any
-transaction format change.
+information content of the transaction that has an effect on consensus. The
+use of this transaction format acts as a 1-bit distinguisher that reveals that
+the wallet that generated the transaction has been updated to be aware of the
+new format. This information leakage is unavoidable for any transaction format
+change.
+
+A transaction with no transparent inputs does not encode a lock time in this
+format. In previous formats, the lock time of such a transaction had no effect,
+but wallets that chose different values for it could be distinguished.
 
 In the future, this change may reduce the amount of information leakage, since
 transactions created using the proposed TLV format will include bundles only
@@ -308,6 +328,12 @@ type, it MUST:
 8. Define the digest algorithm for the bundle's contribution to the authorizing
    data commitment, if authorizing data is present.
 
+9. If the authorizing data contains ``sighashInfo`` fields, define the sighash
+   variants available to the bundle's signers and the ``associatedData`` of
+   each. If sighash variant 0 has nonempty ``associatedData``, state this, and
+   state that rule 3 in `Bundle-aware parsing rules`_ does not apply to the
+   bundle.
+
 A bundle type MUST NOT permit entries in ``mAuthBundles`` unless it also permits
 entries in ``mEffectBundles``. That is, authorizing data cannot exist without
 corresponding effecting data for a given bundle type.
@@ -440,11 +466,9 @@ Transaction Format
 |                             |                              |                                                |* ``fOverwintered`` flag (bit 31, always set)                        |
 |                             |                              |                                                |* ``version`` (bits 30 .. 0) – transaction version.                  |
 +-----------------------------+------------------------------+------------------------------------------------+---------------------------------------------------------------------+
-| 4                           |``nVersionGroupId``           |``uint32``                                      |Version group ID (nonzero).                                          |
+| 4                           |``nVersionGroupId``           |``uint32``                                      |Version group ID: ``0x8787A320`` for v7 transactions.                |
 +-----------------------------+------------------------------+------------------------------------------------+---------------------------------------------------------------------+
 | 4                           |``nConsensusBranchId``        |``uint32``                                      |Consensus branch ID (nonzero).                                       |
-+-----------------------------+------------------------------+------------------------------------------------+---------------------------------------------------------------------+
-| 4                           |``lock_time``                 |``uint32``                                      |Unix-epoch UTC time or block height, encoded as in Bitcoin.          |
 +-----------------------------+------------------------------+------------------------------------------------+---------------------------------------------------------------------+
 | 4                           |``nExpiryHeight``             |``uint32``                                      |A block height in the range {1 .. 499999999} after which             |
 |                             |                              |                                                |the transaction will expire, or 0 to disable expiry. [#zip-0203]_    |
@@ -498,6 +522,12 @@ A transaction contains two kinds of information:
 * Constraints on when the state change may be enacted. Pool-specific constraints
   are encoded within the corresponding effecting or authorizing bundles, while
   pool-agnostic constraints are encoded within the Common Transaction Fields.
+
+The lock time is an example of a pool-specific constraint. It has an effect
+only through transparent inputs, and so it is encoded in the transparent
+bundle's effecting data, as described in `Rationale for the transparent lock
+time`_. The expiry height applies to every non-coinbase transaction, whichever
+bundles it contains, and so it remains a Common Transaction Field.
 
 There are no current proposals for pool-agnostic constraints that would require
 extensible Common Transaction Fields. Making them extensible without a concrete
@@ -574,10 +604,10 @@ Parsing Rules
 -------------
 
 The rules in this section are requirements on the byte encoding of a v7
-transaction. A byte stream that violates any of these rules is not a
-well-formed v7 transaction and MUST be rejected by any parser, regardless
-of which bundle types the parser understands. Enforcement of these rules
-is what makes it safe for a wallet to parse, identify, and compute the
+transaction. A byte stream that violates any rule in the following list is
+not a well-formed v7 transaction and MUST be rejected by any parser,
+regardless of which bundle types the parser understands. Enforcement of these
+rules is what makes it safe for a wallet to parse, identify, and compute the
 transaction identifier for a transaction containing bundle types that the
 wallet does not itself implement.
 
@@ -612,6 +642,39 @@ $\mathsf{CoinbaseBundleId} = 1$, $\mathsf{SaplingBundleId} = 2$,
 $\mathsf{OrchardBundleId} = 3$, $\mathsf{IronwoodBundleId} = 4$, and
 $\mathsf{FeeBundleId} = 5$ as defined in the table above.
 
+Bundle-aware parsing rules
+``````````````````````````
+
+The rules in this subsection apply only to a parser that decodes a bundle's
+``vBundleData`` payloads. A parser that does not understand a bundle's type
+and variant does not decode that bundle's payloads. Such a parser reads each
+of those payloads as ``nBundleDataLen`` opaque bytes, and does not apply these
+rules to those payloads. A full validator decodes every payload of every
+bundle in a transaction that it accepts, and so applies these rules to every
+payload.
+
+1. A parser that decodes a ``vBundleData`` payload MUST consume exactly
+   ``nBundleDataLen`` bytes. The parser MUST reject the transaction if a field
+   of the payload is missing or truncated, or if bytes remain after the
+   payload's last field.
+
+2. A parser that decodes a bundle's authorizing data MUST reject the
+   transaction if a ``sighashInfo`` field in that data has zero bytes. Such a
+   field has no ``sighashVariant``.
+
+3. The transparent, Sapling, Orchard, and Ironwood bundles at
+   ``bundleVariant = 0`` define sighash variant 0 with empty
+   ``associatedData``. A parser that decodes the authorizing data of one of
+   these bundles MUST reject the transaction if a ``sighashInfo`` field in
+   that data specifies sighash variant 0 with nonempty ``associatedData``.
+
+.. warning::
+    Bundle-aware parsing rule 3 applies only to the bundles named in it. A ZIP
+    that registers another bundle type or variant can define nonempty
+    ``associatedData`` for its sighash variant 0. A parser that applies rule 3
+    to that bundle's ``sighashInfo`` fields rejects valid transactions, so the
+    parser needs an update before it decodes that bundle.
+
 Shielded balancing values
 `````````````````````````
 
@@ -637,12 +700,15 @@ Coinbase accounting values
 
 For a v7 coinbase transaction, the transparent outputs used in the total output
 value definition in § 7.1.2 'Transaction Consensus Rules' are the entries in
-``tx_out`` of its transparent bundle, or the empty sequence if that bundle is
-absent. [#protocol-txnconsensus]_ The shielded balancing values in that
+``tx_out`` followed by ``pq_out`` in its transparent bundle, or the empty sequence
+if that bundle is absent. [#protocol-txnconsensus]_ The shielded balancing values in that
 definition are obtained as specified above. The coinbase bundle's
-``blockSubsidy`` and ``lockboxValue`` fields equal the protocol-defined block
-subsidy and $\mathsf{totalDeferredOutput}(\mathsf{height})$, respectively, as
-required by the `Cross-bundle and chain-context rules`_.
+``blockSubsidy`` field equals the protocol-defined block subsidy, and each
+entry of its ``mLockboxDeposits`` field holds the value that the funding
+streams deposit into one lockbox, as required by the
+`Cross-bundle and chain-context rules`_. In particular, the entry for
+lockbox identifier 0, if present, has value
+$\mathsf{totalDeferredOutput}(\mathsf{height})$. [#zip-0207]_
 
 Transaction inputs and outputs
 ``````````````````````````````
@@ -651,8 +717,11 @@ For variant 0 of the corresponding bundle types, the logical counts and flags
 used in the protocol specification are obtained from the v7 effecting data as
 follows:
 
-* $\mathtt{tx\_in\_count}$ and $\mathtt{tx\_out\_count}$ are the transparent
-  bundle's ``tx_in_count`` and ``tx_out_count`` fields.
+* $\mathtt{tx\_in\_count}$ and $\mathtt{tx\_out\_count}$ in the protocol
+  specification count both legacy and PQ transparent inputs and outputs.
+  They are the sums ``tx_in_count + pq_in_count`` and ``tx_out_count + pq_out_count``,
+  respectively. The wire fields ``tx_in_count`` and ``tx_out_count`` count only
+  legacy inputs and outputs.
 * $\mathtt{nSpendsSapling}$ and $\mathtt{nOutputsSapling}$ are the Sapling
   bundle's ``nSpendsSapling`` and ``nOutputsSapling`` fields.
 * $\mathtt{nActionsOrchard}$ and $\mathtt{nActionsIronwood}$ are the
@@ -665,6 +734,23 @@ follows:
 
 Counts are nonnegative integers and flags are bits. If a bundle is absent,
 its counts and flags are zero.
+
+Transaction lock time
+`````````````````````
+
+The consensus rules inherited from Bitcoin refer to a transaction's
+$\mathtt{lock\_time}$ in two places: the rule that a transaction must be final
+in order to be included in a block, and the evaluation of
+``OP_CHECKLOCKTIMEVERIFY`` [#bip-0065]_. For a v7 transaction,
+$\mathtt{lock\_time}$ is the ``lock_time`` field of the transparent bundle's
+effecting data if that field is present, and 0 otherwise.
+
+Under those rules, a transaction is final at every block height and time if
+its $\mathtt{lock\_time}$ is 0, or if every legacy and PQ input has
+``nSequence = 0xFFFFFFFF``. ``OP_CHECKLOCKTIMEVERIFY`` is evaluated only when
+validating a transparent input. A transaction with no transparent inputs is
+therefore final whatever its lock time is, and taking $\mathtt{lock\_time}$ to
+be 0 when the field is absent gives the same result for every rule.
 
 
 Changes to the Protocol Specification
@@ -707,21 +793,31 @@ that the rule applies to.
   Sapling, Orchard, or Ironwood bundle MUST have a corresponding entry in
   ``mEffectBundles``.
 
-* If a transparent effecting bundle has ``tx_in_count > 0``, a corresponding
-  entry in ``mAuthBundles`` MUST be present.
+* A transparent effecting bundle requires a corresponding entry in
+  ``mAuthBundles`` if and only if ``tx_in_count + pq_in_count > 0``.
 
-* For each ``TransparentInputAuth`` whose ``sighashInfo`` specifies sighash
+* For each legacy transparent input whose ``sighashInfo`` specifies sighash
   variant 0, the ``hash_type`` byte of every nonempty signature supplied to
   ``OP_CHECKSIG``, ``OP_CHECKSIGVERIFY``, ``OP_CHECKMULTISIG``, or
   ``OP_CHECKMULTISIGVERIFY`` when validating that input MUST be
   ``SIGHASH_ALL`` (``0x01``).
 
+* For each PQ input, the ``sighashInfo`` of the corresponding entry in
+  ``pq_in_auth`` MUST specify sighash variant 0.
+
 * Every Sapling, Orchard, or Ironwood effecting bundle MUST have a corresponding
   entry in ``mAuthBundles``.
 
+* For each bundle, every ``sighashInfo`` field in the bundle's authorizing data
+  MUST specify a ``sighashVariant`` that is defined for the bundle's
+  ``(bundleType, bundleVariant)`` pair. The specified ``sighashVariant`` MUST
+  be active in the consensus epoch of the block containing the
+  transaction. The field's ``associatedData`` MUST have the form defined for
+  that ``sighashVariant``.
+
 * A coinbase transaction MUST NOT spend any transparent output. If a
   transparent bundle is present in a coinbase transaction, its effecting data
-  MUST have ``tx_in_count = 0``.
+  MUST have ``tx_in_count = 0`` and ``pq_in_count = 0``.
 
 * For coinbase transactions, the ``nSpendsSapling`` field of the Sapling
   bundle's effecting data MUST be 0.
@@ -773,19 +869,39 @@ full validators.
   the block subsidy for that block, as defined in § 7.8 'Block Subsidy and
   Founders' Reward'. [#protocol-subsidies]_
 
-* The ``lockboxValue`` field of the coinbase bundle's effecting data MUST equal
-  the total value that the funding streams for that block deposit into the
-  deferred pool, as defined in § 7.10 'Payment of Funding Streams, Deferred
-  Lockbox, and Lockbox Disbursement'. [#protocol-fundingstreams]_
+* For a lockbox identifier $\mathsf{id}$, let $\mathsf{R}(\mathsf{id})$ be the
+  recipient identifier assigned to $\mathsf{id}$ in the
+  `Lockbox Identifier Registry`_. For a block height $\mathsf{height}$, let
+  $\mathsf{LockboxDeposit}(\mathsf{id}, \mathsf{height})$ be the sum of
+  $\mathsf{fs.Value}(\mathsf{height})$ over the funding streams with recipient
+  identifier $\mathsf{R}(\mathsf{id})$ in the block at $\mathsf{height}$.
+  Funding streams and their values are as defined in § 7.10 'Payment of
+  Funding Streams, Deferred Lockbox, and Lockbox Disbursement'.
+  [#protocol-fundingstreams]_ The sum
+  $\mathsf{LockboxDeposit}(\mathsf{id}, \mathsf{height})$ is zero if no such
+  funding stream exists. In the ``mLockboxDeposits`` field of the coinbase
+  bundle's effecting data:
+
+  * every entry MUST have a ``lockboxId`` that is assigned in the
+    `Lockbox Identifier Registry`_;
+  * every entry MUST have ``value`` equal to
+    $\mathsf{LockboxDeposit}(\mathsf{lockboxId}, \mathsf{height})$ for the
+    height of the block containing the transaction; and
+  * for every assigned lockbox identifier $\mathsf{id}$ for which
+    $\mathsf{LockboxDeposit}(\mathsf{id}, \mathsf{height})$ is nonzero, an
+    entry with ``lockboxId`` equal to $\mathsf{id}$ MUST be present.
+
+  Under these rules and the encoding rules in `Coinbase Effecting Data`_,
+  exactly one value of ``mLockboxDeposits`` is valid at each block height.
 
 * The value of $\mathsf{mValuePoolDeltas}[\mathsf{CoinbaseBundleId}]$
-  MUST equal the block subsidy less the lockbox deposit and
+  MUST equal the block subsidy less the total of the lockbox deposits and
   $\mathsf{NSMFeeContribution}(\mathsf{height})$ for the block containing the
   transaction.
 
   .. math::
 
-      \mathsf{mValuePoolDeltas}[\mathsf{CoinbaseBundleId}] = \mathsf{blockSubsidy} - \mathsf{lockboxValue} - \mathsf{NSMFeeContribution}(\mathsf{height})
+      \mathsf{mValuePoolDeltas}[\mathsf{CoinbaseBundleId}] = \mathsf{blockSubsidy} - \sum_{\mathsf{d} \in \mathsf{mLockboxDeposits}} \mathsf{d.value} - \mathsf{NSMFeeContribution}(\mathsf{height})
 
   Note that the coinbase value pool delta can be negative.
 
@@ -832,6 +948,27 @@ to:
   * $\mathtt{nActionsOrchard} > 0$ and $\mathtt{enableOutputsOrchard} = 1$.
   * $\mathtt{nActionsIronwood} > 0$ and $\mathtt{enableOutputsIronwood} = 1$.
   * $\mathsf{zip233\_amount} > 0$, as defined in ZIP 233. [#zip-0233]_
+
+PQ transparent coinbase outputs
+```````````````````````````````
+
+In § 7.1.2 'Transaction Consensus Rules', [#protocol-txnconsensus]_ after the
+100-block maturity rule for transparent coinbase outputs, add:
+
+  Starting at $\mathsf{PQActivationHeight}$ as defined in ZIP 273 [#zip-0273]_,
+  a v7 coinbase transaction MAY create PQ outputs. If a transaction spends a
+  PQ output created by a coinbase transaction at height $h$, the block containing
+  the spending transaction MUST have height at least $h + 100$.
+
+In the same section, replace the first sentence of the rule requiring a
+transaction that spends a transparent coinbase output to have no transparent
+outputs with:
+
+  A pre-v7 transaction with one or more transparent inputs from coinbase
+  transactions MUST have zero transparent outputs (``tx_out_count = 0``).
+  If any legacy transparent input or PQ input of a v7 transaction spends an
+  output created by a coinbase transaction, both ``tx_out_count`` and
+  ``pq_out_count`` MUST be zero.
 
 Signature hash references
 `````````````````````````
@@ -1069,8 +1206,8 @@ Sighash Variants
 This ZIP introduces sighash algorithm variants. Where previously each
 transaction version had a single associated sighash algorithm, going forward it
 is possible for signers to use any sighash algorithm within the closed set
-specified for a given transaction version (and made available in consensus via
-network upgrades).
+specified for a given transaction version. A sighash variant can be added to
+that set, or removed from it, in a network upgrade.
 
 The sighash variant is encoded as a single byte alongside any associated data
 that the sighash algorithm variant requires (for deterministically computing the
@@ -1171,12 +1308,11 @@ A BLAKE2b-256 hash of the following values::
    T.1a: version             (4-byte little-endian version identifier including overwintered flag)
    T.1b: nVersionGroupId    (4-byte little-endian version group identifier)
    T.1c: nConsensusBranchId (4-byte little-endian consensus branch id)
-   T.1d: lock_time           (4-byte little-endian nLockTime value)
-   T.1e: nExpiryHeight       (4-byte little-endian block height)
+   T.1d: nExpiryHeight       (4-byte little-endian block height)
 
 The personalization field of this hash is set to::
 
-  "ZTxIdHeadersHash"
+  "ZTxIdHeadersH_v7"
 
 T.2: value_pool_deltas_digest
 '''''''''''''''''''''''''''''
@@ -1257,8 +1393,9 @@ below. Future network upgrades may define additional sighash algorithm variants
 with divergent behavior.
 
 All variant 0 signatures commit to the complete transaction effects, using the
-same commitment as the transaction identifier, and to the amounts and script
-public keys of all transparent inputs. These transaction-wide commitments are
+same commitment as the transaction identifier, and to each spent transparent
+coin's value and either its legacy script public key or its PQ format, scheme,
+and commitment. These transaction-wide commitments are
 separate from the bundle-defined context of the signature being made::
 
     signature_digest
@@ -1266,6 +1403,7 @@ separate from the bundle-defined context of the signature being made::
     ├── txid_digest
     ├── amounts_sig_digest
     ├── scriptpubkeys_sig_digest
+    ├── pq_spent_outputs_digest
     ├── bundleType
     ├── bundleVariant
     └── signature_context
@@ -1279,6 +1417,7 @@ A BLAKE2b-256 hash of the following values::
    S.2: txid_digest               (32-byte hash output)
    S.3: amounts_sig_digest        (32-byte hash output)
    S.4: scriptpubkeys_sig_digest  (32-byte hash output)
+   S.4b: pq_spent_outputs_digest  (32-byte hash output)
    S.5: bundleType                (compactSize encoding)
    S.6: bundleVariant             (compactSize encoding)
    S.7: signature_context         (bundle-defined byte string)
@@ -1291,9 +1430,10 @@ The personalization field of this hash is set to::
 signature. ``signature_context`` is defined for that bundle type and variant in
 `Bundle Definitions`_. It is the final field, with no additional length prefix.
 
-Every signature uses the ``amounts_sig_digest`` and ``scriptpubkeys_sig_digest``
-defined in `Transparent Digests`_, independently of which bundle contains the
-signature.
+Every variant 0 signature (legacy transparent, PQ, Sapling, Orchard, or
+Ironwood) includes ``amounts_sig_digest``, ``scriptpubkeys_sig_digest``, and
+``pq_spent_outputs_digest`` as defined in `Transparent Digests`_, even when
+the corresponding input lists are empty.
 
 Rationale for Variant 0 Commitments
 '''''''''''''''''''''''''''''''''''
@@ -1348,8 +1488,7 @@ non ``SIGHASH_ALL`` transparent signatures from variant 0. This is justified for
 several reasons:
 
 * These transparent signatures can still be created on the network today with v5
-  or v6 transactions. There are no functionality changes to the transparent
-  signing capabilities in transparent bundle variant 0.
+  or v6 transactions. This restriction applies to legacy signatures in v7.
 
 * The sighash variants introduced in this ZIP provide an equivalent mechanism
   that does not inherit the semantic baggage of the transparent sighash kinds.
@@ -1368,15 +1507,24 @@ several reasons:
 
 * TODO collect data about observed usage of non ``SIGHASH_ALL`` sighash kinds.
 
-The additional transaction-wide amount and script commitments preserve the
+A legacy signature in a v7 transaction ends with a ``hash_type`` byte, as in
+every previous transaction version. The variant 0 digest does not commit to
+that byte. Without a rule that fixes the byte's value, a party that relays
+the transaction could change the byte without invalidating the signature.
+After such a change, the transaction would have a different ``auth_digest``
+and the same transaction identifier. Under `Bundle-local rules`_, a full
+validator rejects every value other than ``SIGHASH_ALL``, so a relaying party
+cannot make that change.
+
+The transaction-wide commitments to spent coins preserve the
 hardware-wallet protections of ZIP 244. [#zip-0244]_ The explicit fee defined in
 ZIP 2002 [#zip-2002]_ allows a signer to display the committed fee without
 reconstructing it from input amounts. However, in a transaction with inputs
 from multiple parties, the signer must also be able to identify which inputs
-belong to it and their values. Committing to every input's amount and script
-public key prevents a host from obtaining signatures in separate sessions using
-inconsistent descriptions of the other inputs, even when those descriptions
-have the same total input value. All signers commit to these digests, including
+belong to it and their values. Committing to each spent coin's value
+and spending conditions prevents a host from obtaining signatures in
+separate sessions using inconsistent descriptions of the other inputs,
+even when those descriptions have the same total input value. All signers commit to these digests, including
 shielded signers. Their positional correspondence with the transparent inputs
 binds them to the previous-output references already committed to by the
 transaction identifier; they need not be adjacent to those references in the
@@ -1396,7 +1544,7 @@ input's effecting data occupies 40 bytes, so the 2,000,000-byte block size limit
 also bounds its index below $2^{16}$. [#protocol-blockheader]_ No additional
 count limit is needed.
 
-The transaction identifier and the two aggregate input digests can each be
+The transaction identifier and the three aggregate input digests can each be
 computed once per transaction and reused for every signature. The aggregate
 input digests require the referenced UTXO data, but their computation does not
 require changing or recomputing the transaction identifier. Implementations can
@@ -1405,21 +1553,15 @@ signature context, and can reuse the completed digest for multiple signatures
 authorizing the same input.
 
 BLAKE2b processes 128-byte blocks. With the currently defined one-byte bundle
-type and variant encodings, the prefix through ``bundleVariant`` is 99 bytes.
-A shielded spend signature has a two-byte context, giving a 101-byte preimage;
-a shielded binding signature's empty context gives a 99-byte preimage. Both fit
-in one block. For a transparent input with a script public key of $L$ bytes,
-the preimage length is $149 + \mathsf{CompactSizeLen}(L) + L$ bytes, where
-$\mathsf{CompactSizeLen}(L)$ is the length in bytes of the CompactSize encoding of
-$L$. A 25-byte P2PKH script gives 175 bytes (47 bytes in the second block); a
-23-byte P2SH script gives 173 bytes (45 bytes in the second block). The latter
-commits to the script public key, not the redeem script. The shared 99-byte
-prefix does not fill a block: the first block also contains the first 29 bytes
-of the input's ``prevout_hash``. In general, each of these transparent digests
-therefore requires two compressions. Inputs spending outputs of the same
-previous transaction share the first block, allowing its non-final hash state
-to be reused. Longer scripts can require additional blocks. No transaction-wide
-input list or bundle effects need to be rehashed for each signature.
+type and variant encodings, the prefix through ``bundleVariant`` is 131 bytes.
+All signatures therefore share a complete first block. A shielded spend
+signature has a 133-byte preimage and a binding signature a 131-byte preimage.
+A PQ input adds a 100-byte context, giving a 231-byte preimage. For a legacy
+input with a script public key of $L$ bytes, the preimage length is
+$181 + \mathsf{CompactSizeLen}(L) + L$ bytes, where $\mathsf{CompactSizeLen}(L)$
+is the length in bytes of the CompactSize encoding of $L$. A 25-byte P2PKH
+script gives 207 bytes and a 23-byte P2SH script gives 205 bytes. Both fit
+in two blocks. Longer scripts can require additional blocks.
 
 .. raw:: html
 
@@ -1481,6 +1623,11 @@ and that supports every protocol feature the transaction requires. A wallet
 SHOULD use the v7 transaction format only for transactions that require a
 feature that no older valid format supports.
 
+A wallet MUST NOT sign with a sighash variant that is not active in the
+consensus epoch in which it expects the transaction to be mined. If a sighash
+variant that a wallet uses is removed in a network upgrade, the wallet needs to
+be updated to use the replacement variant.
+
 Rationale for choice of transaction format
 ``````````````````````````````````````````
 
@@ -1538,6 +1685,22 @@ Recognizing a bundle type identifies the affected value pool or protocol
 component, but does not imply that the wallet understands or can operate
 under the semantics of an unsupported variant.
 
+A new sighash variant for an existing ``(bundleType, bundleVariant)`` pair
+can become available in a later network upgrade, without a new transaction
+version. A wallet can therefore find a ``sighashInfo`` field with a nonzero
+``sighashVariant`` that the wallet does not implement, in a bundle whose type
+and variant the wallet understands. `Parsing Rules`_ permit such a field, so
+the wallet can parse the transaction. Under `Bundle-local rules`_, a full
+validator rejects a ``sighashVariant`` that is not defined for the bundle and
+active in the block's consensus epoch. A wallet that is not a full validator
+does not need to apply that ``sighashVariant`` rule in order to parse the
+transaction.
+
+A wallet cannot compute the digest for a signature that uses an unrecognized
+sighash variant. A variant 0 digest commits to effecting data and spent
+outputs, but not to authorizing data. A wallet can therefore still compute
+the digest for each signature whose ``sighashInfo`` specifies variant 0.
+
 A wallet MUST NOT construct or sign a transaction containing a bundle type or
 variant that it does not fully understand.
 
@@ -1558,28 +1721,28 @@ For the bundle types defined by this ZIP, the corresponding authorizing
 sequences take their lengths from the effecting data:
 
 * ``tx_in_auth`` has ``tx_in_count`` elements;
+* ``pq_in_auth`` has ``pq_in_count`` elements;
 * ``vSpendProofsSapling`` and ``vSpendAuthSigsSapling`` each have
   ``nSpendsSapling`` elements;
 * ``vOutputProofsSapling`` has ``nOutputsSapling`` elements;
 * in each Orchard protocol bundle, ``vSpendAuthSigsOrchard`` has
   ``nActionsOrchard`` elements.
 
-Decoding a recognized ``vBundleData`` payload MUST consume exactly
-``nBundleDataLen`` bytes; missing fields, truncated fields, or trailing bytes
-MUST cause rejection. Unsupported payloads are treated as opaque byte arrays
-of their declared lengths.
-
 Transparent Bundle
 ``````````````````
+
+The transparent bundle contains legacy and post-quantum (PQ) inputs and
+outputs. Throughout this ZIP, transparent inputs and outputs include both
+kinds unless otherwise specified. The PQ protocol defines when PQ inputs
+and outputs are permitted and how PQ coins are spent. [#zip-0273]_
 
 The transparent bundle's value pool delta in ``mValuePoolDeltas`` represents
 the net value flowing from the transparent inputs to the transparent outputs.
 
 An entry for this bundle in ``mEffectBundles`` MUST contain at least one
-transparent input or output. If both ``tx_in_count`` and ``tx_out_count``
-would be zero, the effecting bundle MUST be omitted instead. An entry in
-``mAuthBundles`` MUST NOT be present when ``tx_in_count = 0``; the empty
-authorizing bundle is omitted.
+legacy or PQ input or output. If all four counts are zero, the effecting
+bundle MUST be omitted. An entry in ``mAuthBundles`` MUST be present if and
+only if ``tx_in_count + pq_in_count > 0``.
 
 A full validator MUST verify that the value pool delta for ``bundleType = 0``
 equals the total value of the transparent inputs minus the total value of the
@@ -1601,14 +1764,35 @@ being spent and the transparent outputs being created.
 +-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
 | Bytes                       | Name                     | Data Type                                | Description                                                         |
 +=============================+==========================+==========================================+=====================================================================+
-|``varies``                   |``tx_in_count``           |``compactSize``                           |Number of transparent inputs.                                        |
+|``varies``                   |``tx_in_count``           |``compactSize``                           |Number of legacy transparent inputs.                                 |
 +-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
-|``varies``                   |``tx_in_effecting``       |``TransparentInputEffecting[tx_in_count]``|Effecting data for each transparent input.                           |
+|``varies``                   |``tx_in_effecting``       |``TransparentInputEffecting[tx_in_count]``|Effecting data for each legacy input.                                |
 +-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
-|``varies``                   |``tx_out_count``          |``compactSize``                           |Number of transparent outputs.                                       |
+|``varies``                   |``tx_out_count``          |``compactSize``                           |Number of legacy transparent outputs.                                |
 +-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
-|``varies``                   |``tx_out``                |``TransparentOutput[tx_out_count]``       |Transparent outputs.                                                 |
+|``varies``                   |``tx_out``                |``TransparentOutput[tx_out_count]``       |Legacy transparent outputs.                                          |
 +-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``pq_in_count``           |``compactSize``                           |Number of PQ inputs.                                                 |
++-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``pq_in_effecting``       |``PqInputEffecting[pq_in_count]``         |Effecting data for each PQ input.                                    |
++-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``pq_out_count``          |``compactSize``                           |Number of PQ outputs.                                                |
++-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``pq_out``                |``PqOutput[pq_out_count]``                |PQ outputs.                                                          |
++-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+|``4``                        |``lock_time``             |``uint32``                                |Unix-epoch UTC time or block height, encoded as in Bitcoin.          |
++-----------------------------+--------------------------+------------------------------------------+---------------------------------------------------------------------+
+
+* Both PQ counts are always encoded, even when zero. With no PQ inputs or
+  outputs the two counts occupy the bytes ``00 00``.
+* ``PqInputEffecting`` has the same encoding as ``TransparentInputEffecting``.
+  A PQ input MUST NOT reference the null outpoint.
+* ``PqOutput`` is encoded as defined in “PQ outputs” of [#zip-0273]_.
+* The zero-based output index in an outpoint counts ``tx_out`` first, followed
+  by ``pq_out``. In the creating transaction, legacy output ``i`` has index
+  ``i`` and PQ output ``j`` has index ``tx_out_count + j``.
+* The field ``lock_time`` is present if and only if ``tx_in_count + pq_in_count > 0``.
+  Its effect on consensus is specified in `Transaction lock time`_.
 
 TransparentInputEffecting
 .........................
@@ -1636,6 +1820,33 @@ TransparentOutput
 |``scriptPubKeyLen``          |``scriptPubKey``          |``byte[scriptPubKeyLen]``               |The script that must be satisfied to spend this output.              |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 
+Rationale for the transparent lock time
+.......................................
+
+.. raw:: html
+
+   <details>
+   <summary>Click to show/hide</summary>
+
+Previous transaction formats encoded ``lock_time`` among the fields common to
+every transaction. The lock time has no effect on a transaction that has no
+transparent inputs: such a transaction is final whatever its lock time is, and
+``OP_CHECKLOCKTIMEVERIFY`` is evaluated only in validating a transparent input.
+In a transaction with no transparent inputs, the field was therefore
+meaningless, but it was still committed to by the transaction identifier and
+signatures, and it still had to be chosen.
+
+Encoding the lock time in the transparent bundle keeps it alongside the
+``nSequence`` fields, which determine whether it applies. Making the field
+absent when there are no transparent inputs gives such a transaction no lock
+time to choose, so wallets cannot be distinguished by the value they choose
+for it. This follows the same pattern as ``anchorSapling``, which is present
+only when there are Sapling spends.
+
+.. raw:: html
+
+   </details>
+
 Transparent Authorizing Data
 ''''''''''''''''''''''''''''
 
@@ -1645,9 +1856,16 @@ authorize spending of the referenced transparent inputs.
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 | Bytes                       | Name                     | Data Type                              | Description                                                         |
 +=============================+==========================+========================================+=====================================================================+
-|``varies``                   |``tx_in_auth``            |``TransparentInputAuth[tx_in_count]``   |Authorizing data for each transparent input. The number of entries   |
-|                             |                          |                                        |MUST equal ``tx_in_count`` from the effecting data.                  |
+|``varies``                   |``tx_in_auth``            |``TransparentInputAuth[tx_in_count]``   |Legacy records in tx_in_effecting order.                             |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``pq_in_auth``            |``TransparentInputAuth[pq_in_count]``   |PQ records in pq_in_effecting order.                                 |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+
+The element ``tx_in_auth[i]`` corresponds to the transparent input
+``tx_in_effecting[i]`` in the effecting data.
+
+The element ``pq_in_auth[i]`` corresponds to the PQ input
+``pq_in_effecting[i]`` in the effecting data.
 
 TransparentInputAuth
 ....................
@@ -1661,8 +1879,7 @@ TransparentInputAuth
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 |``varies``                   |``scriptSigLen``          |``compactSize``                         |Length of the scriptSig.                                             |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
-|``scriptSigLen``             |``scriptSig``             |``byte[scriptSigLen]``                  |The script satisfying the conditions of the referenced output's      |
-|                             |                          |                                        |scriptPubKey.                                                        |
+|``scriptSigLen``             |``scriptSig``             |``byte[scriptSigLen]``                  |The legacy unlocking script or the PQ input script.                  |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 
 Transparent Sighash Information (``TransparentSighashInfo``)
@@ -1686,6 +1903,17 @@ signature made with it commits to the digest defined in `Variant 0 Signature
 Digest`_, with ``bundleType = 0``, ``bundleVariant = 0``, and the
 ``signature_context`` defined in `S.7: Transparent Signature Context`_.
 
+Each signature of a legacy transparent input is encoded as in a pre-v7
+transaction: a DER-encoded ECDSA signature, followed by a one-byte
+``hash_type``. BIP 66 [#bip-0066]_ applies to this encoding, as it does in
+every Zcash transaction. [#protocol-bips]_ A full validator does not use the
+``hash_type`` byte to select the digest, and the variant 0 digest does not
+commit to it. The only valid value of that byte is ``SIGHASH_ALL``
+(``0x01``); see `Bundle-local rules`_.
+
+A PQ input uses sighash variant 0, as required in `Bundle-local rules`_. The
+PQ protocol specifies how the input script uses the resulting digest. [#zip-0273]_
+
 Transparent Digests
 '''''''''''''''''''
 
@@ -1698,10 +1926,12 @@ effects digest is a BLAKE2b-256 hash of the following values::
    T.3.0a: prevouts_digest  (32-byte hash)
    T.3.0b: sequence_digest  (32-byte hash)
    T.3.0c: outputs_digest   (32-byte hash)
+   T.3.0d: pq_effects_digest (32-byte hash)
+   T.3.0e: lock_time         (4-byte little-endian, present iff tx_in_count + pq_in_count > 0)
 
 The personalization field of this hash is set to::
 
-  "ZTxIdTranspaHash"
+  "ZTxIdTranspaH_v7"
 
 If there are no transparent inputs or outputs, there is no transparent
 effecting bundle and no entry for it in ``effects_bundles_digest``.
@@ -1710,14 +1940,13 @@ T.3.0a: prevouts_digest
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 A BLAKE2b-256 hash of the field encoding of all ``(prevout_hash, prevout_index)``
-pairs from the transparent effecting data.
+pairs from ``tx_in_effecting``, in order.
 
 The personalization field of this hash is set to::
 
   "ZTxIdPrevoutHash"
 
-In the case that the transaction has transparent outputs but no transparent
-inputs, ``prevouts_digest`` is::
+If ``tx_in_effecting`` is empty, ``prevouts_digest`` is::
 
   BLAKE2b-256("ZTxIdPrevoutHash", [])
 
@@ -1725,22 +1954,21 @@ T.3.0b: sequence_digest
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 A BLAKE2b-256 hash of the 32-bit little-endian representation of all ``nSequence``
-field values from the transparent effecting data.
+field values from ``tx_in_effecting``, in order.
 
 The personalization field of this hash is set to::
 
   "ZTxIdSequencHash"
 
-In the case that the transaction has transparent outputs but no transparent
-inputs, ``sequence_digest`` is::
+If ``tx_in_effecting`` is empty, ``sequence_digest`` is::
 
   BLAKE2b-256("ZTxIdSequencHash", [])
 
 T.3.0c: outputs_digest
 ~~~~~~~~~~~~~~~~~~~~~~
 
-A BLAKE2b-256 hash of the concatenated field encodings of all transparent
-outputs. The field encoding of each output consists of the encoded output
+A BLAKE2b-256 hash of the concatenated field encodings of the legacy outputs
+in ``tx_out`` order. Each encoding consists of the output
 ``value`` (8-byte little endian) followed by the ``scriptPubKey`` byte array
 (with leading ``compactSize`` length).
 
@@ -1748,23 +1976,30 @@ The personalization field of this hash is set to::
 
   "ZTxIdOutputsHash"
 
-In the case that the transaction has transparent inputs but no transparent
-outputs, ``outputs_digest`` is::
+If ``tx_out`` is empty, ``outputs_digest`` is::
 
   BLAKE2b-256("ZTxIdOutputsHash", [])
+
+T.3.0d: pq_effects_digest
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A BLAKE2b-256 hash of the consecutive field encodings of ``pq_in_count``,
+``pq_in_effecting``, ``pq_out_count``, and ``pq_out``, exactly as serialized,
+with personalization ``"ZTxIdPqTrnspHash"``. This digest is always included
+when the bundle is present. With both lists empty the hash input is ``00 00``.
 
 S.3: amounts_sig_digest
 .......................
 
 A BLAKE2b-256 hash of the concatenation, in ``tx_in_effecting`` order,
 of the 8-byte signed little-endian representations of all ``value``
-fields for the coins spent by the transparent inputs to the transaction.
+fields for the coins spent by the legacy transparent inputs to the transaction.
 
 The personalization field of this hash is set to::
 
   "ZTxTrAmountsHash"
 
-If there are no transparent inputs, including when the transparent bundle is
+If there are no legacy transparent inputs, including when the transparent bundle is
 absent, ``amounts_sig_digest`` is::
 
   BLAKE2b-256("ZTxTrAmountsHash", [])
@@ -1774,21 +2009,37 @@ S.4: scriptpubkeys_sig_digest
 
 A BLAKE2b-256 hash of the concatenation, in ``tx_in_effecting`` order,
 of the field encodings (each including a leading ``compactSize``)
-of all ``scriptPubKey`` fields for the coins spent by the transparent inputs.
+of all ``scriptPubKey`` fields for the coins spent by the legacy transparent inputs.
 
 The personalization field of this hash is set to::
 
   "ZTxTrScriptsHash"
 
-If there are no transparent inputs, including when the transparent bundle is
+If there are no legacy transparent inputs, including when the transparent bundle is
 absent, ``scriptpubkeys_sig_digest`` is::
 
   BLAKE2b-256("ZTxTrScriptsHash", [])
 
+S.4b: pq_spent_outputs_digest
+.............................
+
+A BLAKE2b-256 hash with personalization ``"ZTxPqSpentOutHsh"`` of the
+concatenation, in ``pq_in_effecting`` order, of the following fields of each
+spent PQ coin, without a count prefix::
+
+   value       (8-byte signed little-endian)
+   format      (1 byte)
+   scheme      (1 byte)
+   commitment  (32 bytes)
+
+With no PQ inputs, including when the transparent bundle is absent, this is
+``BLAKE2b-256("ZTxPqSpentOutHsh", [])``, whose hexadecimal encoding is
+``a75ca9c4c29a38765ce37eeae16602daa650c1b1e89c2b08373602761da37aa9``.
+
 S.7: Transparent Signature Context
 ..................................
 
-For variant 0 of the transparent bundle, ``signature_context`` is the
+For a legacy transparent input, ``signature_context`` is the
 concatenation of the following fields for the input being signed::
 
    S.7.i:   prevout      (36 bytes: 32-byte hash + 4-byte index)
@@ -1801,22 +2052,44 @@ concatenation of the following fields for the input being signed::
 ``tx_in_effecting``, in the range $0 \leq \mathtt{input\_index} < \mathtt{tx\_in\_count}$.
 It is not the ``prevout_index`` of the output being spent.
 
+For a PQ input, ``signature_context`` is the concatenation of::
+
+   P.1: "ZTxPqSigContext_"  (16 bytes, ASCII)
+   P.2: prevout             (36 bytes: 32-byte hash + 4-byte index)
+   P.3: value               (8-byte signed little-endian)
+   P.4: format              (1 byte)
+   P.5: scheme              (1 byte)
+   P.6: commitment          (32 bytes)
+   P.7: nSequence           (4-byte unsigned little-endian)
+   P.8: pq_input_index      (2-byte unsigned little-endian)
+
+The prevout and sequence are those of the input being signed. The value,
+format, scheme, and commitment are those of the spent coin. The index is
+the zero-based position in ``pq_in_effecting``, independent of the number of
+legacy inputs.
+
 A.1.0: transparent_auth_digest
 ..............................
 
-In the case that the transaction contains transparent inputs, this is a
-BLAKE2b-256 hash of the following concatenated values for each transparent
-input::
+When either input list is nonempty, hash A.1.0a and A.1.0b for each legacy
+input in ``tx_in_auth`` order, followed by A.1.0c exactly once, using BLAKE2b-256::
 
    A.1.0a: TransparentSighashInfo (field encoding bytes)
    A.1.0b: scriptSig              (field encoding bytes, with compactSize length prefix)
+   A.1.0c: pq_auth_digest         (32-byte hash)
 
 The field encoding of ``TransparentSighashInfo`` is defined in
 `Transparent Sighash Information (``TransparentSighashInfo``)`_.
 
 The personalization field of this hash is set to::
 
-  "ZTxAuthTransHash"
+  "ZTxAuthTransH_v7"
+
+``pq_auth_digest`` is the BLAKE2b-256 hash with personalization
+``"ZTxAuthPqTrnHash"`` of the serialized ``pq_in_auth`` sequence. For each
+PQ input this includes ``TransparentSighashInfo`` followed by ``scriptSig``
+with its CompactSize length prefix. With no PQ inputs the hash input is
+the empty byte string.
 
 If there are no transparent inputs, there is no transparent authorizing
 bundle and no entry for it in ``auth_bundles_digest``.
@@ -1833,19 +2106,20 @@ was required to encode.
 
 The block subsidy is the whole of the new issuance for the block, which
 consensus splits between the miner, the funding streams that pay to an address,
-and the funding streams that deposit into the deferred pool (the "lockbox")
-[#zip-2001]_. Only the part that is not deposited into the lockbox is paid out
-by this transaction. The full fees collected from the other transactions in
-the block are contributed separately, as the value pool delta of the fee
-bundle. The coinbase bundle's value pool delta is the block subsidy less the
-lockbox deposit and the fee contribution removed from circulation under
-ZIP 235. [#zip-0235]_ It can therefore be positive, zero, or negative. Together
-with the gross fee delta, it leaves the subsidy less the lockbox deposit plus
+and the funding streams that deposit into a lockbox [#zip-2001]_. Only the part
+that is not deposited into a lockbox is paid out by this transaction. The full
+fees collected from the other transactions in the block are contributed
+separately, as the value pool delta of the fee bundle. The coinbase bundle's
+value pool delta is the block subsidy less the total of the lockbox deposits
+and the fee contribution removed from circulation under ZIP 235. [#zip-0235]_
+It can therefore be positive, zero, or negative. Together with the gross fee
+delta, it leaves the subsidy less the lockbox deposits plus
 $\mathsf{MinerFees}(\mathsf{height})$ available to the output bundles.
 
-The bundle's own effecting data carries ``blockSubsidy`` and ``lockboxValue``,
-so that these amounts are recoverable from the transaction. The fee
-contribution is derived from the gross fee delta using ZIP 235's calculation.
+The bundle's own effecting data carries ``blockSubsidy`` and the deposit into
+each lockbox, so that these amounts are recoverable from the transaction. The
+fee contribution is derived from the gross fee delta using ZIP 235's
+calculation.
 
 The coinbase bundle has no authorizing data.
 
@@ -1859,18 +2133,96 @@ Coinbase Effecting Data
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 |``8``                        |``blockSubsidy``          |``uint64``                              |The block subsidy for that block, in zatoshis.                       |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
-|``8``                        |``lockboxValue``          |``uint64``                              |The part of that block subsidy deposited into the lockbox, in        |
-|                             |                          |                                        |zatoshis.                                                            |
+|``varies``                   |``nLockboxDeposits``      |``compactSize``                         |The number of entries in ``mLockboxDeposits``.                       |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``mLockboxDeposits``      |``LockboxDeposit[nLockboxDeposits]``    |A map from lockbox identifier to the part of that block subsidy      |
+|                             |                          |                                        |deposited into that lockbox, in strictly ascending order of          |
+|                             |                          |                                        |``lockboxId``.                                                       |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 |``varies``                   |``coinbaseDataLen``       |``compactSize``                         |Length of the ``coinbaseData`` byte array.                           |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 |``coinbaseDataLen``          |``coinbaseData``          |``byte[coinbaseDataLen]``               |Data chosen by the miner. Consensus assigns no meaning to its        |
 |                             |                          |                                        |contents.                                                            |
 +-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``varies``                   |``nMinerSignals``         |``compactSize``                         |The number of entries in ``vMinerSignals``.                          |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``2 * nMinerSignals``        |``vMinerSignals``         |``MinerSignal[nMinerSignals]``          |Signals chosen by the miner, in strictly ascending order of          |
+|                             |                          |                                        |``signalCode``.                                                      |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``16``                       |``pollDigest``            |``byte[16]``                            |A digest that identifies the poll to which ``vMinerSignals``         |
+|                             |                          |                                        |responds.                                                            |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 
-* ``blockHeight`` MUST be in the range {1 .. 499999999}.
-* ``lockboxValue`` MUST be in the range {0 .. ``blockSubsidy``}.
+* ``blockHeight`` MUST be in the range $\{1 .. 2^{32} - 1\}$.
+* The ``lockboxId`` fields of the entries of ``mLockboxDeposits`` MUST be in
+  strictly ascending order.
+* The ``value`` field of every entry of ``mLockboxDeposits`` MUST be in the
+  range {1 .. $\mathsf{MAX\_MONEY}$}. A deposit that would have zero value MUST
+  be elided from ``mLockboxDeposits``.
+* The sum of the ``value`` fields of the entries of ``mLockboxDeposits`` MUST
+  be at most ``blockSubsidy``.
 * ``coinbaseDataLen`` MUST be at most 94.
+* The field ``pollDigest`` is present if and only if $\mathtt{nMinerSignals} > 0$.
+* The ``signalCode`` fields of the entries of ``vMinerSignals`` MUST be in
+  strictly ascending order. Thus ``nMinerSignals`` is at most 256.
+
+Consensus assigns no meaning to ``vMinerSignals`` or ``pollDigest`` beyond the
+rules above. Their use to poll miners is specified in the Miner Sentiment
+Polling draft ZIP [#draft-marek-miner-sentiment-polling]_.
+
+LockboxDeposit
+..............
+
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+| Bytes                       | Name                     | Data Type                              | Description                                                         |
++=============================+==========================+========================================+=====================================================================+
+|``varies``                   |``lockboxId``             |``compactSize``                         |The lockbox identifier of the lockbox that receives the deposit.     |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``8``                        |``value``                 |``uint64``                              |The value deposited into that lockbox, in zatoshis.                  |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+
+Lockbox Identifier Registry
+...........................
+
+The following lockbox identifiers are assigned for the v7 transaction format.
+Each row assigns a lockbox identifier to the recipient identifier that
+designates its lockbox in funding stream definitions. All currently assigned
+identifiers are encoded as single-byte ``compactSize`` values.
+
++--------------------+-----------------------------------+--------------------------------------------+-----------------------------------------------------+
+| Lockbox identifier | Recipient identifier              | Lockbox                                    | Defining ZIP                                        |
++====================+===================================+============================================+=====================================================+
+| 0                  | :math:`\mathsf{DEFERRED\_POOL}`   | Deferred Dev Fund Lockbox                  | ZIP 2001 [#zip-2001]_                               |
++--------------------+-----------------------------------+--------------------------------------------+-----------------------------------------------------+
+| 1                  | :math:`\mathsf{FDLDF\_POOL}`      | Future Dev and Legal Defense Fund Lockbox  | ZIP 1018 [#zip-1018]_                               |
++--------------------+-----------------------------------+--------------------------------------------+-----------------------------------------------------+
+
+Lockbox identifier 1 is assigned whether or not ZIP 1018, which proposes the
+recipient identifier $\mathsf{FDLDF\_POOL}$, is activated. At any block
+height at which no funding stream has recipient identifier
+$\mathsf{FDLDF\_POOL}$, $\mathsf{LockboxDeposit}(1, \mathsf{height})$ is zero,
+and the rules in `Cross-bundle and chain-context rules`_ therefore forbid an
+entry for lockbox identifier 1 in the coinbase bundle of the block at that
+height.
+
+Additional lockbox identifiers MAY be assigned via modifications to this ZIP
+specified in other ZIPs. Such a modification MUST assign the lowest
+nonnegative integer not yet assigned. It MUST name the recipient identifier
+to which it assigns that integer, and that recipient identifier MUST designate
+a lockbox, not an address. Once a lockbox identifier is assigned for the v7
+transaction format, that assignment is fixed for the lifetime of the v7
+transaction format.
+
+MinerSignal
+...........
+
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+| Bytes                       | Name                     | Data Type                              | Description                                                         |
++=============================+==========================+========================================+=====================================================================+
+|``1``                        |``signalCode``            |``uint8``                               |A code that identifies the subject of the signal.                    |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
+|``1``                        |``levelOfSupport``        |``uint8``                               |The miner's level of support for that subject.                       |
++-----------------------------+--------------------------+----------------------------------------+---------------------------------------------------------------------+
 
 Coinbase Digests
 ''''''''''''''''
@@ -1880,10 +2232,16 @@ T.3.1: coinbase_effects_digest
 
 A BLAKE2b-256 hash of the following values::
 
-   T.3.1a: blockHeight   (4-byte little-endian block height)
-   T.3.1b: blockSubsidy  (8-byte unsigned little-endian)
-   T.3.1c: lockboxValue  (8-byte unsigned little-endian)
-   T.3.1d: coinbaseData  (byte array with leading ``compactSize`` length)
+   T.3.1a: blockHeight      (4-byte little-endian block height)
+   T.3.1b: blockSubsidy     (8-byte unsigned little-endian)
+   T.3.1c: mLockboxDeposits (entries with leading ``compactSize`` count)
+   T.3.1d: coinbaseData     (byte array with leading ``compactSize`` length)
+   T.3.1e: vMinerSignals    (2 bytes per signal, with leading ``compactSize`` count)
+   T.3.1f: pollDigest       (16 bytes, present iff nMinerSignals > 0)
+
+Each entry of ``mLockboxDeposits`` is encoded as its ``lockboxId`` in
+``compactSize`` encoding, followed by its ``value`` as an 8-byte unsigned
+little-endian integer.
 
 The personalization field of this hash is set to::
 
@@ -2004,9 +2362,15 @@ Sapling Signature (``SaplingSignature``)
 |                             |                              |                                  |depending on context.                              |
 +-----------------------------+------------------------------+----------------------------------+---------------------------------------------------+
 
-The 1:1 correspondences between Sapling authorizing-data elements and the
-elements of the corresponding effecting data are required by the parsing
-rules in `Parsing Rules`_.
+In a Sapling bundle, authorizing-data elements and effecting-data elements
+correspond by index:
+
+* the proof at index $i$ in ``vSpendProofsSapling`` and the signature
+  ``vSpendAuthSigsSapling[i]`` correspond to the Spend ``vSpendsSapling[i]``;
+* the proof at index $i$ in ``vOutputProofsSapling`` corresponds to the
+  Output ``vOutputsSapling[i]``.
+
+The lengths of these sequences are given in `Bundle Definitions`_.
 
 Sapling Sighash Algorithms
 ''''''''''''''''''''''''''
@@ -2288,9 +2652,15 @@ Orchard Signature (``OrchardSignature``)
 |                             |                              |                                  |depending on context.                              |
 +-----------------------------+------------------------------+----------------------------------+---------------------------------------------------+
 
-The 1:1 correspondences between the authorizing-data elements of an Orchard
-protocol bundle and the elements of the corresponding effecting data are
-required by the parsing rules in `Parsing Rules`_.
+In an Orchard protocol bundle, authorizing-data elements and effecting-data
+elements correspond by index:
+
+* the signature ``vSpendAuthSigsOrchard[i]`` corresponds to the action
+  ``vActionsOrchard[i]``;
+* the proofs aggregated in ``proofsOrchard`` are ordered so that the proof at
+  index $i$ corresponds to the action ``vActionsOrchard[i]``.
+
+The length of ``vSpendAuthSigsOrchard`` is given in `Bundle Definitions`_.
 
 Orchard Protocol Sighash Algorithms
 '''''''''''''''''''''''''''''''''''
@@ -2439,6 +2809,12 @@ no entry for it in ``auth_bundles_digest``.
 Rationale
 =========
 
+The v7 ``nVersionGroupId`` value ``0x8787A320`` is derived as the first 4 bytes
+of ``SHA-256("zip248")`` (``8787a320...``), interpreted as a big-endian
+``uint32`` (serialized in little-endian byte order as ``20 a3 87 87``). This
+provides a deterministic, nonzero identifier distinct from previously assigned
+transaction version group IDs.
+
 Effecting data bundles and authorizing data bundles are stored separately in
 the transaction format so that the authorizing data may be pruned by
 straightforward truncation of the encoded representation of the transaction.
@@ -2457,19 +2833,41 @@ a transaction can satisfy both requirements through its spends and outputs even
 when it has no value pool delta entries. A zero net delta does not imply that
 no value moves within a pool.
 
-Carrying ``blockSubsidy`` and ``lockboxValue`` in the effecting data states
-both components of the issuance in the bundle they belong to, and commits them
+Carrying ``blockSubsidy`` and ``mLockboxDeposits`` in the effecting data states
+the components of the issuance in the bundle they belong to, and commits them
 to the transaction identifier along with the rest of that data. The value pool
-delta combines their difference with the fee contribution removed from
-circulation under ZIP 235. Without the explicit fields, a client could see the
-net delta but not how much was issued or how much went to the lockbox. Deriving
-them instead is not open to every client: the subsidy is not a function of the
-block height alone once issuance depends on accumulated chain state, so
-evaluating the issuance schedule would require a client to track that state.
+delta combines the subsidy less the deposits with the fee contribution removed
+from circulation under ZIP 235. Without the explicit fields, a client could see
+the net delta but not how much was issued or how much went to each lockbox.
+Deriving them instead is not open to every client: the subsidy is not a
+function of the block height alone once issuance depends on accumulated chain
+state, so evaluating the issuance schedule would require a client to track that
+state.
 The NSM fee contribution is derivable from the gross fee bundle value already
 present in the coinbase transaction, so it needs neither an additional coinbase
 effecting field nor a ZIP 233 entry. ZIP 233 separately provides an explicit
 bundle for voluntary removal from circulation. [#zip-0233]_
+
+The lockbox deposits form a map from lockbox identifier to value, rather than
+a single field, because each lockbox has its own chain value pool balance.
+Given only a single total, a client could not attribute the deposits of a
+block to their lockboxes once funding streams deposit into more than one
+lockbox, as proposed for the Future Dev and Legal Defense Fund Lockbox.
+[#zip-1018]_
+
+The deposits are keyed by identifiers assigned in a registry, rather than
+encoded as one fixed field per lockbox, so that the encoding of the coinbase
+bundle does not depend on the number of lockboxes. When a network upgrade adds
+a lockbox or ends the funding streams into one, only the registry and the
+consensus rules that compute each deposit change. A parser reads every entry
+of ``mLockboxDeposits`` in the same way, whatever its ``lockboxId``, so
+parsers need no change. For the same reason, ``coinbase_effects_digest``
+covers an entry for a newly assigned lockbox identifier without modification.
+
+Because zero-valued entries are elided and the entries are ordered by
+``lockboxId``, each set of deposits has a single encoding. In a block in which
+no funding stream deposits into a lockbox, the deposits occupy one byte: the
+``nLockboxDeposits`` count of zero.
 
 The Orchard and Ironwood bundles share one encoding because the *Orchard pool*
 and the *Ironwood pool* are two pools of the same shielded protocol. The action
@@ -2492,13 +2890,16 @@ lets a bundle be re-anchored to a more recent root without changing the
 transaction identifier, while the proofs still bind to the anchor actually
 used.
 
-Bundle digests retain the input formats and personalizations of ZIP 229
-[#zip-0229]_ wherever the committed data is unchanged. Effects roots have
-different personalizations because value balances are committed separately
-in the value pool delta map. Authorizing digests have different
-personalizations because signatures include ``sighashInfo`` and anchors
-precede the proofs and signatures. Orchard and Ironwood use distinct
-personalizations to separate commitments for their respective pools.
+Digests retain the input formats and personalizations of ZIP 229
+[#zip-0229]_ wherever the committed data is unchanged. The header digest and
+the transparent effects digest have different personalizations because the lock
+time is committed in the transparent effects digest instead of the header
+digest. Shielded effects roots have different personalizations because value
+balances are committed separately in the value pool delta map. Authorizing
+digests have different personalizations because signatures include
+``sighashInfo`` and anchors precede the proofs and signatures. Orchard and
+Ironwood use distinct personalizations to separate commitments for their
+respective pools.
 
 The coinbase bundle also gives the coinbase metadata a place of its own. In
 previous transaction versions that metadata was encoded as the ``scriptSig`` of
@@ -2518,6 +2919,25 @@ metadata as a transparent input: the reference identified no output, and the
 sequence number had no effect on the validity of a transaction that spends
 nothing.
 
+``blockHeight`` has no upper bound below $2^{32}$. NU5 removed the bound of
+499999999 on the ``nExpiryHeight`` field of coinbase transactions, which from
+NU5 is required to equal the block height, so that the bound would not limit
+the block height. [#protocol-txnconsensus]_ The same reasoning applies to
+``blockHeight``.
+
+The miner signalling fields give miners a structured way to express sentiment
+on proposals, separate from ``coinbaseData``. Free-form text in
+``coinbaseData`` would compete for its 94 bytes with pool identifiers and
+other miner data, and would have to be found by searching for a textual
+pattern. A signal is a pair of bytes, so a response to a poll with many options
+stays small. The 16-byte ``pollDigest`` binds the signals to one poll document,
+so a signal code needs to be unique only within that poll. The fields are
+committed to by ``coinbase_effects_digest`` like the rest of the coinbase
+bundle, so they cannot be altered without changing the transaction identifier.
+Requiring strictly ascending signal codes gives each set of signals a single
+encoding. When there are no signals, ``pollDigest`` is omitted, so a miner that
+does not signal pays one byte for the ``nMinerSignals`` count.
+
 
 Deployment
 ==========
@@ -2531,6 +2951,8 @@ References
 ==========
 
 .. [#BCP14] `Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words <https://www.rfc-editor.org/info/bcp14>`_
+.. [#bip-0065] `BIP 65: OP_CHECKLOCKTIMEVERIFY <https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki>`_
+.. [#bip-0066] `BIP 66: Strict DER signatures <https://github.com/bitcoin/bips/blob/master/bip-0066.mediawiki>`_
 .. [#protocol] `Zcash Protocol Specification, Version 2025.6.3 [NU6.1] or later <protocol/protocol.pdf>`_
 .. [#protocol-blockchain] `Zcash Protocol Specification, Version 2025.6.3 [NU6.1]. Section 3.3: The Block Chain <protocol/protocol.pdf#blockchain>`_
 .. [#protocol-blockheader] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Block Header Encoding and Consensus <protocol/protocol.pdf#blockheader>`_
@@ -2541,11 +2963,13 @@ References
 .. [#protocol-orchardbalance] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 4.14: Balance and Binding Signature (Orchard) <protocol/protocol.pdf#orchardbalance>`_
 .. [#protocol-chainvaluepoolbalances] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 4.17: Chain Value Pool Balances <protocol/protocol.pdf#chainvaluepoolbalances>`_
 .. [#protocol-txnconsensus] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 7.1.2: Transaction Consensus Rules <protocol/protocol.pdf#txnconsensus>`_
+.. [#protocol-bips] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 7.12: Bitcoin Improvement Proposals <protocol/protocol.pdf#bips>`_
 .. [#protocol-sighash] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 4.10: SIGHASH Transaction Hashing <protocol/protocol.pdf#sighash>`_
 .. [#protocol-spendauthsig] `Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 4.15: Spend Authorization Signature (Sapling and Orchard) <protocol/protocol.pdf#spendauthsig>`_
 .. [#protocol-subsidies] `Zcash Protocol Specification, Version 2025.6.3 [NU6.1]. Section 7.8: Block Subsidy and Founders' Reward <protocol/protocol.pdf#subsidies>`_
 .. [#protocol-fundingstreams] `Zcash Protocol Specification, Version 2025.6.3 [NU6.1]. Section 7.10: Payment of Funding Streams, Deferred Lockbox, and Lockbox Disbursement <protocol/protocol.pdf#fundingstreams>`_
 .. [#zip-0203] `ZIP 203: Transaction Expiry <zip-0203.rst>`_
+.. [#zip-0207] `ZIP 207: Funding Streams <zip-0207.rst>`_
 .. [#zip-0212] `ZIP 212: Allow Recipient to Derive Ephemeral Secret from Note Plaintext <zip-0212.rst>`_
 .. [#zip-0225] `ZIP 225: Version 5 Transaction Format <zip-0225.rst>`_
 .. [#zip-0229] `ZIP 229: Version 6 Transaction Format <zip-0229.md>`_
@@ -2554,7 +2978,11 @@ References
 .. [#zip-0239] `ZIP 239: Relay of Version 5 Transactions <zip-0239.rst>`_
 .. [#zip-0244] `ZIP 244: Transaction Identifier Non-Malleability <zip-0244.rst>`_
 .. [#zip-0307] `ZIP 307: Light Client Protocol for Payment Detection <zip-0307.rst>`_
+.. [#zip-1015] `ZIP 1015: Block Subsidy Allocation for Non-Direct Development Funding <zip-1015.rst>`_
+.. [#zip-1018] `ZIP 1018: Future Dev and Legal Defense Fund Lockbox, and Removal of 50,000 ZEC of ZCG Funds to the Network Sustainability Mechanism <zip-1018.md>`_
 .. [#zip-2001] `ZIP 2001: Lockbox Funding Streams <zip-2001.rst>`_
 .. [#zip-2002] `ZIP 2002: Explicit Fees <zip-2002.rst>`_
 .. [#zip-2006] `ZIP 2006: Restricting Transfers into the Orchard Pool <zip-2006.md>`_
+.. [#draft-marek-miner-sentiment-polling] `Draft ZIP: Miner Sentiment Polling <draft-marek-miner-sentiment-polling.md>`_
+.. [#zip-0273] `ZIP 273: Post-Quantum Transparent Protocol <zip-0273.md>`_
 
