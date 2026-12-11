@@ -46,9 +46,17 @@ ACTION_SOURCE_REFUSAL = "orchard-action-native-source-check-refusal"
 ACTION_SOURCE_TEST = "nu5_primitives::action_tests::original_action_component_rejects_reordered_source_signatures"
 _AUTHORIZATION = "Zcash.Validation.Historical.ActionAuthorization."
 _OBSERVED = "Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation."
+_PROVENANCE = "Zcash.Validation.Historical.UtxoProvenance."
 ACTION_CONSUMERS = frozenset({
     "Tests.OrchardActionConsumers.original_action", "Tests.OrchardActionConsumers.ordinary_both",
     "Tests.OrchardActionConsumers.installed_both",
+    "Tests.OrchardActionConsumers.shielded_both",
+    *(_PROVENANCE + name for name in (
+        "MixedExecutionHistory.sourceShieldedHistory", "MixedExecutionHistory.shieldedInventories",
+        "FixedNoteHistory.checkedTrees", "FixedNoteHistory.anchorTree", "FixedNoteHistory.acceptedCut",
+        "FixedNoteStep.verifiedCheckedActionAt", "FixedNoteStep.checkedActionContribution",
+        "FixedNoteStep.installedLeaf", "FixedNoteHistory.checkedPublication_refusal",
+    )),
     *(_OBSERVED + name for name in ("actionAuthorization", "actionComposition", "actionInstalledDeltas")),
     *(_AUTHORIZATION + name for name in ("AcceptedUse.hiddenBalance", "installed_action_deltas",
                                         "buildPlan_sound", "buildPlan_complete", "canonical_verify_jobs",
@@ -101,6 +109,7 @@ POOL_CONSUMERS = {
 }
 POOL_DEPENDENCIES = "cross-pool-consumer-dependencies"
 NOTE_PREFLIGHT_FAMILY = "mixed-block-note-preflight-continuations"
+SHIELDED_HISTORY_FAMILY = "mixed-block-genuine-shielded-history"
 FAMILIES = {
     "mixed-block-source", "mixed-block-transaction-tree", "mixed-block-authorization-tree", "mixed-block-combined",
     "mixed-block-policy", "mixed-block-admission", "mixed-block-zebra", "mixed-block-transport",
@@ -112,6 +121,7 @@ FAMILIES = {
     "mixed-block-history-stream-recovery", "mixed-block-history-bypasses", "mixed-block-v6-common-mode",
     "mixed-block-verified-note-installation", "mixed-block-note-comparison-continuations",
     NOTE_PREFLIGHT_FAMILY,
+    SHIELDED_HISTORY_FAMILY,
     "mixed-block-context-evidence-controls", "mixed-block-v6-sha256d",
     *POOL_ACCOUNTING_FAMILIES, *POOL_MIXED_FAMILIES, POOL_DEPENDENCIES,
     ACTION_DEPENDENCIES, ACTION_GENERATION, ACTION_PROOF_MODELS, ACTION_INSTANCE_MUTATION, ACTION_SOURCE_REFUSAL,
@@ -194,6 +204,9 @@ CONTEXT_CASES = {
     "mixed-block-nu63-v6-before-activation", "mixed-block-nu7-v4-post-activation",
     "mixed-block-nu63-v5-wrong-branch",
     *REVIEW_CONTEXTS, *NOTE_COMPARISON_CONTROLS, *NOTE_PREFLIGHT_CASES,
+    "shielded-history-nu63-h419", "shielded-history-nu63-h420-reset", "shielded-history-nu63-h422",
+    "shielded-history-nu63-h424", "shielded-history-nu63-h425-continuation",
+    "shielded-history-nu7-h480-reset", "shielded-history-nu7-h481",
 }
 V6_COMPLETIONS = {
     "configured-regtest-nu63-h420-v6-ironwood": ("configured-regtest-nu63", 420, (), ("ironwood",)),
@@ -1209,7 +1222,8 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list[dict], list[dic
         tests=("mixed_block_reference_controls.py", "mixed_block_integrity.py", "mixed_block_runner_controls.py",
                "mixed_block_context_regressions.py", "cross_pool_accounting_evidence.py",
                "orchard_action_context.py", "orchard_action_relation.py",
-               "orchard_action_omission_rehearsal_controls.py"),
+               "orchard_action_omission_rehearsal_controls.py",
+               "shielded_history_reference.py", "shielded_history_evidence.py"),
         family="mixed-block-omission-controls")
     counts.update(tests)
     completed.extend({"id": row["label"], **row} for row in test_rows)

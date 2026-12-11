@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 
 
 def require(condition: bool, detail: str) -> None:
@@ -26,6 +27,20 @@ def records(data: bytes) -> list[dict]:
         require(isinstance(row, dict), "historical protocol frame is not an object")
         rows.append(row)
     return rows
+
+
+def read_hash_map(entries: list, label: str) -> dict[str, str]:
+    """Read both fields of an exact modern-pool snapshot inventory."""
+    hashes = {}
+    for row in entries:
+        require(isinstance(row, dict) and row.keys() == {"key", "value"},
+                f"{label}: expected exactly a key and a stored value")
+        key, value = row["key"], row["value"]
+        require(all(isinstance(field, str) and re.fullmatch(r"[0-9a-f]{64}", field) for field in (key, value)),
+                f"{label}: noncanonical Hash32 entry")
+        require(key not in hashes, f"{label}: repeated inventory key")
+        hashes[key] = value
+    return hashes
 
 
 class SessionCapture:

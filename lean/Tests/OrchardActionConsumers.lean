@@ -1,6 +1,8 @@
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.ActionCompositionProofs
+import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+import Zcash.Runtime.Historical.ShieldedPublicationProofs
 import Tests.OrchardActionStatement
 
 namespace Tests.OrchardActionConsumers
@@ -82,6 +84,60 @@ theorem installed_both {group : GroupOps} {decoder : PointDecoder} {primitives :
       result.after.ironwood.valueBalance = before.ironwood.valueBalance - ironwood.sum :=
   (observed.actionInstalledDeltas history.poolHistory.1 provider adapter laws security).2.2
 
+/-- Independently select one original Action in each pool of the same V6
+transaction. The witness for each conditional delta supplies that Action's
+verified installed leaf at its own pool's global position. -/
+theorem shielded_both {Transcript : Type} {group decoder algorithms native primitives
+    sha hash sinsemilla blocks before raw receivedAt result}
+    (history : FixedNoteHistory sha hash sinsemilla blocks before)
+    (step : FixedNoteStep sha hash sinsemilla before raw receivedAt result)
+    (initial : NoteTreeValidation.InitialRootAgreement sinsemilla)
+    {transactionIndex : Nat} {index : Pool → Nat} {tx : Transaction}
+    {bundle : Pool → Zcash.Pools.Orchard.Historical.Bundle}
+    {action : Pool → Zcash.Pools.Orchard.Historical.Action}
+    (atTx : result.commitments.projection.block.transactions[transactionIndex]? = some tx)
+    (selected : ∀ pool, pool.projected tx = some (bundle pool))
+    (atAction : ∀ pool, (bundle pool).actions[index pool]? = some (action pool))
+    (meaning : ∀ pool, SelectedVerifierMeaning native before raw result pool transactionIndex)
+    (adapter : AdapterMeaning group decoder hash algorithms native before raw result.prepared
+      result.commitments.projection) (laws : GroupLaws group)
+    (security : ∀ (source : Occurrence) plan, source.job.txIndex = transactionIndex →
+      AcceptedUse group decoder hash algorithms source result.prepared result.commitments.projection raw result.receipts plan →
+      ∃ (transcript : Transcript), Nonempty (FiniteExtraction group primitives algorithms source plan transcript)) :
+    PoolLedger.SourceInstalledBalances before result.prepared result.after ∧
+    ∀ pool, CheckedAnchorOrigin sha hash sinsemilla pool blocks before (bundle pool).anchor ∧
+      ∃ (source : Occurrence) (use : ActionUse) (witnesses : List AuxiliaryInputs) (leaves : List BaseField),
+        source.pool = pool ∧ source.job.txIndex = transactionIndex ∧
+        NoteTreeValidation.TreeRepresents sinsemilla leaves
+          (ShieldedHistory.poolState pool result.after).current ∧
+        leaves[(ShieldedHistory.events pool blocks).length +
+          ((ShieldedEvents.blockEventsFrom pool (before.height + 1) 0
+            (result.commitments.projection.block.transactions.take transactionIndex)).length + index pool)]? =
+              some use.inputs.cmx ∧
+        (pool.flow (PoolEffects.sourceContributions tx source.job.previousOutputs)).delta = -totalNet witnesses := by
+  have joined := fun pool => step.checkedActionContribution history initial pool
+    atTx (selected pool) (atAction pool) (meaning pool) adapter laws
+    (fun source plan _ ordinal accepted => security source plan ordinal accepted)
+  refine ⟨(joined .orchard).2.2.1, fun pool => ?_⟩
+  obtain ⟨_, anchor, _, source, _, use, _, witnesses, leaves, owner, ordinal, _, _, _, _, _, tree, _, position, _, delta⟩ :=
+    joined pool
+  exact ⟨anchor, source, use, witnesses, leaves, owner, ordinal, tree, position, delta⟩
+
+-- A V5 Orchard selection uses the same public endpoint; no Ironwood bundle
+-- or extracted witness is needed just to recover the checked public input.
+example {group decoder algorithms native sha hash sinsemilla blocks before raw receivedAt result}
+    (history : FixedNoteHistory sha hash sinsemilla blocks before)
+    (step : FixedNoteStep sha hash sinsemilla before raw receivedAt result)
+    (initial : NoteTreeValidation.InitialRootAgreement sinsemilla)
+    {ordinal index : Nat} {tx : Transaction} {bundle : Zcash.Pools.Orchard.Historical.Bundle}
+    {action : Zcash.Pools.Orchard.Historical.Action}
+    (atTx : result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (selected : tx.orchard = some bundle) (atAction : bundle.actions[index]? = some action)
+    (meaning : SelectedVerifierMeaning native before raw result .orchard ordinal)
+    (adapter : AdapterMeaning group decoder hash algorithms native before raw result.prepared result.commitments.projection) :
+    CheckedAnchorOrigin sha hash sinsemilla .orchard blocks before bundle.anchor :=
+  (step.verifiedCheckedActionAt history initial .orchard atTx selected atAction meaning adapter).2.1
+
 open Lean Elab Command
 
 private def exactDependencies : List (Name × List Name) := [
@@ -89,6 +145,16 @@ private def exactDependencies : List (Name × List Name) := [
   (``ordinary_both, [``MixedStepObservation.actionComposition, ``MixedStepObservation.poolContext,
     ``ordinary_action_composition]),
   (``installed_both, [``MixedStepObservation.actionInstalledDeltas]),
+  (``shielded_both, [``FixedNoteStep.checkedActionContribution]),
+  (``MixedExecutionHistory.sourceShieldedHistory, []),
+  (``MixedExecutionHistory.shieldedInventories, [``MixedExecutionHistory.sourceShieldedHistory]),
+  (``FixedNoteHistory.checkedTrees, [``MixedBlockValidation.finish_preserves_noteTree]),
+  (``FixedNoteHistory.anchorTree, [``FixedNoteHistory.recordedTree]),
+  (``FixedNoteHistory.acceptedCut, [``FixedNoteHistory.checkedTrees]),
+  (``FixedNoteStep.verifiedCheckedActionAt, [``MixedStepObservation.verifiedShieldedActionAt]),
+  (``FixedNoteStep.checkedActionContribution, [``MixedStepObservation.shieldedActionContribution]),
+  (``FixedNoteStep.installedLeaf, [``MixedBlockValidation.finish_leaf_matches_installed]),
+  (``FixedNoteHistory.checkedPublication_refusal, [``Zcash.Runtime.Historical.History.publish_failure]),
   (``SourcePlan.instanceAt, [``Plan.instanceAt, ``SourcePlan.actionAt]),
   (``accepted_use_of_receipt, [``native_action_meaning, ``buildPlan_sound]),
   (``MixedStepObservation.actionAuthorization, [``MixedStepObservation.actionAuthorizationOwner,

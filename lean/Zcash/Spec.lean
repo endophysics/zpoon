@@ -79,6 +79,8 @@ import Zcash.Validation.Historical.NoteTreeStagedSpec
 import Zcash.Validation.Historical.NoteTreeValidationSpec
 import Zcash.Chain.Historical.NoteTreeSpec
 import Zcash.Validation.Historical.NoteTreeNativeSpec
+import Zcash.Validation.Historical.ShieldedEvents
+import Zcash.Validation.Historical.ShieldedInventory
 import Zcash.Validation.Historical.HistoryChainSpec
 import Zcash.Validation.Historical.V1ProjectionSpec
 import Zcash.Validation.Historical.V1BlockProjectionSpec

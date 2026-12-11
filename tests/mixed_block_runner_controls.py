@@ -134,6 +134,7 @@ class MixedBlockRunnerControls(unittest.TestCase):
                                             "mixed-block-verified-note-installation": 4,
                                             "mixed-block-note-comparison-continuations": 2,
                                             gate.NOTE_PREFLIGHT_FAMILY: len(gate.NOTE_PREFLIGHT_CASES),
+                                            gate.SHIELDED_HISTORY_FAMILY: 7,
                                             "mixed-block-history-receipts": 2, "mixed-block-history-stream-recovery": 3},
                                   artifacts=[], launches=[])
         mutations = [{"id": label, "outcome": "accepted" if label == "mixed-mutation-literals-positive" else "semantic-mismatch"}

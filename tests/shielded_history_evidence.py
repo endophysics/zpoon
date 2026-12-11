@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Controls for complete shielded snapshot/history comparison."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from qualification import QualificationError
+from mixed_block_context import IDS
+from shielded_history_evidence import compare_continuation, compare_cut
+
+
+class EvidenceControls(unittest.TestCase):
+    def fixture(self):
+        a, b = bytes([1]) * 32, bytes([2]) * 32
+        def entry(value):
+            text = value[::-1].hex()
+            return {"key": text, "value": text}
+        events = (SimpleNamespace(height=7, transaction=1, action=0, position=0, nullifier=a, cmx=b),
+                  SimpleNamespace(height=7, transaction=2, action=0, position=1, nullifier=b, cmx=a))
+        pool = SimpleNamespace(active=True, events=events, nullifiers={a: a, b: b},
+                               anchors={b: b}, commitments=(b, a))
+        cut = SimpleNamespace(height=7, pools={"orchard": pool, "ironwood": pool})
+        tree = SimpleNamespace(count=2, frontier="00", root=b[::-1].hex())
+        state = {"height": 7, "inactiveComponents": [], **{
+            pool + suffix: value for pool in ("orchard", "ironwood")
+            for suffix, value in (("LeafCount", 2), ("Frontier", "00"), ("Root", tree.root))}}
+        names = ("headers", "utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors",
+                 "saplingNullifiers", "historyPeaks", "prefix", "orchardAnchors", "orchardNullifiers",
+                 "ironwoodAnchors", "ironwoodNullifiers")
+        counts = {name: 2 if name.endswith("Nullifiers") and name.startswith(("orchard", "ironwood"))
+                  else int(name.startswith(("orchard", "ironwood"))) for name in names}
+        frames = [{"schemaVersion": 2, "outcome": "snapshot_begin", "state": state,
+                   "storedNsmValueBalance": 0}]
+        for name in names:
+            if counts[name]:
+                frames.append({"schemaVersion": 2, "outcome": "snapshot_page", "component": name,
+                               "ordinal": 0, "entries": [entry(b)] if counts[name] == 1 else [entry(a), entry(b)]})
+        frames.append({"schemaVersion": 2, "outcome": "snapshot_end", "counts": counts})
+        stream = [(e.height, e.transaction, e.action, e.position, e.nullifier, e.cmx) for e in events]
+        return cut, frames, {"orchard": tree, "ironwood": tree}, {"orchard": stream, "ironwood": stream}
+
+    def test_complete_pages_source_and_generation(self):
+        cut, frames, trees, streams = self.fixture()
+        compare_cut(cut, frames, trees, streams, "control")
+        variants = []
+        missing = deepcopy(frames); del missing[1]; variants.append(missing)
+        duplicate = deepcopy(frames); duplicate.insert(1, deepcopy(duplicate[1])); variants.append(duplicate)
+        surplus = deepcopy(frames); surplus[1]["entries"].append(deepcopy(surplus[1]["entries"][0])); variants.append(surplus)
+        generation = deepcopy(frames); generation[0]["state"]["height"] += 1; variants.append(generation)
+        source = deepcopy(frames); source[2]["entries"][0]["key"] = "03" * 32; variants.append(source)
+        wrong_value = deepcopy(frames); wrong_value[2]["entries"][0]["value"] = "04" * 32; variants.append(wrong_value)
+        malformed = deepcopy(frames); del malformed[2]["entries"][0]["value"]; variants.append(malformed)
+        for frames in variants:
+            with self.subTest(frames=frames), self.assertRaises((ValueError, QualificationError)):
+                compare_cut(cut, frames, trees, streams, "mutant")
+
+    def test_equal_count_stream_must_keep_order_and_occurrence(self):
+        cut, frames, trees, streams = self.fixture()
+        for variant in (streams["orchard"][::-1], [(7, 9, 0, 0, *streams["orchard"][0][4:]),
+                                                   streams["orchard"][1]]):
+            with self.assertRaises((ValueError, QualificationError)):
+                compare_cut(cut, frames, trees, {**streams, "orchard": variant}, "mutant")
+
+    def test_continuation_requires_exact_retry_and_successor_generations(self):
+        _, before, _, _ = self.fixture()
+        replacement, successor = deepcopy(before), deepcopy(before)
+        replacement[0]["state"]["height"], successor[0]["state"]["height"] = 8, 9
+        def response(name, status, snapshot, **equality):
+            return {"request": {"id": IDS[name]}, "provider": "lean-staged", "status": status,
+                    "beforeSnapshot": snapshot, "stateEquality": {"scheme": "State.fields", **equality}}
+        poison = response("v6_poison", "refused", before, initialRetained=True)
+        poison.update(kind="complete", code="combined-receipt")
+        healthy = response("v6_healthy", "ok", before, initialRetained=True, installed=True)
+        healthy["nextSnapshot"] = replacement
+        following = response("v6_followup", "ok", replacement, consumedInstalled=True, installed=True)
+        following["nextSnapshot"] = successor
+        compare_continuation([poison, healthy, following], before, replacement, successor, "control")
+        for variant in ([poison, healthy], [poison, following, healthy],
+                        [poison, healthy, {**following, "beforeSnapshot": before}],
+                        [{**poison, "nextSnapshot": replacement}, healthy, following]):
+            with self.assertRaises(QualificationError):
+                compare_continuation(variant, before, replacement, successor, "mutant")
+
+
+if __name__ == "__main__":
+    unittest.main()

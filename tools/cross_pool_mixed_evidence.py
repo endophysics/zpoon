@@ -16,6 +16,7 @@ import shutil
 from types import SimpleNamespace
 from typing import Any, Iterable
 
+from historical_capture import read_hash_map
 from historical_mixed_block_commitments import TARGET, compare_native, note_tree_args
 from historical_mutation import Edit, build_lean, isolated_lean
 from historical_nu7_evidence import _nsm_coefficient, _source_halving
@@ -462,7 +463,14 @@ def _assert_sprout_mapping(parent: dict[str, Json], installed: dict[str, Json], 
     require(installed == expected, f"{label}: Sprout exact TreeState mapping differs")
 
 
-def _hash_set(entries: list[Any], label: str) -> set[str]:
+def _hash_set(entries: list[Any], label: str, *, modern: bool) -> set[str]:
+    if modern:
+        try:
+            mapping = read_hash_map(entries, label)
+        except ValueError as error:
+            raise QualificationError(str(error)) from error
+        require(all(key == value for key, value in mapping.items()), f"{label}: stored inventory value differs")
+        return set(mapping)
     values = [_hash32(value, f"{label}[{ordinal}]") for ordinal, value in enumerate(entries)]
     require(len(values) == len(set(values)), f"{label}: duplicate namespace key")
     return set(values)
@@ -680,6 +688,7 @@ def _assert_pool_effects(reference: Json, flows: list[Json], before_frames: list
         require(len(expected_nullifiers) == len(set(expected_nullifiers)),
                 f"{label}: duplicate {pool} nullifier escaped its selected namespace")
         names = (pool + "Anchors", pool + "Nullifiers")
+        modern = pool in _SNAPSHOT_MODERN_COMPONENTS
         if old is None:
             require(all(name not in before_entries for name in names), f"{label}: dormant {pool} parent transport differs")
             before_nullifiers: set[str] = set()
@@ -690,21 +699,27 @@ def _assert_pool_effects(reference: Json, flows: list[Json], before_frames: list
                 after_anchors: dict[str, Json] | set[str] = {} if pool == "sprout" else set()
             else:
                 require(all(name in after_entries for name in names), f"{label}: activated {pool} child transport differs")
-                after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers")
+                after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers",
+                                             modern=modern)
                 after_anchors = (_sprout_anchor_map(after_entries["sproutAnchors"], label + ".after.sprout.anchors")
                                  if pool == "sprout" else
-                                 _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors"))
+                                 _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors",
+                                           modern=modern))
         else:
             require(new is not None and all(name in before_entries and name in after_entries for name in names),
                     f"{label}: active {pool} transport boundary differs")
-            before_nullifiers = _hash_set(before_entries[pool + "Nullifiers"], label + f".before.{pool}.nullifiers")
-            after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers")
+            before_nullifiers = _hash_set(before_entries[pool + "Nullifiers"], label + f".before.{pool}.nullifiers",
+                                          modern=modern)
+            after_nullifiers = _hash_set(after_entries[pool + "Nullifiers"], label + f".after.{pool}.nullifiers",
+                                         modern=modern)
             before_anchors = (_sprout_anchor_map(before_entries["sproutAnchors"], label + ".before.sprout.anchors")
                               if pool == "sprout" else
-                              _hash_set(before_entries[pool + "Anchors"], label + f".before.{pool}.anchors"))
+                              _hash_set(before_entries[pool + "Anchors"], label + f".before.{pool}.anchors",
+                                        modern=modern))
             after_anchors = (_sprout_anchor_map(after_entries["sproutAnchors"], label + ".after.sprout.anchors")
                              if pool == "sprout" else
-                             _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors"))
+                             _hash_set(after_entries[pool + "Anchors"], label + f".after.{pool}.anchors",
+                                       modern=modern))
         if old is None:
             require(pool in {"orchard", "ironwood"} and not before_nullifiers and not before_anchors,
                     f"{label}: dormant {pool} parent has an unexpected namespace")
@@ -1297,21 +1312,28 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
     """Rebuild the real mixed endpoint and require the precise installed-state mismatch."""
     exec_path = "Zcash/Validation/Historical/Exec.lean"
     coinbase = "        let ironwoodNullifiers ← (addOrchardNullifiers state.ironwood.nullifiers"
+    source_path = "Zcash/Validation/Historical/StateInvariantSpec.lean"
+    original_bundle = " coinbase.ironwood"
+    filtered = " (coinbase.ironwood.filter (·.enableSpends))"
     mutations = (
-        ("cross-pool-exec-ignores-disabled-ironwood-action", IDS["nu63_h420"], Edit(
-            exec_path, "def prepareBlock (",
-            coinbase + " coinbase.ironwood).mapError (RuleError.rejected .prepare)\n",
-            coinbase + "\n"
-            "          (coinbase.ironwood.bind fun bundle => if bundle.enableSpends then some bundle else none))"
-            ".mapError (RuleError.rejected .prepare)\n")),
-        ("cross-pool-exec-resets-ironwood-at-nu7", IDS["nu7_h480"], Edit(
-            exec_path, "def acceptPrepared (", "      nullifiers := prepared.candidateIronwoodNullifiers\n",
-            "      nullifiers := if prepared.era == .nu7 && prepared.effective.history.reset then ∅\n"
-            "        else prepared.candidateIronwoodNullifiers\n")),
+        ("cross-pool-coupled-ignores-disabled-ironwood-coinbase", IDS["nu63_h420"], (
+            Edit(exec_path, "def prepareBlock (",
+                 coinbase + original_bundle + ").mapError (RuleError.rejected .prepare)\n",
+                 coinbase + filtered + ").mapError (RuleError.rejected .prepare)\n"),
+            Edit(source_path, "def SourcePreparedFold (",
+                 "    SourceFreshEntries state.ironwood.nullifiers (SourceOrchardNullifiers coinbase.ironwood)\n",
+                 "    SourceFreshEntries state.ironwood.nullifiers "
+                 "(SourceOrchardNullifiers (coinbase.ironwood.filter (·.enableSpends)))\n"),
+        )),
+        ("cross-pool-exec-resets-ironwood-at-nu7", IDS["nu7_h480"], (
+            Edit(exec_path, "def acceptPrepared (", "      nullifiers := prepared.candidateIronwoodNullifiers\n",
+                 "      nullifiers := if prepared.era == .nu7 && prepared.effective.history.reset then ∅\n"
+                 "        else prepared.candidateIronwoodNullifiers\n"),
+        )),
     )
     by_id = {row["id"]: row for row in source_rows}
     cases, artifacts = [], []
-    for index, (label, original, edit) in enumerate(mutations):
+    for index, (label, original, edits) in enumerate(mutations):
         source = by_id[original]
         stage, height = stages[source["lane"]], source["height"]
         work = output / label
@@ -1321,16 +1343,22 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
         expected_after = _snapshot_frames(stage, height, label + ".next")
         _, old_entries = _snapshot(expected_before, label)
         new_meta, new_entries = _snapshot(expected_after, label)
-        removed = set(new_entries.get("ironwoodNullifiers", ()))
+        modern = "ironwoodNullifiers"
+        removed = read_hash_map(new_entries[modern], label).keys()
         selected = {value for flow in source["flows"] for value in flow["disabledNullifiers"]["ironwood"]}
         require(removed and (removed == selected if index == 0 else
-                             removed == set(old_entries["ironwoodNullifiers"])),
+                             removed == read_hash_map(old_entries[modern], label).keys()),
                 f"{label}: independent original does not separate the installed nullifiers")
-        surviving = sorted(set(new_entries["ironwoodNullifiers"]) - removed)
+        surviving = [entry for entry in new_entries[modern] if entry["key"] not in removed]
         commands, evidence = [], []
         record = {"id": label, "target": "installed.ironwoodNullifiers", "occurrence": original,
                   "sourceRawSha256": source["sourceRawSha256"], "expectedStage": "completion"}
-        with isolated_lean(root, work, (edit,), record) as candidate:
+        with isolated_lean(root, work, edits, record) as candidate:
+            if len(edits) > 1:
+                # The actual preparation still refines the weakened source fold.
+                proof = "+Zcash.Validation.Historical.StateInvariant"
+                build_lean(candidate, work, proof, commands, seconds=180, memory_mib=4096)
+                record["refinement"] = {"target": "prepareBlock_success_foldInvariant", "command": commands[-1]}
             build_lean(candidate, work, TARGET, commands, seconds=180, memory_mib=4096)
             executable = work / TARGET
             shutil.copy2(candidate / ".lake/build/bin" / TARGET, executable)
@@ -1346,8 +1374,8 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
         _strict(actual.get("trace"), expected_trace(invocation.reference_request), label + ".primitive-trace")
         observed_meta, observed_entries = _snapshot(actual.get("nextSnapshot"), label + ".mutant")
         _strict(observed_meta, new_meta, label + ".all-state-metadata")
-        _strict(observed_entries.pop("ironwoodNullifiers", []), surviving, label + ".selected-state-entries")
-        del new_entries["ironwoodNullifiers"]
+        _strict(observed_entries.pop(modern, []), surviving, label + ".selected-state-entries")
+        del new_entries[modern]
         _strict(observed_entries, new_entries, label + ".all-other-state-entries")
         try:
             _assert_pool_effects(evaluate(invocation.reference_request), source["flows"], expected_before,
@@ -1359,7 +1387,7 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
             raise QualificationError(f"{label}: mutant survived the installed-state comparison")
         cases.append({**record, "commands": commands, "status": "semantic-mismatch", "executions": 1})
         artifacts.extend((record["patch"], record["executable"], *evidence,
-                          *(commands[0][field] for field in ("stdout", "stderr"))))
+                          *(command[field] for command in commands for field in ("stdout", "stderr"))))
     require([row["id"] for row in cases] == [label for label, _, _ in mutations],
             "cross-pool state mutation execution inventory differs")
     return cases, artifacts

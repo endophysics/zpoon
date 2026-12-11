@@ -1770,6 +1770,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     v6_poison_response, v6_healthy_response, v6_followup_response = _continuation(
         root, output, arguments, v6_context, v6_poison, v6_healthy, v6_followup, v6_poisoned_finalize,
         commands, artifacts, IDS["v6_continuation"], IDS["v6_continuation_reset"])
+    v6_continuation_launch = commands[-1]
     _assert_context_identity(v6_poison_response, v6_poison, IDS["v6_poison"])
     _assert_failed_completion(v6_poison_response, v6_poison, IDS["v6_poison"])
     _strict_equal(v6_poison_response.get("trace"), expected[v6_poison.identifier]["trace"],
@@ -1989,6 +1990,12 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         _native(root, output, arguments, invocation, expected[invocation.identifier]["reference"], commands, artifacts)
         next(row for row in cases if row["id"] == invocation.identifier).update(
             nativeScope="pinned-zebra-production", nativeExecutions=1)
+    from shielded_history_evidence import CASES as SHIELDED_CASES, FAMILY as SHIELDED_FAMILY, evidence as shielded_evidence
+    shielded_cases, shielded_artifacts = shielded_evidence(
+        root, output, arguments, {"nu63": nu63, "nu7": nu7}, v6_continuation_launch)
+    cases.extend(shielded_cases)
+    artifacts.extend(shielded_artifacts)
+
 
     all_invocations = (*invocations, *header_controls, *(item[0] for item in admission_controls),
                        poison, healthy, followup, v6_poison, v6_healthy, v6_followup, native_shape, native_disagreement,
@@ -2004,7 +2011,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     _raw(nu7.corpus, nu7_v4_control.original, f"{nu7_v4_control.identifier} raw recheck")
     require(len({item.identifier for item in all_invocations}) == len(all_invocations),
             "context invocation identity collision")
-    required_cases = set(IDS.values()) | set(NOTE_COMPARISON_CONTROLS) | NOTE_PREFLIGHT_CASES.keys()
+    required_cases = set(IDS.values()) | set(NOTE_COMPARISON_CONTROLS) | NOTE_PREFLIGHT_CASES.keys() | SHIELDED_CASES.keys()
     require(len(cases) == len({row["id"] for row in cases}) and {row["id"] for row in cases} == required_cases,
             "contextual evidence omitted, duplicated, or substituted a required case")
     families = {
@@ -2026,6 +2033,7 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
         "mixed-block-note-comparison-continuations": len(note_continuations) // 3,
         NOTE_PREFLIGHT_FAMILY: len(NOTE_PREFLIGHT_CASES),
         "mixed-block-v5-orchard-admission": 2,
+        SHIELDED_FAMILY: len(SHIELDED_CASES),
     }
     require(all(value > 0 for value in families.values()), "mixed block context omitted a mandatory evidence family")
     return ContextEvidence(families, cases, artifacts, commands)

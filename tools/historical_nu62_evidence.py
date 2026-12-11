@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from historical_capture import read_hash_map
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import BALANCES, assert_bound_receipts, claim_value, compared, ordinary_fees
 from observations import identity, sha256
@@ -415,11 +416,14 @@ def validate_nu62_ledger(work: Path, blocks: dict, comparisons: dict, controls: 
     anchors_restricted = _component(work, comparisons, NU62_ACTIVATION - 1, "orchardAnchors", [])
     require(anchors_restricted == anchors_before,
             "NU6.1 restriction did not retain the pre-reactivation Orchard anchor set")
-    nullifiers_before = _component(work, comparisons, NU62_ACTIVATION, "orchardNullifiers", [])
-    nullifiers_after = _component(work, comparisons, NU62_ACTIVATION + 1, "orchardNullifiers", [])
+    nullifiers_before = read_hash_map(_component(work, comparisons, NU62_ACTIVATION, "orchardNullifiers", []),
+                                     "NU6.2 pre-spend Orchard nullifiers")
+    nullifiers_after = read_hash_map(_component(work, comparisons, NU62_ACTIVATION + 1, "orchardNullifiers", []),
+                                    "NU6.2 retained-note Orchard nullifiers")
     spent_nullifiers = {action["nullifier"] for _, bundle in spends for action in bundle["actions"]}
-    require(set(nullifiers_before) | spent_nullifiers == set(nullifiers_after)
-            and not (spent_nullifiers & set(nullifiers_before)),
+    require(all(key == value for key, value in nullifiers_before.items())
+            and nullifiers_after == nullifiers_before | {key: key for key in spent_nullifiers}
+            and not (spent_nullifiers & nullifiers_before.keys()),
             "NU6.2 retained-note spends did not install their fresh nullifiers")
     for index, _ in spends:
         proof_receipts = _orchard_receipts(spend_receipts, index)

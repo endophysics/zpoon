@@ -121,6 +121,7 @@ import Zcash.Chain.Historical.PoolCompositionProofs
 import Zcash.Chain.Historical.ActionCompositionProofs
 import Zcash.Chain.Historical.NoteTreeProofs
 import Zcash.Chain.Historical.NoteTreeActionProofs
+import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import Zcash.Validation.Historical.NoteTreeCompleteness
 import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs

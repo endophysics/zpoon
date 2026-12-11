@@ -778,6 +778,9 @@ private def indexedPage (offset count : Nat) (entry : Nat → Option Json) : Arr
       | some json => collect (index + 1) remaining (entries.push json)
   collect offset (min snapshotPageEntries (count - offset)) #[]
 
+private def hashEntryJson (entry : Hash32 × Hash32) : Json :=
+  Json.mkObj [("key", hashText entry.1), ("value", hashText entry.2)]
+
 private def componentEntries (state : State) (component : SnapshotComponent) (offset : Nat) : Array Json :=
   match component with
   | .headers =>
@@ -816,13 +819,13 @@ private def componentEntries (state : State) (component : SnapshotComponent) (of
       state.prefix[index]? |>.map fun entry =>
         Json.mkObj [("height", entry.height), ("blockHash", hashText entry.blockHash), ("rawSha256", hashText entry.rawSha256)]
   | .orchardAnchors => indexedPage offset (componentCount state .orchardAnchors) fun index =>
-    state.orchard.anchors.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+    state.orchard.anchors.entryAtIdx? index |>.map hashEntryJson
   | .orchardNullifiers => indexedPage offset (componentCount state .orchardNullifiers) fun index =>
-    state.orchard.nullifiers.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+    state.orchard.nullifiers.entryAtIdx? index |>.map hashEntryJson
   | .ironwoodAnchors => indexedPage offset (componentCount state .ironwoodAnchors) fun index =>
-    state.ironwood.anchors.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+    state.ironwood.anchors.entryAtIdx? index |>.map hashEntryJson
   | .ironwoodNullifiers => indexedPage offset (componentCount state .ironwoodNullifiers) fun index =>
-    state.ironwood.nullifiers.entryAtIdx? index |>.map (fun entry => Json.str (hashText entry.1))
+    state.ironwood.nullifiers.entryAtIdx? index |>.map hashEntryJson
 
 inductive SnapshotPhase where
   | starting

@@ -123,13 +123,15 @@ impl Snapshot<'_> {
                 })),
             &mut emit,
         )?;
+        // The native oracle owns sets, whose expected Lean map payload is the key itself.
+        let map_entry = |key: &String| json!({"key": key, "value": key});
         if let Some((anchors, nullifiers)) = self.orchard {
-            emit_values("orchardAnchors", anchors.iter().cloned().map(Value::String), &mut emit)?;
-            emit_values("orchardNullifiers", nullifiers.iter().cloned().map(Value::String), &mut emit)?;
+            emit_values("orchardAnchors", anchors.iter().map(map_entry), &mut emit)?;
+            emit_values("orchardNullifiers", nullifiers.iter().map(map_entry), &mut emit)?;
         }
         if let Some((anchors, nullifiers)) = self.ironwood {
-            emit_values("ironwoodAnchors", anchors.iter().cloned().map(Value::String), &mut emit)?;
-            emit_values("ironwoodNullifiers", nullifiers.iter().cloned().map(Value::String), &mut emit)?;
+            emit_values("ironwoodAnchors", anchors.iter().map(map_entry), &mut emit)?;
+            emit_values("ironwoodNullifiers", nullifiers.iter().map(map_entry), &mut emit)?;
         }
         Ok(())
     }

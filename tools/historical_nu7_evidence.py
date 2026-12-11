@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 import subprocess
 
+from historical_capture import read_hash_map
 from historical_nu5_evidence import bound_raw, frames, lines, require
 from historical_nu6_evidence import assert_bound_receipts, canonical_p2pkh, claim_value
 from historical_policy import PINNED_REFERENCE_STREAM_END, public_testnet_parameters
@@ -1038,11 +1039,18 @@ def qualify_nu7_ledger(work: Path, profile_path: Path, public_families: dict | N
                     f"H480: NU7 reset changed {pool} beyond its actual coinbase effects")
             before_anchors = _snapshot_component(work, parent, ACTIVATION - 1, anchors, evidence)
             after_anchors = _snapshot_component(work, child, ACTIVATION, anchors, evidence)
-            anchor_text = lambda values: {entry["root"] if isinstance(entry, dict) else entry for entry in values}
-            require(anchor_text(before_anchors) <= anchor_text(after_anchors),
-                    f"H480: NU7 reset erased {pool} anchors")
-            old_nullifiers = set(_snapshot_component(work, parent, ACTIVATION - 1, nullifiers, evidence))
-            new_nullifiers = set(_snapshot_component(work, child, ACTIVATION, nullifiers, evidence))
+            before_nullifiers = _snapshot_component(work, parent, ACTIVATION - 1, nullifiers, evidence)
+            after_nullifiers = _snapshot_component(work, child, ACTIVATION, nullifiers, evidence)
+            if pool in {"orchard", "ironwood"}:
+                old_anchors = read_hash_map(before_anchors, f"H479: {pool} anchors").items()
+                new_anchors = read_hash_map(after_anchors, f"H480: {pool} anchors").items()
+                old_nullifiers = read_hash_map(before_nullifiers, f"H479: {pool} nullifiers")
+                new_nullifiers = read_hash_map(after_nullifiers, f"H480: {pool} nullifiers")
+            else:
+                old_anchors = {entry["root"] if pool == "sprout" else entry for entry in before_anchors}
+                new_anchors = {entry["root"] if pool == "sprout" else entry for entry in after_anchors}
+                old_nullifiers, new_nullifiers = set(before_nullifiers), set(after_nullifiers)
+            require(old_anchors <= new_anchors, f"H480: NU7 reset erased {pool} anchors")
             require(old_nullifiers == new_nullifiers, f"H480: coinbase-only activation changed {pool} nullifiers")
         require(parent["state"]["history"]["branchId"] != NU7_BRANCH
                 and child["state"]["history"]["branchId"] == NU7_BRANCH

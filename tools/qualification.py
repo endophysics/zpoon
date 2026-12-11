@@ -67,6 +67,17 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "shielded_history_reference.py": {
+        "test_base_activation_and_repeated_roots", "test_exact_events_spans_multiplicity_and_namespaces",
+        "test_duplicate_rejection_and_continuation", "test_owning_parent_anchor_and_prior_roots",
+        "test_exact_map_and_sequence_distinguish_substitutions",
+        "test_activation_preserves_previous_pool_history_and_occurrence_identity",
+        "test_inactive_and_full_history_replay",
+    },
+    "shielded_history_evidence.py": {
+        "test_complete_pages_source_and_generation", "test_equal_count_stream_must_keep_order_and_occurrence",
+        "test_continuation_requires_exact_retry_and_successor_generations",
+    },
     "note_tree_trace_regressions.py": {
         "test_retained_successes_and_parent_refusal", "test_four_original_poisons",
         "test_same_count_foreign_observation_with_corrected_context", "test_nested_schema_and_serialized_types",
