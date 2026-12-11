@@ -4,6 +4,7 @@ import Zcash.Validation.Historical.HistoryStaged
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
+import Zcash.Validation.Historical.NoteTreeValidation
 import Zcash.Commitments.HistoryAuthorization.Exec
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
@@ -14,6 +15,7 @@ open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
 open Zcash.Commitments.History (HashCall Plan)
 open Zcash.Primitives.Historical
+open Zcash.Pools.Orchard.NoteTree (Sinsemilla combine)
 
 /-- Failures introduced by the source-bound mixed-block adapter. Existing
 preparation and completion failures retain their original error values, while
@@ -32,6 +34,8 @@ inductive Error where
   | completion (error : RejectReason)
   | history (error : CheckedHistory.Error)
   | historyTransport (error : HistoryStaged.Error)
+  | noteTree (error : NoteTreeValidation.Error)
+  | noteTreeTransport (error : NoteTreeStaged.Error)
   deriving DecidableEq
 
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -54,6 +58,7 @@ def prepareFromResult (state : State) (commitments : MixedBlockCommitments.Resul
   if commitments.transactionTree.root != commitments.projection.block.merkleRoot then
     .error .transactionRoot
   let selected ← selectNextPolicy state
+  let _ ← (NoteTreeValidation.preflight state selected.orchard selected.ironwood).mapError .noteTree
   let prepared ← (prepareBlock state commitments.projection.block receivedAt).mapError .prepare
   if prepared.era ≠ selected.era ∨ prepared.effective ≠ selected then
     .error .policyMismatch
@@ -83,14 +88,36 @@ private def historyFailure : CheckedHistory.Error → Error
   | .rejected reason => .completion reason
   | error => .history error
 
-/-- The combined check precedes the retained-parent and candidate history
-phases. The existing checked finalizer derives both from this preparation
-and its exact receipt fold. -/
-def finish (blake : Zcash.Primitives.Blake2b256.Interpretation)
+structure NoteFinalization where
+  selected : CheckedHistory.Selection
+  inputs : NoteTreeValidation.Inputs
+  native : Completion
+
+/-- Reject corrupt supplied caches before scheduling any note-tree work or
+interpreting a native append refusal as candidate invalidity. The exact
+receipt fold is reused for both redundant comparisons and MMR finalization. -/
+def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFinalization := do
+  let selected ← (CheckedHistory.selectWindows scope.prepared).mapError historyFailure
+  let inputs ← (NoteTreeValidation.prepare scope.prepared scope.commitments.projection).mapError .noteTree
+  if let some pool := NoteTreeValidation.failedAppend scope.prepared receipts then
+    throw (.noteTree (.nativeRefusal pool))
+  let native ← (CheckedHistory.readCompletion scope.prepared receipts).mapError historyFailure
+  pure ⟨selected, inputs, native⟩
+
+def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed : Completion) :
+    Except Error (Plan (Plan (Except CheckedHistory.Error State))) :=
+  (CheckedHistory.planCompleted checked.scope.prepared notes.selected completed checked.combined)
+    |>.mapError historyFailure
+
+/-- Checked construction precedes both MMR phases. Neither the old opaque
+append provider nor a caller chooses the installed tree values. -/
+def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
     (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
   let checked ← checkHeader blake scope
-  let (completed, parent) ← (CheckedHistory.planFinalization scope.prepared receipts checked.combined)
-    |>.mapError historyFailure
+  let notes ← planNotes scope receipts
+  let completed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
+    (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
+  let parent ← planHistory checked notes completed
   let next ← (Plan.eval blake parent).mapError (fun e => .history (.history e))
   let installed ← (Plan.eval blake next).mapError (fun e => .history (.history e))
   let after ← installed.mapError historyFailure
@@ -115,24 +142,26 @@ def checkHeaderM [Monad m] (exchange : List Request → m (List Reply)) (job : N
               else pure (.error .headerCommitment)
   | _ => pure (.ok ⟨scope, none⟩)
 
-/-- The same checked finalization plans consume actual history replies, in
-order. A checked combined reply, not a caller-supplied root, selects this path. -/
+def noteContext (noteJob : Nat) (scope : Prepared) : NoteTreeStaged.Context :=
+  ⟨noteJob, scope.prepared.block.hash, scope.prepared.before.tip, scope.prepared.block.rawSha256⟩
+
+/-- The real dependency-ordered exchanges use the very same note-tree and
+history plans as pure construction. A refused round cannot feed the MMR. -/
 def finishM [Monad m] (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
-    (job : Nat) (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) := do
-  match ← checkHeaderM exchange job scope with
-  | .error error => pure (.error error)
-  | .ok checked =>
-    match CheckedHistory.planFinalization scope.prepared receipts checked.combined with
-    | .error error => pure (.error (historyFailure error))
-    | .ok (completed, parent) =>
-      match ← HistoryStaged.run historyExchange job .parent parent with
-      | .error error => pure (.error (.historyTransport error))
-      | .ok next =>
-        match ← HistoryStaged.run historyExchange job .next next with
-        | .error error => pure (.error (.historyTransport error))
-        | .ok installed =>
-          pure (installed.mapError historyFailure |>.map (fun after => ⟨checked, receipts, completed, after⟩))
+    (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) :=
+  (do
+    let checked ← ExceptT.mk (checkHeaderM exchange job scope)
+    let notes ← ExceptT.mk (pure (planNotes scope receipts))
+    let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
+      NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
+    let completed ← ExceptT.mk (pure (built.mapError Error.noteTree))
+    let parent ← ExceptT.mk (pure (planHistory checked notes completed))
+    let next ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .parent parent)
+    let installed ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .next next)
+    let after ← ExceptT.mk (pure (installed.mapError historyFailure))
+    pure (⟨checked, receipts, completed, after⟩ : Accepted) : ExceptT Error m Accepted).run
 
 /-- Staged exact construction followed immediately by the same root, policy,
 and preparation guards as `prepareFromResult`. No caller-supplied projection
@@ -158,10 +187,19 @@ def prepare (sha : Zcash.Primitives.Sha256.Interpretation)
 commitment are still checked by the existing completion path; their
 cryptographic validity is deliberately not claimed by this endpoint. -/
 def validateExact (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) : Except Error Accepted := do
   let scope ← prepare sha blake state cursor receivedAt
-  finish blake scope (receipts scope.prepared)
+  finish blake sinsemilla scope (receipts scope.prepared)
+
+/-- The raw actor's only publication boundary. Preparation, note-tree
+compression, comparison and history must all complete before a state changes. -/
+def publishState (before : State) : Except ε Accepted → State
+  | .error _ => before
+  | .ok accepted => accepted.after
+
+theorem publishState_error (before : State) (error : ε) :
+    publishState before (.error error) = before := rfl
 
 end Zcash.Validation.Historical.MixedBlockValidation

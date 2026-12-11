@@ -3,6 +3,7 @@ import Zcash.Validation.Historical.MixedBlockValidationProofs
 namespace Downstream.MixedBlockCommitments
 
 open Zcash.Encoding.Fields (Cursor)
+open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open Zcash.Upgrades.Historical
 open Zcash.Primitives.Historical
 open Zcash.Validation.Historical
@@ -14,10 +15,10 @@ callbacks. Success of the exact original-byte endpoint retains the complete
 mixed source construction and the actual selected header check. -/
 theorem exact_bytes_source_and_header
     (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
     (cursor : Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
     Source sha blake state cursor receivedAt result ∧
       result.checked.scope.commitments.transactionTree.root =
         result.checked.scope.commitments.projection.block.merkleRoot ∧
@@ -30,10 +31,10 @@ theorem exact_bytes_source_and_header
 for the exact source-derived candidate and supplied receipt time. -/
 theorem exact_bytes_header_time_bound
     (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
     (cursor : Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
     result.commitments.projection.block.time ≤
       receivedAt + state.profile.consensus.exceptions.localFutureSeconds := by
   have admission := validateExact_success_admission sha blake state cursor receivedAt receipts result accepted
@@ -44,10 +45,10 @@ theorem exact_bytes_header_time_bound
 header identity retains the ordinary SHA256d `uint256` wire convention. -/
 theorem exact_bytes_fingerprint_and_header_identity
     (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
     (cursor : Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result) :
+    (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
     result.commitments.projection.block.rawSha256.toWireBytes =
       Zcash.Validation.Historical.MixedBlockProjection.reversedDigestBytes (sha
         (Zcash.Validation.Historical.BlockProjection.originalBlockBytes
@@ -70,10 +71,10 @@ both leaves at the same ordinal. Both tree relations refer to those same
 lists, and the checked header depends on the selected retained parent. -/
 theorem exact_v6_occurrence_and_trees
     (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
     (cursor : Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    (accepted : validateExact sha blake state cursor receivedAt receipts = .ok result)
+    (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result)
     (ordinal : Nat) (view : Zcash.Transaction.V6.View)
     (selected : result.commitments.projection.view.transactions[ordinal]? = some (.v6 view)) :
     ∃ tx authorization,
@@ -110,17 +111,21 @@ theorem staged_exact_result_header_time_bound
       Except HistoryStaged.Error (List Zcash.Primitives.Blake2b256.Batch.Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
       Zcash.Primitives.Blake2b256.Batch.Truthful blake [request] replies)
-    (job : Nat) (state : State) {cursor : Cursor} {plan : MixedBlockProjection.Plan}
+    {sinsemilla : Sinsemilla}
+    (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+    (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+    (job noteJob : Nat) (state : State) {cursor : Cursor} {plan : MixedBlockProjection.Plan}
     (planned : MixedBlockProjection.planExact cursor = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
     (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange historyExchange job scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
     result.commitments.projection.block.time ≤
       receivedAt + state.profile.consensus.exceptions.localFutureSeconds := by
   have admission := staged_success_admission sha blake shaExchange blakeExchange shaTruth blakeTruth
-    historyExchange historyTruth job state planned count bound receivedAt scope receipts result prepared accepted
+    historyExchange historyTruth noteExchange noteTruth job noteJob state planned count bound receivedAt
+    scope receipts result prepared accepted
   rcases admission.header with ⟨_, _, _, _, _, _, localFuture, _, _⟩
   exact localFuture
 end Downstream.MixedBlockCommitments

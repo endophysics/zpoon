@@ -173,7 +173,7 @@ theorem candidateWindow_format {prepared : Prepared} {selected : Selection} {can
   rw [windowAt, era] at actual
   exact (window_some actual).1
 
-private theorem readCompletion_ok {prepared : Prepared} {receipts : List Receipt} {completed : Completion}
+theorem readCompletion_ok {prepared : Prepared} {receipts : List Receipt} {completed : Completion}
     (read : readCompletion prepared receipts = .ok completed) :
     exactFailedPrefix prepared prepared.jobs receipts = false ∧
       completeReceipts prepared prepared.jobs receipts 0 = .ok completed := by
@@ -191,7 +191,7 @@ theorem prepareFinalization_nativeHistoryShape {prepared : Prepared} {receipts :
     (header : expectedCommitment prepared completed.sapling.root completed.blockCommitment = true)
     (malformed : completedHistory prepared completed = .error .history) :
     prepareFinalization prepared receipts = .error .nativeHistoryShape := by
-  simp [prepareFinalization, planFinalization, Option.all, policy, folded, header, malformed,
+  simp [prepareFinalization, planFinalization, planCompleted, Option.all, policy, folded, header, malformed,
     require, bind, Except.bind, Except.mapError]
 
 /-- Local construction failure takes precedence over comparing the two outputs. -/
@@ -220,12 +220,13 @@ theorem planFinalization_success {prepared : Prepared} {receipts : List Receipt}
     completeReceipts prepared prepared.jobs receipts 0 = .ok completed ∧
       required.all (fun value => completed.blockCommitment == some value) = true ∧
       prepareFinalization prepared receipts = .ok parent := by
-  simp only [planFinalization, bind_ok, require_ok, mapError_ok, exists_unit,
-    pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at planned
-  obtain ⟨selected, chosen, folded, read, combined, header, history, completedOk,
-    old, retained, candidate, candidateOk, rfl, rfl⟩ := planned
+  simp only [planFinalization, bind_ok, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at planned
+  obtain ⟨selected, chosen, folded, read, phases, phasesOk, rfl, rfl⟩ := planned
+  simp only [planCompleted, bind_ok, require_ok, mapError_ok, exists_unit,
+    pure, Except.pure, Except.ok.injEq] at phasesOk
+  obtain ⟨combined, header, history, completedOk, old, retained, candidate, candidateOk, rfl⟩ := phasesOk
   exact ⟨(readCompletion_ok read).2, combined, by
-    simp [prepareFinalization, planFinalization, bind, Except.bind, pure, Except.pure, Except.mapError,
+    simp [prepareFinalization, planFinalization, planCompleted, bind, Except.bind, pure, Except.pure, Except.mapError,
       chosen, read, require, header, completedOk, retained, candidateOk]⟩
 
 /-- Successful pure execution exposes the concrete receipt fold, ancestor
@@ -246,10 +247,11 @@ theorem finalize_success_stages {hash : Zcash.Primitives.Blake2b256.Interpretati
   obtain ⟨outer, staged, inner, parentRun, result, nextRun, accepted⟩ := accepted
   change (planFinalization prepared receipts none >>= fun pair => .ok pair.2) = .ok outer at staged
   obtain ⟨paired, phasePlan, outerEq⟩ := (bind_ok _ _ _).mp staged
-  simp only [planFinalization, Option.all, bind_ok, require_ok, mapError_ok,
-    exists_unit, pure, Except.pure, Except.ok.injEq, true_and] at phasePlan
-  obtain ⟨selected, selectedOk, completed, completedOk, commitment, _, _, old, oldOk,
-    candidate, candidateOk, rfl⟩ := phasePlan
+  simp only [planFinalization, bind_ok, pure, Except.pure, Except.ok.injEq] at phasePlan
+  obtain ⟨selected, selectedOk, completed, completedOk, phases, phasesOk, rfl⟩ := phasePlan
+  simp only [planCompleted, Option.all, bind_ok, require_ok, mapError_ok,
+    exists_unit, pure, Except.pure, Except.ok.injEq, true_and] at phasesOk
+  obtain ⟨commitment, _, _, old, oldOk, candidate, candidateOk, rfl⟩ := phasesOk
   cases outerEq
   simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at parentRun
   obtain ⟨retained, parentRun, rfl⟩ := parentRun

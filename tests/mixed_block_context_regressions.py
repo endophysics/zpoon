@@ -7,13 +7,16 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import mixed_block_cases as fixtures
 from mixed_block_context import (_assert_continuation_session, _assert_history_trace, _assert_reset_continuation_session,
-                                 _assert_trace, _assert_v6_projection, _compact, _history_finalize, _state_view)
+                                 _assert_trace, _assert_v6_projection, _compact, _history_finalize, _state_view,
+                                 _verified_note_streams, _assert_note_installation)
+from historical_note_tree_reference import DEPTH, EMPTY_VECTOR_LE, Q, compression_request, encode_frontier
 from mixed_block_reference import evaluate
 from qualification import QualificationError
 
@@ -127,6 +130,132 @@ class MixedBlockContextRegressions(unittest.TestCase):
         with self.assertRaisesRegex(QualificationError, "noncanonical"):
             _compact(b"\xfd\xfc\x00", 0, "noncanonical")
 
+    def test_verified_note_sites_reject_same_count_donors_and_missing_slots(self):
+        orchard_a, orchard_b, ironwood = (f"{value:02x}" + "00" * 31 for value in (1, 2, 3))
+        def receipt(kind, pool, *leaves):
+            return {"job": {"kind": kind, "txIndex": 1}, "ok": True, "code": "ok",
+                    "proofs": 1, "bindingSignatures": 1, "spendSignatures": len(leaves),
+                    "actionAuthorization": {"source": "zebra-halo2-item-input", "pool": pool, "format": 6,
+                        "revision": "postNu63", "actions": [
+                            {"ordinal": i, "cmx": leaf, "instance": ["00" * 32] * 6 + [leaf]}
+                            for i, leaf in enumerate(leaves)]}}
+        def bundle(*leaves):
+            return {"actions": [{"commitment": bytes.fromhex(leaf)[::-1].hex()} for leaf in leaves]}
+        block = {"transactions": [{"version": 6}, {"version": 6,
+                    "orchard": bundle(orchard_a, orchard_b), "ironwood": bundle(ironwood)}]}
+        good = [receipt(11, "orchard", orchard_a, orchard_b), receipt(15, "ironwood", ironwood)]
+        streams = _verified_note_streams(block, good, "mixed")
+        self.assertEqual([(r["transactionOrdinal"], r["actionOrdinal"], r["cmxLE"]) for r in streams["orchard"]],
+                         [(1, 0, orchard_a), (1, 1, orchard_b)])
+        self.assertEqual([r["cmxLE"] for r in streams["ironwood"]], [ironwood])
+        altered_instance = deepcopy(good)
+        altered_instance[0]["actionAuthorization"]["actions"][1]["instance"][6] = ironwood
+        for rows, diagnostic in (
+            (good[:1], "missing verifier receipt"),
+            ([receipt(11, "orchard", orchard_b, orchard_a), good[1]], "cmx"),
+            ([good[0], receipt(15, "ironwood", orchard_a)], "cmx"),
+            ([receipt(11, "orchard", orchard_a), good[1]], "spendSignatures"),
+            (altered_instance, "instance cmx differs"),
+        ):
+            with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(QualificationError, diagnostic):
+                _verified_note_streams(block, rows, "mixed")
+
+
+
+class NoteScheduleRegressions(unittest.TestCase):
+    def test_independent_emitter_and_corrected_echo_role_mutation(self):
+        # Complete interval geometry supplies the emitter, not the checker.
+        def digest(level, left, right):
+            return (17 + level * 101 + left * 13 + right * 29) % Q
+        empty = [2]
+        for level in range(DEPTH):
+            empty.append(digest(level, empty[-1], empty[-1]))
+        def wire(value):
+            return value.to_bytes(32, "little").hex()
+        def display(value):
+            return bytes.fromhex(wire(value))[::-1].hex()
+        for version, parents, added in (
+            (5, {"orchard": [], "ironwood": None}, {"orchard": [7], "ironwood": []}),
+            (6, {"orchard": [7, 7], "ironwood": [7]}, {"orchard": [7, 7], "ironwood": [7]}),
+            (6, {"orchard": [3, 5, 9], "ironwood": None}, {"orchard": [11], "ironwood": [13]}),
+            (6, {"orchard": [3], "ironwood": [5, 6]}, {"orchard": [], "ironwood": []}),
+            (5, {"orchard": None, "ironwood": None}, {"orchard": [], "ironwood": []}),
+        ):
+            with self.subTest(version=version, parents=parents, added=added):
+                block = {"hash": "11" * 32, "parentHash": "22" * 32, "rawSha256": "33" * 32,
+                         "transactions": []}
+                trace, before, after, receipts = [], {}, {}, []
+                def emit(pool, phase, position, level, left, right):
+                    request = compression_request(31 - level, left, right, job=1, round=len(trace),
+                        candidate=block["hash"], parent=block["parentHash"], raw_sha256=block["rawSha256"],
+                        pool=pool, phase=phase, position=position)
+                    result = digest(level, left, right)
+                    trace.append({"request": request, "replies": [{"request": dict(request), "result": wire(result)}]})
+                    return result
+                if parents["orchard"] is not None or any(added.values()):
+                    for level in range(DEPTH):
+                        emit("shared", "empty", 0, level, empty[level], empty[level])
+                tx = {"version": version}
+                for pool, kind in (("orchard", 11), ("ironwood", 15)):
+                    parent = parents[pool]
+                    if parent is None and not added[pool]:
+                        continue
+                    old = parent or []
+                    leaves = old + added[pool]
+                    def node(start, width, values):
+                        if start >= len(values):
+                            return empty[width.bit_length() - 1]
+                        if width == 1:
+                            return values[start]
+                        half = width // 2
+                        return digest(half.bit_length() - 1, node(start, half, values),
+                                      node(start + half, half, values))
+                    def state(values):
+                        return {pool + "Root": display(node(0, 1 << DEPTH, values)),
+                                pool + "Frontier": encode_frontier(len(values),
+                                    lambda start, width: node(start, width, values), DEPTH).hex(),
+                                pool + "LeafCount": len(values)}
+                    def emit_root(values, phase):
+                        if not values:
+                            return
+                        pos = len(values) - 1
+                        current = values[pos]
+                        for level in range(DEPTH):
+                            width = 1 << level
+                            start = pos // width * width
+                            if start & width:
+                                current = emit(pool, phase, pos, level, node(start - width, width, values), current)
+                            else:
+                                current = emit(pool, phase, pos, level, current, empty[level])
+                    if parent is not None:
+                        before.update(state(old))
+                    after.update(state(leaves))
+                    emit_root(old, "parent")
+                    for pos in range(len(old), len(leaves)):
+                        for level in range(DEPTH):
+                            width = 1 << level
+                            if not pos or pos % (2 * width):
+                                break
+                            emit(pool, "append", pos, level, node(pos - 2 * width, width, leaves),
+                                 node(pos - width, width, leaves))
+                    if added[pool]:
+                        emit_root(leaves, "next")
+                        tx[pool] = {"actions": [{"commitment": display(value)} for value in added[pool]]}
+                        receipts.append({"job": {"kind": kind, "txIndex": 0}, "ok": True, "code": "ok",
+                            "proofs": 1, "bindingSignatures": 1, "spendSignatures": len(added[pool]),
+                            "actionAuthorization": {"source": "zebra-halo2-item-input", "pool": pool,
+                                "format": version, "revision": "test", "actions": [
+                                    {"ordinal": i, "cmx": wire(value), "instance": [None] * 6 + [wire(value)]}
+                                    for i, value in enumerate(added[pool])]}})
+                block["transactions"].append(tx)
+                with patch.dict(EMPTY_VECTOR_LE, {DEPTH: wire(empty[-1])}):
+                    _assert_note_installation(block, receipts, before, after, trace, "emitter")
+                    if len(trace) > DEPTH:
+                        mutated = deepcopy(trace)
+                        mutated[DEPTH]["request"]["phase"] = "append"
+                        mutated[DEPTH]["replies"][0]["request"] = dict(mutated[DEPTH]["request"])
+                        with self.assertRaisesRegex(QualificationError, "schedule occurrence"):
+                            _assert_note_installation(block, receipts, before, after, mutated, "mutated emitter")
 
 if __name__ == "__main__":
     unittest.main()

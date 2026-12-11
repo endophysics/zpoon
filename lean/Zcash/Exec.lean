@@ -58,6 +58,7 @@ import Zcash.Pools.Orchard.WireV5.Exec
 import Zcash.Pools.Transparent.Exec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.HistoryExec
+import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Validation.Historical.HistoryStaged
 import Zcash.Validation.Historical.V1ProjectionExec
 import Zcash.Validation.Historical.V1BlockProjectionExec

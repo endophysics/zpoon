@@ -72,6 +72,13 @@ import Zcash.Validation.Historical.AdmissionSpec
 import Zcash.Validation.Historical.CompletionSpec
 import Zcash.Validation.Historical.NativeSpec
 import Zcash.Validation.Historical.HistorySpec
+import Zcash.Pools.Orchard.NoteTree.Spec
+import Zcash.Pools.Orchard.NoteTree.CodecSpec
+import Zcash.Validation.Historical.NoteTreeOccurrenceSpec
+import Zcash.Validation.Historical.NoteTreeStagedSpec
+import Zcash.Validation.Historical.NoteTreeValidationSpec
+import Zcash.Chain.Historical.NoteTreeSpec
+import Zcash.Validation.Historical.NoteTreeNativeSpec
 import Zcash.Validation.Historical.HistoryChainSpec
 import Zcash.Validation.Historical.V1ProjectionSpec
 import Zcash.Validation.Historical.V1BlockProjectionSpec

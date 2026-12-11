@@ -16,11 +16,11 @@ import shutil
 from types import SimpleNamespace
 from typing import Any, Iterable
 
-from historical_mixed_block_commitments import TARGET, compare_native
+from historical_mixed_block_commitments import TARGET, compare_native, note_tree_args
 from historical_mutation import Edit, build_lean, isolated_lean
 from historical_nu7_evidence import _nsm_coefficient, _source_halving
 from mixed_block_context import (ContextEvidence, IDS as CONTEXT_IDS, _Stage, _assert_continuation_session,
-                                 _invocation, _open_stage, _probe, _raw, _snapshot_frames)
+                                 _assert_session_note_jobs, _invocation, _open_stage, _probe, _raw, _snapshot_frames)
 from mixed_block_reference import evaluate, expected_trace
 from monetary_cases import model_deferred_recurrence
 from observations import canonical_hash, identity, source_closure
@@ -1155,12 +1155,14 @@ def _run_session(root: Path, output: Path, arguments: Any, label: str, mode: str
     _dump_lines(request_path, requests)
     argv = [str(Path(arguments.mixed_probe).resolve(strict=True)), str(Path(arguments.sha_backend).resolve(strict=True)),
             str(Path(arguments.blake_backend).resolve(strict=True)), mode, str(prefix), str(received),
-            str(poison_finalize), str(healthy_finalize), str(next_received), str(next_finalize)]
+            str(poison_finalize), str(healthy_finalize), str(next_received), str(next_finalize),
+            *note_tree_args(arguments.note_tree_backend)]
     _, stdout, _ = run_process(root, output, label, argv, launches, timeout=120, stdin=request_path)
     response = _rows(Path(stdout), label)
     response_path = output / f"{label}.response.jsonl"
     _dump_lines(response_path, response)
     supplied = mode.startswith("--supplied")
+    launches[-1]["noteTreeBackend"] = identity(Path(argv[-1]), executable=True)
     launches[-1].update(id=label, scope="supplied-installed-total-continuation" if supplied
                          else "pool-local-receipt-continuation", executions=3,
                          receiptLevel="supplied-parent-component" if supplied else "supplied-receipt-component",
@@ -1183,8 +1185,11 @@ def _assert_late_session(rows: list[Json], *, poison_id: str, healthy_id: str, f
     require(equality.get("scheme") == "State.fields" and equality.get("initialRetained") is True,
             f"{label}: refusal did not preserve complete pre-state")
     rounds = poison.get("historyTrace")
-    require(isinstance(rounds, list) and {row.get("request", {}).get("occurrence") for row in rounds} == {0, 1},
-            f"{label}: refusal did not reach the late checked-history/install phase")
+    if supplied:
+        require(isinstance(rounds, list) and {row.get("request", {}).get("occurrence") for row in rounds} == {0, 1},
+                f"{label}: refusal did not reach the late checked-history/install phase")
+    else:
+        _strict(rounds, [], label + ".note-refusal-before-history")
     if supplied:
         state, _ = _snapshot(poison.get("beforeSnapshot"), label + ".supplied-parent")
         issued = ("transparentValueBalance", "sproutValueBalance", "saplingValueBalance", "orchardValueBalance",
@@ -1330,7 +1335,8 @@ def _state_mutations(root: Path, output: Path, arguments: Any, stages: dict, sou
             executable = work / TARGET
             shutil.copy2(candidate / ".lake/build/bin" / TARGET, executable)
             selected_probe = SimpleNamespace(mixed_probe=executable, sha_backend=arguments.sha_backend,
-                                             blake_backend=arguments.blake_backend)
+                                             blake_backend=arguments.blake_backend,
+                                             note_tree_backend=arguments.note_tree_backend)
             record["executable"] = identity(executable, executable=True)
             actual = _probe(root, work, label, selected_probe, invocation, commands, evidence,
                             finalize=invocation.finalize)
@@ -1423,9 +1429,11 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
                          followup_id=IDS["pool_followup"], baseline=h424, followup_baseline=h425,
                          supplied=False, maximum=stage.profile["consensus"]["subsidy"]["maxMoney"],
                          label=IDS["pool_session"])
+    _assert_session_note_jobs(pool_rows, IDS["pool_session"])
     _assert_session_traces(pool_rows, pool_requests, h424, IDS["pool_session"])
-    require((pool_rows[0].get("kind"), pool_rows[0].get("code")) == ("history", "receipt-disagreement"),
-            "pool-local refusal did not reach the selected append/history association")
+    require((pool_rows[0].get("kind"), pool_rows[0].get("code"), pool_rows[0].get("completionDetail"))
+            == ("note-tree", "receipt-disagreement", {"pool": "ironwood"}),
+            "pool-local refusal did not reach the checked append comparison")
     cases.extend({"id": identifier, "receiptLevel": "supplied-receipt-component", "authorization": "not-claimed",
                   "status": row["status"], "scope": row["scope"], "executions": 1}
                  for identifier, row in zip((IDS["pool_refusal"], IDS["pool_healthy"], IDS["pool_followup"]), pool_rows,
@@ -1448,6 +1456,7 @@ def run(root: Path, output: Path, arguments: Any, context: ContextEvidence) -> C
                          followup_id=IDS["installed_followup"], baseline=h424, followup_baseline=h425,
                          supplied=True, maximum=stage.profile["consensus"]["subsidy"]["maxMoney"],
                          label=IDS["installed_session"])
+    _assert_session_note_jobs(installed_rows, IDS["installed_session"])
     _assert_session_traces(installed_rows, installed_requests, h424, IDS["installed_session"])
     require((installed_rows[0].get("kind"), installed_rows[0].get("code")) == ("complete", "historical-receipts"),
             "installed-total refusal did not reach the completion installation boundary")

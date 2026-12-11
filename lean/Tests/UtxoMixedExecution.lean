@@ -1,4 +1,5 @@
 import Zcash.Runtime.Historical.Frames
+import Zcash.Runtime.Historical.NoteTree
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.MixedBlockValidationExec
@@ -70,6 +71,14 @@ private def historyExchange (provider : Provider) (trace : IO.Ref (Array Json))
 private def stateJson (state : State) : Json := Json.mkObj [
   ("height", toJson state.height), ("tip", toJson state.tip.displayHex),
   ("profileSha256", toJson state.profile.profileSha256)]
+
+private def noteTreesJson (state : State) : Json :=
+  let fields (name : String) (pool : NotePoolState) : List (String × Json) :=
+    if pool.active then [
+      (name ++ "Root", toJson pool.current.root.displayHex),
+      (name ++ "Frontier", toJson (encodeHex pool.current.frontier)),
+      (name ++ "LeafCount", toJson pool.current.leafCount)] else []
+  Json.mkObj (fields "orchard" state.orchard ++ fields "ironwood" state.ironwood)
 
 /-- Keep the worker's framing and pagination, but report both halves of the
 UTXO map relation in mixed observations. The worker ABI is unchanged. -/
@@ -291,6 +300,8 @@ private def validationCode : MixedBlockValidation.Error → String
   | .history .combinedReceipt => "combined_receipt"
   | .history (.rejected reason) => protocolRejectCode .finalize reason
   | .historyTransport error => reprStr error
+  | .noteTree error => s!"note_tree: {reprStr error}"
+  | .noteTreeTransport error => s!"note_tree_transport: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
   | .commitments error => s!"commitments: {reprStr error}"
 
@@ -299,6 +310,7 @@ private structure Observation where
   after : Option State
   projection : Option MixedBlockProjection.Projection := none
   historyTrace : Array Json := #[]
+  noteTreeTrace : Option (Array Json) := none
   signing : Array Json := #[]
   contexts : Option (List (List Output)) := none
   jobs : Json := .null
@@ -327,7 +339,8 @@ private def initializeGenesis (frame : Json) (projection : MixedBlockProjection.
     return { rejected none "initialize" (code.getD "expected_initialize_result") with projection := some projection }
   | (_, .snapshot _) => throw (IO.userError "initialize command unexpectedly returned a snapshot")
 
-private def observe (provider : Provider) (before : Option State) (job : Nat) (row : Json) : IO Observation := do
+private def observe (provider : Provider) (notes : Option NoteTree.Backend) (before : Option State)
+    (job : Nat) (row : Json) : IO Observation := do
   let kind ← IO.ofExcept ((← member row "kind").getStr?)
   let raw ← IO.ofExcept (decodeHex (← member row "raw"))
   let cursor : Cursor := ⟨raw, 0, raw.size⟩
@@ -364,26 +377,35 @@ private def observe (provider : Provider) (before : Option State) (job : Nat) (r
         return {
           outcome := "prepared", after := before, projection := some scope.commitments.projection,
           signing, contexts := some scope.prepared.scriptContexts, jobs }
+      let some notes := notes | throw (IO.userError "block finalization requires --note-tree NATIVE")
       let trace ← IO.mkRef #[]
-      let verdict ← MixedBlockValidation.finishM blake (historyExchange provider trace) job scope receipts
+      let noteTrace ← IO.mkRef #[]
+      let noteCall := notes.exchange (some noteTrace)
+      let verdict : Except MixedBlockValidation.Error MixedBlockValidation.Accepted ← match ← notes.allocateJob with
+        | .error error => pure (.error (.noteTreeTransport error))
+        | .ok noteJob =>
+          MixedBlockValidation.finishM blake (historyExchange provider trace) noteCall job noteJob scope receipts
       let historyTrace ← trace.get
+      let noteTreeTrace := some (← noteTrace.get)
+      let installed := some (MixedBlockValidation.publishState state verdict)
       match verdict with
       | .error error =>
-        return { rejected before "finalize" (validationCode error) with
+        return { rejected installed "finalize" (validationCode error) with
           historyTrace := historyTrace
+          noteTreeTrace := noteTreeTrace
           jobs := jobs
           projection := some scope.commitments.projection
           contexts := some scope.prepared.scriptContexts }
       | .ok accepted => return {
-          outcome := "accepted", after := some accepted.after, projection := some accepted.commitments.projection,
-          historyTrace, signing, contexts := some accepted.prepared.scriptContexts, jobs }
+          outcome := "accepted", after := installed, projection := some accepted.commitments.projection,
+          historyTrace, noteTreeTrace, signing, contexts := some accepted.prepared.scriptContexts, jobs }
   | _ => throw (IO.userError s!"unknown observation kind: {kind}")
 
 private def response (before : Option State) (snapshot : Bool) (observation : Observation) : IO Json := do
   let snapshot ← match snapshot, observation.after with
     | true, some state => snapshotJson state
     | _, _ => pure .null
-  return Json.mkObj [
+  return Json.mkObj <| [
   ("outcome", toJson observation.outcome), ("before", (before.map stateJson).getD .null),
   ("after", (observation.after.map stateJson).getD .null),
   ("projection", (observation.projection.map projectionJson).getD .null),
@@ -392,8 +414,11 @@ private def response (before : Option State) (snapshot : Bool) (observation : Ob
   ("contexts", (observation.contexts.map (toJson ∘ List.map outputsJson)).getD .null),
   ("jobs", observation.jobs),
   ("reason", observation.reason)]
+    ++ (observation.noteTreeTrace.map (fun rounds => [
+      ("noteTreeTrace", .arr rounds), ("noteTreesBefore", (before.map noteTreesJson).getD .null),
+      ("noteTreesAfter", (observation.after.map noteTreesJson).getD .null)])).getD []
 
-private def serve (provider : Provider) : IO Unit := do
+private def serve (provider : Provider) (notes : Option NoteTree.Backend) : IO Unit := do
   let input ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   let out ← IO.getStdout
   let mut state : Option State := none
@@ -410,7 +435,7 @@ private def serve (provider : Provider) : IO Unit := do
     let snapshot ← match row.getObjVal? "snapshot" with
       | .ok value => IO.ofExcept value.getBool?
       | .error _ => pure false
-    let result ← observe provider state job row
+    let result ← observe provider notes state job row
     out.putStrLn (← response state snapshot result).compress
     out.flush
     state := result.after
@@ -420,14 +445,21 @@ end Tests.UtxoMixedExecution
 
 open Tests.UtxoMixedExecution Zcash.Runtime.Historical in
 def main (args : List String) : IO UInt32 := do
-  let [python, script] := args | do
-    IO.eprintln "usage: historical_utxo_mixed_probe PYTHON PROVIDER"
+  let serveWith (python script : String) (notes : Option NoteTree.Backend) : IO UInt32 := do
+    let child ← IO.Process.spawn { toStdioConfig := childConfig, cmd := python, args := #[script] }
+    try
+      let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) Protocol.maxFrameBytes
+      serve ⟨child, reader⟩ notes
+      return 0
+    finally
+      if (← child.tryWait).isNone then child.kill
+      let _ ← child.wait
+  match args with
+  | [python, script] => serveWith python script none
+  | [python, script, "--note-tree", path] =>
+    let notes ← NoteTree.Backend.create path
+    try serveWith python script (some notes)
+    finally notes.stop
+  | _ =>
+    IO.eprintln "usage: historical_utxo_mixed_probe PYTHON PROVIDER [--note-tree NATIVE]"
     return 2
-  let child ← IO.Process.spawn { toStdioConfig := childConfig, cmd := python, args := #[script] }
-  try
-    let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) Protocol.maxFrameBytes
-    serve ⟨child, reader⟩
-    return 0
-  finally
-    if (← child.tryWait).isNone then child.kill
-    let _ ← child.wait

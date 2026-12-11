@@ -1910,6 +1910,7 @@ dependencies = [
  "blake2b_simd",
  "chrono",
  "equihash",
+ "ff",
  "futures",
  "halo2_poseidon",
  "hex",

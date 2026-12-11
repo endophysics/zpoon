@@ -183,6 +183,21 @@ structure AcceptedUse (group : GroupOps) (decoder : PointDecoder) (hash : Interp
   inputs : SourcePlan group hash source plan
   verifies : Verification algorithms source plan
 
+/-- The exact owning verification receipt is sufficient. The caller chooses
+which broader contract, if any, supplies its native meaning. -/
+theorem accepted_use_of_receipt {group decoder hash algorithms primitives before source
+    prepared projection raw receipts receipt}
+    (original : Occurrence.Original source prepared projection raw)
+    (paired : (source.job, receipt) ∈ prepared.jobs.zip receipts)
+    (shape : SourceReceiptShape prepared source.job receipt)
+    (meaning : SourceNativeJob primitives (nextNativeContext raw before projection.block prepared.era)
+      source.job receipt)
+    (adapter : AdapterMeaning group decoder hash algorithms primitives before raw prepared projection) :
+    ∃ plan, AcceptedUse group decoder hash algorithms source prepared projection raw receipts plan := by
+  obtain ⟨plan, checked, verified⟩ := adapter source receipt original (native_action_meaning original.selected meaning)
+  exact ⟨plan.val, original, ⟨receipt, paired, shape⟩, ⟨plan, checked, rfl⟩,
+    buildPlan_sound original.wire checked, verified⟩
+
 theorem AcceptedUse.verifiedActionAt {group decoder hash algorithms source prepared projection raw receipts plan}
     (accepted : AcceptedUse group decoder hash algorithms source prepared projection raw receipts plan)
     {index : Nat} {use : ActionUse} (selected : plan.actions[index]? = some use) :
@@ -228,9 +243,8 @@ theorem MixedStepObservation.actionAuthorization {group : GroupOps} {decoder : P
   have composition := (observed.poolComposition parent).1
   have meanings := native_meanings_from_exact_shapes primitives raw before result.commitments.projection.block
     result.prepared result.receipts composition.accepted.exactReceiptShapes provider
-  have meaning := native_action_meaning original.selected (exact_native_meaning_at meanings paired)
-  obtain ⟨plan, checked, verified⟩ := adapter source receipt original meaning
-  exact ⟨source, plan.val, pool, ordinal, balance, within, original, ⟨receipt, paired, shape⟩,
-    ⟨plan, checked, rfl⟩, buildPlan_sound original.wire checked, verified⟩
+  obtain ⟨plan, accepted⟩ := accepted_use_of_receipt original paired shape
+    (exact_native_meaning_at meanings paired) adapter
+  exact ⟨source, plan, pool, ordinal, balance, within, accepted⟩
 
 end Zcash.Validation.Historical.UtxoProvenance
