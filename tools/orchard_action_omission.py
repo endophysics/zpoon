@@ -48,6 +48,7 @@ from orchard_action_prepared import (
 from orchard_action_reference import PALLAS_Q, _base
 from orchard_action_witness import _G, _R, _redpallas
 from qualification import QualificationError, require
+from qualification_concurrency import mutation_jobs, ordered_mutation_map
 
 if TYPE_CHECKING:
     from mixed_block_context import _Stage
@@ -363,6 +364,41 @@ def _mutant(root: Path, output: Path, operator: str, commands: list, artifacts: 
     evidence["provenanceManifest"] = manifest_art
     evidence["provenanceDir"] = f"provenance/{operator}"
     return evidence
+
+
+def _mutant_worker(root: Path, output: Path, operator: str, exec_dir: Path):
+    commands, artifacts = [], []
+    try:
+        evidence = _mutant(root, output, operator, commands, artifacts, exec_dir=exec_dir)
+        return evidence, commands, artifacts, None
+    except Exception as error:
+        return None, commands, artifacts, error
+
+
+def _build_mutants(root: Path, output: Path, exec_dir: Path, commands: list, artifacts: list) -> dict:
+    jobs = mutation_jobs()
+    mutants = {}
+    if jobs == 1:
+        for operator in OPERATORS:
+            mutants[operator] = _mutant(root, output, operator, commands, artifacts, exec_dir=exec_dir)
+        return mutants
+
+    results = ordered_mutation_map(
+        _mutant_worker, (root for _ in OPERATORS), (output for _ in OPERATORS), OPERATORS,
+        (exec_dir for _ in OPERATORS), jobs=jobs,
+    )
+    failure = None
+    for operator, (evidence, local_commands, local_artifacts, error) in zip(OPERATORS, results, strict=True):
+        commands.extend(local_commands)
+        artifacts.extend(local_artifacts)
+        if error is not None:
+            if failure is None:
+                failure = error
+        else:
+            mutants[operator] = evidence
+    if failure is not None:
+        raise failure
+    return mutants
 
 
 def _build(root: Path, work: Path, override: Path, commands: list, evidence: dict, provenance: Path,
@@ -1136,9 +1172,9 @@ def run(root: Path, output: Path, captured, stage: "_Stage", profile_path: Path,
     with TemporaryDirectory(prefix="omission-exec-", dir=output) as exec_dir_str:
         exec_dir = Path(exec_dir_str)
         try:
-            for operator in OPERATORS:
-                mutants[operator] = _mutant(root, output, operator, commands, artifacts, exec_dir=exec_dir)
-                mutants[operator]["_label"] = MUTANT
+            mutants = _build_mutants(root, output, exec_dir, commands, artifacts)
+            for mutant in mutants.values():
+                mutant["_label"] = MUTANT
 
             session_specs = {
                 BASELINE: {

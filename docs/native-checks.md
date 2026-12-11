@@ -34,6 +34,13 @@ provider's Cargo target into a separate target. They remove the copied
 This keeps the bundled RocksDB build out of each experiment without sharing
 mutable build outputs or reusing the executable under test.
 
+On a host with enough CPU and memory for two private builds, set
+`ZPOON_QUALIFICATION_JOBS=2` when running bounded verification or the adversarial
+campaign. This overlaps isolated Lean mutation jobs and, in bounded
+verification, the two Orchard omission builds. The default is `1` (serial).
+Baseline setup, native protocol sessions, and receipt checks stay serial;
+the same cases and evidence are required with either setting.
+
 Historical inputs contain `bin/{historical-era-legacy,historical-era-modern}`,
 `parameters/`, `corpora/{fast,canopy,nu5,nu5-sprout,nu6,nu61,nu62,mainnet}/`, and `sources/`. The two zcashd
 adapters require their original configured SDKs and runtime libraries.

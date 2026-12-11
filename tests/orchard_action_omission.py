@@ -301,6 +301,30 @@ target.mkdir(parents=True, exist_ok=True)
 overlay = (pkg / ".cargo/config.toml").read_text()
 override = pathlib.Path(re.search(r"path = '([^']+)'", overlay).group(1))
 mode = {mode!r}
+if mode.startswith("parallel"):
+    import time
+    rendezvous = pathlib.Path(os.environ["OMISSION_RENDEZVOUS"])
+    source = (override / "src/bundle/batch.rs").read_text()
+    operator = "first" if "if index == 0" in source else "final"
+    (rendezvous / operator).write_text("entered")
+    deadline = time.monotonic() + 15
+    while not (rendezvous / ("final" if operator == "first" else "first")).exists():
+        if time.monotonic() >= deadline:
+            print("parallel builds did not overlap", file=sys.stderr)
+            sys.exit(1)
+        time.sleep(0.01)
+    if mode == "parallel-fail" and operator == "first":
+        (rendezvous / "failed").write_text("failed")
+        print("synthetic first failure", file=sys.stderr)
+        sys.exit(1)
+    if mode == "parallel-fail":
+        while not (rendezvous / "failed").exists():
+            if time.monotonic() >= deadline:
+                sys.exit(1)
+            time.sleep(0.01)
+        time.sleep(0.2)
+        (rendezvous / "final-finished").write_text("finished")
+    print("operator=" + operator, file=sys.stderr)
 if mode == "fail-build":
     print("synthetic cargo build error", file=sys.stderr)
     sys.exit(1)
@@ -407,6 +431,60 @@ class OrchardActionOmissionTests(unittest.TestCase):
                 rel = changes_doc[key]["path"]
                 self.assertTrue(rel.startswith(f"provenance/{om.FIRST}/"), (key, rel))
                 self.assertEqual(identity(output / rel)["sha256"], changes_doc[key]["sha256"])
+
+    def test_parallel_builds_overlap_and_preserve_ordered_provenance(self):
+        with TemporaryDirectory() as work_str:
+            work = Path(work_str)
+            root, cargo_home, _ = _toy_rust_workspace(work)
+            cargo = work / "cargo"
+            _write_fake_cargo(cargo, "parallel")
+            output = (work / "out").resolve()
+            output.mkdir()
+            commands, artifacts = [], []
+            env = {"CARGO_HOME": str(cargo_home), "ZPOON_CARGO": str(cargo),
+                   "ZPOON_QUALIFICATION_JOBS": "2", "OMISSION_RENDEZVOUS": str(work)}
+            with patch.dict(os.environ, env), TemporaryDirectory(prefix="omission-exec-", dir=output) as exec_dir:
+                mutants = om._build_mutants(root, output, Path(exec_dir), commands, artifacts)
+                self.assertEqual(list(mutants), list(om.OPERATORS))
+                for operator in om.OPERATORS:
+                    self.assertTrue(Path(mutants[operator]["mutantExecutable"]["path"]).is_file())
+                    provenance = output / "provenance" / operator
+                    manifest = json.loads((provenance / "changes.json").read_bytes())
+                    self.assertEqual(manifest["operator"], operator)
+                    self.assertIn("operator=" + operator, (provenance / "build-omission-mutant.stderr.log").read_text())
+                self.assertEqual(len(commands), 2)
+                artifact_operators = [Path(item["path"]).relative_to(output).parts[1] for item in artifacts]
+                self.assertEqual(set(artifact_operators), set(om.OPERATORS))
+                self.assertEqual(artifact_operators, sorted(artifact_operators, key=om.OPERATORS.index))
+            self.assertEqual(list(output.glob("omission-*")), [])
+
+    def test_parallel_failure_joins_other_build_before_cleanup(self):
+        with TemporaryDirectory() as work_str:
+            work = Path(work_str)
+            root, cargo_home, _ = _toy_rust_workspace(work)
+            cargo = work / "cargo"
+            _write_fake_cargo(cargo, "parallel-fail")
+            output = (work / "out").resolve()
+            output.mkdir()
+            commands, artifacts = [], []
+            env = {"CARGO_HOME": str(cargo_home), "ZPOON_CARGO": str(cargo),
+                   "ZPOON_QUALIFICATION_JOBS": "2", "OMISSION_RENDEZVOUS": str(work)}
+            with patch.dict(os.environ, env):
+                with self.assertRaisesRegex(QualificationError, "synthetic first failure"):
+                    with TemporaryDirectory(prefix="omission-exec-", dir=output) as exec_dir:
+                        try:
+                            om._build_mutants(root, output, Path(exec_dir), commands, artifacts)
+                        finally:
+                            self.assertTrue((work / "final-finished").is_file())
+                            self.assertTrue((Path(exec_dir) / "omission-mutant-final").is_file())
+            self.assertEqual(list(output.glob("omission-*")), [])
+            self.assertEqual(len(commands), 2)
+            artifact_operators = [Path(item["path"]).relative_to(output).parts[1] for item in artifacts]
+            self.assertEqual(set(artifact_operators), set(om.OPERATORS))
+            self.assertEqual(artifact_operators, sorted(artifact_operators, key=om.OPERATORS.index))
+            for operator, status in ((om.FIRST, "failed"), (om.FINAL, "built")):
+                manifest = json.loads((output / "provenance" / operator / "changes.json").read_bytes())
+                self.assertEqual(manifest["status"], status)
 
     def test_rejects_consumed_copy_drift_unrelated_lock_drift_and_missing_patch(self):
         with TemporaryDirectory() as work_str:
