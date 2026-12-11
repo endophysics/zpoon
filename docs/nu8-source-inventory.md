@@ -1,10 +1,10 @@
 # NU8 source inventory
 
-This note describes source selection, not deployment or coverage. The primary source is the tracked export of [`zcash/zips` at `fe4349d6a619e05226c261a9b2517c86a5fe18bf`](https://github.com/zcash/zips/tree/fe4349d6a619e05226c261a9b2517c86a5fe18bf); the previous pin was `d8c8008515e3b2755072a2678f8bcabf3e4e84db`. Paths below link to the corresponding files in the local export. Digests are full SHA-256 of those files. Source IDs refer to the [requirements catalog](../requirements/model.json); protocol IDs name individual containers in the same source file. Status is the upstream header at this revision, not the catalog's project status. The protocol is the full conditional source union, not a newly compiled NU8 edition.
+The primary source is the tracked export of [`zcash/zips` at `fe4349d6a619e05226c261a9b2517c86a5fe18bf`](https://github.com/zcash/zips/tree/fe4349d6a619e05226c261a9b2517c86a5fe18bf); the previous pin was `d8c8008515e3b2755072a2678f8bcabf3e4e84db`. Paths below link to the corresponding files in the local export. Digests are full SHA-256 of those files. Source IDs refer to the [requirements catalog](../requirements/model.json); protocol IDs name individual containers in the same source file. Status is the upstream header at this revision, not the catalog's project status.
 
 The selected commit is dated `2026-12-11T08:50:00Z`, acquired on `2026-12-11`. It was current upstream main at acquisition; the refresh includes the numbered NU8 sources without a change to the protocol subtree.
 
-**NU8 is neither modeled nor claimed deployed by this project.** No activation height is inferred from a proposal. ZIP 280 is a Draft: it assigns Testnet height 4726000 in its text but leaves Mainnet to be determined. These are draft source statements, not project schedule or deployment assertions. Existing proofs and execution evidence do not establish the proposed NU8 rules.
+Draft ZIP 280 specifies Testnet activation at height 4,726,000 and leaves Mainnet activation TBD.
 
 ## Deployment checklist
 
