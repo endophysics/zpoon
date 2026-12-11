@@ -141,9 +141,14 @@ MANDATORY_CASES = {
     "catalog_requirements.py": {
         "test_backlog_cannot_precede_a_prerequisite",
         "test_primitive_job_cannot_disappear_from_its_routes",
+        "test_reviewed_zip221_locator_cannot_revert", "test_future_zip_dispositions_do_not_imply_deployment",
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
-    "source_package_regressions.py": {"test_empty_export_publishes_only_the_verified_tree"},
+    "source_package_regressions.py": {
+        "test_empty_export_publishes_only_the_verified_tree",
+        "test_zip_source_deterministic_staging_and_failed_publish",
+        "test_zip_source_boundary_defects", "test_zip_source_metadata_and_same_count_dangling_override",
+    },
     "cross_pool_accounting_evidence.py": {
         "test_source_inventory_is_complete_and_separating",
         "test_source_consumer_rejects_omission_and_same_count_substitution",

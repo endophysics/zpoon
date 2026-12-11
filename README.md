@@ -25,7 +25,8 @@ providers and a distinct Zebra full-Commit path.
 - [`crates/`](crates) implements native parsing and cryptographic providers
   and integrates Zebra and zcashd reference implementations.
 - [`profiles/`](profiles) defines network schedules and test inputs;
-  [`atlas/`](atlas) pins the consensus source documents.
+  [`atlas/`](atlas) pins the full conditional protocol source and ZIPs.
+  See the [NU8 source inventory](docs/nu8-source-inventory.md) for the selected snapshot, open proposal gaps, and refresh procedure.
 - [`tools/zpoon.py`](tools/zpoon.py) runs checks and maps requirements to rules,
   proofs, and verification evidence.
 

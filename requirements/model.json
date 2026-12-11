@@ -1090,27 +1090,33 @@
       "kind": "zip_documents",
       "path": "atlas/source/zcash-zips-source/zips",
       "manifest": "atlas/source/source-manifest.json",
-      "expected_numbered": 131,
-      "expected_drafts": 10,
+      "expected_numbered": 138,
+      "expected_drafts": 9,
       "default": {
         "classification": "unresolved",
         "status": "incomplete",
-        "rationale": "This pinned ZIP document has not yet received a current consensus classification; it remains in the denominator visibly."
+        "rationale": "This pinned ZIP document has not yet received a project disposition and remains visible as a source gap."
       },
       "overrides": {
         "zip-0000.rst": {"classification": "non_consensus_material", "status": "classified", "rationale": "ZIP 0 specifies the proposal process, not consensus validation."},
+        "zip-0032.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "Wallet key derivation and registered key subtrees, including the provisional ZIP 333 subtree, are not validator rules."},
         "zip-0143.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Overwinter V3 signature digest semantics refine exact original bytes and explicit signing context under truthful personalized BLAKE2b-256 replies. Signature verification and admission remain separate."},
-        "zip-0200.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The upgrade epoch and height-selected branch mechanism is a consensus obligation for NU6 deployment."},
+        "zip-0200.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Upgrade epoch and height-selected branch rules have scoped historical coverage. Draft ZIP 280 references this mechanism without establishing an implemented NU8 deployment."},
         "zip-0201.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "Peer handshake and management requirements are later node/runtime work, outside this validator package."},
         "zip-0202.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V3 framing and the Overwinter format discriminator are covered independently of signing and admission."},
         "zip-0203.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The serialized expiry is an unrestricted UInt32; contextual expiry rules are separate."},
+        "zip-0204.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "Network protocol version assignment for peer compatibility, cited by draft ZIP 280, is distinct from consensus branch selection."},
         "zip-0207.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Funding-stream amounts, recipient kinds, direct-payment scripts, and Revision 2's NU7 address-period arithmetic are catalogued under their height-selected applicability; this does not authenticate public ancestry."},
+        "zip-0209.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Turnstile accounting constrains consensus. Draft ZIP 1018's proposed amendments are not covered by historical balance claims."},
         "zip-0212.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The Canopy shielded-coinbase plaintext rule is mapped separately from ZIP 212 wallet decryption and note-construction provisions."},
         "zip-0214.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Revision 3's NU7 stream endpoint and recipient table changes are catalogued with the inherited Revision 2 funding rules; governance remains separately excluded."},
         "zip-0218.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU7 spacing, difficulty-window, scheduled-subsidy, Testnet threshold, and shielded-budget rules are separately catalogued."},
-        "zip-0223.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 223 is not deployed by Final ZIP 259; no future-era behavior or synthetic NU8 transition is claimed."},
-        "zip-0233.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 259 expressly does not deploy ZIP 233 at NU7; its later issued-supply work is outside this package."},
-        "zip-0234.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 259 expressly does not deploy ZIP 234 at NU7; its later issuance work is outside this package."},
+        "zip-0219.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft ZIP 280 lists the new Sapling deposit restriction proposal, not the former Reserved stub. Consensus conditions are unimplemented; wallet migration is separate."},
+        "zip-0221.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Selected MMR construction distinguishes the covered epoch for header-root personalization from the new epoch installed after activation. Hash semantics and public ancestry retain their separate limits."},
+        "zip-0223.md": {"classification": "unresolved", "status": "incomplete", "rationale": "ZIP 259 does not deploy faster blocks at NU7. The draft proposes a separate post-NU7 deployment and ZIP 280 does not list it."},
+        "zip-0230.rst": {"classification": "superseded", "status": "excluded", "rationale": "Withdrawn V6 format retained as historical source material, not an active authority. The selected V6 format and digests are ZIP 229."},
+        "zip-0233.md": {"classification": "unresolved", "status": "incomplete", "rationale": "ZIP 259 expressly does not deploy ZIP 233 at NU7. Draft ZIP 280 lists the later removal mechanism; activation, accounting and deployment selection remain unimplemented."},
+        "zip-0234.md": {"classification": "unresolved", "status": "incomplete", "rationale": "ZIP 259 does not deploy the proposed issuance change at NU7. The draft proposes deployment at or after ZIP 233 with height TBD, and ZIP 280 does not list it."},
         "zip-0235.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU7 aggregate-fee splitting and the changed coinbase fee entitlement are catalogued with NSM accounting."},
         "zip-0237.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU7 NSM seed, reissuance, reserve, and issued-supply rules are catalogued with their explicit source/storage interpretation."},
         "zip-0259.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The Final NU7 deployment, applicability, public constants, and explicitly non-deployed ZIPs are atomically catalogued; peer behavior remains excluded."},
@@ -1120,7 +1126,10 @@
         "zip-0225.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "ZIP 225 supplies the exact raw V5 fields, ordering, and conditional presence used by the separately catalogued ZIP 244 transaction digest constructions; contextual admission, proof and signature verification remain separate."},
         "zip-0229.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The original V6 representation and computed historical fields preserve independent Orchard and Ironwood regions. ZIP 229 transaction roles compose into block commitment and checked context; cryptographic truth and native admission retain their explicit premises."},
         "zip-0236.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6 exact coinbase claim changes the consensus equation while preserving the pre-NU6 underclaim rule."},
+        "zip-0243.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The selected V4 signature-digest construction remains separate from authorization and admission; the randomized example transactions do not establish full validity."},
         "zip-0244.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V5 transaction digest constructions and source-bound mixed V1–V6 transaction trees, authorization trees and selected combined header checks are independently catalogued. Primitive fidelity, Script, verification of authorization, and accepted ancestry remain outside those construction claims."},
+        "zip-0246.rst": {"classification": "superseded", "status": "excluded", "rationale": "Withdrawn digests for the withdrawn V6 format retained for historical cross-references. ZIP 229 remains the selected V6 digest authority."},
+        "zip-0248.rst": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft extensible V7 bundle and digest rules are a future source named by ZIP 280. No V7 parser, consensus accounting or wallet support is claimed."},
         "zip-0252.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The published NU5 schedule and v4/v5 acceptance are represented by bounded configured lanes, not a public-network deployment."},
         "zip-0253.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6 deployment, branch context, and retained v4/v5 formats are scoped consensus obligations."},
         "zip-0255.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6.1 deployment, branch identity, activation, and inherited activation semantics are scoped for the bounded configured lane; ZIP 201 peer management remains excluded."},
@@ -1128,14 +1137,27 @@
         "zip-0257.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The temporary Orchard restriction, NU6.2 reactivation, exact circuit revision, and canonical proof length are independent consensus obligations; protocol version 170150 is metadata, not a peer handshake."},
         "zip-0258.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The catalog separates NU6.3 activation and Orchard restrictions from independently owned Ironwood treestate, capacity, and History V3 leaf metadata. Each selected operation states its execution scope."},
         "zip-0271.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6.1 activation disbursement, exact P2SH output occurrences, debit ordering, and ordinary coinbase treatment are scoped consensus obligations."},
+        "zip-0273.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft post-quantum transparent protocol named by ZIP 280; consensus spend and output rules remain unimplemented and wallet responsibilities are separate."},
+        "zip-0274.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft Bonsai scheme is the verification dependency of ZIP 273. No verifier, proof soundness, or deployment claim is selected."},
+        "zip-0280.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft NU8 deployment and applicability source only. Mainnet activation and related cross-document choices remain unresolved; peers are separate from validator scope."},
+        "zip-0316.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "Unified addresses, viewing keys and wallet/RPC standards are outside validator scope, including the separately draft revision named by ZIP 280."},
+        "zip-0320.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "Address and legacy-transparent-source wallet guidance, including unified-address handling, does not select a consensus predicate."},
+        "zip-0333.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "Draft wallet key and address derivation depends on ZIPs 274 and 316; ZIP 273's future validator obligations remain separately visible."},
+        "zip-0374.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "Partially created transaction interchange serves wallet construction and interoperability, not the validator's consensus wire format."},
         "zip-1015.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The NU6 8/12 funding allocation is scoped; governance and future lockbox disbursement provisions are excluded from validator execution."},
         "zip-1016.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The NU6.1 8/12 continued funding allocation and its governance provisions are classified separately: the consensus stream parameters are scoped while off-chain grant governance is explicitly excluded."},
+        "zip-1017.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Numbered ZCG wind-down and funding draft, not named by ZIP 280. Consensus and process applicability remain unresolved."},
+        "zip-1018.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft NU8 funding and NSM-removal amendments are not covered by the existing stream or accounting claims. The per-network removal choice and governance are separate."},
+        "zip-1019.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Numbered adoption-pool draft, not named by ZIP 280. Funding and governance readiness are unresolved."},
         "zip-2001.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Deferred recipient, contribution, and balance semantics are scoped NU6 consensus obligations."},
+        "zip-2002.rst": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft explicit-fee rules for V7 named by ZIP 280 are not selected for existing formats or represented as deployed."},
         "zip-0317.rst": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 317 conventional fees are wallet and relay policy, not block-consensus validity."},
         "zip-0318.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 318 describes wallet recovery and scanning guidance, not block-consensus validity."},
         "zip-0326.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "ZIP 326 describes wallet migration guidance, not block-consensus validity."},
         "zip-2005.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The NU6.3 lead-byte, pool-separation, and coinbase-recovery source slices are catalogued; Recovery Protocol wallet workflow remains excluded."},
-        "zip-2006.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Post-NU6.3 Orchard restrictions, logical instance encoding and original-source verifier inputs are catalogued separately; native API comparison does not establish concrete verifier soundness."}
+        "zip-2006.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Post-NU6.3 Orchard restrictions, logical instance encoding and original-source verifier inputs are catalogued separately; native API comparison does not establish concrete verifier soundness."},
+        "draft-marek-miner-sentiment-polling.md": {"classification": "excluded_scope", "status": "excluded", "rationale": "Poll definitions and reporting are ecosystem services. V7 coinbase signal encoding is a separate future ZIP 248 source."},
+        "draft-nuttycom-deferred-broadcast-sighash.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Separate proposed V7 sighash variant 1, not activated by draft ZIP 280. Future validator behavior and wallet signing remain distinct."}
       }
     },
     {
@@ -2213,7 +2235,7 @@
       ],
       "native_premises": ["The checked history route assumes an interpreted personalized BLAKE2b-256, faithful block projection or the narrower checked source fields, and truthful nonhistory operations including post-block note roots, header checks and authorization. Legacy callers still rely on the whole native history operation."],
       "scenarios": ["scenario:canopy-handoff", "scenario:nu5-historical-composition", "scenario:history-cache-boundary", "scenario:nu6-historical-composition", "scenario:nu61-historical-composition", "scenario:nu62-historical-composition", "scenario:history-mmr-component", "scenario:history-checked-fast", "scenario:history-checked-nu5", "scenario:history-checked-nu63", "scenario:history-checked-nu7"],
-      "discrepancies": ["discrepancy:history-work-overflow"],
+      "discrepancies": ["discrepancy:history-work-overflow", "discrepancy:zip221-activation-personalization"],
       "incomplete_reason": "Hash algorithms, note commitment transitions, original-byte projection outside the narrow header/count domain, and ancestry of arbitrary supplied caches remain external."
     },
     {
@@ -3828,7 +3850,7 @@
       "support":"partial",
       "unknown_gaps":["Conditional installation and the leaf handoff do not establish which earlier roots are all admissible anchors or authenticate prior ancestry."],
       "provisions":[
-        {"container":"source:zip:zip-0221-rst","path":"atlas/source/zcash-zips-source/zips/zip-0221.rst","line_start":332,"line_end":358,"locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:332-358","digest":"9bcead71dea1ebf2d508b91663cb7e7787905766894f056ce009c092e0a3b0c0"},
+        {"container":"source:zip:zip-0221-rst","path":"atlas/source/zcash-zips-source/zips/zip-0221.rst","line_start":334,"line_end":360,"locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:334-360","digest":"9bcead71dea1ebf2d508b91663cb7e7787905766894f056ce009c092e0a3b0c0"},
         {"container":"source:zip:zip-0258-md","path":"atlas/source/zcash-zips-source/zips/zip-0258.md","line_start":151,"line_end":165,"locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:151-165","digest":"4bacdf8176b5ebdc33b0629e68aa591d691b8dd9053de04efd2bcbe97a4f86e2"},
         {"container":"source:zip:zip-0258-md","path":"atlas/source/zcash-zips-source/zips/zip-0258.md","line_start":172,"line_end":204,"locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:172-204","digest":"976733caa7407e454191fcb58429ebe71972543d2088e740aac3bffdb6001810"}
       ],
@@ -4445,16 +4467,19 @@
       "scope": "The zero sentinel is not a tree root and does not apply to Canopy activation.",
       "support": "partial",
       "unknown_gaps": ["Not a full implementation or proof of the surrounding ZIP."],
-      "provisions": [{"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 595, "line_end": 596, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:595-596", "digest": "de9403b312e9be2e16a194ab5e58316bc7299706263c1adf9dfd7d7db5cf68b7"}],
+      "provisions": [{"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 597, "line_end": 598, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:597-598", "digest": "de9403b312e9be2e16a194ab5e58316bc7299706263c1adf9dfd7d7db5cf68b7"}],
       "rules": ["rule:commitments:merkle-and-history"]
     },
     {
       "id": "obligation:zip221:preceding-epoch-root",
       "subject": "The header commits to the preceding epoch’s covered blocks, excluding the candidate",
-      "scope": "The historical Canopy boundary observes the prior root before installing a one-leaf new epoch; cryptographic MMR truth is external.",
+      "scope": "At Canopy activation validates the Heartwood-covered prior root under that epoch before the one-leaf Canopy reset; cryptographic MMR truth is external.",
       "support": "partial",
       "unknown_gaps": ["Not a full implementation or proof of the surrounding ZIP."],
-      "provisions": [{"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 172, "line_end": 184, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-184", "digest": "7774b38e63db74f5d12cb8f2da259aef750f7b7fc6e54f0c8735e79e0b0c1ab6"}],
+      "provisions": [
+        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 172, "line_end": 184, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-184", "digest": "7774b38e63db74f5d12cb8f2da259aef750f7b7fc6e54f0c8735e79e0b0c1ab6"},
+        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 189, "line_end": 195, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:189-195", "digest": "80984cd4fd2787dc8713d8039f55daec7c5f02967fd3ae4876215435dcffebb3"}
+      ],
       "rules": ["rule:commitments:merkle-and-history"]
     },
     {
@@ -4634,7 +4659,7 @@
       "scope": "State and history receipt ordering preserve the original accepted ancestry while installing the new epoch. MMR hashing remains a native premise.",
       "support": "partial",
       "unknown_gaps": ["No cryptographic MMR proof or public ancestry qualification is claimed."],
-      "provisions": [{"container":"source:zip:zip-0221-rst","path":"atlas/source/zcash-zips-source/zips/zip-0221.rst","line_start":172,"line_end":193,"locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:172-193","digest":"5e05e34eb560b05e877563699db93276d9a532566dd5067a9bb1b32a53369c75"}],
+      "provisions": [{"container":"source:zip:zip-0221-rst","path":"atlas/source/zcash-zips-source/zips/zip-0221.rst","line_start":172,"line_end":195,"locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:172-195","digest":"b3765cf07c018e1fdd8d15e93cb66d19bb9c5b4668471ed644dd89c4922d9e5b"}],
       "rules": ["rule:commitments:merkle-and-history", "rule:validation:historical-composition"]
     },
     {
@@ -4844,7 +4869,7 @@
       "support": "partial",
       "unknown_gaps": ["Native signature, digest, and tree/history commitments remain explicit premises; no public-chain replay is claimed."],
       "provisions": [
-        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 169, "line_end": 192, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:169-192", "digest": "d53d7ee8b6478ea2978de4dd33bf5c408404d41a1a9e5d1586f6ddfbc03d6273"},
+        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 169, "line_end": 195, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:169-195", "digest": "85e51fb6661d6e3574387fec32423c43879c7161d08dd586a558bd46b679b0e8"},
         {"container": "source:zip:zip-0244-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0244.rst", "line_start": 652, "line_end": 800, "locator": "atlas/source/zcash-zips-source/zips/zip-0244.rst:652-800", "digest": "74ee57549a062aa104785be545af327d69e2dab73de81b614ce17fa1b71ac3dd"}
       ],
       "rules": ["rule:commitments:merkle-and-history", "rule:validation:historical-nu62-composition"]
@@ -4966,7 +4991,7 @@
       "unknown_gaps": ["History-tree metadata, variable preimages and padded entry layout have a separate executable comparison; history hashing is still a native premise of the kernel theorem."],
       "provisions": [
         {"container": "source:zip:zip-0258-md", "path": "atlas/source/zcash-zips-source/zips/zip-0258.md", "line_start": 170, "line_end": 239, "locator": "atlas/source/zcash-zips-source/zips/zip-0258.md:170-239", "digest": "ca3b13d5ef4a8f8b773bce43bb3f8def501468d4719a9a2f2f24c135e4da6c02"},
-        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 169, "line_end": 193, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:169-193", "digest": "b44ee682a3ebfced3ea48f54606bb5ae5c81a00c1f78c6465c66260be3103af9"},
+        {"container": "source:zip:zip-0221-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0221.rst", "line_start": 169, "line_end": 195, "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:169-195", "digest": "85e51fb6661d6e3574387fec32423c43879c7161d08dd586a558bd46b679b0e8"},
         {"container": "source:zip:zip-0244-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0244.rst", "line_start": 652, "line_end": 800, "locator": "atlas/source/zcash-zips-source/zips/zip-0244.rst:652-800", "digest": "74ee57549a062aa104785be545af327d69e2dab73de81b614ce17fa1b71ac3dd"}
       ],
       "rules": ["rule:commitments:nu63-history-v3", "rule:validation:historical-nu63-composition"]
@@ -7492,7 +7517,7 @@
       "support": "partial",
       "unknown_gaps": ["ZIP-244 and ZIP-221 digest calculations remain external."],
       "provisions": [
-        {"obligation": "obligation:nu5:parent-history-before-reset", "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-193"}
+        {"obligation": "obligation:nu5:parent-history-before-reset", "locator": "atlas/source/zcash-zips-source/zips/zip-0221.rst:172-195"}
       ],
       "assurance": {
         "critical": true,
@@ -9539,7 +9564,7 @@
       "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareFromResult"},{"kind":"lean","declaration":"Zcash.Validation.Historical.NoteTreeValidation.preflight"},{"kind":"lean","declaration":"Zcash.Validation.Historical.NoteTreeValidation.preparePool"},{"kind":"lean","declaration":"Zcash.Validation.Historical.NoteTreeValidation.buildPool"},{"kind":"lean","declaration":"Zcash.Validation.Historical.NoteTreeValidation.plan"},{"kind":"lean","declaration":"Zcash.Validation.Historical.NoteTreeStaged.run"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.NoteTree.Backend.exchange"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finish"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishM"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact"}],
       "claims":["claim:note-tree:initial-state","claim:note-tree:checked-parent","claim:note-tree:admission-geometry","claim:note-tree:admission-local-error","claim:note-tree:build-represents","claim:note-tree:installed-extension","claim:note-tree:installed-original","claim:note-tree:history-leaf","claim:note-tree:staged-run","claim:note-tree:staged-finish","claim:note-tree:installed-leaf-roots","claim:note-tree:residual-native","claim:note-tree:plan-cost","claim:note-tree:staged-ideal","claim:note-tree:plan-positions","claim:note-tree:prepared-ideal","claim:note-tree:ideal-construction","claim:note-tree:failure-publication","claim:note-tree:verified-action","claim:note-tree:residual-action-verification"],
       "support":"partial",
-      "provisions":[{"obligation":"obligation:note-tree:fixed-depth-geometry","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4429-4434"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:332-358"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:151-165"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:172-204"}],
+      "provisions":[{"obligation":"obligation:note-tree:fixed-depth-geometry","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4429-4434"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:334-360"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:151-165"},{"obligation":"obligation:note-tree:separate-pools-history-leaf","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:172-204"}],
       "unknown_gaps":["Redundant append agreement is checked, not assumed. No public ancestry, independent anchor history, other pool-tree correctness, or concrete Sinsemilla truth follows."]
     }
   ],
@@ -10270,8 +10295,10 @@
     }
   ],
   "discrepancies": [
+    {"id":"discrepancy:nu8-funding-removal-selection","owner":"Zcash.Accounting","status":"unresolved","scope":"Proposed future deployment only; no NU8 rule or schedule is selected.","source":"atlas/source/zcash-zips-source/zips/zip-1018.md","rationale":"Draft ZIP 1018 calls for the deployment ZIP to state the removal mechanism per network and requires ZIP 233 when active. Draft ZIP 280 lists both but does not expressly make that selection. Do not infer use of the fallback address or extend existing funding and issued-supply claims."},
+    {"id":"discrepancy:zip221-activation-personalization","owner":"Zcash.Commitments.History","status":"resolved","scope":"Historical post-Heartwood activation header root versus new stored epoch, under the existing MMR hash interpretation.","source":"atlas/source/zcash-zips-source/zips/zip-0221.rst","rationale":"ZIP 221:189–195 now explicitly selects the branch ID of the blocks covered by the MMR, not the earlier literal epoch of the block containing the commitment. The existing expectedCommitment and retained-plan stage consume the prior branch root; nextPlan appends under the new candidate epoch. Neither operation nor primitive premises changed."},
     {"id":"discrepancy:history-work-overflow","owner":"Zcash.Commitments.History","status":"resolved","scope":"Typed versioned node arithmetic only, outside native nonoverflow comparison. Not an observed block-admission disagreement.","source":"atlas/source/zcash-zips-source/zips/zip-0221.rst","rationale":"ZIP 221 permits uint256 modular aggregate work. Lean encodes (2^256−1)+1 as zero; the selected zcash_history 0.6.0 U256 addition panics in that component case. Keep the protocol byte result and the exact integer theorem below 2^256; narrow the native comparison rather than add a consensus rejection."},
-    {"id": "discrepancy:protocol-nu5-branch-literal", "owner": "Zcash.Upgrades", "status": "unresolved", "scope": "The NU5 containing-block epoch used for transaction signature personalization, including V4. The raw digest helper still accepts explicitly supplied arbitrary branch words.", "source": "atlas/source/zcash-zips-source/protocol/protocol.tex", "rationale": "Selected zips revision d8c8008515e3b2755072a2678f8bcabf3e4e84db, protocol §4.10 at lines 7183–7184, prints 0xF919A198 for the NU5 epoch and attributes it to ZIP 252. At the same revision ZIP 252 lines 69–79 says 0xc2d6d0b4; Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 maps Nu5 to 0xc2d6d0b4 and does not list 0xF919A198 in CONSENSUS_BRANCH_IDS. Preserve the existing implementation-backed Zcash.Network.branchId selection; do not infer a registry change from the conflicting publication."},
+    {"id": "discrepancy:protocol-nu5-branch-literal", "owner": "Zcash.Upgrades", "status": "unresolved", "scope": "The NU5 containing-block epoch used for transaction signature personalization, including V4. The raw digest helper still accepts explicitly supplied arbitrary branch words.", "source": "atlas/source/zcash-zips-source/protocol/protocol.tex", "rationale": "At selected zips revision fe4349d6a619e05226c261a9b2517c86a5fe18bf, unchanged protocol §4.10 at lines 7183–7184 still prints 0xF919A198 and attributes it to ZIP 252. Unchanged ZIP 252 lines 69–79 says 0xc2d6d0b4; Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 maps Nu5 to 0xc2d6d0b4 and does not list 0xF919A198 in CONSENSUS_BRANCH_IDS. Preserve the existing implementation-backed Zcash.Network.branchId selection; do not infer a registry change from the conflicting publication."},
     {"id": "discrepancy:zip143-undefined-hash-type-bits", "owner": "Zcash.Transaction.SignatureDigest.V3", "status": "resolved", "scope": "Raw Overwinter V3 digest construction only; no script-encoding or later-era admission interpretation.", "source": "atlas/source/zcash-zips-source/zips/zip-0143.rst", "rationale": "protocol.tex:7162–7169 calls undefined bits ignored for earlier versions. ZIP 143:73–88 and :154–171 serialize the full LE32 word while masking component selection. Pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 src/script/interpreter.cpp:1175–1188 and :1234–1235 do the same, including when bit 31 is set. Ignore bits only for selection where their masks do not apply; the raw word remains in the final message. Undefined raw tags are not declared admissible script encodings."},
     {"id": "discrepancy:ironwood-coinbase-accounting", "owner": "Zcash.Accounting", "status": "resolved", "scope": "Canopy through configured NU7 selected accounting projection", "source": "decisions/ironwood-coinbase-accounting.json", "issue": "https://github.com/zcash/zips/issues/1456", "rationale": "Released v2026.9.1 source wording, ZIP 229, selected Zebra, and Lean accounting agree on the separate-Ironwood subtraction; supplied-context limits remain."},
     {"id": "discrepancy:historical-short-history-difficulty", "owner": "Zcash.Header", "status": "unresolved", "scope": "Canopy activation 10 exposes the pinned original-SDK versus Zebra partial-window difficulty disagreement; the separate Canopy 30 profile supplies complete 17+11 difficulty context.", "source": "decisions/historical-short-window.json", "issue": "decisions/historical-short-window.json", "rationale": "The current routing record preserves the unsupported early-overlap boundary and separate complete-context comparison without lifting archived observations into authority or a resolution."},

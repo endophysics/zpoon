@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.observations import source_closure
 from tools.source_identity import PIN, provision_vendor, vendor_content, verify_vendor
+from tools import catalog, zip_source
 
 
 class SourcePackageRegressions(unittest.TestCase):
@@ -181,6 +182,132 @@ class SourcePackageRegressions(unittest.TestCase):
                 provision_vendor(symlink_export, str(repository))
             self.assertTrue(linked.is_symlink())
             self.assertEqual(source.read_bytes(), b"pinned content\n")
+
+
+
+class ZipSourcePackageRegressions(unittest.TestCase):
+    def fixture(self, root):
+        checkout = root / "checkout"
+        checkout.mkdir()
+        def git(*args):
+            return subprocess.run(["git", "-C", str(checkout), *args], check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+        git("init")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.test")
+        for name, content in {"protocol/protocol.tex": b"protocol\n", "zips/zip-0001.md": b"Title: One\nStatus: Draft\n", "support.txt": b"support\n"}.items():
+            path = checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        git("add", ".")
+        git("commit", "-m", "fixture")
+        return checkout, git("rev-parse", "HEAD")
+
+    def stage(self, checkout, commit, output):
+        zip_source.stage(checkout, commit, output, "2026-12-11", "fixture build", "fixture selection")
+
+    @unittest.skipUnless(shutil.which("git"), "source staging requires Git")
+    def test_zip_source_deterministic_staging_and_failed_publish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, commit = self.fixture(root)
+            first, second = root / "first", root / "second"
+            self.stage(checkout, commit, first)
+            self.stage(checkout, commit, second)
+            def contents(path):
+                return {p.relative_to(path).as_posix(): (p.read_bytes(), p.stat().st_mode & 0o777)
+                        for p in path.rglob("*") if p.is_file()}
+            before = contents(first)
+            self.assertEqual(before, contents(second))
+            zip_source.check(first)
+            self.assertEqual(before, contents(first))
+            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                self.stage(checkout, "0" * 40, root / "failed")
+            self.assertFalse((root / "failed").exists())
+            (checkout / "zz-unsupported").symlink_to("support.txt")
+            for args in (("add", "zz-unsupported"), ("commit", "-m", "unsupported entry")):
+                subprocess.run(["git", "-C", str(checkout), *args], check=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            bad_commit = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                                        check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+            with self.assertRaises(ValueError):
+                self.stage(checkout, bad_commit, root / "partial")
+            self.assertFalse((root / "partial").exists())
+
+    @unittest.skipUnless(shutil.which("git"), "source staging requires Git")
+    def test_zip_source_boundary_defects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, commit = self.fixture(root)
+            original = root / "original"
+            self.stage(checkout, commit, original)
+            def mutate(case):
+                package = root / case
+                shutil.copytree(original, package)
+                lock_path = package / "source.lock.json"
+                manifest_path = package / "source-manifest.json"
+                lock = json.loads(lock_path.read_text())
+                manifest = json.loads(manifest_path.read_text())
+                source = package / "zcash-zips-source"
+                if case == "changed":
+                    (source / "support.txt").write_bytes(b"changed")
+                elif case == "missing":
+                    (source / "support.txt").unlink()
+                elif case == "extra":
+                    (source / "extra").write_bytes(b"extra")
+                elif case == "duplicate":
+                    manifest["files"].append(manifest["files"][0])
+                elif case == "unsafe":
+                    manifest["files"][0]["path"] = "../escape"
+                elif case == "revision":
+                    manifest["commit"] = "1" * 40
+                elif case == "mutable":
+                    lock["commit"] = manifest["commit"] = "main"
+                elif case == "protocol":
+                    lock["protocol_sha256"] = "0" * 64
+                elif case == "count":
+                    lock["numbered_zips"] += 1
+                elif case == "mode":
+                    (source / "support.txt").chmod(0o755)
+                elif case == "symlink":
+                    (source / "support.txt").unlink()
+                    (source / "support.txt").symlink_to("protocol/protocol.tex")
+                lock_path.write_text(json.dumps(lock))
+                manifest_path.write_text(json.dumps(manifest))
+                with self.subTest(case=case), self.assertRaises(ValueError):
+                    zip_source.check(package)
+            for case in ("changed", "missing", "extra", "duplicate", "unsafe", "revision",
+                         "mutable", "protocol", "count", "mode", "symlink"):
+                mutate(case)
+    @unittest.skipUnless(shutil.which("git"), "source staging requires Git")
+    def test_zip_source_metadata_and_same_count_dangling_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, commit = self.fixture(root)
+            (root / "atlas").mkdir()
+            package = root / "atlas/source"
+            self.stage(checkout, commit, package)
+            disposition = {"classification": "unresolved", "status": "incomplete", "rationale": "fixture"}
+            config = {"path": "atlas/source/zcash-zips-source/zips",
+                      "manifest": "atlas/source/source-manifest.json", "owner": "fixture",
+                      "id": "fixture", "expected_numbered": 1, "expected_drafts": 0,
+                      "default": disposition, "overrides": {"zip-0001.md": disposition}}
+            errors = []
+            rows = catalog._zip_units(root, config, errors, zip_source.check(package))
+            self.assertEqual(errors, [])
+            self.assertEqual((rows[0]["title"], rows[0]["upstream_status"], rows[0]["status"]),
+                             ("One", "Draft", "incomplete"))
+            source = package / "zcash-zips-source/zips"
+            (source / "zip-0001.md").rename(source / "zip-0002.md")
+            manifest_path = package / "source-manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            for item in manifest["files"]:
+                if item["path"] == "zips/zip-0001.md":
+                    item["path"] = "zips/zip-0002.md"
+            manifest_path.write_text(json.dumps(manifest))
+            errors = []
+            catalog._zip_units(root, config, errors, zip_source.check(package))
+            self.assertTrue(any("ZIP override points to missing document" in e for e in errors))
 
 
 if __name__ == "__main__":

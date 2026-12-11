@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -309,6 +310,43 @@ class ObservationControls(unittest.TestCase):
 
 
 class EvidenceInventoryControls(unittest.TestCase):
+    def test_approved_protocol_pin_matches_selected_source(self):
+        from orchard_action_evidence import _protocol_source
+
+        _protocol_source(ROOT)
+
+    def test_protocol_pin_rejects_source_lock_and_expectation_changes(self):
+        import orchard_action_evidence as evidence
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / "atlas/source/source.lock.json"
+            source = root / "atlas/source/zcash-zips-source/protocol/protocol.tex"
+            source.parent.mkdir(parents=True)
+            content = b"reviewed protocol"
+            digest = sha256(content).hexdigest()
+            revision = "a" * 40
+            source.write_bytes(content)
+            lock.write_text(json.dumps({"commit": revision, "protocol_sha256": digest}))
+            with patch.object(evidence, "_PROTOCOL", revision), patch.object(evidence, "_PROTOCOL_SHA", digest):
+                evidence._protocol_source(root)
+                source.write_bytes(content + b" changed")
+                with self.assertRaisesRegex(ValueError, "Action protocol source pin or content differs"):
+                    evidence._protocol_source(root)
+                source.write_bytes(content)
+                for changed in ({"commit": "b" * 40, "protocol_sha256": digest},
+                                {"commit": revision, "protocol_sha256": "0" * 64}):
+                    lock.write_text(json.dumps(changed))
+                    with self.assertRaisesRegex(ValueError, "Action protocol source pin or content differs"):
+                        evidence._protocol_source(root)
+                lock.write_text(json.dumps({"commit": revision, "protocol_sha256": digest}))
+                with patch.object(evidence, "_PROTOCOL", "b" * 40):
+                    with self.assertRaisesRegex(ValueError, "Action protocol source pin or content differs"):
+                        evidence._protocol_source(root)
+                with patch.object(evidence, "_PROTOCOL_SHA", "0" * 64):
+                    with self.assertRaisesRegex(ValueError, "Action protocol source pin or content differs"):
+                        evidence._protocol_source(root)
+
     def test_evidence_case_omission_substitution_and_relabel(self):
         from orchard_action_evidence import _inventory
 

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 Json = dict[str, Any]
 LANE = "configured-regtest-nu63"
 _ZEBRA = "534549fe6b4c851b4785515fd03380cbea9e1a23"
-_PROTOCOL = "d8c8008515e3b2755072a2678f8bcabf3e4e84db"
+_PROTOCOL = "fe4349d6a619e05226c261a9b2517c86a5fe18bf"
 _PROTOCOL_SHA = "a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8"
 _SDK = {"orchard": "0.16.0", "pasta_curves": "0.6.1", "halo2_proofs": "0.4.1", "reddsa": "0.6.1",
         "zcash_primitives": "0.31.0"}
@@ -85,6 +85,7 @@ _CONTROL_TESTS = frozenset({
     "test_selected_negative_requires_same_object_observation", "test_row_key_and_shape_substitution",
     "test_repair_gap_with_paged_snapshots", "test_repair_gap_refuses_interposed_state_changes",
     "test_report_separates_and_rechecks_retained_inputs",
+    "test_approved_protocol_pin_matches_selected_source", "test_protocol_pin_rejects_source_lock_and_expectation_changes",
 })
 
 
@@ -99,6 +100,18 @@ def _rows(path: Path):
         for line in stream:
             row, = records(line)
             yield row
+
+
+def _protocol_source(root: Path) -> tuple[Json, Json]:
+    from mixed_block_context import _load
+
+    protocol_lock = root / "atlas/source/source.lock.json"
+    protocol_file = root / "atlas/source/zcash-zips-source/protocol/protocol.tex"
+    protocol = _load(protocol_lock, "Action protocol pin")
+    protocol_artifact = identity(protocol_file)
+    require(protocol["commit"] == _PROTOCOL and protocol["protocol_sha256"] == protocol_artifact["sha256"] == _PROTOCOL_SHA,
+            "Action protocol source pin or content differs")
+    return identity(protocol_lock), protocol_artifact
 
 
 def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
@@ -140,12 +153,7 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
         executables[role] = actual
 
     root = profile_path.parent.parent
-    protocol_lock = root / "atlas/source/source.lock.json"
-    protocol_file = root / "atlas/source/zcash-zips-source/protocol/protocol.tex"
-    protocol = _load(protocol_lock, "Action protocol pin")
-    protocol_artifact = identity(protocol_file)
-    require(protocol["commit"] == _PROTOCOL and protocol["protocol_sha256"] == protocol_artifact["sha256"] == _PROTOCOL_SHA,
-            "Action protocol source pin or content differs")
+    protocol_lock, protocol_artifact = _protocol_source(root)
     sdk_lock = root / "crates/offline-native/Cargo.lock"
     packages = tomllib.loads(sdk_lock.read_text(encoding="utf-8"))["package"]
     sdk = {}
@@ -155,7 +163,7 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
                 and type(package.get("checksum")) is str, f"Action SDK {name} pin differs")
         sdk[name] = {key: package[key] for key in ("version", "checksum")}
     sdk_artifact = identity(sdk_lock)
-    inputs.extend((identity(protocol_lock), protocol_artifact, sdk_artifact))
+    inputs.extend((protocol_lock, protocol_artifact, sdk_artifact))
     return inputs, {"profile": profile, "protocol": {"revision": _PROTOCOL, "artifact": protocol_artifact},
                     "zebraRevision": _ZEBRA, "executables": executables, "sdkLock": sdk_artifact, "sdk": sdk,
                     "stageSourceSha256": observation["sourceSha256"], "contractSha256": observation["contractSha256"],

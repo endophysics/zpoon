@@ -8,17 +8,19 @@ import json
 import re
 import sys
 from collections import defaultdict, deque
+from itertools import islice
 from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import native_semantics, semantic_inventory, upgrade_identities
+    from . import native_semantics, semantic_inventory, upgrade_identities, zip_source
     from .source_identity import verify_vendor
     from .utxo_provenance_requirements import SCENARIO as UTXO_SCENARIO, inventory as utxo_inventory
 else:
     import native_semantics
     import semantic_inventory
     import upgrade_identities
+    import zip_source
     from source_identity import verify_vendor
     from utxo_provenance_requirements import SCENARIO as UTXO_SCENARIO, inventory as utxo_inventory
 
@@ -149,32 +151,6 @@ def _validate_fact_shape(model: dict[str, Any], errors: list[str]) -> None:
             _unique_ids(model[field], field[:-1], errors)
 
 
-def _manifest(root: Path, relative: str, errors: list[str]) -> dict[str, dict[str, Any]]:
-    path = _relative_path(root, relative, "source manifest", errors)
-    if path is None:
-        return {}
-    raw = _read_json(path)
-    _require(isinstance(raw, dict) and isinstance(raw.get("files"), list), "source manifest must contain files", errors)
-    if not isinstance(raw, dict) or not isinstance(raw.get("files"), list):
-        return {}
-    result: dict[str, dict[str, Any]] = {}
-    for item in raw["files"]:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            errors.append("source manifest has malformed file row")
-            continue
-        result[item["path"]] = item
-    return result
-
-
-def _assert_manifest_digest(path: Path, relative: str, manifest: dict[str, dict[str, Any]], errors: list[str]) -> None:
-    item = manifest.get(relative)
-    _require(item is not None, f"source manifest does not enumerate {relative}", errors)
-    if item is None:
-        return
-    expected = item.get("sha256")
-    _require(isinstance(expected, str) and len(expected) == 64, f"source manifest has no digest for {relative}", errors)
-    if isinstance(expected, str) and len(expected) == 64:
-        _require(_sha256_file(path) == expected, f"pinned source digest changed: {relative}", errors)
 
 
 def _source_row(
@@ -227,19 +203,15 @@ def _validate_disposition(value: Any, where: str, errors: list[str]) -> dict[str
 
 def _protocol_units(root: Path, config: dict[str, Any], errors: list[str]) -> list[dict[str, Any]]:
     path = _relative_path(root, config.get("path", ""), "protocol source", errors)
-    lock_path = _relative_path(root, config.get("lock", ""), "protocol source lock", errors)
-    manifest = _manifest(root, str(config.get("manifest", "")), errors)
     default = _validate_disposition(config.get("default"), "protocol default", errors)
     overrides = config.get("overrides")
     _require(isinstance(overrides, dict), "protocol overrides must be an object", errors)
     if path is None or default is None or not isinstance(overrides, dict):
         return []
-    lock = _read_json(lock_path) if lock_path else {}
-    _require(isinstance(lock, dict) and isinstance(lock.get("protocol_sha256"), str), "protocol lock needs protocol_sha256", errors)
-    if isinstance(lock, dict) and isinstance(lock.get("protocol_sha256"), str):
-        _require(_sha256_file(path) == lock["protocol_sha256"], "protocol source differs from source.lock.json", errors)
-    relative = str(path.relative_to(root / "atlas/source/zcash-zips-source"))
-    _assert_manifest_digest(path, relative, manifest, errors)
+    _require(config.get("lock") == "atlas/source/source.lock.json" and
+             config.get("manifest") == "atlas/source/source-manifest.json" and
+             config.get("path") == "atlas/source/zcash-zips-source/protocol/protocol.tex",
+             "protocol source configuration must select the verified source package", errors)
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     headings: list[tuple[int, int, str, str, str]] = []
     level = {"part": 0, "section": 1, "subsection": 2, "subsubsection": 3}
@@ -282,7 +254,20 @@ def _protocol_units(root: Path, config: dict[str, Any], errors: list[str]) -> li
     return rows
 
 
-def _zip_units(root: Path, config: dict[str, Any], errors: list[str]) -> list[dict[str, Any]]:
+def _zip_metadata(path: Path) -> dict[str, str]:
+    """Read the ZIP header, keeping upstream status distinct from disposition."""
+    result: dict[str, str] = {}
+    with path.open(encoding="utf-8") as source:
+        for line in islice(source, 50):
+            match = re.match(r"^\s*(Title|Status|Revision):\s*(.*?)\s*$", line)
+            if match and match.group(2):
+                result[match.group(1).lower()] = match.group(2)
+            elif result and (not line.strip() or line.strip() == "```"):
+                break
+    return result
+
+
+def _zip_units(root: Path, config: dict[str, Any], errors: list[str], manifest: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     directory_value = config.get("path")
     _require(isinstance(directory_value, str) and directory_value, "ZIP directory must be a non-empty path", errors)
     if not isinstance(directory_value, str) or not directory_value:
@@ -291,11 +276,13 @@ def _zip_units(root: Path, config: dict[str, Any], errors: list[str]) -> list[di
     _require(not directory_path.is_absolute() and ".." not in directory_path.parts, "ZIP directory must be repository-relative", errors)
     directory = root / directory_path
     _require(directory.is_dir(), f"ZIP directory is missing: {directory_path}", errors)
-    manifest = _manifest(root, str(config.get("manifest", "")), errors)
     default = _validate_disposition(config.get("default"), "ZIP default", errors)
     overrides = config.get("overrides")
     _require(isinstance(overrides, dict), "ZIP overrides must be an object", errors)
     if not directory.is_dir() or default is None or not isinstance(overrides, dict):
+        return []
+    if config.get("manifest") != "atlas/source/source-manifest.json" or directory_value != "atlas/source/zcash-zips-source/zips":
+        errors.append("ZIP source configuration must select the verified source package")
         return []
     files = sorted(path for path in directory.iterdir() if path.is_file() and (ZIP_FILE.fullmatch(path.name) or DRAFT_FILE.fullmatch(path.name)))
     numbered = [path for path in files if ZIP_FILE.fullmatch(path.name)]
@@ -308,11 +295,10 @@ def _zip_units(root: Path, config: dict[str, Any], errors: list[str]) -> list[di
         _validate_disposition(disposition, f"ZIP override {name}", errors)
     rows: list[dict[str, Any]] = []
     for path in files:
+        metadata = _zip_metadata(path)
         disposition = _validate_disposition(overrides.get(path.name, default), f"ZIP {path.name}", errors)
         if disposition is None:
             continue
-        relative = str(path.relative_to(root / "atlas/source/zcash-zips-source"))
-        _assert_manifest_digest(path, relative, manifest, errors)
         category = "zip_numbered" if ZIP_FILE.fullmatch(path.name) else "zip_draft"
         rows.append(
             _source_row(
@@ -320,10 +306,11 @@ def _zip_units(root: Path, config: dict[str, Any], errors: list[str]) -> list[di
                 kind=category,
                 owner=config["owner"],
                 locator=f"{config['path']}/{path.name}",
-                digest=_sha256_file(path),
-                title=path.name,
+                digest=manifest[path.relative_to(root / "atlas/source/zcash-zips-source").as_posix()]["sha256"],
+                title=metadata.get("title", path.name),
                 disposition=disposition,
                 origin=config["id"],
+                extra={f"upstream_{key}": value for key, value in metadata.items()},
             )
         )
     return rows
@@ -436,8 +423,15 @@ def _inherited_units(root: Path, config: dict[str, Any], errors: list[str]) -> l
     return rows
 
 
-def _enumerate_sources(root: Path, source_configs: list[dict[str, Any]], errors: list[str]) -> list[dict[str, Any]]:
+def _enumerate_sources(root: Path, source_configs: list[dict[str, Any]], errors: list[str]) -> tuple[list[dict[str, Any]], dict[str, str]]:
     rows: list[dict[str, Any]] = []
+    try:
+        package = root / "atlas/source"
+        manifest = zip_source.check(package)
+        snapshot = {name: _sha256_file(package / name) for name in zip_source.METADATA}
+    except (OSError, ValueError) as error:
+        errors.append(f"source package validation failed: {error}")
+        return [], {}
     seen_kinds: set[str] = set()
     seen_config_ids: set[str] = set()
     for config in source_configs:
@@ -463,7 +457,7 @@ def _enumerate_sources(root: Path, source_configs: list[dict[str, Any]], errors:
         if kind == "protocol_sections":
             rows.extend(_protocol_units(root, config, errors))
         elif kind == "zip_documents":
-            rows.extend(_zip_units(root, config, errors))
+            rows.extend(_zip_units(root, config, errors, manifest))
         else:
             rows.extend(_inherited_units(root, config, errors))
     _require(seen_kinds == {"protocol_sections", "zip_documents", "inherited_bitcoin_locations"}, "catalog must enumerate protocol, ZIP, and inherited implementation units", errors)
@@ -473,7 +467,7 @@ def _enumerate_sources(root: Path, source_configs: list[dict[str, Any]], errors:
         _validate_disposition(row, f"source {row.get('id')}", errors)
         _require(isinstance(row.get("digest"), str) and len(row["digest"]) == 64, f"source {row.get('id')} lacks a digest", errors)
         _require(isinstance(row.get("locator"), str) and row["locator"], f"source {row.get('id')} lacks a stable locator", errors)
-    return rows
+    return rows, snapshot
 
 
 def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, Any]]:
@@ -1314,7 +1308,7 @@ def load(root: Path) -> dict[str, Any]:
     _validate_fact_shape(model, errors)
     profiles = _execution_profiles(root, errors)
     source_configs = model.get("sources") if isinstance(model.get("sources"), list) else []
-    sources = _enumerate_sources(root, source_configs, errors)
+    sources, source_snapshot = _enumerate_sources(root, source_configs, errors)
     rules = model.get("rules") if isinstance(model.get("rules"), list) else []
     obligations = model.get("obligations") if isinstance(model.get("obligations"), list) else []
     reviewed_obligations = model.get("reviewed_obligations") if isinstance(model.get("reviewed_obligations"), list) else []
@@ -1337,6 +1331,7 @@ def load(root: Path) -> dict[str, Any]:
     return {
         "upgrade_identities": upgrade_rows,
         "sources": sources,
+        "source_snapshot": source_snapshot,
         "rules": rules,
         "obligations": obligations,
         "reviewed_obligations": reviewed_obligations,

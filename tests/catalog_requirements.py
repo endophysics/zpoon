@@ -794,6 +794,35 @@ class CatalogRequirements(unittest.TestCase):
             obligation["provisions"][0]["digest"] = "0" * 64
         self.mutated_model_rejects(mutate, "provision digest changed")
 
+    def test_reviewed_zip221_locator_cannot_revert(self) -> None:
+        obligation = "obligation:nu5:parent-history-before-reset"
+
+        def mutate(model):
+            binding, = [binding for operation in model["operations"] for binding in operation.get("provisions", [])
+                        if binding["obligation"] == obligation]
+            binding["locator"] = binding["locator"].removesuffix("172-195") + "172-193"
+
+        self.mutated_model_rejects(mutate, "does not bind an existing pinned provision")
+
+    def test_future_zip_dispositions_do_not_imply_deployment(self) -> None:
+        sources = {row["id"]: row for row in self.catalog["sources"]}
+        for name, upstream, disposition in (
+            ("0219-md", "Draft", "unresolved"),
+            ("0223-md", "Draft", "unresolved"),
+            ("0230-rst", "Withdrawn", "superseded"),
+            ("0233-md", "Draft", "unresolved"),
+            ("0234-md", "Draft", "unresolved"),
+            ("0246-rst", "Withdrawn", "superseded"),
+            ("0280-md", "Draft", "unresolved"),
+            ("0204-rst", "Draft", "excluded_scope"),
+        ):
+            with self.subTest(zip=name):
+                row = sources["source:zip:zip-" + name]
+                self.assertEqual((row["upstream_status"], row["classification"]), (upstream, disposition))
+                self.assertEqual(row["status"], "excluded" if disposition in {"superseded", "excluded_scope"} else "incomplete")
+        self.assertNotIn("source:zip:zip-0219-rst", sources)
+        self.assertNotIn("NU8", {row["label"] for row in self.catalog["upgrade_identities"]})
+
     def test_handwritten_coverage_metadata_is_rejected(self) -> None:
         def mutate(model):
             model["rules"][0]["coverage"] = {"implemented": True}

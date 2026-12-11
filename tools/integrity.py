@@ -700,7 +700,7 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
         "import_graph": import_graph,
         "integrity": {"violations": sorted(set(violations))},
     }
-    for key in ("historical_primitives", "semantics_backlog", "semantics_deployments"):
+    for key in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
         if key in catalog:
             core["requirements"][key] = _json_copy(catalog[key], f"catalog {key}")
     if configuration_inputs is not None:
@@ -748,7 +748,7 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     result: list[str] = []
     for label in ("sources", "obligations", "operations", "rules", "scenarios", "discrepancies"):
         result.extend(_row_differences(label, before, after))
-    for label in ("historical_primitives", "semantics_backlog", "semantics_deployments"):
+    for label in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
         left = before.get("requirements", {}).get(label)
         right = after.get("requirements", {}).get(label)
         if canonical_json(left) != canonical_json(right):
