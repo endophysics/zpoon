@@ -10,7 +10,7 @@ open Zcash.Types (OutPoint Hash32)
 /-- Only money and maturity are used by the local transparent operations. -/
 private def policy (maturity : Nat) (maxMoney : Int) : Consensus :=
   { genesis := ⟨Hash32.zero, Hash32.zero, "", Hash32.zero, ByteArray.empty, Hash32.zero, ByteArray.empty⟩
-    activations := ⟨none, none, none, none, none, none, none, none, none, none, none⟩
+    activations := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
     pow := ⟨0, 0, 0, 0, 0, 0, 0, 0, false, none⟩
     subsidy := ⟨maxMoney, 0, 0, 0, 0, maturity, false, #[], 0, #[], #[]⟩
     exceptions := ⟨0, none, 0, false, none⟩ }

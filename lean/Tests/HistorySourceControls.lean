@@ -157,7 +157,7 @@ private def rawCase (id : String) (bytes : ByteArray) (block : Block) : IO Unit 
 private def configured : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 2, some 4, some 6, some 8, some 106, some 108,
-    some 280, some 296, some 412, some 420, some 480⟩,
+    some 280, some 296, some 412, some 420, some 480, none⟩,
    ⟨200, 9, 0, 17, 16, 32, 150, 75, false, some 299187⟩,
    ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false, #[], 6, #[], #[]⟩,
    ⟨0, none, 0, false, none⟩, some 408, none⟩

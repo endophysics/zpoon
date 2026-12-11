@@ -171,6 +171,15 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     invalid_command_shape(&mut stdout, "validate")?;
                     continue;
                 };
+                if let Ok(engine) = &engine {
+                    if let Some(height) = engine.unsupported_nu8_height() {
+                        write_frame(&mut stdout, json!({
+                            "schemaVersion": 2, "outcome": "unsupported",
+                            "stage": "capability", "reasonCode": "nu8", "height": height,
+                        }))?;
+                        continue;
+                    }
+                }
                 let raw = match decode_raw(&raw_block) {
                     Ok(raw) => raw,
                     Err(error) => {
@@ -201,11 +210,11 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
                             "reasonCode": "zebra_rejected",
                             "reason": reason,
                         }))?,
-                        CandidateResult::Unsupported { height } => write_frame(&mut stdout, json!({
+                        CandidateResult::Unsupported { height, reason } => write_frame(&mut stdout, json!({
                             "schemaVersion": 2,
                             "outcome": "unsupported",
                             "stage": "capability",
-                            "reasonCode": "nu7",
+                            "reasonCode": reason,
                             "height": height,
                         }))?,
                         CandidateResult::Operational { reason } => write_frame(&mut stdout, json!({
@@ -409,6 +418,12 @@ fn observe_policy_height(
     pre_nu7_scope: bool,
     stored_nsm_reserve: Option<Amount<NonNegative>>,
 ) -> Result<Value, String> {
+    if capability_profile.is_some_and(|profile| profile.consensus.activations.unsupported_nu8_at(height.0)) {
+        return Ok(json!({
+            "height": height.0, "era": "nu8", "branchId": null,
+            "adapterCapability": {"historicalAdapterSupportsHeight": false, "boundary": "nu8"},
+        }));
+    }
     let upgrade = NetworkUpgrade::current(network, height);
     let branch_id = upgrade.branch_id().map(u32::from).unwrap_or(0);
     let exact_coinbase = upgrade >= NetworkUpgrade::Nu6;

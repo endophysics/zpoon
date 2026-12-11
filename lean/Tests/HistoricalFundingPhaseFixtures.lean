@@ -18,7 +18,7 @@ pre-NU6 streams each cover the half-open interval [147,151). -/
 def lateBlossomProfile : Profile :=
   ⟨"late-blossom", "0000000000000000000000000000000000000000000000000000000000000000",
     ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
-      ⟨some 2, some 4, some 145, some 146, some 147, none, none, none, none, none, none⟩,
+      ⟨some 2, some 4, some 145, some 146, some 147, none, none, none, none, none, none, none⟩,
       ⟨200, 9, 262144, 17, 16, 32, 150, 75, false, none⟩,
       ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false,
         #[⟨"founder", ⟨#[0x51]⟩⟩], 6,

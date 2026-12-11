@@ -1,5 +1,6 @@
 import Zcash.Types
 import Zcash.Network.Public
+import Zcash.Network.NU8
 import Zcash.Network.Offline
 import Zcash.Network.Historical
 import Zcash.Upgrades.Historical

@@ -17,7 +17,7 @@ private def recipientScript : ByteArray := ⟨#[0x51]⟩
 private def deployment : Profile :=
   ⟨"selection-test", String.ofList (List.replicate 64 'a'),
    ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
-    ⟨some 3, some 5, some 7, some 9, some 11, some 13, some 17, some 23, some 29, some 35, some 41⟩,
+    ⟨some 3, some 5, some 7, some 9, some 11, some 13, some 17, some 23, some 29, some 35, some 41, none⟩,
     ⟨48, 5, 1000, 17, 16, 32, 150, 75, false, some 0⟩,
     ⟨2100000000000000, 1250000000, 0, 144, 288, 100, false,
       #[⟨"", ByteArray.empty⟩], 144,
@@ -58,7 +58,7 @@ private def publicDeployment (network : Zcash.Network.Network) : Profile :=
   let h (upgrade : Zcash.Network.Upgrade) := some (Zcash.Network.activationHeight network upgrade).toNat
   { deployment with consensus := { deployment.consensus with
       activations := ⟨h .overwinter, h .sapling, h .blossom, h .heartwood, h .canopy, h .nu5,
-        h .nu6, h .nu6_1, h .nu6_2, h .nu6_3, h .nu7⟩,
+        h .nu6, h .nu6_1, h .nu6_2, h .nu6_3, h .nu7, none⟩,
       orchardRestrictionStart := some (Zcash.Network.temporaryOrchardRestrictionHeight network).toNat } }
 
 private def publicEra (network : Zcash.Network.Network) (height : Nat) : Option Era :=

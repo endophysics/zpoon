@@ -646,8 +646,7 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
     SourcePreparedFold state block prepared ∧ SourceUtxoIndex prepared.candidateUtxos ∧
       SourceStoredMoney state.profile.consensus prepared.candidateUtxos ∧ SourceMoney state.profile.consensus prepared.feeTotal := by
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none =>
-      simp [prepareBlock, selectAt_next, activation] at success
+  | none => exact (prepareBlock_no_era success activation).elim
   | some era =>
     have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
@@ -976,8 +975,7 @@ theorem prepareBlock_success_vacant (state : State) (block : Block) (receivedAt 
     (prepared : Prepared) (success : prepareBlock state block receivedAt = .ok prepared) :
     SourceVacantTransactions state.utxos block.transactions := by
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none =>
-      simp [prepareBlock, selectAt_next, activation] at success
+  | none => exact (prepareBlock_no_era success activation).elim
   | some era =>
       have supported : era ≠ .unsupportedNu7 := by
         intro unsupported

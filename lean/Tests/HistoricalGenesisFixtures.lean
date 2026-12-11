@@ -9,7 +9,7 @@ open Zcash.Validation.Historical
 source-controlled mutant witnesses. -/
 def controlConsensus : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
-   ⟨some 1, some 2, some 3, some 4, some 5, none, none, none, none, none, none⟩,
+   ⟨some 1, some 2, some 3, some 4, some 5, none, none, none, none, none, none, none⟩,
    ⟨200, 9, 1, 17, 0, 0, 1, 1, false, none⟩,
    ⟨1, 1, 0, 1, 1, 1, false, #[⟨"founder", ⟨#[1]⟩⟩], 1, #[], #[]⟩,
    ⟨0, none, 0, false, none⟩, none, none⟩

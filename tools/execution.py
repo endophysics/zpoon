@@ -1281,6 +1281,9 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             inputs += [identity(corpus / path) for path in ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl")]
             profile_data = load_json(profile)
             activations = profile_data["consensus"]["activations"]
+            nu8_cutoff = activations.get("nu8")
+            require(nu8_cutoff is None or before["lastHeight"] < nu8_cutoff,
+                    "historical corpus extends into unsupported NU8")
             params = assets / "parameters"
             for entry in profile_data["parameters"]:
                 bound = identity(params / entry["name"])

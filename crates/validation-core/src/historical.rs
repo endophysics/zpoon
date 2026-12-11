@@ -81,10 +81,12 @@ pub struct ActivationHeights {
     pub nu6_3: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nu7: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nu8: Option<u32>,
 }
 
 impl ActivationHeights {
-    pub fn ordered(&self) -> [(&'static str, Option<u32>); 11] {
+    pub fn ordered(&self) -> [(&'static str, Option<u32>); 12] {
         [
             ("overwinter", self.overwinter),
             ("sapling", self.sapling),
@@ -97,7 +99,13 @@ impl ActivationHeights {
             ("nu6_2", self.nu6_2),
             ("nu6_3", self.nu6_3),
             ("nu7", self.nu7),
+            ("nu8", self.nu8),
         ]
+    }
+
+    /// NU8 is recognized as deployment metadata but is not implemented by native consensus.
+    pub fn unsupported_nu8_at(&self, height: u32) -> bool {
+        self.nu8.is_some_and(|activation| height >= activation)
     }
 
     pub fn era_at(&self, height: u32) -> &'static str {
@@ -124,6 +132,7 @@ impl ActivationHeights {
             0x5437_f330,
             0x37a5_165b,
             0x7719_0ad9,
+            0x42e1_3092,
         ]) {
             if activation.is_some_and(|activation| height >= activation) {
                 branch = id;
@@ -619,6 +628,38 @@ pub fn validate_hex(value: &str, bytes: Option<usize>, name: &str) -> Result<()>
 #[cfg(test)]
 mod deployment_tests {
     use super::*;
+
+    #[test]
+    fn nu8_is_optional_ordered_metadata_and_an_unsupported_boundary() {
+        let source = include_str!("../../../profiles/zcash-historical-mainnet-v2.json");
+        let profile: HistoricalProfile = serde_json::from_str(source).unwrap();
+        let serialized = serde_json::to_value(&profile).unwrap();
+        assert!(serialized["consensus"]["activations"].get("nu8").is_none());
+        let mut null = serialized.clone();
+        null["consensus"]["activations"]["nu8"] = serde_json::Value::Null;
+        let mut profile: HistoricalProfile = serde_json::from_value(null).unwrap();
+        assert_eq!(serde_json::to_value(&profile).unwrap(), serialized);
+        assert!(!profile.consensus.activations.unsupported_nu8_at(u32::MAX));
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.json");
+        let nu7 = profile.consensus.activations.nu7.unwrap();
+        profile.consensus.activations.nu8 = Some(nu7 + 2);
+        std::fs::write(&path, serde_json::to_vec(&profile).unwrap()).unwrap();
+        let loaded = LoadedProfile::load(&path).unwrap();
+        let activations = &loaded.document.consensus.activations;
+        assert_eq!(activations.era_at(nu7 + 1), "nu7");
+        assert!(!activations.unsupported_nu8_at(nu7 + 1));
+        assert_eq!(activations.era_at(nu7 + 2), "nu8");
+        assert_eq!(activations.branch_at(nu7 + 2), 0x42e1_3092);
+        assert!(activations.unsupported_nu8_at(nu7 + 2));
+        for predecessor in [None, Some(nu7 + 2), Some(nu7 + 3)] {
+            profile.consensus.activations.nu7 = predecessor;
+            std::fs::write(&path, serde_json::to_vec(&profile).unwrap()).unwrap();
+            let error = LoadedProfile::load(&path).err().unwrap().to_string();
+            assert!(error.contains("nu8 activation is out of order"), "{error}");
+        }
+    }
 
     #[test]
     fn a_supported_network_rejects_simultaneous_or_missing_activation() {

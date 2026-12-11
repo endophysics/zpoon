@@ -1615,6 +1615,9 @@ fn supported_upgrade(
     network: &Network,
     height: Height,
 ) -> Result<NetworkUpgrade, String> {
+    if profile.consensus.activations.unsupported_nu8_at(height.0) {
+        return Err("unsupported nu8 historical primitive".into());
+    }
     let upgrade = NetworkUpgrade::current(network, height);
     if upgrade >= NetworkUpgrade::Nu5 && profile::supports_upgrade(profile, upgrade) {
         Ok(upgrade)

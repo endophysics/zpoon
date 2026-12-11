@@ -194,14 +194,20 @@ theorem initializeGenesis_deferred_zero (profile : Profile) (block : Block) (rec
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, deferred, _⟩ := sourceState
   exact deferred
 
+theorem prepareBlock_no_era {state : State} {block : Block} {receivedAt : Nat} {prepared : Prepared}
+    (accepted : prepareBlock state block receivedAt = .ok prepared)
+    (missing : eraAt state.profile.consensus (state.height + 1) = none) : False := by
+  by_cases boundary : validActivations state.profile.consensus.activations = true ∧
+      activeAt state.profile.consensus.activations.nu8 (state.height + 1) = true <;>
+    simp [prepareBlock, selectAt_next, missing, boundary] at accepted
+
 /-- The preparation result retains the actual parent state, candidate block,
 era selection, and the complete canonical primitive plan. -/
 theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt : Nat)
     (prepared : Prepared) (accepted : prepareBlock state block receivedAt = .ok prepared) :
     PreparationBinding state block prepared := by
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none =>
-      simp [prepareBlock, selectAt_next, activation] at accepted
+  | none => exact (prepareBlock_no_era accepted activation).elim
   | some era =>
     have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
@@ -490,8 +496,7 @@ theorem prepareBlock_success_transactions (state : State) (block : Block) (recei
   obtain ⟨_, sameBlock, sameEra, _⟩ := prepareBlock_success_binding state block receivedAt prepared accepted
   rw [sameBlock, sameEra]
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none =>
-      simp [prepareBlock, selectAt_next, activation] at accepted
+  | none => exact (prepareBlock_no_era accepted activation).elim
   | some era =>
     simp only [activation, Option.getD_some]
     have supported : era ≠ .unsupportedNu7 := by

@@ -20,7 +20,7 @@ maturity, NU7 at height 102, and reissuance at that activation. -/
 private def tinyConsensus : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 2, some 3, some 4, some 93, some 94, some 95, some 96, some 97,
-    some 98, some 99, some 102⟩,
+    some 98, some 99, some 102, none⟩,
    ⟨200, 9, 1, 17, 0, 0, 150, 75, true, none⟩,
    ⟨1_000, 4, 0, 48, 96, 100, false, #[⟨"witness-founder", script⟩], 2, #[], #[]⟩,
    ⟨0, none, 0, false, none⟩, none, some ⟨1, 102⟩⟩

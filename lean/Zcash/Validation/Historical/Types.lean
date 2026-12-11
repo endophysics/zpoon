@@ -124,6 +124,7 @@ inductive RejectReason where
 
 inductive Unsupported where
   | nu7
+  | nu8
   | invalidActivationPlan
   | unresolvedCandidate
   deriving DecidableEq, BEq

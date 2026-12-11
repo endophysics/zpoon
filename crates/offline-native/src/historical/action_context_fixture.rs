@@ -9,6 +9,10 @@ const NU63_INDEX_SHA256: &str =
 
 pub(crate) async fn generate(profile_path: PathBuf, corpus: PathBuf, output: PathBuf) -> Result<()> {
     let profile = LoadedProfile::load(&profile_path).map_err(display)?;
+    ensure(
+        !profile.document.consensus.activations.unsupported_nu8_at(PARENT + 2),
+        "Action context fixture reaches unsupported nu8",
+    )?;
     let index_path = corpus.join("prefix.index.jsonl");
     let manifest = read_json(&corpus.join("manifest.json"))?;
     ensure(

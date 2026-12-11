@@ -234,6 +234,10 @@ async fn run() -> Result<()> {
     let profile = LoadedProfile::load(&arguments.profile).map_err(display)?;
     let canopy_profile = LoadedProfile::load(&arguments.canopy_profile).map_err(display)?;
     let schedule = verify_profile_pair(&profile, &canopy_profile)?;
+    ensure(
+        !profile.document.consensus.activations.unsupported_nu8_at(schedule.last()),
+        "fixture endpoint reaches unsupported nu8",
+    )?;
     let mut copied = copy_canopy_corpus(
         &arguments.canopy_corpus,
         &arguments.output,
@@ -2241,7 +2245,7 @@ async fn commit(engine: &mut Engine, raw: &[u8], height: u32, expected_hash: &st
             Ok(block_hash)
         }
         CandidateResult::Rejected { reason } => Err(format!("Zebra rejected positive height {height}: {reason}")),
-        CandidateResult::Unsupported { height } => Err(format!("history fixture exceeds NU5 at {height}")),
+        CandidateResult::Unsupported { height, reason } => Err(format!("history fixture reaches {reason} at {height}")),
         CandidateResult::Operational { reason } => Err(format!("Zebra failed positive height {height}: {reason}")),
     }
 }
@@ -2268,7 +2272,7 @@ async fn rejected_control(
             witness_height: None,
         }),
         CandidateResult::Accepted { .. } => Err(format!("control {name} was accepted")),
-        CandidateResult::Unsupported { height } => Err(format!("control {name} reached the capability cutoff at {height}")),
+        CandidateResult::Unsupported { height, reason } => Err(format!("control {name} reached {reason} at {height}")),
         CandidateResult::Operational { reason } => Err(format!("control {name} was operational: {reason}")),
     }
 }
@@ -2282,7 +2286,8 @@ async fn unsupported_control(
     source_code: &'static str,
 ) -> Result<PendingControl> {
     match engine.validate(raw.clone(), false).await {
-        CandidateResult::Unsupported { height } => {
+        CandidateResult::Unsupported { height, reason } => {
+            ensure(reason == source_code, "capability control reported the wrong reason")?;
             ensure(height == template.candidate_height.0, "capability control reported the wrong height")?;
             Ok(PendingControl {
                 name,

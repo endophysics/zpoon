@@ -27,6 +27,21 @@ The disposition column describes the project boundary: future consensus proposal
 | [`source:zip:zip-0201-rst`](../requirements/model.json), [`zip-0201.rst`](../atlas/source/zcash-zips-source/zips/zip-0201.rst) | `072f70a6556b14f14bb7e654b61a20fcdc71bd2200480e64d7af63d6291da6bf` | Final | ZIP 280 applies its peer handshake/management; peer service excluded from validator scope. |
 | [`source:zip:zip-0204-rst`](../requirements/model.json), [`zip-0204.rst`](../atlas/source/zcash-zips-source/zips/zip-0204.rst) | `acf3efa2390cf54b96e47c1fda0f93d52445e1e7a3498535ea23b70cfe51e809` | Draft | ZIP 280 references it for network protocol version assignment; P2P service excluded from validator scope. |
 
+## Capability boundary and registries
+
+Historical profiles accept `consensus.activations.nu8` as an optional cutoff strictly after scheduled NU7. Missing or `null` means unscheduled; neither setting imports the draft Testnet height. At and after an explicit cutoff, both preparation routes derive the next height from the retained parent and return `unsupported` (`nu8`) before provider dispatch or state changes. The original-byte route also refuses before consensus decoding. NU7 remains the last executable era.
+
+[`Zcash.Network.NU8`](../lean/Zcash/Network/NU8.lean) records Draft ZIP 280's branch ID `0x42e13092`, Testnet peer minimum `170200`, Mainnet peer minimum `170210`, and Draft ZIP 248's V7 group ID `0x8787a320`. Public Mainnet activation is separately marked unpublished. Neither the peer metadata nor the draft availability of V5, V6 and V7 changes transaction acceptance.
+
+| Registry | Selected draft source |
+|---|---|
+| V7 bundle pair | ZIP 248:358–396 registers `(0,0)` through `(6,0)`; ZIP 280:73–87 selects exactly those seven. Fees `(5,0)` and NSM removal `(6,0)` carry value deltas only; Coinbase `(1,0)` carries no authorization bundle. |
+| Sighash variant | ZIP 280:89–92 selects variant `0` for Transparent, Sapling, Orchard and Ironwood. The separately proposed variant `1` is not selected. |
+| Provisional pairs | ZIP 248:411–432 illustrates `(2,1)`, `(3,1)`, `(3,2)`, and `(4,1)` without assigning or activating them. The lockbox-disbursement bundle type remains unassigned. |
+| Lockbox identifier | ZIP 248:2184–2206 assigns `0` to `DEFERRED_POOL` and `1` to `FDLDF_POOL`. The latter assignment does not activate a funding stream or permit a deposit absent an active stream. |
+
+Enabling NU8 requires a separate inherited-rule audit, including NU7's era-keyed shielded-budget check. The cutoff deliberately does not choose V7 parsing, Sapling deposit restrictions, PQ verification, explicit fees, or new funding/balance rules.
+
 ## Funding and related proposals
 
 ZIP 1018's `Updates` header identifies the six historical sources below. Its proposed amendments are not automatically incorporated into their Final/Active texts or covered by their existing claims. The consensus funding and accounting portions remain incomplete; governance and process are separate from validator execution.

@@ -221,6 +221,10 @@ private theorem prepareFromResult_success_steps (state : State)
           PreparationBinding state commitments.projection.block scope.prepared ∧
             scope.prepared.effective = scope.selected ∧
               prepareBlock state commitments.projection.block receivedAt = .ok scope.prepared := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepareFromResult, h] at accepted ⊢
+  simp only [prepareFromResult, boundary, Bool.false_eq_true, ↓reduceIte,
+    bind, pure, Except.bind, Except.pure] at accepted
   by_cases roots : commitments.transactionTree.root = commitments.projection.block.merkleRoot
   · cases selection : selectPolicy state.profile (candidate state) with
     | selected selected =>
@@ -246,6 +250,7 @@ private theorem prepareFromResult_success_steps (state : State)
     | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
     | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
     | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu8 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
   · simp [prepareFromResult, roots] at accepted
 /-- The maintained preparation cannot accept without the policy-selected
 hash-free parent checks, independently of later receipt and root checks. -/
@@ -253,6 +258,10 @@ theorem prepareFromResult_preflight (state : State) (commitments : MixedBlockCom
     (receivedAt : Nat) (scope : Prepared)
     (accepted : prepareFromResult state commitments receivedAt = .ok scope) :
     NoteTreeValidation.preflight state scope.selected.orchard scope.selected.ironwood = .ok () := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepareFromResult, h] at accepted ⊢
+  simp only [prepareFromResult, boundary, Bool.false_eq_true, ↓reduceIte,
+    bind, pure, Except.bind, Except.pure] at accepted
   by_cases roots : commitments.transactionTree.root = commitments.projection.block.merkleRoot
   · cases selection : selectPolicy state.profile (candidate state) with
     | selected selected =>
@@ -277,6 +286,7 @@ theorem prepareFromResult_preflight (state : State) (commitments : MixedBlockCom
     | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
     | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
     | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu8 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
   · simp [prepareFromResult, roots] at accepted
 /-- Successful maintained preparation establishes local canonical geometry
 and derived count for each pool selected by the actual next policy. -/
@@ -311,7 +321,18 @@ theorem prepareFromResult_preflight_error (state : State) (commitments : MixedBl
     (selection : selectPolicy state.profile (candidate state) = .selected selected)
     (failed : NoteTreeValidation.preflight state selected.orchard selected.ironwood = .error error) :
     prepareFromResult state commitments receivedAt = .error (.noteTree error) := by
-  simp [prepareFromResult, selectNextPolicy, roots, selection, failed]
+  have selectedAt : selectAt state.profile.consensus ⟨⟨state.height⟩, state.height + 1⟩ =
+      .selected selected := by
+    by_cases valid : validDeployment state.profile = true
+    · simpa [selectPolicy, checkDeployment, valid, candidate] using selection
+    · simp [selectPolicy, checkDeployment, valid] at selection
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state with
+    | false => rfl
+    | true =>
+      rw [nu8Preflight_selectAt state h] at selectedAt
+      cases selectedAt
+  simp [prepareFromResult, boundary, selectNextPolicy, roots, selection, failed]
 
 
 /-- Successful component preparation establishes all executable guards, but
@@ -372,6 +393,10 @@ theorem prepare_success_source
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
     (accepted : prepare sha blake state cursor receivedAt = .ok scope) :
     PreparedSource sha blake state cursor receivedAt scope := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepare, h] at accepted ⊢
+  simp only [prepare, boundary, Bool.false_eq_true, ↓reduceIte,
+    bind, pure, Except.bind, Except.pure] at accepted
   cases decoded : MixedBlockCommitments.decodeExact sha blake cursor with
   | error error => simp [prepare, decoded] at accepted
   | ok commitments =>
@@ -388,6 +413,10 @@ theorem prepare_success_preparation
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
     (accepted : prepare sha blake state cursor receivedAt = .ok scope) :
     prepareBlock state scope.commitments.projection.block receivedAt = .ok scope.prepared := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepare, h] at accepted ⊢
+  simp only [prepare, boundary, Bool.false_eq_true, ↓reduceIte,
+    bind, pure, Except.bind, Except.pure] at accepted
   cases decoded : MixedBlockCommitments.decodeExact sha blake cursor with
   | error error => simp [prepare, decoded] at accepted
   | ok commitments =>
@@ -554,6 +583,9 @@ theorem staged_success_source
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
     (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
+  simp only [prepareExactM, boundary, Bool.false_eq_true, ↓reduceIte, bind, pure] at prepared
   cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor with
   | error error => simp [prepareExactM, decoded] at prepared
   | ok commitments =>
@@ -588,6 +620,9 @@ theorem staged_success_preparation
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
     (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
     prepareBlock state result.commitments.projection.block receivedAt = .ok result.prepared := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
+  simp only [prepareExactM, boundary, Bool.false_eq_true, ↓reduceIte, bind, pure] at prepared
   cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id)
       shaExchange blakeExchange job cursor with
   | error error => simp [prepareExactM, decoded] at prepared

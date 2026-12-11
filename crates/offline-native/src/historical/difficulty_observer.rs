@@ -148,7 +148,7 @@ fn observe(vector: Vector) -> Result<Value, String> {
         ));
     }
     let candidate_time = timestamp(vector.candidate_time, &vector.id, "candidateTime")?;
-    let (network, selector, profile_id) = selected_network(&vector.selector, &vector.id)?;
+    let (network, selector, profile_id) = selected_network(&vector.selector, &vector.id, vector.candidate_height)?;
     let context = vector
         .history
         .iter()
@@ -192,7 +192,7 @@ fn observe(vector: Vector) -> Result<Value, String> {
     Ok(observation)
 }
 
-fn selected_network(selector: &Selector, id: &str) -> Result<(Network, &'static str, Option<String>), String> {
+fn selected_network(selector: &Selector, id: &str, candidate_height: u32) -> Result<(Network, &'static str, Option<String>), String> {
     match selector {
         Selector::Public { network } => {
             let (network, name) = match network {
@@ -241,6 +241,9 @@ fn selected_network(selector: &Selector, id: &str) -> Result<(Network, &'static 
         } => {
             let loaded = LoadedProfile::load(profile_path)
                 .map_err(|error| format!("{id}: loading profile {}: {error:#}", profile_path.display()))?;
+            if loaded.document.consensus.activations.unsupported_nu8_at(candidate_height) {
+                return Err(format!("{id}: unsupported nu8 difficulty observation"));
+            }
             let network = profile::observer_network(&loaded, prefix_index.as_deref())
                 .map_err(|error| format!("{id}: {error}"))?;
             Ok((network, "historical-profile", Some(loaded.document.profile_id)))

@@ -20,6 +20,7 @@ theorem processLine_preserves_workerReachable (worker : Worker) (line : String)
       first
       | exact WorkerReachable.initialize _ _ _ _ reachable
       | exact WorkerReachable.prepare _ _ _ reachable
+      | exact reachable
       | exact WorkerReachable.finalize _ _ reachable
       | exact WorkerReachable.snapshot _ reachable
       | exact WorkerReachable.close _ reachable

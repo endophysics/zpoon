@@ -548,7 +548,7 @@ CONTEXT = (
         Edit(UPGRADE, "def selectAt (", "  else match eraAt consensus candidate.height with\n",
              "  else match eraAt consensus candidate.parent.height with\n"),),
         proof="Zcash.Upgrades.Historical", proof_only=True,
-        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:228:", "unsolved goals",
+        proof_rejection=ProofRejection("selectAt_next", "Zcash/Upgrades/Historical.lean:252:", "unsolved goals",
                                        ("⊢ (match eraAt consensus parent", "match eraAt consensus (parent + 1)"))),
     _neutral("upgrade-ignore-v5-branch", "upgrade", "upgrade-v5-rejects-previous-branch",
              {"stage": "policy-selection", "outcome": "accept", "policy": {"branchId": "c8e71055"}},
@@ -588,7 +588,7 @@ SOURCE_DOMAIN = Operator(
           "    | _, _ => True\n",
           "  True\n"),),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:54:",
+    proof_rejection=ProofRejection("configuredNu7Excluded", "Tests/HistoricalSourceDomain.lean:55:",
                                    "Tactic `decide` proved that the proposition",
                                    ("¬True ∧ ¬True ∧ ¬True", "is false")),
 )
@@ -706,7 +706,7 @@ NU63_COINBASE_COUPLED = Operator(
           "    (Zcash.Pools.Orchard.Historical.balance coinbase.ironwood)\n",
           "  pure orchard\n")),
     proof="Tests.HistoricalSourceDomain", proof_only=True,
-    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:319:",
+    proof_rejection=ProofRejection("exactIronwoodClaim_checked", "Tests/HistoricalSourceDomain.lean:387:",
                                    "Tactic `decide` proved that the proposition",
                                    ("sourceCoinbaseOutputValue configured exactIronwoodClaim", "is false")),
 )

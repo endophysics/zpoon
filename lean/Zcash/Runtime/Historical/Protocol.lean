@@ -274,7 +274,7 @@ private def genesis (json : Json) : Decode Genesis := do
   }
 
 private def activations (json : Json) : Decode Activations := do
-  let object ← exactObject ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"] json ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"]
+  let object ← exactObject ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"] json ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7", "nu8"]
   pure {
     overwinter := ← nullable u32 (← required object "overwinter")
     sapling := ← nullable u32 (← required object "sapling")
@@ -287,6 +287,7 @@ private def activations (json : Json) : Decode Activations := do
     nu6_2 := ← optionalField object "nu6_2" (nullable u32) none
     nu6_3 := ← optionalField object "nu6_3" (nullable u32) none
     nu7 := ← optionalField object "nu7" (nullable u32) none
+    nu8 := ← optionalField object "nu8" (nullable u32) none
   }
 
 private def pow (json : Json) : Decode Pow := do
@@ -533,11 +534,12 @@ private def receipt (json : Json) : Decode Receipt := do
 private inductive Request where
   | initialize (profile : Profile) (block : Block) (receipt : Receipt)
   | prepare (block : Block) (receivedAt : Nat)
+  | unsupportedNu8
   | finalize (receipts : List Receipt)
   | snapshot
   | close
 
-private def decodeRequest (json : Json) : Decode Request := do
+private def decodeRequest (worker : Worker) (json : Json) : Decode Request := do
   let object ← json.getObj?.mapError (fun _ => .malformed "request must be an object")
   let command ← string (← required object "command")
   match command with
@@ -554,6 +556,9 @@ private def decodeRequest (json : Json) : Decode Request := do
   | "prepare" =>
       let exact ← exactObject ["schemaVersion", "command", "block", "receivedAt"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
+      if let .ready state none := worker then
+        if nu8CutoffAt state.profile.consensus (state.height + 1) then
+          return .unsupportedNu8
       .prepare <$> decodeBlockProjection (← required exact "block") <*> u64 (← required exact "receivedAt")
   | "finalize" =>
       let exact ← exactObject ["schemaVersion", "command", "receipts"] json
@@ -569,15 +574,15 @@ private def decodeRequest (json : Json) : Decode Request := do
       pure .close
   | _ => fail "unknown command"
 
-private def decodeLine (line : String) : Decode Request := do
+private def decodeLine (worker : Worker) (line : String) : Decode Request := do
   if line.utf8ByteSize > maxFrameBytes then fail "frame exceeds operational limit"
   let json ← Json.parse line |>.mapError (fun _ => .malformed "malformed JSON")
-  decodeRequest json
+  decodeRequest worker json
 
 /-- Decode a retained finalize frame with the same association and shape
 inputs used by the historical worker. This does not certify its receipts. -/
 def decodeFinalizeFrame (line : String) : Decode (List Receipt) := do
-  match ← decodeLine line with
+  match ← decodeLine .cold line with
   | .finalize receipts => pure receipts
   | _ => fail "expected finalize request"
 
@@ -692,7 +697,7 @@ private def rejectName : RejectReason → String
   | .ironwoodProofLength => "ironwood_proof_length"
   | .history => "history" | .receipt => "receipt" | .nativeInvalid => "native_invalid"
 private def unsupportedName : Unsupported → String
-  | .nu7 => "nu7" | .invalidActivationPlan => "invalid_activation_plan"
+  | .nu7 => "nu7" | .nu8 => "nu8" | .invalidActivationPlan => "invalid_activation_plan"
   | .unresolvedCandidate => "unresolved_candidate"
 
 private def responseJson (response : WorkerResponse) (historyStage : Option Json) : Json :=
@@ -947,7 +952,7 @@ adds its separate history evidence. -/
 def processLineWith [Monad m]
     (finalize : Worker → List Receipt → m (Worker × WorkerResponse × Option Json))
     (worker : Worker) (line : String) : m (Worker × FrameOutput) :=
-  match decodeLine line with
+  match decodeLine worker line with
   | .error (.malformed reason) => pure (frameResponse (worker, .operational reason, none))
   | .ok request => do
     let dispatch := fun (action : Worker × WorkerResponse) => pure (action.1, action.2, none)
@@ -955,6 +960,7 @@ def processLineWith [Monad m]
       | .finalize receipts => finalize worker receipts
       | .initialize profile block receipt => dispatch (workerInitialize worker profile block receipt)
       | .prepare block receivedAt => dispatch (workerPrepare worker block receivedAt)
+      | .unsupportedNu8 => dispatch (worker, .unsupported .nu8)
       | .snapshot => dispatch (workerSnapshot worker)
       | .close => dispatch (workerClose worker)
     pure (frameResponse response)

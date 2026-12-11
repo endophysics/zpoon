@@ -32,6 +32,8 @@ structure Activations where
   nu6_3 : Option Nat := none
   /-- `none` in a configured deployment means no scheduled NU7. -/
   nu7 : Option Nat := none
+  /-- A configured NU8 cutoff is unsupported by this historical validator. -/
+  nu8 : Option Nat := none
   deriving DecidableEq, BEq
 
 structure Pow where
@@ -353,7 +355,8 @@ def validActivations (a : Activations) : Bool :=
           strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1
         | some nu5, some nu6, some nu6_1, some nu6_2 =>
           strictlyBefore a.canopy (some nu5) && nu5 < nu6 && nu6 < nu6_1 && nu6_1 < nu6_2
-        | _, _, _, _ => false)
+        | _, _, _, _ => false) &&
+    (a.nu8.isNone || strictlyBefore a.nu7 a.nu8)
 
 theorem notActiveNu62_of_notActiveNu61 (a : Activations) (height : Nat)
     (valid : validActivations a = true) (before : activeAt a.nu6_1 height = false) :
@@ -371,7 +374,7 @@ theorem notActiveNu63_of_notActiveNu62 (a : Activations) (height : Nat)
     activeAt a.nu6_3 height = false := by
   have ordered : (a.nu6_3.isNone || strictlyBefore a.nu6_2 a.nu6_3) = true := by
     simp only [validActivations, Bool.and_eq_true] at valid
-    exact valid.1.1
+    exact valid.1.1.1
   cases cutoff : a.nu6_3 with
   | none => simp [activeAt]
   | some stop =>
@@ -388,11 +391,28 @@ theorem notActiveNu7_of_notActiveNu63 (a : Activations) (height : Nat)
     activeAt a.nu7 height = false := by
   have ordered : (a.nu7.isNone || strictlyBefore a.nu6_3 a.nu7) = true := by
     simp only [validActivations, Bool.and_eq_true] at valid
-    exact valid.1.2
+    exact valid.1.1.2
   cases cutoff : a.nu7 with
   | none => simp [activeAt]
   | some stop =>
     cases prior : a.nu6_3 with
+    | none => simp [strictlyBefore, cutoff, prior] at ordered
+    | some start =>
+      simp [strictlyBefore, cutoff, prior] at ordered
+      simp [activeAt, prior] at before
+      have below : ¬ stop ≤ height := by omega
+      simp [activeAt, below]
+
+theorem notActiveNu8_of_notActiveNu7 (a : Activations) (height : Nat)
+    (valid : validActivations a = true) (before : activeAt a.nu7 height = false) :
+    activeAt a.nu8 height = false := by
+  have ordered : (a.nu8.isNone || strictlyBefore a.nu7 a.nu8) = true := by
+    simp only [validActivations, Bool.and_eq_true] at valid
+    exact valid.2
+  cases cutoff : a.nu8 with
+  | none => simp [activeAt]
+  | some stop =>
+    cases prior : a.nu7 with
     | none => simp [strictlyBefore, cutoff, prior] at ordered
     | some start =>
       simp [strictlyBefore, cutoff, prior] at ordered

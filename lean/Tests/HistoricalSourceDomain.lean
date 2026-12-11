@@ -1,5 +1,6 @@
 import Zcash.Chain.Historical.Spec
-import Zcash.Validation.Historical.Exec
+import Zcash.Runtime.Historical.Protocol
+import Zcash.Validation.Historical.MixedBlockValidationExec
 namespace Tests.HistoricalSourceDomain
 
 open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical
@@ -10,7 +11,7 @@ open Zcash.Validation.Historical
 private def configured : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 2, some 4, some 6, some 8, some 106, some 108,
-    some 280, some 296, some 412, some 420, some 480⟩,
+    some 280, some 296, some 412, some 420, some 480, none⟩,
    ⟨200, 9, 0, 17, 16, 32, 150, 75, false, some 299187⟩,
    ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false, #[], 6, #[], #[]⟩,
    ⟨0, none, 0, false, none⟩, some 408, none⟩
@@ -74,6 +75,36 @@ example : validNu7Parameters optedIn = true ∧
     SourceSupportedNext optedIn 479 .nu7 ∧ SourceSupportedNext optedIn 600 .nu7 := by
   dsimp only [SourceSupportedNext, optedIn, configured]
   decide
+
+private def nu8Scheduled : Consensus :=
+  { optedIn with activations := { optedIn.activations with nu8 := some 600 } }
+
+example : validActivations nu8Scheduled.activations = true ∧
+    eraAt nu8Scheduled 599 = some .nu7 ∧
+    eraAt nu8Scheduled 600 = none ∧ eraAt nu8Scheduled 601 = none ∧
+    sourceEraAt nu8Scheduled 600 = none ∧ sourceEraAt nu8Scheduled 601 = none ∧
+    selectAt nu8Scheduled ⟨⟨599⟩, 600⟩ = .unsupportedNu8 ∧
+    selectAt nu8Scheduled ⟨⟨600⟩, 601⟩ = .unsupportedNu8 := by
+  decide
+
+example : validActivations { nu8Scheduled.activations with nu7 := none } = false ∧
+    validActivations { nu8Scheduled.activations with nu8 := some 480 } = false ∧
+    validActivations { nu8Scheduled.activations with nu8 := some 479 } = false ∧
+    eraAt optedIn 600 = some .nu7 := by
+  decide
+
+example :
+    selectAt { configured with activations := { configured.activations with nu8 := some 600 } }
+      ⟨⟨598⟩, 599⟩ = .unsupportedNu7 ∧
+    selectAt { configured with activations := { configured.activations with nu8 := some 600 } }
+      ⟨⟨599⟩, 600⟩ = .unsupportedNu8 ∧
+    selectAt { nu8Scheduled with activations := { nu8Scheduled.activations with nu7 := none } }
+      ⟨⟨599⟩, 600⟩ = .invalidDeployment := by
+  decide
+
+example (era : Era) :
+    sourceEraAt nu8Scheduled 600 ≠ some era := by
+  simp [sourceEraAt_nu8_excluded nu8Scheduled 600 (by decide)]
 
 example : postNu7HalvingInterval optedIn = 864 ∧ nsmFractionNumerator optedIn = 8_022_777 := by
   decide
@@ -282,6 +313,43 @@ private def commonAnchorState : State :=
       active := true
       anchors := (∅ : HashSet).insert sharedAnchor sharedAnchor } }
 
+private def nu8Parent : State :=
+  { commonAnchorState with
+    profile := { commonAnchorState.profile with consensus := nu8Scheduled }
+    height := 599 }
+
+example : MixedBlockValidation.nu8Preflight nu8Parent = true := by decide
+
+example (block : Zcash.Primitives.Historical.Block) :
+    workerPrepare (.ready nu8Parent none) block 0 =
+      (.ready nu8Parent none, .unsupported .nu8) := by
+  have selected : selectAt nu8Parent.profile.consensus
+      ⟨⟨nu8Parent.height⟩, nu8Parent.height + 1⟩ = .unsupportedNu8 := by decide
+  simp [workerPrepare, prepareBlock, selected]
+
+example (commitments : MixedBlockCommitments.Result) :
+    MixedBlockValidation.prepareFromResult nu8Parent commitments 0 =
+      .error (.prepare (.unsupported .nu8)) :=
+  MixedBlockValidation.prepareFromResult_nu8 nu8Parent commitments 0 (by decide)
+
+example (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) :
+    MixedBlockValidation.prepare sha blake nu8Parent ⟨ByteArray.empty, 0, 0⟩ 0 =
+      .error (.prepare (.unsupported .nu8)) :=
+  MixedBlockValidation.prepare_nu8 sha blake nu8Parent ⟨ByteArray.empty, 0, 0⟩ 0 (by decide)
+
+example (sha : List Zcash.Primitives.Sha256.Batch.Request →
+      List Zcash.Primitives.Sha256.Batch.Reply)
+    (blake : List Zcash.Primitives.Blake2b256.Batch.Request →
+      List Zcash.Primitives.Blake2b256.Batch.Reply) :
+    MixedBlockValidation.prepareExactM (m := Id) sha blake 0 nu8Parent ⟨ByteArray.empty, 0, 0⟩ 0 =
+      .error (.prepare (.unsupported .nu8)) :=
+  MixedBlockValidation.prepareExactM_nu8 (m := Id) sha blake 0 nu8Parent ⟨ByteArray.empty, 0, 0⟩ 0 (by decide)
+
+example : MixedBlockValidation.publishState nu8Parent
+    (.error (.prepare (.unsupported .nu8)) : Except MixedBlockValidation.Error MixedBlockValidation.Accepted) =
+      nu8Parent := rfl
+
 private def sharedOrchardBundle : Zcash.Pools.Orchard.Historical.Bundle :=
   { orchardOne with anchor := sharedAnchor }
 
@@ -357,5 +425,18 @@ example : Zcash.Commitments.Historical.wellFormed carriedHistory = true ∧
     Zcash.Commitments.Historical.wellFormed
       { carriedHistory with peaks := #[⟨2, ⟨Array.replicate 253 0⟩⟩] } = false := by
   decide
+
+private def malformedPrepareOutcome (parentHeight : Nat) : String × String :=
+  let state := { nu8Parent with height := parentHeight }
+  match (Zcash.Runtime.Historical.Protocol.processLine (.ready state none)
+      "{\"schemaVersion\":2,\"command\":\"prepare\",\"block\":null,\"receivedAt\":0}").2 with
+  | .single frame =>
+    ((frame.getObjValAs? String "outcome").toOption.getD "",
+      (frame.getObjValAs? String "reasonCode").toOption.getD "")
+  | .snapshot _ => ("snapshot", "")
+
+#guard (malformedPrepareOutcome 598).1 == "operational"
+#guard malformedPrepareOutcome 599 == ("unsupported", "nu8")
+#guard malformedPrepareOutcome 600 == ("unsupported", "nu8")
 
 end Tests.HistoricalSourceDomain

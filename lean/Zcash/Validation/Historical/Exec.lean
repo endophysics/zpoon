@@ -287,6 +287,7 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
   | .invalidDeployment => .error (.unsupported .invalidActivationPlan)
   | .unresolvedCandidate => .error (.unsupported .unresolvedCandidate)
   | .unsupportedNu7 => .error (.unsupported .nu7)
+  | .unsupportedNu8 => .error (.unsupported .nu8)
   | .selected selected => do
     require (block.rawSize ≤ Zcash.Types.maxBlockBytes && !block.transactions.isEmpty &&
       block.transactions.length ≤ Zcash.Types.maxBlockBytes && noDuplicates (block.transactions.map Transaction.hash))

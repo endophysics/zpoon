@@ -150,6 +150,7 @@ inductive PolicySelection where
   | invalidDeployment
   | unresolvedCandidate
   | unsupportedNu7
+  | unsupportedNu8
   deriving DecidableEq, BEq
 
 private def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
@@ -167,6 +168,7 @@ private def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
 /-- Executable height selector; preparation and snapshots use the same era. -/
 def eraAt (consensus : Consensus) (height : Nat) : Option Era :=
   if !validActivations consensus.activations then none
+  else if activeAt consensus.activations.nu8 height then none
   else if activeAt consensus.activations.nu7 height then
     if consensus.nu7.isNone then some .unsupportedNu7
     else if validNu7Parameters consensus then some .nu7 else none
@@ -178,6 +180,7 @@ NU7 height is a legacy support boundary, not a transaction-level rule. -/
 def sourceEraAt (consensus : Consensus) (height : Nat) : Option Era :=
   let a := consensus.activations
   if !validActivations a then none
+  else if sourceActiveAt a.nu8 height then none
   else if sourceActiveAt a.nu7 height then
     match consensus.nu7 with
     | none => some .unsupportedNu7
@@ -197,19 +200,38 @@ theorem eraAt_matches_source (consensus : Consensus) (height : Nat) :
     cases activation <;> rfl
   cases valid : validActivations consensus.activations
   · simp [eraAt, sourceEraAt, valid]
-  · cases nu7 : sourceActiveAt consensus.activations.nu7 height
-    · cases nu63 : sourceActiveAt consensus.activations.nu6_3 height <;>
-        simp [eraAt, sourceEraAt, valid, active, nu7, nu63, eraAtUnchecked, List.foldr]
-    · cases parameters : consensus.nu7 <;>
-        simp [eraAt, sourceEraAt, valid, active, nu7, parameters]
+  · cases nu8 : sourceActiveAt consensus.activations.nu8 height
+    · cases nu7 : sourceActiveAt consensus.activations.nu7 height
+      · cases nu63 : sourceActiveAt consensus.activations.nu6_3 height <;>
+          simp [eraAt, sourceEraAt, valid, active, nu8, nu7, nu63, eraAtUnchecked, List.foldr]
+      · cases parameters : consensus.nu7 <;>
+          simp [eraAt, sourceEraAt, valid, active, nu8, nu7, parameters]
+    · simp [eraAt, sourceEraAt, valid, active, nu8]
 
 theorem eraAt_nu6_3_active (consensus : Consensus) (height : Nat)
     (selected : eraAt consensus height = some .nu6_3) :
     activeAt consensus.activations.nu6_3 height = true := by
-  cases active : activeAt consensus.activations.nu6_3 height
-  · simp only [eraAt, active, Bool.false_eq_true, ↓reduceIte, eraAtUnchecked] at selected
-    repeat' (first | contradiction | split at selected)
-  · rfl
+  cases nu63 : activeAt consensus.activations.nu6_3 height with
+  | true => rfl
+  | false =>
+    cases valid : validActivations consensus.activations with
+    | false => simp [eraAt, valid] at selected
+    | true =>
+      cases nu8 : activeAt consensus.activations.nu8 height with
+      | true => simp [eraAt, valid, nu8] at selected
+      | false =>
+        cases nu7 : activeAt consensus.activations.nu7 height with
+        | false =>
+          have unchecked : eraAtUnchecked consensus.activations height = .nu6_3 := by
+            simpa [eraAt, valid, nu8, nu7, nu63] using selected
+          unfold eraAtUnchecked at unchecked
+          repeat' (first | contradiction | split at unchecked)
+        | true =>
+          cases legacy : consensus.nu7 with
+          | none => simp [eraAt, valid, nu8, nu7, legacy] at selected
+          | some _ =>
+            cases params : validNu7Parameters consensus <;>
+              simp [eraAt, valid, nu8, nu7, legacy, params] at selected
 
 /-- Resolve the rules and ordered transition for a candidate. The replay uses
 this on its genesis-checked deployment; callers with a raw profile use `selectPolicy`. -/
@@ -218,15 +240,30 @@ def selectAt (consensus : Consensus) (candidate : CandidateContext) : PolicySele
   else match eraAt consensus candidate.height with
     | some .unsupportedNu7 => .unsupportedNu7
     | some era => .selected (policy consensus candidate.height era)
-    | none => .invalidDeployment
+    | none => if validActivations consensus.activations &&
+        activeAt consensus.activations.nu8 candidate.height then .unsupportedNu8 else .invalidDeployment
 
 theorem selectAt_next (consensus : Consensus) (parent : Nat) :
     selectAt consensus ⟨⟨parent⟩, parent + 1⟩ =
       match eraAt consensus (parent + 1) with
       | some .unsupportedNu7 => .unsupportedNu7
       | some era => .selected (policy consensus (parent + 1) era)
-      | none => .invalidDeployment := by
+      | none => if validActivations consensus.activations &&
+          activeAt consensus.activations.nu8 (parent + 1) then .unsupportedNu8 else .invalidDeployment := by
   simp [selectAt]
+
+/-- NU8 is a deployment boundary, not a supported execution era. -/
+theorem selectAt_nu8_unsupported (consensus : Consensus) (parent : Nat)
+    (valid : validActivations consensus.activations = true)
+    (active : activeAt consensus.activations.nu8 (parent + 1) = true) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .unsupportedNu8 := by
+  simp [selectAt_next, eraAt, valid, active]
+
+/-- The independent source selector admits no era at the NU8 boundary. -/
+theorem sourceEraAt_nu8_excluded (consensus : Consensus) (height : Nat)
+    (active : sourceActiveAt consensus.activations.nu8 height = true) :
+    sourceEraAt consensus height = none := by
+  simp [sourceEraAt, active]
 
 /-- The historical execution interval is selected by two bound deployment
 heights, not the provider version or the presence of newer upgrade names. -/
@@ -241,7 +278,8 @@ theorem selectAt_nu5_interval (consensus : Consensus) (parent start stop : Nat)
   have beforeNu62 := notActiveNu62_of_notActiveNu61 _ _ valid beforeBoundary
   have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
   have beforeNu7 := notActiveNu7_of_notActiveNu63 _ _ valid beforeNu63
-  simp [selectAt_next, eraAt, valid, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62, beforeBoundary]
+  have beforeNu8 := notActiveNu8_of_notActiveNu7 _ _ valid beforeNu7
+  simp [selectAt_next, eraAt, valid, beforeNu8, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62, beforeBoundary]
   simp [activeAt, nu5, nu6, lower, later]
 
 theorem selectAt_nu6_interval (consensus : Consensus) (parent start stop : Nat)
@@ -256,7 +294,8 @@ theorem selectAt_nu6_interval (consensus : Consensus) (parent start stop : Nat)
   have beforeNu62 := notActiveNu62_of_notActiveNu61 _ _ valid inactive
   have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
   have beforeNu7 := notActiveNu7_of_notActiveNu63 _ _ valid beforeNu63
-  simp [selectAt_next, eraAt, valid, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62, inactive]
+  have beforeNu8 := notActiveNu8_of_notActiveNu7 _ _ valid beforeNu7
+  simp [selectAt_next, eraAt, valid, beforeNu8, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62, inactive]
   simp [activeAt, nu6, lower]
 
 theorem selectAt_nu6_1_interval (consensus : Consensus) (parent start stop : Nat)
@@ -270,7 +309,8 @@ theorem selectAt_nu6_1_interval (consensus : Consensus) (parent start stop : Nat
     simp [activeAt, nu6_2, later]
   have beforeNu63 := notActiveNu63_of_notActiveNu62 _ _ valid beforeNu62
   have beforeNu7 := notActiveNu7_of_notActiveNu63 _ _ valid beforeNu63
-  simp [selectAt_next, eraAt, valid, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62]
+  have beforeNu8 := notActiveNu8_of_notActiveNu7 _ _ valid beforeNu7
+  simp [selectAt_next, eraAt, valid, beforeNu8, beforeNu7, beforeNu63, eraAtUnchecked, beforeNu62]
   simp [activeAt, nu6_1, lower]
 
 theorem selectAt_nu6_2_interval (consensus : Consensus) (parent start : Nat)
@@ -283,7 +323,8 @@ theorem selectAt_nu6_2_interval (consensus : Consensus) (parent start : Nat)
     | none => simp [activeAt]
     | some stop => simp [activeAt, Nat.not_le.mpr (upper stop cutoff)]
   have beforeNu7 := notActiveNu7_of_notActiveNu63 _ _ valid beforeNu63
-  simp [selectAt_next, eraAt, valid, beforeNu7, beforeNu63, eraAtUnchecked]
+  have beforeNu8 := notActiveNu8_of_notActiveNu7 _ _ valid beforeNu7
+  simp [selectAt_next, eraAt, valid, beforeNu8, beforeNu7, beforeNu63, eraAtUnchecked]
   simp [activeAt, nu6_2, lower]
 
 theorem selectAt_nu6_3_interval (consensus : Consensus) (parent start stop : Nat)
@@ -293,23 +334,35 @@ theorem selectAt_nu6_3_interval (consensus : Consensus) (parent start stop : Nat
     (lower : start ≤ parent + 1) (upper : parent + 1 < stop) :
     selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu6_3) := by
   have later : ¬ stop ≤ parent + 1 := by omega
-  simp [selectAt_next, eraAt, valid, activeAt, nu6_3, nu7, lower, later]
+  have beforeNu7 : activeAt consensus.activations.nu7 (parent + 1) = false := by
+    simp [activeAt, nu7, later]
+  have beforeNu8 := notActiveNu8_of_notActiveNu7 _ _ valid beforeNu7
+  simp [selectAt_next, eraAt, valid, beforeNu8, beforeNu7]
+  simp [activeAt, nu6_3, lower]
 
 theorem selectAt_nu7_unsupported (consensus : Consensus) (parent stop : Nat)
     (valid : validActivations consensus.activations = true)
     (nu7 : consensus.activations.nu7 = some stop) (legacy : consensus.nu7 = none)
-    (lower : stop ≤ parent + 1) :
+    (lower : stop ≤ parent + 1)
+    (beforeNu8 : activeAt consensus.activations.nu8 (parent + 1) = false) :
     selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .unsupportedNu7 := by
-  simp [selectAt_next, eraAt, activeAt, valid, nu7, legacy, lower]
+  simp [selectAt_next, eraAt, valid, beforeNu8]
+  simp [activeAt, nu7, legacy, lower]
 
 theorem selectAt_nu7 (consensus : Consensus) (parent start : Nat) (parameters : Nu7Parameters)
     (valid : validActivations consensus.activations = true)
     (parametersValid : validNu7Parameters consensus = true)
     (nu7 : consensus.activations.nu7 = some start) (policyBound : consensus.nu7 = some parameters)
-    (active : start ≤ parent + 1) :
+    (active : start ≤ parent + 1)
+    (beforeNu8 : activeAt consensus.activations.nu8 (parent + 1) = false) :
     selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .selected (policy consensus (parent + 1) .nu7) := by
-  simp only [selectAt_next, eraAt, valid, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-    activeAt, nu7, active, decide_true, policyBound, Option.isNone_some, parametersValid]
+  have nu7Active : activeAt consensus.activations.nu7 (parent + 1) = true := by
+    simp [activeAt, nu7, active]
+  have optIn : consensus.nu7.isNone = false := by simp [policyBound]
+  have selected : eraAt consensus (parent + 1) = some .nu7 := by
+    simp only [eraAt, valid, beforeNu8, nu7Active, optIn, parametersValid,
+      Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [selectAt_next, selected]
 
 theorem nu6_2_activation_policy (consensus : Consensus) (height : Nat)
     (activation : consensus.activations.nu6_2 = some height) :
@@ -334,5 +387,18 @@ def selectPolicy (deployment : Profile) (candidate : CandidateContext) : PolicyS
   match checkDeployment deployment with
   | .error _ => .invalidDeployment
   | .ok checked => selectAt checked.raw.consensus candidate
+
+/-- Cheap preflight for callers that must stop before decoding a candidate. -/
+def nu8CutoffAt (consensus : Consensus) (height : Nat) : Bool :=
+  let activations := consensus.activations
+  activeAt activations.nu8 height && validActivations activations
+
+theorem nu8CutoffAt_selectAt (consensus : Consensus) (parent : Nat)
+    (boundary : nu8CutoffAt consensus (parent + 1) = true) :
+    selectAt consensus ⟨⟨parent⟩, parent + 1⟩ = .unsupportedNu8 := by
+  have activeValid : activeAt consensus.activations.nu8 (parent + 1) = true ∧
+      validActivations consensus.activations = true := by
+    simpa only [nu8CutoffAt, Bool.and_eq_true] using boundary
+  exact selectAt_nu8_unsupported consensus parent activeValid.2 activeValid.1
 
 end Zcash.Upgrades.Historical

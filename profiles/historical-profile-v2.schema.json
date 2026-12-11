@@ -86,7 +86,8 @@
         "nu6_1": {"type": ["integer", "null"], "minimum": 3, "maximum": 4294967295},
         "nu6_2": {"type": "integer", "minimum": 4, "maximum": 4294967295},
         "nu6_3": {"type": ["integer", "null"], "minimum": 5, "maximum": 4294967295},
-        "nu7": {"type": ["integer", "null"], "minimum": 6, "maximum": 4294967295}
+        "nu7": {"type": ["integer", "null"], "minimum": 6, "maximum": 4294967295},
+        "nu8": {"type": ["integer", "null"], "minimum": 7, "maximum": 4294967295}
       },
       "allOf": [
         {
@@ -126,6 +127,16 @@
           "then": {
             "required": ["nu6_3"],
             "properties": {"nu6_3": {"type": "integer"}}
+          }
+        },
+        {
+          "if": {
+            "required": ["nu8"],
+            "properties": {"nu8": {"type": "integer"}}
+          },
+          "then": {
+            "required": ["nu7"],
+            "properties": {"nu7": {"type": "integer"}}
           }
         }
       ]

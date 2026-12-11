@@ -98,6 +98,8 @@ impl Corpus {
         ensure!(manifest.schema_version == 2 && manifest.first_height == 0, "historical corpus must start from genesis under schema2");
         ensure!(manifest.profile_id == profile.document.profile_id && manifest.profile_sha256 == profile.sha256,
             "historical corpus/profile identity mismatch");
+        ensure!(!profile.document.consensus.activations.unsupported_nu8_at(manifest.last_height),
+            "historical corpus reaches unsupported nu8");
         let source = if profile.document.consensus.activations.nu5.is_some_and(|height| manifest.last_height >= height) {
             ZEBRA_PIN
         } else {
@@ -149,6 +151,8 @@ impl Corpus {
             ensure!(!row.path.is_empty() && Path::new(&row.path).components().all(|part| matches!(part, std::path::Component::Normal(_))),
                 "control raw path escapes corpus");
             let next_height = row.parent_height.checked_add(1).context("control parent height overflow")?;
+            ensure!(!profile.document.consensus.activations.unsupported_nu8_at(next_height),
+                "historical control reaches unsupported nu8");
             ensure!(row.witness_height.is_none_or(|height| height == next_height),
                 "historical control witness height is not the actual next height");
             if row.target == "nu7_boundary" {

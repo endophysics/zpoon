@@ -196,7 +196,7 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
   have binding := prepareBlock_success_binding state block receivedAt prepared accepted
   have transactionsSource := prepareBlock_success_transactions state block receivedAt prepared accepted
   cases activation : eraAt state.profile.consensus (state.height + 1) with
-  | none => simp [prepareBlock, selectAt_next, activation] at accepted
+  | none => exact (prepareBlock_no_era accepted activation).elim
   | some era =>
     have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
@@ -216,7 +216,9 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
             simp [activeAt, schedule, tooLate]
           cases valid : validActivations state.profile.consensus.activations
           · simp [eraAt, valid] at activation
-          · exact supported (by simpa [eraAt, valid, active, parameters] using activation.symm)
+          · cases nu8 : activeAt state.profile.consensus.activations.nu8 (state.height + 1)
+            · exact supported (by simpa [eraAt, valid, nu8, active, parameters] using activation.symm)
+            · simp [eraAt, valid, nu8] at activation
     cases transactions : block.transactions with
     | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at accepted
     | cons coinbase ordinary =>

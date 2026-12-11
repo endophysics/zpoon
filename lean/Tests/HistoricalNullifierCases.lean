@@ -141,6 +141,7 @@ private def selected (profile : Profile) (parentHeight candidateHeight : Nat) : 
   match selectPolicy profile ⟨⟨parentHeight⟩, candidateHeight⟩ with
   | .selected policy => pure policy
   | .unsupportedNu7 => throw "unsupported nu7"
+  | .unsupportedNu8 => throw "unsupported nu8"
   | .unresolvedCandidate => throw "unresolved candidate context"
   | .invalidDeployment => throw "invalid deployment"
 

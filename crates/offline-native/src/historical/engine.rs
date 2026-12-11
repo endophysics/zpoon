@@ -160,6 +160,9 @@ impl Engine {
     /// The candidate validator cannot call this path.
     #[cfg(feature = "fixture-factory")]
     pub async fn candidate_template(&self) -> Result<CandidateTemplate, String> {
+        if self.unsupported_nu8_height().is_some() {
+            return Err("unsupported nu8 candidate template".into());
+        }
         let zebra_state::ReadResponse::ChainInfo(info) =
             snapshot::state_request(&self.read_state, zebra_state::ReadRequest::ChainInfo).await?
         else {
@@ -178,20 +181,28 @@ impl Engine {
         })
     }
 
+    /// Capability is selected from retained committed state, never from candidate bytes.
+    pub fn unsupported_nu8_height(&self) -> Option<u32> {
+        let expected = self.candidates.last()
+            .map(|candidate| candidate.height.saturating_add(1))
+            .unwrap_or_else(|| self.parent_height.saturating_add(1));
+        self.loaded.document.consensus.activations.unsupported_nu8_at(expected).then_some(expected)
+    }
+
     pub async fn validate(&mut self, raw: Vec<u8>, commit: bool) -> CandidateResult {
+        if let Some(height) = self.unsupported_nu8_height() {
+            return CandidateResult::Unsupported { height, reason: "nu8" };
+        }
         let block = match parse_canonical_block(&raw) {
             Ok(block) => block,
             Err(error) => return CandidateResult::Rejected { reason: error },
         };
-        // The installed parent selects the capability before trusting coinbase data.
-        let expected = self
-            .candidates
-            .last()
+        let expected = self.candidates.last()
             .map(|candidate| candidate.height.saturating_add(1))
             .unwrap_or_else(|| self.parent_height.saturating_add(1));
         let upgrade = NetworkUpgrade::current(&self.network, Height(expected));
         if !profile::supports_upgrade(&self.loaded.document, upgrade) {
-            return CandidateResult::Unsupported { height: expected };
+            return CandidateResult::Unsupported { height: expected, reason: "nu7" };
         }
         let Some(height) = block.coinbase_height() else {
             return CandidateResult::Rejected {
@@ -291,7 +302,7 @@ pub struct CandidateTemplate {
 pub enum CandidateResult {
     Accepted { height: u32, block_hash: String },
     Rejected { reason: String },
-    Unsupported { height: u32 },
+    Unsupported { height: u32, reason: &'static str },
     Operational { reason: String },
 }
 
@@ -333,6 +344,9 @@ async fn replay_prefix(
 
 pub(super) fn checked_prefix_block(profile: &HistoricalProfile, genesis_raw: &[u8],
     corpus_root: &Path, entry: &PrefixEntry) -> Result<(Arc<Block>, Vec<u8>), String> {
+    if profile.consensus.activations.unsupported_nu8_at(entry.height) {
+        return Err(format!("unsupported nu8 historical prefix at height {}", entry.height));
+    }
     let path = resolve_corpus_path(corpus_root, &entry.path)
         .map_err(|error| format!("resolving historical prefix {}: {error}", entry.height))?;
     let raw = read_bounded(&path, MAX_BLOCK_BYTES)?;

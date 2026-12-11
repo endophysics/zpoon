@@ -83,6 +83,11 @@ private def nsmVector (rules : Zcash.Accounting.Historical.RewardRules) (consens
 
 
 private def observation (consensus : Consensus) (storedReserve : Option Int) (height : Nat) : Except String Json := do
+  if selectAt consensus ⟨⟨height - 1⟩, height⟩ == .unsupportedNu8 then
+    return Json.mkObj [
+      ("height", toJson height), ("era", .str "nu8"), ("branchId", .null),
+      ("adapterCapability", Json.mkObj [
+        ("historicalAdapterSupportsHeight", false), ("boundary", "nu8")])]
   let (era, selected) ← match selectAt consensus ⟨⟨height - 1⟩, height⟩ with
     | .selected policy => pure (policy.era, some policy)
     | .unsupportedNu7 => pure (.unsupportedNu7, none)

@@ -19,7 +19,7 @@ claims. -/
 private def configured : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 1, some 2, some 3, some 4, some 5, some 6,
-    some 7, some 8, some 9, some 10, none⟩,
+    some 7, some 8, some 9, some 10, none, none⟩,
    ⟨200, 9, 1, 17, 16, 32, 150, 75, true, none⟩,
    ⟨100, 100, 0, 100, 200, 100, false, #[], 1, #[], #[]⟩,
    ⟨0, none, 0, false, none⟩, none, none⟩

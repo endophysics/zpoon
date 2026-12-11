@@ -49,12 +49,23 @@ def selectNextPolicy (state : State) : Except Error Policy :=
   | .selected selected => .ok selected
   | selection => .error (.policy selection)
 
+/-- Only the unsupported NU8 boundary is checked early; all older failures
+retain their existing decoding and preparation precedence. -/
+def nu8Preflight (state : State) : Bool :=
+  nu8CutoffAt state.profile.consensus (state.height + 1)
+
+theorem nu8Preflight_selectAt (state : State) (boundary : nu8Preflight state = true) :
+    selectAt state.profile.consensus ⟨⟨state.height⟩, state.height + 1⟩ = .unsupportedNu8 :=
+  nu8CutoffAt_selectAt state.profile.consensus state.height boundary
+
 /-- Prepare the existing historical validator on the block assembled by the
 mixed commitment constructor. This is a component entry point for a staged
 constructor; it validates root and policy bindings but makes no source claim
 about a caller-supplied `Result`. -/
 def prepareFromResult (state : State) (commitments : MixedBlockCommitments.Result)
     (receivedAt : Nat) : Except Error Prepared := do
+  if nu8Preflight state then
+    .error (.prepare (.unsupported .nu8))
   if commitments.transactionTree.root != commitments.projection.block.merkleRoot then
     .error .transactionRoot
   let selected ← selectNextPolicy state
@@ -63,6 +74,11 @@ def prepareFromResult (state : State) (commitments : MixedBlockCommitments.Resul
   if prepared.era ≠ selected.era ∨ prepared.effective ≠ selected then
     .error .policyMismatch
   pure ⟨commitments, selected, prepared⟩
+
+theorem prepareFromResult_nu8 (state : State) (commitments : MixedBlockCommitments.Result)
+    (receivedAt : Nat) (boundary : nu8Preflight state = true) :
+    prepareFromResult state commitments receivedAt = .error (.prepare (.unsupported .nu8)) := by
+  simp [prepareFromResult, boundary]
 
 /-- Check the source-derived history-and-authorization header component with a
 pure BLAKE2b interpretation. The retained parent is read before any completion
@@ -171,17 +187,39 @@ def prepareExactM [Monad m]
       m (List Zcash.Primitives.Sha256.Batch.Reply))
     (blakeExchange : List Request → m (List Reply)) (job : Nat) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) : m (Except Error Prepared) := do
-  match ← MixedBlockCommitments.Staged.decodeExactM shaExchange blakeExchange job cursor with
-  | .error error => pure (.error (.staged error))
-  | .ok commitments => pure (prepareFromResult state commitments receivedAt)
+  if nu8Preflight state then
+    pure (.error (.prepare (.unsupported .nu8)))
+  else
+    match ← MixedBlockCommitments.Staged.decodeExactM shaExchange blakeExchange job cursor with
+    | .error error => pure (.error (.staged error))
+    | .ok commitments => pure (prepareFromResult state commitments receivedAt)
 
 /-- Decode original bytes once, construct both commitment trees, check their
 transaction root against the original header, and only then enter preparation. -/
 def prepare (sha : Zcash.Primitives.Sha256.Interpretation)
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) : Except Error Prepared := do
+  if nu8Preflight state then
+    .error (.prepare (.unsupported .nu8))
   let commitments ← MixedBlockCommitments.decodeExact sha blake cursor |>.mapError .commitments
   prepareFromResult state commitments receivedAt
+
+theorem prepare_nu8 (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (boundary : nu8Preflight state = true) :
+    prepare sha blake state cursor receivedAt = .error (.prepare (.unsupported .nu8)) := by
+  simp [prepare, boundary]
+
+theorem prepareExactM_nu8 [Monad m]
+    (shaExchange : List Zcash.Primitives.Sha256.Batch.Request →
+      m (List Zcash.Primitives.Sha256.Batch.Reply))
+    (blakeExchange : List Request → m (List Reply)) (job : Nat) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (boundary : nu8Preflight state = true) :
+    prepareExactM shaExchange blakeExchange job state cursor receivedAt =
+      pure (.error (.prepare (.unsupported .nu8))) := by
+  simp [prepareExactM, boundary]
 
 /-- Full pure source-bound validation. Receipt jobs not related to the new
 commitment are still checked by the existing completion path; their

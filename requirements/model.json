@@ -487,6 +487,8 @@
     {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:no-source-transition-at-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceBlockTransition"],"executable_predicates":[]},
     {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:no-source-raw-transition-at-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceRawBlockTransition"],"executable_predicates":[]},
     {"operation":"operation:upgrades:nu7-capability","claim":"claim:upgrades:source-history-before-nu7","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourceAcceptedHistory"],"executable_predicates":[]},
+    {"operation":"operation:upgrades:nu8-capability","claim":"claim:upgrades:nu8-unsupported","role":"schedule_selection_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Upgrades.Historical.selectAt","Zcash.Upgrades.Historical.PolicySelection.unsupportedNu8"]},
+    {"operation":"operation:upgrades:nu8-capability","claim":"claim:upgrades:nu8-source-excluded","role":"source_property","direction":"none","source_predicates":["Zcash.Upgrades.Historical.sourceEraAt"],"executable_predicates":[]},
     {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-net-deferred","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedDeferredNetChange"],"executable_predicates":["Zcash.Validation.Historical.checkedDeferredNetChange"]},
     {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-claim-stages","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceCheckedCoinbaseClaim"],"executable_predicates":["Zcash.Validation.Historical.checkedCoinbaseClaimAndDelta"]},
     {"operation":"operation:accounting:nu61-checked-net-deferred","claim":"claim:accounting:nu61-checked-claim-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
@@ -2845,7 +2847,7 @@
       "depends_on": [{"rule": "rule:upgrades:nu63-deployment", "kind": "composition", "status": "resolved"}, {"rule": "rule:upgrades:effective-selection", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Network.Historical.Nu7Parameters", "Zcash.Network.Historical.validNu7Parameters", "Zcash.Upgrades.Historical.eraAt"],
       "exec": ["Zcash.Upgrades.Historical.selectAt", "Zcash.Upgrades.Historical.selectPolicy"],
-      "claims": [{"id": "claim:upgrades:nu7-selected-deployment", "declaration": "Zcash.Upgrades.Historical.selectAt_nu7", "kind": "schedule-refinement", "subject": "a valid opt-in deployment selects NU7 at the parent-derived successor with its configured NSM parameters", "scope": "A valid ordered deployment, explicit NU7 parameters, and an actual parent-derived candidate height. It establishes neither public ancestry nor peer negotiation."}, {"id": "claim:upgrades:nu7-source-era-selection", "declaration": "Zcash.Upgrades.Historical.eraAt_matches_source", "kind": "equivalence", "subject": "the executable era selector equals the independent source era selector", "scope": "All candidate heights of a declared consensus deployment, including invalid NU7 parameter combinations; it does not validate a candidate block or authenticate profile inputs."}],
+      "claims": [{"id": "claim:upgrades:nu7-selected-deployment", "declaration": "Zcash.Upgrades.Historical.selectAt_nu7", "kind": "schedule-refinement", "subject": "a valid opt-in deployment selects NU7 at the parent-derived successor with its configured NSM parameters", "scope": "A valid ordered deployment, explicit NU7 parameters, and an actual parent-derived candidate in the NU7 interval before any configured NU8 cutoff. This does not establish public ancestry or peer negotiation."}, {"id": "claim:upgrades:nu7-source-era-selection", "declaration": "Zcash.Upgrades.Historical.eraAt_matches_source", "kind": "equivalence", "subject": "the executable era selector equals the independent source era selector", "scope": "All candidate heights, including invalid NU7 parameters and the unsupported configured NU8 interval; this does not validate a block or authenticate profile inputs."}],
       "native_premises": ["Pinned Zebra's instantiated network observes the selected branch, activation, NSM seed, and reissuance parameters. Public Mainnet/Testnet constants are supplied parameter checks, not public-history witnesses.", "ZIP 259's MIN_NETWORK_PROTOCOL_VERSION is retained as deployment metadata only; ZIP 201 handshake, advertisement, preference, and disconnect behavior are excluded."],
       "scenarios": ["scenario:nu7-historical-composition", "scenario:nu7-funded-historical-composition"],
       "incomplete_reason": "The rule is conditional on the configured deployment and does not claim public parameter-profile ancestry or any P2P implementation."
@@ -3017,7 +3019,7 @@
       "spec": ["Zcash.Upgrades.Historical.PolicySelection", "Zcash.Validation.Historical.SourceSupportedNext", "Zcash.Validation.Historical.SourceBlockAdmission", "Zcash.Chain.Historical.SourceBlockTransition", "Zcash.Chain.Historical.SourceRawBlockTransition", "Zcash.Chain.Historical.SourceAcceptedHistory"],
       "exec": ["Zcash.Upgrades.Historical.selectPolicy", "Zcash.Validation.Historical.prepareBlock"],
       "claims": [
-        {"id": "claim:upgrades:historical-nu7-unsupported", "declaration": "Zcash.Upgrades.Historical.selectAt_nu7_unsupported", "kind": "schedule-refinement", "subject": "at the scheduled successor boundary the legacy selector returns NU7 unsupported before transaction rules and native verification dispatch", "scope": "Only a valid scheduled profile whose `Nu7Parameters` object is absent; actual accepted-parent next height, independent of coinbase height and selected transaction versions. Unsupported is not a consensus rejection."},
+        {"id": "claim:upgrades:historical-nu7-unsupported", "declaration": "Zcash.Upgrades.Historical.selectAt_nu7_unsupported", "kind": "schedule-refinement", "subject": "in the scheduled NU7 interval the legacy selector returns NU7 unsupported before transaction rules and native verification dispatch", "scope": "A valid scheduled profile without a Nu7Parameters object, before any configured NU8 cutoff. The actual successor is derived from the parent, not coinbase data. Unsupported is not a consensus rejection."},
         {"id": "claim:upgrades:source-admission-supported-era", "declaration": "Zcash.Validation.Historical.SourceBlockAdmission.supportedEra", "kind": "soundness", "subject": "the independent admission certificate excludes the unsupported sentinel", "scope": "All source admissions, without an executable hypothesis."},
         {"id": "claim:upgrades:source-admission-before-nu7", "declaration": "Zcash.Validation.Historical.SourceBlockAdmission.beforeNu7", "kind": "soundness", "subject": "a legacy admitted parent-derived successor is strictly below its scheduled NU7 activation", "scope": "Only a scheduled profile with no NU7 parameter object; there is no upper bound from an unscheduled activation or an opt-in deployment."},
         {"id": "claim:upgrades:no-source-admission-at-nu7", "declaration": "Zcash.Validation.Historical.noSourceAdmission_atOrAfterNu7", "kind": "soundness", "subject": "no legacy source admission at or after the scheduled cutoff, for any projected block or selected era", "scope": "Only a scheduled profile with no NU7 parameter object; independent of execution, claimed candidate height, and all transaction formats and bundles."},
@@ -3028,6 +3030,21 @@
       "native_premises": ["The worker trace faithfully reports the exact decision and lack of native jobs at the cutoff only for a profile without NU7 opt-in parameters.", "Native Mainnet profile initialization compares every instantiated funding epoch, receiver, rate and selected recipient affecting a supported height to pinned Zebra, clipping at the same legacy boundary as execution. Well-formed future-only differences are outside the comparison."],
       "scenarios": ["scenario:nu63-historical-composition", "scenario:historical-adversarial"],
       "incomplete_reason": "This legacy rule deliberately does not interpret NU7; opt-in NU7 rules are separately owned and do not inherit this cutoff."
+    },
+    {
+      "id": "rule:upgrades:nu8-recognition",
+      "owner": "Zcash.Upgrades", "domain": "upgrades", "upgrades": ["NU7"],
+      "source_refs": ["source:zip:zip-0280-md", "source:zip:zip-0248-rst"],
+      "depends_on": [{"rule": "rule:upgrades:nu7-deployment", "kind": "semantic", "status": "resolved"}],
+      "spec": ["Zcash.Network.NU8.activation", "Zcash.Network.NU8.branchId", "Zcash.Network.NU8.minimumNetworkProtocolVersion", "Zcash.Network.NU8.transactionVersion", "Zcash.Network.NU8.versionGroupId", "Zcash.Network.NU8.registeredBundles", "Zcash.Network.NU8.activeBundleIds", "Zcash.Network.NU8.provisionalBundleIds", "Zcash.Network.NU8.activeSighashVariants", "Zcash.Network.NU8.lockboxRecipients", "Zcash.Upgrades.Historical.sourceEraAt"],
+      "exec": ["Zcash.Upgrades.Historical.selectAt", "Zcash.Validation.Historical.prepareBlock", "Zcash.Validation.Historical.MixedBlockValidation.prepare", "Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"],
+      "claims": [
+        {"id": "claim:upgrades:nu8-unsupported", "declaration": "Zcash.Upgrades.Historical.selectAt_nu8_unsupported", "kind": "schedule-refinement", "subject": "the configured NU8 cutoff selects a distinct unsupported capability", "scope": "Valid ordered schedules at or above the configured height, using the retained parent's successor. This is not a public scheduling or consensus acceptance claim."},
+        {"id": "claim:upgrades:nu8-source-excluded", "declaration": "Zcash.Upgrades.Historical.sourceEraAt_nu8_excluded", "kind": "soundness", "subject": "no historical source era is selected at the configured NU8 cutoff", "scope": "The historical source selection only; no NU8 rule or new supported Era is defined."}
+      ],
+      "native_premises": [],
+      "scenarios": ["scenario:nu8-capability-boundary"],
+      "incomplete_reason": "NU7 is the last modeled execution era. Recognition comprises draft identity and registry metadata and a configured refusal; V7 framing, enforcement, and all NU8 consensus rules are unimplemented."
     },
     {
       "id": "rule:accounting:nu61-funding-and-deferred",
@@ -4754,6 +4771,41 @@
       "rules": ["rule:upgrades:nu7-capability"]
     },
     {
+      "id": "obligation:nu8:capability-boundary",
+      "subject": "Apply the scheduled successor boundary without treating an NU8 candidate as NU7",
+      "scope": "Historical admission only: an explicit configured NU8 follows its NU7 predecessor strictly; at and after it the validator reports unsupported, not a consensus rejection. No configured height is inferred from draft public metadata.",
+      "support": "partial",
+      "unknown_gaps": ["The first NU8 block's proposed consensus rules are not interpreted."],
+      "provisions": [{"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":68,"line_end":71,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:68-71","digest":"b7d8abf15b4ebfbbe188ac0a0137ff0c51560ac918cf75f490f50f1cc8ac14ef"}],
+      "rules": ["rule:upgrades:nu8-recognition"]
+    },
+    {
+      "id": "obligation:nu8:draft-identity",
+      "subject": "Record the draft branch, public activation metadata, peer minimums and V7 format identity",
+      "scope": "Source metadata only. Mainnet is unpublished, the Testnet height is proposed, and the peer minima are not implemented as P2P behavior.",
+      "support": "partial",
+      "unknown_gaps": ["An unpublished activation does not supply a public or configured schedule."],
+      "provisions": [
+        {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":96,"line_end":110,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:96-110","digest":"712621e7be8627cf9d0c9ba82d029ffed02655314d436bdee4668d831687bf8f"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":43,"line_end":53,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:43-53","digest":"c718cf4ee57424d50f350acfcc2b73206859e948766e2f42e998cef157b2a27e"}
+      ],
+      "rules": ["rule:upgrades:nu8-recognition"]
+    },
+    {
+      "id": "obligation:nu8:v7-draft-registries",
+      "subject": "Distinguish V7 registration, draft activation, provisional pairs and lockbox assignments",
+      "scope": "Source metadata only; registered pairs, selected sighash variants and lockbox IDs do not authorize any V7 transaction or activate a funding stream.",
+      "support": "partial",
+      "unknown_gaps": ["No V7 parser, digest semantics, transaction validity or funding execution. The disbursement bundle type is not assigned."],
+      "provisions": [
+        {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":73,"line_end":92,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:73-92","digest":"293df58031be8e90958010b70d1d127c789dec028ebe22fb13420bc281e87a7f"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":358,"line_end":396,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396","digest":"a9c9f10cea945589a1100f93a4570df1e453814368477d738684cf8630faca3a"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":411,"line_end":432,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:411-432","digest":"5b3e3b652f3071186e41fc49ef14aab9f565e6db3eb0895a127db388794f1d45"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2184,"line_end":2206,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2184-2206","digest":"a9c22b61164e0729d353b3d489cad0357d5bce8901a33cd2d0dd0ef6e243c661"}
+      ],
+      "rules": ["rule:upgrades:nu8-recognition"]
+    },
+    {
       "id": "obligation:nu62:peer-metadata",
       "subject": "Retain NU6.2 minimum network protocol version 170150 for Mainnet and Testnet as metadata",
       "scope": "The public constant is recorded in the deployment inventory; network protocol handshake and disconnection remain deferred ZIP 201 work.",
@@ -5978,6 +6030,9 @@
     "obligation:nu61:activation-and-branch",
     "obligation:nu62:activation-and-branch",
     "obligation:nu7:unsupported-capability",
+    "obligation:nu8:capability-boundary",
+    "obligation:nu8:draft-identity",
+    "obligation:nu8:v7-draft-registries",
     "obligation:nu62:peer-metadata",
     "obligation:nu61:checked-net-deferred",
     "obligation:nu61:exact-disbursement-occurrences",
@@ -8119,6 +8174,41 @@
       "unknown_gaps": ["The refusal does not cover valid NU7 opt-in deployments or establish accepted public ancestry."]
     },
     {
+      "id": "operation:upgrades:nu8-capability",
+      "rule": "rule:upgrades:nu8-recognition",
+      "subject": "stop historical source selection and admission before any NU8 candidate work",
+      "revision": "configured-nu8-cutoff",
+      "upgrades": ["NU7"],
+      "definition_scope": "At and after the explicit configured cutoff, the retained predecessor selects a typed capability refusal. This extends neither the historical policy nor the lifetime of NU7's rules.",
+      "definition": {"kind":"lean","declaration":"Zcash.Upgrades.Historical.sourceEraAt"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.prepareBlock"}, {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepare"}, {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"}, {"kind":"native","path":"crates/offline-native/src/historical/engine.rs","symbol":"fn unsupported_nu8_height("}],
+      "claims": ["claim:upgrades:nu8-unsupported", "claim:upgrades:nu8-source-excluded"],
+      "support": "partial",
+      "unknown_gaps": ["No deployed NU8 policy and no comparison that qualifies public ancestry."],
+      "provisions": [{"obligation":"obligation:nu8:capability-boundary","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:68-71"}]
+    },
+    {
+      "id": "operation:upgrades:nu8-draft-registry",
+      "rule": "rule:upgrades:nu8-recognition",
+      "subject": "read the pinned draft identity and the V7 registries",
+      "revision": "draft-zip280-zip248",
+      "upgrades": ["NU7"],
+      "definition_scope": "Read-only source data, distinct from configured schedules, peer behavior, and executable consensus support.",
+      "definition": {"kind":"lean","declaration":"Zcash.Network.NU8.activation"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Network.NU8.activation"}],
+      "claims": [],
+      "support": "partial",
+      "unknown_gaps": ["Unpublished Mainnet activation, unassigned disbursement ID, and no V7 parsing or policy."],
+      "provisions": [
+        {"obligation":"obligation:nu8:draft-identity","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:96-110"},
+        {"obligation":"obligation:nu8:draft-identity","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:43-53"},
+        {"obligation":"obligation:nu8:v7-draft-registries","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:73-92"},
+        {"obligation":"obligation:nu8:v7-draft-registries","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396"},
+        {"obligation":"obligation:nu8:v7-draft-registries","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:411-432"},
+        {"obligation":"obligation:nu8:v7-draft-registries","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2184-2206"}
+      ]
+    },
+    {
       "id": "operation:accounting:nu61-checked-net-deferred",
       "rule": "rule:accounting:nu61-funding-and-deferred",
       "subject": "checked NU6.1 contribution, activation disbursement, signed net change, and exact coinbase claim",
@@ -10186,6 +10276,7 @@
     {"id": "scenario:history-cache-boundary", "owner": "Zcash.Commitments", "selector": "configured-offline-nu7", "mode": "offline", "domains": ["commitments"], "upgrades": ["Canopy", "NU5"], "required_families": ["malformed-history-cache", "history-cache-capacity"], "expected": "Malformed, inconsistent, and maximum-size history-cache inputs fail at the typed native input boundary for the named Canopy/NU5 interface slices; those tests do not infer later-era history-cache coverage.", "anchors": [{"path": "crates/offline-native/tests/history_boundary_regressions.rs", "anchor": "maximum_size_rebound_history_cache_is_a_typed_input_boundary_error"}]},
     {"id": "scenario:modern-offline-block", "owner": "Zcash.Validation.Offline", "selector": "configured-offline-nu7", "mode": "offline", "domains": ["validation", "sapling", "orchard"], "upgrades": ["NU7"], "required_families": ["configured-nu7-full-block", "receipt-coverage", "configuration-agreement"], "expected": "Configured modern full-block fixtures remain a bounded offline capability, not a network deployment claim.", "anchors": [{"path": "crates/offline-native/src/validator.rs", "anchor": "HeaderPow"}, {"path": "requirements/inherited-bitcoin.json", "anchor": "IBR-CONFIGURED-MODERN-FULL-BLOCK"}]},
     {"id": "scenario:policy-separation", "owner": "Zcash.Transaction", "mode": "required", "domains": ["policy-boundary"], "upgrades": ["all"], "required_families": ["policy-not-consensus"], "expected": "Relay and mempool rejection cannot be reported as a consensus rejection; this is a classification obligation without a selected executable gate.", "anchors": [{"path": "requirements/inherited-bitcoin.json", "anchor": "IBR-RELAY-MEMPOOL-POLICY"}]},
+    {"id":"scenario:nu8-capability-boundary","owner":"Zcash.Upgrades","mode":"required","domains":["upgrades","validation"],"upgrades":["NU7"],"required_families":["configured-nu8-cutoff","nu8-draft-registries"],"expected":"Pure controls exercise the retained-parent cutoff and draft registries without a NU8 corpus, executable consensus era or public schedule.","anchors":[{"path":"lean/Tests/NU8Source.lean","anchor":"activeSighashVariants =="},{"path":"crates/validation-core/src/historical.rs","anchor":"nu8_is_optional_ordered_metadata_and_an_unsupported_boundary"}]},
     {
       "id": "scenario:v5-zip244-digests",
       "owner": "Zcash.Transaction.Digest.V5",

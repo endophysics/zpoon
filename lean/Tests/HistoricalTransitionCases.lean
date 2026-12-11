@@ -112,6 +112,7 @@ private def selected (profile : Profile) (parentHeight candidateHeight : Nat) : 
   match selectPolicy profile ⟨⟨parentHeight⟩, candidateHeight⟩ with
   | .selected policy => pure policy
   | .unsupportedNu7 => throw "unsupported nu7"
+  | .unsupportedNu8 => throw "unsupported nu8"
   | .unresolvedCandidate => throw "unresolved candidate context"
   | .invalidDeployment => throw "invalid deployment"
 
@@ -397,6 +398,7 @@ private def upgrade (profile : Profile) (input : Json) : Except String (Json × 
             ("nativeJobCount", toJson jobs.length),
             ("nativeCrypto", "not-executed-supplied-context")])
       | _ => throw "unexpected cutoff worker response"
+  | .unsupportedNu8 => throw "unsupported nu8"
   | .unresolvedCandidate =>
       return (decoded, Json.mkObj [("stage", "policy-selection"), ("outcome", "unsupported"),
         ("reason", "unresolved-candidate-context"), ("nativeJobs", .arr #[]),

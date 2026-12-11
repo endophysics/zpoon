@@ -607,9 +607,12 @@ theorem SourcePreparedStep.logical_nsm_delta {before : State} {block : Block} {r
             | true =>
                 cases valid : validNu7Parameters consensus with
                 | false =>
-                    simp only [sourceEraAt, activationPlan, Bool.not_true, Bool.false_eq_true,
-                      activationActive, scheduled, activationPresent, ↓reduceIte, valid] at selection
-                    cases selection
+                    cases nu8 : sourceActiveAt consensus.activations.nu8 height
+                    ·
+                      simp only [sourceEraAt, activationPlan, Bool.not_true, Bool.false_eq_true,
+                        nu8, activationActive, scheduled, activationPresent, ↓reduceIte, valid] at selection
+                      cases selection
+                    · simp [sourceEraAt, nu8] at selection
                 | true => rfl
           have activationPositive : 0 < activationHeight := by
             have activationGreaterOne : 1 < activationHeight := by

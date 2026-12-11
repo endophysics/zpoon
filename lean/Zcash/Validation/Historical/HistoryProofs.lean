@@ -158,7 +158,9 @@ private theorem checked_candidate_era {prepared : Prepared}
     eraAt prepared.before.profile.consensus (prepared.before.height + 1) = some prepared.era := by
   rw [selectAt_next] at selected
   cases active : eraAt prepared.before.profile.consensus (prepared.before.height + 1) with
-  | none => simp [active] at selected
+  | none =>
+    simp [active] at selected
+    split at selected <;> contradiction
   | some era =>
     cases era <;> simp [active, Prepared.effective] at selected <;>
       first | contradiction | exact congrArg (fun policy => some policy.era) selected

@@ -291,10 +291,11 @@ private theorem orchard_canonical_active {consensus : Consensus} {height : Nat}
       by_cases valid : validActivations consensus.activations = true
       · have nu63 := notActiveNu63_of_notActiveNu62 consensus.activations height valid nu62
         have nu7 := notActiveNu7_of_notActiveNu63 consensus.activations height valid nu63
+        have nu8 := notActiveNu8_of_notActiveNu7 consensus.activations height valid nu7
         have active (activation : Option Nat) : sourceActiveAt activation height = activeAt activation height := by
           cases activation <;> rfl
         simp only [sourceEraAt, valid, Bool.not_true, Bool.false_eq_true, ite_false, active,
-          nu62, nu63, nu7, List.foldr, Option.some.injEq] at selected
+          nu62, nu63, nu7, nu8, List.foldr, Option.some.injEq] at selected
         repeat' split at selected
         all_goals subst era <;> simp_all [Pool.revision, Era.orchardCircuit]
       · simp [sourceEraAt, valid] at selected

@@ -787,6 +787,8 @@ pub(crate) fn replay_retained(options:&Options,archive:&mut Archive,profile:&Loa
     ensure!(retained_parent.block_hash==parent.block_hash,"retained fuzz parent differs from reconstructed history");
     let mutant:PrefixEntry=serde_json::from_value(metadata.get("candidate").context("retained fuzz candidate missing")?.clone())?;
     ensure!(parent.height.checked_add(1) == Some(mutant.height), "retained fuzz candidate changes its fixed parent height");
+    ensure!(!profile.document.consensus.activations.unsupported_nu8_at(mutant.height),
+        "retained fuzz candidate reaches unsupported nu8");
     let raw=historical_corpus::read_bounded(&case.join("inputs").join(&mutant.path),MAX_BLOCK_BYTES)?;
     ensure!(hex::encode(Sha256::digest(&raw))==mutant.raw_sha256,"retained fuzz candidate bytes changed");
     historical_corpus::retain_raw(&archive.root.join("inputs"),&mutant.path,&raw)?;
