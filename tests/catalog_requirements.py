@@ -830,12 +830,13 @@ class CatalogRequirements(unittest.TestCase):
 
     def test_experimental_envelope_has_no_active_upgrade(self) -> None:
         targets = {f"operation:transaction:experimental-v7-{component}" for component in ("envelope", "shielded")}
+        targets.add("operation:transaction:experimental-zip219")
         for identity in self.catalog["upgrade_identities"]:
             scoped = catalog.view(self.catalog, upgrade=identity["label"])
             self.assertFalse(targets.intersection(row["id"] for row in scoped["operations"]))
         for target in targets:
             operation = next(row for row in self.catalog["operations"] if row["id"] == target)
-            self.assertEqual(operation["transaction_formats"], [7])
+            self.assertEqual(operation["transaction_formats"], [5, 6, 7] if target.endswith("zip219") else [7])
 
             def promote(model):
                 next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]

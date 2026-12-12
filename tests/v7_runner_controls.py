@@ -90,18 +90,18 @@ class V7RunnerControls(unittest.TestCase):
                 v7_mutations.verify_outcomes(self.required, self.planned, bad, self.checked, context=self.context)
 
     def test_local_proof_omission(self):
-        replaced = [dict(row, elaboration=row['omission']) if row['fault'] == 'coupled-zero' else row
-                    for row in self.executed]
-        omitted = proof.Context(self.output / 'proof-omission', self.context.lake, self.audit)
+        fault = next(f for f in v7_mutations.FAULTS if f.name == 'coupled-zero')
+        row = next(r for r in self.executed if r['fault'] == fault.name)
+        ids = [fault.control, fault.witness]
+        requests = {r['id']: r['request'] for r in self.checked}
         with self.assertRaisesRegex(ValueError, 'coupled-zero: missing or substituted local equivalences'):
-            v7_mutations.verify_suite(self.required, self.planned, replaced, self.checked, omitted,
-                                      v7_mutations.FAULTS, v7_mutations.sources(),
-                                      lambda parts, fault: v7_mutations.assemble(parts, fault, prove=False),
-                                      v7_mutations.intended, '')
+            self.context.check(fault.name, row['omission'],
+                               v7_mutations.assemble(v7_mutations.sources(), fault, prove=False), ids,
+                               [requests[k] for k in ids], [row['controlResponse'], row['response']], omission=True)
 
     def test_local_proof_binding(self):
         row = next(r for r in self.executed if r['fault'] == 'coupled-zero')
-        record = row['elaboration']
+        record = row['execution']
         for altered, reason in [
                 (None, 'missing compilation evidence'),
                 (dict(record, unit=dict(record['unit'], sha256='0'*64)), 'source identity'),
@@ -109,7 +109,7 @@ class V7RunnerControls(unittest.TestCase):
                 (dict(record, invocation=dict(record['invocation'], exitCode=1)), 'failed or foreign compilation'),
                 (dict(record, invocation=dict(record['invocation'], stdout=row['omission']['invocation']['stdout'])),
                  'changed stdout identity')]:
-            bad = [dict(r, elaboration=altered) if r is row else r for r in self.executed]
+            bad = [dict(r, execution=altered) if r is row else r for r in self.executed]
             with self.assertRaisesRegex(ValueError, reason):
                 v7_mutations.verify_outcomes(self.required, self.planned, bad, self.checked, context=self.context)
 

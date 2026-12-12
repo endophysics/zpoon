@@ -39,6 +39,10 @@ def source_closure(root: Path) -> str:
     Generated results, build products and captured replay corpora are never
     treated as sources. Corpus indexes are supplied separately by each lane.
     """
+    return canonical_hash(source_inventory(root))
+
+
+def source_inventory(root: Path) -> list[tuple[str, str]]:
     suffixes = {".c", ".cxx", ".cpp", ".h", ".hpp", ".rs", ".lock", ".toml", ".lean", ".py", ".sh", ".json", ".nix", ".md"}
     skip = {".git", ".lake", "target", "__pycache__", ".cargo-home"}
     inventory = []
@@ -59,7 +63,7 @@ def source_closure(root: Path) -> str:
                 elif path.is_file() and (name == "fixtures" or path.suffix in suffixes
                                          or basename in ("lean-toolchain", "Makefile", "Dockerfile")):
                     inventory.append((path.relative_to(root).as_posix(), sha256(path)))
-    return canonical_hash(sorted(inventory))
+    return sorted(inventory)
 
 
 def seal_row(lane: str, *, contract: str, source: str, toolchains: dict, inputs: list[dict],

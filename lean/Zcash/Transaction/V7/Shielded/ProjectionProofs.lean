@@ -34,6 +34,13 @@ private theorem select_iff {α} (v : Envelope.View) (t : Nat) (cap : Nat)
             exact ⟨_,⟨s,b⟩,⟨rfl,rfl,rfl,rfl⟩,rfl⟩
   · cases x <;> simp [select, SelectionSpec, Owner.Original, known, cost]
 
+/-- A component may consume just the paired Sapling entry of an exact
+envelope, leaving even registered non-target bodies uninterpreted. -/
+theorem selectSapling_iff (v : Envelope.View) (cap : Nat) (s : Option (Owned Sapling.View)) :
+    select v 2 (Sapling.decode cap) = .ok s ↔
+      SelectionSpec v 2 Sapling.BodySpec s ∧ cost saplingCost s ≤ cap :=
+  select_iff v 2 cap Sapling.decode Sapling.BodySpec saplingCost Sapling.decode_iff s
+
 /-- Independent exact-envelope grammar and paired body sources characterize all
 successes, including sufficiency of the cumulative operational allowance. -/
 theorem decodeWithBudget_iff (b : Budget) (c : Cursor) (p : Projection) :

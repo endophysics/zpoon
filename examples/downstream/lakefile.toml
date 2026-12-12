@@ -69,6 +69,9 @@ name = "V7Envelope"
 name = "V7Shielded"
 
 [[lean_lib]]
+name = "Zip219"
+
+[[lean_lib]]
 name = "SaplingInputs"
 
 [[lean_lib]]

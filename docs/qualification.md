@@ -1101,6 +1101,115 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental ZIP 219
+
+Import `Zcash.Experimental.NU8` and open `Zcash.Experimental.NU8.Zip219`.
+`run profile cut parentBalance cursors` checks an ordered manifest of exact
+V5/V6/V7 intervals, not a block. Each row keeps the original buffer, interval
+and ordinal. The caller supplies the parent, not a proof of an accepted NU8
+prefix. `resolve` requires the existing valid deployment, u32 scheduled
+heights, signed-money capacity and an in-range successor. An invalid profile
+or mismatched candidate is an error. Explicit `none` is unscheduled.
+[ZIP 280](../atlas/source/zcash-zips-source/zips/zip-0280.md#L102-L104)
+leaves Mainnet undetermined; its Testnet number is not an implicit schedule.
+
+The [draft consensus rules](../atlas/source/zcash-zips-source/zips/zip-0219.md#L132-L176)
+apply at the configured height, including that height. Neither a branch word
+nor a coinbase height claim selects the epoch. `decidePolicy` checks supplied
+facts; `run_iff` relates the byte consumer to `Component`, not to full
+acceptance. Active transactions need **both** a nonnegative logical Sapling
+balance `b` and, for coinbase, zero Sapling Output descriptions, even at
+`b = 0`. Negative takes diagnostic priority. Ordinary change, transfers and
+mixed inputs are allowed by this component: the [wallet prohibition](../atlas/source/zcash-zips-source/zips/zip-0219.md#L209-L214)
+is deliberately stricter. Pre-activation `inactive` adds no restriction.
+The inherited coinbase Spend prohibition remains separate.
+
+V5/V6 read the conditional signed field, description counts and single
+null-prevout input. Indexed block occurrences can supply the exact interval
+via `block_v5_source` / `block_v6_source`. V7 uses ZIP 248's exact canonical
+maps and paired Sapling `(2,0)` payloads within the remaining-byte allowance.
+Omitted delta means logical zero, not missing outputs. An unknown type-2
+variant is unsupported, even delta-only. Full-width effecting type 1
+identifies coinbase irrespective of variant or delta. Other bodies remain
+opaque; malformed source, capability, policy and amount errors are distinct.
+No branch agreement, registry, payment recipient, coinbase-body, digest,
+proof, signature, fee, funding, whole-block or state-installation claim follows.
+
+`run_coverage` covers failures and duplicate values too. The checked public
+transition runs only when every row passes; `amount = none` means not run.
+It checks the parent, signed operands and every resulting prefix.
+`run_nonIncrease` gives `B' = B - b`, `0 ≤ B' ≤ B` and final
+`B₀ - Σ b` on that same active, amount-admitted sequence. A withdrawal
+can pass policy and overdraw. This result neither needs nor establishes
+hidden-value security. It does not construct an NU8 `Policy`; see the
+[separate cutoff](#configured-nu8-cutoff).
+
+Build `zip219_probe` in `lean/` and run `.lake/build/bin/zip219_probe` there.
+One JSON object per line, 16 MiB per transport batch. Numbers are decimal
+strings, bytes lowercase hex, limits exclusive. The fixed base is
+`profiles/configured-regtest-nu7.json`; `activation` overrides only its
+NU8 coordinate for research (`null` for unscheduled). For example:
+
+```json
+{"activation":"500","parent":"499","candidate":"500","balance":"1","transactions":[{"bytes":"0700008020a387875b16a5370000000000010109015500","start":"0","limit":"23"}]}
+```
+
+This opaque type-1 effect yields `active`, coinbase, no physical Sapling
+value, zero outputs, `allowed`, zero public delta and post-balance `1`.
+See the [downstream example](../examples/downstream/Zip219.lean) and
+`operation:transaction:experimental-zip219` for exact provisions and claims.
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/zip219" zip219 \
+  --expected-contract-digest "$REVIEWED_CONTRACT" --corpus "$INPUTS/corpora/nu7"
+```
+
+Use a fresh output directory and the original pinned configured NU7 corpus.
+The opt-in gate binds the compiler, contract, sources, probe, exact requests
+and independent expected observations, including an original Zebra V5
+interval. Its synthetic zero-balance coinbase Output is structural, not a
+claim about an authenticated note's value. It rechecks pure, staged, raw and
+native cutoff observations, with H0–105 checkpoint admission, native semantic
+commits H106–481 and refusal at configured H482. It passes the same original
+H108 V5 coinbase interval to the component at H108 and a hypothetical H482
+cut. The latter is a field-only comparison, not a replay of its authorization
+at H482. Both use a supplied zero starting balance, not a claim about the
+H481 ledger. The native adapter is **not** a ZIP 219 oracle.
+`zip219-evidence.json` retains the comparisons, mutation
+witnesses and preservation controls; `zip219-integrity.json` records elaborated
+premises, definition bodies, kernel dependencies and axioms. A coupled
+weakened predicate and checker must still agree locally and fail the frozen
+expectation. Missing evidence, failed compilation and timeouts cannot count
+as behavioral kills. This does not replace the projected-worker gate below.
+
+Each credited mutation includes its ordered case IDs, generated unit, run
+context digest and successful invocation with all three streams. The
+`amount-head-only` control leaves `allowed, negative` intact but incorrectly
+produces `[99, 100]` on `batch-late-negative`; the correct amount is absent.
+
+For a portable review, give each contract decision directory in order (each
+contains `contract.diff` and `contract-update.log`). Save the printed manifest
+SHA-256 separately from the archive.
+
+```sh
+python3 -B tools/zip219_review.py export "$RUN/zip219" review.tar.gz \
+  --contracts "$PRIOR_DECISION" --contracts "$DECISION"
+python3 -B tests/zip219_review_controls.py review.tar.gz "$MANIFEST_SHA256"
+# In a fresh extraction, using Python 3.11+ without Lake or Cargo:
+python3 -B tools/zip219_review.py verify --manifest-sha256 "$MANIFEST_SHA256"
+```
+
+`zip219-review.json` records relative retained files and the original source
+inventory. Re-encoding the embedded downstream Lake manifest as UTF-8 must
+match its original size and digest. The verifier checks the source inventory
+with the recorded Zebra digest, not a fresh vendor hash. Only the required
+Zebra vector and NU7 manifest, index and H108 block are supplied. Invocation
+paths are provenance, never lookup roots. Verification checks transcripts,
+not new elaboration or dispatch. For a fresh gate, provision the pinned
+Zebra checkout (`tools/zpoon.py vendor zebra`), locked toolchains and offline
+Cargo dependencies, and supply the full original corpus. Native state and
+build products require that fresh run.
+
 ### Configured NU8 cutoff
 
 `verify --suite bounded` requires `nu8-capability-boundary`. Its projected

@@ -1,4 +1,6 @@
 import Zcash.Transaction.V7.Envelope.Spec
 import Zcash.Transaction.V7.Shielded.ProjectionSpec
 
-/-! Experimental ZIP 248 envelope and selected shielded wire meanings. No deployment or validation. -/
+import Zcash.Experimental.NU8.Zip219.BatchSpec
+
+/-! Opt-in wire meanings and the scoped ZIP 219 proposal, not a validator. -/

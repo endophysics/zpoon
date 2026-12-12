@@ -10,7 +10,6 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from observations import identity
 import v7_handoff
 import v7_mutation_audit as proof
-import v7_mutations
 import v7_shielded_cases as corpus
 import v7_shielded_mutations as faults
 import v7_shielded_qualification as gate
@@ -106,20 +105,18 @@ class ShieldedRunner(unittest.TestCase):
                 faults.verify(self.required, self.planned, altered, self.rows, context=self.context)
 
     def test_local_proof_omission(self):
-        # Same planned/executed inventory, names, True flag and original replies.
-        # Only the actual proof-less launch and its generated source are substituted.
-        replaced = [dict(r, elaboration=r['omission']) if r['fault'] == faults.COUPLED else r
-                    for r in self.executed]
-        omitted = proof.Context(self.output / 'proof-omission', self.context.lake, self.audit)
+        fault = next(f for f in faults.FAULTS if f.name == faults.COUPLED)
+        row = next(r for r in self.executed if r['fault'] == fault.name)
+        ids = [fault.control, fault.witness]
+        requests = {r['id']: r['request'] for r in self.rows}
         with self.assertRaisesRegex(ValueError, 'shielded-coupled-orchard-cross: missing or substituted local equivalences'):
-            v7_mutations.verify_suite(self.required, self.planned, replaced, self.rows, omitted,
-                                      faults.FAULTS, faults.sources(),
-                                      lambda parts, fault: faults.assemble(parts, fault, prove=False),
-                                      faults.intended, 'shielded-')
+            self.context.check('shielded-' + fault.name, row['omission'],
+                               faults.assemble(faults.sources(), fault, prove=False), ids,
+                               [requests[k] for k in ids], [row['controlResponse'], row['response']], omission=True)
 
     def test_local_proof_binding(self):
         row = next(r for r in self.executed if r['fault'] == faults.COUPLED)
-        record = row['elaboration']
+        record = row['execution']
         for altered, reason in [
                 (None, 'missing compilation evidence'),
                 (dict(record, unit=dict(record['unit'], sha256='0'*64)), 'source identity'),
@@ -129,7 +126,7 @@ class ShieldedRunner(unittest.TestCase):
                 (dict(record, invocation=dict(record['invocation'], command=['lean'])), 'failed or foreign compilation'),
                 (dict(record, invocation=dict(record['invocation'], stdin=row['omission']['invocation']['stdin'])),
                  'changed stdin identity')]:
-            bad = [dict(r, elaboration=altered) if r is row else r for r in self.executed]
+            bad = [dict(r, execution=altered) if r is row else r for r in self.executed]
             with self.assertRaisesRegex(ValueError, reason):
                 faults.verify(self.required, self.planned, bad, self.rows, context=self.context)
 

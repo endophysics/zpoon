@@ -489,6 +489,13 @@ def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, An
     return result
 
 
+ZIP219_OWNER = "Zcash.Experimental.NU8.Zip219"
+
+
+def _experimental_owner(owner: Any) -> bool:
+    return owner == ZIP219_OWNER or str(owner).startswith("Zcash.Transaction.V7.")
+
+
 def _validate_upgrades(value: Any, where: str, upgrade_order: dict[str, int],
                        errors: list[str], *, experimental: bool = False) -> None:
     if experimental:
@@ -919,7 +926,9 @@ def _validate_operations(
                      f"operation {operation_id} has invalid semantic definition meaning", errors)
         formats = operation.get("transaction_formats")
         if formats is not None:
-            domain = (7,) if experimental else range(1, 7)
+            domain = range(1, 7)
+            if experimental:
+                domain = (5, 6, 7) if rules[rule_id]["owner"] == ZIP219_OWNER else (7,)
             _require(isinstance(formats, list) and all(type(format) is int and format in domain for format in formats)
                      and formats == sorted(set(formats)), f"operation {operation_id} has invalid transaction formats", errors)
         if "exclusion" in operation:
@@ -1147,7 +1156,7 @@ def _validate_model_links(
         _require(isinstance(rule.get("owner"), str) and rule["owner"], f"rule {rule_id} has no owner", errors)
         _require(isinstance(rule.get("domain"), str) and rule["domain"], f"rule {rule_id} has no domain", errors)
         _validate_upgrades(rule.get("upgrades"), f"rule {rule_id}", upgrade_order, errors,
-                           experimental=str(rule.get("owner")).startswith("Zcash.Transaction.V7."))
+                           experimental=_experimental_owner(rule.get("owner")))
         for field in ("source_refs", "depends_on", "spec", "exec", "claims", "native_premises", "scenarios"):
             _require(isinstance(rule.get(field), list), f"rule {rule_id} {field} must be an array", errors)
         _require(bool(rule.get("source_refs")), f"rule {rule_id} has no source references", errors)
@@ -1234,22 +1243,25 @@ def _validate_model_links(
         if isinstance(families, list):
             _require(all(isinstance(family, str) and family for family in families), f"scenario {scenario_id} has malformed required family", errors)
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
-        if scenario_id in ("scenario:experimental-v7-envelope", "scenario:experimental-v7-shielded"):
+        inventory = {"scenario:experimental-v7-envelope": "v7", "scenario:experimental-v7-shielded": "v7",
+                     "scenario:experimental-zip219": "zip219"}.get(scenario_id)
+        for key in ("v7", "zip219"):
+            if key != inventory:
+                _require(f"{key}_requests_sha256" not in scenario and f"{key}_mutations" not in scenario,
+                         f"{scenario_id} cannot own {key.upper()} inventories", errors)
+        if inventory:
             component = scenario_id.removeprefix("scenario:experimental-")
             path = root / f"fixtures/{component}-requests.json"
-            _require(path.is_file() and scenario.get("v7_requests_sha256") == _sha256_bytes(path.read_bytes()),
-                     f"{scenario_id} requires the reviewed V7 request inventory", errors)
-            faults = scenario.get("v7_mutations")
+            _require(path.is_file() and scenario.get(f"{inventory}_requests_sha256") == _sha256_bytes(path.read_bytes()),
+                     f"{scenario_id} requires the reviewed {inventory.upper()} request inventory", errors)
+            faults = scenario.get(f"{inventory}_mutations")
             valid = isinstance(faults, list) and faults and all(
                 isinstance(row, dict) and set(row) == {"fault", "kind", "witness", "preserved"}
                 and row["kind"] == "behavioral-kill" and row["witness"] != row["preserved"]
                 and all(isinstance(row[k], str) and CASE_SLUG.fullmatch(row[k])
                         for k in ("fault", "witness", "preserved")) for row in faults)
             _require(valid and len({row["fault"] for row in faults}) == len(faults),
-                     f"{scenario_id} requires distinct V7 mutation obligations", errors)
-        else:
-            _require("v7_requests_sha256" not in scenario and "v7_mutations" not in scenario,
-                     f"{scenario_id} cannot own V7 inventories", errors)
+                     f"{scenario_id} requires distinct {inventory.upper()} mutation obligations", errors)
         if scenario_id == "scenario:nu7-historical-composition":
             pin = scenario.get("difficulty_vectors_sha256")
             _require(selector == "configured-regtest-nu7" and isinstance(families, list)
@@ -1269,7 +1281,7 @@ def _validate_model_links(
                      f"scenario {scenario_id} cannot claim the provenance case inventory", errors)
         _require(not any(field in scenario for field in ("status", "observation", "observed", "passed", "results")), f"scenario {scenario_id} must not manufacture execution status", errors)
         _require(isinstance(scenario.get("domains"), list) and scenario["domains"], f"scenario {scenario_id} has no domains", errors)
-        experimental = str(scenario.get("owner")).startswith("Zcash.Transaction.V7.")
+        experimental = _experimental_owner(scenario.get("owner"))
         _validate_upgrades(scenario.get("upgrades"), f"scenario {scenario_id}", upgrade_order, errors,
                            experimental=experimental)
         if experimental:

@@ -223,7 +223,7 @@ def sources():
 
 def run(context, checked, cases, artifacts, required):
     parts = sources()
-    planned, challenges = shared.execute(context, checked, cases, artifacts, required, FAULTS,
-                                         parts, assemble, intended, 'shielded-')
+    planned, challenges, _ = shared.execute(context, checked, cases, artifacts, required, FAULTS,
+                                            parts, assemble, intended, 'shielded-')
     return (verify(required, planned, challenges, checked, context=context), challenges,
             challenge_context(shared.proof.ROOT, context.directory, cases, artifacts, context.lake, parts['Sites']))

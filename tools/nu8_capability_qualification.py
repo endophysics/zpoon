@@ -136,11 +136,15 @@ def raw_cases(path):
 
 
 def native_cases(path, profile, null_profile, binary):
+    yield from native_observations(path, profile, null_profile, identity(binary, executable=True)["sha256"])
+
+
+def native_observations(path, profile, null_profile, binary_sha256):
     result = read_json(path)
     require(result["sourcePin"] == native.SOURCE_PIN and result["corpusIndexSha256"] == native.INDEX_SHA256
             and result["profileSha256"] == identity(profile)["sha256"]
             and result["nullProfileSha256"] == identity(null_profile)["sha256"]
-            and result["binarySha256"] == identity(binary, executable=True)["sha256"], "native bindings differ")
+            and result["binarySha256"] == binary_sha256, "native bindings differ")
     scheduled = result["scheduled"]
     require(scheduled["acceptedRange"] == [106, 481] and scheduled["lastAccepted"]["outcome"] == "accepted"
             and scheduled["lastAccepted"]["height"] == 481 and scheduled["candidateFileCount"] == 376,

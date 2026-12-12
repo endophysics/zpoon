@@ -19,7 +19,6 @@ import integrity
 import v7_handoff
 
 ROOT = Path(__file__).resolve().parents[1]
-LAKE = v7_handoff.lake_command()
 FACADE = "Zcash.Experimental.NU8"
 PROBE = "Zcash.Runtime.WireV7.Probe"
 OWNER = "Zcash.Transaction.V7.Envelope"
@@ -81,7 +80,7 @@ def kernel_reports(names: list[str], module: str) -> dict[str, dict]:
     with tempfile.TemporaryDirectory(prefix="zpoon-v7-integrity-") as temporary:
         path = Path(temporary) / "Audit.lean"
         path.write_text(source, encoding="utf-8")
-        output = checked([LAKE, "env", "lean", str(path)], ROOT / "lean")
+        output = checked([v7_handoff.lake_command(), "env", "lean", str(path)], ROOT / "lean")
     try:
         records = [json.loads(line) for line in output.splitlines() if line.strip()]
         reports = {row["name"]: row for row in records}
@@ -107,10 +106,11 @@ def owned(row):
 def audit() -> dict:
     binding = v7_handoff.context(ROOT)
     package = ROOT / "lean"
-    checked([LAKE, "build", FACADE, PROBE, SHIELDED_PROBE, *STABLE, "Zcash.Meta.IntegrityExport",
+    lake = binding["toolchain"]["command"]
+    checked([lake, "build", FACADE, PROBE, SHIELDED_PROBE, *STABLE, "Zcash.Meta.IntegrityExport",
              "Zcash.Meta.V7IntegrityAudit"], package)
-    pure = integrity.export_environment(ROOT, [FACADE], lake=LAKE)
-    stable = integrity.export_environment(ROOT, STABLE, lake=LAKE)
+    pure = integrity.export_environment(ROOT, [FACADE], lake=lake)
+    stable = integrity.export_environment(ROOT, STABLE, lake=lake)
     declarations = integrity._export_declarations(pure)
     pure_graph = integrity._module_graph(pure)
     stable_graph = integrity._module_graph(stable)
@@ -191,7 +191,7 @@ def audit() -> dict:
 
 
 def audit_probe(module, owner, required, allowed, errors):
-    probe = integrity.export_environment(ROOT, [module], lake=LAKE)
+    probe = integrity.export_environment(ROOT, [module], lake=v7_handoff.lake_command())
     graph = integrity._module_graph(probe)
     declarations = integrity._export_declarations(probe)
     names = sorted(name for name, row in declarations.items()

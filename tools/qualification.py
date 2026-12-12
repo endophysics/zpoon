@@ -68,6 +68,15 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "zip219_reference_controls.py": {
+        "test_inventory_and_frozen_expectations", "test_context_and_priority",
+        "test_source_and_decision_distinctions", "test_ordered_amount_and_full_coverage", "test_late_rejection",
+    },
+    "zip219_runner_controls.py": {
+        "test_complete_evidence", "test_case_omissions_and_replacements", "test_repaired_source_substitutions",
+        "test_guard_omissions", "test_mandatory_mutations", "test_ordinary_execution_binding",
+        "test_wrong_proof_or_probe",
+    },
     "v7_shielded_reference_controls.py": {
         "test_literal_empty_and_reconstruction", "test_literal_failures_and_positive_companions",
         "test_source_identity_and_fields", "test_strict_comparator_and_owner_poison",
@@ -809,6 +818,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     payloads.add_argument("--shielded-probe", type=Path, required=True)
     payloads.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                           required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import zip219_qualification as zip219
+    policy = subcommands.add_parser(zip219.GATE)
+    policy.set_defaults(run_component=zip219.run)
+    policy.add_argument("--corpus", type=Path, required=True)
+    policy.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import utxo_provenance_execution
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)

@@ -155,6 +155,10 @@ name = "v7_shielded_probe"
 root = "Zcash.Runtime.WireV7.ShieldedProbe"
 
 [[lean_exe]]
+name = "zip219_probe"
+root = "Zcash.Runtime.Zip219Probe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

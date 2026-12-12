@@ -75,6 +75,7 @@ def verify_outcomes(expected, planned, outcomes, checked, *, context):
 
 
 def verify_suite(expected, planned, outcomes, checked, context, faults, parts, compile_unit, distinguish, prefix):
+    verify_selection(expected, plan(faults), 'required')
     verify_selection(expected, planned, 'planned')
     executed = [{k: row[k] for k in ('fault', 'witness', 'preserved', 'kind')} for row in outcomes]
     verify_selection(expected, executed, 'executed')
@@ -84,35 +85,36 @@ def verify_suite(expected, planned, outcomes, checked, context, faults, parts, c
         name = row['fault']
         label = prefix + name
         fault = by_name[name]
+        if 'invocation' in row or 'elaboration' in row:
+            raise ValueError(f'{label}: duplicate execution evidence')
         if not distinguish(name, rows[row['witness']], row['response']):
             raise ValueError(f'{name}: survivor or wrong-stage difference')
         control = rows[row['preserved']]['expected']
         if 'error' in control or not ref.compare(control, row['controlResponse']):
             raise ValueError(f'{name}: lost control')
-        elaborated = False
-        if label in proof.REQUIRED:
-            companions = row.get('companions', {})
-            if set(companions) != set(fault.companions):
-                raise ValueError(f'{label}: missing or substituted companion')
-            for key in fault.companions:
-                if not distinguish(name, rows[key], companions[key]):
-                    raise ValueError(f'{label}: wrong companion outcome for {key}')
-            requests = [rows[k]['request'] for k in (fault.control, fault.witness, *fault.companions)]
-            replies = [row['controlResponse'], row['response'], *(companions[k] for k in fault.companions)]
-            elaborated = context.check(label, row.get('elaboration'), compile_unit(parts, fault), requests, replies)
-            if label in proof.OMISSIONS:
-                reject_omission(context, label, row.get('omission'), compile_unit(parts, fault, prove=False),
-                                requests, replies)
+        companions = row.get('companions', {})
+        if set(companions) != set(fault.companions):
+            raise ValueError(f'{label}: missing or substituted companion')
+        for key in fault.companions:
+            if not distinguish(name, rows[key], companions[key]):
+                raise ValueError(f'{label}: wrong companion outcome for {key}')
+        ids = [fault.control, fault.witness, *fault.companions]
+        requests = [rows[k]['request'] for k in ids]
+        replies = [row['controlResponse'], row['response'], *(companions[k] for k in fault.companions)]
+        elaborated = context.check(label, row.get('execution'), compile_unit(parts, fault), ids, requests, replies)
+        if label in proof.OMISSIONS:
+            reject_omission(context, label, row.get('omission'), compile_unit(parts, fault, prove=False),
+                            ids, requests, replies)
         if row.get('decoderEquivalencesElaborated') is not elaborated:
             raise ValueError(f'{name}: decoder equivalence elaboration mismatch')
     return {'expected': expected, 'planned': planned, 'executed': executed}
 
 
-def reject_omission(context, label, evidence, body, requests, replies):
+def reject_omission(context, label, evidence, body, ids, requests, replies):
     # All launches, source identities and replies must still check. Only an
     # actual missing local theorem inventory is a successful omission control.
     try:
-        context.check(label, evidence, body, requests, replies, omission=True)
+        context.check(label, evidence, body, ids, requests, replies, omission=True)
     except ValueError as error:
         if str(error) == f'{label}: missing or substituted local equivalences':
             return
@@ -182,10 +184,12 @@ def sources():
 
 
 def run(context, checked, cases, artifacts, *, required):
-    return execute(context, checked, cases, artifacts, required, FAULTS, sources(), assemble, intended, '')
+    planned, challenges, _ = execute(context, checked, cases, artifacts, required, FAULTS, sources(),
+                                     assemble, intended, '')
+    return planned, challenges
 
 
-def launch(context, cases, artifacts, label, body, requests, *, omission=False):
+def launch(context, cases, artifacts, label, body, ids, requests, *, omission=False):
     from qualification import run_process
     directory = context.directory
     if omission:
@@ -203,6 +207,7 @@ def launch(context, cases, artifacts, label, body, requests, *, omission=False):
                                   timeout=60, check=False, stdin=inputs)
     invocation = cases[-1]
     invocation['cwd'] = str(cwd)
+    invocation['experimentSha256'] = context.experiment(source, ids)
     if code:
         raise ValueError(f'{label}: invalid mutant or execution failure, not a kill; see {stdout}')
     if source != identity(unit):
@@ -211,11 +216,10 @@ def launch(context, cases, artifacts, label, body, requests, *, omission=False):
         replies = [json.loads(line) for line in stream]
     if len(replies) != len(requests):
         raise ValueError(f'{label}: incomplete mutation execution')
-    evidence = None
+    evidence = {'unit': source, 'invocation': invocation, 'caseIds': ids}
     if label in proof.REQUIRED:
-        audit = identity(directory / f'{label}.audit.json')
-        artifacts.append(audit)
-        evidence = {'unit': source, 'audit': audit, 'invocation': invocation}
+        evidence['audit'] = identity(directory / f'{label}.audit.json')
+        artifacts.append(evidence['audit'])
     return replies, evidence
 
 
@@ -230,10 +234,8 @@ def execute(context, checked, cases, artifacts, required, faults, parts, compile
         selected = ids if fault is None else [fault.control, fault.witness, *fault.companions]
         requests = [rows[k]['request'] for k in selected]
         body = compile_unit(parts, fault)
-        replies, evidence = launch(context, cases, artifacts, label, body, requests)
-        elaborated = False
-        if label in proof.REQUIRED:
-            elaborated = context.check(label, evidence, body, requests, replies)
+        replies, evidence = launch(context, cases, artifacts, label, body, selected, requests)
+        elaborated = context.check(label, evidence, body, selected, requests, replies)
         for key, actual in zip(selected, replies, strict=True):
             if fault and key != fault.control:
                 if not distinguish(fault.name, rows[key], actual):
@@ -243,14 +245,14 @@ def execute(context, checked, cases, artifacts, required, faults, parts, compile
         if fault:
             row = {'fault': fault.name, 'kind': 'behavioral-kill', 'witness': fault.witness,
                    'preserved': fault.control, 'controlResponse': replies[0], 'response': replies[1],
-                   'decoderEquivalencesElaborated': elaborated}
-            if elaborated:
-                row['elaboration'] = evidence
+                   'decoderEquivalencesElaborated': elaborated, 'execution': evidence}
             if fault.companions:
                 row['companions'] = dict(zip(fault.companions, replies[2:], strict=True))
             if label in proof.OMISSIONS:
                 omitted = compile_unit(parts, fault, prove=False)
-                _, row['omission'] = launch(context, cases, artifacts, label, omitted, requests, omission=True)
-                reject_omission(context, label, row['omission'], omitted, requests, replies)
+                _, row['omission'] = launch(context, cases, artifacts, label, omitted, selected, requests, omission=True)
+                reject_omission(context, label, row['omission'], omitted, selected, requests, replies)
             outcomes.append(row)
-    return planned, outcomes
+        else:
+            baseline = evidence
+    return planned, outcomes, baseline

@@ -2,6 +2,15 @@
 
 Run `lake build` from this directory to build the examples as a separate package against Zpoon's public library.
 
+## Experimental ZIP 219
+
+`lake build Zip219` checks [a supplied V5 withdrawal and V7 effecting-map
+coinbase](Zip219.lean) immediately before and at a configured research
+activation. Import `Zcash.Experimental.NU8`, not the historical validator.
+The example consumes the checked prefix result. Its structural bytes are
+not proof or signature vectors. See [component scope and the JSON
+probe](../../docs/qualification.md#experimental-zip-219).
+
 ## Legacy V1 transaction bytes
 
 [`LegacyV1.lean`](LegacyV1.lean) decodes a bounded slice, proves that re-encoding recovers the original bytes, and derives the historical transaction fields. Run `lake build LegacyV1` to check just this example.

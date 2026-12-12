@@ -1,15 +1,16 @@
-"""Bind a coupled mutation to its own local Lean theorems and probe invocation."""
+"""Bind every mutation to one Lean invocation; check local proofs where required."""
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 
-from observations import identity
+from observations import canonical_hash, identity
 from v7_reference import compare
 
 ROOT = Path(__file__).resolve().parents[1]
 ENVELOPE = 'Zcash.Transaction.V7.Envelope.'
 SHIELDED = 'Zcash.Transaction.V7.Shielded.'
+ZIP219 = 'Zcash.Experimental.NU8.Zip219.'
 
 # Independent of the assembler's module and example selection. Require local
 # owners on both sides of each equivalence, not an import of the pristine API.
@@ -21,10 +22,13 @@ INNER = {
     SHIELDED + 'Protocol.decode_iff': (SHIELDED + 'Protocol.decode', SHIELDED + 'Protocol.BodySpec'),
     SHIELDED + 'decodeWithBudget_iff': (SHIELDED + 'decodeWithBudget', SHIELDED + 'Source'),
 }
+POLICY = {ZIP219 + 'decidePolicy_iff':
+          (ZIP219 + 'decidePolicy', ZIP219 + 'Permitted')}
 REQUIRED = {'baseline': OUTER, 'coupled-zero': OUTER,
             'shielded-baseline': INNER, 'shielded-coupled-orchard-cross': INNER,
-            'shielded-coupled-proof-u16': INNER}
-OMISSIONS = {'coupled-zero', 'shielded-coupled-orchard-cross'}
+            'shielded-coupled-proof-u16': INNER,
+            'zip219-baseline': POLICY, 'zip219-coupled-zero-output': POLICY}
+OMISSIONS = {'coupled-zero', 'shielded-coupled-orchard-cross', 'zip219-coupled-zero-output'}
 
 
 def require(ok, reason):
@@ -50,30 +54,50 @@ class Context:
     lake: str
     audit: dict
 
-    def check(self, label, evidence, body, requests, replies, *, omission=False):
-        """Re-read every retained artifact. A successful --run alone proves no lemma."""
-        directory = self.directory / 'proof-omission' if omission else self.directory
+    # In a relocated review, only directory is used for reads. The paths in
+    # the command and even the audit directive in the source stay original.
+    original_directory: Path | None = None
+    original_root: Path = ROOT
+
+    def experiment(self, unit, ids):
+        return canonical_hash({'context': self.audit['binding'], 'unit': unit, 'caseIds': ids})
+
+    def check(self, label, evidence, body, ids, requests, replies, *, omission=False):
+        relative = Path('proof-omission') if omission else Path()
+        directory = self.directory / relative
+        original = (self.original_directory or self.directory) / relative
+
+        def retained(path):
+            return {**identity(path), 'path': str(original / path.name)}
+
         require(isinstance(evidence, dict), f'{label}: missing compilation evidence')
+        require(evidence.get('caseIds') == ids, f'{label}: substituted cases')
         unit = directory / f'{label}.lean'
-        sidecar = directory / f'{label}.audit.json'
-        require(evidence.get('unit') == identity(unit) and
-                evidence['unit']['sha256'] == digest(instrument(directory, label, body)),
+        require(compare(evidence.get('unit'), retained(unit)) and
+                evidence['unit']['sha256'] == digest(instrument(original, label, body)),
                 f'{label}: mutant source identity mismatch')
-        require(evidence.get('audit') == identity(sidecar), f'{label}: substituted theorem audit')
-        invocation = evidence['invocation']
+        invocation = evidence.get('invocation')
         job = 'mutation-' + label
-        require(invocation.get('label') == job and invocation.get('cwd') == str(ROOT / 'lean') and
-                invocation.get('command') == [self.lake, 'env', 'lean', '--run', str(unit)] and
-                invocation.get('exitCode') == 0 and invocation.get('timedOut') is False,
-                f'{label}: failed or foreign compilation')
+        require(isinstance(invocation, dict), f'{label}: missing invocation')
+        require(invocation.get('label') == job and invocation.get('cwd') == str(self.original_root / 'lean') and
+                invocation.get('command') == [self.lake, 'env', 'lean', '--run', str(original / unit.name)] and
+                compare(invocation.get('exitCode'), 0) and invocation.get('timedOut') is False and
+                compare(invocation.get('timeoutSeconds'), 60), f'{label}: failed or foreign compilation')
+        require(invocation.get('experimentSha256') == self.experiment(evidence['unit'], ids),
+                f'{label}: stale invocation for source, cases or run context')
         for stream, path, expected in (
                 ('stdin', directory / f'{label}.jsonl', requests),
                 ('stdout', directory / f'{job}.stdout.log', replies),
                 ('stderr', directory / f'{job}.stderr.log', None)):
-            require(invocation.get(stream) == identity(path), f'{label}: changed {stream} identity')
+            require(compare(invocation.get(stream), retained(path)), f'{label}: changed {stream} identity')
             if expected is not None:
                 with path.open() as source:
                     require(compare(expected, [json.loads(line) for line in source]), f'{label}: changed {stream} rows')
+        if label not in REQUIRED:
+            require('audit' not in evidence, f'{label}: unexpected theorem audit')
+            return False
+        sidecar = directory / f'{label}.audit.json'
+        require(compare(evidence.get('audit'), retained(sidecar)), f'{label}: substituted theorem audit')
         report = json.loads(sidecar.read_bytes())
         require(report.get('label') == label and report.get('bodySha256') == digest(body),
                 f'{label}: theorem audit source mismatch')
