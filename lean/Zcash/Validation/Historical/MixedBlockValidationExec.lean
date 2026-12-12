@@ -5,6 +5,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.NoteTreeValidation
+import Zcash.Validation.Historical.SigopsExec
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Commitments.HistoryAuthorization.Exec
 
@@ -32,6 +33,7 @@ inductive Error where
   | historyAuthorization (error : Zcash.Primitives.Blake2b256.Batch.Error)
   | headerCommitment
   | combinedReceipt
+  | sigopsProvider
   | completion (error : RejectReason)
   | history (error : CheckedHistory.Error)
   | historyTransport (error : HistoryStaged.Error)
@@ -120,6 +122,9 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
   if let some pool := NoteTreeValidation.failedAppend scope.prepared receipts then
     throw (.noteTree (.nativeRefusal pool))
   let native ← (CheckedHistory.readCompletion scope.prepared receipts).mapError historyFailure
+  -- `finish` and `finishM` have already checked the authorization commitment.
+  -- A contradiction in an otherwise successful reply is not a bad header.
+  if !Sigops.agrees scope.commitments.projection scope.prepared receipts then throw .sigopsProvider
   pure ⟨selected, inputs, native⟩
 
 def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed : Completion) :

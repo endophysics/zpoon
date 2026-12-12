@@ -56,6 +56,8 @@ import Zcash.Pools.Sapling.WireV4.Exec
 import Zcash.Pools.Sapling.WireV5.Exec
 import Zcash.Pools.Orchard.WireV5.Exec
 import Zcash.Pools.Transparent.Exec
+import Zcash.Pools.Transparent.Script.Exec
+import Zcash.Validation.Historical.SigopsExec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.HistoryExec
 import Zcash.Validation.Historical.MixedBlockValidationExec

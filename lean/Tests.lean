@@ -54,4 +54,6 @@ import Tests.HistoricalNu7SourceHistory
 import Tests.HistorySourceControls
 import Tests.NoteTreeDependencies
 import Tests.NoteTreePreflight
+import Tests.ScriptSigopsControls
+import Tests.ScriptSigopsDependencies
 import Tests.SaplingStatement

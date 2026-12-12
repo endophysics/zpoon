@@ -96,14 +96,17 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
     (ok : planNotes scope receipts = .ok notes) :
     CheckedHistory.selectWindows scope.prepared = .ok notes.selected ∧
       NoteTreeValidation.prepare scope.prepared scope.commitments.projection = .ok notes.inputs ∧
-      CheckedHistory.readCompletion scope.prepared receipts = .ok notes.native := by
+      CheckedHistory.readCompletion scope.prepared receipts = .ok notes.native ∧
+      Sigops.agrees scope.commitments.projection scope.prepared receipts = true := by
   cases policy : CheckedHistory.selectWindows scope.prepared <;>
     cases trees : NoteTreeValidation.prepare scope.prepared scope.commitments.projection <;>
     cases refusal : NoteTreeValidation.failedAppend scope.prepared receipts <;>
     cases folded : CheckedHistory.readCompletion scope.prepared receipts <;>
     simp [planNotes, policy, trees, refusal, folded] at ok
+  cases counts : Sigops.agrees scope.commitments.projection scope.prepared receipts <;>
+    simp [counts] at ok
   cases ok
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Every successful raw completion supplies the very same compared note
 tree object to the MMR plan and the installed-state result. -/
@@ -170,7 +173,7 @@ theorem finish_success_steps (blake : Zcash.Primitives.Blake2b256.Interpretation
       CheckedHistory.finalize blake scope.prepared receipts = .ok result.after := by
   obtain ⟨notes, parent, next, header, binding, sameReceipts, planned, built, history, first, last⟩ :=
     finish_success_plans blake scope receipts result accepted
-  obtain ⟨chosen, _, folded⟩ := planNotes_success planned
+  obtain ⟨chosen, _, folded, _⟩ := planNotes_success planned
   have native := (NoteTreeValidation.plan_success built).1
   have stages : CheckedHistory.planCompleted scope.prepared notes.selected result.completion
       result.checked.combined = .ok parent := by

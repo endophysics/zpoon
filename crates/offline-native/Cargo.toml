@@ -33,6 +33,10 @@ path = "src/historical/nu5_fixture.rs"
 required-features = ["fixture-factory"]
 
 [[bin]]
+name = "script-sigops-observe"
+path = "src/bin/script-sigops-observe.rs"
+
+[[bin]]
 name = "mixed-block-zebra-observe"
 path = "src/bin/mixed-block-zebra-observe.rs"
 

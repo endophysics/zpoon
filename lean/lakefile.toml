@@ -147,5 +147,9 @@ name = "historical_note_tree_component"
 root = "Tests.NoteTreeComponent"
 
 [[lean_exe]]
+name = "script_sigops_probe"
+root = "Tests.ScriptSigops"
+
+[[lean_exe]]
 name = "sapling_boundary"
 root = "Tests.SaplingBoundary"

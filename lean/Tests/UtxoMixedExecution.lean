@@ -289,6 +289,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .historyAuthorization error => s!"history_authorization: {reprStr error}"
   | .headerCommitment => "header_commitment"
   | .combinedReceipt => "combined_receipt"
+  | .sigopsProvider => "sigops_provider"
   | .history .receiptDisagreement => "receipt_disagreement"
   | .history .nativeHistoryShape => "native_history_shape"
   | .history (.history error) => s!"history: {reprStr error}"

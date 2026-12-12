@@ -52,6 +52,7 @@ CATALOG_TESTS = (
     "review_capsule_controls.py",
     "utxo_provenance_inventory_controls.py",
     "note_tree_trace_regressions.py",
+    "test_script_sigops_reference.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -67,6 +68,23 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "script_sigops_legacy_evidence.py": {
+        "test_unchanged", "test_receipt_mutations", "test_native_no_work", "test_mutant_no_work",
+        "test_decoder_no_work", "test_build_no_work", "test_driver_swaps", "test_decoder_target",
+        "test_build_targets", "test_input_binding", "test_launch_contract", "test_launch_inventory",
+        "test_build_output_binding", "test_sdk_configuration",
+    },
+    "script_sigops_route_controls.py": {
+        "test_unchanged_execution", "test_missing_native_requests", "test_missing_parent_exchanges",
+        "test_job_and_receipt_accounting", "test_failed_positive_script", "test_foreign_execute_context",
+        "test_unrelated_snapshot_field", "test_route_case_inventory", "test_probe_interval_and_finalize",
+        "test_session_termination_and_order", "test_probe_disposition", "test_failed_successor_script",
+    },
+    "test_script_sigops_reference.py": {
+        "test_literal_source_witnesses", "test_inventory_and_zero_execution_rejected",
+        "test_evidence_omissions", "test_faults_against_unchanged_oracle",
+        "test_weakened_predicate_and_coupled_execution", "test_required_qualification_inventory",
+    },
     "shielded_history_reference.py": {
         "test_base_activation_and_repeated_roots", "test_exact_events_spans_multiplicity_and_namespaces",
         "test_duplicate_rejection_and_continuation", "test_owning_parent_anchor_and_prior_roots",
@@ -724,6 +742,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     subcommands = parser.add_subparsers(dest="gate", required=True)
     subcommands.add_parser("catalog-integrity")
     subcommands.add_parser("lean-integrity")
+    import script_sigops_qualification as sigops
+    sigops.arguments(subcommands.add_parser(sigops.GATE))
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)
@@ -859,7 +879,8 @@ def main() -> int:
         else:
             families, cases, artifacts = run_unittest_controls(root, output, gate=arguments.gate,
                                                                 tests=(arguments.test,), family=arguments.family)
-    except (OSError, QualificationError, ValueError, KeyError, IndexError, TypeError) as error:
+    except (OSError, QualificationError, ValueError, KeyError, IndexError, TypeError,
+            AssertionError, subprocess.SubprocessError) as error:
         failure = str(error)
         if partial.report is not None:
             cases, artifacts = partial.cases, partial.artifacts

@@ -87,9 +87,11 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
     if arguments.first().and_then(|argument| argument.to_str()) == Some("--observe-policy") {
         return observe_policy(arguments.into_iter().skip(1).collect());
     }
-    if arguments.first().and_then(|argument| argument.to_str()) == Some("--primitives") {
+    let mode = arguments.first().and_then(|argument| argument.to_str());
+    if matches!(mode, Some("--primitives" | "--sigops-prefix")) {
+        let prefix_only = mode == Some("--sigops-prefix");
         let (profile, prefix_index) = parse_primitive_arguments(arguments.into_iter().skip(1))?;
-        return run_primitives(profile, prefix_index).await;
+        return run_primitives(profile, prefix_index, prefix_only).await;
     }
     let arguments = parse_arguments(arguments.into_iter())?;
     let mut engine = Engine::initialize(&arguments).await;
@@ -1126,8 +1128,13 @@ struct SnapshotPage<'a> {
     entries: &'a [Value],
 }
 
-async fn run_primitives(profile: PathBuf, prefix_index: Option<PathBuf>) -> Result<(), String> {
-    let mut session = nu5_primitives::Session::initialize(&profile, prefix_index.as_deref());
+async fn run_primitives(profile: PathBuf, prefix_index: Option<PathBuf>, prefix_only: bool) -> Result<(), String> {
+    let mut session = if prefix_only {
+        let index = prefix_index.as_deref().ok_or("--sigops-prefix requires --prefix-index")?;
+        nu5_primitives::Session::configured_prefix(&profile, index)
+    } else {
+        nu5_primitives::Session::initialize(&profile, prefix_index.as_deref())
+    };
     let stdin = io::stdin();
     let mut stdin = stdin.lock();
     let stdout = io::stdout();

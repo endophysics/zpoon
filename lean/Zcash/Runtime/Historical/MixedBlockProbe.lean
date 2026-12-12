@@ -260,6 +260,8 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .historyAuthorization error => plain (blakeFailure error)
   | .headerCommitment => plain ("header", "combined-commitment")
   | .combinedReceipt => plain ("complete", "combined-receipt")
+  | .sigopsProvider => plain ("operational", "sigops_provider")
+  | .completion .sigops => plain ("complete", "sigops")
   | .completion .commitment => plain ("complete", "legacy-header-commitment")
   | .completion _ => plain ("complete", "historical-receipts")
   | .history .receiptDisagreement => plain ("history", "receipt-disagreement")
@@ -735,13 +737,32 @@ private def sessionRefusal (request : Json) (trace : List Json) (rounds noteRoun
       | none => []
       | some ordinal => [("ordinal", toJson ordinal)]
 
-private def sessionSuccess (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
+private def sigopFields (enabled : Bool) (accepted : MixedBlockValidation.Accepted) :
+    IO (List (String × Json)) := do
+  if !enabled then return []
+  let some plan := Sigops.fromOriginal accepted.commitments.projection accepted.prepared
+    | throw (IO.userError "accepted Script inventory lost its context")
+  let rows := plan.transactions.map fun row =>
+    let inputs := row.inputs.map fun input =>
+      let redeem := match input.redeem with
+        | none => Json.null
+        | some r => Json.mkObj [("start", toJson r.start), ("stop", toJson r.stop), ("count", toJson r.count)]
+      Json.mkObj [("span", spanJson input.span), ("legacy", toJson input.legacy), ("redeem", redeem)]
+    let outputs := row.outputs.map fun output =>
+      Json.mkObj [("span", spanJson output.span), ("legacy", toJson output.legacy)]
+    Json.mkObj [("index", toJson row.index), ("inputs", toJson inputs), ("outputs", toJson outputs),
+      ("p2sh", toJson row.additional)]
+  return [("sigops", Json.mkObj [("legacy", toJson plan.legacy), ("total", toJson accepted.completion.sigops),
+    ("transactions", toJson rows)])]
+
+private def sessionSuccess (counts : Bool) (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
     (accepted : MixedBlockValidation.Accepted)
     (equality : List (String × Json)) : IO Json := do
   return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace),
     ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds), ("noteTreeTrace", .arr noteRounds)] ++
     completionContextFields state ++ [("status", toJson "ok"), ("stateEquality", Json.mkObj equality)] ++
-    (← nextFields accepted.after) ++ resultFields accepted.commitments accepted.checked.combined
+    (← sigopFields counts accepted) ++ (← nextFields accepted.after) ++
+    resultFields accepted.commitments accepted.checked.combined
 
 private def readSessionRequest (reader : Frames.Reader) : IO (Json × Request) := do
   let some line ← ioResult (← reader.readFrame) | throw (IO.userError "continuation request is missing")
@@ -765,7 +786,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
     (poisonInitial : State) (suppliedReset : Option State) (received : Nat)
     (poisoned healthy : List Zcash.Primitives.Historical.Receipt) (nextReceived : Nat)
     (nextReceipts : List Zcash.Primitives.Historical.Receipt)
-    (resetAfterHealthy rawControl rawAdmissionOnly : Bool) : IO Unit := do
+    (resetAfterHealthy rawControl rawAdmissionOnly counts : Bool) : IO Unit := do
   let reader ← Frames.Reader.ofStream (← IO.getStdin) maxLineBytes
   let output ← IO.getStdout
   let retained ← IO.mkRef poisonInitial
@@ -794,13 +815,13 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       writeSessionResponse output (← sessionRefusal poisonJson (← poisonTrace.get).reverse (← rounds.get)
         (← noteRounds.get) poisonBefore poisonEquality refusal)
   | .ok accepted =>
-      writeSessionResponse output (← sessionSuccess poisonJson (← poisonTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionSuccess counts poisonJson (← poisonTrace.get).reverse (← rounds.get)
         (← noteRounds.get) poisonBefore accepted poisonEquality)
       throw (IO.userError "poisoned completion was accepted")
   if let some parent := suppliedReset then retained.set parent
   let healthyInitial := suppliedReset.getD poisonInitial
   let (healthyJson, healthyRequest) ← readSessionRequest reader
-  if poisonRequest.cursor != healthyRequest.cursor then
+  if !counts && poisonRequest.cursor != healthyRequest.cursor then
     throw (IO.userError "healthy continuation does not repeat the poisoned source")
   if healthyRequest.id = poisonRequest.id || healthyRequest.job = poisonRequest.job then
     throw (IO.userError "healthy continuation repeats the poisoned invocation")
@@ -825,7 +846,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
     else pure false
   if rawControl && !rawHealthy then throw (IO.userError "raw healthy preparation disagrees")
   retained.set healthyAccepted.after
-  writeSessionResponse output (← sessionSuccess healthyJson (← healthyTrace.get).reverse (← rounds.get)
+  writeSessionResponse output (← sessionSuccess counts healthyJson (← healthyTrace.get).reverse (← rounds.get)
     (← noteRounds.get) healthyBefore healthyAccepted
       (healthyEquality healthyAccepted.after ++ if rawControl then [("pureRawPrepared", toJson rawHealthy)] else []))
   if resetAfterHealthy then retained.set healthyInitial
@@ -851,7 +872,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       let consumed := sameStateFields healthyAccepted.after followupAccepted.prepared.before &&
         sameStateFields healthyAccepted.after followupBefore
       retained.set followupAccepted.after
-      writeSessionResponse output (← sessionSuccess followupJson (← followupTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionSuccess counts followupJson (← followupTrace.get).reverse (← rounds.get)
         (← noteRounds.get) followupBefore followupAccepted
         [("scheme", toJson "State.fields"), ("consumedInstalled", toJson consumed),
           ("installed", toJson (!(sameStateFields followupBefore followupAccepted.after)))])
@@ -871,7 +892,7 @@ private def readCheckedGenesis (path : System.FilePath) : IO (State × Json) :=
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
-    (genesis : System.FilePath) : IO Unit := do
+    (genesis : System.FilePath) (counts : Bool) : IO Unit := do
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
   let (initial, reply) ← readCheckedGenesis genesis
@@ -911,9 +932,11 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
-    let verdict := match result with
-      | .ok accepted => [("status", toJson "ok")] ++ resultFields accepted.commitments accepted.checked.combined
-      | .error refusal => [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
+    let verdict ← match result with
+      | .ok accepted => do
+        pure <| [("status", toJson "ok")] ++ (← sigopFields counts accepted) ++
+          resultFields accepted.commitments accepted.checked.combined
+      | .error refusal => pure [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))]
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
   requireSessionEnd reader
@@ -929,10 +952,11 @@ def run (args : List String) : IO UInt32 := do
     let history ← History.Backend.create blake
     try
       match options with
-      | ["--checked-history", genesis, "--note-tree", notePath] =>
+      | [mode, genesis, "--note-tree", notePath] =>
+          unless mode == "--checked-history" || mode == "--sigops-history" do return ← usage
           let notes ← NoteTree.Backend.create notePath
           try
-            serveCheckedHistory sha blake history notes genesis
+            serveCheckedHistory sha blake history notes genesis (mode == "--sigops-history")
             return 0
           finally
             notes.stop
@@ -963,7 +987,7 @@ def run (args : List String) : IO UInt32 := do
             | "--supplied-ironwood-full" => some (false, "full")
             | "--supplied-ironwood-last-slots" => some (false, "last-slots")
             | _ => none
-          unless mode == "--continuation" || afterHealthy || supplied || noteFault.isSome do return ← usage
+          unless mode == "--continuation" || mode == "--sigops-continuation" || afterHealthy || supplied || noteFault.isSome do return ← usage
           let accepted ← loadParent history prefixPath
           let initial := if supplied then suppliedInstalledTotalParent accepted
             else match noteFault with
@@ -979,6 +1003,7 @@ def run (args : List String) : IO UInt32 := do
               (match noteFault with
                 | some (_, fault) => fault == "last-slots"
                 | none => false)
+              (mode == "--sigops-continuation")
           finally
             notes.stop
       | _ => return ← usage
