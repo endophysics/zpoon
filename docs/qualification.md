@@ -917,7 +917,7 @@ python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
   "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
 
-### Experimental V7 envelope (not NU8 consensus support)
+### Experimental V7 envelope
 
 `work/nu8-v7-envelope` starts at `e123a4cd40da0c23159feff53c663d44d70ade82`.
 Its only format authority is [ZIP 248](../atlas/source/zcash-zips-source/zips/zip-0248.rst)
