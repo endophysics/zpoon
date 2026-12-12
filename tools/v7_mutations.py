@@ -51,6 +51,38 @@ FAULTS = (
 )
 
 
+def plan(faults):
+    return [{'fault': f.name, 'witness': f.witness, 'preserved': f.control, 'kind': 'behavioral-kill'}
+            for f in faults]
+
+
+def verify_selection(expected, selected, stage):
+    def by_fault(rows):
+        return {r['fault']: r for r in rows}
+
+    required = by_fault(expected)
+    if not required or len(required) != len(expected):
+        raise ValueError('empty or duplicate required mutation')
+    if len(selected) != len(required) or by_fault(selected) != required:
+        raise ValueError(f'{stage} mutation inventory mismatch')
+
+
+def verify_outcomes(expected, planned, outcomes, checked):
+    verify_selection(expected, planned, 'planned')
+    executed = [{k: row[k] for k in ('fault', 'witness', 'preserved', 'kind')} for row in outcomes]
+    verify_selection(expected, executed, 'executed')
+    rows = {r['id']: r for r in checked}
+    for row in outcomes:
+        name = row['fault']
+        if row.get('decoderEquivalencesElaborated') is not (name == 'coupled-zero'):
+            raise ValueError(f'{name}: decoder equivalence elaboration mismatch')
+        if not intended(name, rows[row['witness']], row['response']):
+            raise ValueError(f'{name}: survivor or wrong-stage difference')
+        if not ref.compare(rows[row['preserved']]['expected'], row['controlResponse']):
+            raise ValueError(f'{name}: lost control')
+    return {'expected': expected, 'planned': planned, 'executed': executed}
+
+
 def assemble(parts, fault=None):
     """Use actual module bodies in a fresh compilation unit, never patch the checkout."""
     sources = parts.copy()
@@ -70,43 +102,50 @@ def assemble(parts, fault=None):
                     imports.add(line)
             else:
                 bodies.append(line)
+    if fault is None or fault.name == 'coupled-zero':
+        bodies += ['open Zcash.Transaction.V7.Envelope',
+                   'example := decodePrefixWithBudget_iff', 'example := decodeExactWithBudget_iff',
+                   'example := decodeCheckedWithBudget_iff']
     return '\n'.join([*sorted(imports), *bodies, ''])
 
 
-def intended(fault, row, actual):
+def intended(name, row, actual):
     request, expected = row['request'], row['expected']
     if ref.compare(expected, actual):
         return False
-    if fault.name == 'ordinal-match':
+    if name == 'ordinal-match':
         return (actual.get('error'), actual.get('position')) == ('nonCanonical', expected['stop'])
-    if fault.name == 'write-zero':
+    if name == 'write-zero':
         return actual.get('encoded') == request['leading'] + '0700008020a387875b16a53700000000010100' + '00' * 10
     if 'value' not in actual or 'error' in actual:
         return False
-    if fault.name == 'outer-limit':
+    if name == 'outer-limit':
         scope = actual['maps'][1]['records'][0]['scope']
         return scope['limit'] == request['limit'] and not scope['exact'] and actual['value'] == expected['value']
-    if fault.name == 'narrow-id':
+    if name == 'narrow-id':
         return actual['value']['effects'][-1][0] == str(2**63 - 1) and actual['stop'] == expected['stop']
-    if fault.name == 'ignore-trailing':
+    if name == 'ignore-trailing':
         return actual['stop'] == '19' and actual['reconstructed'] == request['bytes'][:-2]
-    if fault.name == 'missing-auth':
+    if name == 'missing-auth':
         return actual['stop'] == '18' and actual['reconstructed'] == request['bytes'] + '00'
-    if fault.name == 'five-words':
+    if name == 'five-words':
         return actual['stop'] == '23' and actual['effectEnd'] == '22'
     return actual['stop'] == request['limit'] and actual['reconstructed'] == request['bytes']
 
 
-def run(root: Path, output: Path, checked, cases, artifacts):
+def run(root: Path, output: Path, checked, cases, artifacts, *, required, lake):
     from qualification import run_process
+    faults = FAULTS
+    planned = plan(faults)
+    verify_selection(required, planned, 'planned')
     owner = root / 'lean/Zcash/Transaction/V7/Envelope'
     modules = ('Spec', 'Maps', 'Exec', 'Writer', 'Layout', 'Payload', 'Basics', 'MapProofs', 'Proofs')
     parts = {m: (owner / f'{m}.lean').read_text() for m in modules}
     parts['Probe'] = (root / 'lean/Zcash/Runtime/WireV7/Probe.lean').read_text()
     rows = {row['id']: row for row in checked}
     outcomes = []
-    ids = sorted({case for f in FAULTS for case in (f.control, f.witness)})
-    for fault in (None, *FAULTS):
+    ids = sorted({case for f in faults for case in (f.control, f.witness)})
+    for fault in (None, *faults):
         label = 'baseline' if fault is None else fault.name
         selected = ids if fault is None else [fault.control, fault.witness]
         unit = output / f'{label}.lean'
@@ -115,7 +154,7 @@ def run(root: Path, output: Path, checked, cases, artifacts):
         requests.write_text(''.join(json.dumps(rows[k]['request']) + '\n' for k in selected))
         artifacts.append(identity(unit))
         _, stdout, code = run_process(root / 'lean', output, 'mutation-' + label,
-                                      ['lake', 'env', 'lean', '--run', str(unit)], cases,
+                                      [lake, 'env', 'lean', '--run', str(unit)], cases,
                                       timeout=30, check=False, stdin=requests)
         if code:
             raise ValueError(f'{label}: invalid mutant or execution failure, not a kill; see {stdout}')
@@ -124,12 +163,12 @@ def run(root: Path, output: Path, checked, cases, artifacts):
             raise ValueError(f'{label}: incomplete mutation execution')
         for key, actual in zip(selected, replies, strict=True):
             if fault and key == fault.witness:
-                if not intended(fault, rows[key], actual):
+                if not intended(label, rows[key], actual):
                     raise ValueError(f'{label}: survivor or wrong-stage difference on {key}')
             elif (fault and 'error' in rows[key]['expected']) or not ref.compare(rows[key]['expected'], actual):
                 raise ValueError(f'{label}: lost control {key}')
         if fault:
             outcomes.append({'fault': label, 'kind': 'behavioral-kill', 'witness': fault.witness,
-                             'preserved': fault.control, 'response': replies[-1],
+                             'preserved': fault.control, 'controlResponse': replies[0], 'response': replies[-1],
                              'decoderEquivalencesElaborated': label == 'coupled-zero'})
-    return outcomes
+    return planned, outcomes

@@ -1,6 +1,7 @@
 """Literal and adversarial controls for the independent V7 evidence path."""
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from copy import deepcopy
 
@@ -61,6 +62,33 @@ class V7ReferenceControls(unittest.TestCase):
         sparse['request'] = deepcopy(opaque['request'])
         with self.assertRaisesRegex(ValueError, 'request identity mismatch'):
             cases.validate_inventory(rows)
+
+    def test_producer_cannot_erase_required_witnesses(self):
+        healthy = cases.cases()
+        cases.validate_inventory(healthy)
+        requests = {row['id']: row['request'] for row in healthy}
+        replacements = {
+            'raw-high-expiry': requests['empty'],
+            'delta-only': requests['empty'],
+            'effect-only': requests['empty'],
+            'nonzero-start': requests['empty'],
+            'bounded': requests['nonzero-start'],
+            'opaque': requests['known-empty-transparent'],
+            'budget-fit': requests['budget-roomy'],
+            'checked-expiry-edge': dict(requests['checked-expiry-edge'], op='exact'),
+            'identifier-not-index': dict(requests['identifier-not-index'], queries=[]),
+            'write-prefix': dict(requests['write-prefix'], leading=''),
+            'write-valid': dict(requests['write-valid'], value=cases.value()),
+        }
+        for ident, replacement in replacements.items():
+            with self.subTest(case=ident):
+                self.assertNotIn('error', ref.observe(replacement))
+                # The producer itself now emits this positive for every call,
+                # including any attempt to "freeze" a second invocation.
+                drifted = [dict(row, request=replacement) if row['id'] == ident else row for row in healthy]
+                with patch.object(cases, 'cases', return_value=drifted):
+                    with self.assertRaisesRegex(ValueError, 'request identity mismatch: ' + ident):
+                        cases.validate_inventory(cases.cases())
 
     def test_nested_payload_and_altered_prefix_boundaries(self):
         rows = {row['id']: row['request'] for row in cases.cases()}

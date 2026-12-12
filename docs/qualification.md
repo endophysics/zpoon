@@ -957,18 +957,45 @@ selection/intrinsic checks, or the endpoint for whole-map and trailing checks.
 `resourceRefused` is not malformed input. `encodeWithBudget` validates the
 materialized value before testing total output size including its prefix.
 
-Use fresh output paths. The JSON-lines inspector takes batches up to 16 MiB;
-bytes are lowercase hex, integers decimal strings, spans half-open absolute
-offsets. The component compares full observations to the independent Python
-grammar, not a production V7 reader. Pinned Zebra has no matching reader.
+The JSON-lines inspector takes batches up to 16 MiB; bytes are lowercase
+hex, integers decimal strings, spans half-open absolute offsets. Pinned Zebra
+has no matching reader. The independent Python grammar checks every field,
+interval, payload, join and reconstructed byte, not just the verdict.
+
+The [reviewed request inventory](../fixtures/v7-envelope-requests.json)
+contains SHA-256 of each complete request using `observations.canonical_hash`.
+It was frozen from the reviewed `e3acea2691` request stream (SHA-256
+`855cc0ac7b7b2e744db9d8d9010519e4750871804df7b8383d567bb003a469b3`):
+104 curated cases and a separate `generated` group of eight. Intentional
+witness changes require reviewing the request, its digest and the inventory
+pin in `scenario:experimental-v7-envelope`. That scenario separately names
+each mandatory fault, witness, preserved positive and classification. Checking
+never updates either inventory.
+
+Use the provisioned checkout and the independently selected contract digest.
+Choose `ZPOON_LAKE` if the pinned Lake launcher is not on `PATH`. Use a fresh
+output directory outside the source closure:
 
 ```sh
-(cd lean && lake build Zcash.Experimental.NU8 v7_envelope_probe Zcash.Validation.Historical.MixedBlockProjectionExec)
-(cd examples/downstream && lake build V7Envelope)
-python3 -B tools/v7_integrity.py --output /tmp/v7-integrity.json
-python3 -B tools/qualification.py --root . --output /tmp/v7-qualification \
-  v7-envelope --v7-probe lean/.lake/build/bin/v7_envelope_probe
+: "${ZPOON_EXPECTED_CONTRACT_SHA256:?set the reviewed integrity contract digest}"
+RUN=$(mktemp -d)
+python3 -B tools/qualification.py --root . --output "$RUN/component" \
+  v7-envelope --v7-probe lean/.lake/build/bin/v7_envelope_probe \
+  --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
 ```
+
+The gate builds `Zcash.Experimental.NU8`, the inspector and the historical
+projection target, builds downstream `V7Envelope`, runs `tools/v7_integrity.py`
+and `tools/zpoon.py check`, then executes the built inspector, stable guards
+and Lean mutations. It checks the source closure and resolved Lean/Lake
+identities across stages. Lake may reuse valid build products; the receipt
+records the build pipeline, not a proof of the compiler or host.
+`receipt.json` binds the audit, command logs, `v7-requests.jsonl`, full
+`v7-evidence.json` observations and the final mandatory controls. Family
+counts mix requests, guards, mutations and tests; they are not a transaction
+count. For focused checks, run `python3 -B tests/v7_reference_controls.py -v`
+or `python3 -B tests/v7_runner_controls.py "$RUN/component/v7-evidence.json" -v`
+on the unchanged checkout with its original build products.
 
 These are opt-in component checks only. They neither widen V1–V6 dispatch
 nor supply bundle bodies, registry activation, fees, digests, cryptography,

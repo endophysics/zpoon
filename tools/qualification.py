@@ -72,7 +72,13 @@ MANDATORY_CASES = {
         "test_independent_bytes_writer_and_full_width", "test_weakened_reference_is_rejected",
         "test_stale_reference_pin_is_rejected", "test_substituted_observation_is_rejected",
         "test_request_substitution_is_rejected", "test_nested_payload_and_altered_prefix_boundaries",
-        "test_literal_positions_and_budget_edges",
+        "test_literal_positions_and_budget_edges", "test_producer_cannot_erase_required_witnesses",
+    },
+    "v7_runner_controls.py": {
+        "test_intact_handoff", "test_every_omission_and_singleton", "test_duplicate_and_substituted_faults",
+        "test_wrong_witness_control_or_classification", "test_wrong_stage_and_missing_equivalences",
+        "test_missing_or_unrelated_audit", "test_missing_build_or_downstream", "test_changed_probe",
+        "test_changed_shared_dependency_or_contract", "test_inconsistent_tool_selections",
     },
     "shielded_history_reference.py": {
         "test_base_activation_and_repeated_roots", "test_exact_events_spans_multiplicity_and_namespaces",
@@ -754,6 +760,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     v7 = subcommands.add_parser("v7-envelope")
     v7.set_defaults(run_component=v7_qualification.run)
     v7.add_argument("--v7-probe", type=Path, required=True)
+    v7.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                    required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import utxo_provenance_execution
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)

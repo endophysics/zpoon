@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,9 +16,10 @@ import tempfile
 import tomllib
 
 import integrity
+import v7_handoff
 
 ROOT = Path(__file__).resolve().parents[1]
-LAKE = os.environ.get("ZPOON_LAKE", "lake")
+LAKE = v7_handoff.lake_command()
 FACADE = "Zcash.Experimental.NU8"
 PROBE = "Zcash.Runtime.WireV7.Probe"
 OWNER = "Zcash.Transaction.V7.Envelope"
@@ -87,6 +87,7 @@ def paths(export: dict, starts: tuple[str, ...], targets: tuple[str, ...]) -> li
 
 
 def audit() -> dict:
+    binding = v7_handoff.context(ROOT)
     package = ROOT / "lean"
     checked([LAKE, "build", FACADE, PROBE, *STABLE, "Zcash.Meta.IntegrityExport",
              "Zcash.Meta.V7IntegrityAudit"], package)
@@ -182,7 +183,9 @@ def audit() -> dict:
                        "kernel": reports.get(name)}
                 for name, row in sorted(declarations.items())
                 if matches(OWNER, row.get("home_module") or "") and row.get("visibility") == "public"}
-    return {"schema": "zpoon.v7-integrity.v1", "ok": not errors,
+    if binding != v7_handoff.context(ROOT):
+        errors.append("source closure, contract or actual tools changed during audit")
+    return {"schema": "zpoon.v7-integrity.v2", "ok": not errors, "binding": binding,
             "principalTheorems": list(PRINCIPAL), "allowedAxioms": sorted(allowed),
             "declarations": selected, "pureImportGraph": pure_graph,
             "probeKernel": probe_reports, "probeImportGraph": probe_graph, "stableImportGraph": stable_graph,

@@ -3079,7 +3079,7 @@
       ],
       "native_premises": [],
       "scenarios": ["scenario:nu8-capability-boundary"],
-      "incomplete_reason": "NU7 is the last modeled execution era. Recognition comprises draft identity and registry metadata and a configured refusal; V7 framing, enforcement, and all NU8 consensus rules are unimplemented."
+      "incomplete_reason": "NU7 is the last modeled execution era. The historical route recognizes draft metadata and refuses at a configured NU8 cutoff. Separate operation:transaction:experimental-v7-envelope supplies opt-in outer framing, canonical maps and source views only. Bundle bodies, registry and deployment enforcement, V7 digests, accounting and NU8 consensus acceptance remain unavailable."
     },
     {
       "id": "rule:accounting:nu61-funding-and-deferred",
@@ -4847,7 +4847,7 @@
       "subject": "Distinguish V7 registration, draft activation, provisional pairs and lockbox assignments",
       "scope": "Source metadata only; registered pairs, selected sighash variants and lockbox IDs do not authorize any V7 transaction or activate a funding stream.",
       "support": "partial",
-      "unknown_gaps": ["No V7 parser, digest semantics, transaction validity or funding execution. The disbursement bundle type is not assigned."],
+      "unknown_gaps": ["These registries provide metadata, not parsing or validation. Outer framing is separate (operation:transaction:experimental-v7-envelope). Digest semantics, transaction validity and funding execution are unavailable; the disbursement bundle type is not assigned."],
       "provisions": [
         {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":73,"line_end":92,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:73-92","digest":"293df58031be8e90958010b70d1d127c789dec028ebe22fb13420bc281e87a7f"},
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":358,"line_end":396,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396","digest":"a9c9f10cea945589a1100f93a4570df1e453814368477d738684cf8630faca3a"},
@@ -8269,7 +8269,7 @@
       "executors": [{"kind":"lean","declaration":"Zcash.Network.NU8.activation"}],
       "claims": [],
       "support": "partial",
-      "unknown_gaps": ["Unpublished Mainnet activation, unassigned disbursement ID, and no V7 parsing or policy."],
+      "unknown_gaps": ["Mainnet activation is unpublished and the disbursement ID is unassigned. This metadata operation neither parses nor authorizes transactions; see operation:transaction:experimental-v7-envelope for opt-in outer framing."],
       "provisions": [
         {"obligation":"obligation:nu8:draft-identity","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:96-110"},
         {"obligation":"obligation:nu8:draft-identity","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:43-53"},
@@ -9733,7 +9733,22 @@
     {
       "id":"scenario:experimental-v7-envelope","owner":"Zcash.Transaction.V7.Envelope","mode":"investigative",
       "domains":["transaction","encoding","runtime"],"upgrades":["experimental"],
-      "required_families":["v7-reference","v7-literals","v7-controls","v7-stable","v7-mutations"],
+      "required_families":["v7-reference","v7-literals","v7-controls","v7-stable","v7-mutations","v7-runner-controls"],
+      "v7_requests_sha256":"9dcb5537e1c77ddc907bffe856733c69d0f959e9493eef7767855dc77fc7afa6",
+      "v7_mutations":[
+        {"fault":"nonstrict","kind":"behavioral-kill","witness":"duplicate-effect","preserved":"numeric-order"},
+        {"fault":"pair-order","kind":"behavioral-kill","witness":"duplicate-variant","preserved":"numeric-order"},
+        {"fault":"omit-agreement","kind":"behavioral-kill","witness":"variant-mismatch","preserved":"sparse"},
+        {"fault":"omit-coverage","kind":"behavioral-kill","witness":"orphan","preserved":"sparse"},
+        {"fault":"ordinal-match","kind":"behavioral-kill","witness":"sparse","preserved":"opaque"},
+        {"fault":"narrow-id","kind":"behavioral-kill","witness":"widths","preserved":"sparse"},
+        {"fault":"outer-limit","kind":"behavioral-kill","witness":"effect-only","preserved":"delta-only"},
+        {"fault":"missing-auth","kind":"behavioral-kill","witness":"missing-auth","preserved":"sparse"},
+        {"fault":"ignore-trailing","kind":"behavioral-kill","witness":"exact-suffix","preserved":"sparse"},
+        {"fault":"five-words","kind":"behavioral-kill","witness":"five-word","preserved":"write-valid"},
+        {"fault":"write-zero","kind":"behavioral-kill","witness":"write-zero","preserved":"write-valid"},
+        {"fault":"coupled-zero","kind":"behavioral-kill","witness":"delta-zero","preserved":"delta-only"}
+      ],
       "expected":"Experimental ZIP 248 framing, exact payload scopes and reconstruction agree with independent observations; stable consumers do not admit flagged V7.",
       "anchors":[{"path":"tools/v7_qualification.py","anchor":"def run("},{"path":"tools/v7_reference.py","anchor":"def observe("},{"path":"lean/Zcash/Runtime/WireV7/Probe.lean","anchor":"def run "}]
     },

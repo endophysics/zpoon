@@ -395,6 +395,20 @@
         "upgrades": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
         "required_families": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
         "difficulty_vectors_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "v7_requests_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "v7_mutations": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["fault", "kind", "witness", "preserved"],
+            "properties": {
+              "fault": {"$ref": "#/$defs/case_slug"},
+              "kind": {"const": "behavioral-kill"},
+              "witness": {"$ref": "#/$defs/case_slug"},
+              "preserved": {"$ref": "#/$defs/case_slug"}
+            }
+          }
+        },
         "expected": {"type": "string", "minLength": 1},
         "neutral_campaign": {"$ref": "#/$defs/neutral_campaign"},
         "anchors": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/anchor"}}

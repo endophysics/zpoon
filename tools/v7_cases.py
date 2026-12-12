@@ -1,46 +1,18 @@
 """Deterministic source-authored V7 corpus and evidence-consumer controls."""
 from copy import deepcopy
+import json
+from pathlib import Path
+
+from observations import canonical_hash
 import v7_reference as ref
 
 HEADER = '0700008020a387875b16a53700000000'
 EMPTY = HEADER + '000000'
 BUDGET = {'perMap': '1000', 'entries': '2000', 'payload': '100000', 'totalPayload': '200000'}
 
-# Frozen independently of the generated case list; positives are mandatory too.
-REQUIRED = {
-    'header': {'empty', 'wrong-flag', 'wrong-version', 'wrong-group', 'cross-v5', 'cross-v6', 'short-word', 'short-group', 'raw-branch-zero', 'checked-branch-zero', 'checked-expiry'},
-    'framing': {'missing-auth', 'nonzero-start', 'bounded', 'invalid-cursor', 'five-word', 'prefix-suffix', 'exact-suffix', 'two-first', 'two-second'},
-    'maps': {'sparse', 'delta-only', 'effect-only', 'orphan', 'variant-mismatch', 'delta-zero', 'numeric-order', 'duplicate-delta', 'duplicate-effect', 'duplicate-auth', 'descending-delta', 'descending-effect', 'descending-auth', 'duplicate-variant'},
-    'compact': {'widths', 'count-252', 'count-253', 'overlong-count', 'overlong-type', 'overlong-variant', 'overlong-length', 'short-compact', 'huge-count', 'huge-length'},
-    'payload': {'empty-payload', 'opaque', 'truncated-payload', 'length-252', 'length-253', 'length-65535', 'length-65536'},
-    'budget': {'budget-fit', 'budget-entries', 'budget-per-map', 'budget-payload', 'budget-total', 'budget-roomy'},
-    'writer': {'write-valid', 'write-prefix', 'write-budget', 'write-zero', 'write-duplicate', 'write-orphan', 'write-variant', 'write-overflow'},
-    'generated': {'generated-0', 'generated-1', 'generated-2', 'generated-3', 'generated-4', 'generated-5', 'generated-6', 'generated-7'},
-}
-
-REQUIRED['header'].update({
-    'checked-unknown-branch', 'raw-high-expiry', 'checked-expiry-edge',
-    'truncated-branch', 'truncated-expiry', 'v5-word-v7-group', 'v6-word-v7-group',
-})
-REQUIRED['maps'].update({
-    'effect-auth-variant', 'duplicate-variant-delta', 'duplicate-variant-auth',
-    'numeric-order-delta', 'numeric-order-auth',
-})
-REQUIRED['payload'].update({
-    'equal-width-distinct', 'known-empty-transparent', 'forbidden-effect-placement',
-    'altered-length-valid',
-})
-REQUIRED['framing'].update({'nested-first-prefix', 'nested-first-exact', 'nested-second-exact', 'bounded-truncation'})
-REQUIRED['budget'].update({'aggregate-maps', 'zero-budgets', 'identifier-not-index', 'payload-before-canonical'})
-REQUIRED['compact'].update({
-    'count-32-huge', 'count-64-huge', 'count-32-short', 'count-64-short',
-    'length-32-huge', 'length-64-huge', 'length-32-short', 'length-64-short',
-})
-REQUIRED['writer'].update({
-    'write-signed-underflow', 'write-signed-overflow', 'write-header-overflow',
-    'write-variant-overflow', 'write-bad-order', 'write-cap-exact',
-    'write-cap-one-under',
-})
+# Canonical JSON hashes of the reviewed requests, grouped by family. Checking
+# never regenerates the curated witnesses or the separate deterministic sample.
+REQUESTS = Path(__file__).resolve().parents[1] / 'fixtures/v7-envelope-requests.json'
 
 # Literal result categories and failure positions are independent of the oracle.
 POSITIVE = {
@@ -302,16 +274,18 @@ def validate_inventory(rows):
     ids = [row['id'] for row in rows]
     if len(ids) != len(set(ids)): raise ValueError('duplicate case identity')
     actual = {(row['family'],row['id']) for row in rows}
-    required = {(family, ident) for family, ids in REQUIRED.items() for ident in ids}
+    pins = json.loads(REQUESTS.read_text(encoding='utf-8'))
+    required = {(family, ident) for family, group in pins.items() for ident in group}
     if actual != required: raise ValueError(f'inventory mismatch: missing={sorted(required-actual)}, unexpected={sorted(actual-required)}')
     if ref.SOURCE != 'fe4349d6a619e05226c261a9b2517c86a5fe18bf' or ref.ZIP != '4d381fe5c007aa77771d289c2918c835ddf96bb07f5b3ecebfea21b8d1181cbf':
         raise ValueError('stale source pin')
     if POSITIVE & FAILURES.keys() or POSITIVE | FAILURES.keys() != set(ids):
         raise ValueError('incomplete or conflicting literal outcome inventory')
-    frozen_requests = {row['id']: row['request'] for row in cases()}
+    identities = {}
     for row in rows:
         ident = row['id']
-        if not ref.compare(row['request'], frozen_requests[ident]):
+        identities[ident] = pins[row['family']][ident]
+        if canonical_hash(row['request']) != identities[ident]:
             raise ValueError('request identity mismatch: ' + ident)
         expected = ref.observe(row['request'])
         if expected['source'] != ref.SOURCE or expected['zip'] != ref.ZIP:
@@ -343,6 +317,7 @@ def validate_inventory(rows):
         raise ValueError('literal sparse values mismatch')
     if [m['records'][0]['payloadSpan'] for m in sparse['maps'][1:]] != [['43','44'], ['57','58']]:
         raise ValueError('literal payload mismatch')
+    return identities
 
 
 def run_controls():

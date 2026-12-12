@@ -5,8 +5,10 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from observations import identity
+from observations import canonical_hash, identity
 import v7_cases
+import v7_handoff
+import v7_mutations
 import v7_reference
 
 SOURCE = "fe4349d6a619e05226c261a9b2517c86a5fe18bf"
@@ -34,10 +36,12 @@ def validate_responses(rows, responses):
             "empty, missing, or extra probe responses")
 
 
-def compare_rows(rows, responses):
+def compare_rows(rows, responses, identities):
     validate_responses(rows, responses)
     checked = []
     for row, actual in zip(rows, responses):
+        digest = identities[row["id"]]
+        require(canonical_hash(row["request"]) == digest, f'{row["id"]}: changed request')
         expected = v7_reference.observe(row["request"])
         require(isinstance(actual, dict), f'{row["id"]}: invalid response')
         require(expected.get("source") == SOURCE and expected.get("zip") == ZIP,
@@ -45,7 +49,7 @@ def compare_rows(rows, responses):
         require(v7_reference.compare(expected, actual),
                 f'{row["id"]}: complete typed observation mismatch')
         checked.append({"id": row["id"], "family": row["family"], "request": row["request"],
-                        "expected": expected, "actual": actual})
+                        "requestSha256": digest, "expected": expected, "actual": actual})
     return checked
 
 
@@ -111,68 +115,95 @@ def evidence_controls(rows, checked, lock, manifest, zip_identity):
 def run(root: Path, output: Path, arguments):
     # Deferred import avoids a qualification -> component -> qualification cycle.
     from qualification import run_process, run_unittest_controls
-    import v7_mutations
+    require(root == Path(__file__).resolve().parents[1], "qualification must run from the selected source tree")
     cases = arguments.partial_qualification.cases
     artifacts = arguments.partial_qualification.artifacts
     arguments.partial_qualification.report = lambda: {"component": GATE}
-    source_paths = [root / "atlas/source/source.lock.json", root / "atlas/source/source-manifest.json",
-                    root / "atlas/source/zcash-zips-source/zips/zip-0248.rst"]
+    sealed = v7_handoff.context(root)
+    lake = sealed["toolchain"]["command"]
+    artifacts.extend(sealed["normative"])
+    source_paths = [Path(row["path"]) for row in sealed["normative"]]
     model_path = root / "requirements/model.json"
     script_paths = [Path(__file__), Path(v7_reference.__file__), Path(v7_cases.__file__),
                     Path(v7_mutations.__file__), root / "requirements/current-contract.json",
-                    model_path, root / "tools/qualification.py", root / "tests/v7_reference_controls.py",
+                    model_path, v7_cases.REQUESTS, root / "tools/qualification.py",
+                    root / "tools/v7_handoff.py", root / "tools/v7_integrity.py",
+                    root / "tests/v7_reference_controls.py", root / "tests/v7_runner_controls.py",
+                    root / "examples/downstream/V7Envelope.lean", root / "examples/downstream/lakefile.toml",
+                    root / "lean/lakefile.toml", root / "lean/Zcash/Experimental/NU8.lean",
                     root / "lean/lean-toolchain", root / "toolchains.lock.toml",
                     root / "lean/Zcash/Runtime/WireV7/Probe.lean",
                     *sorted((root / "lean/Zcash/Transaction/V7/Envelope").glob("*.lean")),
                     root / "lean/Tests/WireV7Stable.lean"]
-    bound = [identity(path) for path in source_paths + script_paths]
+    bound = [identity(path) for path in script_paths]
     artifacts.extend(bound)
     lock, manifest = (json.loads(path.read_text(encoding="utf-8")) for path in source_paths[:2])
-    validate_pin(lock, manifest, bound[2])
+    validate_pin(lock, manifest, sealed["normative"][2])
     model = json.loads(model_path.read_text(encoding="utf-8"))
     scenario, = [s for s in model["scenarios"] if s["id"] == "scenario:experimental-v7-envelope"]
     require(scenario["mode"] == "investigative" and scenario["upgrades"] == ["experimental"],
             "V7 envelope qualification must be opt-in only")
+    require(identity(v7_cases.REQUESTS)["sha256"] == scenario["v7_requests_sha256"],
+            "reviewed V7 request inventory changed")
     rows = v7_cases.cases()
-    v7_cases.validate_inventory(rows)
-    require(rows and len({row["id"] for row in rows}) == len(rows), "empty or duplicate case identities")
+    identities = v7_cases.validate_inventory(rows)
+    required = scenario["v7_mutations"]
+    v7_mutations.verify_selection(required, v7_mutations.plan(v7_mutations.FAULTS), "planned")
+    handoff = v7_handoff.build(root, output, cases, artifacts, sealed,
+                               arguments.expected_contract_digest, arguments.v7_probe)
+    audit = json.loads((output / v7_handoff.AUDIT).read_bytes())
     request_path = output / "v7-requests.jsonl"
     with request_path.open("x", encoding="utf-8") as stream:
         for row in rows:
             stream.write(json.dumps(row["request"], separators=(",", ":"), ensure_ascii=True) + "\n")
-    executable = identity(arguments.v7_probe.resolve(strict=True), executable=True)
-    artifacts.append(executable)
+    requests = identity(request_path)
+    executable = identity(arguments.v7_probe, executable=True)
+    v7_handoff.verify(root, output, handoff, v7_handoff.context(root), audit, executable)
     _, stdout, _ = run_process(root, output, "v7-reference", [executable["path"]], cases,
                                timeout=60, stdin=request_path)
     responses = [json.loads(line) for line in Path(stdout).read_text(encoding="utf-8").splitlines()]
-    checked = compare_rows(rows, responses)
-    controls = evidence_controls(rows, checked, lock, manifest, bound[2])
+    require(cases[-1]["stdin"] == requests, "request file changed before dispatch")
+    checked = compare_rows(rows, responses, identities)
+    controls = evidence_controls(rows, checked, lock, manifest, sealed["normative"][2])
     families, tests, _ = run_unittest_controls(root, output, gate=GATE,
                                               tests=("v7_reference_controls.py",), family="v7-literals")
     cases.extend(tests)
     transcript, _, _ = run_process(root / "lean", output, "v7-stable",
-                                   ["lake", "env", "lean", "Tests/WireV7Stable.lean"], cases, timeout=120)
+                                   [lake, "env", "lean", "Tests/WireV7Stable.lean"], cases, timeout=120)
     stable = transcript.splitlines()
     require(len(stable) == len(STABLE_GUARDS) and set(stable) == STABLE_GUARDS,
             f"missing, unexpected or duplicate stable observations: {stable}")
     stable_evidence = {"guards": stable, "invocation": cases[-1], "source": bound[-1]}
-    challenges = v7_mutations.run(root, output, checked, cases, artifacts)
-    families.update({"v7-reference": len(checked), "v7-controls": len(controls),
-                     "v7-mutations": len(challenges), "v7-stable": len(stable)})
-    require(sorted(families) == sorted(scenario["required_families"]) and all(families.values()),
-            "missing, empty or unexpected experimental family")
-    require(identity(Path(executable["path"])) == executable, "probe changed during execution")
-    for path, before in zip(source_paths + script_paths, bound):
-        require(identity(path) == before, f"input changed during qualification: {path}")
+    planned, challenges = v7_mutations.run(root, output, checked, cases, artifacts, required=required, lake=lake)
+    inventory = v7_mutations.verify_outcomes(required, planned, challenges, checked)
     report_path = output / "v7-evidence.json"
     report = {"source": SOURCE, "zip": ZIP, "productionComparison": "unavailable for selected draft",
+              "handoff": handoff, "probe": executable, "requests": requests, "mutationInventory": inventory,
               "referenceCases": checked, "caseFamilies": dict(Counter(row["family"] for row in rows)),
               "evidenceControls": controls, "challenges": challenges,
               "stable": stable_evidence}
     with report_path.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, sort_keys=True)
         stream.write("\n")
-    artifacts.append(identity(report_path))
+    evidence = identity(report_path)
+    artifacts.append(evidence)
+    runner = "v7_runner_controls.py"
+    result, tests, _ = run_unittest_controls(root, output, gate=GATE, tests=(runner,),
+                                            family="v7-runner-controls", script_args={runner: (str(report_path),)})
+    cases.extend(tests)
+    families.update(result)
+    families.update({"v7-reference": len(checked), "v7-controls": len(controls),
+                     "v7-mutations": len(challenges), "v7-stable": len(stable)})
+    require(sorted(families) == sorted(scenario["required_families"]) and all(families.values()),
+            "missing, empty or unexpected experimental family")
+    v7_handoff.verify(root, output, handoff, v7_handoff.context(root), audit, executable)
+    arguments.partial_qualification.execution_accounting = {
+        "unit": "mixed qualification checks (not transactions)", "contractDigest": arguments.expected_contract_digest,
+        "sourceSha256": sealed["sourceSha256"], "evidence": evidence, "requests": requests,
+        "requestSha256ById": identities, "mutations": inventory, "probe": executable,
+    }
     for invocation in cases:
         artifacts.extend(invocation[key] for key in ("stdin", "stdout", "stderr") if key in invocation)
+    for before in artifacts:
+        require(identity(Path(before["path"])) == before, f'changed qualification input or output: {before["path"]}')
     return families, cases, artifacts
