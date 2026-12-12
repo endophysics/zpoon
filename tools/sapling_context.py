@@ -10,12 +10,15 @@ from historical_mixed_block_commitments import note_tree_args
 from historical_native_mutation import _provider_argv
 from historical_v5_bytes import _strict_equal
 from historical_v5_digests import _layers
-from mixed_block_context import _dump, _dump_lines, _load, _raw, _request, _rows, _snapshot_frames, _state_view
+from mixed_block_context import (_dump, _dump_lines, _load, _raw, _request, _rows, _snapshot_frames,
+                                 _snapshot_state, _state_view)
 from observations import canonical_hash, identity
 from orchard_action_context import _session, _option
 from orchard_action_evidence import _one
 from sapling_components import sealed
-from qualification import require, run_process, run_unittest_controls
+import sapling_evidence as retained
+import sapling_balance_reference as balance
+from qualification import QualificationError, require, run_process, run_unittest_controls
 from sapling_reference import read_block, match_receipts
 from utxo_provenance_reference import read_original, replay_component, replay_original
 import zip244_reference
@@ -33,14 +36,18 @@ _ACCEPT = _PREFIX + 'fork-positive'
 _V6 = _PREFIX + 'original-v6-positive'
 _ANCHOR = _PREFIX + 'known-anchor-batch'
 _CONTROLS = _PREFIX + 'evidence-controls'
-CASE_IDS = frozenset({_ACCEPT, _V6, _ANCHOR, _CONTROLS} |
+_INSTALL = 'sapling-installed-balance'
+# The two H429 siblings have distinct byte, job and receipt authorities.
+_INSTALL_IDS = {h: _PREFIX + 'installed-h' + str(h) for h in (108, 412, 425, 426)}
+CASE_IDS = frozenset({_ACCEPT, _V6, _ANCHOR, _CONTROLS, *_INSTALL_IDS.values()} |
                      {_PREFIX + 'native-' + x for x in _VARIANTS} |
                      {_PREFIX + 'adapter-' + x for x in _POISONS})
 FAMILIES = frozenset({'sapling-context-native', 'sapling-context-checked-route',
                       'sapling-context-adapter-refusal', 'sapling-context-crypto-refusal',
-                      'sapling-context-controls'})
+                      'sapling-context-controls', _INSTALL})
 REQUIRED_TESTS = frozenset({'test_context_variants', 'test_poison_matrix', 'test_inventory',
-                            'test_generated_manifest', 'test_exact_trace_scope_and_reply'})
+                            'test_generated_manifest', 'test_exact_trace_scope_and_reply',
+                            'test_checked_monetary_retention', 'test_installed_inventory'})
 HISTORIES = ('sapling-context-v5-checked', 'sapling-context-v6-checked')
 
 def _generated(directory):
@@ -159,49 +166,88 @@ def _signature_trace(row, source, bundles, job):
         expected.extend(_layers(tree, scope, version=6 if version == 6 else None))
     _strict_equal(row.get('saplingTrace'), expected, 'Sapling checked exact message transcript')
 
-def _run_history(root, output, arguments, stage, attempts, label, commands):
+def _run_history(root, output, arguments, stage, attempts, label, commands, inventories):
     init = output / (label + '-initialize.jsonl')
     init.write_bytes(stage.transitions[0][0])
     initial = identity(init)
     path = output / (label + '-attempts.jsonl')
     _dump_lines(path, (x[2] for x in attempts))
     argv = [str(Path(p).resolve(strict=True)) for p in (arguments.mixed_probe, arguments.sha_backend, arguments.blake_backend)]
-    argv += ['--checked-history', str(init), *note_tree_args(arguments.note_tree_backend)]
+    argv += ['--sapling-history', str(init), *note_tree_args(arguments.note_tree_backend)]
     providers = [identity(Path(p), executable=True) for p in (*argv[:3], argv[-1])]
     _, stdout, _ = run_process(root, output, label, argv, commands, timeout=600, stdin=path)
     require(initial == identity(init) and all(identity(Path(p['path']), executable=True) == p for p in providers), 'Sapling checked providers changed')
-    rows = check_history(stage, attempts, label, Path(stdout))
+    rows = check_history(stage, attempts, label, Path(stdout), inventories)
     return rows, [initial, identity(path), commands[-1]['stdout'], commands[-1]['stderr']], providers
 
 
-def check_history(stage, attempts, label, stdout):
+def _monetary_view(stage, height, label):
+    state = stage.states[height]
+    return {**_state_view(state, stage.manifest, label), 'saplingValueBalance': balance.amount(state, label)}
+
+
+def _primary_publication(stage, inventory):
+    """Locate the original worker's snapshot headers, not just the comparison verdict."""
+    height = inventory['scope']['height']
+    frames, states = [], []
+    with (stage.runtime / 'logs/primary-lean.stdout.raw').open('rb') as stream:
+        for h in (height - 1, height):
+            for offset in stage.snapshot_offsets.get(h, ()):
+                stream.seek(offset)
+                line = stream.readline()
+                header, = records(line)
+                state = header['state']
+                if state['tip'] == stage.index[h]['blockHash']:
+                    _strict_equal(state, stage.states[h], f'Sapling primary H{h} snapshot')
+                    frames.append({'offset': offset, 'bytes': len(line), 'sha256': sha256(line).hexdigest()})
+                    states.append(state)
+                    break
+            else:
+                raise QualificationError(f'Sapling primary H{h} snapshot missing')
+    return {**balance.installation(inventory, *states, f'Sapling primary H{height}'), 'frames': frames}
+
+
+def check_history(stage, attempts, label, stdout, inventories):
     frames = _rows(stdout, label)
     require(len(frames) == len(attempts) + 1, label + ': missing checked history frames')
     genesis, rows = frames[0], frames[1:]
     _strict_equal(genesis['initialization'], stage.transitions[0][5], label + '.genesis')
-    _strict_equal(genesis['installed'], _state_view(stage.states[0], stage.manifest, label), label + '.genesis-state')
+    _strict_equal(genesis['installed'], _monetary_view(stage, 0, label), label + '.genesis-state')
     before, modern = genesis['installed'], genesis['modern']
+    publications = {}
     for (height, outcome, frame), row in zip(attempts, rows, strict=True):
         _strict_equal(row['request'], frame['request'], label + '.request')
         _strict_equal(row['receivedAt'], frame['receivedAt'], label + '.time')
+        balance.amount(row['before'], label + '.parent')
+        balance.amount(row['installed'], label + '.installed')
         _strict_equal(row['before'], before, label + '.parent')
         require(row.get('provider') == 'lean-staged' and row.get('status') == ('ok' if outcome == 'ok' else 'refused'), label + '.status')
         jobs = [r['job'] for r in frame['finalize']['receipts']]
         if outcome == 'ok':
             _strict_equal(row['preparedJobs'], jobs, label + '.complete-job-plan')
             require(row['installed']['height'] == height, label + '.installed-height')
+            raw_hash = sha256(bytes.fromhex(frame['request']['sourceHex'])).hexdigest()
+            if height in inventories:
+                inventory = inventories[height]
+                _strict_equal(raw_hash, inventory['scope']['rawSha256'], label + '.installed-source')
+                publications[height] = balance.installation(inventory, before, row['installed'], f'{label} H{height}')
             before, modern = row['installed'], row['modern']
-            if height in stage.states and sha256(bytes.fromhex(frame['request']['sourceHex'])).hexdigest() == stage.index[height]['rawSha256']:
-                _strict_equal(before, _state_view(stage.states[height], stage.manifest, label), label + '.installed-state')
+            if height in stage.states and raw_hash == stage.index[height]['rawSha256']:
+                _strict_equal(before, _monetary_view(stage, height, label), label + '.installed-state')
         else:
             kind, code = outcome
             _strict_equal((row.get('kind'), row.get('code'), row.get('retained')), (kind, code, True), label + '.refusal')
+            _strict_equal(row['installed']['saplingValueBalance'], before['saplingValueBalance'],
+                          label + '.retained-saplingValueBalance')
             _strict_equal(row['installed'], before, label + '.retained-parent')
             _strict_equal(row['modern'], modern, label + '.retained-modern-state')
-    return rows
+    require(publications.keys() == inventories.keys(), label + ': missing Sapling monetary publication')
+    return rows, publications
 
-def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_sha256):
+
+def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_sha256, captures):
     """Run the same source, context and publication checks on live calls or exact captured bytes."""
+    balance.check_factories(captures)
     cases = []
     consensus = stage.profile['consensus']
     amounts = {'maturity': consensus['subsidy']['coinbaseMaturity'], 'max_money': consensus['subsidy']['maxMoney']}
@@ -254,7 +300,7 @@ def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_s
             _strict_equal(job.get(key), value, 'Sapling fork prepared source/context')
         receipts, baseline_frame = _native_execute(native, jobs)
         require(len(receipts) == len(jobs) and all(r['ok'] is True for r in receipts), 'Sapling fork native jobs did not all succeed')
-        match_receipts(expected, receipts)
+        fork_inventory = balance.inventory(source, 429, expected, receipts, [(_TX, 'v5', captures['v5'])])
         for name, variant in variants.items():
             changed_job = {**job, 'previousOutputs': variant.job['previousOutputs']}
             changed, frame = _native_execute(native, [changed_job])
@@ -271,8 +317,9 @@ def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_s
                       {**_SCHEMA, 'outcome': 'accepted', 'height': 429, 'blockHash': source.block_hash},
                       'Sapling live healthy V5 acceptance')
         after, after_frame = actor.call({**_SCHEMA, 'command': 'snapshot'})
-        require(after != snapshot, 'Sapling accepted fork did not install a new snapshot')
-    cases.append({'id': _ACCEPT, 'families': ['sapling-context-native', 'sapling-context-checked-route'], 'executions': 1,
+        live = balance.installation(fork_inventory, _snapshot_state(snapshot, 'Sapling V5 parent'),
+                                    _snapshot_state(after, 'Sapling V5 installed'), 'Sapling V5 live')
+    cases.append({'id': _ACCEPT, 'families': ['sapling-context-native', 'sapling-context-checked-route', _INSTALL], 'executions': 1,
                   'raw': raw_id, 'scope': source.record(429), 'origins': fork.context(429, _TX),
                   'independentInput': target.observation, 'sourceSpans': target.source_spans,
                   'frames': {name: {**frame, 'stageSha256': stage_sha256} for name, frame in (
@@ -294,33 +341,38 @@ def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_s
     req = _request(_ACCEPT, raw, job=len(fork_attempts) + 1)
     fork_attempts.append((429, 'ok', {'request': req, 'receivedAt': stage.manifest['receivedAt'],
                                      'finalize': {**_SCHEMA, 'command': 'finalize', 'receipts': receipts}}))
-    fork_rows = history(fork_attempts, HISTORIES[0])
+
+    prefix_inventories = {}
+    prefix_bundles = {}
+    for h, name in _INSTALL_IDS.items():
+        fixture = f'h{h}'
+        bundles = retained._expectations(original_trace, h, profile, name)
+        prefix_bundles[h] = bundles
+        prefix_inventories[h] = balance.inventory(original_trace.blocks[h], h, bundles,
+            stage.transitions[h][3]['receipts'], [(bundles[0].job['txIndex'], fixture, captures[fixture])])
+    fork_rows, fork_publications = history(fork_attempts, HISTORIES[0], {**prefix_inventories, 429: fork_inventory})
     final_row = fork_rows[-1]
     _strict_equal(final_row['installed']['tip'], source.block_hash, 'Sapling checked V5 installed source')
     _signature_trace(final_row, source, expected, fork_attempts[-1][2]['request']['job'])
     _strict_equal(final_row['preparedJobs'], jobs, 'Sapling V5 fresh checked prepared jobs')
     cases[-1]['checkedObservationSha256'] = canonical_hash(final_row)
+    cases[-1]['installation'] = {**fork_inventory, 'live': live, 'checked': fork_publications[429]}
     for name, row in zip(_POISONS, fork_rows[len(base):-1], strict=True):
         _strict_equal(row['preparedJobs'], jobs, 'Sapling poisoned checked prepared jobs')
         cases.append({'id': _PREFIX + 'adapter-' + name, 'families': ['sapling-context-adapter-refusal'],
-                      'executions': 1, 'checkedObservationSha256': canonical_hash(row), 'retained': True})
+                      'executions': 1, 'checkedObservationSha256': canonical_hash(row), 'retained': True,
+                      'retainedSaplingValueBalance': row['installed']['saplingValueBalance']})
     del fork_rows, fork_attempts
     control = stage.controls['nu63-v6-sapling-known-anchor-proof-binding']
     bad_raw = _raw(stage.corpus, control, 'Sapling known anchor')
     bad_receipts, anchor_jobs, anchor_frames = _anchor_receipts(stage, bad_raw)
     alternate = replay_component((*original_trace.blocks[:429], read_original(bad_raw)), genesis=original_trace.blocks[0], **amounts)
-    def expectations(trace, h):
-        block = trace.blocks[h]
-        prev = {ordinal: [{'value': c.output[0], 'scriptPubKey': c.output[1].hex()} for c in trace.contexts[h, ordinal]]
-                for ordinal in range(len(block.transactions))}
-        return read_block(block.raw, profile_bytes=profile, height=h, previous_outputs=prev)
-    bad_expected = expectations(alternate, 429)
+    bad_expected = retained._expectations(alternate, 429, profile, _ANCHOR)
     match_receipts(bad_expected, bad_receipts, failed_tx=1)
-    good_expected = expectations(original_trace, 429)
+    good_expected = retained._expectations(original_trace, 429, profile, _V6)
     good_receipts = stage.transitions[429][3]['receipts']
-    match_receipts(good_expected, good_receipts)
-    require(len(good_expected) == 1 and good_expected[0].observation['format'] == 6
-            and len(good_expected[0].observation['spends']) == 1, 'Sapling original V6 Spend missing')
+    v6_inventory = balance.inventory(original_trace.blocks[429], 429, good_expected, good_receipts,
+                                     [(1, 'v6', captures['v6'])])
     require(good_expected[0].observation['sighash'] == bad_expected[0].observation['sighash']
             and good_expected[0].observation['anchor'] != bad_expected[0].observation['anchor'],
             'Sapling V6 known-anchor invariant differs')
@@ -330,27 +382,33 @@ def evaluate(stage, profile, raw, raw_id, authorities, connect, history, stage_s
                    'finalize': {**_SCHEMA, 'command': 'finalize', 'receipts': bad_receipts}}))
     req = _request(_V6, originals[429], job=len(second) + 1)
     second.append((429, 'ok', {'request': req, 'receivedAt': stage.manifest['receivedAt'], 'finalize': stage.transitions[429][3]}))
-    rows = history(second, HISTORIES[1])
+    rows, publications = history(second, HISTORIES[1], {**prefix_inventories, 429: v6_inventory})
     _strict_equal(rows[-2]['preparedJobs'], anchor_jobs, 'Sapling known-anchor checked prepared jobs')
     _signature_trace(rows[-1], original_trace.blocks[429], good_expected, second[-1][2]['request']['job'])
     _strict_equal(rows[-1]['installed']['tip'], original_trace.blocks[429].block_hash, 'Sapling checked V6 installed source')
-    for height in (108, 412, 425, 426):
-        bundles = expectations(original_trace, height)
-        match_receipts(bundles, stage.transitions[height][3]['receipts'])
-        require(bundles, f'Sapling checked H{height} omitted original bundle')
-        _signature_trace(rows[height - 1], original_trace.blocks[height], bundles, height)
+    for height, inventory in prefix_inventories.items():
+        row = rows[height - 1]
+        _signature_trace(row, original_trace.blocks[height], prefix_bundles[height], height)
+        _strict_equal(fork_publications[height], publications[height], f'Sapling H{height} shared prefix')
+        cases.append({'id': _INSTALL_IDS[height], 'families': [_INSTALL], 'executions': 1,
+                      'checkedObservationSha256': canonical_hash(row),
+                      'installation': {**inventory, 'live': _primary_publication(stage, inventory),
+                                       'checked': publications[height]}})
     v4 = [r for r in stage.transitions[301][3]['receipts'] if r['job']['kind'] == 6 and r['job']['txIndex'] == 1]
     require(len(v4) == 1 and v4[0]['ok'] is True and v4[0]['proofs'] == 3 and v4[0]['spendSignatures'] == 1
             and 'saplingAuthorization' not in v4[0], 'Sapling checked V4 regression omitted')
     cases.extend([{'id': _ANCHOR, 'families': ['sapling-context-crypto-refusal'], 'executions': 1,
-                   'nativeFrames': anchor_frames, 'failureStage': 'batch', 'checkedObservationSha256': canonical_hash(rows[-2])},
-                  {'id': _V6, 'families': ['sapling-context-checked-route'], 'executions': 1,
+                   'nativeFrames': anchor_frames, 'failureStage': 'batch', 'checkedObservationSha256': canonical_hash(rows[-2]),
+                   'retainedSaplingValueBalance': rows[-2]['installed']['saplingValueBalance']},
+                  {'id': _V6, 'families': ['sapling-context-checked-route', _INSTALL], 'executions': 1,
+                   'installation': {**v6_inventory, 'live': _primary_publication(stage, v6_inventory),
+                                    'checked': publications[429]},
                    'scope': original_trace.blocks[429].record(429), 'independentInput': good_expected[0].observation,
                    'sourceSpans': good_expected[0].source_spans, 'checkedObservationSha256': canonical_hash(rows[-1])}])
     return cases
 
 
-def run(root, output, arguments, stage):
+def run(root, output, arguments, stage, captures):
     """Generate an admitted V5 fork, then exercise two fresh checked-history actors."""
     root, output = Path(root), Path(output)
     require(stage.lane == 'configured-regtest-nu63' and stage.profile['network']['kind'] == 'configured_regtest',
@@ -368,7 +426,7 @@ def run(root, output, arguments, stage):
     prefix_id = identity(prefix)
     require(prefix_id['sha256'] == identity(stage.corpus / 'prefix.index.jsonl')['sha256'], 'Sapling prefix copy differs')
     inputs.extend((generator, backend, prefix_id, identity(Path(__file__)),
-                   identity(Path(__file__).with_name('sapling_reference.py'))))
+                   identity(Path(__file__).with_name('sapling_reference.py')), identity(Path(balance.__file__))))
     commands, launches, artifacts, cases = [], [], [], []
     generated = output / 'generated'
     run_process(root, output, 'generate-sapling-context',
@@ -385,8 +443,8 @@ def run(root, output, arguments, stage):
         return _session(root, output, 'sapling-context-' + role, argv, launches, env=env)
 
     providers = []
-    def history(attempts, label):
-        rows, files, observed = _run_history(root, output, arguments, stage, attempts, label, commands)
+    def history(attempts, label, inventories):
+        rows, files, observed = _run_history(root, output, arguments, stage, attempts, label, commands, inventories)
         if providers:
             _strict_equal(providers, observed, 'Sapling checked provider identities')
         else:
@@ -395,7 +453,7 @@ def run(root, output, arguments, stage):
         return rows
 
     cases = evaluate(stage, profile, raw, raw_id, authorities, connect, history,
-                     identity(arguments.nu63_observation)['sha256'])
+                     identity(arguments.nu63_observation)['sha256'], captures)
     artifacts.extend(row[side] for row in launches for side in ('stdin', 'stdout', 'stderr'))
     counts, tests, _ = run_unittest_controls(root, output, gate='sapling-context-controls',
                                               tests=('test_sapling_context.py',), family='sapling-context-controls')

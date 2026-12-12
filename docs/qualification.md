@@ -1280,7 +1280,7 @@ authorization correctness, or the seed-to-underclaim premise.
 The `sapling-statement-inputs` control consumes a fresh
 `configured-regtest-nu63` observation, not a stored authorization count.
 It checks the unchanged V4 operation (H301), shielded coinbases (H108,
-H412), Output-only authorization (H425), and a V6 Spend (H429). The
+H412), Output-only authorization (H425, H426), and a V6 Spend (H429). The
 other H429 is a generated V5 sibling: a recovered H425 note plus distinct
 same-block and parent transparent inputs. It is not a public-chain vector.
 Both histories start from genesis with the checked mixed actor. The
@@ -1329,8 +1329,55 @@ against the verifier boundary.
 context, public term and installed block. `AcceptedUse.statements` also
 requires `GroupLaws Coordinates.group`, `AdapterMeaning`, randomized
 `BatchSound`, and the proof and signature meanings in `VerifierMeaning`.
-There is no hidden-value balance extraction,
-native algorithm proof, note recovery, or Sapling tree or ancestry claim.
+These results remain independent of extraction and commitment security.
+
+### Conditional Sapling balance
+
+`MixedStepObservation.saplingBalance` selects a present V5/V6 bundle at its
+original ordinal in either a pure or a truthful staged step. It uses the
+same `saplingAccounting` occurrence, receipt and prepared context. The
+ordinary result retains the checked prefix, fee and suffix; coinbase starts
+its own fold with empty previous outputs. `saplingInstalledDelta` covers
+the entire ordered block only under `ModernSapling`: every Sapling-bearing
+transaction must be V5 or V6. Absent entries are distinct from present
+zero nets. The latter still require the complete batch and extraction.
+
+`Statements.ordered` is mathematical existence, **not** knowledge.
+`BalanceModel.Protocol` fixes the interpretation of the protocol bases,
+domains, group laws and per-role verifier meanings. `BalanceModel.Events`
+requires adapter truth, soundness of this randomized batch, successful
+`FiniteExtraction` for its exact proofs and binding signature, association
+of the two returns, and `NoEquivocation` only for that returned pair.
+No probability, concrete cryptographic correctness, uniqueness of hidden
+witnesses, historical note membership or public ancestry follows.
+
+The `saplingbalance` argument uses integers before scalar reduction:
+subtract Output values and randomness, then subtract the wire balance
+from the value sum. Statement openings put the derived key in the
+subgroup. Extraction supplies only the equality after multiplying by
+eight; `(r + 1) / 8` cancels eight there, not on all admitted points.
+A nonzero residual modulo the subgroup order would give distinct value
+openings of that key. The signed i64 range and the two original CompactSize
+counts suffice for the integer lift: even `(2^64 - 1)^2 + 2^63 < r`.
+This is not a new block limit or a money bound on hidden notes.
+
+`python3 -B tests/test_sapling_balance.py` uses independent equations
+with the existing Python Jubjub point operations. The mandatory Sapling
+gate replays the pinned test factory's pre-proof draws for H108 and H412
+coinbases, H425 and H426 Output-only transactions and both H429 siblings.
+For each block it checks every opening against the corresponding original
+commitment, the signed net against the wire balance and the randomness
+opening against the binding key. The live worker and checked history must
+both publish the parent Sapling pool minus the complete ordered block net.
+Refusals retain that pool. Replay changes only the V5 final snapshot to
+test an omitted or reversed debit, one extra zatoshi and a missing amount.
+These are known fixture openings, not extractor observations. Repeated
+equal commitments, a present zero and absence in a single inventory are
+model-only controls. The boundary matrix includes
+a non-small mixed-torsion collision under multiplication by eight and a
+negative Output-only net. `python3 -B tools/sapling_mutations.py balance-sign
+--output NEW_DIR` reverses the signed witness projection under the unchanged
+consumer; only the expected behavioral failure counts.
 
 ### Orchard and Ironwood Action statements
 

@@ -125,6 +125,11 @@ It selects the corresponding proof and signature bytes, explicit verifier
 rows and public contribution from the checked mixed result, without a
 hidden-balance or verifier-soundness premise.
 
+`SaplingBalance.lean` uses the stronger, conditional API to read both
+witnesses at original V5 indices, a V6 Output-only net, and the complete
+installed delta. `ModernSapling` excludes blocks containing V4 Sapling
+bundles from the all-bundle conclusion. Run `lake build SaplingBalance`.
+
 ## Orchard and Ironwood note trees
 
 [`NoteTrees.lean`](NoteTrees.lean) connects the original `cmx` occurrences

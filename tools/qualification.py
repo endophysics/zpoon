@@ -53,6 +53,7 @@ CATALOG_TESTS = (
     "utxo_provenance_inventory_controls.py",
     "note_tree_trace_regressions.py",
     "test_script_sigops_reference.py",
+    "test_sapling_balance.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -68,6 +69,11 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_sapling_balance.py": {
+        "test_native_fixture_openings", "test_residual_signs_and_occurrences", "test_domains_and_no_wrap",
+        "test_cofactor_full_group_and_subgroup", "test_same_count_evidence_substitutions",
+        "test_model_finite_association_not_universal_injectivity",
+    },
     "script_sigops_legacy_evidence.py": {
         "test_unchanged", "test_receipt_mutations", "test_native_no_work", "test_mutant_no_work",
         "test_decoder_no_work", "test_build_no_work", "test_driver_swaps", "test_decoder_target",

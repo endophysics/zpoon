@@ -180,6 +180,16 @@ CONTROL_SCRIPTS = {
                    "crates/offline-native/src/historical/nu5_sapling_tests.rs",
                    "vendor/zebra/zebra-consensus/src/primitives/sapling.rs",
                    "tools/sapling_reference.py", "tools/sapling_relation_reference.py",
+                   "tools/sapling_balance_reference.py", "tests/test_sapling_balance.py",
+                   "lean/Zcash/Pools/Sapling/Statement/Balance.lean",
+                   "lean/Zcash/Validation/Historical/SaplingBalanceSpec.lean",
+                   "lean/Zcash/Validation/Historical/SaplingBalanceProofs.lean",
+                   "lean/Zcash/Chain/Historical/SaplingBalanceProofs.lean",
+                   "lean/Tests/SaplingBalance.lean", "lean/Tests/SaplingBalancePremises.lean",
+                   "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
+                   "crates/offline-native/src/historical/nu5_fixture.rs",
+                   "crates/offline-native/src/historical/nu62_fixture.rs",
+                   "crates/offline-native/src/historical/nu63_fixture.rs",
                    "tests/test_sapling_evidence.py", "tests/test_sapling_context.py",
                    "lean/Zcash/Pools/Sapling/Statement/Spec.lean", "lean/Zcash/Pools/Sapling/Statement/Coordinates.lean",
                    "lean/Zcash/Validation/Historical/SaplingPlanSpec.lean",
@@ -1211,8 +1221,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         if utxo_history.GATE in control_scenarios:
             gates.append(({utxo_history.GATE}, root / "lean", [lake, "build", utxo_history.TARGET], utxo_history.TARGET))
         if sapling.GATE in control_scenarios:
-            gates.append(({sapling.GATE}, root / "lean", [lake, "build", MIXED_PROBE, sapling.boundary.TARGET, "+Tests.SaplingStatement",
-                          "+Zcash.Validation.Historical.SaplingAuthorizationProofs"], "sapling-checked"))
+            gates.append(({sapling.GATE}, root / "lean", [lake, "build", MIXED_PROBE, sapling.boundary.TARGET,
+                          "+Tests.SaplingBalancePremises"], "sapling-checked"))
             if MIXED_GATE not in control_scenarios:
                 gates.append(({sapling.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                               "--manifest-path", str(package / "Cargo.toml"), "--bin", ACTION_CONTEXT_GENERATOR],

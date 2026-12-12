@@ -315,11 +315,12 @@ private def resultFields (result : MixedBlockCommitments.Result) (combined : Opt
    ("duplicateTxids", toJson (Zcash.Commitments.TransactionMerkle.duplicateIds ids)),
    ("combined", optionalHash combined)]
 
-private def stateJson (state : State) : Json := Json.mkObj [
+private def stateJson (state : State) (saplingBalance : Bool := false) : Json := Json.mkObj <| [
   ("height", toJson state.height), ("tip", hashJson state.tip),
   ("profile", toJson state.profile.profileId), ("profileSha256", toJson state.profile.profileSha256),
   ("historyRoot", optionalHash (state.history.map (·.root))),
-  ("historyBranch", toJson (state.history.map (·.branchId))), ("historyLeaves", toJson (state.history.map (·.leafCount)))]
+  ("historyBranch", toJson (state.history.map (·.branchId))), ("historyLeaves", toJson (state.history.map (·.leafCount)))] ++
+  (if saplingBalance then [("saplingValueBalance", toJson state.sapling.valueBalance)] else [])
 
 private def snapshotJson (state : State) : IO Json := do
   let mut cursor := Protocol.snapshotCursor state
@@ -892,13 +893,14 @@ private def readCheckedGenesis (path : System.FilePath) : IO (State × Json) :=
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
-    (genesis : System.FilePath) (counts : Bool) : IO Unit := do
+    (genesis : System.FilePath) (mode : String) : IO Unit := do
+  let observe := fun s => stateJson s (mode == "--sapling-history")
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
   let (initial, reply) ← readCheckedGenesis genesis
   let mut state := initial
   writeSessionResponse output (Json.mkObj [
-    ("initialization", reply), ("installed", stateJson state), ("modern", Protocol.modernSnapshot state)])
+    ("initialization", reply), ("installed", observe state), ("modern", Protocol.modernSnapshot state)])
   for ordinal in [:1024] do
     let some line ← ioResult (← reader.readFrame) | return ()
     let frame ← ioResult (Json.parse line)
@@ -927,14 +929,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | .error refusal => pure (.error refusal)
     state := MixedBlockValidation.publishState before result
     let fields := [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
-      ("before", stateJson before), ("installed", stateJson state), ("modern", Protocol.modernSnapshot state),
+      ("before", observe before), ("installed", observe state), ("modern", Protocol.modernSnapshot state),
       ("preparedJobs", preparation.toOption.map (fun scope => Protocol.encodeJobs scope.prepared.jobs) |>.getD .null),
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
     let verdict ← match result with
       | .ok accepted => do
-        pure <| [("status", toJson "ok")] ++ (← sigopFields counts accepted) ++
+        pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
           resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))]
@@ -942,7 +944,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | --checked-history INITIALIZE --note-tree NATIVE]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--sapling-history) INITIALIZE --note-tree NATIVE]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -953,10 +955,11 @@ def run (args : List String) : IO UInt32 := do
     try
       match options with
       | [mode, genesis, "--note-tree", notePath] =>
-          unless mode == "--checked-history" || mode == "--sigops-history" do return ← usage
+          unless mode == "--checked-history" || mode == "--sigops-history" || mode == "--sapling-history" do
+            return ← usage
           let notes ← NoteTree.Backend.create notePath
           try
-            serveCheckedHistory sha blake history notes genesis (mode == "--sigops-history")
+            serveCheckedHistory sha blake history notes genesis mode
             return 0
           finally
             notes.stop

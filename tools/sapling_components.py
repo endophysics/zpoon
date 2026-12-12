@@ -1,12 +1,11 @@
 """NU6.3 candidate tests and the pinned Sapling loader-input witness."""
 from collections import Counter
-import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-from historical_v5_bytes import _strict_equal
+from historical_v5_bytes import _strict_equal, _strict_load
 from observations import identity
 from orchard_action_evidence import _one, _sealed
 from qualification import require
@@ -16,6 +15,11 @@ SDK = {'sapling-crypto': '0.9.0', 'bellman': '0.15.0', 'bls12_381': '0.9.2',
        'zcash_primitives': '0.31.0', 'zcash_proofs': '0.31.0', 'wagyu-zcash-parameters': '0.2.0'}
 SOURCES = {
     'sapling-crypto/circuit.rs': '769132963e46597aa2170b7adf453ca6a53b524667bec34bb564d09ad726037b',
+    'sapling-crypto/builder.rs': '646ea26b88224b4e56355246c68d5ec5202d88b9c7772ee1ca33bce42c245cba',
+    'sapling-crypto/util.rs': '2f88920e71b7f10b1e64f4e4409ab93a59579b252d12f9a7a8fe75254c6e05a6',
+    'sapling-crypto/value.rs': '944e9803cdba868f2c7ba5f03292c80088d361d9e93a44b956537edf114eda2c',
+    'jubjub/fr.rs': '2f8e5e7a61f6092d510b7ecc2bd7a573001281c113ba7b0ae49cfddb3ddfd4d8',
+    'zcash_primitives/transaction/builder.rs': '1e19f921b518d47677fab90416143ed00fabbeb33a1154cf29af78fd18c6ea39',
     'sapling-crypto/verifier.rs': '2ee00d71a590075180feb86896ef869193d74dfc52be6321979cbdbcba29e915',
     'sapling-crypto/verifier/batch.rs': '79e771385a87286b575c1da6ca169b17e0b4775dc07cf31798eeefc26fba327b',
     'zcash_proofs/lib.rs': 'c2050f2e89d86a3c7a4624a144b88599d2520d68e38e62664c5636ce2a02664e',
@@ -28,9 +32,10 @@ ZEBRA = 'vendor/zebra/zebra-consensus/src/primitives/sapling.rs'
 TEST_REPORT = 'historical-canopy-reference.tested.json'
 _PREFIX = 'nu5_primitives::sapling_adapter::tests::sapling_adapter_'
 KEY_TEST = _PREFIX + 'verified_parameter_key_identity'
+BALANCE_TEST = _PREFIX + 'binding_signs_and_same_count_substitution'
 NATIVE_TESTS = {
     _PREFIX + 'source_inventory_rejects_mutations': 'sapling-adapter-multiplicity',
-    _PREFIX + 'binding_signs_and_same_count_substitution': 'sapling-adapter-multiplicity',
+    BALANCE_TEST: 'sapling-adapter-multiplicity',
     KEY_TEST: 'sapling-key-loader-inputs',
 }
 _KEY_RESULT = ('sapling-verified-parameter-key-identity: spend ic=8 output ic=6; '
@@ -53,7 +58,7 @@ def constructors(root, output):
     command = [os.environ.get('ZPOON_CARGO', 'cargo'), 'metadata', '--offline', '--locked', '--format-version', '1',
                '--manifest-path', str(root / 'crates/offline-native/Cargo.toml')]
     result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, check=True)
-    packages = json.loads(result.stdout)['packages']
+    packages = _strict_load(result.stdout.decode(), 'Sapling Cargo metadata')['packages']
     files = []
     for role, digest in SOURCES.items():
         name, relative = role.split('/', 1)
@@ -86,6 +91,10 @@ def check_result(row, binary, name):
         require(lines.count(_KEY_RESULT) == 1, 'Sapling verified key witness missing')
 
 
+def fixture_openings(cases):
+    return _one((case for case in cases if case['id'] == BALANCE_TEST), 'Sapling fixture test')['fixtureOpenings']
+
+
 def native_cases(stage, report):
     observation = stage.observation
     binary = _one((e for e in observation['executables'] if re.fullmatch(
@@ -107,6 +116,11 @@ def native_cases(stage, report):
         case = {'id': name, 'executions': 1, 'families': [family], 'executable': binary,
                 'receiptLevel': 'synthetic-adapter-component', 'sourceSha256': observation['sourceSha256'],
                 'contractSha256': observation['contractSha256']}
+        if name == BALANCE_TEST:
+            prefix = 'sapling-fixture-openings: '
+            captures = [line[len(prefix):] for line in results[name]['stdout'].splitlines() if line.startswith(prefix)]
+            require(len(captures) == 1, 'Sapling fixture openings missing or repeated')
+            case['fixtureOpenings'] = _strict_load(captures[0], 'Sapling fixture openings')
         if name == KEY_TEST:
             case['receiptLevel'] = 'verified-parameter-prefix'
             case['parameters'] = []

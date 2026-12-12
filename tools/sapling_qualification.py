@@ -1,15 +1,17 @@
 """One current NU6.3 authority, two independently checked Spend histories."""
+from copy import deepcopy
 import json
 from pathlib import Path
 
 from historical_v5_bytes import _strict_equal
 from integrity import read_contract
 from observations import identity, source_closure
-from qualification import require
+from qualification import QualificationError, require
 import sapling_context as context
 import sapling_evidence as retained
 import sapling_boundary as boundary
 import sapling_components as components
+import sapling_balance_reference as balance
 import sapling_omissions as omissions
 import sapling_replay as replay
 from mixed_block_context import _load, _stage_row
@@ -18,6 +20,43 @@ GATE = 'sapling-statement-inputs'
 FAMILIES = context.FAMILIES | retained.FAMILIES | boundary.FAMILIES | set(components.NATIVE_TESTS.values())
 CASE_IDS = context.CASE_IDS | retained.CASE_IDS | boundary.CASE_IDS | set(components.NATIVE_TESTS)
 LANE = replay.LANE
+
+
+def challenge_balance_association(reports, expected, families, additional, counts):
+    """Same-count substitutions reach the independent original-source replay."""
+    results = []
+    for fault in ('replace-v5', 'replace-v6', 'replace-output-only', 'replace-later-output',
+                  'replace-occurrence'):
+        changed = deepcopy(reports)
+        history, forks = changed
+        by_id = {row['id']: row for report in changed for row in report['cases']}
+        v5 = by_id['sapling-context-fork-positive']
+        v6 = by_id['sapling-context-original-v6-positive']
+        output = by_id['sapling-output-only-h425']
+        if fault == 'replace-v5':
+            v5['independentInput'] = deepcopy(v6['independentInput'])
+        elif fault == 'replace-v6':
+            v6['independentInput'] = deepcopy(v5['independentInput'])
+        elif fault == 'replace-output-only':
+            # Preserve the case and bundle counts while substituting a foreign bundle.
+            output['bundles'][0]['independentInput'] = deepcopy(v5['independentInput'])
+        elif fault == 'replace-later-output':
+            rows = v5['independentInput']['outputs']
+            rows[1] = deepcopy(rows[0])
+        else:
+            # Equal-valued receipt data cannot confer ownership of a foreign span.
+            v5['sourceSpans']['transaction'][0] += 1
+        outer = history['cases'] + forks['cases'] + additional
+        try:
+            omissions.compare(changed, expected, outer, families, additional, counts)
+        except ValueError as exc:
+            require('Sapling primary replay' in str(exc) or 'Sapling checked replay' in str(exc),
+                    fault + ': unrelated refusal: ' + str(exc))
+            results.append({'id': 'balance-' + fault, 'class': 'evidence-consumer-refusal',
+                            'reason': str(exc)})
+        else:
+            raise QualificationError(fault + ': accepted foreign balance association')
+    return results
 
 
 def require_inventory(cases, families, artifacts, source, contract, observation, *, programs=None, command=None,
@@ -51,13 +90,14 @@ def consume(cases, families, artifacts, source, contract, observation, row, prog
             'missing, repeated, or empty Sapling evidence')
     require(set(families) == FAMILIES and all(type(n) is int and n > 0 for n in families.values()),
             'incomplete Sapling families')
-    reports, expected, stage, native, executable = replay.recover(
+    reports, expected, stage, native, executable, native_counts, native_cases, checks = replay.recover(
         root, runtime, observation.parent, observation, row, command, programs, artifacts, source, contract)
-    native_counts, native_cases = components.native_cases(stage, native)
     original = replay.option(command, '--output')
     concrete_counts, concrete = boundary.verify(runtime, executable, original)
-    checks = omissions.challenge(reports, expected, cases, families, native_cases + concrete,
-                                 native_counts | concrete_counts, artifacts, original, stage, native, runtime)
+    checks.extend(omissions.challenge(reports, expected, cases, families, native_cases + concrete,
+                                     native_counts | concrete_counts, artifacts, original, stage, native, runtime))
+    checks.extend(challenge_balance_association(reports, expected, families, native_cases + concrete,
+                                                native_counts | concrete_counts))
     retained._inventory(reports[0]['cases'])
     context._inventory(reports[1]['cases'])
     for key, version in (('sapling-context-fork-positive', 5), ('sapling-context-original-v6-positive', 6)):
@@ -79,6 +119,23 @@ def consume(cases, families, artifacts, source, contract, observation, row, prog
     _strict_equal(by_id['sapling-context-original-v6-positive']['independentInput'],
                   v6['bundles'][0]['independentInput'], 'Sapling V6 checked/native association')
     output = by_id['sapling-output-only-h425']['bundles'][0]['independentInput']
+    # Replay reconstructed each complete monetary inventory from original
+    # block bytes, matching receipt jobs and test-factory trapdoors.
+    installed = {case['id'] for case in cases if 'installation' in case}
+    require(installed == {context._ACCEPT, context._V6, *context._INSTALL_IDS.values()}
+            and families[context._INSTALL] == len(installed), 'Sapling installed case inventory differs')
+    captured = components.fixture_openings(native_cases)
+    # Keep both the occurrence and the public commitment bytes fixed. A
+    # substituted dummy trapdoor must fail even at the same value and count.
+    changed = deepcopy(captured['v5'])
+    changed['outputs'][1][1] = changed['outputs'][0][1]
+    try:
+        balance.check_fixture(v5['independentInput'], changed)
+    except QualificationError as exc:
+        require(str(exc) == 'Sapling fixture opening differs', 'incidental fixture refusal: ' + str(exc))
+        checks.append({'id': 'replace-dummy-randomness', 'class': 'evidence-consumer-refusal', 'reason': str(exc)})
+    else:
+        raise QualificationError('accepted foreign Sapling Output randomness')
     require(by_id['sapling-context-known-anchor-batch']['failureStage'] == 'batch' and
             by_id['sapling-known-anchor-h429']['failureStage'] == 'batch' and
             output['spends'] == [] and len(output['outputs']) == 2 and output['bindingSignature']
@@ -100,12 +157,13 @@ def run(root, output, arguments):
     with seal.open('x') as out:
         json.dump({'source': source, 'contract': contract, 'authority': identity(arguments.nu63_observation)}, out)
     counts, cases, files = retained.run(stage, output / 'retained', root / 'profiles' / f'{LANE}.json')
-    more, checked, artifacts = context.run(root, output / 'checked', arguments, stage)
+    test_report = _load(stage.runtime.parent / components.TEST_REPORT, 'NU6.3 candidate results')
+    native_counts, native = components.native_cases(stage, test_report)
+    more, checked, artifacts = context.run(root, output / 'checked', arguments, stage,
+                                          components.fixture_openings(native))
     counts.update(more)
     cases.extend(checked)
     files.extend(artifacts)
-    test_report = _load(stage.runtime.parent / components.TEST_REPORT, 'NU6.3 candidate results')
-    native_counts, native = components.native_cases(stage, test_report)
     concrete_counts, concrete, logs = boundary.run(root, output, arguments.sapling_boundary)
     cases.extend(native)
     cases.extend(concrete)

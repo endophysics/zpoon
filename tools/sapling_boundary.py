@@ -11,6 +11,9 @@ import qualification
 
 TARGET = "sapling_boundary"
 _EXPECTED = {
+    "negative-net": ("balance", "-6"),
+    "negative-randomness": ("balance", "-12"),
+    "cofactor-kernel": ("cofactor", "true"),
     "subgroup": ("admission", "accepted"),
     "mixed-torsion": ("admission", "accepted"),
     "identity": ("admission", "smallOrder"),

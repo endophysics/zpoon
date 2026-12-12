@@ -13,6 +13,9 @@ import sapling_boundary as boundary
 from sapling_components import NATIVE_TESTS
 
 LEAN = {
+    'balance-sign': (Edit('Zcash/Validation/Historical/SaplingBalanceSpec.lean', 'def Witnesses.net ',
+                          ':= totalNet w.spends w.outputs', ':= -totalNet w.spends w.outputs'),
+                     'negative-net: expected -6, got 6'),
     'nonidentity': (Edit('Zcash/Pools/Sapling/Statement/Spec.lean', 'def GroupOps.nonSmall ',
                          'g.scale 8 p ≠ g.identity', 'p ≠ g.identity'), 'order-two: expected smallOrder, got accepted'),
     'association': (Edit('Zcash/Primitives/Blake2b256/Batch/Exec.lean', 'def checkLoop :',

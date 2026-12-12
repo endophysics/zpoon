@@ -7,6 +7,7 @@ from historical_capture import records
 from historical_v5_bytes import _strict_equal
 from observations import identity
 from sapling_components import sealed
+from sapling_balance_reference import amount
 from orchard_action_evidence import (_retained_raw, _captures, _rows, _one,
                                      _check_repair_gap)
 from qualification import require, run_unittest_controls
@@ -17,7 +18,7 @@ _CONTROL = 'nu63-v6-sapling-known-anchor-proof-binding'
 _V4 = 301  # V4 Spend + two Outputs through the shared post-NU5 provider.
 _SOURCES = {108: 'sapling-coinbase-h108', _V4: 'sapling-v4-regression-h301',
             412: 'sapling-coinbase-h412', 425: 'sapling-output-only-h425',
-            429: 'sapling-spend-h429'}
+            426: 'sapling-output-only-h426', 429: 'sapling-spend-h429'}
 _NEGATIVE = 'sapling-known-anchor-h429'
 _TEST = 'sapling-independent-reference-controls'
 _CASE_LEVELS = {**{v: 'genuine-native-accepted' for v in _SOURCES.values()},
@@ -80,7 +81,7 @@ def _expectations(trace, height, profile, name):
                 for ordinal in range(len(block.transactions))}
     bundles = read_block(block.raw, profile_bytes=profile, height=height, previous_outputs=previous)
     wanted = {108: (0, 5, 0, 1, True), 412: (0, 5, 0, 1, True),
-              425: (1, 6, 0, 2, False), 429: (1, 6, 1, 2, False)}[height]
+              425: (1, 6, 0, 2, False), 426: (2, 6, 0, 2, False), 429: (1, 6, 1, 2, False)}[height]
     require(len(bundles) == 1, name + ': unexpected Sapling bundle inventory')
     b = bundles[0]; tx = block.transactions[b.job['txIndex']]
     actual = (b.job['txIndex'], b.observation['format'], len(b.observation['spends']), len(b.observation['outputs']), tx.coinbase)
@@ -173,7 +174,8 @@ def evaluate(stage, profile):
     cases.append({'id': _NEGATIVE, 'receiptLevel': 'genuine-native-rejected', 'executions': 1, 'raw': raw_inputs[_NEGATIVE][1],
                   'scope': alt.blocks[429].record(429), 'frames': route['frames'], 'eventOrder': order, 'sameWorkerGap': gap,
                   'independentInput': changed, 'sourceSpans': altered[0].source_spans, 'failureStage': 'batch',
-                  'unchangedParent': stage.snapshots[428], 'healthySameParent': _SOURCES[429]})
+                  'unchangedParent': stage.snapshots[428], 'retainedSaplingValueBalance': amount(stage.states[428], _NEGATIVE),
+                  'healthySameParent': _SOURCES[429]})
     return cases
 
 
@@ -193,7 +195,7 @@ def run(stage, output, profile_path):
     require(_REQUIRED_TESTS == set(test['passedCases']), 'mandatory Sapling independent controls differ')
     cases.append({**test, 'id': _TEST, 'receiptLevel': 'standalone-reference'})
     _inventory(cases)
-    families = {'sapling-source-inventory': len(_SOURCES), 'sapling-native-authorization': 4,
+    families = {'sapling-source-inventory': len(_SOURCES), 'sapling-native-authorization': len(_SOURCES) - 1,
                 'sapling-negative-continuation': 1, **counts}
     require(set(families) == FAMILIES and all(v > 0 for v in families.values()), 'Sapling family omitted')
     inputs.append(test['script'])
