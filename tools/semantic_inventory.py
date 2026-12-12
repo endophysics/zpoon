@@ -138,6 +138,12 @@ def view(
     scenarios = {row["id"]: row for row in scope["scenarios"]}
     sources = {row["id"]: row for row in model["sources"]}
     labels = [row["label"] for row in model["upgrade_identities"]]
+
+    def eras(upgrades):
+        if upgrades == ["experimental"]:
+            return []
+        return labels if upgrades == ["all"] else upgrades
+
     deployment_index = model["semantics_deployments"]
     primitive_assumptions = {
         assumption["kind"]: assumption["id"]
@@ -163,9 +169,10 @@ def view(
             operation.get("application_conditions", operation["definition_scope"]),
         )
         formats = operation.get("transaction_formats")
-        applicable = labels if operation["upgrades"] == ["all"] else operation["upgrades"]
+        applicable = eras(operation["upgrades"])
         linked = [scenarios[name] for name in rule["scenarios"] if name in scenarios and
-                  ("all" in scenarios[name]["upgrades"] or not set(applicable).isdisjoint(scenarios[name]["upgrades"]))]
+                  (operation["upgrades"] == scenarios[name]["upgrades"] or
+                   not set(applicable).isdisjoint(eras(scenarios[name]["upgrades"])))]
         evidenced_deployments = [deployment_index[name] for name in dict.fromkeys(s.get("selector") for s in linked)
                                  if name in deployment_index]
         projected_claims = [
@@ -278,7 +285,7 @@ def view(
         })
     result = {
         "operations": operations, "obligations": obligations,
-        "rules": [{"id": rule["id"], "applicable_eras": labels if rule["upgrades"] == ["all"] else rule["upgrades"],
+        "rules": [{"id": rule["id"], "applicable_eras": eras(rule["upgrades"]),
                    "scope_limit": rule["incomplete_reason"], "unresolved_dependencies": [
                        edge for edge in rule["depends_on"] if edge["status"] == "unresolved"],
                    "rule_level_registrations": {"definitions": rule["spec"], "implementation": rule["exec"],

@@ -145,3 +145,7 @@ root = "Tests.CrossPoolAccounting"
 [[lean_exe]]
 name = "historical_note_tree_component"
 root = "Tests.NoteTreeComponent"
+
+[[lean_exe]]
+name = "v7_envelope_probe"
+root = "Zcash.Runtime.WireV7.Probe"

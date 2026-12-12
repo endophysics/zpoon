@@ -444,6 +444,10 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     proofs = [name for name in modules if name == "Zcash.Proofs" or name.endswith("Proofs")]
     pure = [name for name in modules if name.startswith("Zcash.") and not _matches_prefix("Zcash.Runtime", name)]
     pairs = {(name, "Zcash.Runtime") for name in pure}
+    # Opt-in roots may consume stable foundations, never the reverse.
+    if "Zcash.Experimental.NU8.Spec" in modules:
+        pairs |= {(root, target) for root in ("Zcash.Spec", "Zcash.Exec", "Zcash.Proofs")
+                  for target in ("Zcash.Experimental", "Zcash.Transaction.V7")}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
               if theorem != "Zcash.Accounting.ArithmeticProofs"}
@@ -470,21 +474,30 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
     specification = policy["specification"]
     graph = _module_graph(export)
     public = specification["public"]
-    reachable = {public}
-    pending = [public]
-    while pending:
-        for child in graph.get(pending.pop(), ()):
-            if child not in reachable:
-                reachable.add(child)
-                pending.append(child)
+
+    def closure(root: str) -> set[str]:
+        reachable = {root}
+        pending = [root]
+        while pending:
+            for child in graph.get(pending.pop(), ()):
+                if child not in reachable:
+                    reachable.add(child)
+                    pending.append(child)
+        return reachable
+
+    stable = closure(public)
+    experimental = "Zcash.Experimental.NU8.Spec"
+    opt_in = closure(experimental)
     owners = set(specification["conventional"]) | {public}
     names = {name for rule in rules for name in rule["spec"]}
     names.update(operation["definition"]["declaration"] for operation in operations if operation.get("definition"))
     for name in sorted(names & declarations.keys()):
         home = _required_string(declarations[name].get("home_module"), f"specification {name}.home_module")
         owners.add(home)
+        v7 = _matches_prefix("Zcash.Transaction.V7", name) and _matches_prefix("Zcash.Transaction.V7", home)
+        root, reachable = (experimental, opt_in) if v7 else (public, stable)
         if home not in reachable:
-            violations.append(f"registered specification {name} in {home} is not reachable from {public}")
+            violations.append(f"registered specification {name} in {home} is not reachable from {root}")
     additional = []
     for owner in sorted(owners):
         for target in specification["forbidden"]:

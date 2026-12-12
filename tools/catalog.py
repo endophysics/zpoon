@@ -490,7 +490,10 @@ def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, An
 
 
 def _validate_upgrades(value: Any, where: str, upgrade_order: dict[str, int],
-                       errors: list[str]) -> None:
+                       errors: list[str], *, experimental: bool = False) -> None:
+    if experimental:
+        _require(value == ["experimental"], f"{where} must not claim a modeled upgrade", errors)
+        return
     _require(isinstance(value, list) and value, f"{where} has no upgrade applicability", errors)
     if not isinstance(value, list) or not value:
         return
@@ -896,7 +899,8 @@ def _validate_operations(
         _require(isinstance(operation.get("revision"), str) and operation["revision"],
                  f"operation {operation_id} lacks a rule revision", errors)
         upgrades = operation.get("upgrades")
-        _validate_upgrades(upgrades, f"operation {operation_id}", upgrade_order, errors)
+        experimental = rules.get(rule_id, {}).get("upgrades") == ["experimental"]
+        _validate_upgrades(upgrades, f"operation {operation_id}", upgrade_order, errors, experimental=experimental)
         inherited = rules.get(rule_id, {}).get("upgrades")
         if all(isinstance(value, list) and all(isinstance(item, str) for item in value)
                for value in (upgrades, inherited)):
@@ -915,7 +919,8 @@ def _validate_operations(
                      f"operation {operation_id} has invalid semantic definition meaning", errors)
         formats = operation.get("transaction_formats")
         if formats is not None:
-            _require(isinstance(formats, list) and all(type(format) is int and 1 <= format <= 6 for format in formats)
+            domain = (7,) if experimental else range(1, 7)
+            _require(isinstance(formats, list) and all(type(format) is int and format in domain for format in formats)
                      and formats == sorted(set(formats)), f"operation {operation_id} has invalid transaction formats", errors)
         if "exclusion" in operation:
             _require(definition is None and isinstance(operation["exclusion"], str) and operation["exclusion"],
@@ -1141,7 +1146,8 @@ def _validate_model_links(
                  f"rule {rule_id} must use scoped operations instead of handwritten coverage metadata", errors)
         _require(isinstance(rule.get("owner"), str) and rule["owner"], f"rule {rule_id} has no owner", errors)
         _require(isinstance(rule.get("domain"), str) and rule["domain"], f"rule {rule_id} has no domain", errors)
-        _validate_upgrades(rule.get("upgrades"), f"rule {rule_id}", upgrade_order, errors)
+        _validate_upgrades(rule.get("upgrades"), f"rule {rule_id}", upgrade_order, errors,
+                           experimental=str(rule.get("owner")).startswith("Zcash.Transaction.V7."))
         for field in ("source_refs", "depends_on", "spec", "exec", "claims", "native_premises", "scenarios"):
             _require(isinstance(rule.get(field), list), f"rule {rule_id} {field} must be an array", errors)
         _require(bool(rule.get("source_refs")), f"rule {rule_id} has no source references", errors)
@@ -1247,7 +1253,11 @@ def _validate_model_links(
                      f"scenario {scenario_id} cannot claim the provenance case inventory", errors)
         _require(not any(field in scenario for field in ("status", "observation", "observed", "passed", "results")), f"scenario {scenario_id} must not manufacture execution status", errors)
         _require(isinstance(scenario.get("domains"), list) and scenario["domains"], f"scenario {scenario_id} has no domains", errors)
-        _validate_upgrades(scenario.get("upgrades"), f"scenario {scenario_id}", upgrade_order, errors)
+        experimental = str(scenario.get("owner")).startswith("Zcash.Transaction.V7.")
+        _validate_upgrades(scenario.get("upgrades"), f"scenario {scenario_id}", upgrade_order, errors,
+                           experimental=experimental)
+        if experimental:
+            _require(mode == "investigative" and selector is None, f"{scenario_id} must be opt-in", errors)
         _require(isinstance(scenario.get("expected"), str) and scenario["expected"], f"scenario {scenario_id} lacks independent expectation", errors)
         _require(scenario_id in scenario_rules, f"scenario {scenario_id} is not registered by a rule", errors)
         _require("checks" not in scenario, f"scenario {scenario_id} must use anchors, not checks", errors)
@@ -1346,6 +1356,9 @@ def load(root: Path) -> dict[str, Any]:
 
 
 def _effective_upgrades(upgrades: list[str], canonical_upgrades: tuple[str, ...]) -> tuple[str, ...]:
+    # Experimental wire support has no era, identity, deployment or upgrade graph edge.
+    if upgrades == ["experimental"]:
+        return ()
     return canonical_upgrades if upgrades == ["all"] else tuple(upgrades)
 
 

@@ -917,6 +917,63 @@ python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
   "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
 
+### Experimental V7 envelope (not NU8 consensus support)
+
+`work/nu8-v7-envelope` starts at `e123a4cd40da0c23159feff53c663d44d70ade82`.
+Its only format authority is [ZIP 248](../atlas/source/zcash-zips-source/zips/zip-0248.rst)
+at `fe4349d6a619e05226c261a9b2517c86a5fe18bf` (SHA-256
+`4d381fe5c007aa77771d289c2918c835ddf96bb07f5b3ecebfea21b8d1181cbf`).
+The provision links on `operation:transaction:experimental-v7-envelope` cover
+selection, the four common words, records, mandatory map rules and the
+boundary with bundle-aware parsing and consensus. See also `protocol.tex`
+9257–9261 and 13761–13767 for integer order and flag convention, and
+[ZIP 204](../atlas/source/zcash-zips-source/zips/zip-0204.rst) 247–277 for
+minimal full-u64 CompactSize. Unlike the older five-word draft, this revision
+has `07 00 00 80 20 a3 87 87`, branch and expiry, **no** outer lock time.
+
+Import `Zcash.Experimental.NU8` and open `Zcash.Transaction.V7.Envelope`.
+`decodePrefix` returns a view and next cursor; `decodeExact` also exhausts
+the selected limit. Both retain raw u32 branch and expiry. `decodeChecked`
+adds nonzero branch and expiry 0 or 1–499999999, not branch recognition,
+height or coinbase checks. Each map has a mandatory count. Entries start
+with type and variant. Deltas carry a nonzero signed i64; effects and auth
+carry a length and opaque bytes. Types strictly increase within each map.
+Variants agree across maps; auth requires an effect, not conversely.
+Unknown types, unbalanced values and invalid inner syntax can all pass.
+`View.join` preserves role-specific ordinals and physical spans, with no
+fabricated zero delta. `effectEnd` precedes the auth count. Use
+`runPayload` on the selected occurrence: the callback receives its exact
+original subcursor and must preserve bytes and limit and finish there.
+Callback semantics still require a body-specific proof. See the
+[downstream example](../examples/downstream/V7Envelope.lean).
+
+`WithBudget` readers check minimum remaining bytes (10 or 3 per entry)
+before per-map and remaining aggregate entry caps, then read the records
+without copying bodies. After framing they check individual and cumulative
+payload bytes, map rules, exactness and finally intrinsic fields, in that
+order. Defaults use the starting cursor's remaining bytes for each cap.
+Errors locate the absolute field or count start, the transaction start for
+selection/intrinsic checks, or the endpoint for whole-map and trailing checks.
+`resourceRefused` is not malformed input. `encodeWithBudget` validates the
+materialized value before testing total output size including its prefix.
+
+Use fresh output paths. The JSON-lines inspector takes batches up to 16 MiB;
+bytes are lowercase hex, integers decimal strings, spans half-open absolute
+offsets. The component compares full observations to the independent Python
+grammar, not a production V7 reader. Pinned Zebra has no matching reader.
+
+```sh
+(cd lean && lake build Zcash.Experimental.NU8 v7_envelope_probe Zcash.Validation.Historical.MixedBlockProjectionExec)
+(cd examples/downstream && lake build V7Envelope)
+python3 -B tools/v7_integrity.py --output /tmp/v7-integrity.json
+python3 -B tools/qualification.py --root . --output /tmp/v7-qualification \
+  v7-envelope --v7-probe lean/.lake/build/bin/v7_envelope_probe
+```
+
+These are opt-in component checks only. They neither widen V1–V6 dispatch
+nor supply bundle bodies, registry activation, fees, digests, cryptography,
+block parsing, state transitions or a deployment policy.
+
 ### Configured NU8 cutoff
 
 `verify --suite bounded` requires `nu8-capability-boundary`. Its projected

@@ -61,3 +61,6 @@ name = "CrossPoolComposition"
 
 [[lean_lib]]
 name = "NoteTrees"
+
+[[lean_lib]]
+name = "V7Envelope"

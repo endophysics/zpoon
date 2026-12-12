@@ -67,6 +67,13 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "v7_reference_controls.py": {
+        "test_inventory_and_comparator_poisons", "test_literal_empty_and_missing_final_count",
+        "test_independent_bytes_writer_and_full_width", "test_weakened_reference_is_rejected",
+        "test_stale_reference_pin_is_rejected", "test_substituted_observation_is_rejected",
+        "test_request_substitution_is_rejected", "test_nested_payload_and_altered_prefix_boundaries",
+        "test_literal_positions_and_budget_edges",
+    },
     "shielded_history_reference.py": {
         "test_base_activation_and_repeated_roots", "test_exact_events_spans_multiplicity_and_namespaces",
         "test_duplicate_rejection_and_continuation", "test_owning_parent_anchor_and_prior_roots",
@@ -743,6 +750,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     boundary = subcommands.add_parser(nu8.GATE)
     boundary.set_defaults(run_component=nu8.run)
     nu8.arguments(boundary)
+    import v7_qualification
+    v7 = subcommands.add_parser("v7-envelope")
+    v7.set_defaults(run_component=v7_qualification.run)
+    v7.add_argument("--v7-probe", type=Path, required=True)
     import utxo_provenance_execution
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)

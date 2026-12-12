@@ -195,7 +195,7 @@
         "unknown_gaps": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "provisions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/operationProvision"}, "uniqueItems": true},
         "assurance": {"$ref": "#/$defs/assurance"},
-        "transaction_formats": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1, "maximum": 6}},
+        "transaction_formats": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1, "maximum": 7}},
         "exclusion": {"type": "string", "minLength": 1}
       }
     },

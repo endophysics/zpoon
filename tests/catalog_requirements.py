@@ -823,6 +823,18 @@ class CatalogRequirements(unittest.TestCase):
         self.assertNotIn("source:zip:zip-0219-rst", sources)
         self.assertNotIn("NU8", {row["label"] for row in self.catalog["upgrade_identities"]})
 
+    def test_experimental_envelope_has_no_active_upgrade(self) -> None:
+        target = "operation:transaction:experimental-v7-envelope"
+        operation = next(row for row in self.catalog["operations"] if row["id"] == target)
+        self.assertEqual(operation["transaction_formats"], [7])
+        for identity in self.catalog["upgrade_identities"]:
+            scoped = catalog.view(self.catalog, upgrade=identity["label"])
+            self.assertNotIn(target, {row["id"] for row in scoped["operations"]})
+
+        def promote(model):
+            next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]
+        self.mutated_model_rejects(promote, "must not claim a modeled upgrade")
+
     def test_handwritten_coverage_metadata_is_rejected(self) -> None:
         def mutate(model):
             model["rules"][0]["coverage"] = {"implemented": True}
