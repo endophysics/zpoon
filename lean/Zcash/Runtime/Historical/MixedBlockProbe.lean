@@ -659,10 +659,49 @@ private def rawHealthyControl (trace : List Json) (state : State) (request : Req
       scope.prepared.effective == accepted.prepared.effective
 
 
+private def sessionPrepareWith
+    (sha : List Zcash.Primitives.Sha256.Batch.Request →
+      Transport (List Zcash.Primitives.Sha256.Batch.Reply))
+    (blake : List Zcash.Primitives.Blake2b256.Batch.Request →
+      Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
+    (state : State) (receivedAt : Nat) (request : Request) : Transport MixedBlockValidation.Prepared := do
+  (← MixedBlockValidation.prepareExactM sha blake request.job state request.cursor receivedAt)
+    |>.mapError validationFailure |> liftRefusal
+
 private def sessionPrepare (sha blake : String) (trace : IO.Ref (List Json)) (state : State)
-    (receivedAt : Nat) (request : Request) : Transport MixedBlockValidation.Prepared := do
-  (← MixedBlockValidation.prepareExactM (shaExchange sha trace) (blakeExchange blake trace)
-    request.job state request.cursor receivedAt) |>.mapError validationFailure |> liftRefusal
+    (receivedAt : Nat) (request : Request) : Transport MixedBlockValidation.Prepared :=
+  sessionPrepareWith (shaExchange sha trace) (blakeExchange blake trace) state receivedAt request
+
+/-- Exercise the actor's actual request decoder and staged preparation with
+counted, refusing primitive exchanges. The caller supplies the parent state. -/
+def observeRawPreparation (state : State) (frame : String) : IO Json := do
+  let buffer ← IO.mkRef ({ data := (frame ++ "\n").toUTF8 } : IO.FS.Stream.Buffer)
+  let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofBuffer buffer) maxLineBytes
+  let some line ← IO.ofExcept (← reader.readFrame)
+    | throw (IO.userError "missing raw request frame")
+  let json ← IO.ofExcept (Json.parse line)
+  let request ← IO.ofExcept ((decode json).mapError fun (_, code) => code)
+  let shaCalls ← IO.mkRef 0
+  let blakeCalls ← IO.mkRef 0
+  let sha _ : Transport (List Zcash.Primitives.Sha256.Batch.Reply) := ExceptT.mk do
+    shaCalls.modify (· + 1)
+    pure (.error (plain ("provider", "unexpected-sha")))
+  let blake _ : Transport (List Zcash.Primitives.Blake2b256.Batch.Reply) := ExceptT.mk do
+    blakeCalls.modify (· + 1)
+    pure (.error (plain ("provider", "unexpected-blake")))
+  let result ← (sessionPrepareWith sha blake state 0 request).run
+  let refusal ← match result with
+    | .error refusal => pure refusal
+    | .ok _ => throw (IO.userError "malformed raw source unexpectedly prepared")
+  let after := MixedBlockValidation.publishState state
+    (.error refusal : Except Refusal MixedBlockValidation.Accepted)
+  let (stage, kind, code) :=
+    (if refusal.failure.1 == "capability" then "prepare" else "decode",
+      refusal.failure.1, refusal.failure.2)
+  return Json.mkObj [("stage", toJson stage), ("kind", toJson kind), ("code", toJson code),
+    ("stateUnchanged", toJson (sameStateFields state after)),
+    ("shaCalls", toJson (← shaCalls.get)), ("blakeCalls", toJson (← blakeCalls.get)),
+    ("providerCalls", toJson ((← shaCalls.get) + (← blakeCalls.get)))]
 
 private def sessionStep (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
     (trace : IO.Ref (List Json)) (rounds noteRounds : IO.Ref (Array Json)) (state : State)
@@ -934,5 +973,3 @@ def run (args : List String) : IO UInt32 := do
   return 0
 
 end Zcash.Runtime.Historical.MixedBlockProbe
-
-def main : List String → IO UInt32 := Zcash.Runtime.Historical.MixedBlockProbe.run

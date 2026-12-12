@@ -365,6 +365,9 @@ struct Profile {
         std::set<std::string> activation_keys = {"blossom", "canopy", "heartwood", "nu5", "overwinter", "sapling"};
         for (const char* name : {"nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"})
             if (activations.exists(name)) activation_keys.insert(name);
+        // The pre-NU5 providers bind the same full profile as the worker.
+        // NU8 is cutoff metadata here, never a source network upgrade.
+        if (activations.exists("nu8")) activation_keys.insert("nu8");
         RequireKeys(activations, activation_keys);
         uint32_t previous_activation = 0;
         bool disabled_activation = false;
@@ -396,6 +399,11 @@ struct Profile {
         const bool supports_nu6_2 = later_scheduled[2];
         const bool supports_nu6_3 = later_scheduled[3];
         const bool supports_nu7 = later_scheduled[4];
+        if (activations.exists("nu8") && !Field(activations, "nu8").isNull()) {
+            const uint64_t cutoff = Natural(Field(activations, "nu8"), "nu8", UINT32_MAX);
+            if (!supports_nu7 || cutoff <= later_heights[4])
+                throw WireError("NU8 cutoff requires a strictly earlier NU7 activation");
+        }
         uint32_t selected_nu7_height = 0;
         if (consensus.exists("nu7") && !Field(consensus, "nu7").isNull()) {
             if (!supports_nu7) throw WireError("NU7 parameters require an activation height");

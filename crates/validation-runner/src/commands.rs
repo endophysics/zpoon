@@ -288,6 +288,7 @@ fn help() {
          cargo xtask layout-fuzz|seeded-fuzz --output FRESH_DIRECTORY [--profile default|extended]\n\
          cargo xtask layout-replay|layout-shrink|seeded-replay --output FRESH_DIRECTORY --case PATH\n\
          cargo xtask history-verify|history-replay|history-minimize --help\n\
+         cargo xtask history-nu8 --help\n\
          LIMITS: --timeout-ms N --max-file-bytes N --max-cases N --max-transactions N --max-inputs N --max-total-inputs N"
     );
 }
@@ -299,6 +300,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     match command {
         "history-verify" => return crate::historical_replay::historical_qualify(root, &args[1..]),
         "history-replay" => return crate::historical_replay::historical_replay(root, &args[1..]),
+        "history-nu8" => return crate::historical_replay::nu8_qualification::run(root, &args[1..]),
         "history-minimize" => return crate::historical_minimize::run(root, &args[1..]),
         "help" | "--help" => return Ok(help()),
         _ => {}

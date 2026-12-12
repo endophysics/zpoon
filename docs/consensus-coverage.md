@@ -170,7 +170,7 @@ No observation is carried forward from a different input, source closure, or exe
 | `scenario:nu63-historical-composition` | configured-regtest-nu63 | not observed here |
 | `scenario:nu7-funded-historical-composition` | configured-regtest-nu7-funding | not observed here |
 | `scenario:nu7-historical-composition` | configured-regtest-nu7 | not observed here |
-| `scenario:nu8-capability-boundary` | not selected | unselected — required |
+| `scenario:nu8-capability-boundary` | nu8-capability-boundary | not observed here |
 | `scenario:orchard-ironwood-action-statement` | mixed-v1-v6-block-commitments | not observed here |
 | `scenario:policy-separation` | not selected | unselected — required |
 | `scenario:timing-boundaries` | standalone-context | not observed here |

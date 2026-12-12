@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from execution import CONTROL_GATES, InvalidObservation, control_stage, scenario_receipts
 import historical_v3_signature_digest as zip143
+import nu8_capability_qualification as nu8
 from observations import fresh_pass, identity, seal_row, write_report
 
 
@@ -51,6 +52,22 @@ class ObservationControls(unittest.TestCase):
                                     toolchains={"lean": "pinned"})
                 self.assertEqual("blocked", row["status"])
                 self.assertIn("required control scenario is absent", row["failure"])
+
+    def test_nu8_summary_rejects_case_deletion_and_same_count_duplication(self):
+        cases = [{"id": id, "family": family, "outcome": "passed", "executions": 1}
+                 for id, family in nu8.CASE_FAMILIES.items()]
+        families = {family: sum(row["family"] == family for row in cases) for family in nu8.FAMILIES}
+        nu8.require_inventory(cases, families)
+        victim = next(index for index, row in enumerate(cases) if row["id"] == "raw-at-malformed")
+        incomplete = cases[:victim] + cases[victim + 1:]
+        repeated = next(row for row in incomplete if row["id"] == "raw-below-malformed")
+        for mutant in (incomplete, [*incomplete, repeated]):
+            with self.assertRaisesRegex(ValueError, "mandatory case IDs"):
+                nu8.require_inventory(mutant, families)
+
+    def test_nu8_summary_rejects_absent_required_lane(self):
+        with self.assertRaisesRegex(ValueError, "every required lane"):
+            write_report(self.root / "result.json", ["test", nu8.GATE], [self.observation()])
 
     def test_original_identity_is_checked_not_rebound(self):
         previous = self.observation()

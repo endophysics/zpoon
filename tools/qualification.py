@@ -739,6 +739,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     utxos = subcommands.add_parser(utxo_provenance_component.GATE)
     utxos.set_defaults(run_component=utxo_provenance_component.run)
     utxos.add_argument("--utxo-component", type=Path, required=True)
+    import nu8_capability_qualification as nu8
+    boundary = subcommands.add_parser(nu8.GATE)
+    boundary.set_defaults(run_component=nu8.run)
+    nu8.arguments(boundary)
     import utxo_provenance_execution
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)

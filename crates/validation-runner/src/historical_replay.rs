@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod nu8_qualification;
+
 pub(crate) const HISTORY_BLAKE2B_ENV: &str = "ZPOON_HISTORY_BLAKE2B";
 
 #[derive(Clone)]
@@ -199,9 +201,9 @@ const GENESIS_FIELDS: [&str; 7] = [
     "blockHash", "rawSha256", "rawHex", "emptySproutRoot", "emptySproutFrontier",
     "emptySaplingRoot", "emptySaplingFrontier",
 ];
-const ACTIVATION_FIELDS: [&str; 11] = [
-    "overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5", "nu6", "nu6_1", "nu6_2", "nu6_3", "nu7",
-];
+const BASE_ACTIVATION_FIELDS: [&str; 6] = ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"];
+const PUBLISHED_LATER_ACTIVATION_FIELDS: [&str; 5] = ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7"];
+const FUTURE_ACTIVATION_FIELD: &str = "nu8";
 const POW_FIELDS: [&str; 10] = [
     "equihashN", "equihashK", "powLimit", "averagingWindow", "maxAdjustUp", "maxAdjustDown",
     "preBlossomSpacing", "postBlossomSpacing", "noRetargeting", "minDifficultyAfterParentHeight",
@@ -315,13 +317,16 @@ fn validate_consensus_layout(consensus: &Value, profile: &LoadedProfile) -> Resu
     let genesis = exact_object(consensus.get("genesis").context("consensus lacks genesis")?, &GENESIS_FIELDS, "initialize genesis")?;
     ensure!(GENESIS_FIELDS.iter().all(|field| genesis.get(*field).and_then(Value::as_str).is_some()), "initialize genesis has a non-string field");
     let activation_value = consensus.get("activations").context("consensus lacks activations")?;
-    let mut fields = ACTIVATION_FIELDS[..6].to_vec();
-    fields.extend(ACTIVATION_FIELDS[6..].iter().copied().filter(|field| activation_value.get(*field).is_some()));
+    let mut fields = BASE_ACTIVATION_FIELDS.to_vec();
+    fields.extend(PUBLISHED_LATER_ACTIVATION_FIELDS.iter().copied().filter(|field| activation_value.get(*field).is_some()));
+    if activation_value.get(FUTURE_ACTIVATION_FIELD).is_some() {
+        fields.push(FUTURE_ACTIVATION_FIELD);
+    }
     let activations = exact_object(activation_value, &fields, "initialize activations")?;
-    ensure!(ACTIVATION_FIELDS[..6].iter().all(|field| activations.get(*field).is_some_and(|value|
+    ensure!(BASE_ACTIVATION_FIELDS.iter().all(|field| activations.get(*field).is_some_and(|value|
         value.is_null() || value.as_u64().and_then(|height| u32::try_from(height).ok()).is_some())),
         "initialize mandatory activations have a non-optional-u32 field");
-    for field in &ACTIVATION_FIELDS[6..] {
+    for field in &PUBLISHED_LATER_ACTIVATION_FIELDS {
         match activations.get(*field) {
             Some(value) if value.is_null() => ensure!(
                 profile.document.network.kind == NetworkKind::ConfiguredRegtest,
@@ -334,6 +339,10 @@ fn validate_consensus_layout(consensus: &Value, profile: &LoadedProfile) -> Resu
                 "initialize public activation {field} is missing"
             ),
         }
+    }
+    if let Some(value) = activations.get(FUTURE_ACTIVATION_FIELD) {
+        ensure!(value.is_null() || value.as_u64().and_then(|height| u32::try_from(height).ok()).is_some(),
+            "initialize optional activation {FUTURE_ACTIVATION_FIELD} is not a u32");
     }
     let pow = exact_object(consensus.get("pow").context("consensus lacks PoW")?, &POW_FIELDS, "initialize PoW")?;
     ensure!(pow.get("equihashN").and_then(Value::as_u64).is_some()
@@ -1619,6 +1628,132 @@ pub(crate) fn number(value:&Value,key:&str)->Result<u64> {
 mod transport_tests {
     use super::*;
 
+    fn checked_profile(name: &str, nu8: Option<Value>) -> anyhow::Result<LoadedProfile> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles").join(name);
+        let mut document: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        if let Some(value) = nu8 {
+            document["consensus"]["activations"]["nu8"] = value;
+        }
+        load_document(&document)
+    }
+
+    fn load_document(document: &Value) -> anyhow::Result<LoadedProfile> {
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), serde_json::to_vec(document)?)?;
+        LoadedProfile::load(file.path())
+    }
+
+    fn initialize_request(profile: &LoadedProfile) -> Value {
+        let genesis = &profile.document.consensus.genesis;
+        let block = json!({"rawSha256": genesis.raw_sha256, "hash": genesis.block_hash,
+            "parentHash": "", "version": 0, "time": 0, "nBits": 0, "merkleRoot": "",
+            "commitment": "", "rawSize": 0, "transactions": []});
+        let job = json!({"kind": 0, "height": 0, "parentHash": "", "blockHash": genesis.block_hash,
+            "rawSha256": genesis.raw_sha256, "profileSha256": profile.sha256, "txIndex": 0,
+            "joinSplitIndex": 0, "previousOutputs": [], "sproutFrontier": "", "saplingFrontier": "",
+            "sproutAnchorTrees": [], "history": null});
+        let receipt = json!({"job": job, "ok": true, "code": "", "sigops": 0, "merkleRoot": "",
+            "mutated": false, "sproutRoot": "", "sproutFrontier": "", "saplingRoot": "",
+            "saplingFrontier": "", "anchorTrace": [], "history": null, "recoveredOutputs": [],
+            "proofs": [], "spendSignatures": [], "bindingSignatures": []});
+        serde_json::to_value(InitializeRequest { schema_version: 2, command: "initialize",
+            profile_id: &profile.document.profile_id, profile_sha256: &profile.sha256,
+            consensus: &profile.document.consensus, zebra_compatible: profile.document.network.zebra_compatible,
+            block: &block, receipt: &receipt }).unwrap()
+    }
+
+    #[test]
+    fn scheduled_nu8_survives_initialize_transport() {
+        for (name, height) in [("configured-regtest-nu7.json", 482),
+            ("zcash-historical-mainnet-nu7.json", 3_543_407)] {
+            let profile = checked_profile(name, Some(json!(height))).unwrap();
+            let request = initialize_request(&profile);
+            assert_eq!(request["consensus"]["activations"]["nu8"], json!(height));
+            validate_initialize_transport(&request, &profile).unwrap();
+        }
+    }
+
+    #[test]
+    fn nu8_transport_accepts_unscheduled_and_binds_scheduled_profiles() {
+        for (name, height) in [("configured-regtest-nu7.json", 482),
+            ("zcash-historical-mainnet-nu7.json", 3_543_407)] {
+            for input in [None, Some(Value::Null)] {
+                let profile = checked_profile(name, input).unwrap();
+                assert_eq!(profile.document.consensus.activations.nu8, None);
+                let mut request = initialize_request(&profile);
+                assert!(request["consensus"]["activations"].get("nu8").is_none());
+                validate_initialize_transport(&request, &profile).unwrap();
+                request["consensus"]["activations"]["nu8"] = Value::Null;
+                validate_initialize_transport(&request, &profile).unwrap();
+            }
+            let profile = checked_profile(name, Some(json!(height))).unwrap();
+            let request = initialize_request(&profile);
+            let decoded: Consensus = serde_json::from_value(request["consensus"].clone()).unwrap();
+            assert_eq!(decoded.activations.nu8, Some(height));
+            for value in [None, Some(Value::Null), Some(json!(height + 1))] {
+                let mut altered = request.clone();
+                let activations = altered["consensus"]["activations"].as_object_mut().unwrap();
+                if let Some(value) = value {
+                    activations.insert("nu8".into(), value);
+                } else {
+                    activations.remove("nu8");
+                }
+                assert_eq!(validate_initialize_transport(&altered, &profile).unwrap_err().to_string(),
+                    "initialize request consensus differs from the checked profile");
+            }
+        }
+    }
+
+    #[test]
+    fn nu8_transport_rejects_unknown_fields_and_invalid_values() {
+        for (name, height) in [("configured-regtest-nu7.json", 482),
+            ("zcash-historical-mainnet-nu7.json", 3_543_407)] {
+            let profile = checked_profile(name, Some(json!(height))).unwrap();
+            let request = initialize_request(&profile);
+            let mut unknown = request.clone();
+            let fields = unknown["consensus"]["activations"].as_object_mut().unwrap();
+            fields.remove("nu8");
+            fields.insert("futureUnknown".into(), json!(height));
+            assert_eq!(validate_initialize_transport(&unknown, &profile).unwrap_err().to_string(),
+                "initialize activations has the wrong fields");
+            for value in [json!(-1), json!(u64::from(u32::MAX) + 1), json!("482"),
+                json!(true), json!(1.5), json!([]), json!({})] {
+                let mut invalid = request.clone();
+                invalid["consensus"]["activations"]["nu8"] = value;
+                assert!(validate_initialize_transport(&invalid, &profile).is_err());
+            }
+        }
+        let profile = checked_profile("zcash-historical-mainnet-nu7.json", None).unwrap();
+        for value in [None, Some(Value::Null)] {
+            let mut request = initialize_request(&profile);
+            let activations = request["consensus"]["activations"].as_object_mut().unwrap();
+            if let Some(value) = value {
+                activations.insert("nu7".into(), value);
+            } else {
+                activations.remove("nu7");
+            }
+            assert!(validate_initialize_transport(&request, &profile).is_err());
+        }
+    }
+
+    #[test]
+    fn nu8_invalid_predecessor_schedules_fail_profile_loading() {
+        for (name, height) in [("configured-regtest-nu7.json", 482),
+            ("zcash-historical-mainnet-nu7.json", 3_543_407)] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles").join(name);
+            let original: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            for cutoff in [height - 2, height - 3] {
+                let mut document = original.clone();
+                document["consensus"]["activations"]["nu8"] = json!(cutoff);
+                assert!(load_document(&document).err().unwrap().to_string().contains("nu8 activation is out of order"));
+            }
+            let mut document = original;
+            document["consensus"]["activations"]["nu7"] = Value::Null;
+            document["consensus"]["activations"]["nu8"] = json!(height);
+            assert!(load_document(&document).err().unwrap().to_string().contains("nu8 activation is out of order"));
+        }
+    }
+
     #[test]
     fn requires_exact_supported_orchard_circuits() {
         let expected = ["InsecurePreNu6_2", "FixedPostNu6_2", "PostNu6_3"];
@@ -1637,7 +1772,6 @@ mod transport_tests {
     #[test]
     fn circuit_revision_is_not_a_receipt_selected_job_field() {
         assert!(!JOB_FIELDS.contains(&"orchardCircuit") && !JOB_FIELDS.contains(&"orchardCircuits"));
-        assert_eq!(ACTIVATION_FIELDS.last(), Some(&"nu7"));
     }
     #[test]
     fn recognizes_only_canonical_orchard_length_diagnostics() {

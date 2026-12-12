@@ -917,6 +917,48 @@ python3 -B tools/nu7_review_evidence.py "$RUN/bounded/observations.json" \
   "$RUN/fast/adversarial.json" "$RUN/evidence"
 ```
 
+### Configured NU8 cutoff
+
+`verify --suite bounded` requires `nu8-capability-boundary`. Its projected
+worker runs the original configured NU7 prefix through H481 under three
+separately identified profiles: H482 scheduled, omitted, and explicit null.
+The next step in the scheduled worker refuses a repeat of the original H481
+block, including its H481 coinbase height. The runner **does** project the
+bytes first; it must dispatch no jobs after that projection, retain identical
+snapshot components, and have no work to finalize.
+
+The pinned native adapter independently verifies the continuation from its
+pre-Canopy checkpoint and refuses at H482 before candidate verification.
+Malformed hex, malformed block bytes, and the original H481 candidate all
+exercise the native boundary without entering the accepted corpus. The
+compiled raw mixed probe uses a separate supplied state at H600: the same
+malformed bytes are truncated below that cutoff and refused as `nu8` at and
+after it, with no SHA/BLAKE exchanges. H601 is not an accepted-history claim.
+
+To run only this gate with the provisioned historical inputs on Linux,
+rebuild both zcashd adapters from the current `adapter_common.hpp` against
+their pinned SDKs, then run:
+
+```sh
+ROOT="$PWD"
+cargo build --offline --locked --release -p xtask -p zebra-oracle \
+  --bin xtask --bin blake2b256-batch
+cargo build --offline --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin historical-canopy-reference
+(cd lean && lake build historical_worker historical_nu8_raw_probe)
+TOOLCHAINS=$(PYTHONPATH=tools python3 -B -c 'import json, zpoon; print(json.dumps(zpoon.toolchain_identities(native=True)))')
+python3 -B tools/qualification.py --root "$ROOT" --output "$RUN/nu8" nu8-capability-boundary \
+  --runner "$ROOT/target/release/xtask" --worker "$ROOT/lean/.lake/build/bin/historical_worker" \
+  --raw-probe "$ROOT/lean/.lake/build/bin/historical_nu8_raw_probe" \
+  --canopy-adapter "$ROOT/crates/offline-native/target/release/historical-canopy-reference" \
+  --history-blake2b "$ROOT/target/release/blake2b256-batch" \
+  --inputs "$INPUTS" --source-archives "$INPUTS/sources" --toolchains "$TOOLCHAINS"
+```
+
+The receipt requires exact case IDs, not matching totals. Neither the
+configured cutoff nor the separately compiled draft registries set a public
+schedule, claim peer-handshake support, or enable NU8 consensus.
+
 ### Mixed V1–V6 block commitments
 
 The bounded `mixed-v1-v6-block-commitments` gate derives the complete historical

@@ -83,6 +83,7 @@ from historical_note_tree_qualification import FAMILIES as NOTE_TREE_FAMILIES, G
 from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
 from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
 import utxo_provenance_execution as utxo_history
+import nu8_capability_qualification as nu8
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -130,6 +131,7 @@ CONTROL_GATES = {
     NOTE_TREE_GATE: {"families": NOTE_TREE_FAMILIES},
     UTXO_GATE: {"families": UTXO_FAMILIES},
     utxo_history.GATE: {"families": utxo_history.FAMILIES},
+    nu8.GATE: {"families": nu8.FAMILIES},
     "catalog-integrity": {"families": {"catalog-structural"}},
     "lean-integrity": {"families": {"elaborated-mutations"}},
     "historical-retention": {"families": {"fast-parity", "canopy-parity", "nu6-parity", "nu63-parity", "handoff-mismatch"}},
@@ -155,6 +157,13 @@ CONTROL_GATES = {
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
 CONTROL_SCRIPTS = {
+    nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", nu8.PROFILE,
+               "crates/validation-runner/src/historical_replay/nu8_qualification.rs",
+               "crates/validation-runner/src/historical_replay.rs", "crates/offline-native/src/historical/engine.rs",
+               "crates/offline-native/src/historical/main.rs", "crates/offline-native/Cargo.lock",
+               "lean/Tests/HistoricalNu8RawProbe.lean", "lean/Tests/HistoricalSourceDomain.lean", "lean/Tests/NU8Source.lean",
+               "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean", "atlas/source/source.lock.json",
+               "requirements/vendor-zebra.json", "toolchains.lock.toml"),
     NOTE_TREE_GATE: ("tools/historical_note_tree_qualification.py", "tools/historical_note_tree_reference.py",
                      "tools/note_tree_semantic_mutations.py", "tools/note_tree_wire_controls.py",
                      "tools/note_tree_schedule.py",
@@ -1124,12 +1133,13 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                                                 for spec in selected.values())
     if control_scenarios is not None and "historical-retention" in control_scenarios:
         modes.add("historical")
+    boundary = nu8.GATE in (control_scenarios or {})
     package = root / "crates/offline-native"
     runner = target_dir(root) / "release/xtask"
     offline = target_dir(package) / "release/examples/offline_checks"
     bad = {}
     gates = []
-    if work_modes := modes - {"unsupported", "offline"}:
+    if work_modes := (modes - {"unsupported", "offline"}) | ({nu8.GATE} if boundary else set()):
         gates.append((work_modes, root, [cargo, "build", "--offline", "--locked", "--release", "-p", "xtask"], "harness"))
     if "historical" in modes:
         targets = ["historical_worker"]
@@ -1143,6 +1153,12 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         if replay is None and any(spec["mode"] == "historical" for spec in selected.values()):
             gates.append(({"historical"}, root, [cargo, "build", "--offline", "--locked", "--release",
                                                 "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "history-blake2b"))
+    if boundary:
+        targets = [nu8.TARGET, *([] if "historical" in modes else ["historical_worker"])]
+        gates.append(({nu8.GATE}, root / "lean", [lake, "build", *targets], nu8.TARGET))
+        if "historical" not in modes:
+            gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
+                                           "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
         if HISTORY_GATE in control_scenarios:
             gates.append(({HISTORY_GATE}, root / "lean", [lake, "build", HISTORY_COMPONENT], HISTORY_COMPONENT))
@@ -1196,7 +1212,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE} & (control_scenarios or {}).keys()
+    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
     if replay is None and (historical_canopy or canopy_consumers):
@@ -1666,6 +1682,8 @@ def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | 
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate])
     if gate == "historical-retention":
         inputs.extend(historical_control_inputs(root, assets, archives))
+    if gate == nu8.GATE and assets is not None:
+        inputs.extend(identity(assets / path) for path in ("corpora/nu7/manifest.json", "corpora/nu7/prefix.index.jsonl"))
     if gate in BYTE_COMPONENTS:
         inputs.extend(BYTE_COMPONENTS[gate][1](root, assets, archives))
     return inputs
@@ -1699,6 +1717,14 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
             raise FileNotFoundError("historical retention requires --inputs and original --source-archives (default INPUTS/sources)")
         command += ["--runner", str(runner), "--worker", str(worker), "--inputs", str(assets),
                     "--source-archives", str(archives), "--canopy-adapter", str(canopy)]
+    if gate == nu8.GATE:
+        if assets is None or archives is None:
+            raise FileNotFoundError(f"{gate} requires --inputs and original --source-archives (default INPUTS/sources)")
+        command += ["--runner", str(runner), "--worker", str(worker), "--canopy-adapter", str(canopy),
+                    "--raw-probe", str(root / "lean/.lake/build/bin" / nu8.TARGET),
+                    "--history-blake2b", str(target_dir(root) / "release" / HISTORY_BACKEND),
+                    "--inputs", str(assets), "--source-archives", str(archives),
+                    "--toolchains", json.dumps(toolchains, sort_keys=True)]
     if gate in BYTE_COMPONENTS and gate not in {V5_GATE, ZIP244_GATE, *OFFLINE_NATIVE_COMPONENTS}:
         if assets is None or archives is None:
             raise FileNotFoundError(f"{gate} requires --inputs and --source-archives")
@@ -1780,6 +1806,10 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             binaries.append(identity(root / "lean/.lake/build/bin" / utxo_history.TARGET, executable=True))
         if gate == "historical-retention":
             binaries.extend(identity(path, executable=True) for path in (runner, worker, canopy))
+        if gate == nu8.GATE:
+            binaries.extend(identity(path, executable=True) for path in (
+                runner, worker, canopy, root / "lean/.lake/build/bin" / nu8.TARGET,
+                target_dir(root) / "release" / HISTORY_BACKEND))
         if gate in BYTE_COMPONENTS:
             lean_bin = root / "lean/.lake/build/bin"
             binaries.append(identity(lean_bin / BYTE_COMPONENTS[gate][0], executable=True))
@@ -1849,6 +1879,10 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == nu8.GATE:
+            nu8.require_inventory(details["cases"], families)
+            require(all(case.get("evidence") in artifacts for case in details["cases"]),
+                    f"{gate}: executed cases lack retained endpoint evidence")
         if gate == MIXED_GATE:
             accounting = details.get("executionAccounting")
             require(isinstance(accounting, dict) and accounting.get("unit") == "semantic-family hits"

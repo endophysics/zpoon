@@ -1,0 +1,39 @@
+import Tests.HistoricalSourceDomain
+import Tests.NU8Source
+import Zcash.Runtime.Historical.MixedBlockProbe
+
+open Lean
+open Tests.HistoricalSourceDomain (nu8Parent)
+open Zcash.Runtime.Historical.MixedBlockProbe (observeRawPreparation)
+
+private def frame (job : Nat) : String :=
+  (Json.mkObj [("id", toJson s!"raw-{job}"), ("job", toJson job),
+    ("sourceHex", toJson "00"), ("start", toJson (0 : Nat)),
+    ("limit", toJson (1 : Nat)), ("parentHistoryRoot", .null)]).compress
+
+private def runCase (id : String) (height : Nat) : IO Unit := do
+  let parent := { nu8Parent with height := height }
+  let first ← observeRawPreparation parent (frame 1)
+  let second ← observeRawPreparation parent (frame 2)
+  let expectedKind := if height < 599 then "source" else "capability"
+  let expectedCode := if height < 599 then "truncated" else "nu8"
+  for observation in [first, second] do
+    unless (observation.getObjValAs? String "kind").toOption == some expectedKind &&
+        (observation.getObjValAs? String "code").toOption == some expectedCode &&
+        (observation.getObjValAs? Bool "stateUnchanged").toOption == some true &&
+        (observation.getObjValAs? Nat "providerCalls").toOption == some 0 do
+      throw (IO.userError s!"{id}: unexpected raw observation {observation.compress}")
+  IO.println (Json.mkObj [("id", toJson id), ("outcome", toJson "passed"),
+    ("caseScope", toJson "supplied-state raw mixed preparation"),
+    ("parentHeight", toJson height), ("candidateHeight", toJson (height + 1)),
+    ("cutoffHeight", toJson (600 : Nat)), ("observations", toJson [first, second])]).compress
+
+def main : IO Unit := do
+  runCase "raw-below-malformed" 598
+  runCase "raw-at-malformed" 599
+  runCase "raw-after-malformed" 600
+  let pairs := fun values : List (UInt8 × UInt8) => values.map fun (id, variant) => [id.toNat, variant.toNat]
+  IO.println (Json.mkObj [("id", toJson "draft-registries"), ("outcome", toJson "passed"),
+    ("branchId", toJson Zcash.Network.NU8.branchId.toNat),
+    ("activeBundles", toJson (pairs Zcash.Network.NU8.activeBundleIds)),
+    ("activeSighashes", toJson (pairs Zcash.Network.NU8.activeSighashVariants))]).compress

@@ -313,7 +313,7 @@ private def commonAnchorState : State :=
       active := true
       anchors := (∅ : HashSet).insert sharedAnchor sharedAnchor } }
 
-private def nu8Parent : State :=
+def nu8Parent : State :=
   { commonAnchorState with
     profile := { commonAnchorState.profile with consensus := nu8Scheduled }
     height := 599 }
