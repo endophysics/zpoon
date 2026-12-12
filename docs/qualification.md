@@ -997,9 +997,109 @@ count. For focused checks, run `python3 -B tests/v7_reference_controls.py -v`
 or `python3 -B tests/v7_runner_controls.py "$RUN/component/v7-evidence.json" -v`
 on the unchanged checkout with its original build products.
 
-These are opt-in component checks only. They neither widen V1–V6 dispatch
-nor supply bundle bodies, registry activation, fees, digests, cryptography,
-block parsing, state transitions or a deployment policy.
+The envelope operation alone treats all payloads as opaque. Neither experimental
+operation widens V1–V6 dispatch or supplies registry activation, fees, digests,
+cryptography, block parsing, state transitions or deployment policy.
+
+### Experimental V7 shielded payloads
+
+`operation:transaction:experimental-v7-shielded` uses the same immutable
+[ZIP 248](../atlas/source/zcash-zips-source/zips/zip-0248.rst). Lines 450–601,
+603–677, 679–697 and 767–835 cover the map, framing, balancing and selected
+local rules; 1203–1218, 1534–1545 and 1710–1729 cover metadata, contexts and
+derived counts; 2254–2387 and 2533–2683 define the two physical layouts.
+Only individual 96/756/820-byte effects reuse the older field codecs.
+
+Import `Zcash.Experimental.NU8`, open `Zcash.Transaction.V7.Shielded` and
+call `project budget cursor` as in [V7Shielded](../examples/downstream/V7Shielded.lean).
+A successful `Checked` contains the exact raw envelope and a `Source` proof.
+It does not select an upgrade or assert intrinsic header validity. A variant-zero
+occurrence of type 2, 3 or 4 requires both payloads by key, not equal ordinals.
+`Owner.physical` distinguishes the original signed delta from omission;
+`Owner.balance` gives zero on absence. Positive releases value from the pool.
+`Projection.remainder` retains all unsupported occurrences, including unknown
+variants of these types. `Checked.reconstruct` re-encodes known fields, never
+substituting original known payloads for a failed writer.
+
+`readSignature` is raw framing; `readRecord` also requires nonempty info and
+no associated data for sighash variant zero. Other nonzero variants retain
+their bytes without algorithm support. `spendSites` and `actionSites` use
+pool-local indices. Every Action points to the one aggregate proof, even with
+disabled flags or repeated commitments. Variant-zero `context` is empty for
+binding, two little-endian bytes below index 65536, and unavailable above
+that domain. Unknown algorithms have no context here. No message is computed.
+
+The probe consumes JSON lines with lowercase `bytes` hex, decimal strings
+`start`, `limit` (exclusive) and `budget` fields `perMap`, `entries`, `payload`,
+`totalPayload`, `items`. One item is charged per Spend, Output or Action across
+all three pools. Authorization cardinalities follow these lists, with a
+66-byte minimum per checked signature. A budget refusal is operational.
+The 16 MiB probe batch limit is a transport bound, not a consensus rule.
+
+```sh
+RUN=$(mktemp -d)
+python3 -B tools/qualification.py --root . --output "$RUN/component" \
+  v7-shielded --shielded-probe lean/.lake/build/bin/v7_shielded_probe \
+  --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
+```
+
+This runs the envelope gate afresh, builds both inspectors and downstream
+examples, checks their kernel closures and the selected pure contract, then
+executes the [shielded inventory](../fixtures/v7-shielded-requests.json).
+The independent Python oracle shares the reviewed outer parser, encoder and
+strict comparator, not Lean payload selection, counting or reconstruction.
+Dummy cryptographic bytes exercise layout only. There is no matching pinned
+production V7 comparison. `shielded-evidence.json` records per-pool and role
+inventories, generated shapes, absolute intervals, materialized bytes, exact
+failures, comparator controls and isolated Lean faults. The coupled Orchard
+flag fault must still elaborate the body and projection equivalences. A
+failed compilation, lost positive or unrelated rejection earns no kill.
+The guards also exercise stable V5-only and V6-only blocks at the NU8 cutoff.
+This is component evidence, not a complete bounded-suite result.
+
+The frozen shielded inventory retains the original 97 identities. For each of
+`orchard` and `ironwood`, `*-proof-27` and `*-proof-28` carry 64,064 and
+66,336 proof bytes (`fd40fa` and `fe20030100`). `-short` and `-long` change
+only the proof length and corresponding bytes; `*-proof-28-wrapped` carries
+800 bytes. All retain the full signature suffix. Those negatives must reach
+`shape/proofSize`. `outputs-{252,253}` and `*-actions-{252,253}` exercise
+the `fc`/`fdfd00` count transition. Only the large Action witnesses raise the
+request allowances to 600,000 bytes per payload and 850,000 combined.
+`coupled-proof-u16` narrows the shared formula in one isolated Lean unit:
+both 27-Action positives must survive, both valid 28-Action cases must now
+fail at the proof check, and both wrapped cases must now reconstruct.
+
+For each coupled fault the actual `lean --run` invocation also emits
+`<label>.audit.json`. `tools/v7_mutation_audit.py` requires the three local
+decoder equivalences for that lane, their local source and executable owners,
+the same statement fingerprints and direct type dependencies as the reviewed
+facade, and permitted axioms. The consumer regenerates the source, checks its
+identity and the audit, command, completion and input/output transcripts.
+`proof-omission/` holds separate successful executions of the envelope zero
+and shielded cross-address faults with the proof work removed. Their unchanged
+probe responses must **not** earn elaboration credit. These are evidence
+controls, not additional behavioral kills.
+
+#### Review provenance
+
+The shielded candidate starts on `work/nu8-v7-shielded` at the
+`experimental/nu8` base `b2146e12e057bd3ec880a727655fe0ee0a394cd2`
+(accepted envelope review repairs). Its parent is the heading edit
+`2a407cbcd53a0b5d4e952d796ca6b68dcfcd6b49`, following the envelope
+implementation `e3acea269111e16308a861c05a590898cdad8b52`. The working
+snapshot incorporates mainline content through `b5f5bfbd129218c16aa78cdf6d1bc32a2cd5ef09`
+(Script sigops, after `e2194fd31c14c4e94200a94719e0590925bab4a2` Sapling
+statement inputs), not a second Git parent. The handoff's dirty-tree
+inventory and receipt source closure identify content beyond HEAD. No
+branch name selects a wire format or authorizes a transaction.
+
+An archive without `vendor/zebra` cannot reproduce the closure as extracted.
+Materialize the exact revision with `python3 -B tools/zpoon.py vendor zebra`
+(or supply `--repository /path/to/local/zebra`). The [vendor pin](../requirements/vendor-zebra.json)
+binds revision `534549fe6b4c851b4785515fd03380cbea9e1a23`, 1,642 files
+and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`.
+Lake products are rebuilt, not treated as source. Replay the gate with
+the independently reviewed contract digest, never the digest of the JSON file.
 
 ### Configured NU8 cutoff
 
@@ -1358,6 +1458,63 @@ retains the UTXO and monetary-history guarantees, including stored seed
 credit and permitted earlier losses. Neither the accounting proof nor
 the bounded evidence establishes public ancestry, native pool-tree or
 authorization correctness, or the seed-to-underclaim premise.
+
+### Sapling V5 and V6 proof inputs
+
+The `sapling-statement-inputs` control consumes a fresh
+`configured-regtest-nu63` observation, not a stored authorization count.
+It checks the unchanged V4 operation (H301), shielded coinbases (H108,
+H412), Output-only authorization (H425), and a V6 Spend (H429). The
+other H429 is a generated V5 sibling: a recovered H425 note plus distinct
+same-block and parent transparent inputs. It is not a public-chain vector.
+Both histories start from genesis with the checked mixed actor. The
+`saplingTrace` channel records the common shielded signing requests separately
+from the commitment, MMR and note-tree traces. Restoring H428 after poisoned
+adapter observations or a known-but-wrong anchor must permit the healthy
+continuation. Reanchoring V6 changes the Spend input, not its signing
+message; a failed randomized batch does not identify a failed item.
+
+The handoff reads the original block and control bytes, indexed worker and
+native exchanges, H428 snapshot components, checked-history attempts and
+observations, and exact process results. Both child reports and the outer
+receipt must agree with this replay. `consumerControls` records refusals of
+incomplete or contradictory evidence, not transaction rejections. Family
+hits count overlapping checks; they are not a count of valid proofs.
+
+The NU6.3 native-unit selection requires the two `sapling_adapter` inventory
+and binding tests on synthetic two-Spend/two-Output V5 and V6 bundles.
+Their fake proofs do not establish native proof acceptance. The separate
+`sapling_boundary` executable checks fixed Jubjub vectors and a supported
+V5 occurrence with pure and staged signing, including typed transport and
+schedule errors. Neither mixed-torsion admission nor a component receipt
+implies transaction validity.
+
+Export the selected evidence with
+`python3 -B tools/sapling_capsule.py export --run RUN --output NEW_DIR`.
+Keep the printed manifest SHA-256 separately. From the same source closure,
+run `python3 -B tools/sapling_capsule.py verify --capsule DIR --expected-manifest-sha256 SHA256`.
+The verifier reads only the relative evidence roles and current source. It
+does not launch archived commands, re-execute proofs, or certify the origin
+of a manifest received without an independent digest.
+
+`SpendRelation` and `OutputRelation` follow the respective protocol
+statements, not wallet normal forms. The Output notes at protocol.tex:8278
+use Old subscripts; the declared New variables and Output circuit at
+20748–20755 determine their 252-bit domains. Recipient bytes in this
+statement need not encode a point. Only a zero-valued Spend waives the
+path equation; neither the Spend proof nor the public anchor check is waived.
+Circuit intermediates are not canonical history paths. Single-clause
+separators use interpreted operations; independent byte expectations check
+Jubjub arithmetic, explicit field words, key sums and signing preimages
+against the verifier boundary.
+
+`MixedStepObservation.saplingInputs` recovers the actually compared batch.
+`saplingAccounting` and `saplingUse` attach it to the same history-derived
+context, public term and installed block. `AcceptedUse.statements` also
+requires `GroupLaws Coordinates.group`, `AdapterMeaning`, randomized
+`BatchSound`, and the proof and signature meanings in `VerifierMeaning`.
+There is no hidden-value balance extraction,
+native algorithm proof, note recovery, or Sapling tree or ancestry claim.
 
 ### Orchard and Ironwood Action statements
 

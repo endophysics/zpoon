@@ -35,9 +35,36 @@ elab_rules : command
     IO.println (Json.mkObj [
       ("name", toJson name.toString),
       ("theoremType", toJson statement),
+      ("typeHash", toJson (toString (hash information.type))),
       ("axioms", namesJson axioms),
       ("directTypeDependencies", namesJson information.type.getUsedConstants),
       ("kernelDependencies", namesJson closure)
     ]).compress
+
+/-- Run at the end of the actual `lean --run` unit. Imported declarations
+cannot discharge a local elaboration obligation. Missing proofs deliberately
+yield a partial inventory so the omission control can still run its probe. -/
+syntax "#v7_mutation_audit " str str str str* : command
+
+elab_rules : command
+  | `(#v7_mutation_audit $path:str $label:str $digest:str $[$decls:str]*) => do
+    let env ← getEnv
+    let mut reports := #[]
+    for decl in decls do
+      let name := decl.getString.toName
+      if (env.getModuleIdxFor? name).isSome then continue
+      let some (.thmInfo info) := env.find? name | continue
+      let locals := (kernelClosure env name).toArray.filter fun dep =>
+        (`Zcash.Transaction.V7).isPrefixOf dep && (env.getModuleIdxFor? dep).isNone
+      let axioms ← collectAxioms name
+      reports := reports.push (Json.mkObj [
+        ("name", toJson name.toString),
+        ("typeHash", toJson (toString (hash info.type))),
+        ("directTypeDependencies", namesJson info.type.getUsedConstants),
+        ("localKernelDependencies", namesJson locals),
+        ("axioms", namesJson axioms)])
+    IO.FS.writeFile path.getString ((Json.mkObj [
+      ("label", toJson label.getString), ("bodySha256", toJson digest.getString),
+      ("theorems", Json.arr reports)]).compress ++ "\n")
 
 end Zcash.Meta.V7IntegrityAudit

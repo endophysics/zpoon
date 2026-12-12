@@ -1234,8 +1234,9 @@ def _validate_model_links(
         if isinstance(families, list):
             _require(all(isinstance(family, str) and family for family in families), f"scenario {scenario_id} has malformed required family", errors)
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
-        if scenario_id == "scenario:experimental-v7-envelope":
-            path = root / "fixtures/v7-envelope-requests.json"
+        if scenario_id in ("scenario:experimental-v7-envelope", "scenario:experimental-v7-shielded"):
+            component = scenario_id.removeprefix("scenario:experimental-")
+            path = root / f"fixtures/{component}-requests.json"
             _require(path.is_file() and scenario.get("v7_requests_sha256") == _sha256_bytes(path.read_bytes()),
                      f"{scenario_id} requires the reviewed V7 request inventory", errors)
             faults = scenario.get("v7_mutations")
@@ -1248,7 +1249,7 @@ def _validate_model_links(
                      f"{scenario_id} requires distinct V7 mutation obligations", errors)
         else:
             _require("v7_requests_sha256" not in scenario and "v7_mutations" not in scenario,
-                     f"{scenario_id} cannot own V7 envelope inventories", errors)
+                     f"{scenario_id} cannot own V7 inventories", errors)
         if scenario_id == "scenario:nu7-historical-composition":
             pin = scenario.get("difficulty_vectors_sha256")
             _require(selector == "configured-regtest-nu7" and isinstance(families, list)

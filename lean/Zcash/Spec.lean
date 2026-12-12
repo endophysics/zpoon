@@ -50,6 +50,9 @@ import Zcash.Pools.Sapling.WireV5.Spec
 import Zcash.Pools.Orchard.WireV5.Spec
 import Zcash.Pools.Orchard.Statement.Balance
 import Zcash.Pools.Transparent.Spec
+import Zcash.Pools.Transparent.Script.Spec
+import Zcash.Validation.Historical.SigopsSpec
+import Zcash.Chain.Historical.SigopsSpec
 import Zcash.Pools.Offline.Spec
 import Zcash.Commitments.Historical
 import Zcash.Commitments.History.NodeSpec
@@ -98,6 +101,7 @@ import Zcash.Validation.Historical.V6PreparedContextSpec
 import Zcash.Validation.Historical.V6SignatureDigestSpec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.ActionAuthorizationSpec
+import Zcash.Validation.Historical.SaplingPlanSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
 import Zcash.Validation.Historical.MixedBlockValidationSpec

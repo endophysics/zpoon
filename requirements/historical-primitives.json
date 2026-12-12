@@ -83,7 +83,8 @@
           "field_refs": ["primitive:equihash", "primitive:merkle", "primitive:legacy-sigops", "primitive:scripts", "primitive:joinsplit-authorization", "primitive:phgr-proof", "primitive:sprout-append"],
           "job_refs": ["job:header", "job:scripts", "job:joinsplit-signature", "job:phgr", "job:sprout-append"],
           "source_markers": [
-            {"path": "crates/historical-native/eras/legacy_era_adapter.cpp", "contains": ["UniValue One(const UniValue& job)", "if (kind == 0)", "if (kind == 3)", "if (kind == 4)"]}
+            {"path": "crates/historical-native/eras/legacy_era_adapter.cpp", "contains": ["UniValue One(const UniValue& job)", "if (kind == 0)", "if (kind == 1)", "if (kind == 3)", "if (kind == 4)", "GetLegacySigOpCount(item)", "return LegacyScriptJob(job, tx, height, parameters.chainparams().GetConsensus())"]},
+            {"path": "crates/historical-native/eras/legacy_script_job.hpp", "contains": ["static UniValue LegacyScriptJob(", "VerifyScript(tx.vin[i].scriptSig, script", "script.IsPayToScriptHash()", "script.GetSigOpCount(tx.vin[i].scriptSig)", "return Receipt(job, true, \"ok\", sigops)"]}
           ]
         }
       ]
@@ -163,7 +164,7 @@
           "selection": "The locked historical-canopy-reference build leaves zebra-script/comparison-interpreter disabled. The Rust sighash callback feeds libzcash_script 0.2.0's C++ interpreter for ordinary inputs; the coinbase receipt does not invoke it.",
           "shared_dependency_note": "Zebra's contextual transaction verifier also uses CachedFfiTransaction::is_valid. Candidate/native-reference agreement here does not independently check either the Rust sighash callback or the C++ interpreter.",
           "source_markers": [
-            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["1 => self.scripts(candidate, job, upgrade)", "fn scripts(", "CachedFfiTransaction::new", "cached.is_valid(index)"]},
+            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["1 => self.scripts(candidate, job, upgrade)", "fn scripts(", "CachedFfiTransaction::new", "cached.is_valid(index)", ".sigops()", "cached.p2sh_sigops()"]},
             {"path": "crates/offline-native/Cargo.toml", "contains": ["name = \"historical-canopy-reference\"", "zebra-script = { path = \"../../vendor/zebra/zebra-script\", default-features = false }", "libzcash_script = { version = \"=0.2.0\", default-features = false }"]},
             {"path": "crates/offline-native/Cargo.lock", "contains": ["name = \"libzcash_script\"\nversion = \"0.2.0\""]},
             {"path": "vendor/zebra/zebra-script/Cargo.toml", "contains": ["default = []", "comparison-interpreter = []", "libzcash_script = { workspace = true }"]},

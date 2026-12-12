@@ -225,9 +225,11 @@ class CatalogViews(unittest.TestCase):
             <= {row["id"] for row in zip212["owner_operations"]}
         )
         zip216 = catalog.view(self.catalog, source="source:zip:zip-0216-rst")
-        self.assertEqual(
-            [row["id"] for row in zip216["operations"]],
-            ["operation:encoding:zip216-jubjub-rejection"],
+        self.assertCountEqual(
+            [(row["id"], row["support"]) for row in zip216["operations"]],
+            [("operation:encoding:zip216-jubjub-rejection", "partial"),
+             ("operation:sapling:primary-inputs", "partial"),
+             ("operation:sapling:proof-plan", "partial")],
         )
         self.assertIn(
             "operation:encoding:zip216-jubjub-rejection",

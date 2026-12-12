@@ -343,6 +343,123 @@ checked digest or evidence that the signing context is valid. The staged
 BLAKE helper comparison checks request/reply shape and finite observations;
 it does not discharge the Truthful primitive premise.
 
+### Transparent Script and signature operations
+
+Authority: the accepted `fe4349d6a619e05226c261a9b2517c86a5fe18bf`
+source union, protocol `a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8`
+(unchanged from `d8c80085`). See `protocol.tex` labels `scripts`, `bips`,
+`consensusfrombitcoin`, `txnencoding`, transaction and block rules, the
+recorded [BIP 16](https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki)
+reference and `zips/zip-0256.md`. BIP 16 applies from genesis, not Bitcoin's
+activation date. ZIP 256 records conformance fixes, not a new activation.
+The operational details below are recovered from the pinned helpers, not
+inferred from current Bitcoin policy.
+
+| Operation | Source and implementation | Observation |
+|---|---|---|
+| Frame | Both zcashd `src/script/script.h`, `CScript::GetOp2` | One opcode, direct 0–75 or PUSHDATA1/2/4 with unsigned little-endian length. Preserve empty and nonminimal pushes. No normalization or allocation by an unvalidated length. |
+| Static count | `src/script/script.cpp`, `GetSigOpCount(bool)` | Stop before the first incomplete instruction, retaining the prefix. CHECKSIG and CHECKSIGVERIFY each cost one; CHECKMULTISIG and CHECKMULTISIGVERIFY cost 20 except in accurate mode immediately after OP_1…OP_16, when they cost that integer. Count both branches, never payload bytes. Disabled CODESEPARATOR remains forbidden to execute. |
+| P2SH | `IsPayToScriptHash`, guarded `GetSigOpCount(scriptSig)` | Exactly `a9 14 <20 bytes> 87`. Complete nonempty unlocking scan, all opcodes ≤ `60` hex, including RESERVED. Count the last parser payload accurately, not the evaluated value. OP_0, OP_1NEGATE and small integer opcodes have empty payload. No hash check here. Missing, malformed or non-push-only selection contributes zero. |
+| Block | zcashd `src/main.cpp`, era `Header`/`Scripts` and `PrimitiveBridge::One` | Charge every serialized input and output in legacy mode, even coinbase and skipped outputs. Additional charges only on ordinary P2SH spends in resolved order. The legacy bridge formerly returned the default zero even after successful verification; it now calls the same guarded helper. No public-chain failure is inferred. |
+| Zebra | `534549fe6b4c851b4785515fd03380cbea9e1a23`, `zebra-script/src/lib.rs`, offline-native lock | `Sigops::sigops` uses `libzcash_script` 0.2.0 C++ legacy counting (comparison interpreter off). `CachedFfiTransaction::p2sh_sigops` uses `p2sh_input_sigop_count`, typed extraction and `zcash_script` 0.6.0 accurate counting. `Session::scripts` calls `is_valid` first. |
+
+On supplied **invalid** P2SH spends the helpers can differ. `50 01 ac`
+counts one in zcashd and zero in Zebra (RESERVED); `4d 09 02` followed
+by 521 `ac` bytes counts 521 versus zero (push-size refusal). Zebra also
+materializes small-integer stack values instead of empty payloads, with
+zero charge either way. The model uses zcashd parser payloads. Its result
+does not assert interpreter success, hash satisfaction or signature validity.
+The comparator compiles unchanged `script.h` and `script.cpp` from zcashd
+`0512e9eb00f97172346e0fac854625d59771e4f7` and
+`6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d`, with non-Script support
+headers and `uint256`/string encoding units from the locked Cargo archive.
+These helper observations are not adapter tests. The Zebra legacy helper
+shares C++ ancestry.
+
+The separate legacy lane links the Script receipt implementation used by
+`PrimitiveBridge::One` against the selected `0512e9eb` SDK. It requires a
+successful nonzero P2SH receipt, ordered previous outputs, coinbase, an
+interpreter refusal and a non-P2SH spend whose previous locking script
+contains an unexecuted `CHECKSIG`. Resetting the successful return count
+to zero loses the P2SH charge; removing the P2SH guard adds a spurious
+charge to that non-P2SH spend. Both mutants still pass `VerifyScript`.
+The successful receipts go through `decodeFinalizeFrame` and
+`Sigops.checkRows` against the decoded V1 original. Evidence replay checks
+the selected build, driver and decoder commands, input and output bytes,
+driver digests and transfer paths. It is not remote attestation. A static
+sigop in an unexecuted branch does **not** exercise ECDSA. This is not a
+full node, a new proving run or qualification of all era adapters.
+
+The checked mixed route compares every receipt role after the authorization
+commitment and exact receipt checks. A disagreement is operational
+`sigops_provider`, not a permanent header verdict. The existing completion
+guard uses `maxBlockSigops` (20,000 inclusive). `initializeGenesis` still
+checks the interpreted header separately. Compatibility finalization
+without original wire certificates does not inherit the stronger result.
+
+`Sigops.pre_limit_bound` needs only an exact supported block wire view and
+successful plan construction on its own transactions and supplied contexts.
+`block_fields_bound` uses consecutive counted records and transaction cursor
+steps: the sums I and O of input and output script lengths occupy at most
+the original block length B. Redeem payloads lie inside their unlocks;
+previous locks select them but are not new serialized occurrences. Legacy
+is at most 20(I+O), additional at most 20I, total at most 20(2I+O) ≤ 40B.
+With B ≤ 2,000,000, `pre_limit_transport` gives ≤ 80,000,000, below both
+2^32 and 2^64, before either verification or the count guard. The receipt
+corollary additionally requires agreement with the plan. This proves
+mathematical fit, not C++/Rust arithmetic or conversion correctness.
+`transport_bound` remains the smaller post-limit consequence.
+
+The dependency audit checks the general proofs separately from a native-
+evaluated, exactly decoded 1,164-byte V1 example with 20,020 operations.
+It is an over-limit structural example, not a valid mined block. The real
+finalize reader must preserve representable counts (even over 20,000) and
+reject negative, fractional or oversized values without narrowing. Sigops
+is u32; history leaf count provides an independent u64 wire control. A
+malformed frame is not a consensus-limit verdict.
+
+Focused invocation (fresh output; `INPUTS` contains `corpora` and `sources`).
+Set `ZPOON_LEGACY_SDK` to the provisioned legacy SDK. For a separate Linux
+build host, `ZPOON_LEGACY_SSH_HOST` selects it and `ZPOON_LEGACY_FHS`
+names its build environment. `ZPOON_LEGACY_ENV` optionally selects the
+provisioned compiler environment script. Missing provisioning blocks the lane; it
+does not fall back to the helper comparison.
+
+```sh
+(cd lean && lake build script_sigops_probe historical_worker mixed_block_commitments_probe Tests.ScriptSigopsDependencies)
+cargo build --offline --locked -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
+cargo build --offline --locked --manifest-path crates/offline-native/Cargo.toml --bin historical-canopy-reference --bin script-sigops-observe
+python3 tools/qualification.py --root . --output "$OUT" script-sigops --inputs "$INPUTS"
+python3 tools/zpoon.py adversarial --tier fast --domain script-sigops
+python3 tests/test_script_sigops_reference.py -v
+python3 -m unittest discover -s tests -p test_script_sigops_reference.py -v
+```
+
+The configured fixture prefix uses `--sigops-prefix` only before NU5,
+bound to the indexed original block and raw digest at each height. It
+uses Zebra V1 history and pre-Canopy plaintext recovery where applicable.
+No old receipt is imported. At NU5 the ordinary selected `--primitives`
+service takes over. A compatibility worker reconstructs the parent;
+the target, refused attempt, retry and successor use the raw staged mixed
+route. NU5 H34 spends an earlier transaction's output, NU6.1 H396 spends
+a mature parent P2SH coin, H300 includes a genuine invalid authorization
+control, and NU7 H481 has both V6 and V5. Only the short NU5 prefix
+also runs a raw checked actor from genesis through H35, with V1, V3,
+V4 and V5. Effective V2 is structural only. Its H34 authorization mutation
+and wrong count together must fail the combined commitment first.
+These are configured examples only. The structural mixed-format
+and completion-limit witnesses are not asserted to be authorized blocks.
+
+The saved-evidence check consumes the same schedule without starting
+providers. It derives complete batches from prepared jobs, pairs projection,
+execute and finalize in order, and checks session close, probe dispositions,
+original input identities and complete worker snapshots at all three cuts.
+Worker totals count emitted jobs and consumed finalize receipts; the external
+genesis header is counted at the prefix provider only. A failed batch may
+return fewer receipts than submitted jobs. The rehashed transcript controls
+run on a copy of the newly captured H396 campaign. They are evidence tests,
+not additional native verifications.
+
 ### Mixed V1–V6 block commitments
 
 The bounded suite runs this gate after the current configured NU5, NU6,
@@ -374,6 +491,49 @@ The raw completion probe needs `--note-tree NATIVE` for checked note
 compression; the qualification command names that provider through
 `--note-tree-backend`. A structural or prepare-only invocation does not
 perform note-tree installation.
+
+### Sapling batch boundary
+
+`historical-canopy-reference` compares the original Sapling interval with
+the selected Zebra bundle before passing that bundle and the common ALL
+message to `sapling-crypto` 0.9.0. `check_bundle` only queues; `validate`
+uses fresh randomness and separate Spend and Output keys. Successful V5/V6
+receipts expose public inputs and bytes; `saplingFailure` separates queue
+from final batch rejection. Adapter errors and missing providers are not
+consensus verdicts. V4 keeps its earlier receipt.
+
+The private vectors are reconstructed from the queued typed accessors and
+the pinned `verifier.rs` formulas, not captured inside Bellman. Bellman
+0.15.0 takes seven and five explicit BLS12-381 scalar elements respectively;
+IC[0] supplies the implicit one. The Spend nullifier is split at bit 254.
+Zebra's bundled `LocalTxProver` loads the verified parameter files through
+`zcash_proofs` 0.31.0 and `wagyu-zcash-parameters` 0.2.0. The adapter labels
+are SHA-256 of `VerifyingKey::write` prefixes, not provider attestations:
+
+* Spend (8 IC, 1636 bytes): `e0e847a3937ce78989e3416e908439a1d853287863645095d5e2bbadeeec9869`.
+* Output (6 IC, 1444 bytes): `d7a655f6f58745f17bf5344682d25d15967e39b575d072335e14ace0a871bd0c`.
+
+The mandatory NU6.3 key test receives `ZPOON_SAPLING_PARAMS_DIR` from the
+selected input directory. It verifies both complete files, checks the
+role-specific prefixes and IC counts, and replaces a same-role IC element
+without changing the length. It also exercises Zebra's bundled loader.
+The pinned private wrappers expose preparation but not serialization or
+equality. Correspondence with the objects used by `validate` therefore
+depends on the retained constructors and loader path. The capsule includes
+their exact registry source files, lock versions and checksums, not the
+parameter files or a dynamic attestation.
+
+Run the concrete matrix with `cd lean && lake build sapling_boundary &&
+.lake/build/bin/sapling_boundary`. From the repository root, run
+`python3 -B tools/sapling_mutations.py FAULT --output NEW_DIR` separately
+for `later-spend`, `nonidentity` and `association`. Each requires a healthy
+baseline and the expected behavioral failure, not a build failure.
+
+The bounded control retains the executable identities and both checked
+histories. Its Python expectations share original bytes and the existing
+digest reference, not the SDK field, point or key constructors. The
+`historical-nu5-fixture --sapling-context PROFILE CORPUS NEW_DIR` factory
+is test-only and requires the pinned configured NU6.3 prefix.
 
 ### Orchard-protocol note-tree component
 

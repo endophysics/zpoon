@@ -492,10 +492,45 @@ private def recoveredOutput (json : Json) : Decode RecoveredOutput := do
     plaintextVersion := ← u32 (← required object "plaintextVersion")
   }
 
+private def wireWord (json : Json) : Decode Hash32 := do
+  let bytes ← hexBytes json
+  let some word := Hash32.ofWireBytes bytes | fail "expected 32-byte Sapling word"
+  return word
+
+private def spendCall (json : Json) : Decode SaplingSpendCall := do
+  let o ← exactObject ["cv", "rk", "nullifier", "proof", "signature", "inputs"] json
+  return ⟨← wireWord (← required o "cv"), ← wireWord (← required o "rk"),
+    ← wireWord (← required o "nullifier"), ← hexBytes (← required o "proof"),
+    ← hexBytes (← required o "signature"), ← values (fun v => Hash32.value <$> wireWord v) (← required o "inputs")⟩
+
+private def outputCall (json : Json) : Decode SaplingOutputCall := do
+  let o ← exactObject ["cv", "cmu", "ephemeralKey", "proof", "inputs"] json
+  return ⟨← wireWord (← required o "cv"), ← wireWord (← required o "cmu"),
+    ← wireWord (← required o "ephemeralKey"), ← hexBytes (← required o "proof"),
+    ← values (fun v => Hash32.value <$> wireWord v) (← required o "inputs")⟩
+
+private def saplingBatch (json : Json) : Decode SaplingBatch := do
+  let o ← exactObject ["source", "format", "balance", "anchor", "sighash", "bindingKey", "bindingSignature",
+    "spends", "outputs", "spendKeySha256", "outputKeySha256", "queued", "validated"] json
+  unless (← string (← required o "source")) == "sapling-batch-validator" do fail "foreign Sapling observation"
+  return ⟨← u32 (← required o "format"), ← i64 (← required o "balance"),
+    ← nullable wireWord (← required o "anchor"), ← hexBytes (← required o "sighash"),
+    ← wireWord (← required o "bindingKey"), ← hexBytes (← required o "bindingSignature"),
+    ← values spendCall (← required o "spends"), ← values outputCall (← required o "outputs"),
+    ← hex64 (← required o "spendKeySha256"), ← hex64 (← required o "outputKeySha256"),
+    ← boolean (← required o "queued"), ← boolean (← required o "validated")⟩
+
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
-    ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization"]
+    ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization",
+     "saplingAuthorization", "saplingFailure"]
   let requested ← job (← required object "job")
+  let valid ← boolean (← required object "ok")
+  let batch ← optionalField object "saplingAuthorization" (fun value => some <$> saplingBatch value) none
+  if batch.isSome && (!valid || requested.kind != .sapling) then fail "unexpected Sapling success"
+  if let some stage := object.get? "saplingFailure" then
+    unless !valid && requested.kind == .sapling && ["queue", "batch"].contains (← string stage) do
+      fail "unexpected Sapling failure"
   -- The verifier-input observation is public, raw runtime evidence; it never
   -- supplies validity or changes any installed field. Only verification jobs
   -- can carry it. Qualification checks the full observation against originals.
@@ -509,7 +544,8 @@ private def receipt (json : Json) : Decode Receipt := do
       fail "foreign Action authorization observation"
   pure {
     job := requested
-    ok := ← boolean (← required object "ok")
+    ok := valid
+    saplingAuthorization := batch
     code := ← nativeCode (← required object "code")
     sigops := ← u32 (← required object "sigops")
     merkleRoot := ← optionalHash (← required object "merkleRoot")

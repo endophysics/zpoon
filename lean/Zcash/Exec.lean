@@ -56,6 +56,8 @@ import Zcash.Pools.Sapling.WireV4.Exec
 import Zcash.Pools.Sapling.WireV5.Exec
 import Zcash.Pools.Orchard.WireV5.Exec
 import Zcash.Pools.Transparent.Exec
+import Zcash.Pools.Transparent.Script.Exec
+import Zcash.Validation.Historical.SigopsExec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.HistoryExec
 import Zcash.Validation.Historical.MixedBlockValidationExec
@@ -76,6 +78,7 @@ import Zcash.Validation.Historical.V6SignatureDigestExec
 import Zcash.Validation.Historical.V6PreparedSigningStaged
 import Zcash.Validation.Historical.MixedBlockProjectionExec
 import Zcash.Validation.Historical.ActionAuthorizationExec
+import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationExec

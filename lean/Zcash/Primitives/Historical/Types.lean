@@ -102,6 +102,40 @@ inductive NativeCode where
   | ironwoodProofLength
   deriving DecidableEq, BEq
 
+/-- Public inputs as seen at the SDK boundary, before comparison with the
+original transaction. Field words remain *unreduced* until admission. -/
+structure SaplingSpendCall where
+  cv : Hash32
+  rk : Hash32
+  nullifier : Hash32
+  proof : ByteArray
+  signature : ByteArray
+  inputs : List Nat
+  deriving DecidableEq, BEq
+
+structure SaplingOutputCall where
+  cv : Hash32
+  cmu : Hash32
+  ephemeralKey : Hash32
+  proof : ByteArray
+  inputs : List Nat
+  deriving DecidableEq, BEq
+
+structure SaplingBatch where
+  format : Nat
+  balance : Int
+  anchor : Option Hash32
+  sighash : ByteArray
+  bindingKey : Hash32
+  bindingSignature : ByteArray
+  spends : List SaplingSpendCall
+  outputs : List SaplingOutputCall
+  spendKeySha256 : String
+  outputKeySha256 : String
+  queued : Bool
+  validated : Bool
+  deriving DecidableEq, BEq
+
 /-- Per-operation native response data. It is intentionally separate from
 aggregate completion and worker state. -/
 structure Receipt where
@@ -126,6 +160,7 @@ structure Receipt where
   blockCommitment : Option Hash32 := none
   ironwoodRoot : Option Hash32 := none
   ironwoodFrontier : Option ByteArray := none
+  saplingAuthorization : Option SaplingBatch := none
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical

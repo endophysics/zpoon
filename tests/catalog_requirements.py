@@ -524,6 +524,7 @@ class CatalogRequirements(unittest.TestCase):
         self.assertEqual(
             {row["id"] for row in zip216["obligations"]},
             {
+                "obligation:sapling:primary-inputs",
                 "obligation:zip216:direct-sapling-jubjub-encodings",
                 "obligation:zip216:recovered-sapling-recipient",
                 "obligation:zip216:small-order-field-rejection",
@@ -531,6 +532,10 @@ class CatalogRequirements(unittest.TestCase):
                 "obligation:zip216:public-retroactive-applicability",
             },
         )
+        primary = next(row for row in zip216["obligations"]
+                       if row["id"] == "obligation:sapling:primary-inputs")
+        self.assertEqual(primary["support"], "partial")
+        self.assertEqual([rule["id"] for rule in primary["owners"]["rules"]], ["rule:sapling:statement-inputs"])
         direct = next(row for row in zip216["obligations"]
                       if row["id"] == "obligation:zip216:direct-sapling-jubjub-encodings")
         self.assertEqual(direct["support"], "partial")
@@ -824,16 +829,17 @@ class CatalogRequirements(unittest.TestCase):
         self.assertNotIn("NU8", {row["label"] for row in self.catalog["upgrade_identities"]})
 
     def test_experimental_envelope_has_no_active_upgrade(self) -> None:
-        target = "operation:transaction:experimental-v7-envelope"
-        operation = next(row for row in self.catalog["operations"] if row["id"] == target)
-        self.assertEqual(operation["transaction_formats"], [7])
+        targets = {f"operation:transaction:experimental-v7-{component}" for component in ("envelope", "shielded")}
         for identity in self.catalog["upgrade_identities"]:
             scoped = catalog.view(self.catalog, upgrade=identity["label"])
-            self.assertNotIn(target, {row["id"] for row in scoped["operations"]})
+            self.assertFalse(targets.intersection(row["id"] for row in scoped["operations"]))
+        for target in targets:
+            operation = next(row for row in self.catalog["operations"] if row["id"] == target)
+            self.assertEqual(operation["transaction_formats"], [7])
 
-        def promote(model):
-            next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]
-        self.mutated_model_rejects(promote, "must not claim a modeled upgrade")
+            def promote(model):
+                next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]
+            self.mutated_model_rejects(promote, "must not claim a modeled upgrade")
 
     def test_handwritten_coverage_metadata_is_rejected(self) -> None:
         def mutate(model):

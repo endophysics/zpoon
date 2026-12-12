@@ -2,12 +2,19 @@ import Zcash.Experimental.NU8.Spec
 import Zcash.Transaction.V7.Envelope.LocalityProofs
 import Zcash.Transaction.V7.Envelope.PayloadProofs
 import Zcash.Transaction.V7.Envelope.ReadbackProofs
+import Zcash.Transaction.V7.Shielded.LocalityProofs
+import Zcash.Transaction.V7.Shielded.ReadbackProofs
+import Zcash.Transaction.V7.Shielded.Reassemble
+import Zcash.Transaction.V7.Shielded.SiteProofs
 
 /-!
-Experimental ZIP 248 outer envelope only. Open `Zcash.Transaction.V7.Envelope`.
+Experimental ZIP 248 framing. Open `Zcash.Transaction.V7.Envelope`.
 `decodePrefix` and `decodeExact` retain raw branch/expiry words. `decodeChecked`
 also requires a nonzero branch and expiry ≤ 499999999; none selects an upgrade.
 Use `View.join` for original occurrences, `runPayload` for exact bounded handoff,
-and `encode` on `View.materialize` for checked reconstruction. No opaque payload
-is interpreted as a known bundle or as a digest. Not a Mainnet acceptance API.
+and `encode` on `View.materialize` for checked outer reconstruction.
+
+`Zcash.Transaction.V7.Shielded.project` additionally pairs all three understood
+shielded variants, exposes source-backed signature sites and retains the opaque
+remainder. Neither operation constructs a digest or decides Mainnet acceptance.
 -/

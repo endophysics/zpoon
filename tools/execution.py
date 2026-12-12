@@ -82,8 +82,10 @@ from history_mmr_qualification import FAMILIES as HISTORY_FAMILIES, GATE as HIST
 from historical_note_tree_qualification import FAMILIES as NOTE_TREE_FAMILIES, GATE as NOTE_TREE_GATE, TARGET as NOTE_TREE_COMPONENT
 from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY as HISTORY_WORKER_RECOVERY
 from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
+import script_sigops_qualification as sigops
 import utxo_provenance_execution as utxo_history
 import nu8_capability_qualification as nu8
+import sapling_qualification as sapling
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -114,8 +116,11 @@ COMPONENT_BACKENDS = {
     ZIP244_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip244": "zip244-zebra-observe"},
     ZIP229_GATE: {"blake-backend": "blake2b256-batch", "zebra-zip229": "zip229-zebra-observe"},
     MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
+    sigops.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
+    sapling.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
-OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA, ZIP229_GATE: ZIP229_GENUINE}
+OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA, ZIP229_GATE: ZIP229_GENUINE,
+                             sigops.GATE: sigops.NATIVE}
 
 HISTORY_BACKEND = "blake2b256-batch"
 HISTORY_BACKEND_ENV = "ZPOON_HISTORY_BLAKE2B"
@@ -127,8 +132,10 @@ HISTORY_EPOCHS = (
 )
 
 CONTROL_GATES = {
+    sigops.GATE: {"families": sigops.FAMILIES},
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
     NOTE_TREE_GATE: {"families": NOTE_TREE_FAMILIES},
+    sapling.GATE: {"families": sapling.FAMILIES},
     UTXO_GATE: {"families": UTXO_FAMILIES},
     utxo_history.GATE: {"families": utxo_history.FAMILIES},
     nu8.GATE: {"families": nu8.FAMILIES},
@@ -156,7 +163,10 @@ CONTROL_GATES = {
     ZIP143_GATE: {"families": ZIP143_FAMILIES},
     ZIP243_GATE: {"families": ZIP243_FAMILIES},
 }
+LEGACY_ADAPTER = ("crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "crates/historical-native/eras/legacy_script_job.hpp")
 CONTROL_SCRIPTS = {
+    sigops.GATE: sigops.SOURCES,
     nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", nu8.PROFILE,
                "crates/validation-runner/src/historical_replay/nu8_qualification.rs",
                "crates/validation-runner/src/historical_replay.rs", "crates/offline-native/src/historical/engine.rs",
@@ -164,6 +174,21 @@ CONTROL_SCRIPTS = {
                "lean/Tests/HistoricalNu8RawProbe.lean", "lean/Tests/HistoricalSourceDomain.lean", "lean/Tests/NU8Source.lean",
                "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean", "atlas/source/source.lock.json",
                "requirements/vendor-zebra.json", "toolchains.lock.toml"),
+    sapling.GATE: ("tools/sapling_qualification.py", "tools/sapling_evidence.py", "tools/sapling_context.py",
+                   "tools/sapling_components.py", "tools/sapling_replay.py", "tools/sapling_omissions.py",
+                   "tools/sapling_boundary.py", "lean/Tests/SaplingBoundary.lean",
+                   "crates/offline-native/src/historical/nu5_sapling_tests.rs",
+                   "vendor/zebra/zebra-consensus/src/primitives/sapling.rs",
+                   "tools/sapling_reference.py", "tools/sapling_relation_reference.py",
+                   "tests/test_sapling_evidence.py", "tests/test_sapling_context.py",
+                   "lean/Zcash/Pools/Sapling/Statement/Spec.lean", "lean/Zcash/Pools/Sapling/Statement/Coordinates.lean",
+                   "lean/Zcash/Validation/Historical/SaplingPlanSpec.lean",
+                   "lean/Tests/SaplingStatement.lean", "lean/Zcash/Validation/Historical/SaplingAuthorizationExec.lean",
+                   "lean/Zcash/Validation/Historical/SaplingAuthorizationProofs.lean",
+                   "crates/offline-native/src/historical/nu5_primitives.rs",
+                   "crates/offline-native/src/historical/nu5_sapling_adapter.rs",
+                   "crates/offline-native/src/historical/action_context_fixture.rs",
+                   "crates/offline-native/Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json"),
     NOTE_TREE_GATE: ("tools/historical_note_tree_qualification.py", "tools/historical_note_tree_reference.py",
                      "tools/note_tree_semantic_mutations.py", "tools/note_tree_wire_controls.py",
                      "tools/note_tree_schedule.py",
@@ -212,13 +237,13 @@ CONTROL_SCRIPTS = {
     "linux-supervisor": ("tests/measure_mainnet_stage_regressions.py", "scripts/measure_mainnet_stage.py"),
     "mainnet-preflight-fixtures": ("tests/mainnet_canopy_preflight_regressions.py", "scripts/preflight_mainnet_canopy.py"),
     V1_GATE: ("tools/historical_v1_bytes.py", "tools/legacy_v1_cases.py", "lean/Tests/WireV1Cases.lean",
-              "lean/Tests/WireV1Native.lean", "crates/historical-native/eras/legacy_era_adapter.cpp",
+              "lean/Tests/WireV1Native.lean", *LEGACY_ADAPTER,
               "crates/historical-native/eras/transaction_projection.hpp"),
     V1_BLOCK_GATE: ("tools/historical_v1_block_bytes.py", "lean/Tests/WireV1BlockNative.lean",
                     "tools/legacy_v1_block_cases.py", "tools/legacy_v1_cases.py",
                     "profiles/zcash-historical-mainnet-v2.json",
                     "profiles/zcash-historical-fixed-sprout-regtest-v1.json",
-                    "crates/historical-native/eras/legacy_era_adapter.cpp",
+                    *LEGACY_ADAPTER,
                     "crates/historical-native/eras/transaction_projection.hpp"),
     EFFECTIVE_V2_GATE: ("tools/historical_effective_v2_bytes.py", "tools/effective_v2_cases.py",
                         "tools/sprout_cases.py",
@@ -229,14 +254,14 @@ CONTROL_SCRIPTS = {
                         "lean/Tests/WireLegacyFixtures.lean", "lean/Tests/WireLegacyProjection.lean",
                         "profiles/zcash-historical-mainnet-v2.json",
                         "profiles/zcash-historical-fixed-sprout-regtest-v1.json",
-                        "crates/historical-native/eras/legacy_era_adapter.cpp",
+                        *LEGACY_ADAPTER,
                         "crates/historical-native/eras/transaction_projection.hpp"),
     V3_GATE: ("tools/historical_v3_bytes.py", "tools/v3_cases.py", "tools/sprout_cases.py",
               "tools/envelope_dispatch.py", "lean/Tests/WireEnvelopeDispatch.lean",
               "lean/Tests/WireV3Native.lean", "lean/Tests/WireSproutNative.lean",
               "lean/Tests/WireV3.lean", "lean/Tests/WireEnvelope.lean",
               "profiles/zcash-historical-mainnet-v2.json",
-              "crates/historical-native/eras/legacy_era_adapter.cpp",
+              *LEGACY_ADAPTER,
               "crates/historical-native/eras/transaction_projection.hpp"),
     V4_GATE: ("tools/historical_v4_bytes.py", "tools/v4_cases.py", "tools/sprout_cases.py",
               "tools/v3_cases.py", "tools/envelope_dispatch.py", "lean/Tests/WireEnvelopeDispatch.lean",
@@ -244,7 +269,7 @@ CONTROL_SCRIPTS = {
               "lean/Tests/WireV4.lean", "lean/Tests/WireV4Coupled.lean",
               "lean/Tests/WireSaplingV4Fields.lean", "lean/Tests/WireGroth16Sprout.lean",
               "profiles/zcash-historical-mainnet-v2.json",
-              "crates/historical-native/eras/legacy_era_adapter.cpp",
+              *LEGACY_ADAPTER,
               "crates/historical-native/eras/transaction_projection.hpp"),
     V5_GATE: ("tools/historical_v5_bytes.py", "tools/v5_cases.py", "tools/v5_wire_mutations.py",
               "lean/Tests/WireV5Coupled.lean", "lean/Tests/WirePreV5IdentityDomain.lean",
@@ -350,13 +375,13 @@ CONTROL_SCRIPTS = {
                     "tools/effective_v2_cases.py", "tools/v3_cases.py", "tools/v4_cases.py",
                     "lean/Zcash/Runtime/LegacyIdentity/Probe.lean", "lean/Zcash/Runtime/LegacyIdentity/Sha256.lean",
                     "crates/zebra-oracle/src/bin/sha256-batch.rs", "crates/zebra-oracle/src/bin/zebra-merkle-observe.rs",
-                    "crates/historical-native/eras/legacy_era_adapter.cpp",
+                    *LEGACY_ADAPTER,
                     "profiles/zcash-historical-mainnet-v2.json"),
     ZIP143_GATE: ("tools/historical_v3_signature_digest.py", "tools/v3_signature_digest_cases.py",
                   "tools/signature_digest_comparison.py",
                   "tools/v3_cases.py", "tools/sprout_cases.py", "lean/Tests/V3SignatureDigestCoupled.lean",
                   "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
-                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", *LEGACY_ADAPTER,
                   "crates/zebra-oracle/src/bin/zip143-zebra-observe.rs",
                   "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
                   "vendor/zebra/zebra-test/src/zip0143.rs"),
@@ -364,7 +389,7 @@ CONTROL_SCRIPTS = {
                   "tools/signature_digest_comparison.py", "fixtures/zip243/zip_0243_edge_cases.json",
                   "lean/Tests/V4SignatureDigestCoupled.lean", "lean/Tests/V4SignatureDigestContext.lean",
                   "lean/Zcash/Runtime/SignatureDigest/Probe.lean", "lean/Zcash/Runtime/SignatureDigest/Blake2b.lean",
-                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", "crates/historical-native/eras/legacy_era_adapter.cpp",
+                  "crates/zebra-oracle/src/bin/blake2b256-batch.rs", *LEGACY_ADAPTER,
                   "crates/zebra-oracle/src/bin/zip243-zebra-observe.rs",
                   "Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json",
                   "vendor/zebra/zebra-test/src/zip0243.rs"),
@@ -1010,7 +1035,8 @@ def offline_configuration_receipt(profile: Path, runtime: Path, details: dict, c
     return evidence
 
 
-def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests: dict[str, str]) -> tuple[dict, dict, dict]:
+def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests: dict[str, str], *,
+               parameters: Path | None = None) -> tuple[dict, dict, dict]:
     cargo = os.environ.get("ZPOON_CARGO", "cargo")
     cmd = [cargo, "test", "--offline", "--locked", "--release", *args, "--no-run", "--message-format=json"]
     log = work / (test_target + ".build.jsonl")
@@ -1028,12 +1054,19 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     receipt = work / (test_target + ".tested.json")
     for name, family in tests.items():
         command = [str(executables[0]), "--exact", name, "--test-threads=1", "--show-output"]
+        env = None
+        if name == sapling.components.KEY_TEST:
+            require(parameters is not None, "Sapling key witness requires the selected parameters")
+            command.append("--ignored")
+            env = {**os.environ, "ZPOON_SAPLING_PARAMS_DIR": str(parameters)}
         outcome = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, check=False)
+                                 text=True, check=False, env=env)
         require(outcome.returncode == 0 and f"test {name} ... ok" in outcome.stdout.splitlines()
                 and "1 passed; 0 failed; 0 ignored" in outcome.stdout, f"required regression did not pass: {name}\n{outcome.stdout}")
         statuses[family] = statuses.get(family, 0) + 1
         results.append({"test": name, "command": command, "exitCode": outcome.returncode, "stdout": outcome.stdout})
+        if name == sapling.components.KEY_TEST:
+            results[-1]["parametersDirectory"] = str(parameters)
     require(identity(executables[0], executable=True) == test_binary, f"test executable changed during {test_target}")
     with receipt.open("x") as out:
         json.dump({"executedTests": list(tests), "executionsByFamily": statuses, "executable": test_binary,
@@ -1041,7 +1074,8 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     return statuses, test_binary, identity(receipt)
 
 
-def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, list[dict], list[dict]]:
+def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
+               parameters: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
     pkg = root / "crates/offline-native/Cargo.toml"
     if mode == "layout":
         specifications = [(["-p", "validation-core", "--lib"], "validation_core", {
@@ -1099,6 +1133,7 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, 
                 "profile::tests::configured_profiles_preserve_scheduled_and_unscheduled_nu7_boundaries": "nu63-mainnet-funding-profile",
                 "profile::tests::mainnet_rejects_an_unscheduled_nu7_boundary": "nu63-mainnet-funding-profile",
                 "profile::tests::historical_capability_is_profile_controlled_at_nu7": "nu63-mainnet-funding-profile",
+                **sapling.components.NATIVE_TESTS,
             }),
         ]
     elif selector == PRIMARY_PROFILE:
@@ -1111,7 +1146,7 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str) -> tuple[dict, 
         specifications = []
     counts, executables, receipts = {}, [], []
     for args, target, tests in specifications:
-        seen, program, receipt = rust_tests(root, work, args, target, tests)
+        seen, program, receipt = rust_tests(root, work, args, target, tests, parameters=parameters)
         counts.update(seen)
         executables.append(program)
         receipts.append(receipt)
@@ -1160,6 +1195,9 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                            "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
+        if sigops.GATE in control_scenarios:
+            gates.append(({sigops.GATE}, root / "lean", [lake, "build", sigops.TARGET, MIXED_PROBE,
+                          "historical_worker", "+Tests.ScriptSigopsDependencies"], sigops.TARGET))
         if HISTORY_GATE in control_scenarios:
             gates.append(({HISTORY_GATE}, root / "lean", [lake, "build", HISTORY_COMPONENT], HISTORY_COMPONENT))
             if "historical" not in modes:
@@ -1172,6 +1210,13 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({UTXO_GATE}, root / "lean", [lake, "build", UTXO_COMPONENT], UTXO_COMPONENT))
         if utxo_history.GATE in control_scenarios:
             gates.append(({utxo_history.GATE}, root / "lean", [lake, "build", utxo_history.TARGET], utxo_history.TARGET))
+        if sapling.GATE in control_scenarios:
+            gates.append(({sapling.GATE}, root / "lean", [lake, "build", MIXED_PROBE, sapling.boundary.TARGET, "+Tests.SaplingStatement",
+                          "+Zcash.Validation.Historical.SaplingAuthorizationProofs"], "sapling-checked"))
+            if MIXED_GATE not in control_scenarios:
+                gates.append(({sapling.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
+                              "--manifest-path", str(package / "Cargo.toml"), "--bin", ACTION_CONTEXT_GENERATOR],
+                              "sapling-context-generator"))
         probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
@@ -1212,7 +1257,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE} & (control_scenarios or {}).keys()
+    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, sigops.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
     if replay is None and (historical_canopy or canopy_consumers):
@@ -1609,7 +1654,8 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                     require(actual["sha256"] == lane["fuzzer_binary_sha256"], f"fuzzer changed: {lane['lane']}")
                     binaries.append(actual)
         if replay is None:
-            extra, test_executables, test_receipts = unit_gates(root, work, module, name)
+            extra, test_executables, test_receipts = unit_gates(
+                root, work, module, name, parameters=assets / "parameters" if assets is not None else None)
             binaries.extend(test_executables)
             evidence.extend(test_receipts)
             scenario_counts = scenario_receipts(required, {**observed_families(module, details), **extra})
@@ -1679,7 +1725,16 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
-    inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate])
+    inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
+    if gate == sigops.GATE:
+        if assets is None or archives is None:
+            raise FileNotFoundError("script-sigops requires --inputs and original --source-archives")
+        inputs.extend(identity(sigops.cpp.archive(archives, rev)) for rev in sigops.cpp.ARCHIVES)
+        inputs.append(identity(sigops.cpp.support_archive()))
+        for profile in sorted({profile for profile, _ in sigops.ROUTES.values()}):
+            inputs.append(identity(root / "profiles" / f"configured-regtest-{profile}.json"))
+            inputs.extend(identity(assets / "corpora" / profile / part) for part in ("manifest.json", "prefix.index.jsonl"))
+        inputs.append(identity(assets / "corpora/nu61/controls.index.jsonl"))
     if gate == "historical-retention":
         inputs.extend(historical_control_inputs(root, assets, archives))
     if gate == nu8.GATE and assets is not None:
@@ -1697,6 +1752,8 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
+    if gate == sigops.GATE:
+        command += ["--inputs", str(assets), "--source-archives", str(archives), "--native-dir", str(canopy.parent)]
     if gate == HISTORY_GATE:
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
@@ -1732,6 +1789,15 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
                     "--source-archives", str(archives)]
     for flag, binary in COMPONENT_BACKENDS.get(gate, {}).items():
         command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
+    if gate == sapling.GATE:
+        if assets is None or nu63_evidence is None:
+            raise FileNotFoundError(f"{gate} requires current NU6.3 observation and --inputs")
+        command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
+                    "--sapling-boundary", str(root / "lean/.lake/build/bin" / sapling.boundary.TARGET),
+                    "--note-tree-backend", str(canopy),
+                    "--action-context-generator", str(target_dir(root / "crates/offline-native") / "release" / ACTION_CONTEXT_GENERATOR),
+                    "--inputs", str(assets), "--nu63-observation", str(nu63_evidence),
+                    "--toolchains", json.dumps(toolchains, sort_keys=True)]
     if gate == MIXED_GATE:
         if assets is None or any(path is None for path in (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)):
             raise FileNotFoundError(f"{MIXED_GATE} requires current NU5, NU6, NU6.3 and NU7 observations and --inputs")
@@ -1788,8 +1854,12 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
-        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE}:
+        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, sigops.GATE}:
             binaries.append(identity(canopy, executable=True))
+        if gate == sigops.GATE:
+            binaries.extend(identity(path, executable=True) for path in (
+                worker, root / "lean/.lake/build/bin" / sigops.TARGET, root / "lean/.lake/build/bin" / MIXED_PROBE,
+                *(target_dir(root) / "release" / binary for binary in COMPONENT_BACKENDS[gate].values())))
         if gate == HISTORY_GATE:
             binaries.extend(identity(path, executable=True) for path in (
                 root / "lean/.lake/build/bin" / HISTORY_COMPONENT, target_dir(root) / "release" / HISTORY_BACKEND))
@@ -1825,6 +1895,15 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
             binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
                             for binary in COMPONENT_BACKENDS.get(gate, {}).values())
+        if gate == sapling.GATE:
+            if nu63_evidence is None:
+                raise FileNotFoundError(f"{gate} lacks a current NU6.3 observation")
+            inputs.append(identity(nu63_evidence))
+            binaries.extend(identity(path, executable=True) for path in (
+                root / "lean/.lake/build/bin" / MIXED_PROBE,
+                root / "lean/.lake/build/bin" / sapling.boundary.TARGET,
+                target_dir(root / "crates/offline-native") / "release" / ACTION_CONTEXT_GENERATOR,
+                *(target_dir(root) / "release" / binary for binary in COMPONENT_BACKENDS[gate].values())))
         if gate == MIXED_GATE:
             reports = (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)
             if any(path is None for path in reports):
@@ -1879,10 +1958,19 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == sigops.GATE:
+            sigops.check_evidence(runtime, details["cases"], families)
+            require(all(case["evidence"] in artifacts for case in details["cases"]), "Script evidence not retained")
+            for name in sigops.ROUTES:
+                inputs.extend(load_json(runtime / name / "report.json")["inputs"])
         if gate == nu8.GATE:
             nu8.require_inventory(details["cases"], families)
             require(all(case.get("evidence") in artifacts for case in details["cases"]),
                     f"{gate}: executed cases lack retained endpoint evidence")
+        if gate == sapling.GATE:
+            consumer_controls = sapling.require_inventory(
+                details["cases"], families, artifacts, source, contract, nu63_evidence,
+                programs=binaries, command=argv, runtime=runtime, root=root, toolchains=toolchains)
         if gate == MIXED_GATE:
             accounting = details.get("executionAccounting")
             require(isinstance(accounting, dict) and accounting.get("unit") == "semantic-family hits"
@@ -1904,7 +1992,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                     f"control executable changed during execution: {info['path']}")
     except (FileNotFoundError, BuildBlocked) as error:
         failure = str(error)
-    except (ValueError, KeyError, TypeError, OSError) as error:
+    except (ValueError, KeyError, TypeError, OSError, AssertionError, IndexError) as error:
         failure = str(error)
         if exit_code is None and argv:
             exit_code = 126
@@ -1916,6 +2004,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
     row["scenarios"] = scenario_counts
     if receipt is not None:
         detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
+        if gate == sapling.GATE and failure is None:
+            detail["consumerControls"] = consumer_controls
         if gate == MIXED_GATE and details.get("executionAccounting") is not None:
             detail["executionAccounting"] = details["executionAccounting"]
         if gate in {ZIP244_GATE, ZIP229_GATE} and details.get("progress") is not None:

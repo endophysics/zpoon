@@ -9,6 +9,7 @@ from observations import canonical_hash, identity
 import v7_cases
 import v7_handoff
 import v7_mutations
+import v7_mutation_audit
 import v7_reference
 
 SOURCE = "fe4349d6a619e05226c261a9b2517c86a5fe18bf"
@@ -125,7 +126,7 @@ def run(root: Path, output: Path, arguments):
     source_paths = [Path(row["path"]) for row in sealed["normative"]]
     model_path = root / "requirements/model.json"
     script_paths = [Path(__file__), Path(v7_reference.__file__), Path(v7_cases.__file__),
-                    Path(v7_mutations.__file__), root / "requirements/current-contract.json",
+                    Path(v7_mutations.__file__), Path(v7_mutation_audit.__file__), root / "requirements/current-contract.json",
                     model_path, v7_cases.REQUESTS, root / "tools/qualification.py",
                     root / "tools/v7_handoff.py", root / "tools/v7_integrity.py",
                     root / "tests/v7_reference_controls.py", root / "tests/v7_runner_controls.py",
@@ -174,8 +175,9 @@ def run(root: Path, output: Path, arguments):
     require(len(stable) == len(STABLE_GUARDS) and set(stable) == STABLE_GUARDS,
             f"missing, unexpected or duplicate stable observations: {stable}")
     stable_evidence = {"guards": stable, "invocation": cases[-1], "source": bound[-1]}
-    planned, challenges = v7_mutations.run(root, output, checked, cases, artifacts, required=required, lake=lake)
-    inventory = v7_mutations.verify_outcomes(required, planned, challenges, checked)
+    context = v7_mutation_audit.Context(output, lake, audit)
+    planned, challenges = v7_mutations.run(context, checked, cases, artifacts, required=required)
+    inventory = v7_mutations.verify_outcomes(required, planned, challenges, checked, context=context)
     report_path = output / "v7-evidence.json"
     report = {"source": SOURCE, "zip": ZIP, "productionComparison": "unavailable for selected draft",
               "handoff": handoff, "probe": executable, "requests": requests, "mutationInventory": inventory,

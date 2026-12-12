@@ -11,6 +11,7 @@ from observations import identity, source_closure
 import v7_cases
 import v7_handoff
 import v7_mutations
+import v7_mutation_audit as proof
 import v7_qualification
 
 
@@ -22,6 +23,7 @@ class V7RunnerControls(unittest.TestCase):
         cls.handoff = report['handoff']
         cls.current = v7_handoff.context(ROOT)
         cls.audit = json.loads((cls.output / v7_handoff.AUDIT).read_bytes())
+        cls.context = proof.Context(cls.output, cls.current['toolchain']['command'], cls.audit)
         cls.probe = report['probe']
         cls.requests = report['requests']
         cls.checked = report['referenceCases']
@@ -48,13 +50,13 @@ class V7RunnerControls(unittest.TestCase):
         observed = v7_qualification.compare_rows(self.checked, responses, identities)
         self.assertEqual(observed, self.checked)
         self.assertEqual(self.inventory, v7_mutations.verify_outcomes(
-            self.required, self.planned, self.executed, self.checked))
+            self.required, self.planned, self.executed, self.checked, context=self.context))
 
     def reject_selection(self, stage, selection):
         planned = selection if stage == 'planned' else self.planned
         executed = selection if stage == 'executed' else self.executed
         with self.assertRaisesRegex(ValueError, stage + ' mutation inventory mismatch'):
-            v7_mutations.verify_outcomes(self.required, planned, executed, self.checked)
+            v7_mutations.verify_outcomes(self.required, planned, executed, self.checked, context=self.context)
 
     def test_every_omission_and_singleton(self):
         for stage, rows in [('planned', self.planned), ('executed', self.executed)]:
@@ -85,7 +87,31 @@ class V7RunnerControls(unittest.TestCase):
         ]:
             bad = [{**r, **changes} if r['fault'] == name else r for r in self.executed]
             with self.assertRaisesRegex(ValueError, reason):
-                v7_mutations.verify_outcomes(self.required, self.planned, bad, self.checked)
+                v7_mutations.verify_outcomes(self.required, self.planned, bad, self.checked, context=self.context)
+
+    def test_local_proof_omission(self):
+        replaced = [dict(row, elaboration=row['omission']) if row['fault'] == 'coupled-zero' else row
+                    for row in self.executed]
+        omitted = proof.Context(self.output / 'proof-omission', self.context.lake, self.audit)
+        with self.assertRaisesRegex(ValueError, 'coupled-zero: missing or substituted local equivalences'):
+            v7_mutations.verify_suite(self.required, self.planned, replaced, self.checked, omitted,
+                                      v7_mutations.FAULTS, v7_mutations.sources(),
+                                      lambda parts, fault: v7_mutations.assemble(parts, fault, prove=False),
+                                      v7_mutations.intended, '')
+
+    def test_local_proof_binding(self):
+        row = next(r for r in self.executed if r['fault'] == 'coupled-zero')
+        record = row['elaboration']
+        for altered, reason in [
+                (None, 'missing compilation evidence'),
+                (dict(record, unit=dict(record['unit'], sha256='0'*64)), 'source identity'),
+                (dict(record, audit=identity(self.output / 'baseline.audit.json')), 'substituted theorem audit'),
+                (dict(record, invocation=dict(record['invocation'], exitCode=1)), 'failed or foreign compilation'),
+                (dict(record, invocation=dict(record['invocation'], stdout=row['omission']['invocation']['stdout'])),
+                 'changed stdout identity')]:
+            bad = [dict(r, elaboration=altered) if r is row else r for r in self.executed]
+            with self.assertRaisesRegex(ValueError, reason):
+                v7_mutations.verify_outcomes(self.required, self.planned, bad, self.checked, context=self.context)
 
     def test_missing_or_unrelated_audit(self):
         bad = dict(self.current, sourceSha256='0' * 64)

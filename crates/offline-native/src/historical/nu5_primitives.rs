@@ -27,7 +27,7 @@ use zebra_chain::{
     amount::{Amount, NonNegative},
     block::{Block, ChainHistoryBlockTxAuthCommitmentHash, ChainHistoryMmrRootHash, Height},
     parameters::{Network, NetworkUpgrade},
-    primitives::zcash_history::{BlockCommitmentTreeRoots, Entry, Tree, V2, V3},
+    primitives::zcash_history::{BlockCommitmentTreeRoots, Entry, Tree, V1, V2, V3},
     serialization::{CompactSizeMessage, ZcashDeserialize, ZcashSerialize},
     transaction::{HashType, SigHash, Transaction, TxVersion},
     transparent,
@@ -55,6 +55,7 @@ pub(super) struct Session {
     loaded: validation_core::historical::LoadedProfile,
     network: Network,
     candidate: Option<Candidate>,
+    configured_prefix: Option<Vec<validation_core::historical::PrefixEntry>>,
 }
 
 struct Candidate {
@@ -108,10 +109,30 @@ impl Session {
             loaded,
             network,
             candidate: None,
+            configured_prefix: None,
         })
     }
 
+    /// Qualification only. Replay an explicitly indexed configured parent,
+    /// never arbitrary pre-NU5 candidates through the normal primitive service.
+    pub(super) fn configured_prefix(profile: &Path, index: &Path) -> Result<Self, String> {
+        let mut session = Self::initialize(profile, Some(index))?;
+        let document = &session.loaded.document;
+        if !matches!(document.profile_id.as_str(),
+            "configured-regtest-nu5" | "configured-regtest-nu61" | "configured-regtest-nu7") {
+            return Err("unsupported sigops fixture profile".into());
+        }
+        let last = document.consensus.activations.nu5.and_then(|h| h.checked_sub(1))
+            .filter(|&height| height < 512).ok_or("missing or oversized fixture prefix")?;
+        session.configured_prefix = Some(super::engine::load_prefix(index, last)?);
+        Ok(session)
+    }
+
     pub(super) fn hello(&self) -> Value {
+        if let Some(prefix) = &self.configured_prefix {
+            return reply(json!({"profileSha256": self.loaded.sha256, "prefixBlocks": prefix.len(),
+                                "sourcePin": validation_core::historical::ZEBRA_PIN}));
+        }
         let orchard = zebra_chain::orchard::tree::NoteCommitmentTree::default();
         let orchard_root = display_hash(<[u8; 32]>::from(&orchard.root()));
         let orchard_frontier = orchard_frontier_bytes(&orchard).expect("empty Orchard frontier is canonical");
@@ -193,7 +214,19 @@ impl Session {
         let mut receipts = Vec::with_capacity(jobs.len());
         for job in jobs {
             let bound = BoundJob::parse(job, candidate, &self.loaded.sha256)?;
-            let upgrade = supported_upgrade(&self.loaded.document, &self.network, Height(bound.height))?;
+            let upgrade = if let Some(prefix) = &self.configured_prefix {
+                let entry = prefix.get(bound.height as usize).ok_or("outside the indexed fixture prefix")?;
+                let upgrade = NetworkUpgrade::current(&self.network, Height(bound.height));
+                if entry.raw_sha256 != candidate.raw_sha256 || entry.block_hash != candidate.block_hash
+                    || upgrade >= NetworkUpgrade::Nu5 || !profile::supports_upgrade(&self.loaded.document, upgrade)
+                    || !matches!(bound.kind, 0..=2 | 4..=10)
+                {
+                    return Err("job outside the configured sigops prefix".into());
+                }
+                upgrade
+            } else {
+                supported_upgrade(&self.loaded.document, &self.network, Height(bound.height))?
+            };
             let receipt = self.execute_one(candidate, &bound, upgrade).await?;
             let ok = receipt
                 .get("ok")
@@ -417,6 +450,15 @@ impl Session {
             TxVersion::V5 | TxVersion::V6 => job.previous_outputs()?,
             _ => return Err("Sapling primitive supports only V4, V5, or V6 transactions".into()),
         };
+        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
+            job.require_no_shielded_context("Sapling")?;
+            if transaction.network_upgrade() != Some(upgrade) {
+                return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+            }
+            if transaction.is_coinbase() && !job.previous_outputs.is_empty() {
+                return Err("Sapling coinbase verification has previous outputs".into());
+            }
+        }
         if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6)
             && !transaction.is_coinbase()
             && previous.len() != transaction.inputs().len()
@@ -431,15 +473,34 @@ impl Session {
             .len()
             .checked_add(bundle.shielded_outputs().len())
             .ok_or_else(|| "Sapling proof count overflowed".to_owned())?;
+        let modern = matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6);
+        if modern {
+            let span = &candidate.transaction_spans[job.tx_index as usize];
+            sapling_adapter::check_source(
+                &candidate.raw[span.clone()], transaction, &bundle,
+            )?;
+        }
         let mut verifier = sapling_crypto::BatchValidator::new();
         if !verifier.check_bundle(bundle.clone(), sighash.0) {
-            return Ok(receipt(job, false, "sapling"));
+            let mut result = receipt(job, false, "sapling");
+            if modern { result["saplingFailure"] = json!("queue"); }
+            return Ok(result);
         }
+        let observation = if modern {
+            Some(sapling_adapter::observation(transaction.version(), &bundle, sighash.0)?)
+        } else {
+            None
+        };
         let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
         if !verifier.validate(&spend_key, &output_key, rand::rng()) {
-            return Ok(receipt(job, false, "sapling"));
+            let mut result = receipt(job, false, "sapling");
+            if modern { result["saplingFailure"] = json!("batch"); }
+            return Ok(result);
         }
         let mut result = receipt(job, true, "ok");
+        if let Some(observation) = observation {
+            result["saplingAuthorization"] = observation;
+        }
         result["proofs"] = json!(proof_count);
         result["spendSignatures"] = json!(bundle.shielded_spends().len());
         result["bindingSignatures"] = json!(1);
@@ -518,7 +579,12 @@ impl Session {
         upgrade: NetworkUpgrade,
     ) -> Result<Value, String> {
         job.require_history_context()?;
-        if job.orchard_frontier.is_empty() || job.sapling_frontier.is_empty() {
+        if upgrade < NetworkUpgrade::Nu5 {
+            if !matches!(upgrade, NetworkUpgrade::Heartwood | NetworkUpgrade::Canopy) {
+                return Err("fixture history requested before Heartwood".into());
+            }
+            job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
+        } else if job.orchard_frontier.is_empty() || job.sapling_frontier.is_empty() {
             return Err("NU5–NU7 history append requires both note frontiers".into());
         }
         if is_ironwood_onward(upgrade) {
@@ -540,7 +606,15 @@ impl Session {
         if !transaction.is_coinbase() {
             return Ok(receipt(job, false, "not_coinbase"));
         }
-        let enforcement = sapling_crypto::note_encryption::Zip212Enforcement::On;
+        // The configured prefix includes Heartwood coinbases, before ZIP 212.
+        // Ordinary --primitives never admits those heights.
+        let (enforcement, plaintext_version) = if self.configured_prefix.is_some()
+            && NetworkUpgrade::current(&self.network, Height(job.height)) < NetworkUpgrade::Canopy
+        {
+            (sapling_crypto::note_encryption::Zip212Enforcement::Off, 1)
+        } else {
+            (sapling_crypto::note_encryption::Zip212Enforcement::On, 2)
+        };
         let ovk = sapling_crypto::keys::OutgoingViewingKey([0; 32]);
         let mut recovered = Vec::new();
         for (index, output) in transaction.sapling_outputs().enumerate() {
@@ -555,7 +629,7 @@ impl Session {
                 "outputIndex": index,
                 "recipient": hex::encode(recipient.to_bytes()),
                 "value": note.value().inner(),
-                "plaintextVersion": 2,
+                "plaintextVersion": plaintext_version,
             }));
         }
         let mut result = receipt(job, true, "ok");
@@ -873,6 +947,9 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 #[cfg(test)]
 #[path = "nu5_action_tests.rs"]
 mod action_tests;
+#[path = "nu5_sapling_adapter.rs"]
+mod sapling_adapter;
+
 
 // cv, nullifier, rk, cmx, epk, encCiphertext and outCiphertext.
 const ACTION_WIRE_BYTES: usize = 5 * 32 + 580 + 80;
@@ -1453,7 +1530,11 @@ fn history_append(
         }
     }
     let mut sapling = parse_sapling_frontier(&job.sapling_frontier)?;
-    let mut orchard = parse_orchard_frontier_hex(&job.orchard_frontier)?;
+    let mut orchard = if upgrade < NetworkUpgrade::Nu5 {
+        Frontier::empty()
+    } else {
+        parse_orchard_frontier_hex(&job.orchard_frontier)?
+    };
     let mut ironwood = if is_ironwood_onward(upgrade) {
         parse_ironwood_frontier_hex(&job.ironwood_frontier)?
     } else {
@@ -1489,7 +1570,9 @@ fn history_append(
         ironwood: &ironwood_root,
     };
 
-    if is_ironwood_onward(upgrade) {
+    if upgrade < NetworkUpgrade::Nu5 {
+        history_append_version::<V1>(candidate, network, job, upgrade, branch, roots, HISTORY_V1_ENTRY_BYTES, "V1")
+    } else if is_ironwood_onward(upgrade) {
         history_append_version::<V3>(candidate, network, job, upgrade, branch, roots, HISTORY_V3_ENTRY_BYTES, "V3")
     } else {
         history_append_version::<V2>(candidate, network, job, upgrade, branch, roots, HISTORY_V2_ENTRY_BYTES, "V2")

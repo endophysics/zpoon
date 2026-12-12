@@ -289,6 +289,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .historyAuthorization error => s!"history_authorization: {reprStr error}"
   | .headerCommitment => "header_commitment"
   | .combinedReceipt => "combined_receipt"
+  | .sigopsProvider => "sigops_provider"
   | .history .receiptDisagreement => "receipt_disagreement"
   | .history .nativeHistoryShape => "native_history_shape"
   | .history (.history error) => s!"history: {reprStr error}"
@@ -302,6 +303,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .historyTransport error => reprStr error
   | .noteTree error => s!"note_tree: {reprStr error}"
   | .noteTreeTransport error => s!"note_tree_transport: {reprStr error}"
+  | .saplingInputs error => s!"sapling_inputs: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
   | .commitments error => s!"commitments: {reprStr error}"
 

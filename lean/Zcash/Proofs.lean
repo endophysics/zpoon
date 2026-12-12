@@ -115,10 +115,14 @@ import Zcash.Header.Historical.Proofs
 import Zcash.Header.Offline.Proofs
 import Zcash.Header.Wire.Proofs
 import Zcash.Pools.Transparent.Proofs
+import Zcash.Pools.Transparent.Script.Proofs
+import Zcash.Validation.Historical.SigopsProofs
+import Zcash.Chain.Historical.SigopsProofs
 import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs
 import Zcash.Chain.Historical.PoolCompositionProofs
 import Zcash.Chain.Historical.ActionCompositionProofs
+import Zcash.Validation.Historical.SaplingAuthorizationProofs
 import Zcash.Chain.Historical.NoteTreeProofs
 import Zcash.Chain.Historical.NoteTreeActionProofs
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs

@@ -12,6 +12,8 @@ import tomllib
 from observations import identity, source_closure
 
 PROBE = Path('lean/.lake/build/bin/v7_envelope_probe')
+SHIELDED = Path('lean/.lake/build/bin/v7_shielded_probe')
+SHIELDED_EXAMPLE = Path('examples/downstream/.lake/build/lib/lean/V7Shielded.olean')
 PROOF = Path('lean/.lake/build/lib/lean/Zcash/Experimental/NU8.olean')
 DOWNSTREAM = Path('examples/downstream/.lake/build/lib/lean/V7Envelope.olean')
 AUDIT = 'v7-integrity.json'
@@ -73,8 +75,9 @@ def context(root):
 def commands(root, output, lake, digest):
     return {
         'v7-build': (root / 'lean', [lake, 'build', 'Zcash.Experimental.NU8', 'v7_envelope_probe',
+                                    'v7_shielded_probe', 'Tests.HistoricalSourceDomain',
                                     'Zcash.Validation.Historical.MixedBlockProjectionExec']),
-        'v7-downstream': (root / 'examples/downstream', [lake, 'build', 'V7Envelope']),
+        'v7-downstream': (root / 'examples/downstream', [lake, 'build', 'V7Envelope', 'V7Shielded']),
         'v7-audit': (root, [sys.executable, '-B', 'tools/v7_integrity.py', '--output', str(output / AUDIT)]),
         'v7-contract': (root, [sys.executable, '-B', 'tools/zpoon.py', '--expected-contract-digest', digest, 'check']),
     }
@@ -92,10 +95,12 @@ def build(root, output, cases, artifacts, sealed, digest, probe):
         if label == 'v7-build':
             stage['probe'] = identity(probe, executable=True)
             stage['proof'] = identity(root / PROOF)
-            artifacts.extend([stage['probe'], stage['proof']])
+            stage['shieldedProbe'] = identity(root / SHIELDED, executable=True)
+            artifacts.extend([stage['probe'], stage['proof'], stage['shieldedProbe']])
         elif label == 'v7-downstream':
             stage['example'] = identity(root / DOWNSTREAM)
-            artifacts.append(stage['example'])
+            stage['shieldedExample'] = identity(root / SHIELDED_EXAMPLE)
+            artifacts.extend([stage['example'], stage['shieldedExample']])
         elif label == 'v7-audit':
             stage['audit'] = identity(output / AUDIT)
             artifacts.append(stage['audit'])
@@ -126,11 +131,14 @@ def verify(root, output, handoff, current, audit, probe):
             'probe does not match build record')
     require(built.get('proof') == identity(root / PROOF), 'experimental proof output changed')
     require(downstream.get('example') == identity(root / DOWNSTREAM), 'downstream output changed')
+    require(built.get('shieldedProbe') == identity(root / SHIELDED, executable=True), 'shielded probe changed')
+    require(downstream.get('shieldedExample') == identity(root / SHIELDED_EXAMPLE), 'shielded example changed')
     require(audited.get('audit') == identity(output / AUDIT), 'audit artifact changed')
     require(audit.get('binding') == sealed, 'audit belongs to another source or toolchain')
     require(audit.get('schema') == 'zpoon.v7-integrity.v2' and audit.get('ok') is True
             and audit.get('violations') == [] and audit.get('principalTheorems') == list(PRINCIPAL)
-            and all(audit['declarations'][n]['kernel'] for n in PRINCIPAL) and audit.get('probeKernel'),
+            and all(audit['declarations'][n]['kernel'] for n in PRINCIPAL)
+            and audit.get('probeKernel', {}).get('main') and audit.get('shieldedProbeKernel', {}).get('main'),
             'missing or failed elaborated audit')
     with Path(contract['stdout']['path']).open(encoding='utf-8') as stream:
         require(any(line.strip() == f'integrity contract {digest} (external expectation checked)' for line in stream),
