@@ -118,6 +118,13 @@ statement witness, pool-local net delta, and the same checked installation.
 Extraction and commitment security are explicit premises.
 Run `lake build CrossPoolComposition`.
 
+## Sapling inputs
+
+`SaplingInputs.lean` starts from original V5 Spend and V6 Output indices.
+It selects the corresponding proof and signature bytes, explicit verifier
+rows and public contribution from the checked mixed result, without a
+hidden-balance or verifier-soundness premise.
+
 ## Orchard and Ironwood note trees
 
 [`NoteTrees.lean`](NoteTrees.lean) connects the original `cmx` occurrences

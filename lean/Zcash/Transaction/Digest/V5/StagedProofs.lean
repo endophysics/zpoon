@@ -265,6 +265,54 @@ theorem run_truthful (interpret : Interpretation) (exchange : List Request → L
   unfold runM
   rw [runWork_truthful interpret exchange truth scope limit _ _ (Nat.le_refl _) fits, compile_eval]
 
+/-- Refusal at a size limit does not give a digest. Conversely a successful
+staged evaluation needs no a priori bound in its soundness theorem. -/
+theorem run_success (interpret : Interpretation) (exchange : List Request → List Reply)
+    (truth : ∀ batch, Batch.Truthful interpret batch (exchange batch)) (scope : Scope) (node : Node)
+    {limit : Nat} {digest : RawDigest} (ok : runM (m := Id) exchange scope node limit = .ok digest) :
+    digest = node.eval interpret := by
+  have loop (fuel : Nat) (work : Work)
+      (success : runWorkM (m := Id) exchange scope limit fuel work = .ok digest) :
+      digest = work.eval interpret := by
+    induction fuel generalizing work with
+    | zero =>
+      cases work with
+      | done _ d => exact (Except.ok.inj success).symm
+      | hash _ _ _ _ _ => cases success
+    | succ fuel ih =>
+      cases work with
+      | done _ d => exact (Except.ok.inj success).symm
+      | hash stage person leading children suffix =>
+        let w := Work.hash stage person leading children suffix
+        obtain ⟨remaining, fill, value, _⟩ := layer_correct interpret scope limit w
+        have checked := Batch.check_truthful (truth (w.layer scope).requests)
+        have consumed := fill []
+        simp only [List.append_nil] at consumed
+        change runWorkM (m := Id) exchange scope limit (fuel + 1) w = .ok digest at success
+        unfold runWorkM at success
+        dsimp only at success
+        by_cases fits : (w.layer scope).requests.all
+            (fun request => decide (request.input.size ≤ min limit Batch.maxInputBytes)) = true
+        · simp only [Batch.planWithin, fits, ite_true] at success
+          cases req : (w.layer scope).requests with
+          | nil => simp [req] at success
+          | cons head tail =>
+            rw [req] at success checked consumed
+            simp only at success
+            change (match Batch.check (head :: tail) (exchange (head :: tail)) with
+              | .error error => (Except.error (.batch error) : Except Error RawDigest)
+              | .ok digests => match (w.layer scope).fill digests with
+                | some (next, []) => runWorkM (m := Id) exchange scope limit fuel next
+                | _ => .error .schedule) = .ok digest at success
+            rw [checked] at success
+            change (match (w.layer scope).fill ((head :: tail).map (answer interpret)) with
+              | some (next, []) => runWorkM (m := Id) exchange scope limit fuel next
+              | _ => .error .schedule) = .ok digest at success
+            rw [consumed] at success
+            exact (ih remaining success).trans value
+        · simp [Batch.planWithin, fits] at success
+  exact (loop _ (compile node) ok).trans (compile_eval interpret node)
+
 theorem run_ideal (interpret : Interpretation) (scope : Scope) (node : Node)
     {limit : Nat} (fits : WithinLimit node limit) :
     runM (m := Id) (Batch.ideal interpret) scope node limit = .ok (node.eval interpret) :=

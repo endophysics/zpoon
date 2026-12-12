@@ -1915,6 +1915,7 @@ dependencies = [
  "halo2_poseidon",
  "hex",
  "incrementalmerkletree",
+ "jubjub",
  "libzcash_script",
  "orchard",
  "pasta_curves",

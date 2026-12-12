@@ -82,7 +82,7 @@ private def shaExchange (backend : String) (trace : IO.Ref (List Json))
     | .error .malformedReply => pure (.error (plain ("provider", "sha-reply")))
     | .error .transportLimit => pure (.error (plain ("resource", "sha-transport")))
 
-private def blakeExchange (backend : String) (trace : IO.Ref (List Json))
+private def exchangeInto (backend : String) (trace : IO.Ref (List Json))
     (batch : List Zcash.Primitives.Blake2b256.Batch.Request) :
     Transport (List Zcash.Primitives.Blake2b256.Batch.Reply) :=
   ExceptT.mk do
@@ -92,6 +92,15 @@ private def blakeExchange (backend : String) (trace : IO.Ref (List Json))
     | .error .malformedReply => pure (.error (plain ("provider", "blake-reply")))
     | .error .transportLimit => pure (.error (plain ("resource", "blake-transport")))
     | .error .requestLimit => pure (.error (plain ("resource", "blake-coordinate")))
+
+private def blakeExchange (backend : String) (trace : IO.Ref (List Json))
+    (batch : List Zcash.Primitives.Blake2b256.Batch.Request) :
+    Transport (List Zcash.Primitives.Blake2b256.Batch.Reply) :=
+  ExceptT.mk do
+    -- Older completion clients consume the exact commitment trace. Signing
+    -- requests are a separate channel, captured by the checked-history actor.
+    let sink ← if (batch.head?.bind (·.signingRequest)).isSome then IO.mkRef [] else pure trace
+    (exchangeInto backend sink batch).run
 
 private def wireFailure : DecodeError → Failure
   | .truncated => ("source", "truncated")
@@ -270,6 +279,8 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
         | _ => plain (noteTreeFailure error)
       { refusal with detail := some detail }
   | .noteTreeTransport error => plain (noteTransportFailure error)
+  | .saplingInputs (.schedule (.batch error)) => plain (blakeFailure error)
+  | .saplingInputs error => { plain ("provider", "sapling-inputs") with detail := some (toJson (reprStr error)) }
 
 private def hashJson (hash : Hash32) : Json := .str hash.displayHex
 private def optionalHash (hash : Option Hash32) : Json := hash.map hashJson |>.getD .null
@@ -884,17 +895,21 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | .error (.malformed reason) => throw (IO.userError reason)
     let before := state
     let trace ← IO.mkRef []
+    let saplingTrace ← IO.mkRef []
+    let exchange := fun (batch : List Zcash.Primitives.Blake2b256.Batch.Request) =>
+      exchangeInto blake (if (batch.head?.bind (·.signingRequest)).isSome then saplingTrace else trace) batch
     let rounds ← IO.mkRef #[]
     let noteRounds ← IO.mkRef #[]
     let preparation ← (sessionPrepare sha blake trace before received source).run
     let result ← match preparation with
-      | .ok scope => (finish history notes rounds noteRounds (blakeExchange blake trace) source.job scope receipts).run
+      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts).run
       | .error refusal => pure (.error refusal)
     state := MixedBlockValidation.publishState before result
     let fields := [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
       ("before", stateJson before), ("installed", stateJson state), ("modern", Protocol.modernSnapshot state),
       ("preparedJobs", preparation.toOption.map (fun scope => Protocol.encodeJobs scope.prepared.jobs) |>.getD .null),
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
+      ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
     let verdict := match result with
       | .ok accepted => [("status", toJson "ok")] ++ resultFields accepted.commitments accepted.checked.combined

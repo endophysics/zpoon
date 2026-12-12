@@ -5,6 +5,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.NoteTreeValidation
+import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Commitments.HistoryAuthorization.Exec
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
@@ -36,6 +37,7 @@ inductive Error where
   | historyTransport (error : HistoryStaged.Error)
   | noteTree (error : NoteTreeValidation.Error)
   | noteTreeTransport (error : NoteTreeStaged.Error)
+  | saplingInputs (error : SaplingAuthorization.Error)
   deriving DecidableEq
 
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -131,6 +133,7 @@ def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Si
     (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
   let checked ← checkHeader blake scope
   let notes ← planNotes scope receipts
+  let _ ← (SaplingAuthorization.check blake scope.commitments.projection receipts).mapError .saplingInputs
   let completed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
     (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
   let parent ← planHistory checked notes completed
@@ -170,6 +173,8 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
   (do
     let checked ← ExceptT.mk (checkHeaderM exchange job scope)
     let notes ← ExceptT.mk (pure (planNotes scope receipts))
+    let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$>
+      SaplingAuthorization.checkM exchange job scope.commitments.projection receipts)
     let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
       NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
     let completed ← ExceptT.mk (pure (built.mapError Error.noteTree))

@@ -114,7 +114,7 @@ def _protocol_source(root: Path) -> tuple[Json, Json]:
     return identity(protocol_lock), protocol_artifact
 
 
-def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
+def _sealed(stage: _Stage, profile_path: Path, *, sdk_versions=_SDK, executable=identity) -> tuple[list[Json], Json]:
     from mixed_block_context import _bound, _load
 
     observation = stage.observation
@@ -145,7 +145,7 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
     command = observation["command"]
     for role, flag in (("worker", "--worker"), ("canopy", "--canopy-adapter")):
         option_at = _one((index for index, value in enumerate(command) if value == flag), f"Action {role} invocation")
-        actual = identity(Path(command[option_at + 1]), executable=True)
+        actual = executable(Path(command[option_at + 1]), executable=True)
         require(actual in observation["executables"], f"Action {role} executable was not sealed by the stage")
         _strict_equal({key: actual[key] for key in ("bytes", "sha256")}, runtime_id["binaries"][role],
                       f"Action {role} runtime executable identity")
@@ -157,7 +157,7 @@ def _sealed(stage: _Stage, profile_path: Path) -> tuple[list[Json], Json]:
     sdk_lock = root / "crates/offline-native/Cargo.lock"
     packages = tomllib.loads(sdk_lock.read_text(encoding="utf-8"))["package"]
     sdk = {}
-    for name, version in _SDK.items():
+    for name, version in sdk_versions.items():
         package = _one((package for package in packages if package["name"] == name), f"Action SDK {name}")
         require(package["version"] == version and package["source"] == "registry+https://github.com/rust-lang/crates.io-index"
                 and type(package.get("checksum")) is str, f"Action SDK {name} pin differs")

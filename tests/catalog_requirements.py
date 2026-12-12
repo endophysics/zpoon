@@ -524,6 +524,7 @@ class CatalogRequirements(unittest.TestCase):
         self.assertEqual(
             {row["id"] for row in zip216["obligations"]},
             {
+                "obligation:sapling:primary-inputs",
                 "obligation:zip216:direct-sapling-jubjub-encodings",
                 "obligation:zip216:recovered-sapling-recipient",
                 "obligation:zip216:small-order-field-rejection",
@@ -531,6 +532,10 @@ class CatalogRequirements(unittest.TestCase):
                 "obligation:zip216:public-retroactive-applicability",
             },
         )
+        primary = next(row for row in zip216["obligations"]
+                       if row["id"] == "obligation:sapling:primary-inputs")
+        self.assertEqual(primary["support"], "partial")
+        self.assertEqual([rule["id"] for rule in primary["owners"]["rules"]], ["rule:sapling:statement-inputs"])
         direct = next(row for row in zip216["obligations"]
                       if row["id"] == "obligation:zip216:direct-sapling-jubjub-encodings")
         self.assertEqual(direct["support"], "partial")

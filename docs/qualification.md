@@ -1275,6 +1275,63 @@ credit and permitted earlier losses. Neither the accounting proof nor
 the bounded evidence establishes public ancestry, native pool-tree or
 authorization correctness, or the seed-to-underclaim premise.
 
+### Sapling V5 and V6 proof inputs
+
+The `sapling-statement-inputs` control consumes a fresh
+`configured-regtest-nu63` observation, not a stored authorization count.
+It checks the unchanged V4 operation (H301), shielded coinbases (H108,
+H412), Output-only authorization (H425), and a V6 Spend (H429). The
+other H429 is a generated V5 sibling: a recovered H425 note plus distinct
+same-block and parent transparent inputs. It is not a public-chain vector.
+Both histories start from genesis with the checked mixed actor. The
+`saplingTrace` channel records the common shielded signing requests separately
+from the commitment, MMR and note-tree traces. Restoring H428 after poisoned
+adapter observations or a known-but-wrong anchor must permit the healthy
+continuation. Reanchoring V6 changes the Spend input, not its signing
+message; a failed randomized batch does not identify a failed item.
+
+The handoff reads the original block and control bytes, indexed worker and
+native exchanges, H428 snapshot components, checked-history attempts and
+observations, and exact process results. Both child reports and the outer
+receipt must agree with this replay. `consumerControls` records refusals of
+incomplete or contradictory evidence, not transaction rejections. Family
+hits count overlapping checks; they are not a count of valid proofs.
+
+The NU6.3 native-unit selection requires the two `sapling_adapter` inventory
+and binding tests on synthetic two-Spend/two-Output V5 and V6 bundles.
+Their fake proofs do not establish native proof acceptance. The separate
+`sapling_boundary` executable checks fixed Jubjub vectors and a supported
+V5 occurrence with pure and staged signing, including typed transport and
+schedule errors. Neither mixed-torsion admission nor a component receipt
+implies transaction validity.
+
+Export the selected evidence with
+`python3 -B tools/sapling_capsule.py export --run RUN --output NEW_DIR`.
+Keep the printed manifest SHA-256 separately. From the same source closure,
+run `python3 -B tools/sapling_capsule.py verify --capsule DIR --expected-manifest-sha256 SHA256`.
+The verifier reads only the relative evidence roles and current source. It
+does not launch archived commands, re-execute proofs, or certify the origin
+of a manifest received without an independent digest.
+
+`SpendRelation` and `OutputRelation` follow the respective protocol
+statements, not wallet normal forms. The Output notes at protocol.tex:8278
+use Old subscripts; the declared New variables and Output circuit at
+20748–20755 determine their 252-bit domains. Recipient bytes in this
+statement need not encode a point. Only a zero-valued Spend waives the
+path equation; neither the Spend proof nor the public anchor check is waived.
+Circuit intermediates are not canonical history paths. Single-clause
+separators use interpreted operations; independent byte expectations check
+Jubjub arithmetic, explicit field words, key sums and signing preimages
+against the verifier boundary.
+
+`MixedStepObservation.saplingInputs` recovers the actually compared batch.
+`saplingAccounting` and `saplingUse` attach it to the same history-derived
+context, public term and installed block. `AcceptedUse.statements` also
+requires `GroupLaws Coordinates.group`, `AdapterMeaning`, randomized
+`BatchSound`, and the proof and signature meanings in `VerifierMeaning`.
+There is no hidden-value balance extraction,
+native algorithm proof, note recovery, or Sapling tree or ancestry claim.
+
 ### Orchard and Ironwood Action statements
 
 The same mixed gate checks the original Action instances and authorization

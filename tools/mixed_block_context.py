@@ -210,7 +210,10 @@ def _profile(root: Path, row: Json, name: str) -> Json:
 
 def _corpus(arguments: Any, row: Json, name: str) -> tuple[Path, Json, dict[int, Json], dict[str, Json]]:
     root = Path(arguments.inputs).resolve(strict=True)
-    corpus = root / "corpora" / name
+    return _corpus_at(root / "corpora" / name, row, name)
+
+
+def _corpus_at(corpus: Path, row: Json, name: str) -> tuple[Path, Json, dict[int, Json], dict[str, Json]]:
     manifest_path, index_path, controls_path = (corpus / part for part in
                                                  ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
     manifest = _load(manifest_path, f"{name} manifest")

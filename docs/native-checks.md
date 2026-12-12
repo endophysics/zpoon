@@ -375,6 +375,49 @@ compression; the qualification command names that provider through
 `--note-tree-backend`. A structural or prepare-only invocation does not
 perform note-tree installation.
 
+### Sapling batch boundary
+
+`historical-canopy-reference` compares the original Sapling interval with
+the selected Zebra bundle before passing that bundle and the common ALL
+message to `sapling-crypto` 0.9.0. `check_bundle` only queues; `validate`
+uses fresh randomness and separate Spend and Output keys. Successful V5/V6
+receipts expose public inputs and bytes; `saplingFailure` separates queue
+from final batch rejection. Adapter errors and missing providers are not
+consensus verdicts. V4 keeps its earlier receipt.
+
+The private vectors are reconstructed from the queued typed accessors and
+the pinned `verifier.rs` formulas, not captured inside Bellman. Bellman
+0.15.0 takes seven and five explicit BLS12-381 scalar elements respectively;
+IC[0] supplies the implicit one. The Spend nullifier is split at bit 254.
+Zebra's bundled `LocalTxProver` loads the verified parameter files through
+`zcash_proofs` 0.31.0 and `wagyu-zcash-parameters` 0.2.0. The adapter labels
+are SHA-256 of `VerifyingKey::write` prefixes, not provider attestations:
+
+* Spend (8 IC, 1636 bytes): `e0e847a3937ce78989e3416e908439a1d853287863645095d5e2bbadeeec9869`.
+* Output (6 IC, 1444 bytes): `d7a655f6f58745f17bf5344682d25d15967e39b575d072335e14ace0a871bd0c`.
+
+The mandatory NU6.3 key test receives `ZPOON_SAPLING_PARAMS_DIR` from the
+selected input directory. It verifies both complete files, checks the
+role-specific prefixes and IC counts, and replaces a same-role IC element
+without changing the length. It also exercises Zebra's bundled loader.
+The pinned private wrappers expose preparation but not serialization or
+equality. Correspondence with the objects used by `validate` therefore
+depends on the retained constructors and loader path. The capsule includes
+their exact registry source files, lock versions and checksums, not the
+parameter files or a dynamic attestation.
+
+Run the concrete matrix with `cd lean && lake build sapling_boundary &&
+.lake/build/bin/sapling_boundary`. From the repository root, run
+`python3 -B tools/sapling_mutations.py FAULT --output NEW_DIR` separately
+for `later-spend`, `nonidentity` and `association`. Each requires a healthy
+baseline and the expected behavioral failure, not a build failure.
+
+The bounded control retains the executable identities and both checked
+histories. Its Python expectations share original bytes and the existing
+digest reference, not the SDK field, point or key constructors. The
+`historical-nu5-fixture --sapling-context PROFILE CORPUS NEW_DIR` factory
+is test-only and requires the pinned configured NU6.3 prefix.
+
 ### Orchard-protocol note-tree component
 
 The bounded `note-tree-component` uses the locked `historical-canopy-reference`

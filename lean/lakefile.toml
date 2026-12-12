@@ -145,3 +145,7 @@ root = "Tests.CrossPoolAccounting"
 [[lean_exe]]
 name = "historical_note_tree_component"
 root = "Tests.NoteTreeComponent"
+
+[[lean_exe]]
+name = "sapling_boundary"
+root = "Tests.SaplingBoundary"

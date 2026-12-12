@@ -302,6 +302,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .historyTransport error => reprStr error
   | .noteTree error => s!"note_tree: {reprStr error}"
   | .noteTreeTransport error => s!"note_tree_transport: {reprStr error}"
+  | .saplingInputs error => s!"sapling_inputs: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
   | .commitments error => s!"commitments: {reprStr error}"
 

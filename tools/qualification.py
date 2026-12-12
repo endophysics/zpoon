@@ -735,6 +735,13 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     note_tree.set_defaults(run_component=historical_note_tree_qualification.run)
     note_tree.add_argument("--note-tree-component", type=Path, required=True)
     note_tree.add_argument("--note-tree-backend", type=Path, required=True)
+    import sapling_qualification as sapling
+    inputs = subcommands.add_parser(sapling.GATE)
+    inputs.set_defaults(run_component=sapling.run)
+    for field in ("mixed-probe", "sha-backend", "blake-backend", "note-tree-backend",
+                  "action-context-generator", "sapling-boundary", "inputs", "nu63-observation"):
+        inputs.add_argument("--" + field, type=Path, required=True)
+    inputs.add_argument("--toolchains", required=True)
     import utxo_provenance_component
     utxos = subcommands.add_parser(utxo_provenance_component.GATE)
     utxos.set_defaults(run_component=utxo_provenance_component.run)

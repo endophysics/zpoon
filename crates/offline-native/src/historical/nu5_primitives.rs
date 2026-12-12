@@ -417,6 +417,15 @@ impl Session {
             TxVersion::V5 | TxVersion::V6 => job.previous_outputs()?,
             _ => return Err("Sapling primitive supports only V4, V5, or V6 transactions".into()),
         };
+        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
+            job.require_no_shielded_context("Sapling")?;
+            if transaction.network_upgrade() != Some(upgrade) {
+                return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+            }
+            if transaction.is_coinbase() && !job.previous_outputs.is_empty() {
+                return Err("Sapling coinbase verification has previous outputs".into());
+            }
+        }
         if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6)
             && !transaction.is_coinbase()
             && previous.len() != transaction.inputs().len()
@@ -431,15 +440,34 @@ impl Session {
             .len()
             .checked_add(bundle.shielded_outputs().len())
             .ok_or_else(|| "Sapling proof count overflowed".to_owned())?;
+        let modern = matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6);
+        if modern {
+            let span = &candidate.transaction_spans[job.tx_index as usize];
+            sapling_adapter::check_source(
+                &candidate.raw[span.clone()], transaction, &bundle,
+            )?;
+        }
         let mut verifier = sapling_crypto::BatchValidator::new();
         if !verifier.check_bundle(bundle.clone(), sighash.0) {
-            return Ok(receipt(job, false, "sapling"));
+            let mut result = receipt(job, false, "sapling");
+            if modern { result["saplingFailure"] = json!("queue"); }
+            return Ok(result);
         }
+        let observation = if modern {
+            Some(sapling_adapter::observation(transaction.version(), &bundle, sighash.0)?)
+        } else {
+            None
+        };
         let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
         if !verifier.validate(&spend_key, &output_key, rand::rng()) {
-            return Ok(receipt(job, false, "sapling"));
+            let mut result = receipt(job, false, "sapling");
+            if modern { result["saplingFailure"] = json!("batch"); }
+            return Ok(result);
         }
         let mut result = receipt(job, true, "ok");
+        if let Some(observation) = observation {
+            result["saplingAuthorization"] = observation;
+        }
         result["proofs"] = json!(proof_count);
         result["spendSignatures"] = json!(bundle.shielded_spends().len());
         result["bindingSignatures"] = json!(1);
@@ -873,6 +901,9 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 #[cfg(test)]
 #[path = "nu5_action_tests.rs"]
 mod action_tests;
+#[path = "nu5_sapling_adapter.rs"]
+mod sapling_adapter;
+
 
 // cv, nullifier, rk, cmx, epk, encCiphertext and outCiphertext.
 const ACTION_WIRE_BYTES: usize = 5 * 32 + 580 + 80;

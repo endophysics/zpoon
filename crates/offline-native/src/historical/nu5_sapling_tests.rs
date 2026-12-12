@@ -1,0 +1,278 @@
+use super::*;
+use sapling_crypto::{bundle::{Authorized, OutputDescription, SpendDescription}, note::ExtractedNoteCommitment, value::{NoteValue, ValueCommitment, ValueCommitTrapdoor}, Nullifier};
+use zcash_primitives::transaction::{self as sdk, TransactionData};
+use zcash_protocol::consensus::{BlockHeight, BranchId};
+
+fn fixture(v6: bool, offset: u64) -> (Vec<u8>, Transaction, SaplingBundle) {
+    let cv = |n: u64| ValueCommitment::derive(NoteValue::from_raw(n), ValueCommitTrapdoor::from_bytes(jubjub::Scalar::from(n + 11).to_repr()).unwrap());
+    let rk = jubjub::ExtendedPoint::generator().to_bytes();
+    let anchor = jubjub::Base::from(77);
+    let spends = (1 + offset..=2 + offset).map(|n| {
+        let mut nf = [n as u8; 32]; nf[31] = 0xc0 | n as u8;
+        SpendDescription::from_parts(cv(n), anchor, Nullifier(nf), rk.try_into().unwrap(), [n as u8; 192], [n as u8; 64].into())
+    }).collect();
+    let outputs = (3 + offset..=4 + offset).map(|n| OutputDescription::from_parts(
+        cv(n), ExtractedNoteCommitment::from_bytes(&jubjub::Base::from(n).to_repr()).unwrap(),
+        zcash_note_encryption::EphemeralKeyBytes(rk), [n as u8; 580], [n as u8; 80], [n as u8; 192],
+    )).collect();
+    let bundle = Bundle::from_parts(spends, outputs, ZatBalance::try_from(-7i64).unwrap(), Authorized { binding_sig: [9; 64].into() }).unwrap();
+    let data = if v6 {
+        TransactionData::<sdk::Authorized>::from_parts_v6(BranchId::Nu6_3, 0, BlockHeight::from_u32(500), None, Some(bundle), None, None)
+    } else {
+        TransactionData::<sdk::Authorized>::from_parts(sdk::TxVersion::V5, BranchId::Nu5, 0, BlockHeight::from_u32(500), None, None, Some(bundle), None)
+    };
+    let mut raw = Vec::new(); data.freeze().unwrap().write(&mut raw).unwrap();
+    let tx = Transaction::zcash_deserialize(raw.as_slice()).unwrap();
+    let bundle = tx.sapling_bundle().unwrap().clone();
+    (raw, tx, bundle)
+}
+
+#[test]
+fn sapling_adapter_source_inventory_rejects_mutations() {
+    for v6 in [false, true] {
+    let (raw, tx, bundle) = fixture(v6, 0);
+    check_source(&raw, &tx, &bundle).unwrap();
+    let n = bundle.shielded_spends().len();
+    let m = bundle.shielded_outputs().len();
+    let end = raw.len() - if v6 { 2 } else { 1 }; // absent Orchard and Ironwood
+    let width = 1 + n * 96 + 1 + m * 756 + 8 + 32 + n * 256 + m * 192 + 64;
+    let start = end - width;
+    let spend_proofs = start + 1 + n * 96 + 1 + m * 756 + 8 + 32;
+    let signatures = spend_proofs + n * 192;
+    let output_proofs = signatures + n * 64;
+    for pos in [start + 1, start + 33, start + 65, spend_proofs, signatures, output_proofs, end - 1] {
+        let mut bad = raw.clone(); bad[pos] ^= 1;
+        assert!(check_source(&bad, &tx, &bundle).is_err(), "byte {pos}");
+    }
+    for (pos, size) in [(start + 1, 96), (spend_proofs, 192), (signatures, 64), (output_proofs, 192)] {
+        let mut bad = raw.clone();
+        let (a, b) = bad[pos..].split_at_mut(size); a.swap_with_slice(&mut b[..size]);
+        assert!(check_source(&bad, &tx, &bundle).is_err(), "swap at {pos}");
+    }
+    // Replace only the later occurrence; all counts and the first occurrence remain intact.
+    for (pos, size) in [(spend_proofs, 192), (signatures, 64)] {
+        let mut bad = raw.clone();
+        let first = bad[pos..pos + size].to_vec();
+        bad[pos + size..pos + 2 * size].copy_from_slice(&first);
+        assert!(check_source(&bad, &tx, &bundle).is_err(), "later repetition at {pos}");
+    }
+    let (other_raw, other_tx, other_bundle) = fixture(v6, 10);
+    check_source(&other_raw, &other_tx, &other_bundle).unwrap();
+    assert!(check_source(&raw, &tx, &other_bundle).is_err());
+    assert!(check_source(&other_raw, &other_tx, &bundle).is_err());
+    assert_ne!(observation(if v6 { 6 } else { 5 }, &bundle, [17; 32]).unwrap(),
+               observation(if v6 { 6 } else { 5 }, &other_bundle, [17; 32]).unwrap());
+    let obs = observation(if v6 { 6 } else { 5 }, &bundle, [17; 32]).unwrap();
+    assert_eq!(obs["spends"].as_array().unwrap().len(), 2);
+    assert_eq!(obs["outputs"].as_array().unwrap().len(), 2);
+    assert_eq!(obs["balance"], -7);
+    assert_eq!(obs["sighash"], hex::encode([17; 32]));
+    let nf = bundle.shielded_spends()[0].nullifier().0;
+    let mut low = nf; low[31] &= 0x3f;
+    let mut high = [0u8; 32]; high[0] = u8::from((nf[31] & 0x40) != 0) | (u8::from((nf[31] & 0x80) != 0) << 1);
+    assert_eq!(obs["spends"][0]["inputs"][5], hex::encode(low));
+    assert_eq!(obs["spends"][0]["inputs"][6], hex::encode(high));
+    // Both positions deliberately have the same rk and anchor, while their cv,
+    // nullifier, proof and signature differ. Assert ordered public inputs too.
+    assert_eq!(obs["spends"][0]["rk"], obs["spends"][1]["rk"]);
+    for (index, spend) in bundle.shielded_spends().iter().enumerate() {
+        let rk = jubjub::AffinePoint::from_bytes(<[u8; 32]>::from(*spend.rk())).unwrap();
+        let cv = spend.cv().as_inner().to_affine();
+        let limbs = bellman::gadgets::multipack::compute_multipacking(
+            &bellman::gadgets::multipack::bytes_to_bits_le(&spend.nullifier().0));
+        let expected = [rk.get_u(), rk.get_v(), cv.get_u(), cv.get_v(), *spend.anchor(), limbs[0], limbs[1]]
+            .iter().map(|x| hex::encode(x.to_repr())).collect::<Vec<_>>();
+        assert_eq!(obs["spends"][index]["inputs"], json!(expected));
+        assert_eq!(obs["spends"][index]["proof"], hex::encode(spend.zkproof()));
+        assert_eq!(obs["spends"][index]["signature"], hex::encode(<[u8; 64]>::from(*spend.spend_auth_sig())));
+    }
+    let mut verifier = sapling_crypto::BatchValidator::new();
+    assert!(!verifier.check_bundle(bundle, [17; 32])); // invalid fake proof: queue failure, not batch failure
+    }
+}
+
+#[test]
+fn sapling_adapter_binding_signs_and_same_count_substitution() {
+    for v6 in [false, true] {
+    let (raw, tx, bundle) = fixture(v6, 0);
+    let spends = bundle.shielded_spends();
+    let outputs = bundle.shielded_outputs();
+    let observed = observation(if v6 { 6 } else { 5 }, &bundle, [3; 32]).unwrap();
+    let spend_sum = *spends[0].cv().as_inner() + spends[1].cv().as_inner();
+    let output_sum = *outputs[0].cv().as_inner() + outputs[1].cv().as_inner();
+    let base = sapling_crypto::constants::VALUE_COMMITMENT_VALUE_GENERATOR;
+    let expected = spend_sum - output_sum + base * jubjub::Scalar::from(7);
+    assert_eq!(observed["bindingKey"], hex::encode(expected.to_bytes()));
+    assert_ne!(observed["bindingKey"], hex::encode((spend_sum + output_sum + base * jubjub::Scalar::from(7)).to_bytes()));
+    assert_ne!(observed["bindingKey"], hex::encode((spend_sum - output_sum - base * jubjub::Scalar::from(7)).to_bytes()));
+    assert_ne!(observed["bindingKey"], hex::encode((spend_sum - output_sum + base * jubjub::Scalar::from(8)).to_bytes()));
+    let changed_message = observation(if v6 { 6 } else { 5 }, &bundle, [4; 32]).unwrap();
+    assert_ne!(observed["sighash"], changed_message["sighash"]);
+    assert_eq!(observed["bindingKey"], changed_message["bindingKey"]);
+
+    // Same total counts cannot hide repeated or reordered occurrences.
+    let alternate = |ss: Vec<_>, oo: Vec<_>| Bundle::from_parts(
+        ss, oo, *bundle.value_balance(), *bundle.authorization(),
+    ).unwrap();
+    let duplicated = alternate(vec![spends[0].clone(), spends[0].clone()], outputs.to_vec());
+    let swapped = alternate(vec![spends[1].clone(), spends[0].clone()], outputs.to_vec());
+    let output_swapped = alternate(spends.to_vec(), vec![outputs[1].clone(), outputs[0].clone()]);
+    for substituted in [&duplicated, &swapped, &output_swapped] {
+        assert!(check_source(&raw, &tx, substituted).is_err());
+    }
+    }
+}
+
+// This witnesses the verified loader input, not private SDK key-object bytes.
+// The pinned loader hashes these full files and obtains its private VKs from
+// their uncompressed Groth16 prefixes. The correspondence relies on that
+// pinned constructor and Zebra's LocalTxProver::bundled call path.
+#[test]
+#[ignore = "requires ZPOON_SAPLING_PARAMS_DIR with the verified parameter files"]
+fn sapling_adapter_verified_parameter_key_identity() {
+    let dir = std::env::var_os("ZPOON_SAPLING_PARAMS_DIR").expect("ZPOON_SAPLING_PARAMS_DIR");
+    let dir = std::path::Path::new(&dir);
+    let cases = [
+        ("sapling-spend.params", 47_958_396, 8usize,
+         "8270785a1a0d0bc77196f000ee6d221c9c9894f55307bd9357c3f0105d31ca63991ab91324160d8f53e2bbd3c2633a6eb8bdf5205d822e7f3f73edac51b2b70c", SPEND_KEY),
+        ("sapling-output.params", 3_592_860, 6usize,
+         "657e3d38dbb5cb5e7dd2970e8b03d69b4787dd907285b5a7f0790dcc8072f60bf593b32cc2d1c030e00ff5ae64bf84c5c3beb84ddc841d48264b4a171744d028", OUTPUT_KEY),
+    ];
+    for (name, length, ic_len, parameter_hash, key_hash) in cases {
+        let bytes = std::fs::read(dir.join(name)).expect("reading parameter file");
+        assert_eq!(bytes.len(), length);
+        assert_eq!(blake2b_simd::blake2b(&bytes).as_bytes(), hex::decode(parameter_hash).unwrap());
+        // Groth16 VK encoding: three uncompressed G1, three uncompressed G2,
+        // a big-endian IC count, and that many uncompressed G1 elements.
+        const IC_COUNT_OFFSET: usize = 3 * 96 + 3 * 192;
+        assert_eq!(u32::from_be_bytes(bytes[IC_COUNT_OFFSET..IC_COUNT_OFFSET + 4].try_into().unwrap()) as usize, ic_len);
+        let end = IC_COUNT_OFFSET + 4 + ic_len * 96;
+        let prefix = &bytes[..end];
+        let expected = hex::decode(key_hash).unwrap();
+        assert_eq!(Sha256::digest(prefix).as_slice(), expected);
+        // A different same-role key assembled from valid existing IC points must
+        // not match, even though its role and encoded cardinality are unchanged.
+        let mut changed = prefix.to_vec();
+        let first = IC_COUNT_OFFSET + 4;
+        let second = first + 96;
+        let replacement = changed[second..second + 96].to_vec();
+        assert_ne!(&changed[first..second], replacement);
+        changed[first..second].copy_from_slice(&replacement);
+        assert_ne!(Sha256::digest(&changed).as_slice(), expected);
+    }
+    // Exercise the same lazy bundled loader and public key accessors as validate.
+    let _keys = zebra_consensus::sapling_prover().verifying_keys();
+    println!("sapling-verified-parameter-key-identity: spend ic=8 output ic=6; same-role substitution rejected; private-key correspondence conditional");
+}
+
+// Explicit opt-in local capture: no private transaction bytes are checked in.
+// Run with ZPOON_SAPLING_TEST_BLOCK pointing to the configured height-429 block.
+#[test]
+#[ignore = "requires an external genuine V6 Sapling Spend capture"]
+fn sapling_adapter_genuine_spend_and_message_mutation() {
+    let path = std::env::var_os("ZPOON_SAPLING_TEST_BLOCK").expect("set ZPOON_SAPLING_TEST_BLOCK");
+    let raw = std::fs::read(path).unwrap();
+    let block = Block::zcash_deserialize(raw.as_slice()).unwrap();
+    let spans = original_transaction_spans(&block, &raw).unwrap().unwrap();
+    let (index, tx) = block.transactions.iter().enumerate().find(|(_, tx)| {
+        tx.tx_version() == TxVersion::V6 && tx.inputs().is_empty()
+            && tx.sapling_bundle().is_some_and(|b| !b.shielded_spends().is_empty())
+    }).expect("capture must contain a V6 no-transparent-input Sapling Spend");
+    let bundle = tx.sapling_bundle().unwrap();
+    check_source(&raw[spans[index].clone()], tx, bundle).unwrap();
+    let sighash = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None).unwrap().0;
+    let verify = |candidate: &SaplingBundle, message| {
+        let mut batch = sapling_crypto::BatchValidator::new();
+        assert!(batch.check_bundle(candidate.clone(), message));
+        let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
+        batch.validate(&spend_key, &output_key, rand::rng())
+    };
+    assert!(verify(bundle, sighash));
+    let observed = observation(6, bundle, sighash).unwrap();
+    assert_eq!(observed["spends"].as_array().unwrap().len(), bundle.shielded_spends().len());
+    let mut wrong_message = sighash;
+    wrong_message[0] ^= 1;
+    assert!(!verify(bundle, wrong_message));
+    let old = &bundle.shielded_spends()[0];
+    let mut signature = <[u8; 64]>::from(*old.spend_auth_sig());
+    signature[0] ^= 1;
+    let mutated = SpendDescription::from_parts(
+        old.cv().clone(), *old.anchor(), *old.nullifier(), *old.rk(), *old.zkproof(), signature.into(),
+    );
+    let mut spends = bundle.shielded_spends().to_vec();
+    spends[0] = mutated;
+    let candidate = Bundle::from_parts(spends, bundle.shielded_outputs().to_vec(),
+        *bundle.value_balance(), *bundle.authorization()).unwrap();
+    assert!(check_source(&raw[spans[index].clone()], tx, &candidate).is_err());
+    assert!(!verify(&candidate, sighash));
+}
+
+#[test]
+#[ignore = "requires an external genuine mixed NU5 block capture"]
+fn sapling_adapter_preserves_v4_verification() {
+    let path = std::env::var_os("ZPOON_SAPLING_TEST_BLOCK").expect("set ZPOON_SAPLING_TEST_BLOCK");
+    let raw = std::fs::read(path).unwrap();
+    let block = Block::zcash_deserialize(raw.as_slice()).unwrap();
+    let tx = block.transactions.iter().find(|tx| {
+        tx.tx_version() == TxVersion::V4 && tx.sapling_bundle().is_some()
+    }).expect("capture must contain V4 Sapling");
+    let bundle = tx.sapling_bundle().unwrap();
+    let sighash = tx.sighash(NetworkUpgrade::Nu5, HashType::ALL, Arc::new(Vec::new()), None).unwrap();
+    let mut batch = sapling_crypto::BatchValidator::new();
+    assert!(batch.check_bundle(bundle.clone(), sighash.0));
+    let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
+    assert!(batch.validate(&spend_key, &output_key, rand::rng()));
+}
+
+#[test]
+#[ignore = "requires an external genuine NU5 shielded coinbase capture"]
+fn sapling_adapter_output_only_coinbase() {
+    let path = std::env::var_os("ZPOON_SAPLING_TEST_BLOCK").expect("set ZPOON_SAPLING_TEST_BLOCK");
+    let raw = std::fs::read(path).unwrap();
+    let block = Block::zcash_deserialize(raw.as_slice()).unwrap();
+    let spans = original_transaction_spans(&block, &raw).unwrap().unwrap();
+    let tx = &block.transactions[0];
+    assert!(tx.is_coinbase());
+    let bundle = tx.sapling_bundle().expect("Sapling coinbase");
+    assert!(bundle.shielded_spends().is_empty() && !bundle.shielded_outputs().is_empty());
+    check_source(&raw[spans[0].clone()], tx, bundle).unwrap();
+    let sighash = tx.sighash(NetworkUpgrade::Nu5, HashType::ALL, Arc::new(Vec::new()), None).unwrap();
+    let mut batch = sapling_crypto::BatchValidator::new();
+    assert!(batch.check_bundle(bundle.clone(), sighash.0));
+    let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
+    assert!(batch.validate(&spend_key, &output_key, rand::rng()));
+    assert!(observation(5, bundle, sighash.0).unwrap()["anchor"].is_null());
+}
+
+// Exercises the actual primitive entrypoint, not a second BatchValidator wrapper.
+// The receipt and all emitted evidence must describe the unmodified source use.
+#[test]
+#[ignore = "requires an external genuine V6 Sapling Spend capture"]
+fn sapling_adapter_native_receipt_binds_verified_message() {
+    let path = std::path::PathBuf::from(std::env::var_os("ZPOON_SAPLING_TEST_BLOCK").expect("set ZPOON_SAPLING_TEST_BLOCK"));
+    let raw = std::fs::read(&path).unwrap();
+    let block = Block::zcash_deserialize(raw.as_slice()).unwrap();
+    let spans = original_transaction_spans(&block, &raw).unwrap().unwrap();
+    let (index, tx) = block.transactions.iter().enumerate().find(|(_, tx)| {
+        tx.tx_version() == TxVersion::V6 && tx.inputs().is_empty()
+            && tx.sapling_bundle().is_some_and(|b| !b.shielded_spends().is_empty())
+    }).expect("capture must contain V6 Sapling Spend without transparent inputs");
+    let expected_sighash = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None).unwrap().0;
+    let expected = observation(6, tx.sapling_bundle().unwrap(), expected_sighash).unwrap();
+    let candidate = Candidate {
+        block: Arc::new(block), raw, transaction_spans: spans,
+        raw_sha256: String::new(), block_hash: String::new(), parent_hash: String::new(),
+    };
+    let job = BoundJob {
+        original: json!({}), kind: 6, height: 429, tx_index: index as u32, joinsplit_index: 0,
+        previous_outputs: Vec::new(), sprout_frontier: String::new(), sapling_frontier: String::new(),
+        orchard_frontier: String::new(), ironwood_frontier: String::new(),
+        sprout_anchor_trees: Vec::new(), history: None,
+    };
+    let profile = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles/configured-regtest-nu63.json");
+    let prefix = path.parent().unwrap().parent().unwrap().join("prefix.index.jsonl");
+    let session = Session::initialize(&profile, Some(&prefix)).unwrap();
+    let receipt = session.sapling(&candidate, &job, NetworkUpgrade::Nu6_3).unwrap();
+    assert_eq!(receipt["ok"], true, "source-bound native verification must succeed");
+    assert_eq!(receipt["saplingAuthorization"], expected);
+}
