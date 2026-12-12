@@ -51,6 +51,8 @@ CATALOG_TESTS = (
     "adversarial_controls.py",
     "review_capsule_controls.py",
     "utxo_provenance_inventory_controls.py",
+    "test_ironwood_recovery.py",
+    "test_ironwood_recovery_gate.py",
     "note_tree_trace_regressions.py",
     "test_script_sigops_reference.py",
     "test_sapling_balance.py",
@@ -69,6 +71,18 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_ironwood_recovery.py": {
+        "test_chacha20_poly1305_rfc8439", "test_model_recovery_and_memo", "test_reordered_calls_rejected",
+        "test_wrong_seed_derived_esk_rejected", "test_wrong_commitment_rejected", "test_wrong_ephemeral_key_rejected",
+        "test_foreign_and_duplicate_jobs_rejected", "test_absence_has_no_fabricated_job",
+        "test_summary_disagreement_rejected", "test_ciphertext_authentication",
+        "test_false_cannot_identify_the_first_action", "test_script_prefix_requires_bound_recovery",
+    },
+    "test_ironwood_recovery_gate.py": {
+        "test_poisons_preserve_job_and_have_exact_inventory", "test_late_checks_keep_earlier_calls_unchanged",
+        "test_copied_trace_and_output_keep_the_corrected_index",
+        "test_failure_boundaries", "test_final_candidate_publication", "test_old_rcm_request",
+    },
     "test_sapling_balance.py": {
         "test_native_fixture_openings", "test_residual_signs_and_occurrences", "test_domains_and_no_wrap",
         "test_cofactor_full_group_and_subgroup", "test_same_count_evidence_substitutions",
@@ -762,12 +776,18 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     note_tree.add_argument("--note-tree-component", type=Path, required=True)
     note_tree.add_argument("--note-tree-backend", type=Path, required=True)
     import sapling_qualification as sapling
-    inputs = subcommands.add_parser(sapling.GATE)
-    inputs.set_defaults(run_component=sapling.run)
-    for field in ("mixed-probe", "sha-backend", "blake-backend", "note-tree-backend",
-                  "action-context-generator", "sapling-boundary", "inputs", "nu63-observation"):
-        inputs.add_argument("--" + field, type=Path, required=True)
-    inputs.add_argument("--toolchains", required=True)
+    import ironwood_recovery_qualification as recovery
+    for component in (sapling, recovery):
+        inputs = subcommands.add_parser(component.GATE)
+        inputs.set_defaults(run_component=component.run)
+        for field in ("mixed-probe", "sha-backend", "blake-backend", "note-tree-backend",
+                      "action-context-generator", "inputs", "nu63-observation"):
+            inputs.add_argument("--" + field, type=Path, required=True)
+        if component is sapling:
+            inputs.add_argument("--sapling-boundary", type=Path, required=True)
+        else:
+            inputs.add_argument("--nu7-observation", type=Path, required=True)
+        inputs.add_argument("--toolchains", required=True)
     import utxo_provenance_component
     utxos = subcommands.add_parser(utxo_provenance_component.GATE)
     utxos.set_defaults(run_component=utxo_provenance_component.run)

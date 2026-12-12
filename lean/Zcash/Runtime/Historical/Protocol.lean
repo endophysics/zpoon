@@ -483,12 +483,14 @@ private def anchorTrace (json : Json) : Decode AnchorTrace := do
     outputFrontier := ← hexBytes (← required object "outputFrontier")
   }
 
-private def recoveredOutput (json : Json) : Decode RecoveredOutput := do
+private def recoveredOutput (kind : JobKind) (json : Json) : Decode RecoveredOutput := do
   let object ← exactObject ["outputIndex", "recipient", "value", "plaintextVersion"] json
   pure {
     outputIndex := ← u32 (← required object "outputIndex")
     recipient := ← hexBytes (← required object "recipient")
-    value := ← i64 (← required object "value")
+    value := ← if kind == .ironwoodCoinbaseRecovery then
+        Int.ofNat <$> u64 (← required object "value")
+      else i64 (← required object "value")
     plaintextVersion := ← u32 (← required object "plaintextVersion")
   }
 
@@ -520,13 +522,26 @@ private def saplingBatch (json : Json) : Decode SaplingBatch := do
     ← hex64 (← required o "spendKeySha256"), ← hex64 (← required o "outputKeySha256"),
     ← boolean (← required o "queued"), ← boolean (← required o "validated")⟩
 
+private def primitiveCall (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Call := do
+  let o ← exactObject ["role", "input", "output"] json
+  return ⟨← string (← required o "role"), ← hexBytes (← required o "input"),
+    ← hexBytes (← required o "output")⟩
+
+private def ironwoodTrace (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Trace := do
+  let o ← exactObject ["rawSha256", "branchId", "actionIndex", "action", "calls", "sdkPlaintext"] json
+  return ⟨← hash32 (← required o "rawSha256"), ← u32 (← required o "branchId"),
+    ← u32 (← required o "actionIndex"), ← hexBytes (← required o "action"),
+    ← values primitiveCall (← required o "calls"), ← hexBytes (← required o "sdkPlaintext")⟩
+
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
     ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization",
-     "saplingAuthorization", "saplingFailure"]
+     "saplingAuthorization", "saplingFailure", "ironwoodRecovery"]
   let requested ← job (← required object "job")
   let valid ← boolean (← required object "ok")
   let batch ← optionalField object "saplingAuthorization" (fun value => some <$> saplingBatch value) none
+  if (object.get? "ironwoodRecovery").isSome && (!valid || requested.kind != .ironwoodCoinbaseRecovery) then
+    fail "foreign Ironwood recovery trace"
   if batch.isSome && (!valid || requested.kind != .sapling) then fail "unexpected Sapling success"
   if let some stage := object.get? "saplingFailure" then
     unless !valid && requested.kind == .sapling && ["queue", "batch"].contains (← string stage) do
@@ -556,7 +571,8 @@ private def receipt (json : Json) : Decode Receipt := do
     saplingFrontier := ← optionalHex (← required object "saplingFrontier")
     anchorTrace := ← values anchorTrace (← required object "anchorTrace")
     history := ← nullable history (← required object "history")
-    recoveredOutputs := ← values recoveredOutput (← required object "recoveredOutputs")
+    recoveredOutputs := ← values (recoveredOutput requested.kind) (← required object "recoveredOutputs")
+    ironwoodRecovery := ← optionalField object "ironwoodRecovery" (values ironwoodTrace) []
     proofs := ← u32 (← required object "proofs")
     spendSignatures := ← u32 (← required object "spendSignatures")
     bindingSignatures := ← u32 (← required object "bindingSignatures")
@@ -705,7 +721,7 @@ private def nativeCodeJson : NativeCode → String
 
 private def traceJson (trace : AnchorTrace) : Json := Json.mkObj [("txIndex", trace.txIndex), ("joinSplitIndex", trace.joinSplitIndex),
   ("inputRoot", hashText trace.inputRoot), ("inputFrontier", hexOfBytes trace.inputFrontier), ("outputRoot", hashText trace.outputRoot), ("outputFrontier", hexOfBytes trace.outputFrontier)]
-private def recoveredJson (output : RecoveredOutput) : Json := Json.mkObj [("outputIndex", output.outputIndex), ("recipient", hexOfBytes output.recipient), ("value", output.value), ("plaintextVersion", output.plaintextVersion)]
+def recoveredJson (output : RecoveredOutput) : Json := Json.mkObj [("outputIndex", output.outputIndex), ("recipient", hexOfBytes output.recipient), ("value", output.value), ("plaintextVersion", output.plaintextVersion)]
 private def receiptJson (value : Receipt) : Json := Json.mkObj ([
   ("job", jobJson value.job), ("ok", value.ok), ("code", nativeCodeJson value.code), ("sigops", value.sigops),
   ("merkleRoot", optionalHashJson value.merkleRoot), ("mutated", value.mutated), ("sproutRoot", optionalHashJson value.sproutRoot),

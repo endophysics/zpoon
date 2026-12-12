@@ -97,7 +97,9 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
     CheckedHistory.selectWindows scope.prepared = .ok notes.selected ∧
       NoteTreeValidation.prepare scope.prepared scope.commitments.projection = .ok notes.inputs ∧
       CheckedHistory.readCompletion scope.prepared receipts = .ok notes.native ∧
-      Sigops.agrees scope.commitments.projection scope.prepared receipts = true := by
+      Sigops.agrees scope.commitments.projection scope.prepared receipts = true ∧
+      IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
+        notes.native.ironwoodRecovered = .ok () := by
   cases policy : CheckedHistory.selectWindows scope.prepared <;>
     cases trees : NoteTreeValidation.prepare scope.prepared scope.commitments.projection <;>
     cases refusal : NoteTreeValidation.failedAppend scope.prepared receipts <;>
@@ -105,8 +107,15 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
     simp [planNotes, policy, trees, refusal, folded] at ok
   cases counts : Sigops.agrees scope.commitments.projection scope.prepared receipts <;>
     simp [counts] at ok
-  cases ok
-  exact ⟨rfl, rfl, rfl, rfl⟩
+  rename_i native
+  cases recovery : IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
+      native.ironwoodRecovered with
+  | error e => simp [recovery] at ok
+  | ok u =>
+    cases u
+    simp [recovery] at ok
+    cases ok
+    exact ⟨rfl, rfl, rfl, rfl, recovery⟩
 
 /-- Every successful raw completion supplies the very same compared note
 tree object to the MMR plan and the installed-state result. -/
@@ -152,6 +161,17 @@ theorem finish_success_plans (blake : Zcash.Primitives.Blake2b256.Interpretation
                 cases same
                 refine ⟨notes, parent, next, ?_, checkHeader_success_scope blake scope checked header,
                   rfl, ?_, ?_, ?_, parentEval, nextEval⟩ <;> first | assumption | rfl
+
+/-- The gate ran on the receipt vector and the completion actually returned,
+not a new provider snapshot or a separately constructed list. -/
+theorem finish_recovery {blake sinsemilla scope receipts result}
+    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    IronwoodRecovery.check result.commitments.projection result.prepared result.receipts
+      result.completion.ironwoodRecovered = .ok () := by
+  obtain ⟨_, _, _, _, same, returned, planned, built, _⟩ :=
+    finish_success_plans blake scope receipts result accepted
+  simpa only [Accepted.commitments, Accepted.prepared, same, returned, (NoteTreeValidation.plan_success built).1]
+    using (planNotes_success planned).2.2.2.2
 
 theorem finish_sapling {blake sinsemilla scope receipts result}
     (accepted : finish blake sinsemilla scope receipts = .ok result) :

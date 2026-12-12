@@ -123,6 +123,7 @@ import Zcash.Chain.Historical.LedgerProofs
 import Zcash.Chain.Historical.PoolCompositionProofs
 import Zcash.Chain.Historical.ActionCompositionProofs
 import Zcash.Chain.Historical.SaplingBalanceProofs
+import Zcash.Chain.Historical.IronwoodRecoveryProofs
 import Zcash.Chain.Historical.NoteTreeProofs
 import Zcash.Chain.Historical.NoteTreeActionProofs
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs

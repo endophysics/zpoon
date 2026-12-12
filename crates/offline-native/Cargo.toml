@@ -50,6 +50,8 @@ path = "src/bin/zip229-genuine-observe.rs"
 
 [dependencies]
 bellman = "=0.15.0"
+blake2b_simd = "=1.0.5"
+chacha20poly1305 = { version = "=0.11.0", default-features = false }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 bincode = "=1.3.3"
 equihash = { version = "=0.3.1", features = ["solver"], optional = true }
@@ -95,7 +97,5 @@ debug = 0
 unused_must_use = "deny"
 
 [dev-dependencies]
-blake2b_simd = "=1.0.5"
 halo2_poseidon = "=0.2.0"
-sinsemilla = "=0.2.0"
 zcash_history = "=0.6.0"

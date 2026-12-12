@@ -118,6 +118,13 @@ statement witness, pool-local net delta, and the same checked installation.
 Extraction and commitment security are explicit premises.
 Run `lake build CrossPoolComposition`.
 
+## Ironwood coinbase recovery
+
+`IronwoodRecovery.lean` uses the actual mixed observation and granular
+primitive truth to read two original Actions and their completion records.
+Distinct observed values imply distinct recovered notes. No whole-operation
+recovery or hidden-balance premise is required. Run `lake build IronwoodRecovery`.
+
 ## Sapling inputs
 
 `SaplingInputs.lean` starts from original V5 Spend and V6 Output indices.

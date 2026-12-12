@@ -1,0 +1,28 @@
+import Zcash.Pools.Orchard.Recovery.Replay
+import Zcash.Pools.Orchard.Recovery.Proofs
+
+namespace Zcash.Pools.Orchard.Recovery
+
+theorem Plan.replay_sound {p : Primitives} {calls : List Call} {a : α} {program : Plan α}
+    (truth : Truthful p calls) (ok : program.replay calls = .ok a) : program.eval p = .ok a := by
+  induction program generalizing calls with
+  | done b => cases calls <;> simp [replay, eval] at ok ⊢; exact ok
+  | failed e => simp [replay] at ok
+  | request op next ih =>
+    cases calls with
+    | nil => simp [replay] at ok
+    | cons c cs =>
+      rw [replay] at ok
+      split at ok
+      · next associated =>
+        obtain ⟨domain, role, input, width⟩ := associated
+        have answer := truth c (by simp) op domain role input
+        have tail : Truthful p cs := fun d member => truth d (List.mem_cons_of_mem _ member)
+        simpa [eval, answer, width] using ih c.output tail ok
+      · contradiction
+
+theorem check_sound {p : Primitives} {input : Input} {calls : List Call} {note : Note}
+    (truth : Truthful p calls) (ok : check input calls = .ok note) : Related p input note :=
+  run_sound (p := p) (input := input) (Plan.replay_sound truth (program := plan input) ok)
+
+end Zcash.Pools.Orchard.Recovery

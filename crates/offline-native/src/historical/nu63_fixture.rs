@@ -2,7 +2,7 @@ use super::*;
 
 #[path = "action_context_fixture.rs"]
 mod action_context_fixture;
-pub(super) use action_context_fixture::generate as generate_context;
+pub(super) use action_context_fixture::{generate as generate_context, ContextMode};
 
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ovk};
 use sapling_crypto::{

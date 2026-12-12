@@ -4,6 +4,7 @@ import Zcash.Network.Historical
 import Zcash.Upgrades.Historical
 import Zcash.Commitments.Historical
 import Zcash.Transaction.Historical
+import Zcash.Pools.Orchard.Recovery.Types
 
 namespace Zcash.Primitives.Historical
 
@@ -161,6 +162,7 @@ structure Receipt where
   ironwoodRoot : Option Hash32 := none
   ironwoodFrontier : Option ByteArray := none
   saplingAuthorization : Option SaplingBatch := none
+  ironwoodRecovery : List Zcash.Pools.Orchard.Recovery.Trace := []
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical

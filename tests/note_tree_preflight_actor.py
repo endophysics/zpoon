@@ -34,14 +34,19 @@ def main():
                                  (args.probe, args.sha_batch, args.blake_batch, args.note_native))
     with archive_path.open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == SHA256
-    with tarfile.open(archive_path) as archive, ExitStack() as stack:
+    with tarfile.open(archive_path) as archive:
         def contents(name):
             return archive.extractfile(BASE + name).read()
+        exercise(contents, probe, sha, blake, native, args.output)
 
-        if args.output is None:
+
+def exercise(contents, probe, sha, blake, native, output):
+    """Run the same actor assertions on archived or freshly staged H424 inputs."""
+    with ExitStack() as stack:
+        if output is None:
             directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         else:
-            directory = args.output.resolve()
+            directory = output.resolve()
             directory.mkdir(parents=True, exist_ok=True)
             if any(directory.iterdir()):
                 raise ValueError(f"output directory is not empty: {directory}")
@@ -92,11 +97,11 @@ def main():
                     assert poison["noteTreeTrace"] == [] and poison["historyTrace"] == []
                 else:
                     # The count leaves exactly enough positions for this candidate.
-                    # Its synthetic frontier deliberately retains the old root and
-                    # receipts, so it must advance beyond admission, not install.
+                    # The cached append receipt still names the old frontier:
+                    # admission succeeds but the job cannot be associated.
                     assert poison["stateEquality"]["pureRawAdmission"] is True
                     assert healthy["stateEquality"]["pureRawPrepared"] is True
-                    assert (poison["kind"], poison["code"]) == ("complete", "historical-receipts")
+                    assert (poison["kind"], poison["code"]) == ("provider", "receipt-association")
                 assert poison["stateEquality"]["initialRetained"] is True
                 assert healthy["status"] == "ok" and healthy["beforeSnapshot"] == before
                 assert healthy["stateEquality"]["initialRetained"] is True

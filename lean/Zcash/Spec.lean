@@ -102,6 +102,7 @@ import Zcash.Validation.Historical.V6SignatureDigestSpec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.ActionAuthorizationSpec
 import Zcash.Validation.Historical.SaplingBalanceSpec
+import Zcash.Validation.Historical.IronwoodRecoverySpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
 import Zcash.Validation.Historical.MixedBlockValidationSpec

@@ -6,6 +6,7 @@ an independent count and ordered-coin interpretation here.
 """
 from historical_capture import require
 from historical_v5_bytes import _strict_equal
+from ironwood_recovery_reference import check_receipts as check_ironwood
 from script_sigops_exchange import SCHEMA
 
 
@@ -121,7 +122,7 @@ def check_jobs(jobs, block, height, profile, activations, trace):
         _strict_equal(job, fields, f'H{height}: worker job context {kind}/{i}/{j}')
 
 
-def check_receipt(receipt, job, block, failed):
+def check_receipt(receipt, job, block, failed, raw):
     kind = job['kind']
     tx = block['transactions'][job['txIndex']]
     require(receipt.get('ok') is (not failed) and receipt.get('code') == ('script' if failed else 'ok'),
@@ -181,6 +182,11 @@ def check_receipt(receipt, job, block, failed):
                     and uint(r['plaintextVersion'], 32) and uint(r['value'], 63) and encoded(r['recipient'])
                     for r in recovered), 'malformed recovered output')
         shape['recoveredOutputs'] = recovered
+        if kind == 17:
+            # H420 is in the NU7 Script prefix. Authenticate its complete trace
+            # against the original before admitting the extra receipt field.
+            check_ironwood(raw, job['height'], [receipt])
+            shape['ironwoodRecovery'] = receipt['ironwoodRecovery']
     elif kind == 13:
         shape['blockCommitment'] = block['commitment']
     _strict_equal(receipt, shape, f"H{job['height']}: receipt shape or job echo {kind}/{job['txIndex']}")
@@ -199,7 +205,7 @@ def execute(provider, worker, jobs, block, height, manifest, activations, trace,
                 'invalid authorization targeted a different job')
     require(len(receipts) == len(expected), 'wrong receipt batch cardinality')
     for i, (receipt, job) in enumerate(zip(receipts, expected, strict=True)):
-        check_receipt(receipt, job, block, invalid and i == len(expected) - 1)
+        check_receipt(receipt, job, block, invalid and i == len(expected) - 1, trace.blocks[height].raw)
     provider.jobs_submitted += len(jobs)
     provider.receipts_observed += len(receipts)
     # Worker accounting covers its emitted plans and consumed finalizations.

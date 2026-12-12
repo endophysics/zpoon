@@ -7,6 +7,7 @@ import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.NoteTreeValidation
 import Zcash.Validation.Historical.SigopsExec
 import Zcash.Validation.Historical.SaplingAuthorizationExec
+import Zcash.Validation.Historical.IronwoodRecoveryExec
 import Zcash.Commitments.HistoryAuthorization.Exec
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
@@ -40,6 +41,7 @@ inductive Error where
   | noteTree (error : NoteTreeValidation.Error)
   | noteTreeTransport (error : NoteTreeStaged.Error)
   | saplingInputs (error : SaplingAuthorization.Error)
+  | ironwoodRecovery (error : IronwoodRecovery.Error)
   deriving DecidableEq
 
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -125,6 +127,8 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
   -- `finish` and `finishM` have already checked the authorization commitment.
   -- A contradiction in an otherwise successful reply is not a bad header.
   if !Sigops.agrees scope.commitments.projection scope.prepared receipts then throw .sigopsProvider
+  let _ ← (IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
+    native.ironwoodRecovered).mapError .ironwoodRecovery
   pure ⟨selected, inputs, native⟩
 
 def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed : Completion) :

@@ -57,3 +57,4 @@ import Tests.NoteTreePreflight
 import Tests.ScriptSigopsControls
 import Tests.ScriptSigopsDependencies
 import Tests.SaplingBalancePremises
+import Tests.IronwoodRecovery
