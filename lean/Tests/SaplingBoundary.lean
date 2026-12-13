@@ -1,5 +1,6 @@
 import Lean
 import Zcash.Validation.Historical.SaplingAuthorizationExec
+import Zcash.Validation.Historical.SaplingBalanceSpec
 import Zcash.Block.Supported.Exec
 
 namespace Tests.SaplingBoundary
@@ -151,6 +152,14 @@ private def planControl : IO Unit := do
 
 private def mainCore : IO Unit := do
   planControl
+  -- Model witnesses for the signed projection, not a proof or a verifier input.
+  let output : OutputWitness := ⟨subgroup, 0, 6, 12, 0, 0⟩
+  let ws : Witnesses := ⟨[], [output]⟩
+  emit "negative-net" "balance" "-6" (toString ws.net)
+  emit "negative-randomness" "balance" "-12" (toString (totalRandomness ws.spends ws.outputs))
+  emit "cofactor-kernel" "cofactor" "true" (toString (decide
+    (mixed ≠ subgroup ∧ Coordinates.group.scale 8 mixed = Coordinates.group.scale 8 subgroup ∧
+     Coordinates.group.scale ((Int.ofNat jubjubR + 1) / 8) (Coordinates.group.scale 8 subgroup) = subgroup)))
   emit "subgroup" "admission" "accepted" (outcome subgroup.representation subgroup.u.val subgroup.v.val)
   emit "mixed-torsion" "admission" "accepted" (outcome mixed.representation mixed.u.val mixed.v.val)
   emit "identity" "admission" "smallOrder" (outcome 1 0 1)

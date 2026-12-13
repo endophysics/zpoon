@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ import mixed_block_context as mixed
 from observations import identity
 from orchard_action_context import _encoded
 from orchard_action_evidence import _one
-from qualification import parse_unittest_count, require
+from qualification import QualificationError, parse_unittest_count, require
 import sapling_components as components
 import sapling_context as context
 import sapling_evidence as retained
@@ -133,6 +134,57 @@ def test_counts(text, required, label):
     return {'executions': total, 'testsRun': total, 'skipped': skipped, 'passedCases': sorted(passed)}
 
 
+def _challenge_publication(checked, fork, evaluate, connect):
+    """After authenticating the positive, replay the genuine session with only
+    the final monetary field changed. _Playback hashes the edited response."""
+    response = fork['frames']['installed']['response']
+    live = fork['installation']['live']
+    start = response['offset']
+    stream = BytesIO((checked / 'sapling-context-worker.stdout.raw').read_bytes())
+    stream.seek(start)
+    original = stream.read(response['bytes'])
+    require(sha256(original).hexdigest() == response['sha256'], 'Sapling snapshot frame differs')
+    field = b'"saplingValueBalance":'
+    old = field + str(live['after']).encode()
+    require(original.count(old) == 1, 'Sapling monetary field not unique in final snapshot')
+    trailer = stream.read()
+
+    @contextmanager
+    def changed(role):
+        with connect(role) as actor:
+            if role == 'worker':
+                actor.replies = stream
+            yield actor
+
+    checks = []
+    for fault, amount in (('omit-debit', live['before']),
+                          ('reverse-debit', live['before'] + fork['installation']['blockNet']),
+                          ('one-zatoshi', live['after'] + 1), ('missing-amount', None)):
+        if amount is None:
+            altered = original.replace(old + b',', b'') if old + b',' in original else original.replace(b',' + old, b'')
+            reason = 'missing or untyped saplingValueBalance'
+        else:
+            altered = original.replace(old, field + str(amount).encode())
+            reason = 'Sapling installed delta: JSON value differs'
+        digest = sha256(altered).hexdigest()
+        require(digest != response['sha256'], fault + ': unchanged monetary challenge')
+        stream.seek(start)
+        stream.write(altered)
+        stream.write(trailer)
+        stream.truncate()
+        stream.seek(0)
+        try:
+            evaluate(changed)
+        except QualificationError as exc:
+            require(str(exc) == 'Sapling V5 live: ' + reason,
+                    fault + ': incidental refusal: ' + str(exc))
+            checks.append({'id': 'installed-' + fault, 'class': 'semantic-observer-refusal',
+                           'observed': amount, 'responseSha256': digest, 'reason': str(exc)})
+        else:
+            raise QualificationError(fault + ': accepted incorrect Sapling installation')
+    return checks
+
+
 def recover(root, runtime, directory, observation, row, command, programs, artifacts, source, contract):
     """Build expected reports from process output and the sealed primary session, not its summaries."""
     original = option(command, '--output')
@@ -208,7 +260,8 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
                        script('tools/sapling_relation_reference.py'), *(r['raw'] for r in accepted), test['script']]
     accepted.append({**test, 'id': retained._TEST, 'receiptLevel': 'standalone-reference'})
     expected_history = {'cases': accepted, 'authorities': {**authority, 'inputs': original_inputs},
-        'families': {'sapling-source-inventory': len(retained._SOURCES), 'sapling-native-authorization': 4,
+        'families': {'sapling-source-inventory': len(retained._SOURCES),
+                     'sapling-native-authorization': len(retained._SOURCES) - 1,
                      'sapling-negative-continuation': 1, 'sapling-independent-controls': test['executions']},
         'scope': 'independent source comparison and batch observations; not proof soundness or per-proof verdicts'}
     raw, manifest, raw_id = context._generated(checked / 'generated')
@@ -235,7 +288,7 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
                          'replies': dict(session.calls), 'jobsSubmitted': session.jobs_submitted,
                          'receiptsObserved': session.receipts_observed, **paths})
 
-    def history_rows(attempts, label):
+    def history_rows(attempts, label, inventories):
         init, stdin = label + '-initialize.jsonl', label + '-attempts.jsonl'
         require((checked / init).read_bytes() == stage.transitions[0][0], label + ': initialization differs')
         with (checked / stdin).open('rb') as stream:
@@ -243,12 +296,21 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
                 require(stream.readline() == json.dumps(frame, sort_keys=True, separators=(',', ':')).encode() + b'\n',
                         f'{label}: attempt {i} differs')
             require(not stream.read(1), label + ': extra attempt')
-        argv = [*(p['path'] for p in providers[:3]), '--checked-history', str(here / init), '--note-tree', providers[3]['path']]
+        argv = [*(p['path'] for p in providers[:3]), '--sapling-history', str(here / init), '--note-tree', providers[3]['path']]
         histories.append({**process(label, argv), 'stdin': items['checked/' + stdin], 'timeoutSeconds': 600, 'timedOut': False})
-        return context.check_history(stage, attempts, label, checked / (label + '.stdout.log'))
+        return context.check_history(stage, attempts, label, checked / (label + '.stdout.log'), inventories)
 
-    cases = context.evaluate(stage, profile, raw, logical(raw_id), authority, connect, history_rows,
-                             identity(observation)['sha256'])
+    counts, native_cases = components.native_cases(stage, native)
+    captures = components.fixture_openings(native_cases)
+    stage_hash = identity(observation)['sha256']
+
+    def evaluate(open_actor):
+        return context.evaluate(stage, profile, raw, logical(raw_id), authority, open_actor,
+                                history_rows, stage_hash, captures)
+
+    cases = evaluate(connect)
+    fork = _one((case for case in cases if case['id'] == context._ACCEPT), 'Sapling V5 installation')
+    checks = _challenge_publication(checked, fork, evaluate, connect)
     test = unittest('checked', 'test_sapling_context', context.REQUIRED_TESTS)
     cases.append({**test, 'id': context._CONTROLS, 'families': ['sapling-context-controls']})
     families = Counter(f for c in cases for f in c['families'] for _ in range(c['executions']))
@@ -260,6 +322,7 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
                       'histories': histories, 'manifest': logical(manifest), 'checkedProviders': providers,
                       'generator': {**generated, 'timedOut': False, 'timeoutSeconds': 600},
                       'inputs': [*inputs, generator, providers[2], logical(identity(stage.runtime / prefix)),
-                                 script('tools/sapling_context.py'), script('tools/sapling_reference.py'), *block_ids, test['script']],
+                                 script('tools/sapling_context.py'), script('tools/sapling_reference.py'),
+                                 script('tools/sapling_balance_reference.py'), *block_ids, test['script']],
                       'scope': 'fresh generated V5 verifier and checked actors; batch rejection is not an individual proof verdict'}
-    return (history, forks), (expected_history, expected_forks), stage, native, component
+    return (history, forks), (expected_history, expected_forks), stage, native, component, counts, native_cases, checks

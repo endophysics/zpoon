@@ -86,6 +86,7 @@ import script_sigops_qualification as sigops
 import utxo_provenance_execution as utxo_history
 import nu8_capability_qualification as nu8
 import sapling_qualification as sapling
+import ironwood_recovery_qualification as recovery
 import offline_exchange
 from qualification import CATALOG_TESTS
 
@@ -118,6 +119,7 @@ COMPONENT_BACKENDS = {
     MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     sigops.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     sapling.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
+    recovery.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
 OFFLINE_NATIVE_COMPONENTS = {MIXED_GATE: MIXED_ZEBRA, V6_GATE: V6_ZEBRA, ZIP229_GATE: ZIP229_GENUINE,
                              sigops.GATE: sigops.NATIVE}
@@ -136,6 +138,7 @@ CONTROL_GATES = {
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
     NOTE_TREE_GATE: {"families": NOTE_TREE_FAMILIES},
     sapling.GATE: {"families": sapling.FAMILIES},
+    recovery.GATE: {"families": recovery.FAMILIES},
     UTXO_GATE: {"families": UTXO_FAMILIES},
     utxo_history.GATE: {"families": utxo_history.FAMILIES},
     nu8.GATE: {"families": nu8.FAMILIES},
@@ -174,12 +177,37 @@ CONTROL_SCRIPTS = {
                "lean/Tests/HistoricalNu8RawProbe.lean", "lean/Tests/HistoricalSourceDomain.lean", "lean/Tests/NU8Source.lean",
                "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean", "atlas/source/source.lock.json",
                "requirements/vendor-zebra.json", "toolchains.lock.toml"),
+    recovery.GATE: ("tools/ironwood_recovery_qualification.py", "tools/ironwood_recovery_reference.py",
+                    "tools/ironwood_recovery_mutations.py", "tests/test_ironwood_recovery.py",
+                    "tests/test_ironwood_recovery_gate.py", "lean/Tests/IronwoodRecovery.lean",
+                    "lean/Tests/IronwoodRecoveryWitness.lean", "lean/Zcash/Runtime/Historical/Protocol.lean",
+                    "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
+                    "lean/Zcash/Validation/Historical/MixedBlockValidationExec.lean",
+                    "lean/Zcash/Chain/Historical/IronwoodRecoveryProofs.lean",
+                    *(f"lean/Zcash/Pools/Orchard/Recovery/{name}.lean"
+                      for name in ("Types", "Spec", "Exec", "Replay", "Proofs", "ReplayProofs")),
+                    *(f"lean/Zcash/Validation/Historical/IronwoodRecovery{name}.lean"
+                      for name in ("Spec", "Exec", "Proofs", "Ownership")),
+                    *(f"crates/offline-native/src/historical/{name}.rs" for name in
+                      ("nu5_primitives", "ironwood_recovery", "nu5_fixture", "nu63_fixture", "action_context_fixture",
+                       "ironwood_context_fixture")),
+                    "crates/offline-native/Cargo.lock", "atlas/source/source.lock.json", "requirements/vendor-zebra.json"),
     sapling.GATE: ("tools/sapling_qualification.py", "tools/sapling_evidence.py", "tools/sapling_context.py",
                    "tools/sapling_components.py", "tools/sapling_replay.py", "tools/sapling_omissions.py",
                    "tools/sapling_boundary.py", "lean/Tests/SaplingBoundary.lean",
                    "crates/offline-native/src/historical/nu5_sapling_tests.rs",
                    "vendor/zebra/zebra-consensus/src/primitives/sapling.rs",
                    "tools/sapling_reference.py", "tools/sapling_relation_reference.py",
+                   "tools/sapling_balance_reference.py", "tests/test_sapling_balance.py",
+                   "lean/Zcash/Pools/Sapling/Statement/Balance.lean",
+                   "lean/Zcash/Validation/Historical/SaplingBalanceSpec.lean",
+                   "lean/Zcash/Validation/Historical/SaplingBalanceProofs.lean",
+                   "lean/Zcash/Chain/Historical/SaplingBalanceProofs.lean",
+                   "lean/Tests/SaplingBalance.lean", "lean/Tests/SaplingBalancePremises.lean",
+                   "lean/Zcash/Runtime/Historical/MixedBlockProbe.lean",
+                   "crates/offline-native/src/historical/nu5_fixture.rs",
+                   "crates/offline-native/src/historical/nu62_fixture.rs",
+                   "crates/offline-native/src/historical/nu63_fixture.rs",
                    "tests/test_sapling_evidence.py", "tests/test_sapling_context.py",
                    "lean/Zcash/Pools/Sapling/Statement/Spec.lean", "lean/Zcash/Pools/Sapling/Statement/Coordinates.lean",
                    "lean/Zcash/Validation/Historical/SaplingPlanSpec.lean",
@@ -228,6 +256,7 @@ CONTROL_SCRIPTS = {
                    "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
+                          "tools/blake2b256_controls.py", "fixtures/golden/blake2b256.json",
                           "tools/zip_source.py", "atlas/source/source.lock.json", "atlas/source/source-manifest.json",
                           "tools/note_tree_schedule.py", "tools/note_tree_wire_controls.py",
                           "tools/historical_note_tree_qualification.py", "fixtures/historical/note-tree-traces.json.gz"),
@@ -1210,13 +1239,18 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({UTXO_GATE}, root / "lean", [lake, "build", UTXO_COMPONENT], UTXO_COMPONENT))
         if utxo_history.GATE in control_scenarios:
             gates.append(({utxo_history.GATE}, root / "lean", [lake, "build", utxo_history.TARGET], utxo_history.TARGET))
-        if sapling.GATE in control_scenarios:
-            gates.append(({sapling.GATE}, root / "lean", [lake, "build", MIXED_PROBE, sapling.boundary.TARGET, "+Tests.SaplingStatement",
-                          "+Zcash.Validation.Historical.SaplingAuthorizationProofs"], "sapling-checked"))
+        forks = {sapling.GATE, recovery.GATE} & control_scenarios.keys()
+        if forks:
+            targets = [MIXED_PROBE]
+            if sapling.GATE in forks:
+                targets += [sapling.boundary.TARGET, "+Tests.SaplingBalancePremises"]
+            if recovery.GATE in forks:
+                targets.append("+Tests.IronwoodRecovery")
+            gates.append((forks, root / "lean", [lake, "build", *targets], "checked-shielded-forks"))
             if MIXED_GATE not in control_scenarios:
-                gates.append(({sapling.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
+                gates.append((forks, root, [cargo, "build", "--offline", "--locked", "--release",
                               "--manifest-path", str(package / "Cargo.toml"), "--bin", ACTION_CONTEXT_GENERATOR],
-                              "sapling-context-generator"))
+                              "shielded-context-generator"))
         probe_groups = {}
         for gate, (probe, _) in BYTE_COMPONENTS.items():
             if gate in control_scenarios:
@@ -1257,7 +1291,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, sigops.GATE} & (control_scenarios or {}).keys()
+    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE, sigops.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
     if replay is None and (historical_canopy or canopy_consumers):
@@ -1789,15 +1823,20 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
                     "--source-archives", str(archives)]
     for flag, binary in COMPONENT_BACKENDS.get(gate, {}).items():
         command.extend(("--" + flag, str(target_dir(root) / "release" / binary)))
-    if gate == sapling.GATE:
+    if gate in {sapling.GATE, recovery.GATE}:
         if assets is None or nu63_evidence is None:
             raise FileNotFoundError(f"{gate} requires current NU6.3 observation and --inputs")
         command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
-                    "--sapling-boundary", str(root / "lean/.lake/build/bin" / sapling.boundary.TARGET),
+                    *(["--sapling-boundary", str(root / "lean/.lake/build/bin" / sapling.boundary.TARGET)]
+                      if gate == sapling.GATE else []),
                     "--note-tree-backend", str(canopy),
                     "--action-context-generator", str(target_dir(root / "crates/offline-native") / "release" / ACTION_CONTEXT_GENERATOR),
                     "--inputs", str(assets), "--nu63-observation", str(nu63_evidence),
                     "--toolchains", json.dumps(toolchains, sort_keys=True)]
+    if gate == recovery.GATE:
+        if nu7_evidence is None:
+            raise FileNotFoundError(f"{gate} requires current NU7 observation")
+        command += ["--nu7-observation", str(nu7_evidence)]
     if gate == MIXED_GATE:
         if assets is None or any(path is None for path in (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)):
             raise FileNotFoundError(f"{MIXED_GATE} requires current NU5, NU6, NU6.3 and NU7 observations and --inputs")
@@ -1854,7 +1893,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
-        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, sigops.GATE}:
+        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, recovery.GATE, sigops.GATE}:
             binaries.append(identity(canopy, executable=True))
         if gate == sigops.GATE:
             binaries.extend(identity(path, executable=True) for path in (
@@ -1895,15 +1934,19 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 binaries.append(identity(root / "lean/.lake/build/bin" / ENVELOPE_PROBE, executable=True))
             binaries.extend(identity(target_dir(root) / "release" / binary, executable=True)
                             for binary in COMPONENT_BACKENDS.get(gate, {}).values())
-        if gate == sapling.GATE:
+        if gate in {sapling.GATE, recovery.GATE}:
             if nu63_evidence is None:
                 raise FileNotFoundError(f"{gate} lacks a current NU6.3 observation")
             inputs.append(identity(nu63_evidence))
             binaries.extend(identity(path, executable=True) for path in (
                 root / "lean/.lake/build/bin" / MIXED_PROBE,
-                root / "lean/.lake/build/bin" / sapling.boundary.TARGET,
+                root / "lean/.lake/build/bin" / sapling.boundary.TARGET if gate == sapling.GATE else worker,
                 target_dir(root / "crates/offline-native") / "release" / ACTION_CONTEXT_GENERATOR,
                 *(target_dir(root) / "release" / binary for binary in COMPONENT_BACKENDS[gate].values())))
+        if gate == recovery.GATE:
+            if nu7_evidence is None:
+                raise FileNotFoundError(f"{gate} lacks a current NU7 observation")
+            inputs.append(identity(nu7_evidence))
         if gate == MIXED_GATE:
             reports = (nu5_evidence, nu6_evidence, nu63_evidence, nu7_evidence)
             if any(path is None for path in reports):
@@ -1967,10 +2010,13 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             nu8.require_inventory(details["cases"], families)
             require(all(case.get("evidence") in artifacts for case in details["cases"]),
                     f"{gate}: executed cases lack retained endpoint evidence")
-        if gate == sapling.GATE:
-            consumer_controls = sapling.require_inventory(
+        if gate in {sapling.GATE, recovery.GATE}:
+            consumer = sapling if gate == sapling.GATE else recovery
+            consumer_controls = consumer.require_inventory(
                 details["cases"], families, artifacts, source, contract, nu63_evidence,
                 programs=binaries, command=argv, runtime=runtime, root=root, toolchains=toolchains)
+            if gate == recovery.GATE:
+                consumer_controls.append(recovery.challenge_publication(runtime, details, source, contract, nu63_evidence))
         if gate == MIXED_GATE:
             accounting = details.get("executionAccounting")
             require(isinstance(accounting, dict) and accounting.get("unit") == "semantic-family hits"
@@ -2004,7 +2050,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
     row["scenarios"] = scenario_counts
     if receipt is not None:
         detail = {"families": details.get("families"), "receiptStatus": details.get("status")}
-        if gate == sapling.GATE and failure is None:
+        if gate in {sapling.GATE, recovery.GATE} and failure is None:
             detail["consumerControls"] = consumer_controls
         if gate == MIXED_GATE and details.get("executionAccounting") is not None:
             detail["executionAccounting"] = details["executionAccounting"]

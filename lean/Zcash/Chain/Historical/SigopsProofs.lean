@@ -25,7 +25,7 @@ theorem accepted_source (observed : MixedStepObservation sha hash state raw rece
   obtain ⟨_, _, _, _, scopeEq, receiptEq, planned, _, _, _⟩ := finish_success_plans hash scope receipts accepted finished
   have check : agrees accepted.commitments.projection accepted.prepared accepted.receipts = true := by
     simpa only [Accepted.commitments, Accepted.prepared, scopeEq, receiptEq] using
-      (planNotes_success planned).2.2.2
+      (planNotes_success planned).2.2.2.1
   unfold agrees at check
   cases made : fromOriginal accepted.commitments.projection accepted.prepared with
   | none => simp [made] at check
@@ -127,7 +127,7 @@ theorem mismatch_retains {scope : MixedBlockValidation.Prepared} {receipts : Lis
   | error => rfl
   | ok success =>
     obtain ⟨_, _, _, _, _, _, planned, _, _, _⟩ := finish_success_plans hash scope receipts success result
-    have := (planNotes_success planned).2.2.2
+    have := (planNotes_success planned).2.2.2.1
     simp [mismatch] at this
 
 /-- No earlier error or commitment check can turn an over-limit plan into
@@ -142,7 +142,7 @@ theorem over_limit_retains {scope : MixedBlockValidation.Prepared} {receipts : L
   | ok success =>
     obtain ⟨_, _, _, _, _, _, planned, _, _, _⟩ := finish_success_plans hash scope receipts success result
     have replies : Replies plan receipts := (checkReplies_iff _ _).mp
-      (by simpa [agrees, made] using (planNotes_success planned).2.2.2)
+      (by simpa [agrees, made] using (planNotes_success planned).2.2.2.1)
     obtain ⟨_, _, _, _, _, final⟩ := MixedBlockValidation.finish_success_steps hash scope receipts success result
     obtain ⟨completion, folded, installed⟩ := CheckedHistory.finalize_success_completion final
     have done := completeReceipts_success_source_completion _ _ _ _ _ folded

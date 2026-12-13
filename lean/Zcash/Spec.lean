@@ -65,6 +65,7 @@ import Zcash.Primitives.Historical
 import Zcash.Primitives.Sha256.Spec
 import Zcash.Primitives.Sha256.Batch.Spec
 import Zcash.Primitives.Blake2b256.Spec
+import Zcash.Primitives.Blake2b256.Model
 import Zcash.Primitives.Blake2b256.Batch.Spec
 import Zcash.Primitives.Offline.Contracts
 import Zcash.Primitives.Transparent
@@ -101,7 +102,8 @@ import Zcash.Validation.Historical.V6PreparedContextSpec
 import Zcash.Validation.Historical.V6SignatureDigestSpec
 import Zcash.Validation.Historical.MixedBlockProjectionSpec
 import Zcash.Validation.Historical.ActionAuthorizationSpec
-import Zcash.Validation.Historical.SaplingPlanSpec
+import Zcash.Validation.Historical.SaplingBalanceSpec
+import Zcash.Validation.Historical.IronwoodRecoverySpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
 import Zcash.Validation.Historical.MixedBlockValidationSpec

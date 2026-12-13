@@ -54,6 +54,12 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
         ('changed-source-same-verdict', 'raw.sha256'),
         ('changed-context-same-verdict', 'coin.value'),
         ('missing-known-anchor-prerequisite', 'key set differs'),
+        ('missing-checked-installation', 'installation: JSON key set differs'),
+        ('foreign-equal-net-installation', 'installation.transactions'),
+        ('foreign-equal-net-output-only', 'installation.transactions'),
+        ('wrong-live-installation', 'installation.live.after'),
+        ('wrong-checked-installation', 'installation.checked.after'),
+        ('lost-refusal-parent', 'retainedSaplingValueBalance'),
         ('zero-native-work', 'executions'), ('zero-checked-work', 'executions')):
         changed = deepcopy(reports)
         outer = changed[0]['cases'] + changed[1]['cases'] + additional
@@ -83,6 +89,19 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
             fork['origins']['inputs'][0]['coin']['value'] += 1
         elif name == 'missing-known-anchor-prerequisite':
             del by_id[retained._NEGATIVE]['unchangedParent']
+        elif name == 'missing-checked-installation':
+            del fork['installation']['checked']
+        elif name == 'foreign-equal-net-installation':
+            fork['installation']['transactions'][2]['bundle'] = by_id[context._V6]['installation']['transactions'][1]['bundle']
+        elif name == 'foreign-equal-net-output-only':
+            by_id[context._INSTALL_IDS[426]]['installation']['transactions'][2]['bundle'] = (
+                by_id[context._INSTALL_IDS[425]]['installation']['transactions'][1]['bundle'])
+        elif name == 'wrong-live-installation':
+            fork['installation']['live']['after'] += 1
+        elif name == 'wrong-checked-installation':
+            by_id[context._V6]['installation']['checked']['after'] += 1
+        elif name == 'lost-refusal-parent':
+            by_id[context._ANCHOR]['retainedSaplingValueBalance'] -= 1
         elif name == 'zero-native-work':
             by_id[retained._SOURCES[429]]['executions'] = 0
         else:
@@ -107,6 +126,10 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
             reject(test + ':' + fault, lambda: components.native_cases(stage, report), reason)
     matrix = (runtime / 'sapling-boundary.stdout.log').read_text().splitlines()
     reject('one-line-boundary-summary', lambda: boundary._rows('{"status":"passed"}'), 'invalid Sapling boundary row')
+    for case in ('negative-net', 'cofactor-kernel', 'plan-pure-staged'):
+        changed = [next(line for line in matrix if json.loads(line)['id'] == 'subgroup')
+                   if json.loads(line)['id'] == case else line for line in matrix]
+        reject('replace-' + case, lambda: boundary._rows('\n'.join(changed)), 'duplicate Sapling boundary row')
     for family in sorted(boundary.FAMILIES):
         subset = '\n'.join(line for line in matrix if json.loads(line)['family'] != family)
         reject('omit-' + family, lambda: boundary._rows(subset), 'incomplete Sapling boundary matrix')

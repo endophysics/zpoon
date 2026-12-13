@@ -1,5 +1,5 @@
 name = "consensusDownstream"
-defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "NoteTrees", "SaplingInputs", "ScriptSigops"]
+defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Blake2b256", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "NoteTrees", "SaplingInputs", "SaplingBalance", "IronwoodRecovery", "ScriptSigops"]
 
 [[require]]
 name = "zcashLean"
@@ -39,6 +39,13 @@ name = "V4SignatureDigest"
 name = "Nu5Block"
 
 [[lean_lib]]
+name = "Blake2b256"
+
+[[lean_exe]]
+name = "blake2b256_smoke"
+root = "Blake2b256Smoke"
+
+[[lean_lib]]
 name = "Zip244"
 
 [[lean_lib]]
@@ -76,6 +83,12 @@ name = "FeesNsm"
 
 [[lean_lib]]
 name = "SaplingInputs"
+
+[[lean_lib]]
+name = "SaplingBalance"
+
+[[lean_lib]]
+name = "IronwoodRecovery"
 
 [[lean_lib]]
 name = "ScriptSigops"

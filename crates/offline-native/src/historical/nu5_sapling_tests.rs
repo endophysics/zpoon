@@ -91,6 +91,49 @@ fn sapling_adapter_source_inventory_rejects_mutations() {
     }
 }
 
+// Replay only the deterministic fixture builder's pre-proof draws, never a
+// verifier or wallet. H425 and H426 add one 50,000-zatoshi Output; both H429
+// siblings spend that note and request no Outputs. sapling-crypto pads before
+// shuffling, then prepares Spends and Outputs in wire order (builder.rs:850-898).
+fn fixture_openings(seed: u8, spending: bool) -> Value {
+    use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
+    use sapling_crypto::{builder::OutputInfo, note_encryption::Zip212Enforcement, util::generate_random_rseed};
+
+    let mut rng = StdRng::from_seed([seed; 32]);
+    let mut values = if spending { vec![] } else { vec![50_000u64] };
+    while values.len() < 2 {
+        values.push(OutputInfo::dummy(&mut rng).value().inner());
+    }
+    values.shuffle(&mut rng);
+    let opening = |value: u64, rng: &mut StdRng| {
+        let rcv = ValueCommitTrapdoor::random(rng);
+        let scalar = hex::encode(rcv.inner().to_repr());
+        let cv = ValueCommitment::derive(NoteValue::from_raw(value), rcv);
+        json!([value, scalar, hex::encode(cv.to_bytes())])
+    };
+    let spends = if spending { vec![opening(50_000, &mut rng)] } else { vec![] };
+    let outputs = values.into_iter().map(|value| {
+        let _ = generate_random_rseed(Zip212Enforcement::On, &mut rng);
+        opening(value, &mut rng)
+    }).collect::<Vec<_>>();
+    json!({"spends": spends, "outputs": outputs})
+}
+
+// The NU5 and NU6.2 activation coinbases each add exactly one Sapling
+// Output. Coinbase bundles are not padded; shuffling a single output draws
+// nothing. The transaction builder prepares Sapling before Orchard or proofs.
+fn coinbase_fixture_openings(seed: u8, value: u64) -> Value {
+    use rand::{rngs::StdRng, SeedableRng};
+    use sapling_crypto::{note_encryption::Zip212Enforcement, util::generate_random_rseed};
+
+    let mut rng = StdRng::from_seed([seed; 32]);
+    let _ = generate_random_rseed(Zip212Enforcement::On, &mut rng);
+    let rcv = ValueCommitTrapdoor::random(&mut rng);
+    let scalar = hex::encode(rcv.inner().to_repr());
+    let cv = ValueCommitment::derive(NoteValue::from_raw(value), rcv);
+    json!({"spends": [], "outputs": [[value, scalar, hex::encode(cv.to_bytes())]]})
+}
+
 #[test]
 fn sapling_adapter_binding_signs_and_same_count_substitution() {
     for v6 in [false, true] {
@@ -98,6 +141,20 @@ fn sapling_adapter_binding_signs_and_same_count_substitution() {
     let spends = bundle.shielded_spends();
     let outputs = bundle.shielded_outputs();
     let observed = observation(if v6 { 6 } else { 5 }, &bundle, [3; 32]).unwrap();
+    // Independently calculated from the retained (value, trapdoor) pairs
+    // (1,12), (2,13), (3,14), (4,15), not from this SDK execution.
+    assert_eq!(observed["spends"].as_array().unwrap().len(), 2);
+    assert_eq!(observed["outputs"].as_array().unwrap().len(), 2);
+    for (row, expected) in observed["spends"].as_array().unwrap().iter().chain(
+        observed["outputs"].as_array().unwrap()).zip([
+        "21d97b4defc9a95f14e44edcaef7d9498509c4417f5da420874de1694600cfaa",
+        "f38b3dbb2f1b349d7b66a78af4595828f80d2725c6f4622e4dbb55c760d9276a",
+        "dfc8263d8615cca5921563db56163dcba4330a93e8928024d7c44f93cd4750d0",
+        "2e140700defacd3d0f991f6bda140c47afa0e1117e4045934bdca969894e2a57",
+    ]) {
+        assert_eq!(row["cv"], expected);
+    }
+    assert_eq!(observed["bindingKey"], "780929b56e297995a624a2e74cfd113ce38fef1856f3f2b54c043f67c26c824e");
     let spend_sum = *spends[0].cv().as_inner() + spends[1].cv().as_inner();
     let output_sum = *outputs[0].cv().as_inner() + outputs[1].cv().as_inner();
     let base = sapling_crypto::constants::VALUE_COMMITMENT_VALUE_GENERATOR;
@@ -121,6 +178,14 @@ fn sapling_adapter_binding_signs_and_same_count_substitution() {
         assert!(check_source(&raw, &tx, substituted).is_err());
     }
     }
+    println!("sapling-fixture-openings: {}", json!({
+        "h108": coinbase_fixture_openings(0x32, 166_666_667),
+        "h412": coinbase_fixture_openings(0xd0, 104_166_667),
+        "h425": fixture_openings(0xea, false),
+        "h426": fixture_openings(0xf4, false),
+        "v5": fixture_openings(0x77, true),
+        "v6": fixture_openings(0xf5, true),
+    }));
 }
 
 // This witnesses the verified loader input, not private SDK key-object bytes.

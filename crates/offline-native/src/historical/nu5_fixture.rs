@@ -208,14 +208,18 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<()> {
     let mut arguments = env::args_os().skip(1).peekable();
-    if arguments.peek().is_some_and(|arg| arg == "--action-context" || arg == "--sapling-context") {
-        let sapling = arguments.next().is_some_and(|arg| arg == "--sapling-context");
+    if arguments.peek().is_some_and(|arg| arg == "--action-context" || arg == "--sapling-context" || arg == "--ironwood-context") {
+        let mode = match arguments.next().as_deref() {
+            Some(arg) if arg == "--sapling-context" => nu63_fixture::ContextMode::Sapling,
+            Some(arg) if arg == "--ironwood-context" => nu63_fixture::ContextMode::Ironwood,
+            _ => nu63_fixture::ContextMode::Action,
+        };
         let (Some(profile), Some(corpus), Some(output), None) =
             (arguments.next(), arguments.next(), arguments.next(), arguments.next())
         else {
-            return Err("usage: historical-nu5-fixture (--action-context|--sapling-context) PROFILE CORPUS NEW_OUTPUT_DIR".into());
+            return Err("usage: historical-nu5-fixture (--action-context|--sapling-context|--ironwood-context) PROFILE CORPUS NEW_OUTPUT_DIR".into());
         };
-        return nu63_fixture::generate_context(profile.into(), corpus.into(), output.into(), sapling).await;
+        return nu63_fixture::generate_context(profile.into(), corpus.into(), output.into(), mode).await;
     }
     let arguments = parse_arguments(arguments)?;
     let evidence_dir = arguments.state_dir.with_extension("evidence");
@@ -836,7 +840,7 @@ fn parse_arguments(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> R
     while let Some(argument) = arguments.next() {
         let value = argument.to_string_lossy();
         if value == "--help" {
-            return Err("usage: historical-nu5-fixture --profile PATH --canopy-profile PATH --canopy-corpus PATH --output PATH --state-dir PATH\n       historical-nu5-fixture (--action-context|--sapling-context) PROFILE CORPUS NEW_OUTPUT_DIR".into());
+            return Err("usage: historical-nu5-fixture --profile PATH --canopy-profile PATH --canopy-corpus PATH --output PATH --state-dir PATH\n       historical-nu5-fixture (--action-context|--sapling-context|--ironwood-context) PROFILE CORPUS NEW_OUTPUT_DIR".into());
         }
         let destination = match value.as_ref() {
             "--profile" => &mut profile,

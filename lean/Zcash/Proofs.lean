@@ -28,6 +28,7 @@ import Zcash.Encoding.Words.Proofs
 import Zcash.Transaction.Identity.PreV5.Proofs
 import Zcash.Primitives.Sha256.Batch.Proofs
 import Zcash.Primitives.Blake2b256.Batch.Proofs
+import Zcash.Primitives.Blake2b256.Proofs
 import Zcash.Transaction.SignatureDigest.V3.Proofs
 import Zcash.Transaction.SignatureDigest.V3.ContextProofs
 import Zcash.Transaction.SignatureDigest.V3.Sizes
@@ -122,7 +123,8 @@ import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs
 import Zcash.Chain.Historical.PoolCompositionProofs
 import Zcash.Chain.Historical.ActionCompositionProofs
-import Zcash.Validation.Historical.SaplingAuthorizationProofs
+import Zcash.Chain.Historical.SaplingBalanceProofs
+import Zcash.Chain.Historical.IronwoodRecoveryProofs
 import Zcash.Chain.Historical.NoteTreeProofs
 import Zcash.Chain.Historical.NoteTreeActionProofs
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs

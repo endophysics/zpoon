@@ -851,7 +851,7 @@ impl Session {
         }
         let Some(bundle) = transaction.ironwood_bundle() else {
             let mut result = receipt(job, true, "ok");
-            result["recoveredOutputs"] = Value::Array(Vec::new());
+            result["ironwoodRecovery"] = Value::Array(Vec::new());
             return Ok(result);
         };
         if transaction.network_upgrade() != Some(upgrade) {
@@ -863,10 +863,15 @@ impl Session {
         if bundle.flags().spends_enabled() {
             return Ok(receipt(job, false, "coinbase_recovery"));
         }
+        let span = &candidate.transaction_spans[job.tx_index as usize];
+        let source = original_action_component(&candidate.raw[span.clone()], None, bundle)?;
+        check_action_source(source, bundle)?;
+        let action_bytes = &source[compact_size_width(bundle.actions().len())..];
+        let branch = u32::from(upgrade.branch_id().ok_or("Ironwood upgrade has no branch id")?);
         let ovk = orchard::keys::OutgoingViewingKey::from([0; 32]);
-        let mut recovered = Vec::new();
-        for (index, action) in bundle.actions().iter().enumerate() {
-            let Some((note, recipient, _)) = zcash_note_encryption::try_output_recovery_with_ovk(
+        let mut sdk_results = Vec::with_capacity(bundle.actions().len());
+        for action in bundle.actions().iter() {
+            let Some((note, recipient, memo)) = zcash_note_encryption::try_output_recovery_with_ovk(
                 &orchard::note_encryption::IronwoodDomain::for_action(action),
                 &ovk,
                 action,
@@ -878,6 +883,17 @@ impl Session {
             if note.version() != orchard::NoteVersion::V3 {
                 return Ok(receipt(job, false, "coinbase_recovery"));
             }
+            sdk_results.push((note, recipient, memo));
+        }
+        let mut recovered = Vec::with_capacity(sdk_results.len());
+        let mut traces = Vec::with_capacity(sdk_results.len());
+        for (index, (note, recipient, memo)) in sdk_results.iter().enumerate() {
+            let sdk_plaintext = <orchard::note_encryption::IronwoodDomain as zcash_note_encryption::Domain>::note_plaintext_bytes(note, memo);
+            let raw_action = &action_bytes[index * ACTION_WIRE_BYTES..(index + 1) * ACTION_WIRE_BYTES];
+            traces.push(ironwood_recovery::trace(
+                &candidate.raw_sha256, branch, index, raw_action, &sdk_plaintext.0,
+                &recipient.to_raw_address_bytes(),
+            ).map_err(|error| format!("Ironwood recovery trace contradicts SDK success at Action {index}: {error}"))?);
             recovered.push(json!({
                 "outputIndex": index,
                 "recipient": hex::encode(recipient.to_raw_address_bytes()),
@@ -887,6 +903,7 @@ impl Session {
         }
         let mut result = receipt(job, true, "ok");
         result["recoveredOutputs"] = Value::Array(recovered);
+        result["ironwoodRecovery"] = Value::Array(traces);
         Ok(result)
     }
 }
@@ -949,6 +966,8 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 mod action_tests;
 #[path = "nu5_sapling_adapter.rs"]
 mod sapling_adapter;
+#[path = "ironwood_recovery.rs"]
+mod ironwood_recovery;
 
 
 // cv, nullifier, rk, cmx, epk, encCiphertext and outCiphertext.

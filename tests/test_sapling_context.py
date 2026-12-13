@@ -4,10 +4,15 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import sapling_context as context
+import sapling_balance_reference as balance
+from sapling_omissions import compare
+from sapling_reference import BundleExpectation
+from utxo_provenance_reference import Block, Transaction, NULL
 from qualification import QualificationError
 
 class SaplingContextControls(unittest.TestCase):
@@ -63,8 +68,82 @@ class SaplingContextControls(unittest.TestCase):
             with self.assertRaises(QualificationError): context._inventory(cases[:index] + cases[index + 1:])
             with self.assertRaises(QualificationError): context._inventory(cases + [cases[index]])
 
+    def test_installed_inventory(self):
+        # Model only. Two different occurrences share an opening, commitment
+        # and balance. The third bundle is present at zero; the fourth is absent.
+        txs = tuple(Transaction(str(i), 5, 'v5', (NULL,) if i == 0 else (), (), (i * 20, i * 20 + 20))
+                    for i in range(4))
+        block = Block('child', 'parent', 'model', txs)
+        bundles, receipts, fixtures = [], [], []
+        for i, value in enumerate((5, 5, 0)):
+            cv = balance.encode(balance.commitment(value, 12))
+            job = {**block.record(1), 'kind': 6, 'txIndex': i, 'previousOutputs': []}
+            observation = {'format': 5, 'balance': -value, 'spends': [], 'outputs': [{'cv': cv}],
+                           'bindingKey': balance.encode(balance.scale(balance.H, -12))}
+            spans = {'transaction': list(txs[i].interval), 'balance': [i * 20 + 4, i * 20 + 12]}
+            bundles.append(BundleExpectation(job, observation, spans))
+            receipts.append({'job': job, 'ok': True, 'code': 'ok', 'proofs': 1, 'spendSignatures': 0,
+                             'bindingSignatures': 1, 'saplingAuthorization': observation})
+            fixtures.append((i, 'model', {'spends': [], 'outputs': [[value, (12).to_bytes(32, 'little').hex(), cv]]}))
+        inv = balance.inventory(block, 1, bundles, receipts, fixtures)
+        self.assertEqual([x['bundle']['net'] if x['bundle'] else None for x in inv['transactions']],
+                         [-5, -5, 0, None])
+        self.assertEqual(inv['blockNet'], -10)
+        before = {'height': 0, 'tip': 'parent', 'saplingValueBalance': 14}
+        after = {'height': 1, 'tip': 'child', 'saplingValueBalance': 24}
+        self.assertEqual(balance.installation(inv, before, after, 'model'), {'before': 14, 'after': 24})
+        with self.assertRaisesRegex(QualificationError, 'Sapling installed delta'):
+            balance.installation(inv, before, dict(after, saplingValueBalance=19), 'model')
+        with self.assertRaisesRegex(QualificationError, 'opening occurrence inventory'):
+            balance.inventory(block, 1, bundles, receipts, fixtures[:-1])
+        v4 = Block('child', 'parent', 'model', (*txs[:2], Transaction('2', 4, 'v4', (), (), txs[2].interval), txs[3]))
+        with self.assertRaisesRegex(QualificationError, 'requires modern bundles'):
+            balance.inventory(v4, 1, bundles, receipts, fixtures)
+        expected = [{'cases': [], 'families': {}}, {'cases': [{'installation': inv}], 'families': {}}]
+        for target, source in ((1, 0), (2, 3)):
+            # Keep the outer cases, total and ordinals consistent with the bad submission.
+            reports = copy.deepcopy(expected)
+            cases = reports[1]['cases']
+            sites = cases[0]['installation']['transactions']
+            sites[target]['bundle'] = sites[source]['bundle']
+            with self.assertRaisesRegex(QualificationError, 'installation.transactions'):
+                compare(reports, expected, cases, {}, [], {})
+
+    def test_checked_monetary_retention(self):
+        tip, child = '11' * 32, '22' * 32
+        profile = {'profileId': 'model', 'profileSha256': '33' * 32}
+        initial = {'height': 0, 'tip': tip, 'saplingValueBalance': 100, **profile}
+        stage = SimpleNamespace(states={0: initial}, manifest=profile, transitions={0: [None] * 5 + [{}]})
+        parent = context._monetary_view(stage, 0, 'model')
+        genesis = {'initialization': {}, 'installed': parent, 'modern': {}}
+        frame = {'request': {'sourceHex': '00'}, 'receivedAt': 1, 'finalize': {'receipts': []}}
+        attempts = [(1, ('provider', 'bad'), frame), (1, 'ok', frame)]
+        common = {'provider': 'lean-staged', 'request': frame['request'], 'receivedAt': 1, 'before': parent, 'modern': {}}
+        refusal = {**common, 'kind': 'provider', 'code': 'bad', 'status': 'refused', 'retained': True, 'installed': parent}
+        accepted = {**common, 'status': 'ok', 'preparedJobs': [],
+                    'installed': {**parent, 'height': 1, 'tip': child, 'saplingValueBalance': 96}}
+        scope = {'height': 1, 'parentHash': tip, 'blockHash': child, 'rawSha256': sha256(b'\x00').hexdigest()}
+        inventories = {1: {'scope': scope, 'blockNet': 4}}
+        with TemporaryDirectory() as work:
+            path = Path(work) / 'history.jsonl'
+
+            def check(rejected, healthy):
+                path.write_text(''.join(json.dumps(row) + '\n' for row in (genesis, rejected, healthy)))
+                return context.check_history(stage, attempts, 'model', path, inventories)[1]
+
+            self.assertEqual(check(refusal, accepted), {1: {'before': 100, 'after': 96}})
+            with self.assertRaisesRegex(QualificationError, 'retained-saplingValueBalance'):
+                check(dict(refusal, installed=dict(parent, saplingValueBalance=99)), accepted)
+            for key in ('before', 'installed'):
+                state = dict(accepted[key])
+                del state['saplingValueBalance']
+                with self.assertRaisesRegex(QualificationError, 'missing or untyped'):
+                    check(refusal, {**accepted, key: state})
+            for wrong in (100, 104, 97):
+                with self.assertRaisesRegex(QualificationError, 'Sapling installed delta'):
+                    check(refusal, dict(accepted, installed=dict(accepted['installed'], saplingValueBalance=wrong)))
+
     def test_exact_trace_scope_and_reply(self):
-        from types import SimpleNamespace
         from unittest.mock import patch
         node = {'stage': 'v6Signature', 'personalization': 'aa' * 16, 'input': 'ab', 'digest': 'cc' * 32, 'children': []}
         signing = {'target': 'shielded', 'inputIndex': None, 'hashType': None, 'previousOutputs': []}

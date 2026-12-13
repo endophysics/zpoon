@@ -1,29 +1,46 @@
-//! Positive forks of the retained NU6.3 corpus for ordered shielded signing contexts.
+//! Positive forks of retained corpora for shielded signing and recovery contexts.
 
 use super::*;
+
+#[path = "ironwood_context_fixture.rs"]
+mod ironwood_context_fixture;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ContextMode { Action, Sapling, Ironwood }
 
 const PARENT: u32 = ACTIVATION + 1;
 const FUNDING_HEIGHT: u32 = 296;
 const NU63_INDEX_SHA256: &str =
     "a36723c2b93738aad13cc188eaafa899df49577c8b8008139506267adac4d0cf";
 
-pub(crate) async fn generate(profile_path: PathBuf, corpus: PathBuf, output: PathBuf, sapling: bool) -> Result<()> {
-    let fork = if sapling { ACTIVATION + 8 } else { PARENT };
+pub(crate) async fn generate(profile_path: PathBuf, corpus: PathBuf, output: PathBuf, mode: ContextMode) -> Result<()> {
     let profile = LoadedProfile::load(&profile_path).map_err(display)?;
+    let (expected_profile, expected_index, activation) =
+        if matches!(mode, ContextMode::Ironwood) && profile.document.profile_id == NU7_PROFILE_ID {
+            (NU7_PROFILE_ID, "f4acad296ec1812158b6421c61854ced08553f3568d0b8ccef3e7d9ecc8cac2b", CUTOFF)
+        } else {
+            (NU63_PROFILE_ID, NU63_INDEX_SHA256, ACTIVATION)
+        };
+    let fork = match mode {
+        ContextMode::Action => PARENT,
+        ContextMode::Sapling => ACTIVATION + 8,
+        ContextMode::Ironwood => activation - 1,
+    };
+    let extent = if matches!(mode, ContextMode::Action) { 2 } else { 1 };
     ensure(
-        !profile.document.consensus.activations.unsupported_nu8_at(fork + if sapling { 1 } else { 2 }),
+        !profile.document.consensus.activations.unsupported_nu8_at(fork + extent),
         "shielded context fixture reaches unsupported nu8",
     )?;
     let index_path = corpus.join("prefix.index.jsonl");
     let manifest = read_json(&corpus.join("manifest.json"))?;
     ensure(
-        profile.document.profile_id == NU63_PROFILE_ID
-            && manifest["profileId"].as_str() == Some(NU63_PROFILE_ID)
+        profile.document.profile_id == expected_profile
+            && manifest["profileId"].as_str() == Some(expected_profile)
             && manifest["profileSha256"].as_str() == Some(profile.sha256.as_str())
             && manifest["sourcePin"].as_str() == Some(ZEBRA_PIN)
-            && manifest["indexSha256"].as_str() == Some(NU63_INDEX_SHA256)
-            && sha256_file(&index_path)? == NU63_INDEX_SHA256,
-        "shielded contexts require the pinned configured NU6.3 originals",
+            && manifest["indexSha256"].as_str() == Some(expected_index)
+            && sha256_file(&index_path)? == expected_index,
+        "shielded contexts require the pinned configured originals",
     )?;
     let index = engine::load_prefix(&index_path, fork)?;
     let canopy_parent = profile.document.consensus.activations.canopy
@@ -50,10 +67,10 @@ pub(crate) async fn generate(profile_path: PathBuf, corpus: PathBuf, output: Pat
     }
 
     let mut overlay = Vec::new();
-    if sapling {
-        sapling_context(&mut engine, &corpus, &index, &output, &mut overlay).await?;
-    } else {
-        action_context(&mut engine, &corpus, &index, &output, &mut overlay).await?;
+    match mode {
+        ContextMode::Sapling => sapling_context(&mut engine, &corpus, &index, &output, &mut overlay).await?,
+        ContextMode::Action => action_context(&mut engine, &corpus, &index, &output, &mut overlay).await?,
+        ContextMode::Ironwood => ironwood_context_fixture::generate(&mut engine, &corpus, &index, &output, &mut overlay, activation).await?,
     }
     drop(engine);
     fs::remove_dir_all(state_dir).map_err(display)?;
@@ -181,7 +198,7 @@ async fn context_template(
 ) -> Result<CandidateTemplate> {
     let mut template = engine.candidate_template().await?;
     require_template_height(&template, height)?;
-    // Both configured heights precede the testnet minimum-difficulty rule and NU7.
+    // These configured forks precede the testnet minimum-difficulty rule.
     // Zebra's target depends only on the parent history here. Fix the timestamp
     // relative to the retained fork rather than using the generator's wall clock.
     template.time = parent_time + chrono::Duration::seconds(75);

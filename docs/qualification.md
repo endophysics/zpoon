@@ -1631,7 +1631,7 @@ authorization correctness, or the seed-to-underclaim premise.
 The `sapling-statement-inputs` control consumes a fresh
 `configured-regtest-nu63` observation, not a stored authorization count.
 It checks the unchanged V4 operation (H301), shielded coinbases (H108,
-H412), Output-only authorization (H425), and a V6 Spend (H429). The
+H412), Output-only authorization (H425, H426), and a V6 Spend (H429). The
 other H429 is a generated V5 sibling: a recovered H425 note plus distinct
 same-block and parent transparent inputs. It is not a public-chain vector.
 Both histories start from genesis with the checked mixed actor. The
@@ -1680,8 +1680,130 @@ against the verifier boundary.
 context, public term and installed block. `AcceptedUse.statements` also
 requires `GroupLaws Coordinates.group`, `AdapterMeaning`, randomized
 `BatchSound`, and the proof and signature meanings in `VerifierMeaning`.
-There is no hidden-value balance extraction,
-native algorithm proof, note recovery, or Sapling tree or ancestry claim.
+These results remain independent of extraction and commitment security.
+
+### Conditional Sapling balance
+
+`MixedStepObservation.saplingBalance` selects a present V5/V6 bundle at its
+original ordinal in either a pure or a truthful staged step. It uses the
+same `saplingAccounting` occurrence, receipt and prepared context. The
+ordinary result retains the checked prefix, fee and suffix; coinbase starts
+its own fold with empty previous outputs. `saplingInstalledDelta` covers
+the entire ordered block only under `ModernSapling`: every Sapling-bearing
+transaction must be V5 or V6. Absent entries are distinct from present
+zero nets. The latter still require the complete batch and extraction.
+
+`Statements.ordered` is mathematical existence, **not** knowledge.
+`BalanceModel.Protocol` fixes the interpretation of the protocol bases,
+domains, group laws and per-role verifier meanings. `BalanceModel.Events`
+requires adapter truth, soundness of this randomized batch, successful
+`FiniteExtraction` for its exact proofs and binding signature, association
+of the two returns, and `NoEquivocation` only for that returned pair.
+No probability, concrete cryptographic correctness, uniqueness of hidden
+witnesses, historical note membership or public ancestry follows.
+
+The `saplingbalance` argument uses integers before scalar reduction:
+subtract Output values and randomness, then subtract the wire balance
+from the value sum. Statement openings put the derived key in the
+subgroup. Extraction supplies only the equality after multiplying by
+eight; `(r + 1) / 8` cancels eight there, not on all admitted points.
+A nonzero residual modulo the subgroup order would give distinct value
+openings of that key. The signed i64 range and the two original CompactSize
+counts suffice for the integer lift: even `(2^64 - 1)^2 + 2^63 < r`.
+This is not a new block limit or a money bound on hidden notes.
+
+`python3 -B tests/test_sapling_balance.py` uses independent equations
+with the existing Python Jubjub point operations. The mandatory Sapling
+gate replays the pinned test factory's pre-proof draws for H108 and H412
+coinbases, H425 and H426 Output-only transactions and both H429 siblings.
+For each block it checks every opening against the corresponding original
+commitment, the signed net against the wire balance and the randomness
+opening against the binding key. The live worker and checked history must
+both publish the parent Sapling pool minus the complete ordered block net.
+Refusals retain that pool. Replay changes only the V5 final snapshot to
+test an omitted or reversed debit, one extra zatoshi and a missing amount.
+These are known fixture openings, not extractor observations. Repeated
+equal commitments, a present zero and absence in a single inventory are
+model-only controls. The boundary matrix includes
+a non-small mixed-torsion collision under multiplication by eight and a
+negative Output-only net. `python3 -B tools/sapling_mutations.py balance-sign
+--output NEW_DIR` reverses the signed witness projection under the unchanged
+consumer; only the expected behavioral failure counts.
+
+### Ironwood coinbase recovery
+
+`Zcash.Validation.Historical.IronwoodRecovery.accepted` takes a mixed history,
+the observed pure or truthful staged step, and truth of individual recovery
+calls on the actual receipt vector. `AcceptedBundle.actionAt` reads a full
+original V6 Action, the SDK plaintext, a related note and the very same
+indexed output in the receipt and completion. Absence implies no recovery
+job, reply or output. The theorem includes the mixed pool composition and
+ledger delta, not an equality between the recovered sum and public balance.
+`disagreement` and `refusal_retains` apply before publication. The older
+compact DTO worker lacks the original ciphertexts; its `SourceNativeJob`
+contract remains separate and is not a premise of this result.
+
+The supported ZIP 213/229/258 domain is V6 Ironwood coinbase at NU6.3 and
+NU7, including zero-valued Actions. `noteptconcept` selects exactly 03,
+not the older generic 02 or any future lead byte. `decryptovk`'s scalar
+upper bound alone would admit 32 zero bytes, and group decoding alone would
+admit identity. `concreteorchardkeyagreement` and the raw diversified address
+domain require a nonzero secret and a nonidentity public key. These exclusions
+are specific to `esk` and `pk_d`, not a new restriction on `cv`. `orchardsend`
+selects V3 randomness. The `concreteprfs` definition specifies unkeyed
+BLAKE2b-256 for `Zcash_Orchardock`; nearby security prose mentions 512.
+On the model message of 128 zero bytes the 256-bit result starts `c23a59a5`,
+not `2916132e` (the 512-bit prefix). This distinguishes configurations,
+not two valid Actions. `Zcash_ExpandSeed` really uses 512 bits.
+
+Pinned SDK audit (paths relative to the locked crates):
+
+- `zcash_note_encryption` 0.5.1 `src/lib.rs` (`try_output_recovery_with_ovk`,
+  outgoing-plaintext recovery and note validity) authenticates both tags,
+  compares the derived `esk`, and checks the commitment and derived `epk`.
+- `orchard` 0.16.0 `src/note_encryption.rs` selects `IronwoodDomain::for_action`,
+  the Action nullifier as rho, the V3 plaintext and the Orchard OCK and KDF.
+  `src/keys.rs`, `src/address.rs` and `src/spec.rs` supply the nonzero scalar,
+  nonidentity point, key agreement and raw address encodings. `src/note.rs`,
+  `src/note/commitment.rs` and `zcash_spec` 0.2.1 `src/prf_expand.rs` supply
+  the seed derivations, note construction and 1086-bit commitment message.
+  SDK construction can reject exceptional commitments before the explicit
+  seed comparison; the refinement is about successful recovery, not an SDK
+  diagnostic order.
+- The kind-17 wrapper keeps that production recovery and serializes its
+  actual note and memo. Its additional trace is an independent reconstruction,
+  **not** an observation of private intermediate SDK calls. Rust shares
+  `pasta_curves` 0.6.1, Sinsemilla, BLAKE2b and ChaCha20-Poly1305 dependencies.
+  Lean reconstructs all requests and compares the complete SDK plaintext and
+  summary. Truth of primitive results, transport fidelity and imported history
+  remain conditional. Unavailable or contradictory evidence is operational;
+  it cannot install state or establish a bad header.
+
+The bounded `ironwood-coinbase-recovery` gate requires current
+`configured-regtest-nu63` and `configured-regtest-nu7` observations. It
+compares the retained H420 and absent H421, builds authorized two-Action
+siblings at H420 and H480, and resubmits genuine and altered receipts through
+`--ironwood-history`. The independent Python reader verifies the original
+slices, hashes, AEADs, Pallas arithmetic and SDK results; DiversifyHash and
+Sinsemilla remain shared. Late faults substitute interpreted primitive replies
+after authentic decryption; they are not claims of forged valid ciphertexts.
+Malformed or misassociated replies report `provider / receipt-association`;
+a well-associated native rejection remains `complete / historical-receipts`.
+A substituted `0x05` seed-and-rho request is a transcript control, not a
+native V2 ciphertext. The consumer reopens the raw sessions, checks process
+and source identities, omissions, equal-count substitutions and continuation,
+and binds publication in both state views to the original header hash and
+selected profile. The activation branch and history reset must agree with
+that profile. A coherently resealed wrong-tip observation must still fail.
+
+The interpreted recovery witness fixes the 1,086 input bits to Sinsemilla
+independently of the message builder. Separate representation-only probes
+exercise both 255-bit cutoffs; these are not canonical field inputs.
+Run `python3 -B tools/zpoon.py adversarial --domain ironwood-recovery --tier fast
+--run-dir NEW_DIR` for the separate frozen model and proof challenges. Only
+changed executable behavior counts as a behavioral kill; broken proofs are
+reported separately. No funding-recipient, incoming recovery or NU8 rule is
+introduced.
 
 ### Orchard and Ironwood Action statements
 

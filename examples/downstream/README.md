@@ -96,6 +96,23 @@ correctness. The example neither verifies the signatures nor authenticates
 the header or other unselected block suffix.
 Run `lake build Zip229`.
 
+## Personalized BLAKE2b-256
+
+[`Blake2b256.lean`](Blake2b256.lean) supplies the pure Lean hash to the staged
+V5 and V6 identity checks and to the separate history exchange. Their results
+are interpreted against the byte model without a native-provider premise.
+Run `lake build Blake2b256`.
+
+For compiled execution, run `python3 tools/zpoon.py adversarial --domain
+blake2b256 --case pure-provider` at the repository root. This builds
+`blake2b256_smoke` in a fresh tree and checks fixed raw outputs, including
+ZIP-244 vectors 2 and 0 (Sapling and Orchard). It records the toolchain,
+binary SHA-256, inputs and per-case observations under a fresh `--run-dir`.
+Omit `--case pure-provider` to run the three mutation controls too. Their
+proof builds, selected-definition comparisons and digest mismatches are
+separate evidence. Neither command runs a Rust provider or qualifies the V6
+or history execution paths.
+
 ## V1–V6 block commitments
 
 [`MixedBlockCommitments.lean`](MixedBlockCommitments.lean) starts at the
@@ -127,12 +144,24 @@ statement witness, pool-local net delta, and the same checked installation.
 Extraction and commitment security are explicit premises.
 Run `lake build CrossPoolComposition`.
 
+## Ironwood coinbase recovery
+
+`IronwoodRecovery.lean` uses the actual mixed observation and granular
+primitive truth to read two original Actions and their completion records.
+Distinct observed values imply distinct recovered notes. No whole-operation
+recovery or hidden-balance premise is required. Run `lake build IronwoodRecovery`.
+
 ## Sapling inputs
 
 `SaplingInputs.lean` starts from original V5 Spend and V6 Output indices.
 It selects the corresponding proof and signature bytes, explicit verifier
 rows and public contribution from the checked mixed result, without a
 hidden-balance or verifier-soundness premise.
+
+`SaplingBalance.lean` uses the stronger, conditional API to read both
+witnesses at original V5 indices, a V6 Output-only net, and the complete
+installed delta. `ModernSapling` excludes blocks containing V4 Sapling
+bundles from the all-bundle conclusion. Run `lake build SaplingBalance`.
 
 ## Orchard and Ironwood note trees
 

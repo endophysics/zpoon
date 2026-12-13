@@ -526,8 +526,17 @@ parameter files or a dynamic attestation.
 Run the concrete matrix with `cd lean && lake build sapling_boundary &&
 .lake/build/bin/sapling_boundary`. From the repository root, run
 `python3 -B tools/sapling_mutations.py FAULT --output NEW_DIR` separately
-for `later-spend`, `nonidentity` and `association`. Each requires a healthy
-baseline and the expected behavioral failure, not a build failure.
+for `later-spend`, `nonidentity`, `association` and `balance-sign`. Each
+requires a healthy baseline and the expected behavioral failure, not a
+build failure. `balance-sign` mutates only the source witness net.
+
+The binding component replays the seeded H108/H412 coinbase, H425/H426
+Output-only and V5/V6 H429 Spend factories through the locked builder's
+padding, shuffle and trapdoor draws. The Sapling gate compares these SDK
+commitments and independent openings with original observations, then
+checks the installed Sapling balance on the worker and checked-history
+routes. These are known test openings, not a signature or proof extractor.
+H301 remains a separate V4 verification regression.
 
 The bounded control retains the executable identities and both checked
 histories. Its Python expectations share original bytes and the existing
