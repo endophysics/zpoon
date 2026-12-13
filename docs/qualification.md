@@ -1210,6 +1210,48 @@ Zebra checkout (`tools/zpoon.py vendor zebra`), locked toolchains and offline
 Cargo dependencies, and supply the full original corpus. Native state and
 build products require that fresh run.
 
+### Experimental V7 fees and voluntary removals
+
+`fees-nsm` is an opt-in accounting check on an ordered manifest, not an
+upgrade, full block parser or installation path. Use the same checkout,
+reviewed contract and fresh successful `zip219` run as above:
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/fees" fees-nsm \
+  --expected-contract-digest "$REVIEWED_CONTRACT" --zip219-output "$RUN/zip219"
+```
+
+From `lean/`, `.lake/build/bin/fees_nsm_probe` accepts JSON lines (16 MiB
+per invocation). Reuse the gate's `fees-requests.jsonl`. At `mode=declared`
+supply one `source` with lowercase hex `bytes` and decimal `start` and
+`limit`. This checks V7 map fields only. `legacy` consumes a V5/V6 source,
+height and ordered `previous` outputs. `bound` consumes `context`, seven
+issued `balances` (transparent, Sprout, Sapling, Orchard, Ironwood, deferred,
+FDLDF), separate `reserve`, a `funding` expectation and `transactions`.
+Each occurrence has `ordinal`, `source` and `previous`. Previous outputs use
+the original wire-order `txid`, `index`, `value`, hex `script` and `created`
+height strictly before the candidate. This parent-only domain does not
+resolve same-block spends. Numeric transport is canonical decimal strings.
+
+The configured-regtest-NU7 research overlay carries its base SHA-256, source
+revision, explicit activation, maximum subsidy, supplied parent identifier,
+parent height and successor height. The expected funding cut repeats that
+identity and names `fees-and-fields-only`, derived subsidy and the complete
+ordered lockbox map. A scaled maximum subsidy is a model parameter, never
+a network setting. See [amount authorities](nu8-source-inventory.md) and
+the [public consumer](../examples/downstream/FeesNsm.lean).
+
+A `conditional-accounting` result includes the original request, each
+physical release/deposit pair and prefix, signed map entries with byte spans,
+gross and voluntary amounts, subsidy and reserve stages and outstanding
+obligations. Coinbase pays no fee; its positive collection is in the
+original delta map. Errors carry the failed stage only. Transparent V7
+effects, unknown mechanism scope and stale expectations cannot produce a
+proposal. `fees-evidence.json` distinguishes the original historical
+observations, independent models, synthetic V7 inputs, target-stage
+mutations and integrity controls. No result authenticates a supplied parent,
+wallet, recovery, funding recipient, authorization or history.
+
 ### Configured NU8 cutoff
 
 `verify --suite bounded` requires `nu8-capability-boundary`. Its projected

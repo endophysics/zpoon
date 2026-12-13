@@ -824,6 +824,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     policy.add_argument("--corpus", type=Path, required=True)
     policy.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                         required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import fees_qualification as fees
+    accounting = subcommands.add_parser(fees.GATE)
+    accounting.set_defaults(run_component=fees.run)
+    accounting.add_argument("--zip219-output", type=Path, required=True)
+    accounting.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                            required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import utxo_provenance_execution
     utxo_history = subcommands.add_parser(utxo_provenance_execution.GATE)
     utxo_history.set_defaults(run_component=utxo_provenance_execution.run)

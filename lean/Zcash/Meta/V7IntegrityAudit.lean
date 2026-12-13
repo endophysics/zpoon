@@ -55,7 +55,8 @@ elab_rules : command
       if (env.getModuleIdxFor? name).isSome then continue
       let some (.thmInfo info) := env.find? name | continue
       let locals := (kernelClosure env name).toArray.filter fun dep =>
-        ((`Zcash.Transaction.V7).isPrefixOf dep || (`Zcash.Experimental.NU8.Zip219).isPrefixOf dep) &&
+        ((`Zcash.Transaction.V7).isPrefixOf dep || (`Zcash.Experimental.NU8.Zip219).isPrefixOf dep ||
+          (`Zcash.Experimental.NU8.Fees).isPrefixOf dep) &&
           (env.getModuleIdxFor? dep).isNone
       let axioms ← collectAxioms name
       reports := reports.push (Json.mkObj [

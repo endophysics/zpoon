@@ -68,6 +68,34 @@ ZIP 1018's `Updates` header identifies the six historical sources below. Its pro
 * The previous unnumbered [`draft-mcgee-future-dev-legal-defense-fund.md`](https://github.com/zcash/zips/blob/d8c8008515e3b2755072a2678f8bcabf3e4e84db/zips/draft-mcgee-future-dev-legal-defense-fund.md), SHA-256 `827e6706f8552cdc62e465c1163cbc5df753186b1b1fd717d79fff34f2f5403f`, is the prior unassigned funding proposal now numbered ZIP 1018; source ID changes from `source:zip:draft-mcgee-future-dev-legal-defense-fund-md` to `source:zip:zip-1018-md`. The former unassigned wind-down and ZAP drafts similarly correspond to ZIPs 1017 and 1019; do not retain stale filename-derived IDs. These are source identity mappings, not claims that all text stayed identical.
 * The selected checklist documents and ZIP 1018's named amendments are present; no secondary source pin is required for them. References to proposals outside the selected tree are gaps, not evidence that the primary export contains them. Current source-grounded planning is not safe deployment by itself.
 
+## Experimental V7 monetary scope
+
+The reference is the source union at `fe4349d6a619e05226c261a9b2517c86a5fe18bf`.
+The `[NU7 onward]` amendment labels in ZIP 2002:111–123 and ZIP 233:148–156
+do not schedule V7. ZIP 233:205–208 explicitly excludes NU7; ZIP 2002:148–152
+ties deployment to V7. ZIP 280:48–104 selects both for proposed NU8. Only
+an explicitly configured post-NU7 research successor selects the accounting
+component. An unpublished Mainnet height is not a configured omission. Neither
+a branch word nor the encoded coinbase height selects a schedule.
+
+| Quantity and stage | Pinned provision | Selected check |
+|---|---|---|
+| Map representation | ZIP 248:358–396, 498–563, 603–697, 759–815; ZIP 280:73–87 | Original full-width key, variant and span; absent means zero, signed wire zero forbidden. Check permissions and effect presence separately. |
+| Fee, voluntary | ZIP 2002:82–123; ZIP 233:99–176 | Absolute value through `MAX_MONEY` in mathematical integers, including on `INT64_MIN`; sign by effecting coinbase identity. Removal counts index zero, not a physical output. |
+| Local balance, public flows | ZIP 248:906–951, 1062–1072, 1138–1175, 1731–1757; ZIP 219:132–176 | Every map separately sums to zero without a prefix bound. Bound effects require typed shielded pairs, signed money, nonnegative Orchard and the Sapling policy. A transparent effect remains unresolved even for a balanced declaration. |
+| Gross values | Protocol §§3.4, 7.1.2; ZIP 248:913–917 | Retain legacy checked inputs, outputs, shielded gross stages and fee. On the supported V7 slice check sums of public releases and deposits separately in money range. This is a bounded component domain, not an extra rejection rule on an arbitrary map order or a proof of private funding. |
+| Ordinary fees, miner remainder | ZIP 248:829–862; ZIP 235:123–159; protocol:15295–15312 | Ordinary suffix only, gross amount in money range. Floor six tenths once over the batch, without bounding the intermediate product by `MAX_MONEY`. |
+| Coinbase | ZIP 248:862–912, 2098–2206; ZIP 236:111–125; ZIP 233:158–176 | Exact height, subsidy and every ordered positive assigned deposit, sum at most subsidy. Signed `S − D − C`, even when negative; gross collection `F`. Bound available amount `S + M`; voluntary consumption belongs on the output side. Legacy claim retains the checked deferred schedule and exact miner entitlement. |
+| Reserve | ZIP 237:162–228, 287–367; ZIP 235:114–159; ZIP 233:130–139 | Interpreted stored parent only, no second seed. Retain all checked signed stages and fee-only successor; add the nonnegative voluntary sum once and check final reserve. No independent cap on aggregate donations is inferred from a transaction rule. |
+| Issuance | Protocol:7841–7990; ZIP 248:2184–2206 | Separate physical pool prefixes, separate issued lockboxes and final issued total in money range. Reserve is not issued. No combined history bound without budget and seed provenance. |
+
+Lockbox 1 is assigned, not scheduled. Supplied maps are expectations for a
+specific cut, not authenticated schedules. A separate lockbox never occupies
+the existing deferred coordinate. ZIP 1018 does not automatically contribute
+50,000 ZEC. The no-other-mechanism slice cannot establish that its scope is
+exhaustive. The source deltas remain available for ZIP 2002:126–139 and ZIP
+233:178–186; no authorization, signature digest or V7 transaction ID follows.
+
 ## Change impact
 
 The [upstream comparison](https://github.com/zcash/zips/compare/d8c8008515e3b2755072a2678f8bcabf3e4e84db...fe4349d6a619e05226c261a9b2517c86a5fe18bf) identifies both immutable revisions. Digests below are abbreviated when both paths are identical.

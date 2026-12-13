@@ -7,6 +7,7 @@ import Zcash.Transaction.V7.Shielded.ReadbackProofs
 import Zcash.Transaction.V7.Shielded.Reassemble
 import Zcash.Transaction.V7.Shielded.SiteProofs
 import Zcash.Experimental.NU8.Zip219.BatchProofs
+import Zcash.Experimental.NU8.Fees.CompositionProofs
 
 /-!
 Experimental ZIP 248 framing. Open `Zcash.Transaction.V7.Envelope`.
@@ -22,4 +23,8 @@ remainder. Neither operation constructs a digest or decides Mainnet acceptance.
 `Zcash.Experimental.NU8.Zip219.run` consumes a supplied deployment, parent cut,
 Sapling balance and ordered cursor manifest. Its per-transaction component
 decisions and checked public transition do not select a complete NU8 policy.
+
+`Fees.declare7` reads a declaration only. `Fees.submit` checks the ordered
+accounting slice and returns the original parent alongside a conditional
+proposal or an error. Neither function authorizes a transaction or a block.
 -/

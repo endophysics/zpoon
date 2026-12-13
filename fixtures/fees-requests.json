@@ -1,0 +1,973 @@
+{
+  "schema": 1,
+  "requests": [
+    {
+      "id": "omitted-zero",
+      "family": "zero-sign",
+      "hash": "6e1919248a91e789d59525d8ae9eb88d18cad36bad741e6ee1cf85370fc66237",
+      "expectedHash": "ec6597d292a9959b931ca251757f2d93e48750f79e5d6adf7603d8bb38cf0dfc"
+    },
+    {
+      "id": "ordinary-fee",
+      "family": "zero-sign",
+      "hash": "5a2374cbc627683b85bc112edd2e84f2ad4ada56bbd9b1a16a3019ad0b12cf5c",
+      "expectedHash": "0fbb832186369cb92437164ac83b6c386ada6c1b09361f339aaa8872cd17630c"
+    },
+    {
+      "id": "ordinary-positive-fee",
+      "family": "zero-sign",
+      "hash": "273dd9a27584b31835e8b7ef6c9ff3929012a823007a6a160e4c57298bd0b550",
+      "expectedHash": "6ad300aab359765c250037cda2b0b30f464ab78871a40b64ec5393f625d59b8f"
+    },
+    {
+      "id": "ordinary-positive-removal",
+      "family": "zero-sign",
+      "hash": "e674823ae46cdde67f98118a51880b2563c1b57fb1a17f3d69ec8c8e3de72168",
+      "expectedHash": "a5a73bb877444e36fa921daac785212fc7d943704eb95a2d678445828e3506d8"
+    },
+    {
+      "id": "coinbase-omitted-delta",
+      "family": "coinbase-identity",
+      "hash": "ff4490ba2b1b76937c9ecc0a076e47948c84ad29584794480655c7b5fbc8c502",
+      "expectedHash": "876affd4c4958108f4144c61f80090596572492fa0e3e3961c12827af0f40ff6"
+    },
+    {
+      "id": "coinbase-negative-fee",
+      "family": "zero-sign",
+      "hash": "85834b51f3ebeb96ccd3403e31a3723a8ef19bdde5729a83e6acd476780a8a56",
+      "expectedHash": "6ad300aab359765c250037cda2b0b30f464ab78871a40b64ec5393f625d59b8f"
+    },
+    {
+      "id": "coinbase-positive-removal",
+      "family": "zero-sign",
+      "hash": "6b57cbc44846d5ae1edd9f887480c447d4554caace80bee5c578342709e9d7ba",
+      "expectedHash": "a5a73bb877444e36fa921daac785212fc7d943704eb95a2d678445828e3506d8"
+    },
+    {
+      "id": "delta-only-coinbase",
+      "family": "coinbase-identity",
+      "hash": "25530ae72ba09be051df8ff99f89e90bd679bc6f3456a1b0a56d141e1170ffd9",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "coinbase-empty-auth",
+      "family": "permissions",
+      "hash": "e7382a23724b98e2d80ed31e3c5227fd3915b0ee579cfcda2c2a3ffa29300b68",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "coinbase-fee-limit",
+      "family": "amount",
+      "hash": "f8c7e4073be781b2aa4cf46647264657235fa175ad36a30a2271460b59b6cd74",
+      "expectedHash": "ddfdf4560a51ec86dece35d8c59e22808c7c69eb80fc1396d9acda1fc48a62c5"
+    },
+    {
+      "id": "coinbase-fee-excess",
+      "family": "amount",
+      "hash": "f7659415fb4bed4f78cc1a47f38d020a763d342f5dea9fa7128965659d97385d",
+      "expectedHash": "6ad300aab359765c250037cda2b0b30f464ab78871a40b64ec5393f625d59b8f"
+    },
+    {
+      "id": "physical-zero",
+      "family": "framing",
+      "hash": "1bf6b501c1bc77a6bb50dcbad6cc955a6c23adc312e02320b2cd445d29e0b042",
+      "expectedHash": "72f295ead5905fe9826040ff9ad193a2c9a0e2e451eddc1f2d15f5809cf8a2ef"
+    },
+    {
+      "id": "duplicate-map",
+      "family": "framing",
+      "hash": "54605a92886a6cbbfd3796fce27d5a5da2a243fc18423e911a2a38e54d7ae870",
+      "expectedHash": "72f295ead5905fe9826040ff9ad193a2c9a0e2e451eddc1f2d15f5809cf8a2ef"
+    },
+    {
+      "id": "descending-map",
+      "family": "framing",
+      "hash": "927849bf098d556dbc9d70d8646a39c7d3723159d5f7f8a19fef97daafa113f0",
+      "expectedHash": "72f295ead5905fe9826040ff9ad193a2c9a0e2e451eddc1f2d15f5809cf8a2ef"
+    },
+    {
+      "id": "variant-mismatch",
+      "family": "framing",
+      "hash": "31b1ab0f2971e3b6f12f344a91ad4380259b80b673bd00302273198d829ff399",
+      "expectedHash": "72f295ead5905fe9826040ff9ad193a2c9a0e2e451eddc1f2d15f5809cf8a2ef"
+    },
+    {
+      "id": "nonminimal-count",
+      "family": "framing",
+      "hash": "fa9b18e2aa5f598449f4cc9829685165b0a45c21a58dfadb94a4497051aa338c",
+      "expectedHash": "72f295ead5905fe9826040ff9ad193a2c9a0e2e451eddc1f2d15f5809cf8a2ef"
+    },
+    {
+      "id": "fee-empty-effect",
+      "family": "permissions",
+      "hash": "4a97bf50e762f1d8e5b00842201a0ef1a5978ed39f8101fe6377341dc1499ebd",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "fee-empty-auth",
+      "family": "permissions",
+      "hash": "bde1e89f4030b5c0e56bc895512b7d9eb4325ae3b6c11779290e88e00ccfaaf0",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "removal-empty-effect",
+      "family": "permissions",
+      "hash": "3d8f3542b5561d0a3e1ca03443a9d948f425e86e9e132fbdcb725b9a1680ae9e",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "removal-empty-auth",
+      "family": "permissions",
+      "hash": "d8968e10f6f48fa3f317a1226c44f2aa6327bb3a82c64c1a53dceb4b1865e7ef",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "full-width-alias",
+      "family": "permissions",
+      "hash": "7ce5a992e51b396e95a4b30ad19398bb209fc8f307bdc1ca193aa334499a4b38",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "unknown-balanced",
+      "family": "permissions",
+      "hash": "9e5d34d76554be29fab9aacccaa7c5136303fce556bcb9c355b4ae38ccb1d68c",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "missing-shielded-effect",
+      "family": "permissions",
+      "hash": "ddb22fc7cb5e06ce0baf38774b301e0868e281e0eb85f5014090998b8c21346c",
+      "expectedHash": "98d2d21443f8e84fb1e2b403517cf89d297ae0baeb48a668fefad04e00115205"
+    },
+    {
+      "id": "unbalanced-positive",
+      "family": "balance",
+      "hash": "0b0c9c5843a8fe3c0e43f34f571ba6a1568050feb32e4fac8432af503ac1b62c",
+      "expectedHash": "47bd96028efda5b3df5f4cb2740dcfa228993dab9f112b419137bbd6796dfaec"
+    },
+    {
+      "id": "unbalanced-negative",
+      "family": "balance",
+      "hash": "390a118e56a29ce2e395207923c65f299b6bece59cc3cb72cbef06c69412a83c",
+      "expectedHash": "47bd96028efda5b3df5f4cb2740dcfa228993dab9f112b419137bbd6796dfaec"
+    },
+    {
+      "id": "fee-limit",
+      "family": "amount",
+      "hash": "68c73942a73d0dcd671e29fc44c6de4f5e0d414d75e3e3870ae8ffc1329fa390",
+      "expectedHash": "6b72e8692e31cb905a6a2f1887827ce6c1de4a25b12a3f61ef10dbd30bd0e429"
+    },
+    {
+      "id": "removal-limit",
+      "family": "amount",
+      "hash": "f405bd423ed90075d258cb6bd8bf0090760c834555dfcaf753417a9712a03176",
+      "expectedHash": "e00d42c5b0980c2d61bb5778a971bddce6ba4a6488ede2fe8bb0892be253710f"
+    },
+    {
+      "id": "fee-excess",
+      "family": "amount",
+      "hash": "3d7ce18d8f48b3c0d02c9d12270696d9a48eef63f781ddaeb7f4efc0c549e9b8",
+      "expectedHash": "6ad300aab359765c250037cda2b0b30f464ab78871a40b64ec5393f625d59b8f"
+    },
+    {
+      "id": "removal-excess",
+      "family": "amount",
+      "hash": "7d34b7ca85497a64b54b71a927f777754c37f322a64ed2b5004a61adc61202f4",
+      "expectedHash": "a5a73bb877444e36fa921daac785212fc7d943704eb95a2d678445828e3506d8"
+    },
+    {
+      "id": "fee-int64-min",
+      "family": "amount",
+      "hash": "44e9cc45309c1d0bd13c593aa787cd105d3b27273ac5d3a2a30a0d6ec341a265",
+      "expectedHash": "6ad300aab359765c250037cda2b0b30f464ab78871a40b64ec5393f625d59b8f"
+    },
+    {
+      "id": "removal-int64-min",
+      "family": "amount",
+      "hash": "b99e4d8637a3cfd82be987baf455efe7601e8342d7a8234b480198ab9ac9a450",
+      "expectedHash": "a5a73bb877444e36fa921daac785212fc7d943704eb95a2d678445828e3506d8"
+    },
+    {
+      "id": "map-prefix-over-money",
+      "family": "balance",
+      "hash": "e72efce0af32dfd459296948b34940e01b851d7e860c79c056eb40ffa7d911c1",
+      "expectedHash": "18ffe4290e08933cdffbfae614a6d79154219374e12b20995372d93b74031547"
+    },
+    {
+      "id": "generated-0",
+      "family": "generated",
+      "hash": "0c57a86ce863606e7ce6243310253c299398bb7dd9990cf035ffd87dfdb6c156",
+      "expectedHash": "ed4ebba23631502ba9c566ddd215509a2c657a14e022d612a1d453a329d427d5"
+    },
+    {
+      "id": "generated-1",
+      "family": "generated",
+      "hash": "4fb661e1be88939359962090756818b85cadba6534874a34b5ba1497a834bb4c",
+      "expectedHash": "1d9855a2f783d21ceed5bedd97b52c19ca409b6ad38e37f1053c6bc2d525ed62"
+    },
+    {
+      "id": "generated-2",
+      "family": "generated",
+      "hash": "b8a2013d0072a7095d0e54950da76c6bc99691273c33d65bdb5a2339f41b14e9",
+      "expectedHash": "64aba12cebfe50a1e5313a625991d199d225d06da7c9b95227e0513bfc9d055f"
+    },
+    {
+      "id": "generated-3",
+      "family": "generated",
+      "hash": "dd47eb060942e19ea6038760adb4a48bff5bbeae8676b72fe307871061860f9b",
+      "expectedHash": "f214be00dded5eecdb6bc2d64ed463738bb2befe9d71e675cc461fa5ec0afb69"
+    },
+    {
+      "id": "generated-4",
+      "family": "generated",
+      "hash": "094fc7aa317bcc80f4d1ec525ae2741645590dd917560150a7b89b1f9ad1e063",
+      "expectedHash": "2909d7213dbf2779e6054f08dbad724f1436b24d3a1be9e756dc52f116ba340a"
+    },
+    {
+      "id": "generated-5",
+      "family": "generated",
+      "hash": "f7f2b50f3c7baffd7fe9c3f59a30f8585909a83fe76fcfb1a915e0452bd65b6f",
+      "expectedHash": "bfe1b72f590c4ac123e269eca39952e1f7a1f98cdc1af669936928f4d979d96c"
+    },
+    {
+      "id": "generated-6",
+      "family": "generated",
+      "hash": "cefda8b5f7ad262ab45e091f259fd70ddb3bf9350264f8dca2c7114921830462",
+      "expectedHash": "59bab8a0cacc4f18f13da671095fb23494f13e99e303583f0b87308e3fdba1ca"
+    },
+    {
+      "id": "generated-7",
+      "family": "generated",
+      "hash": "0c4f34969f913d57a9621fafe8a9d734b94ffab31db7753c8bcee3bb088f329c",
+      "expectedHash": "cb648f8f0dd9a027c3751c15fde8e21ecbf94247a4a659d5153ef304f551a268"
+    },
+    {
+      "id": "generated-8",
+      "family": "generated",
+      "hash": "60b6f82f00eaccbe97054fc5c7162d5ccf9321c95a46ab6d81b63e078fe0d99d",
+      "expectedHash": "04bf2ab87d5539565b85f519663bd7e2f461b36491f05c1388148c3ecf6d6209"
+    },
+    {
+      "id": "generated-9",
+      "family": "generated",
+      "hash": "bb8b44bbb51f9c1411adc7d9eb417f8d7835bdf51ee67e034212c6aba7cf4410",
+      "expectedHash": "c2bb384629d41b34a20e7e1d42d9ac870d0c671f155dc58947e2007c23ad7d50"
+    },
+    {
+      "id": "generated-10",
+      "family": "generated",
+      "hash": "7e534b63c56a2d93a0d34071a818d49aecb2aed4ff718fdd363da144d2b03f1d",
+      "expectedHash": "75c320e599f7756e1cdbe2fbc76800e32aef4e8643b56a6ee37b636018d076ce"
+    },
+    {
+      "id": "generated-11",
+      "family": "generated",
+      "hash": "2c11c18d04c6f1fc761b62b8b3d88d5f45e3de119d90871d1c6ead2db7c525b9",
+      "expectedHash": "083bed38b55bd2419095ee7e9791fbd005357136542c1d0195d5a1b14633a8f0"
+    },
+    {
+      "id": "bound-witness-a",
+      "family": "witness-byte",
+      "hash": "2780ee3f6de27b468481399ce9d692d3e42f731b4b3715788d6fec4c0c5ca4b2",
+      "expectedHash": "bee8deb0dac7668c4bee4dbb8b9607e639e56dc3e97ed2f824dec7c153bde25a"
+    },
+    {
+      "id": "bound-empty",
+      "family": "shape",
+      "hash": "950295f8dcd474405449d154fcdedbc0817722f69aba396b9690b175e14c42da",
+      "expectedHash": "ee433a694b0873156b3e070fcc7e754b6ac1770029cf3d4c2ce62b6db77bac5a"
+    },
+    {
+      "id": "bound-ordinal",
+      "family": "occurrence",
+      "hash": "e536a71bc29fe83ff64c0c601f7e64f92537cb7f44feb6b9c7a18d1eed7d4317",
+      "expectedHash": "dfc9742b968fddcd585689c156b41dea30528fcd8a3cf833cee4bd1c933c4ede"
+    },
+    {
+      "id": "bound-coinbase-nonfirst",
+      "family": "shape",
+      "hash": "0dbaf2dad31790789d49b930c4a44f3b57515020e5f6df3422b84c2da5a55f9c",
+      "expectedHash": "ee433a694b0873156b3e070fcc7e754b6ac1770029cf3d4c2ce62b6db77bac5a"
+    },
+    {
+      "id": "bound-missing-coinbase",
+      "family": "shape",
+      "hash": "7ffebdb1e401e7a4f8a65a594bfac3959b69a876f71dac794bc9e65e537e60d4",
+      "expectedHash": "ee433a694b0873156b3e070fcc7e754b6ac1770029cf3d4c2ce62b6db77bac5a"
+    },
+    {
+      "id": "bound-multiple-coinbase",
+      "family": "shape",
+      "hash": "621b421f8ed340eb8f191e0f7fdd26371c25e9ea231a7df17b9898e0359931fe",
+      "expectedHash": "ee433a694b0873156b3e070fcc7e754b6ac1770029cf3d4c2ce62b6db77bac5a"
+    },
+    {
+      "id": "bound-opposite-imbalances",
+      "family": "balance",
+      "hash": "f4fe6c0d10ead2e3cf1f296371979e95a53954001d13137382c064e14f546e75",
+      "expectedHash": "47bd96028efda5b3df5f4cb2740dcfa228993dab9f112b419137bbd6796dfaec"
+    },
+    {
+      "id": "transport-reserve",
+      "family": "transport",
+      "hash": "cf987f13bb6caefc1277e22e2c64ed2f3d133403d4702802bf8ffdfb076bd945",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-amount",
+      "family": "transport",
+      "hash": "fdf0cf6b93182c1ee9e49b63e4238215d85bb4dd2913e967df35b2747907ae30",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-ordinal",
+      "family": "transport",
+      "hash": "9dee730db015cc826dec77c43421fe6aa20836ba2553bcadbf97f9e436b3e850",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-cut",
+      "family": "transport",
+      "hash": "38706bbb608892da9227f7ca872d2b663af2f015a2c273d911f6cf268bb42af8",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-extra",
+      "family": "transport",
+      "hash": "047596b94c243a88dbd3b24a43958ec2094c625381159b05419825b840163f97",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-wide-id",
+      "family": "transport",
+      "hash": "d86bda2709d5fc957251a6261f28ee5c18af00e94135fc72f882039e0fd3294e",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "bound-overflow-height",
+      "family": "context",
+      "hash": "a0d5f9086037d826f31b61a31097a449d328eea51e082921ab799fd4699c6ac9",
+      "expectedHash": "9e56bc19f41f8628d155c4520c7738b69458f740378d20f5fb1ff69e9f5427a8"
+    },
+    {
+      "id": "bound-inactive-before",
+      "family": "context",
+      "hash": "75bf240377645e0377bc026b1229b8be739c4830bee884957e8c85fed10149e0",
+      "expectedHash": "5f72eb6ae5b9fa461d4ef58ffdd77a125467fa7a9c42c168e237b9d492c2a27b"
+    },
+    {
+      "id": "bound-max-subsidy",
+      "family": "context",
+      "hash": "69fbe8b1e3ccb986fa7269c954edffbd184619c9f86b8a214be1df32b2379524",
+      "expectedHash": "516fb4317a30feec18c84dff37897dce8ed176547924cb3c60b1ad407fb1c1bd"
+    },
+    {
+      "id": "bound-negative-parent",
+      "family": "reserve",
+      "hash": "c715e6914a02d119b55582ba88dbdee32f93bf343df95108854caf2022e9eb75",
+      "expectedHash": "e16c8e78cb0149b500de01a6ca47f549dfd24a72c02ece6a62c3f607204a6fdc"
+    },
+    {
+      "id": "bound-omitted-occurrence",
+      "family": "occurrence",
+      "hash": "b09644d916464307b2436d0853e55504ced184be2dcf188faf2aa11e7753289b",
+      "expectedHash": "dfc9742b968fddcd585689c156b41dea30528fcd8a3cf833cee4bd1c933c4ede"
+    },
+    {
+      "id": "bound-duplicate-ordinal",
+      "family": "occurrence",
+      "hash": "c209b08c0eb2858c129ff900ec5b15d1450506340edc39f66697337913e48a09",
+      "expectedHash": "dfc9742b968fddcd585689c156b41dea30528fcd8a3cf833cee4bd1c933c4ede"
+    },
+    {
+      "id": "bound-v7-previous",
+      "family": "occurrence",
+      "hash": "b4a7fbf1105793398cf492f502b69e168e57d02748eeaba6e8577122ec1e15b7",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "bound-stale-parent",
+      "family": "context",
+      "hash": "3989240d3cf55b8da699c7c966d7e5dc750b4c729bd3d6edfb3220ad9f1476f9",
+      "expectedHash": "bd7b0197a0b9be098c22bd46e7dbd8d03c12dcbdf6d7483846d7d96398d33c08"
+    },
+    {
+      "id": "bound-missing-funding",
+      "family": "context",
+      "hash": "27876ee9cb60f47314b44de80c10624010a0594e5a68a984d6155c0981159a4b",
+      "expectedHash": "bd7b0197a0b9be098c22bd46e7dbd8d03c12dcbdf6d7483846d7d96398d33c08"
+    },
+    {
+      "id": "bound-wrong-profile",
+      "family": "context",
+      "hash": "a895de90cad927ddaf2d7a02248fce522333140b1042c0ace5f04aa5f8853382",
+      "expectedHash": "bd7b0197a0b9be098c22bd46e7dbd8d03c12dcbdf6d7483846d7d96398d33c08"
+    },
+    {
+      "id": "bound-wrong-height",
+      "family": "context",
+      "hash": "05ca3214382c7db11c3dfa7153ade9415244fd66fa8adc1e4faf59bce3345e7e",
+      "expectedHash": "9e56bc19f41f8628d155c4520c7738b69458f740378d20f5fb1ff69e9f5427a8"
+    },
+    {
+      "id": "bound-wrong-subsidy",
+      "family": "funding",
+      "hash": "c9c4054bc04c210bcb4f8d78c93f055ad0019849719dccf881816ad0790094f5",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "bound-same-total-deposits",
+      "family": "funding",
+      "hash": "ca5d443161b5e2fe828a2af42a7ea7d5a12872b610073b71432c18eafca46df2",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "bound-wrong-collection",
+      "family": "collection",
+      "hash": "39deeacec36fac648119edaa691c30d7aa567282cac6048a46c396b485801f9d",
+      "expectedHash": "90f2aecd10b40da204bd8d53929ad8d6995d09912be1075ca96da4d0fdbcd067"
+    },
+    {
+      "id": "bound-double-mandatory",
+      "family": "coinbase",
+      "hash": "6d76e00ef3cbbc2b6ea3097cdeb3952f8a8ff458b2e35905248f9ff9b4da9e4c",
+      "expectedHash": "b10a2345a5fe84f6a5bfa0c798f494bebf3ca5a1e5b0667ad3aa4487e50c56fa"
+    },
+    {
+      "id": "bound-double-voluntary",
+      "family": "coinbase",
+      "hash": "5b912d1cba707b0207532bb35d642b2adc10ed4cc24f84f082c2ec6bbaa25a37",
+      "expectedHash": "b10a2345a5fe84f6a5bfa0c798f494bebf3ca5a1e5b0667ad3aa4487e50c56fa"
+    },
+    {
+      "id": "bound-wrong-cb-subsidy",
+      "family": "funding",
+      "hash": "ade57877099c32735364d30e55c680c2b37ad97cc0246c5bf94261f7860184ed",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "bound-invalid-cb-payload",
+      "family": "coinbase",
+      "hash": "6e811beeaa5cacfe0dc7b41613061ffbbeedc5e43ef4c5d4b8dd967f8aaaa2f9",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "bound-wrong-cb-height",
+      "family": "funding",
+      "hash": "08656682237ce963f97b88e9e05b5757aaaade87780db0dcbe99c303e86d82d6",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "bound-transparent-unresolved",
+      "family": "scope",
+      "hash": "244bae737043315caeeee1f36365290e3ff72f8c64e0aee05b7bc293a46b44da",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
+      "id": "bound-excess-reserve",
+      "family": "reserve",
+      "hash": "ae695be0988f2f550d4bad0bd0e222a8599322122dfee27e617f0deb1d716b61",
+      "expectedHash": "e16c8e78cb0149b500de01a6ca47f549dfd24a72c02ece6a62c3f607204a6fdc"
+    },
+    {
+      "id": "bound-invalid-pool",
+      "family": "pools",
+      "hash": "2ae82e92686d2fd877a39f83dc914c415385e36e6a665640e6eca3f2765436f3",
+      "expectedHash": "93c0711ac9204dceb2e94bde729940b0f15c3060ac46c8bdeaa21308b8be2de7"
+    },
+    {
+      "id": "bound-pool-individual-over",
+      "family": "pools",
+      "hash": "fa19d818c5234c249fb657046cbbbd059819a01f6e6e71aa5c1129387d967660",
+      "expectedHash": "93c0711ac9204dceb2e94bde729940b0f15c3060ac46c8bdeaa21308b8be2de7"
+    },
+    {
+      "id": "bound-pool-total-over",
+      "family": "pools",
+      "hash": "40a4d5137105bc976b494dfc67598b7b0703ebfefdd24393a474c11f8e17a1b7",
+      "expectedHash": "93c0711ac9204dceb2e94bde729940b0f15c3060ac46c8bdeaa21308b8be2de7"
+    },
+    {
+      "id": "bound-invalid-deployment",
+      "family": "context",
+      "hash": "0b62b79fcc102ec91eead698a6accfa124af238749735589feb2407b457f8de4",
+      "expectedHash": "516fb4317a30feec18c84dff37897dce8ed176547924cb3c60b1ad407fb1c1bd"
+    },
+    {
+      "id": "bound-inactive",
+      "family": "context",
+      "hash": "9fa85296b59cb4a2a0a69c4cdab557d98b06c225b43f496378ab0c525f910acf",
+      "expectedHash": "5f72eb6ae5b9fa461d4ef58ffdd77a125467fa7a9c42c168e237b9d492c2a27b"
+    },
+    {
+      "id": "bound-unresolved-mechanism",
+      "family": "context",
+      "hash": "6a65efbadebe38e0ba6d24c459b8f85827a8855eca19d95c9b107e21f2e1eec9",
+      "expectedHash": "bd7b0197a0b9be098c22bd46e7dbd8d03c12dcbdf6d7483846d7d96398d33c08"
+    },
+    {
+      "id": "bound-direction-output",
+      "family": "direction",
+      "hash": "1dc29dc62b161500500d4ccedfcefb7fead9c030ed78e86236cd1cb0400667de",
+      "expectedHash": "2a952ad57468554d35db4728fb33bc46c757754b3c0f9021d07ba2c0585bd4be"
+    },
+    {
+      "id": "bound-direction-input",
+      "family": "direction",
+      "hash": "90564786ef98f3e7e78f03cb7e928da809edc98da67fbc23ebcd15f8b1165080",
+      "expectedHash": "2a952ad57468554d35db4728fb33bc46c757754b3c0f9021d07ba2c0585bd4be"
+    },
+    {
+      "id": "bound-reserve-one-over",
+      "family": "reserve",
+      "hash": "ed748033906291436ff9b4d3f14cd5905ff0fc9b3d5b75a56168a1abea929981",
+      "expectedHash": "e16c8e78cb0149b500de01a6ca47f549dfd24a72c02ece6a62c3f607204a6fdc"
+    },
+    {
+      "id": "bound-reordered-occurrences",
+      "family": "occurrence",
+      "hash": "657e05263ae479680e68c499780c75a2ed401e3ace9eee80a30bd020d493ecc5",
+      "expectedHash": "b7c6c50c4d1d043dad86396c8ee92ca6ca119aaaf4adf7a3b368ee5569b51677"
+    },
+    {
+      "id": "bound-reserve-exact",
+      "family": "reserve",
+      "hash": "e7ab4f2de0b447e18f5fb12fa0891ad91e4591875641994f57681d21ce440d0a",
+      "expectedHash": "accca8154358ddfa086c78fcbde0938554a8716a8b3d6e11d84b42febeea5ee8"
+    },
+    {
+      "id": "cb-data-94",
+      "family": "coinbase-tail",
+      "hash": "a55d1dbffa14cfd1b9ab0a7a945f90da5dde014f77da8dd89ab3d7ece731d164",
+      "expectedHash": "f0e903c60d8fbf3d6f5fe6fcd22f3fe19adcb1ad32e9f7c8faded80956c7543c"
+    },
+    {
+      "id": "cb-poll-absent",
+      "family": "coinbase-tail",
+      "hash": "2780ee3f6de27b468481399ce9d692d3e42f731b4b3715788d6fec4c0c5ca4b2",
+      "expectedHash": "bee8deb0dac7668c4bee4dbb8b9607e639e56dc3e97ed2f824dec7c153bde25a"
+    },
+    {
+      "id": "cb-poll-present",
+      "family": "coinbase-tail",
+      "hash": "ca46555441dd9ad5a03831e396ce8b8986dfc0b01ab63662543afea7c0c4c0bc",
+      "expectedHash": "2a10bbd3d55f46a364e503ce5835d3d0da39948afb1fcfa3e213edf1eae2733f"
+    },
+    {
+      "id": "cb-data-95",
+      "family": "coinbase-payload",
+      "hash": "49b7ef84501a7383755740845982c5092a62d48d4adef757d85776de125fdfdd",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-poll-missing",
+      "family": "coinbase-payload",
+      "hash": "1817a089e1abc2f95a992915ef56de49dae732992a9d50d43427d107351b3b6f",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-poll-unexpected",
+      "family": "coinbase-payload",
+      "hash": "75bca0bf19114bdd9cc9890a6f2e5c965725db4e84bea9bf58187fda2499ebf9",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-signals-duplicate",
+      "family": "coinbase-payload",
+      "hash": "6f7cb5187a2c1fd722bfaa4e269f73efdd2efd0aeffc3e493eb0c8ba263d5aec",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-signals-descending",
+      "family": "coinbase-payload",
+      "hash": "ddecbc1ac58910936bb9c15e8358a47bede528c311c78ee18ab9c1a60d105565",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposits-duplicate",
+      "family": "coinbase-payload",
+      "hash": "429c63b1a46c7e8e1f4d22952edaf12022d09f5a2de23388e286357a723ea9a3",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposits-descending",
+      "family": "coinbase-payload",
+      "hash": "baf8b3bae930e7806e9e148d5f4b66cbcc4b8943066fc8df78a456988cac7401",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposit-zero",
+      "family": "coinbase-payload",
+      "hash": "2797e65c2c1b76361f4ef275ec3d5d445fcfd14d7d45fc3a886b10101d0081dd",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposit-exceeds-subsidy",
+      "family": "coinbase-payload",
+      "hash": "55e3444f8f0b0c7f90b8795be10cc6c908c1fec6ff8370ade01d9602c2405daf",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposit-over-max",
+      "family": "coinbase-payload",
+      "hash": "e96af2e1f4c96641d4d562f09a2f7c97c6601ec21cd0b7b035584322e9a4718d",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposit-unassigned",
+      "family": "coinbase-payload",
+      "hash": "a17e8b780d4b022c59ad38a07679ef691627fd6356503e5432f2b9c5a6de446a",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-deposit-noncanonical-count",
+      "family": "coinbase-payload",
+      "hash": "dee232c41cf7ec0bd5685bf354a3528506743ad8d9c0333dbda863103162ab93",
+      "expectedHash": "ae41d3725f69816f70dec6698e2bb71ca59b9d0d8fcbb0286c48bd64afecf40f"
+    },
+    {
+      "id": "cb-assigned-lockbox-one",
+      "family": "coinbase-payload",
+      "hash": "d2db91a36a2b9baeb658cdceaf688c73bb9962f9fb70ad819e09822d4bb971ca",
+      "expectedHash": "a70e3e201ab7dc67154b43fd881acee663eb8daf14b9a83192f4399b6d53af08"
+    },
+    {
+      "id": "bound-zip219-negative",
+      "family": "zip219",
+      "hash": "f75e85b4c96c76287e0eff8b87ffcf094428f0daac05bbbd855133e6977548f4",
+      "expectedHash": "d3acc98b94ee16e5e502dc12979d387f52cba66a53e1ac04281c3ae67e08abec"
+    },
+    {
+      "id": "bound-zip219-coinbase-output",
+      "family": "zip219",
+      "hash": "a80c0523a1fe00da4215bbf6c688e3eeb87aa4d2bd14742474c36158b34fb949",
+      "expectedHash": "d3acc98b94ee16e5e502dc12979d387f52cba66a53e1ac04281c3ae67e08abec"
+    },
+    {
+      "id": "bound-balanced-prefix-overgross",
+      "family": "gross",
+      "hash": "23317b63a606aee4f8c4e4434cc074be5a3d60b051a132b69d76ebfa7b7fbc1a",
+      "expectedHash": "44da5d84f8038097cf04d220aad6858079551cf539afda5cc39d5106dd6fcc45"
+    },
+    {
+      "id": "bound-transparent-balanced-bypass",
+      "family": "scope",
+      "hash": "f597741a58961ac9833a4ba669399a9413fdf89dec03951511ce333d8573ee4d",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
+      "id": "bound-witness-b",
+      "family": "witness-byte",
+      "hash": "58ab55a83743e9db3eb088d935b1662276303fb7507615e4ec9b2bb67a5addda",
+      "expectedHash": "42d64ebe6aa1c8fb5bf28bbcb1a7b9cfc98d9c8e89913ec686b4a7a519510ea2"
+    },
+    {
+      "id": "bound-legacy-mixed",
+      "family": "mixed-byte",
+      "hash": "f956649290d1342d823797ea6fed3e61cb1eb2a24e317f12fa98f86f73d6bf47",
+      "expectedHash": "88b47c9a80939f31ad6113a99bb29df942eacfb71c33e0a8fc9122ac99171be9"
+    },
+    {
+      "id": "bound-mixed-witness-a",
+      "family": "witness-byte",
+      "hash": "1635ff6315eff38ae11f5bb65f2b0bac90b322e1eed63248c1e9dea2209d21d3",
+      "expectedHash": "c8bca6b7a20d387084260072cb5ddf06393fe7bd8feb4444f2728460b9c467f5"
+    },
+    {
+      "id": "mixed-two-input-ordered",
+      "family": "mixed-occurrence",
+      "hash": "194ed8df1edaf76516516dda39b71c3b6f30a9459735001b03ba1b31e07775c0",
+      "expectedHash": "aa941e646c2c0ff115d8490da6d413a4294e49000f23c1e70fed6db9f48062ed"
+    },
+    {
+      "id": "mixed-two-input-swapped",
+      "family": "mixed-occurrence",
+      "hash": "dc557e842cfc8517d459802d857b77916ec6a80b19125c0be775ce14bb31a03b",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "transport-prev-index",
+      "family": "checked-stages",
+      "hash": "7354489e664673a736aed1e4520b19a21ae3c1582c055328e93822c19295526a",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "mixed-bad-operand",
+      "family": "checked-stages",
+      "hash": "df5715a631f9b91f3ef55dcf83ff86274e1d86eda3d6b5ca87df6cf9a07837c9",
+      "expectedHash": "001946ffb7844d5c72bbb50c6f0dc7d80091ef059159f94e1d8a7798c49e4c3c"
+    },
+    {
+      "id": "legacy-underclaim",
+      "family": "checked-stages",
+      "hash": "71d7d40fb0c7e8b58a8c55360adab913068d3152905ab5b4e343b9b74ade96aa",
+      "expectedHash": "f62b97b106e1edb405e6795cbe82b255cda7c52c67b48bac450821be328d862b"
+    },
+    {
+      "id": "legacy-overclaim",
+      "family": "checked-stages",
+      "hash": "3fed42cc2b01fbb6d075b42d657cb371e516fb820db46e8923076ef035d746a7",
+      "expectedHash": "f62b97b106e1edb405e6795cbe82b255cda7c52c67b48bac450821be328d862b"
+    },
+    {
+      "id": "bound-final-issued-over",
+      "family": "checked-stages",
+      "hash": "2029c18073ee98261f8a58fa61143c3c206774276b46e3125ea648015731914a",
+      "expectedHash": "93c0711ac9204dceb2e94bde729940b0f15c3060ac46c8bdeaa21308b8be2de7"
+    },
+    {
+      "id": "bound-prefix-over",
+      "family": "checked-stages",
+      "hash": "11e079f9157a5f1ad4908aa0fec65ff27734727af5c71e7378b867be78a0789b",
+      "expectedHash": "93c0711ac9204dceb2e94bde729940b0f15c3060ac46c8bdeaa21308b8be2de7"
+    },
+    {
+      "id": "bound-aggregate-over",
+      "family": "checked-stages",
+      "hash": "0688a0aaecffb0a79d585b967fa4059d1397d34da7fab4a000bef491f9f00427",
+      "expectedHash": "e16c8e78cb0149b500de01a6ca47f549dfd24a72c02ece6a62c3f607204a6fdc"
+    },
+    {
+      "id": "bound-subsidy-self-reference",
+      "family": "checked-stages",
+      "hash": "0dae0c02d4b67bc96cd3160d4213478c64632609bb4969397a5a1e818ed79d65",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "mixed-guarded-spans",
+      "family": "mixed-occurrence",
+      "hash": "4da88b2842ad15b1a43f70ce2025c7ee7860fcfc61af244736256b1a107a7317",
+      "expectedHash": "5690469d14517bff307eb743d89b5445936d55e46c604f159d0351dfd6975803"
+    },
+    {
+      "id": "same-size-same-fee",
+      "family": "occurrence",
+      "hash": "16df4faa4f8ce5bc3eea9d9d775cd962321f11cd3cf1e3788593eee09a5d5341",
+      "expectedHash": "264ab3eded58674d2241a5652798e810288854e06d6bbe806396ca5d024ad8ea"
+    },
+    {
+      "id": "bound-omitted-coinbase-delta",
+      "family": "coinbase-identity",
+      "hash": "163eac0d4f1b8b41cbad4ada81c0f54b5081dcfe0d3e6be660e12496ebe075da",
+      "expectedHash": "1f35a9b105b0b868cd016c935b993b2e17f57a313cf15bc07671ad76be28e99c"
+    },
+    {
+      "id": "bound-coinbase-removal-only",
+      "family": "voluntary-byte",
+      "hash": "700e1752a5bea34c8fdad01fea6feb4f720c97c2ce135cafe2eb5d8b6d038997",
+      "expectedHash": "e17a4e88f07bd3208beea49b0f4a164e200064f81c3ed8ec653db380a04c9b6b"
+    },
+    {
+      "id": "bound-ordinary-removal-only",
+      "family": "voluntary-byte",
+      "hash": "3df34d938b6f36bc41ef1adf6b3f14a44800e22afa3e5bd64703f009d6e865d4",
+      "expectedHash": "fb8a8933aad48e56ecfa40b65bd8060018e4b0770bf136973549987272897f76"
+    },
+    {
+      "id": "bound-round-0",
+      "family": "rounding-byte",
+      "hash": "bb72f8a68d85dc1982f82357465561ade9f507299fb122e830da8392a76829a8",
+      "expectedHash": "2b511c6e5a046ca9bc0b0959fe931921245a5350a1a927b87c96e7cc8924a679"
+    },
+    {
+      "id": "bound-round-1",
+      "family": "rounding-byte",
+      "hash": "30cce68676ed3a53fb35cd3c0dd370b67c1a2c62890cb81b49e6f487418f89f1",
+      "expectedHash": "ac9177d1dbd2e3e5b1d709c28f9a32ec1fdb5190b095b51f78ad947ee4bb8127"
+    },
+    {
+      "id": "bound-round-2",
+      "family": "rounding-byte",
+      "hash": "fdfd7f70910fcc49bb5cd96a0c05ca2a7739ef25103d7ea80e0fb19e5f672a28",
+      "expectedHash": "3b1082ae55da85f376f4690168b897a933442615ab7cbcb61745b164a64e1fc2"
+    },
+    {
+      "id": "bound-round-3",
+      "family": "rounding-byte",
+      "hash": "ccd93faafbfd7c607836060a9455d2dc1776a9ac2a0a441a14cb509a362ff66b",
+      "expectedHash": "216b2464ea6d908c2eee983a59a444807b18e61dad4f65eb1e2007ef118b5f24"
+    },
+    {
+      "id": "bound-round-4",
+      "family": "rounding-byte",
+      "hash": "6d04deb0adb18b88bebf4914604728f74d18fcfb35771187473c65ea50b6612c",
+      "expectedHash": "7d6b7b253dea77e6323a82dd73a1ff66bd4b75571bc61e8afb0a652d3a3d34e8"
+    },
+    {
+      "id": "bound-round-5",
+      "family": "rounding-byte",
+      "hash": "9c2c7014003efa68dd2c7266fdec9aeb07d5415c4ac1cd6aeed47815d0195dc6",
+      "expectedHash": "8f958edd29a737bdd7a28ed348518da3550487300399127b2a948e2c59ee08c3"
+    },
+    {
+      "id": "bound-round-6",
+      "family": "rounding-byte",
+      "hash": "8c011a277a8661af1abf85033edc28b6fb98e6d16e16e1fac2e0fd658fa62502",
+      "expectedHash": "7a14a89ac88bc49b2243d1a1988e3b7e73ec7b3864c7c634f86a04406ea63549"
+    },
+    {
+      "id": "bound-round-7",
+      "family": "rounding-byte",
+      "hash": "59d15731e7f755014051cd20b511e4a1d9d4d165bfec671a63e4d88dca4f34f3",
+      "expectedHash": "1b61ac56557637776fe798ff25ace12ade421e7ac63a06b1b2e2eea35ec96577"
+    },
+    {
+      "id": "bound-round-8",
+      "family": "rounding-byte",
+      "hash": "8d2041bcba50e3f12342c2e2d5d5d8ce13e626c6fcec3fd83dfe51d8a12dd582",
+      "expectedHash": "8b8fb6eaef8772a5198e30825f86cc35a05ecf0f3082c08d2ddbabf39a99547e"
+    },
+    {
+      "id": "bound-round-9",
+      "family": "rounding-byte",
+      "hash": "6ade3b0bf8eb7c21def9937aff165765c6d943bb931c271cd6041b39d8180065",
+      "expectedHash": "29eb8948e7f56a27c7c98d84f0dd13b4178d18f01cc2c75a0c607c02ddf3f2e2"
+    },
+    {
+      "id": "bound-reissue-599-parent-100",
+      "family": "reserve-timing-byte",
+      "hash": "c4c948b405cb24f8f11fd0269bfc3ae200457f40fa0fc75f79b6b4844bbded7a",
+      "expectedHash": "a2105d03d30e0f53d9d73c53110702933d2157e00e2e3d9ef8fd60997f521b42"
+    },
+    {
+      "id": "bound-reissue-600-parent-100",
+      "family": "reserve-timing-byte",
+      "hash": "4b7cd9abc4f9bcf07db23d5a006552048a39df5d9a5bb8ad961a6a192f607f1d",
+      "expectedHash": "f0367a0cc016f42a8d6d5ecdad98ca4ffeeb1653fdfad95b1891eb4694a4bdeb"
+    },
+    {
+      "id": "bound-reissue-601-parent-100",
+      "family": "reserve-timing-byte",
+      "hash": "48fbd151a2319c8ec304c6a383dd36827c69d77c97a247fe7ed21fb1aa702949",
+      "expectedHash": "3b7ad2bfa16e713e4b374baac75be6e02dbe7dcca5aa43e323b5cebc4631b8d0"
+    },
+    {
+      "id": "bound-reissue-600-parent-0",
+      "family": "reserve-timing-byte",
+      "hash": "1c3c7e1bd676fcfacf1ca11f558407d178bc6559a95a24e70c38d4ea9ba89cad",
+      "expectedHash": "7f7c9f20236df78b950d714e0369df45f796cbf7b92d141df16af37f607fb4d0"
+    },
+    {
+      "id": "bound-reissue-huge-current",
+      "family": "reserve-timing-byte",
+      "hash": "4d38af7c60831a39eb9bbeaf692a207192cb26abd0172b407ef83bdcff9c25c6",
+      "expectedHash": "c5688958c3737995b485124c4612eef2b9d80023477983adfba6d8b6c5f059dc"
+    },
+    {
+      "id": "bound-reissue-huge-next",
+      "family": "reserve-timing-byte",
+      "hash": "d2615a80c4e7f5bd85dd913df016794c98f1755955b43de14218aa0d28436fba",
+      "expectedHash": "9db42a70d81a7974808eb69bda73560b663acf71ecbcf4be7c4ba49d29c7b342"
+    },
+    {
+      "id": "mixed-previous-swap",
+      "family": "mixed-occurrence",
+      "hash": "be2258fb099fb06568f2f1c786306cb9db7d2096ae819efac968f0534f3688bf",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "mixed-previous-future",
+      "family": "mixed-occurrence",
+      "hash": "2c85d362a1ddf5754029eb251b7ba2f6275715843c8dd66d732ba82c057d63fb",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "mixed-previous-negative",
+      "family": "mixed-occurrence",
+      "hash": "e4a4930d57ce5894e490f3874ca2d8dbd40d37567a66f02a58839e52faa0dbd8",
+      "expectedHash": "001946ffb7844d5c72bbb50c6f0dc7d80091ef059159f94e1d8a7798c49e4c3c"
+    }
+  ],
+  "models": [
+    {
+      "id": "witness-a",
+      "family": "witness",
+      "hash": "c2b8e8b6e0683d985a6050c1952a2ac1ddd8e4aba2002ddcd2109f3ec07e9ef0",
+      "expectedHash": "de79f4e8feece9c9e5d915906fdb7772a08db4590f8a6dbec72a2051a7957246"
+    },
+    {
+      "id": "witness-b",
+      "family": "witness",
+      "hash": "78306ead8094671bea23f47d30662ff9362e2028012861e3919a9686f38d4d59",
+      "expectedHash": "2ec2deadc511cc19ea998ea93172a7127067bbd8be1541c0d528f2e84a2e25bd"
+    },
+    {
+      "id": "round-0",
+      "family": "rounding",
+      "hash": "d16014783e5dddbddabe96661bd277a06b196011f0bc22aff6c92b37bbe7437e",
+      "expectedHash": "c94fdcc023638bc8a2b483d7ca43cef921d11443c325c0d9123411475260a535"
+    },
+    {
+      "id": "round-1",
+      "family": "rounding",
+      "hash": "7e0690f8aab0e0e8b07a88081eae22a4fab72c3c7d92f275c2b24817e4f0ec1d",
+      "expectedHash": "634146f2dee4b976788fdda049643336e7d63add00febb1896b9bd5efc4ba0ad"
+    },
+    {
+      "id": "round-2",
+      "family": "rounding",
+      "hash": "d40c8c3613a9b063730511c36fdd618e890e50175b56a64c7f3846d3271184c6",
+      "expectedHash": "3f31c509e204c67fdb860ec4ecbe8022f65785d53547bf2df50ef50866feb089"
+    },
+    {
+      "id": "round-3",
+      "family": "rounding",
+      "hash": "d1db377376c017fff3c52ca10e08980a44c6aa4293304e8779dbd74ea0f93a09",
+      "expectedHash": "8c68484c794f584d4536f774fa4b5f5485100063e0d8014726d584b6b10fdd92"
+    },
+    {
+      "id": "round-4",
+      "family": "rounding",
+      "hash": "00616c320b9c457c196469a2a72c6066addcc054773f303f7dac6ab848276e8c",
+      "expectedHash": "0f74f8836e7931a3176c2ad4df389a90b3267b9295d328469dc1bac5c69eb44f"
+    },
+    {
+      "id": "round-5",
+      "family": "rounding",
+      "hash": "e1b11929915a5139fd3fa531976c8b59fa5837998267b38be86e953fc82e7bcd",
+      "expectedHash": "cc133b5e3e5ad34d282538ae399303925d5b7aca66013fc655f84e15e089d4b1"
+    },
+    {
+      "id": "round-6",
+      "family": "rounding",
+      "hash": "e3d516986087b10d6bd80645f2f03b2b3f814fec87bdd09f9932c3b3a196e7e6",
+      "expectedHash": "b67347302fe9344a4742473893d5c6c145ea71af9ceb96c72434c5c964a6c44f"
+    },
+    {
+      "id": "round-7",
+      "family": "rounding",
+      "hash": "976cb1d515770d549e3c76484ec0e20e04426201f44fa4c2ec77d97e60309a2c",
+      "expectedHash": "c6c1033a606a5c84ffbf0c058caf941d21d719b2de9991fba0e2e6a351ceec10"
+    },
+    {
+      "id": "round-8",
+      "family": "rounding",
+      "hash": "5afe4fcb3a22f4138c735db6d315ebdaa247f9cc972fc695419c098a60501e44",
+      "expectedHash": "521bbf3f895795541d3521d11f1109b525cf83b8ce86409b0a7ea64919e16dd6"
+    },
+    {
+      "id": "round-9",
+      "family": "rounding",
+      "hash": "0ed811af7218f3bdde43c964a720dd2b6ca2378db579038bb1ae516810c7dab8",
+      "expectedHash": "e00cb904ef81512dbc2f0206f6bacc74acfc98960fa1ad6abe08dbc371cba9a8"
+    },
+    {
+      "id": "aggregate-not-individual",
+      "family": "rounding",
+      "hash": "002537779e65b760f0f11e6543a4d7507e9a29eb996802fcad29c7a46f94c91d",
+      "expectedHash": "f49f2d126720f31bf704d7350b1b88e191cf0622428b98736728d087b2bbd973"
+    },
+    {
+      "id": "reserve-exact",
+      "family": "reserve",
+      "hash": "57db456a488d93492b2e8f5033685ed466ba8b858e61dd17184b2a3e48124919",
+      "expectedHash": "60176dfe8ec75f8e9b23f593e90c3b413f9c285ca0f1dd4a2a76c1cf88007533"
+    },
+    {
+      "id": "reserve-excess",
+      "family": "reserve",
+      "hash": "72516195b5dc4c091ca298e9b53888f65301e92894e1cfc7c73f78586405a5e8",
+      "expectedHash": "543ef1e094657f7da04d13a9b58b5a11c8c9284484054cdfa15f3f9b9e7b4a22"
+    }
+  ]
+}

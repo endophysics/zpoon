@@ -9,8 +9,8 @@ abbrev SaplingEntry := Shielded.Owned Shielded.Sapling.View
 def supportedSapling (v : Envelope.View) : Prop :=
   (v.join 2).variant = none ∨ (v.join 2).variant = some 0
 
-/-- The selected N1 pair is interpreted on this exact envelope, with no
-condition on the bodies of bundles unrelated to ZIP 219. -/
+/-- Interpret the selected Sapling effect and authorization data on this exact
+envelope, without constraining the bodies of bundles unrelated to ZIP 219. -/
 def ModernFields (v : Envelope.View) (s : Option SaplingEntry) (f : Facts) : Prop :=
   f.version = 7 ∧ f.branch = v.header.branch ∧ f.legacyInputs = none ∧
   (f.coinbase = true ↔ ∃ e ∈ v.effects, e.item.key.typeId = 1) ∧

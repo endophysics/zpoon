@@ -1,4 +1,4 @@
-"""Export or reconsume an N2 qualification; verification is read-only, not a build."""
+"""Export or verify a ZIP 219 qualification without rebuilding it."""
 import argparse
 import hashlib
 import io

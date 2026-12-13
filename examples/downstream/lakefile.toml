@@ -72,6 +72,9 @@ name = "V7Shielded"
 name = "Zip219"
 
 [[lean_lib]]
+name = "FeesNsm"
+
+[[lean_lib]]
 name = "SaplingInputs"
 
 [[lean_lib]]

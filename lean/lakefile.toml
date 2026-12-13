@@ -159,6 +159,10 @@ name = "zip219_probe"
 root = "Zcash.Runtime.Zip219Probe"
 
 [[lean_exe]]
+name = "fees_nsm_probe"
+root = "Zcash.Runtime.FeesProbe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

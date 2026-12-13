@@ -24,11 +24,15 @@ INNER = {
 }
 POLICY = {ZIP219 + 'decidePolicy_iff':
           (ZIP219 + 'decidePolicy', ZIP219 + 'Permitted')}
+FEES = 'Zcash.Experimental.NU8.Fees.'
+FEE_SIGN = {FEES + 'checkFee7_iff': (FEES + 'checkFee7', FEES + 'Fee7')}
 REQUIRED = {'baseline': OUTER, 'coupled-zero': OUTER,
             'shielded-baseline': INNER, 'shielded-coupled-orchard-cross': INNER,
             'shielded-coupled-proof-u16': INNER,
-            'zip219-baseline': POLICY, 'zip219-coupled-zero-output': POLICY}
-OMISSIONS = {'coupled-zero', 'shielded-coupled-orchard-cross', 'zip219-coupled-zero-output'}
+            'zip219-baseline': POLICY, 'zip219-coupled-zero-output': POLICY,
+            'fees-baseline': FEE_SIGN, 'fees-coupled-sign': FEE_SIGN}
+OMISSIONS = {'coupled-zero', 'shielded-coupled-orchard-cross', 'zip219-coupled-zero-output',
+             'fees-coupled-sign'}
 
 
 def require(ok, reason):

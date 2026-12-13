@@ -490,10 +490,11 @@ def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, An
 
 
 ZIP219_OWNER = "Zcash.Experimental.NU8.Zip219"
+MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees")
 
 
 def _experimental_owner(owner: Any) -> bool:
-    return owner == ZIP219_OWNER or str(owner).startswith("Zcash.Transaction.V7.")
+    return owner in MIXED_EXPERIMENTAL or str(owner).startswith("Zcash.Transaction.V7.")
 
 
 def _validate_upgrades(value: Any, where: str, upgrade_order: dict[str, int],
@@ -928,7 +929,7 @@ def _validate_operations(
         if formats is not None:
             domain = range(1, 7)
             if experimental:
-                domain = (5, 6, 7) if rules[rule_id]["owner"] == ZIP219_OWNER else (7,)
+                domain = (5, 6, 7) if rules[rule_id]["owner"] in MIXED_EXPERIMENTAL else (7,)
             _require(isinstance(formats, list) and all(type(format) is int and format in domain for format in formats)
                      and formats == sorted(set(formats)), f"operation {operation_id} has invalid transaction formats", errors)
         if "exclusion" in operation:
@@ -1244,8 +1245,9 @@ def _validate_model_links(
             _require(all(isinstance(family, str) and family for family in families), f"scenario {scenario_id} has malformed required family", errors)
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
         inventory = {"scenario:experimental-v7-envelope": "v7", "scenario:experimental-v7-shielded": "v7",
-                     "scenario:experimental-zip219": "zip219"}.get(scenario_id)
-        for key in ("v7", "zip219"):
+                     "scenario:experimental-zip219": "zip219",
+                     "scenario:experimental-fees": "fees"}.get(scenario_id)
+        for key in ("v7", "zip219", "fees"):
             if key != inventory:
                 _require(f"{key}_requests_sha256" not in scenario and f"{key}_mutations" not in scenario,
                          f"{scenario_id} cannot own {key.upper()} inventories", errors)

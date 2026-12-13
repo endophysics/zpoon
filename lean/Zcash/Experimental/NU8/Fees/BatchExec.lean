@@ -1,0 +1,121 @@
+import Zcash.Experimental.NU8.Fees.BatchSpec
+import Zcash.Experimental.NU8.Fees.LegacyExec
+import Zcash.Experimental.NU8.Fees.ModernExec
+import Zcash.Experimental.NU8.Fees.ReserveExec
+import Zcash.Experimental.NU8.Zip219.BatchExec
+import Zcash.Transaction.V7.Coinbase.Exec
+
+namespace Zcash.Experimental.NU8.Fees
+open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7
+open Zcash.Accounting.PoolEffects Zcash.Validation.Historical Zcash.Upgrades.Historical
+
+def enforce (condition : Prop) [Decidable condition] (reason : String) : Except String Unit :=
+  if condition then .ok () else .error reason
+
+def need (reason : String) : Option α → Except String α
+  | some a => .ok a
+  | none => .error reason
+
+def economic (m : Int) (v : Envelope.View) : Except String (Option Coinbase.View) :=
+  match (v.join 1).effect with
+  | none => .ok none
+  | some (_, l) => do
+    let b ← need "coinbasePayload" (Coinbase.decode m (Envelope.payloadCursor v l))
+    return some b
+
+def modernAt (c : Cursor) : Bool := (readLE 4 c).toOption.any (·.1 == 0x80000007)
+
+def readDetail (co : Consensus) (h : Nat) (x : Input) : Except String Detail := do
+  if modernAt x.source then
+    let v ← declare7 co.subsidy.maxMoney x.source
+    enforce x.previous.isEmpty "previous"
+    let p ← bind7 co.subsidy.maxMoney x.source v
+    let b ← economic co.subsidy.maxMoney v
+    return .modern v p b
+  else
+    let l ← legacy co h x.source x.previous
+    let _ ← need "zip219" (Zip219.inspectOne true x.source x.ordinal).accepted
+    return .old l
+
+def inspect (co : Consensus) (h i : Nat) (x : Input) : Except String Row := do
+  enforce (x.ordinal = i) "ordinal"
+  let d ← readDetail co h x
+  enforce (d.coinbase = decide (i = 0)) "shape"
+  enforce (moneyRange co (gross Flow.release d) && moneyRange co (gross Flow.deposit d)) "gross"
+  return ⟨x,d⟩
+
+def readRows (co : Consensus) (h i : Nat) (xs : List Input) : Except String (List Row) :=
+  (xs.zipIdx i).mapM fun (x,j) => inspect co h j x
+
+def prepare (co : Consensus) (h : Nat) (xs : List Input) : Except String Trace := do
+  let rows ← readRows co h 0 xs
+  match rows with
+  | [] => .error "shape"
+  | first :: ordinary => .ok ⟨first,ordinary⟩
+
+/-- This slice cannot settle a disbursement. Use the actual legacy reward owner,
+including its stage order and its independent exact-coinbase claim. -/
+def oldClaim (co : Consensus) (h : Nat) (parent fees value : Int) (f : Funding) (r : Reserve) : Bool :=
+  let rules := rewardsAt co h
+  rules.exactCoinbase && (scheduledLockboxDisbursements co h).isEmpty &&
+    match checkedCoinbaseClaimAndDelta rules co h value fees parent with
+    | none => false
+    | some reward =>
+      let d := reward.deferredNetChange
+      reward.claim && moneyRange co d && d ≤ r.subsidy &&
+        decide (f.deposits = (if d = 0 then [] else [(0,d)]))
+
+def entitlement (co : Consensus) (h : Nat) (parent fees : Int) (f : Funding) (r : Reserve) :
+    Detail → Except String Unit
+  | .old l => enforce (oldClaim co h parent fees l.flows.deltas.total f r) "legacyClaim"
+  | .modern _ _ none => .error "coinbasePayload"
+  | .modern v _ (some b) => do
+    enforce (b.height = h ∧ b.subsidy = r.subsidy ∧ b.deposits = f.deposits) "funding"
+    enforce (delta v 5 = fees) "collection"
+    enforce (delta v 1 = r.subsidy - f.total - r.base.feeContribution) "coinbaseDelta"
+    enforce (moneyRange co (r.subsidy + r.base.minerFees)) "claimRange"
+
+def poolsOk (co : Consensus) (b : Deltas) :=
+  moneyRange co b.transparent && moneyRange co b.sprout && moneyRange co b.sapling &&
+    moneyRange co b.orchard && moneyRange co b.ironwood
+
+def issuedOk (co : Consensus) (b : Balances) :=
+  poolsOk co b.physical && moneyRange co b.deferred && moneyRange co b.fdldf && moneyRange co b.issued
+
+def poolLoop (co : Consensus) : Deltas → List Row → Option Deltas
+  | b, [] => some b
+  | b, x :: xs =>
+    let next := b.add x.detail.physical
+    if poolsOk co next then poolLoop co next xs else none
+
+def settle (co : Consensus) (b : Balances) (f : Funding) (rs : List Row) : Option Balances := do
+  if !issuedOk co b then none else
+    let physical ← poolLoop co b.physical rs
+    let d := credit f.deposits 0
+    let other := credit f.deposits 1
+    let out : Balances := ⟨physical,b.deferred+d,b.fdldf+other⟩
+    if f.total = d + other ∧ issuedOk co out then some out else none
+
+def selectFunding (p : Profile) (k : Cut) (scope : Scope) : Except String Funding :=
+  match Zip219.resolve p k.candidate with
+  | .error .invalidDeployment => .error "invalidDeployment"
+  | .error .unresolvedCandidate => .error "unresolvedCandidate"
+  | .ok false => .error "inactive"
+  | .ok true => match scope with
+    | .unresolved => .error "context"
+    | .feesAndFields f => if Selected p k ∧ f.cut = k then .ok f else .error "context"
+
+def analyze (p : Profile) (base : Parent) (scope : Scope) (xs : List Input) : Except String Proposal := do
+  let f ← selectFunding p base.cut scope
+  let t ← prepare p.consensus base.cut.height xs
+  let r ← need "reserve" (reserve p.consensus base.cut.height base.reserve t.fees t.removals)
+  enforce (f.subsidy = r.subsidy) "funding"
+  entitlement p.consensus base.cut.height base.reserve t.fees f r t.first.detail
+  let after ← need "pools" (settle p.consensus base.balances f t.rows)
+  return ⟨base,f,t,r,after⟩
+
+/-- No install operation and no input slot for replaying a previously computed proposal. -/
+def submit (p : Profile) (base : Parent) (scope : Scope) (xs : List Input) :=
+  (base, analyze p base scope xs)
+
+end Zcash.Experimental.NU8.Fees
