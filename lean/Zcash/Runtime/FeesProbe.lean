@@ -1,4 +1,5 @@
 import Zcash.Experimental.NU8.Fees.BatchExec
+import Zcash.Runtime.FeesProfile
 import Zcash.Runtime.WireV7.Transport
 import Zcash.Runtime.Historical.Protocol
 
@@ -143,8 +144,7 @@ private def parse (base : Consensus) (j : Json) : Except String Json := do
   | "bound" =>
     exactFields j ["mode","context","reserve","balances","funding","transactions"]
     let k ← cut (← j.getObjVal? "context")
-    let p : Profile := ⟨"fees-research-overlay",
-      "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e",
+    let p : Profile := ⟨"fees-research-overlay", FeesProfile.baseSha256,
       {base with activations := {base.activations with nu8 := k.activation},
                  subsidy := {base.subsidy with maxSubsidy := k.maxSubsidy}},false⟩
     let b ← balances (← j.getObjVal? "balances")
@@ -158,10 +158,11 @@ def evaluate (base : Consensus) (j : Json) : Except String Json :=
   .ok ((parse base j).toOption.getD (Json.mkObj [("error",.str "transport")]))
 
 def run : IO Unit := do
-  let raw ← IO.FS.readFile "../profiles/configured-regtest-nu7.json"
+  let raw ← FeesProfile.load
   let decoded := Lean.Json.parse raw >>= (·.getObjVal? "consensus") >>=
     Zcash.Runtime.Historical.Protocol.decodeConsensus
   let .ok base := decoded | throw (IO.userError "invalid configured-regtest-nu7 base")
+  IO.eprintln s!"fees baseSha256={FeesProfile.baseSha256} boundOverrides=activation,maxSubsidy"
   runBatch (evaluate base)
 
 end Zcash.Runtime.FeesProbe

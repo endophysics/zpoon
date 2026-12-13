@@ -25,6 +25,8 @@ CALLS = {OWNER + '.' + n for n in (
     'submit', 'analyze', 'prepare', 'inspect', 'readDetail', 'economic', 'legacy', 'legacyBody',
     'declare7', 'checkFee7', 'checkRemoval7', 'bind7', 'entitlement', 'oldClaim', 'reserve',
     'checkBundleDirection7', 'Trace.fees', 'Trace.removals', 'settle', 'poolLoop')}
+CALLS.update(('Zcash.Runtime.FeesProfile.load', 'Zcash.Runtime.FeesProfile.baseSha256',
+              'IO.FS.readBinFile', 'Zcash.Runtime.Historical.Protocol.decodeConsensus'))
 CALLS.update((COINBASE + '.decode', 'Zcash.Transaction.V7.Envelope.decodeExact',
               'Zcash.Transaction.V7.Shielded.decodeWithBudget', 'Zcash.Experimental.NU8.Zip219.resolve',
               'Zcash.Experimental.NU8.Zip219.inspectOne', 'Zcash.Accounting.Historical.checkedNsmTransition',

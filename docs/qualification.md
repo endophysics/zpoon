@@ -1221,9 +1221,24 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/fees" fees-nsm \
   --expected-contract-digest "$REVIEWED_CONTRACT" --zip219-output "$RUN/zip219"
 ```
 
-From `lean/`, `.lake/build/bin/fees_nsm_probe` accepts JSON lines (16 MiB
-per invocation). Reuse the gate's `fees-requests.jsonl`. At `mode=declared`
-supply one `source` with lowercase hex `bytes` and decimal `start` and
+From `lean/`, the compiled probe accepts JSON lines (16 MiB per invocation):
+
+```sh
+.lake/build/bin/fees_nsm_probe < "$RUN/fees/fees-requests.jsonl"
+```
+
+The build pins the embedded `profiles/configured-regtest-nu7.json` literal
+using Python's standard-library SHA-256. At launch the probe requires an
+exact byte match at `../profiles/configured-regtest-nu7.json` and decodes
+only the embedded copy. Drift stops the process before any request, not
+at a monetary rejection stage. Stderr identifies the base SHA-256 and the
+two permitted bound-mode overrides; stdout contains only response lines.
+The qualification gate independently checks the file hash and exercises
+a changed reissuance height, restoration and a stale label in both cuts.
+These are runtime checks, not consequences of the Lean theorems over a
+supplied consensus.
+
+At `mode=declared` supply one `source` with lowercase hex `bytes` and decimal `start` and
 `limit`. This checks V7 map fields only. `legacy` consumes a V5/V6 source,
 height and ordered `previous` outputs. `bound` consumes `context`, seven
 issued `balances` (transparent, Sprout, Sapling, Orchard, Ironwood, deferred,
@@ -1233,10 +1248,11 @@ the original wire-order `txid`, `index`, `value`, hex `script` and `created`
 height strictly before the candidate. This parent-only domain does not
 resolve same-block spends. Numeric transport is canonical decimal strings.
 
-The configured-regtest-NU7 research overlay carries its base SHA-256, source
-revision, explicit activation, maximum subsidy, supplied parent identifier,
-parent height and successor height. The expected funding cut repeats that
-identity and names `fees-and-fields-only`, derived subsidy and the complete
+The configured-regtest-NU7 research overlay carries its **base** SHA-256
+(`context.profile`), source revision, explicit `activation`, `maxSubsidy`,
+supplied parent identifier, parent height and successor height. The expected
+funding cut repeats that identity and names `fees-and-fields-only`, derived
+subsidy and the complete
 ordered lockbox map. A scaled maximum subsidy is a model parameter, never
 a network setting. See [amount authorities](nu8-source-inventory.md) and
 the [public consumer](../examples/downstream/FeesNsm.lean).

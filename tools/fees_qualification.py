@@ -10,7 +10,7 @@ import fees_history
 import fees_integrity as audit
 import fees_mutations as faults
 import integrity
-from observations import identity
+from observations import identity, sha256
 from v7_handoff import require
 import v7_integrity as kernel
 import v7_mutation_audit as proof
@@ -127,6 +127,77 @@ def retained(output, name, stage, requests):
     return zip219.read_rows(output / f'{name}.stdout.log')
 
 
+def profile_inputs(rows):
+    good = next(row for row in rows if row['id'] == 'bound-reissue-600-parent-100')
+    raw = (ROOT / zip219.preservation.PROFILE).read_bytes()
+    altered = raw.replace(b'"nsmReissuanceHeight": 600', b'"nsmReissuanceHeight": 601')
+    expected = json.loads(raw)
+    expected['consensus']['nu7']['nsmReissuanceHeight'] = 601
+    require(raw != altered and json.loads(altered) == expected and good['expected']['additional'] == '1',
+            'profile control must isolate the H600 reissuance boundary')
+    stale = deepcopy(good['request'])
+    stale['context']['profile'] = stale['funding']['cut']['profile'] = zip219.preservation.native.digest(altered)
+    return raw, altered, [good['request'], stale], [good['expected'], {'error': 'context'}]
+
+
+def launch_profiles(output, rows, cases, artifacts):
+    from qualification import run_process
+    raw, altered, requests, _ = profile_inputs(rows)
+    directory = output / 'profile-launch'
+    cwd = directory / 'lean'
+    cwd.mkdir(parents=True)
+    profile = directory / zip219.preservation.PROFILE
+    profile.parent.mkdir()
+    inputs = directory / 'requests.jsonl'
+    inputs.write_text(''.join(json.dumps(q) + '\n' for q in requests))
+    stages = []
+    for name, data in (('original', raw), ('altered', altered), ('restored', raw)):
+        profile.write_bytes(data)
+        before = sha256(profile)
+        run_process(cwd, output, 'fees-profile-' + name, [str(ROOT / PROBE)], cases,
+                    timeout=60, stdin=inputs, check=name != 'altered')
+        require(sha256(profile) == before, 'profile changed during launch')
+        cases[-1].update(cwd=str(cwd), profileSha256=before)
+        stages.append(cases[-1])
+        if name == 'altered':
+            profile.replace(directory / 'altered.json')
+    artifacts.extend((identity(profile), identity(directory / 'altered.json')))
+    return stages
+
+
+def verify_profiles(output, rows, stages):
+    raw, altered, requests, expected = profile_inputs(rows)
+    directory = output / 'profile-launch'
+    path = directory / zip219.preservation.PROFILE
+    changed = directory / 'altered.json'
+    inputs = directory / 'requests.jsonl'
+    require(path.read_bytes() == raw and changed.read_bytes() == altered and
+            compare(zip219.read_rows(inputs), requests), 'substituted profile control inputs')
+    pin = zip219.research_profile(path)['sha256']
+    try:
+        zip219.research_profile(changed)
+    except ValueError as exc:
+        require(str(exc) == 'wrong research base', 'unexpected profile check failure')
+    else:
+        raise ValueError('gate accepted changed research base')
+    for name, stage in zip(('original', 'altered', 'restored'), stages, strict=True):
+        label = 'fees-profile-' + name
+        out, err = (output / f'{label}.{stream}.log' for stream in ('stdout', 'stderr'))
+        drift = name == 'altered'
+        require(compare(stage, {
+            'label': label, 'command': [str(ROOT / PROBE)], 'cwd': str(directory / 'lean'),
+            'profileSha256': sha256(changed) if drift else pin, 'stdin': identity(inputs),
+            'stdout': identity(out), 'stderr': identity(err), 'exitCode': 1 if drift else 0,
+            'timeoutSeconds': 60, 'timedOut': False}), f'{label}: substituted profile launch')
+        if drift:
+            require(not out.stat().st_size and 'configured-regtest-nu7 profile identity mismatch' in err.read_text(),
+                    'altered profile did not stop at identity checking')
+        else:
+            require(compare(zip219.read_rows(out), expected) and
+                    err.read_text() == f'fees baseSha256={pin} boundOverrides=activation,maxSubsidy\n',
+                    f'{label}: incorrect H600 response, stale label or runtime policy')
+
+
 def transport_sequence(rows):
     # Keep every malformed JSON value between two useful, identical successes
     # in a single process, independently of the frozen inventory's order.
@@ -219,6 +290,7 @@ def verify(output, report, binding, selected):
     replies = retained(output, 'fees', report['dispatch'], [r['request'] for r in rows])
     require(compare(compare_rows(rows, replies), report['referenceCases']), 'substituted accounting transcripts')
     require(compare(corpus.model_cases(), report['models']), 'missing literal model')
+    verify_profiles(output, rows, report['profileLaunches'])
     requests, expected = transport_sequence(rows)
     require(compare(retained(output, 'fees-transport', report['transport'], requests), expected),
             'missing or substituted malformed request or healthy neighbor')
@@ -262,6 +334,8 @@ def run(root, output, arguments):
     ctx = build_context(output, report, binding)
     rows = corpus.cases()
     hashes = corpus.validate_inventory(rows)
+    report['profileLaunches'] = launch_profiles(output, rows, cases, artifacts)
+    verify_profiles(output, rows, report['profileLaunches'])
     responses = dispatch(output, 'fees', (r['request'] for r in rows), cases)
     report.update(dispatch=cases[-1], referenceCases=compare_rows(rows, responses), models=corpus.model_cases(),
                   caseFamilies=dict(Counter(r['family'] for r in rows)))
@@ -283,7 +357,7 @@ def run(root, output, arguments):
     artifacts.append(sealed)
     inventory = verify(output, json.loads(evidence.read_bytes()), binding, selected)
     families = {**literal_counts, 'fees-reference':len(rows), 'fees-models':len(report['models']),
-                'fees-transport':len(requests),
+                'fees-transport':len(requests), 'fees-profile':len(report['profileLaunches']),
                 'fees-history':len(report['legacy']['observations']), 'fees-continuation':len(retry),
                 'fees-mutations':len(inventory['executed']), 'fees-controls':len(report['controls']),
                 'fees-source-only':1,

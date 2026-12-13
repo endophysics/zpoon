@@ -38,6 +38,12 @@ def scenario():
     return row
 
 
+def research_profile(path):
+    profile = identity(path)
+    require(profile['sha256'] == preservation.native.MANIFEST_SHA_PROFILE, 'wrong research base')
+    return profile
+
+
 def context():
     binding = handoff.context(ROOT)
     lock, manifest, zip248, protocol = binding['normative']
@@ -52,8 +58,7 @@ def context():
         binding['normative'].append(info)
     binding['inventory'] = identity(corpus.FIXTURE)
     binding['auditTool'] = identity(Path(audit.__file__))
-    binding['profile'] = identity(ROOT / preservation.PROFILE)
-    require(binding['profile']['sha256'] == preservation.native.MANIFEST_SHA_PROFILE, 'wrong research base')
+    binding['profile'] = research_profile(ROOT / preservation.PROFILE)
     return binding
 
 
