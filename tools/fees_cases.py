@@ -558,7 +558,117 @@ def bound_cases():
                     raise ValueError('enabled bundle changed witness arithmetic')
             rows.append({'id': f'{subject}-zero-flags-{flag}', 'family': 'bundle-direction',
                          'request': req, 'expected': expected})
+    for label, amount in (('over', '11'), ('negative', '-1')):
+        fault('funding-expected-' + label, 'funding-stage',
+              lambda q: q['funding'].update(deposits=[['0', amount]]), 'funding')
+    fault('reserve-before-funding', 'funding-stage',
+          lambda q: (q.update(reserve=str(MAX)), q['funding'].update(deposits=[['0', '-1']])), 'reserve')
+    rows.extend(_legacy_coinbases(mix, mix_expected, cb_input, output))
+    rows.extend(_transport_cases(base, mix))
     return rows
+
+
+def _legacy_coinbases(mix, expected, cb_input, output):
+    def source_for(version, **options):
+        raw = legacy.v6_bytes(inputs=[cb_input], outputs=[output], **options)
+        if version == 5:
+            # Same counted sections through Orchard, no Ironwood section.
+            raw = bytes.fromhex('050000800a27a726') + raw[8:-1]
+        return {'bytes': raw.hex(), 'start': '0', 'limit': str(len(raw))}
+
+    def pair(name, version, src, rejection=None):
+        request = deepcopy(mix)
+        request['transactions'][0]['source'] = src
+        if rejection:
+            result = {'error': rejection}
+        else:
+            # Zero shielded amounts leave the original transparent claim intact.
+            result = deepcopy(expected)
+            result['request'] = request
+            result['rows'][0]['version'] = str(version)
+        return {'id': name, 'family': 'legacy-coinbase', 'request': request, 'expected': result}
+
+    for version in (5, 6):
+        for pool in (('orchard',) if version == 5 else ('orchard', 'ironwood')):
+            for flag in (2, 3):
+                src = source_for(version, **{pool + '_actions': [legacy._action(71)], pool + '_flags': flag})
+                yield pair(f'v{version}-cb-{pool}-{flag}', version, src, 'previous' if flag == 3 else None)
+        yield pair(f'v{version}-cb-no-spends', version, source_for(version))
+        spend = source_for(version, spends=[legacy._spend(7)], sapling_anchor=bytes(32),
+                           spend_proofs=[bytes(192)], spend_signatures=[bytes(64)], sapling_binding=bytes(64))
+        yield pair(f'v{version}-cb-sapling-spend', version, spend, 'previous')
+        # The standalone legacy adapter does not apply the active ZIP 219 overlay.
+        out = source_for(version, sapling_outputs=[legacy._sapling_output(9)],
+                         output_proofs=[bytes(192)], sapling_binding=bytes(64))
+        yield pair(f'v{version}-cb-sapling-output', version, out, 'zip219')
+        for kind, src in (('output', out), ('spend', spend)):
+            req = {'mode': 'legacy', 'source': src, 'height': '500', 'previous': []}
+            fields = expected['rows'][0]
+            result = {'scope': 'legacy-observation', 'request': req, 'version': str(version),
+                      **{k: fields[k] for k in ('coinbase', 'fee', 'flows', 'grossIn', 'grossOut')}}
+            yield {'id': f'legacy-v{version}-sapling-{kind}', 'family': 'legacy-adapter', 'request': req,
+                   'expected': result if kind == 'output' else {'error': 'previous'}}
+
+
+def _transport_cases(base, mix):
+    def bad(name, request):
+        return {'id': 'transport-' + name, 'family': 'nested-transport', 'request': request,
+                'expected': {'error': 'transport'}}
+
+    for name, change in (
+        ('extra-cuts', lambda q: (q['context'].update(unexpected=True),
+                                  q['funding']['cut'].update(unexpected=True))),
+        ('extra-funding', lambda q: q['funding'].update(unexpected=True)),
+        ('extra-occurrence', lambda q: q['transactions'][1].update(unexpected=True)),
+        ('extra-cursor', lambda q: q['transactions'][1]['source'].update(unexpected=True)),
+        ('missing-revision', lambda q: q['context'].pop('revision')),
+        ('funding-cut-only', lambda q: q['funding']['cut'].update(unexpected=True)),
+        ('cut-array', lambda q: q.update(context=[])),
+        ('cut-label', lambda q: q['context'].update(profile=False)),
+        ('cut-revision', lambda q: q['funding']['cut'].update(revision=None)),
+        ('activation-number', lambda q: q['context'].update(activation=500)),
+        ('balance-string', lambda q: q.update(balances='0000000')),
+        ('balance-count', lambda q: q['balances'].pop()),
+        ('funding-list', lambda q: q.update(funding=[])),
+        ('mechanisms-null', lambda q: q['funding'].update(mechanisms=None)),
+        ('deposit-map', lambda q: q['funding'].update(deposits={})),
+        ('pair-string', lambda q: q['funding'].update(deposits=['02'])),
+        ('pair-object', lambda q: q['funding'].update(deposits=[{'0': 0, '2': 2}])),
+        ('empty-pair', lambda q: q['funding'].update(deposits=[[]])),
+        ('short-pair', lambda q: q['funding'].update(deposits=[['0']])),
+        ('long-pair', lambda q: q['funding'].update(deposits=[['0', '2', '3']])),
+        ('deposit-key', lambda q: q['funding'].update(deposits=[['00', '2']])),
+        ('deposit-sign', lambda q: q['funding'].update(deposits=[['0', '-0']])),
+        ('deposit-overflow', lambda q: q['funding'].update(deposits=[['0', str(1 << 63)]])),
+        ('transactions-object', lambda q: q.update(transactions={})),
+        ('occurrence-null', lambda q: q['transactions'].__setitem__(1, None)),
+        ('cursor-array', lambda q: q['transactions'][1].update(source=[])),
+        ('previous-object', lambda q: q['transactions'][1].update(previous={})),
+        ('unsupported-mode', lambda q: q.update(mode='proposal')),
+        ('mode-array', lambda q: q.update(mode=[])),
+    ):
+        request = deepcopy(base)
+        change(request)
+        yield bad(name, request)
+    for name, change in (
+        ('extra-previous', lambda p: p.update(unexpected=True)),
+        ('missing-script', lambda p: p.pop('script')),
+        ('created-overflow', lambda p: p.update(created=str(1 << 32))),
+        ('value-underflow', lambda p: p.update(value=str(-(1 << 63) - 1))),
+        ('script-case', lambda p: p.update(script='AB')),
+        ('txid-length', lambda p: p.update(txid='00')),
+    ):
+        request = deepcopy(mix)
+        change(request['transactions'][1]['previous'][0])
+        yield bad(name, request)
+    source = mix['transactions'][1]['source']
+    yield bad('previous-list-entry', {'mode': 'legacy', 'height': '500', 'source': source, 'previous': [[]]})
+    yield bad('legacy-height', {'mode': 'legacy', 'height': str(1 << 32), 'source': source, 'previous': []})
+    yield bad('declared-extra', {'mode': 'declared', 'source': source, 'height': '500'})
+    yield bad('decimal-limit', {'mode': 'declared', 'source': dict(source, limit=str(1 << 64))})
+    yield bad('short-hex', {'mode': 'declared', 'source': dict(source, bytes='a')})
+    yield bad('root-array', [])
+    yield bad('root-null', None)
 
 
 def model_cases():

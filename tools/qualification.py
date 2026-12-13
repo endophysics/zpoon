@@ -68,6 +68,10 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "fees_reference_controls.py": {
+        "test_present_zero_bundle", "test_legacy_modes", "test_transport_boundaries", "test_funding_priority",
+        "test_dropped_no_spends", "test_relaxed_nested_objects", "test_conflated_funding_stage",
+    },
     "zip219_reference_controls.py": {
         "test_inventory_and_frozen_expectations", "test_context_and_priority",
         "test_source_and_decision_distinctions", "test_ordered_amount_and_full_coverage", "test_late_rejection",

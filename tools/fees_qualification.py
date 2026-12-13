@@ -127,6 +127,19 @@ def retained(output, name, stage, requests):
     return zip219.read_rows(output / f'{name}.stdout.log')
 
 
+def transport_sequence(rows):
+    # Keep every malformed JSON value between two useful, identical successes
+    # in a single process, independently of the frozen inventory's order.
+    positive = next(r for r in rows if r['id'] == 'bound-legacy-mixed')
+    sequence = [positive]
+    for row in rows:
+        if row['expected'] == {'error': 'transport'}:
+            sequence.extend((row, positive))
+    require(len(sequence) > 1 and positive['expected'].get('scope') == 'conditional-accounting',
+            'missing transport witnesses or healthy control')
+    return [r['request'] for r in sequence], [r['expected'] for r in sequence]
+
+
 def continuation(rows):
     # The same parent is used before and after a late settlement failure. A
     # previous successful proposal is not an allowed input, even at this cut.
@@ -206,6 +219,9 @@ def verify(output, report, binding, selected):
     replies = retained(output, 'fees', report['dispatch'], [r['request'] for r in rows])
     require(compare(compare_rows(rows, replies), report['referenceCases']), 'substituted accounting transcripts')
     require(compare(corpus.model_cases(), report['models']), 'missing literal model')
+    requests, expected = transport_sequence(rows)
+    require(compare(retained(output, 'fees-transport', report['transport'], requests), expected),
+            'missing or substituted malformed request or healthy neighbor')
     require(dict(Counter(r['family'] for r in rows)) == report['caseFamilies'], 'wrong accounting family coverage')
     retry, expected = continuation(rows)
     require(compare(retained(output, 'fees-continuation', report['continuation'], retry), expected),
@@ -221,7 +237,7 @@ def verify(output, report, binding, selected):
 
 
 def run(root, output, arguments):
-    from qualification import run_process
+    from qualification import run_process, run_unittest_controls
     require(root == ROOT, 'wrong accounting tree')
     selected, binding = scenario(), context()
     partial = arguments.partial_qualification
@@ -230,13 +246,18 @@ def run(root, output, arguments):
     lake, digest = binding['toolchain']['command'], arguments.expected_contract_digest
     require(digest == integrity.read_contract(root / 'requirements/current-contract.json')['digest'],
             'wrong independently selected accounting contract')
+    literal_counts, tests, _ = run_unittest_controls(root, output, gate=GATE,
+        tests=('fees_reference_controls.py',), family='fees-reference-controls')
+    cases.extend(tests)
+    stages = []
     for label, (cwd, command) in commands(lake, digest).items():
         run_process(cwd, output, label, command, cases, timeout=1200)
         cases[-1]['cwd'] = str(cwd)
+        stages.append(cases[-1])
     audit_path = output / AUDIT
     audit_path.write_text(json.dumps(audit.audit(binding), sort_keys=True, separators=(',', ':'))+'\n')
     report = {'context':binding, 'contractDigest':digest, 'buildOutputs':outputs(),
-              'stages':list(cases), 'audit':identity(audit_path)}
+              'stages':stages, 'audit':identity(audit_path)}
     artifacts.extend([report['audit'], *report['buildOutputs'].values()])
     ctx = build_context(output, report, binding)
     rows = corpus.cases()
@@ -244,6 +265,9 @@ def run(root, output, arguments):
     responses = dispatch(output, 'fees', (r['request'] for r in rows), cases)
     report.update(dispatch=cases[-1], referenceCases=compare_rows(rows, responses), models=corpus.model_cases(),
                   caseFamilies=dict(Counter(r['family'] for r in rows)))
+    requests, expected = transport_sequence(rows)
+    require(compare(dispatch(output, 'fees-transport', requests, cases), expected), 'transport sequence mismatch')
+    report['transport'] = cases[-1]
     retry, expected = continuation(rows)
     require(compare(dispatch(output,'fees-continuation',retry,cases),expected), 'continuation mismatch')
     report['continuation'] = cases[-1]
@@ -258,7 +282,8 @@ def run(root, output, arguments):
     sealed = identity(evidence)
     artifacts.append(sealed)
     inventory = verify(output, json.loads(evidence.read_bytes()), binding, selected)
-    families = {'fees-reference':len(rows), 'fees-models':len(report['models']),
+    families = {**literal_counts, 'fees-reference':len(rows), 'fees-models':len(report['models']),
+                'fees-transport':len(requests),
                 'fees-history':len(report['legacy']['observations']), 'fees-continuation':len(retry),
                 'fees-mutations':len(inventory['executed']), 'fees-controls':len(report['controls']),
                 'fees-source-only':1,

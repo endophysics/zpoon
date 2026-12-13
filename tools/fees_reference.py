@@ -117,16 +117,45 @@ def _number(text, signed=False, bits=64):
         raise Invalid('transport')
 
 
-def _source(source):
-    if set(source) != {'bytes', 'start', 'limit'} or not re.fullmatch(r'(?:[0-9a-f]{2})*', source['bytes']):
+def _object(value, keys):
+    if not isinstance(value, dict) or value.keys() != keys:
         raise Invalid('transport')
+
+
+def _array(value, size=None):
+    if not isinstance(value, list) or (size is not None and len(value) != size):
+        raise Invalid('transport')
+    return value
+
+
+def _hex(value, *, identifier=False):
+    if (not isinstance(value, str) or (identifier and len(value) != 64)
+            or not re.fullmatch(r'(?:[0-9a-f]{2})*', value)):
+        raise Invalid('transport')
+
+
+def _source(source):
+    _object(source, {'bytes', 'start', 'limit'})
+    _hex(source['bytes'])
     _number(source['start'])
     _number(source['limit'])
 
 
+def _previous(previous):
+    for prev in _array(previous):
+        _object(prev, {'txid', 'index', 'value', 'script', 'created'})
+        _hex(prev['txid'], identifier=True)
+        _hex(prev['script'])
+        _number(prev['created'], bits=32)
+        _number(prev['index'], bits=32)
+        _number(prev['value'], signed=True)
+
+
 def _cut(co):
-    if not re.fullmatch(r'[0-9a-f]{64}', co['parentId']):
+    _object(co, {'profile', 'revision', 'activation', 'maxSubsidy', 'parentId', 'parent', 'height'})
+    if not isinstance(co['profile'], str) or not isinstance(co['revision'], str):
         raise Invalid('transport')
+    _hex(co['parentId'], identifier=True)
     if co['activation'] is not None:
         _number(co['activation'])
     _number(co['parent'])
@@ -135,46 +164,55 @@ def _cut(co):
 
 
 def _transport(request):
-    if request['mode'] == 'declared':
-        if set(request) != {'mode', 'source'}:
-            raise Invalid('transport')
-        return _source(request['source'])
-    if set(request) != {'mode', 'context', 'reserve', 'balances', 'funding', 'transactions'}:
+    if not isinstance(request, dict) or request.get('mode') not in ('declared', 'legacy', 'bound'):
         raise Invalid('transport')
+    if request['mode'] == 'declared':
+        _object(request, {'mode', 'source'})
+        return _source(request['source'])
+    if request['mode'] == 'legacy':
+        _object(request, {'mode', 'height', 'source', 'previous'})
+        _number(request['height'], bits=32)
+        _source(request['source'])
+        return _previous(request['previous'])
+    _object(request, {'mode', 'context', 'reserve', 'balances', 'funding', 'transactions'})
     _cut(request['context'])
     _number(request['reserve'], signed=True)
-    if len(request['balances']) != 7:
-        raise Invalid('transport')
-    for amount in request['balances']:
+    for amount in _array(request['balances'], 7):
         _number(amount, signed=True)
     funding = request['funding']
     if funding is not None:
-        _cut(funding['cut'])
-        _number(funding['subsidy'], signed=True)
-        for key, amount in funding['deposits']:
-            _number(key)
-            _number(amount, signed=True)
-    for tx in request['transactions']:
+        _object(funding, {'cut', 'subsidy', 'deposits', 'mechanisms'})
+        if not isinstance(funding['mechanisms'], str):
+            raise Invalid('transport')
+        # An unknown mechanism is unresolved; its fields aren't interpreted.
+        if funding['mechanisms'] == 'fees-and-fields-only':
+            _cut(funding['cut'])
+            _number(funding['subsidy'], signed=True)
+            for pair in _array(funding['deposits']):
+                key, amount = _array(pair, 2)
+                _number(key)
+                _number(amount, signed=True)
+    for tx in _array(request['transactions']):
+        _object(tx, {'ordinal', 'source', 'previous'})
         _source(tx['source'])
         _number(tx['ordinal'])
-        for prev in tx['previous']:
-            if not re.fullmatch(r'[0-9a-f]{64}', prev['txid']) or not re.fullmatch(r'(?:[0-9a-f]{2})*', prev['script']):
-                raise Invalid('transport')
-            _number(prev['created'], bits=32)
-            _number(prev['index'], bits=32)
-            _number(prev['value'], signed=True)
+        _previous(tx['previous'])
 
 
 def observe(request, *, check_balance=True):
-    """Observe the source-derived declared or supported bound component."""
+    """Validate transport before interpreting any source or monetary stage."""
     try:
         _transport(request)
-    except (Invalid, KeyError, TypeError):
+    except Invalid:
         return {'error': 'transport'}
     if request['mode'] == 'bound':
         return observe_bound(request)
-    if request['mode'] != 'declared':
-        raise ValueError('unsupported reference mode')
+    if request['mode'] == 'legacy':
+        try:
+            row = legacy_facts(request['source'], request['previous'], int(request['height']), bound=False)
+        except Invalid as exc:
+            return {'error': str(exc)}
+        return {'scope': 'legacy-observation', 'request': request, **_legacy_fields(row)}
     try:
         value = declared(request['source'], check_balance=check_balance)
     except Invalid as exc:
@@ -199,7 +237,19 @@ def observe(request, *, check_balance=True):
             'voluntary': str(value['removal'])}
 
 
-def legacy_facts(source, previous, height):
+def _legacy_fields(row):
+    return {'version': row['version'], 'coinbase': row['coinbase'], 'fee': str(row['fee']),
+            'flows': [[str(a), str(b)] for a, b in row['flows']],
+            'grossIn': str(row['grossIn']), 'grossOut': str(row['grossOut'])}
+
+
+def _coinbase_spends(view, version):
+    pools = ('orchard', 'ironwood') if version == 6 else ('orchard',)
+    return view['sapling']['spendCount']['value'] != 0 or any(
+        view[k]['flags'] is not None and view[k]['flags']['value'] & 1 for k in pools)
+
+
+def legacy_facts(source, previous, height, *, bound):
     """Project legacy source and ordered previous outputs without authenticating them."""
     data = bytes.fromhex(source['bytes'])
     start, limit = int(source['start']), int(source['limit'])
@@ -215,7 +265,7 @@ def legacy_facts(source, previous, height):
     inputs = view['transparent']['inputs']
     cb = (len(inputs) == 1 and inputs[0]['previousHash']['wireHex'] == '00'*32
           and inputs[0]['previousIndex']['value'] == (1 << 32)-1)
-    if len(previous) != (0 if cb else len(inputs)):
+    if len(previous) != (0 if cb else len(inputs)) or (cb and _coinbase_spends(view, version)):
         raise Invalid('previous')
     for inp, prev in zip(inputs,previous):
         if (inp['previousHash']['wireHex'] != prev['txid'] or
@@ -237,7 +287,7 @@ def legacy_facts(source, previous, height):
     fee = 0 if cb else gross_in-gross_out
     if any(not 0 <= x <= MAX_MONEY for x in (gross_in, gross_out, fee)):
         raise Invalid('legacyAmounts')
-    if balances[0] < 0 or cb and view['sapling']['outputCount']['value']:
+    if bound and (balances[0] < 0 or cb and view['sapling']['outputCount']['value']):
         raise Invalid('zip219')
     return {'version':str(version),'coinbase':cb,'fee':fee,'flows':flows,
             'grossIn':gross_in,'grossOut':gross_out}
@@ -273,19 +323,15 @@ def observe_bound(request, *, changed_rule=None):
         version = int.from_bytes(raw[int(source['start']):int(source['start'])+4], 'little') & 0x7fffffff
         if version in (5,6):
             try:
-                legacy_row = legacy_facts(source, tx['previous'], height)
+                legacy_row = legacy_facts(source, tx['previous'], height, bound=True)
             except Invalid as exc:
                 return error(str(exc))
             if legacy_row['coinbase'] != (index == 0):
                 return error('shape')
             if legacy_row['grossIn'] > MAX_MONEY or legacy_row['grossOut'] > MAX_MONEY:
                 return error('gross')
-            rows.append({'ordinal':str(index),'version':legacy_row['version'],
-                         'coinbase':legacy_row['coinbase'], 'fee':str(legacy_row['fee']),
-                         'voluntary':'0', 'deltas':None,
-                         'flows':[[str(a),str(b)] for a,b in legacy_row['flows']],
-                         'grossIn':str(legacy_row['grossIn']), 'grossOut':str(legacy_row['grossOut']),
-                         'economics':None})
+            rows.append({'ordinal': str(index), **_legacy_fields(legacy_row),
+                         'voluntary': '0', 'deltas': None, 'economics': None})
             values.append({'fee':legacy_row['fee'],'removal':0, 'legacy':True})
             continue
         check_balance = changed_rule != 'block-only'
@@ -364,8 +410,7 @@ def observe_bound(request, *, changed_rule=None):
     scheduled = 0 if halvings >= 64 else (maximum_subsidy // 2 // 3) // (1 << halvings)
     additional = 0 if height < 600 else (parent * (6931680000 // 864) + 10_000_000_000 - 1) // 10_000_000_000
     try:
-        account = accounting([fees],[voluntary],parent,additional,scheduled,
-                             sum(int(x[1]) for x in funding['deposits']))
+        account = _reserve(fees, voluntary, parent, additional, scheduled)
     except Invalid:
         return error('reserve')
     if funding['subsidy'] != str(account['subsidy']):
@@ -381,7 +426,8 @@ def observe_bound(request, *, changed_rule=None):
             return error('funding')
         if changed_rule != 'bypass-collection' and values[0]['feeDelta'] != fees:
             return error('collection')
-        if values[0]['deltas'].get(1,0) != account['coinbaseDelta']:
+        deposits = sum(int(amount) for _, amount in economics['deposits'])
+        if values[0]['deltas'].get(1,0) != account['subsidy'] - deposits - account['mandatory']:
             return error('coinbaseDelta')
     if account['subsidy'] + account['miner'] > MAX_MONEY:
         return error('claimRange')
@@ -413,19 +459,27 @@ def observe_bound(request, *, changed_rule=None):
             'reserveDelta':str(account['reserve']-parent),'balances':list(map(str,balances))}
 
 
-def accounting(fees, removals, parent, additional, scheduled, deposits, *, maximum=MAX_MONEY):
-    """Arithmetic layer; additional is independently resolved from the parent."""
-    if any(not 0 <= x <= maximum for x in [*fees, *removals, parent, additional, scheduled, deposits]):
+def _reserve(gross, voluntary, parent, additional, scheduled, maximum=MAX_MONEY):
+    """The expected lockbox map is not an input to reserve reissuance."""
+    if any(not 0 <= x <= maximum for x in (parent, additional, scheduled)):
         raise Invalid('operand range')
-    gross, voluntary = sum(fees), sum(removals)
-    if gross > maximum or voluntary > maximum or additional > parent:
+    if not 0 <= gross <= maximum or voluntary < 0 or additional > parent:
         raise Invalid('aggregate range')
     subsidy = scheduled + additional
     contribution = 6 * gross // 10
-    miner = gross - contribution
     successor = parent - additional + contribution + voluntary
-    if subsidy > maximum or deposits > subsidy or successor > maximum:
+    if subsidy > maximum or successor > maximum:
         raise Invalid('result range')
-    return {'gross': gross, 'mandatory': contribution, 'miner': miner,
-            'voluntary': voluntary, 'subsidy': subsidy, 'coinbaseDelta': subsidy-deposits-contribution,
-            'reserve': successor}
+    return {'gross': gross, 'mandatory': contribution, 'miner': gross - contribution,
+            'voluntary': voluntary, 'subsidy': subsidy, 'reserve': successor}
+
+
+def accounting(fees, removals, parent, additional, scheduled, deposits, *, maximum=MAX_MONEY):
+    """Standalone arithmetic models also supply a decoded deposit total."""
+    if any(not 0 <= x <= maximum for x in [*fees, *removals, deposits]):
+        raise Invalid('operand range')
+    account = _reserve(sum(fees), sum(removals), parent, additional, scheduled, maximum)
+    if deposits > account['subsidy']:
+        raise Invalid('result range')
+    account['coinbaseDelta'] = account['subsidy'] - deposits - account['mandatory']
+    return account

@@ -912,6 +912,372 @@
       "family": "bundle-direction",
       "hash": "bf88e8932fa4e5ca1524d14695ce8f7242d419e5bb2d2ed2bbc353b0c1b8a117",
       "expectedHash": "7304207cf935537ffa693df50bc2bd9d1e6a6c378079c17dd3c914faaf6b1e15"
+    },
+    {
+      "id": "funding-expected-over",
+      "family": "funding-stage",
+      "hash": "75a5f1dd13014c358ffe9903533426431ad1773f4bc06ac62393f37492d2a44f",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "funding-expected-negative",
+      "family": "funding-stage",
+      "hash": "86816ea65896f7364c310bd4bdaa69419770f1490eb031dce7e641849800fb25",
+      "expectedHash": "ec7a13dccb0d3aeaf5e3b33fa3d20dc4de70509c615ae55aaff2dfa347d059d7"
+    },
+    {
+      "id": "reserve-before-funding",
+      "family": "funding-stage",
+      "hash": "1151ebec2ab3ebd9c8ae7039252c2f129ff42d644312bd9655ec124486979fc6",
+      "expectedHash": "e16c8e78cb0149b500de01a6ca47f549dfd24a72c02ece6a62c3f607204a6fdc"
+    },
+    {
+      "id": "v5-cb-orchard-2",
+      "family": "legacy-coinbase",
+      "hash": "c82ece222bd90e9a05aa0ef6de0aa4217888cd7d07c779678dc946e5186b1c3d",
+      "expectedHash": "758ac7f0c9cff294e1cfb89dc3475116bea75b280ccd3347b134d93dac6fda51"
+    },
+    {
+      "id": "v5-cb-orchard-3",
+      "family": "legacy-coinbase",
+      "hash": "df892e35888801eeaa62ade0c44959c8aeddd163eb641ad78c5864ca8dc781fb",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v5-cb-no-spends",
+      "family": "legacy-coinbase",
+      "hash": "d4669b4828ae34bf17a6d7f32a4a83be576f0f80774cb918d5ce557c7b8b3a33",
+      "expectedHash": "74f1561dffb8a8b819b44cd1ae47c6bec74b0f0d39561ff20947335bcecce249"
+    },
+    {
+      "id": "v5-cb-sapling-spend",
+      "family": "legacy-coinbase",
+      "hash": "dbaf8c4d9b4672cc06bcdde85863737dfa20999b9fcaf60f6a6fd3a3bfad0bfd",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v5-cb-sapling-output",
+      "family": "legacy-coinbase",
+      "hash": "91aca439354a397a18a868f4fcc1469d0f346fb4db57a23b24de3088dbc71ba7",
+      "expectedHash": "d3acc98b94ee16e5e502dc12979d387f52cba66a53e1ac04281c3ae67e08abec"
+    },
+    {
+      "id": "legacy-v5-sapling-output",
+      "family": "legacy-adapter",
+      "hash": "8beaa01f7256cc605381b4f9f7eb400ecb1f4360aebb627af0d4a04f0b122455",
+      "expectedHash": "1d7551abc9d6d308ed187496a198c0f78d6a6f7dd7d326857a1f70676cc2a5b7"
+    },
+    {
+      "id": "legacy-v5-sapling-spend",
+      "family": "legacy-adapter",
+      "hash": "2ab6179d2ce7ea59b0901e9066e8318b147c84fe9a4035affc5e715049a3e042",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v6-cb-orchard-2",
+      "family": "legacy-coinbase",
+      "hash": "e26ca1e9c224d4d2c136fa7ba1d018f6bab54e9333106536f0c3ce0b52890650",
+      "expectedHash": "900df6c7ab4f7ea9bbd7ea33b09e3d5cf381950968660fc0e23a55d76946fe14"
+    },
+    {
+      "id": "v6-cb-orchard-3",
+      "family": "legacy-coinbase",
+      "hash": "38887f9263997bf1297c606e1bfc8054103789989c928e4f880a27c172a696fe",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v6-cb-ironwood-2",
+      "family": "legacy-coinbase",
+      "hash": "4a560c420ffa41e54686dbc8f72e0a04e50a5100945f1f8f5ecc66888492db65",
+      "expectedHash": "5e57cf3912a9f70b7e32ef647bc5119595c1d24d6d05485aa7cf80f20c855187"
+    },
+    {
+      "id": "v6-cb-ironwood-3",
+      "family": "legacy-coinbase",
+      "hash": "a50594b8a1849234f67ca96fb2e4e991043ec940798ff8887178cf3e2507d233",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v6-cb-no-spends",
+      "family": "legacy-coinbase",
+      "hash": "f956649290d1342d823797ea6fed3e61cb1eb2a24e317f12fa98f86f73d6bf47",
+      "expectedHash": "88b47c9a80939f31ad6113a99bb29df942eacfb71c33e0a8fc9122ac99171be9"
+    },
+    {
+      "id": "v6-cb-sapling-spend",
+      "family": "legacy-coinbase",
+      "hash": "0a43772e1db4b927de2377804d6d4d34f608c7664686d179751292d7f9d877dc",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "v6-cb-sapling-output",
+      "family": "legacy-coinbase",
+      "hash": "31de02bb08264eb36d6d97640fce7f3b08e9e6c3d74beb7739d08bf63a48924d",
+      "expectedHash": "d3acc98b94ee16e5e502dc12979d387f52cba66a53e1ac04281c3ae67e08abec"
+    },
+    {
+      "id": "legacy-v6-sapling-output",
+      "family": "legacy-adapter",
+      "hash": "a17fadda7be49c2486948bbdee905fe23a47e2d23a17485f71e8ea54df8b3d0f",
+      "expectedHash": "7bd5cd3d0407879c62fd2276f3b63f5482a4a205a3030c994f9dd331f8f12e96"
+    },
+    {
+      "id": "legacy-v6-sapling-spend",
+      "family": "legacy-adapter",
+      "hash": "40c4e44391f391aedb4d14aa800993e101ab43c360e7d2f615749e5a741befce",
+      "expectedHash": "bcbe3b54f2583edf190679ec0187f3c30f2a67048f774ed523d96d5697adcbfc"
+    },
+    {
+      "id": "transport-extra-cuts",
+      "family": "nested-transport",
+      "hash": "88187717c131fe66bc5fba5782e8d738cb5a81eefa3baf559ffcccc39b822381",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-extra-funding",
+      "family": "nested-transport",
+      "hash": "05a33e862c0efab8b071e48182495122f5ad62630f89e5f9c92ca0fbbf8e1c62",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-extra-occurrence",
+      "family": "nested-transport",
+      "hash": "483f04624b8b810a9a2b92ffb5a93be129fc67a7f772ecbd18d60b3156a80c63",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-extra-cursor",
+      "family": "nested-transport",
+      "hash": "37b96bb360cee64ba5fa26ff4c315f4eaf0a97d983cc2b81db914b81620f97b3",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-missing-revision",
+      "family": "nested-transport",
+      "hash": "f308995f1cc7a19c7ba2d4f3eb68761eaaa42f9b724ec03b1c910ac85fa5ae5e",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-funding-cut-only",
+      "family": "nested-transport",
+      "hash": "70a8d25a725fb005eab668d95c2f5efc8f1a767e34f4cdbae11844be91184232",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-cut-array",
+      "family": "nested-transport",
+      "hash": "27dbe5cb25244ecfcaec760b17899de830ac0d3295f114b4b04243b0020bebef",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-cut-label",
+      "family": "nested-transport",
+      "hash": "1cd22b112e0a534e5323d16c43be753e37cc9c3853e2c9eeca34af54efd6d8d0",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-cut-revision",
+      "family": "nested-transport",
+      "hash": "9774f1c7d697c11f0e6593e10dbeb45c8fd4078102f6ec12616bb6ee82f4ff09",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-activation-number",
+      "family": "nested-transport",
+      "hash": "96533448ac7f218075095927603b5e6b6fbc6dd3121ea63244b555697a28464b",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-balance-string",
+      "family": "nested-transport",
+      "hash": "dbdff3d43d22cdf47222200f65253d7a8fccbe7e7b983429624c977ab2908683",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-balance-count",
+      "family": "nested-transport",
+      "hash": "c95fcf30437bf5e02079a68ce75a481bfcd2dc9944ad841ac6d4891962393fa3",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-funding-list",
+      "family": "nested-transport",
+      "hash": "3936409e8c8173c0f48804dee21ac1039220f9f48a29719d15572eed58365d31",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-mechanisms-null",
+      "family": "nested-transport",
+      "hash": "1625274e83b3d7f9f601c27e7859d7e8c0f15d0ef597c7827da92ef0d074c580",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-deposit-map",
+      "family": "nested-transport",
+      "hash": "106c3b006d39e61abc342188f2480194cbfc0bf1c5be1fb13e5192be7062a870",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-pair-string",
+      "family": "nested-transport",
+      "hash": "2db7f3bdfcbf48c7de397d216f3f28a955311f1c020c1f3a21fd0e0e349ef6a0",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-pair-object",
+      "family": "nested-transport",
+      "hash": "468e66834f61f4cbaeb533d4608ab36c07d77bcea54ca777eca6ab9538f51d99",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-empty-pair",
+      "family": "nested-transport",
+      "hash": "b8a4bf4a278998a6f4cc95b23fc6cba9225910f152ab486b3216db4dbebd8d54",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-short-pair",
+      "family": "nested-transport",
+      "hash": "b0842a1521939b23b5bec5d2037c6e0707d4d941592d298e3797d75e609de93c",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-long-pair",
+      "family": "nested-transport",
+      "hash": "5355f73803d40855c2c6863f67669ca9cd8de1c959c06b576ef40f61317f04a1",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-deposit-key",
+      "family": "nested-transport",
+      "hash": "47e91a3d5499d60b48476addf2cb597a8eb0945a37991fffc86ffc9065735db1",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-deposit-sign",
+      "family": "nested-transport",
+      "hash": "daded20eb1da4cd2d59abc5d6046b825fcded1ef80de0bfe4dd68b2f3c0fd61b",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-deposit-overflow",
+      "family": "nested-transport",
+      "hash": "b597c96caa4b02eac755f51eacf70c07affc474acbc49c08eb2c2b3bc9b4181b",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-transactions-object",
+      "family": "nested-transport",
+      "hash": "d907dd814a23391d21161833c9d49dc4cfca41ec29a54123df5016aa3f63f1ce",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-occurrence-null",
+      "family": "nested-transport",
+      "hash": "872adb168c5d18f01aba2ba0a497b4dfb9464b805d3951a449c6493d175a611a",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-cursor-array",
+      "family": "nested-transport",
+      "hash": "19d080f8cb358151175ffd0f21f3f42fc476bda659c568310350a8be0702a391",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-previous-object",
+      "family": "nested-transport",
+      "hash": "eaf1a82c2dda37b71dfb72fc90f6a97bfcbc57421624be5d0db0b56cfdfc03b7",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-unsupported-mode",
+      "family": "nested-transport",
+      "hash": "7ef0f07cc4f7476f0a7dc24acc0b8b2fb635c7071ddd9daad206ee1d24126203",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-mode-array",
+      "family": "nested-transport",
+      "hash": "d6af8afe1d445cc818eb3428ed2883287c1364e762e075ae1b7810a3f0733ff8",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-extra-previous",
+      "family": "nested-transport",
+      "hash": "5d6da06f54f6211ea3ceca9ab8b693b60825631ce70ab493c6be2b74e6a0943c",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-missing-script",
+      "family": "nested-transport",
+      "hash": "1ef4eb406f513aa43a21550fd6ac9f812388b7210e5cef00f006cb9c30358ecb",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-created-overflow",
+      "family": "nested-transport",
+      "hash": "117cb9fdf75496219e7f64d577f832913a47684352f54117df104630403916d0",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-value-underflow",
+      "family": "nested-transport",
+      "hash": "c8d3949986849a0dc4f4130337bffda3598648a78d894026d06c5ca836ce5bfa",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-script-case",
+      "family": "nested-transport",
+      "hash": "34f0d1c330cb01d371075eb78dc6525880780a2821ff5e983d8f831837e81175",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-txid-length",
+      "family": "nested-transport",
+      "hash": "75744f507abd01e6ab63cd4672dc096a38584b41487fa4fffd24e754a0121e23",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-previous-list-entry",
+      "family": "nested-transport",
+      "hash": "447aff43e438f97994534eafc00591d5f3b91ce6cf09b4cff0fddc379d2cfcdc",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-legacy-height",
+      "family": "nested-transport",
+      "hash": "b2f3697a3866123bf4fe8abd21b2cbdf0f6f30a197323e297f6b5f00483fa20e",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-declared-extra",
+      "family": "nested-transport",
+      "hash": "911ed06840e99882274cff8a8a4c31ef89c25c31a542f0ed43494bd73ae8d638",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-decimal-limit",
+      "family": "nested-transport",
+      "hash": "11ae115cccc87f6d6e2eaa04d4bb23c392d77ae5baf8885f931f6739ea2527ba",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-short-hex",
+      "family": "nested-transport",
+      "hash": "4d2c44f0cbbd0e17bd469134b3abaa31882ae8eca49798e1ea762454dc64a259",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-root-array",
+      "family": "nested-transport",
+      "hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    },
+    {
+      "id": "transport-root-null",
+      "family": "nested-transport",
+      "hash": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
     }
   ],
   "models": [
