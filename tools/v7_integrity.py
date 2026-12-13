@@ -99,6 +99,13 @@ def paths(export: dict, starts: tuple[str, ...], targets: tuple[str, ...]) -> li
     return integrity.check_import_graph(export, policy)
 
 
+ENVELOPE_CALLS = ("decodePrefixWithBudget", "decodeExactWithBudget", "decodeCheckedWithBudget",
+                  "encodeWithBudget", "encode", "runPayload", "View.join")
+SHIELDED_CALLS = ("decodeWithBudget", "Sapling.decode", "Protocol.decode", "Projection.reassemble",
+                  "Sapling.encode", "Protocol.encode", "Projection.remainder", "spendSites", "actionSites",
+                  "saplingBinding", "protocolBinding", "UseSite.context")
+
+
 def owned(row):
     return matches("Zcash.Transaction.V7", row.get("home_module") or "")
 
@@ -158,20 +165,16 @@ def audit() -> dict:
             errors.append(f"proof kernel closure reaches forbidden declaration {name} in {row['home_module']}")
     # Each executable owns a separate main; inspect the kernel closure actually
     # reachable from that entry point, not just public helpers in its module.
-    probe_reports, probe_graph = audit_probe(PROBE, OWNER, (
-        "decodePrefixWithBudget", "decodeExactWithBudget", "decodeCheckedWithBudget",
-        "encodeWithBudget", "encode", "runPayload", "View.join"), allowed, errors)
-    shielded_reports, shielded_graph = audit_probe(SHIELDED_PROBE, SHIELDED, (
-        "decodeWithBudget", "Sapling.decode", "Protocol.decode", "Projection.reassemble",
-        "Sapling.encode", "Protocol.encode", "Projection.remainder", "spendSites", "actionSites",
-        "saplingBinding", "protocolBinding", "UseSite.context"), allowed, errors)
+    probe_reports, probe_graph = audit_probe(PROBE, OWNER, ENVELOPE_CALLS, allowed, errors)
+    shielded_reports, shielded_graph = audit_probe(SHIELDED_PROBE, SHIELDED, SHIELDED_CALLS, allowed, errors)
     errors += paths(pure, (OWNER, SHIELDED), FORBIDDEN_IMPORTS)
     errors += paths(pure, (f"{OWNER}.Spec",),
                     (f"{OWNER}.Exec", f"{OWNER}.Maps", f"{OWNER}.Proofs",
                      f"{OWNER}.Writer", f"{OWNER}.Layout", f"{OWNER}.Payload"))
     errors += paths(pure, (f"{SHIELDED}.Spec", f"{SHIELDED}.ProjectionSpec"),
                     tuple(f"{SHIELDED}.{x}" for x in ("Exec", "Projection", "Writer", "Assembly", "Sites")))
-    errors += paths(stable, STABLE, ("Zcash.Transaction.V7", FACADE, "Zcash.Runtime.WireV7"))
+    errors += paths(stable, STABLE, ("Zcash.Transaction.V7", "Zcash.Experimental", "Zcash.Runtime.WireV7",
+                                     "Zcash.Runtime.Zip219Probe", "Zcash.Runtime.FeesProbe"))
     # The source relation cannot depend on executable/native success; check the
     # actual module graph as well as exposing its elaborated definitions below.
     selected = {name: {"kind": row["kind"], "homeModule": row["home_module"],

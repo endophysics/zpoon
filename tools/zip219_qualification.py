@@ -3,6 +3,8 @@ from collections import Counter
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import integrity
@@ -59,6 +61,18 @@ def context():
     binding['inventory'] = identity(corpus.FIXTURE)
     binding['auditTool'] = identity(Path(audit.__file__))
     binding['profile'] = research_profile(ROOT / preservation.PROFILE)
+    # The native build runs cargo from PATH. Record both entry points (which
+    # can be rustup proxies) and the tools in the selected Rust installation.
+    install = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], cwd=ROOT, text=True).strip())
+    native = {}
+    for tool in ('cargo', 'rustc'):
+        command = shutil.which(tool)
+        require(command, f'missing native tool: {tool}')
+        native[tool] = {'command': str(Path(command).absolute()),
+                        'launcher': identity(Path(command), executable=True),
+                        'binary': identity(install / 'bin' / tool, executable=True),
+                        'version': subprocess.check_output([tool, '-vV'], cwd=ROOT, text=True).strip()}
+    binding['nativeToolchain'] = native
     return binding
 
 

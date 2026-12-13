@@ -1187,28 +1187,44 @@ context digest and successful invocation with all three streams. The
 `amount-head-only` control leaves `allowed, negative` intact but incorrectly
 produces `[99, 100]` on `batch-late-negative`; the correct amount is absent.
 
-For a portable review, give each contract decision directory in order (each
-contains `contract.diff` and `contract-update.log`). Save the printed manifest
-SHA-256 separately from the archive.
+For a portable review, export from the original checkout before removing
+its build products. Give each contract decision directory in order (each
+contains `contract.diff` and `contract-update.log`), ending with the selected
+digest. Save the printed manifest SHA-256 separately. Preserve the archive
+privately: original transcripts include machine-local paths.
 
 ```sh
-python3 -B tools/zip219_review.py export "$RUN/zip219" review.tar.gz \
-  --contracts "$PRIOR_DECISION" --contracts "$DECISION"
+MANIFEST_SHA256=$(python3 -I -B tools/zip219_review.py export "$RUN/zip219" review.tar.gz \
+  --contracts "$DECISION" --corpus "$INPUTS/corpora/nu7" \
+  --shielded "$RUN/shielded" --fees "$RUN/fees")
 python3 -B tests/zip219_review_controls.py review.tar.gz "$MANIFEST_SHA256"
-# In a fresh extraction, using Python 3.11+ without Lake or Cargo:
-python3 -B tools/zip219_review.py verify --manifest-sha256 "$MANIFEST_SHA256"
 ```
 
-`zip219-review.json` records relative retained files and the original source
-inventory. Re-encoding the embedded downstream Lake manifest as UTF-8 must
-match its original size and digest. The verifier checks the source inventory
-with the recorded Zebra digest, not a fresh vendor hash. Only the required
-Zebra vector and NU7 manifest, index and H108 block are supplied. Invocation
-paths are provenance, never lookup roots. Verification checks transcripts,
-not new elaboration or dispatch. For a fresh gate, provision the pinned
-Zebra checkout (`tools/zpoon.py vendor zebra`), locked toolchains and offline
-Cargo dependencies, and supply the full original corpus. Native state and
-build products require that fresh run.
+Use Python 3.11+ and the independently selected `tools/` directory from
+the issuing revision, **not** a script selected by the archive. Supply the
+pinned Zebra tree separately (e.g. `tools/zpoon.py vendor zebra`). No
+compiler, Cargo cache, original checkout or original corpus is needed.
+
+```sh
+python3 -I -B "$READER/zip219_review.py" unpack review.tar.gz "$NEW_DIR" \
+  --manifest-sha256 "$MANIFEST_SHA256"
+python3 -I -B "$READER/zip219_review.py" verify --issued-root "$NEW_DIR" \
+  --vendor "$ZEBRA" --manifest-sha256 "$MANIFEST_SHA256" --require-all
+```
+
+The selection is ZIP 219 with its raw and native cutoff observations,
+plus the combined envelope/shielded and fee gates. Omitting either optional
+gate yields a **partial** result; omit `--require-all` only to review such a
+selection. `zip219-review.json` binds ordered artifact roles to original
+receipts, case and mutation inventories, original command contexts and
+relative content identities. The reader checks the actual Zebra content,
+the original H0–481 prefix, the normative inputs and the full source inventory
+including the generated downstream Lake manifest. Recorded absolute paths
+are provenance only. Checker modules must match the independent distribution
+byte for byte. The result checks retained observations, not execution history
+attestation, fresh compilation, database replay, the projected-worker gate,
+or NU8 acceptance. Original binaries and toolchains are identified but not
+shipped; a new run requires rebuilding and provisioning native dependencies.
 
 ### Experimental V7 fees and voluntary removals
 

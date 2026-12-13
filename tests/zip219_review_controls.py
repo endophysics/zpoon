@@ -1,6 +1,7 @@
 """Exercise the exported tar, not a development checkout with extra artifacts."""
 from contextlib import contextmanager
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -10,12 +11,19 @@ import tarfile
 import tempfile
 import unittest
 
-# Execute the extracted consumer with no compilers on PATH, no writes and no
-# subprocesses. In particular, never follow recorded paths back to the issuer.
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import review_transport as transport
+
+# Run the independently selected reader without compilers, writes, processes,
+# or reads from the issuer's tree, original directories or corpus.
 DRIVER = '''
 import os, pathlib, runpy, sys
 root = pathlib.Path.cwd()
-issuer, reader, digest = sys.argv[1:]
+reader, digest, vendor, *options = sys.argv[1:]
+import json
+manifest = json.loads((root / 'zip219-review.json').read_bytes())
+issuer = tuple(p + '/' for p in manifest['dependencies']['origin'].values())
 def deny(event, args):
     if event in ('subprocess.Popen', 'os.system', 'os.posix_spawn', 'os.exec'):
         raise AssertionError('launched a process')
@@ -23,10 +31,11 @@ def deny(event, args):
         path, mode, flags = args
         if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
             raise AssertionError('wrote during review')
-        if isinstance(path, str) and path.startswith(issuer + '/'):
+        if isinstance(path, str) and path.startswith(issuer):
             raise AssertionError('read original checkout: ' + path)
 sys.addaudithook(deny)
-sys.argv = [reader, 'verify', '--issued-root', str(root), '--manifest-sha256', digest]
+sys.argv = [reader, 'verify', '--issued-root', str(root), '--manifest-sha256', digest,
+            '--vendor', vendor, *options]
 runpy.run_path(reader, run_name='__main__')
 '''
 
@@ -42,17 +51,18 @@ class ArchiveReview(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.root = Path(temp.name) / 'extracted'
         cls.reader = Path(temp.name) / 'reviewer' / 'zip219_review.py'
-        cls.reader.parent.mkdir()
-        shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / cls.reader.name, cls.reader)
-        with tarfile.open(cls.archive) as source:
-            source.extractall(cls.root, filter='data')
+        shutil.copytree(ROOT / 'tools', cls.reader.parent, ignore=shutil.ignore_patterns('__pycache__'))
+        cls.vendor = Path(temp.name) / 'zebra'
+        shutil.copytree(ROOT / 'vendor/zebra', cls.vendor, symlinks=True,
+                        ignore=shutil.ignore_patterns('.git', 'target', '__pycache__', '.DS_Store'))
+        transport.unpack(cls.archive, cls.root, 'zip219-review.json', cls.digest)
         cls.manifest = cls.root / 'zip219-review.json'
-        cls.issuer = str(Path(json.loads((cls.root / 'evidence/zip219-evidence.json').read_bytes())
-                              ['context']['contract']['path']).parents[1])
+        cls.selection = json.loads(cls.manifest.read_bytes())['selection']
 
-    def check(self, bad=None, digest=None):
-        result = subprocess.run([sys.executable, '-I', '-B', '-c', DRIVER, self.issuer, str(self.reader),
-                                 digest or self.digest], cwd=self.root, env={'PATH': ''}, text=True,
+    def check(self, bad=None, digest=None, *, vendor=None, require_all=False):
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', DRIVER, str(self.reader),
+                                 digest or self.digest, str(vendor or self.vendor),
+                                 *(['--require-all'] if require_all else [])], cwd=self.root, env={'PATH': ''}, text=True,
                                 capture_output=True, timeout=30)
         if bad is None:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -60,9 +70,15 @@ class ArchiveReview(unittest.TestCase):
             receipt = json.loads((self.root / 'evidence/receipt.json').read_bytes())
             self.assertEqual(checked['readerSha256'], seal(self.reader.read_bytes())['sha256'])
             self.assertEqual(checked['sourceSha256'], receipt['executionAccounting']['sourceSha256'])
-            self.assertEqual(checked['families'], receipt['families'])
-            self.assertEqual(checked['executions'], receipt['executions'])
-            self.assertEqual(checked['boundMutations'], receipt['families']['zip219-mutations'])
+            self.assertEqual(checked['selection'], self.selection)
+            self.assertEqual(set(checked['gates']), set(self.selection))
+            self.assertEqual(checked['partial'], self.selection != ['zip219', 'v7-shielded', 'fees-nsm'])
+            for gate in self.selection:
+                base = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'fees-nsm': 'fees'}[gate]
+                data = (self.root / base / 'receipt.json').read_bytes()
+                issued = json.loads(data)
+                self.assertEqual(checked['gates'][gate], {'families': issued['families'],
+                                 'executions': issued['executions'], 'receiptSha256': seal(data)['sha256']})
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(bad, result.stderr)
@@ -177,9 +193,12 @@ class ArchiveReview(unittest.TestCase):
                                 stage['cwd'] = '/unrelated'
 
     def test_contract_and_control_transcripts(self):
+        runner = (self.root / 'evidence/zip219_runner_controls.stderr.log').read_text()
+        count = next(line.split()[1] for line in runner.splitlines() if line.startswith('Ran '))
         for log, before, after, reason in (
             ('zip219-contract.stdout.log', b'(external expectation checked)', b'(not checked)', 'missing contract success'),
-            ('zip219_runner_controls.stderr.log', b'Ran 7 tests', b'Ran 6 tests', 'inconsistent control transcript'),
+            ('zip219_runner_controls.stderr.log', f'Ran {count} tests'.encode(),
+             f'Ran {int(count) + 1} tests'.encode(), 'inconsistent control transcript'),
             ('zip219_reference_controls.stderr.log', b'test_late_rejection', b'test_unrelated', 'inconsistent control transcript'),
             ('zip219_reference_controls.stderr.log', b'\nOK\n', b'\nFAILED\n', 'inconsistent control transcript'),
         ):
@@ -199,14 +218,16 @@ class ArchiveReview(unittest.TestCase):
         for version in (True, 1.0, 2):
             with self.subTest(version=version), self.resealed('unsupported qualification receipt schema') as (_, r):
                 r['schemaVersion'] = version
-        for total in (0, -1, True, 1.5, '159', 158, 159.0):
+        issued = json.loads((self.root / 'evidence/receipt.json').read_bytes())['executions']
+        for total in (0, -1, True, 1.5, str(issued), issued - 1, float(issued)):
             with self.subTest(total=total), self.resealed('execution total mismatch') as (_, r):
                 r['executions'] = total
 
     def test_family_accounting(self):
         with self.resealed('family accounting mismatch', check_original=True) as (_, r):
             r.update(executions=0, families={})
-        for count in (0, -1, True, 5.0, 5.5, '5'):
+        issued = json.loads((self.root / 'evidence/receipt.json').read_bytes())['families']['zip219-literals']
+        for count in (0, -1, True, float(issued), issued + 0.5, str(issued)):
             with self.subTest(count=count), self.resealed('family accounting mismatch') as (_, r):
                 r['families']['zip219-literals'] = count
                 if not isinstance(count, str):
@@ -274,6 +295,125 @@ class ArchiveReview(unittest.TestCase):
                     self.check('bad embedded dependency: ' + name, hashlib.sha256(altered).hexdigest())
         finally:
             self.manifest.write_bytes(original)
+
+    def test_resealed_execution_claims(self):
+        for field in ('sourceSha256', 'contractDigest'):
+            with self.subTest(field=field), self.resealed(
+                    'source inventory mismatch' if field == 'sourceSha256' else 'foreign contract') as (_, receipt):
+                receipt['executionAccounting'][field] = '0' * 64
+        with self.resealed('foreign evidence or probe') as (_, receipt):
+            receipt['executionAccounting']['probe']['sha256'] = '0' * 64
+        with self.resealed('substituted reference observation') as (report, _):
+            report['referenceCases'][0] = report['referenceCases'][1]
+        with self.resealed('failed or foreign compilation') as (report, receipt):
+            row = report['challenges'][0]['execution']['invocation']
+            receipt['cases'][receipt['cases'].index(row)]['timedOut'] = True
+            row['timedOut'] = True
+
+    def test_resealed_manifest_omissions(self):
+        original = self.manifest.read_bytes()
+        for field, reason in [('sources', 'source inventory mismatch'),
+                              ('artifactRoles', 'receipt dependency coverage changed'),
+                              ('rebuildOnly', 'receipt dependency coverage changed')]:
+            with self.subTest(field=field):
+                manifest = json.loads(original)
+                if field == 'sources':
+                    del manifest[field]['examples/downstream/lake-manifest.json']
+                elif field == 'artifactRoles':
+                    roles = manifest['dependencies'][field]
+                    roles[0] = roles[1]
+                else:
+                    manifest['dependencies'][field]['lean/.lake/build/bin/zip219_probe']['sha256'] = '0' * 64
+                try:
+                    data = json.dumps(manifest).encode()
+                    self.manifest.write_bytes(data)
+                    self.check(reason, seal(data)['sha256'])
+                finally:
+                    self.manifest.write_bytes(original)
+
+    def test_selection_and_dependencies(self):
+        complete = self.selection == ['zip219', 'v7-shielded', 'fees-nsm']
+        self.check(None if complete else 'partial gate selection', require_all=True)
+        with tempfile.TemporaryDirectory() as empty:
+            self.check('unverified external Zebra contents', vendor=empty)
+        roles = ['evidence/zip219-integrity.json', 'evidence/profile-scheduled.json',
+                 'corpus/blocks/0000000481.raw']
+        if 'fees-nsm' in self.selection:
+            roles += ['fees/fees-integrity.json', 'fees/fees.stdout.log',
+                      'fees/mutation-fees-coupled-direction.stdout.log', 'fees/profile-launch/altered.json']
+        if 'v7-shielded' in self.selection:
+            roles += ['shielded/v7-integrity.json', 'shielded/shielded-reference.stdout.log',
+                      'shielded/context-wrap.stdout.log']
+        for name in roles:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.rename(self.root.parent / path.name)
+                try:
+                    self.check('missing or indirect dependency: ' + name)
+                finally:
+                    original.rename(path)
+
+    def test_component_receipts(self):
+        for gate, base, reason in [('fees-nsm', 'fees', 'accounting invocation'),
+                                   ('v7-shielded', 'shielded', 'V7 invocation')]:
+            if gate not in self.selection:
+                continue
+            path = self.root / base / 'receipt.json'
+            original = path.read_bytes()
+            manifest = self.manifest.read_bytes()
+            with self.subTest(gate=gate):
+                try:
+                    receipt = json.loads(original)
+                    stages = receipt['cases']
+                    victim = next(s for s in stages if s['label'].startswith('mutation-'))
+                    stages[stages.index(victim) + 1] = victim
+                    data = json.dumps(receipt).encode()
+                    path.write_bytes(data)
+                    altered = json.loads(manifest)
+                    altered['supplement'][base + '/receipt.json'] = seal(data)
+                    encoded = json.dumps(altered).encode()
+                    self.manifest.write_bytes(encoded)
+                    self.check(reason, seal(encoded)['sha256'])
+                finally:
+                    self.manifest.write_bytes(manifest)
+                    path.write_bytes(original)
+
+    def test_untrusted_checker_and_redirects(self):
+        path = self.root / 'tools/fees_review.py'
+        original = path.read_bytes()
+        try:
+            path.write_bytes(b'raise RuntimeError("unapproved module ran")')
+            self.check('untrusted checker: fees_review.py')
+        finally:
+            path.write_bytes(original)
+        path = self.root / 'evidence/zip219-reference.stdout.log'
+        original = path.rename(self.root.parent / path.name)
+        try:
+            path.symlink_to(original)
+            self.check('indirect archive member')
+        finally:
+            path.unlink()
+            original.rename(path)
+
+    def test_unsafe_archives(self):
+        for names, kind in [(('../escape',), tarfile.REGTYPE), (('/absolute',), tarfile.REGTYPE),
+                            (('a/../b',), tarfile.REGTYPE), (('a', 'a'), tarfile.REGTYPE),
+                            (('a', 'A'), tarfile.REGTYPE), (('a',), tarfile.SYMTYPE),
+                            (('a',), tarfile.LNKTYPE)]:
+            with self.subTest(names=names, kind=kind), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                archive = root / 'bad.tar.gz'
+                with tarfile.open(archive, 'w:gz') as package:
+                    package.addfile(tarfile.TarInfo('manifest'), io.BytesIO())
+                    for name in names:
+                        header = tarfile.TarInfo(name)
+                        header.type = kind
+                        if kind != tarfile.REGTYPE:
+                            header.linkname = 'manifest'
+                        package.addfile(header, io.BytesIO())
+                with self.assertRaisesRegex(ValueError, 'bad dependency path|duplicate or unsafe'):
+                    transport.unpack(archive, root / 'issued', 'manifest', seal(b'')['sha256'])
+                self.assertFalse((root / 'issued').exists())
 
     def test_relocation(self):
         self.check()

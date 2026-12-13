@@ -186,9 +186,8 @@ def verify(required, planned, outcomes, checked, *, context):
                                assemble, intended, 'shielded-')
 
 
-def challenge_context(root, output, cases, artifacts, lake, sites):
-    """Probe the LE16 boundary directly, without inventing a codec count cap."""
-    from qualification import run_process
+def context_units(sites):
+    """Construct the original and wrapping LE16 boundary experiments."""
     target = 'if i < 65536 then some (appendLE .empty 2 i) else none'
     if sites.count(target) != 1:
         raise ValueError('invalid context fault anchor')
@@ -199,11 +198,18 @@ open Zcash.Transaction.V7.Shielded
 #eval IO.println (context (some 0) (some 65536) == none)
 #eval IO.println (context (some 0) (some 65536) == some ⟨#[0,0]⟩)
 '''
+    return {'baseline': sites + driver, 'wrap': mutated + driver}
+
+
+def challenge_context(root, output, cases, artifacts, lake, sites):
+    """Probe the LE16 boundary directly, without inventing a codec count cap."""
+    from qualification import run_process
     results = {}
-    for label, src, want in [('baseline', sites, ['true', 'true', 'false']),
-                             ('wrap', mutated, ['true', 'false', 'true'])]:
+    units = context_units(sites)
+    for label, want in [('baseline', ['true', 'true', 'false']),
+                        ('wrap', ['true', 'false', 'true'])]:
         unit = output / f'context-{label}.lean'
-        unit.write_text(src + driver)
+        unit.write_text(units[label])
         artifacts.append(identity(unit))
         transcript, _, _ = run_process(root / 'lean', output, f'context-{label}',
                                         [lake, 'env', 'lean', str(unit)], cases, timeout=30)

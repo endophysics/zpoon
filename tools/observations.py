@@ -42,14 +42,15 @@ def source_closure(root: Path) -> str:
     return canonical_hash(source_inventory(root))
 
 
-def source_inventory(root: Path) -> list[tuple[str, str]]:
+def source_inventory(root: Path, *, vendor: Path | None = None) -> list[tuple[str, str]]:
+    """Detached readers can relocate the Zebra tree, never substitute a digest."""
     suffixes = {".c", ".cxx", ".cpp", ".h", ".hpp", ".rs", ".lock", ".toml", ".lean", ".py", ".sh", ".json", ".nix", ".md"}
     skip = {".git", ".lake", "target", "__pycache__", ".cargo-home"}
     inventory = []
     for name in ("Cargo.toml", "Cargo.lock", "toolchains.lock.toml", "rust-toolchain.toml", ".cargo/config.toml"):
         path = root / name
         inventory.append((name, sha256(path)))
-    _, zebra = vendor_content(root / "vendor/zebra")
+    _, zebra = vendor_content(root / "vendor/zebra" if vendor is None else vendor)
     inventory.append(("vendor/zebra", zebra))
     for name in ("lean", "crates", "xtask", "fuzz", "requirements", "tools", "profiles", "tests", "fixtures", "scripts", "examples", "decisions", "docs"):
         for directory, children, names in os.walk(root / name, followlinks=False):

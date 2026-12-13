@@ -1,15 +1,16 @@
-"""Export or verify a ZIP 219 qualification without rebuilding it."""
+"""Export or verify ZIP 219 and selected V7 and fee observations without rebuilding."""
 import argparse
-import hashlib
-import io
 import json
 from pathlib import Path
-import re
 import sys
-import tarfile
 
-ROOT = Path(__file__).resolve().parents[1]
+TRUSTED = Path(__file__).resolve().parent
+ROOT = TRUSTED.parent
 MANIFEST = 'zip219-review.json'
+SCHEMA = 'zpoon.zip219.review.v3'
+SCOPE = 'retained observations only; no compilation, binary execution, native state replay or NU8 validation'
+sys.path.insert(0, str(TRUSTED))
+import review_transport as transport
 
 
 def arguments():
@@ -19,25 +20,41 @@ def arguments():
     make.add_argument('run', type=Path)
     make.add_argument('archive', type=Path)
     make.add_argument('--contracts', action='append', type=Path, required=True)
+    make.add_argument('--corpus', type=Path, required=True, help='original pinned NU7 corpus')
+    make.add_argument('--shielded', type=Path, help='combined envelope and shielded gate output')
+    make.add_argument('--fees', type=Path, help='fees gate using this exact ZIP 219 output')
+    extract = commands.add_parser('unpack')
+    extract.add_argument('archive', type=Path)
+    extract.add_argument('destination', type=Path)
+    extract.add_argument('--manifest-sha256', required=True)
     check = commands.add_parser('verify')
     check.add_argument('--manifest-sha256', required=True)
-    check.add_argument('--issued-root', type=Path, default=ROOT, help='unchanged extracted campaign')
+    check.add_argument('--issued-root', type=Path, required=True, help='unchanged extracted campaign')
+    check.add_argument('--vendor', type=Path, required=True, help='independently provisioned Zebra tree')
+    check.add_argument('--require-all', action='store_true', help='reject a component-only selection')
     return parser.parse_args()
 
 
 if __name__ == '__main__':
     args = arguments()
+    if args.operation == 'unpack':
+        transport.unpack(args.archive, args.destination, MANIFEST, args.manifest_sha256)
+        raise SystemExit(0)
     if args.operation == 'verify':
-        # A detached reader uses the issued oracle, source assemblers and pins,
-        # never a different checkout's definitions or its build products.
         ROOT = args.issued_root.resolve(strict=True)
-        if hashlib.sha256((ROOT / MANIFEST).read_bytes()).hexdigest() != args.manifest_sha256:
+        transport.regular(ROOT / MANIFEST)
+        if transport.digest(ROOT / MANIFEST) != args.manifest_sha256:
             raise ValueError(f'bad dependency: {MANIFEST}')
-        sys.path.insert(0, str(ROOT / 'tools'))
+        # Only the independently selected checker may run. Bind every module
+        # before importing it with its original, now relocated data roots.
+        transport.select_checker(ROOT, TRUSTED)
+        sys.path[0] = str(ROOT / 'tools')
 
 import integrity
 from observations import canonical_hash, identity, sha256, source_inventory
-from qualification import MANDATORY_CASES, parse_unittest_count
+from review_roles import Run, PREFIX, content, continuation, control_summary
+from review_transport import load
+from source_identity import vendor_content
 from v5_cases import VECTOR_MAIN_687113
 from v7_mutation_audit import Context, require
 from v7_reference import compare
@@ -49,94 +66,70 @@ VENDOR = 'vendor/zebra'
 EVIDENCE = 'zip219-evidence.json'
 
 
-def load(path):
-    return json.loads(path.read_bytes())
-
-
-def content(item):
-    return {k: item[k] for k in ('bytes', 'sha256')}
-
-
-def disposition(receipt, report, root, output):
-    """Classify by exact identities, never by scanning a development output tree."""
-    binding, preservation = report['context'], report['preservation']
-    corpus = Path(preservation['corpus'])
-    external = {'vendor': load(ROOT / 'requirements/vendor-zebra.json'),
-                'toolchain': binding['toolchain'], 'python': preservation['python'],
-                'fullCorpus': preservation['corpusInputs']}
-    rebuild = [*report['buildOutputs'].values(), preservation['mutantOlean']]
-    retained = {}
-    for item in [*receipt['artifacts'], *binding['normative']]:
-        if item in rebuild or item in (preservation['lake'], preservation['python']):
-            continue
-        path = Path(item['path'])
-        if path.is_relative_to(output):
-            name = Path('evidence') / path.relative_to(output)
-        elif item in preservation['corpusInputs']:
-            name = Path('corpus') / path.relative_to(corpus)
-        else:
-            name = path.relative_to(root)
-        require(retained.setdefault(str(name), content(item)) == content(item), f'conflicting dependency: {name}')
-    return {'retained': retained, 'external': external, 'rebuildOnly': rebuild,
-            'state': 'rebuild only: replay the full pinned NU7 corpus for native candidate files and state'}
-
-
-def export(output, archive, contracts):
-    output = output.resolve(strict=True)
-    receipt, report = load(output / 'receipt.json'), load(output / EVIDENCE)
-    require(receipt['status'] == 'passed' and receipt['gate'] == gate.GATE, 'not a passed ZIP 219 receipt')
-    inventory = source_inventory(ROOT)
-    require(canonical_hash(inventory) == report['context']['sourceSha256'], 'source changed since qualification')
+def _sources(vendor):
+    require(not vendor.is_symlink() and vendor.is_dir(), 'unavailable external Zebra tree')
+    pin = load(ROOT / 'requirements/vendor-zebra.json')
+    count, fingerprint = vendor_content(vendor)
+    require(count == pin['fileCount'] and fingerprint == pin['contentSha256']
+            and pin['revision'] == guards.native.SOURCE_PIN, 'unverified external Zebra contents')
+    inventory = source_inventory(ROOT, vendor=vendor)
     sources = dict(inventory)
-    require(len(sources) == len(inventory), 'ambiguous source names')
-    plan = disposition(receipt, report, ROOT, output)
-    corpus = Path(report['preservation']['corpus'])
-    embedded = ROOT / EMBEDDED
-    manifest = {'schema': 'zpoon.zip219.review.v2', 'sourceSha256': canonical_hash(inventory),
-                'sources': sources, 'contractDigest': report['contractDigest'], 'dependencies': plan,
-                'embedded': {EMBEDDED: {**content(identity(embedded)), 'utf8': embedded.read_bytes().decode()}},
-                'supplement': {}}
-    files = {name: ROOT / name for name in sources if name not in (VENDOR, EMBEDDED)}
-    for name in plan['retained']:
-        prefix, _, suffix = name.partition('/')
-        files[name] = {'evidence': output, 'corpus': corpus}[prefix] / suffix if prefix in ('evidence', 'corpus') else ROOT / name
-    supplements = {'evidence/receipt.json': output / 'receipt.json', str(VECTOR_MAIN_687113): ROOT / VECTOR_MAIN_687113,
-                   'corpus/blocks/0000000108.raw': corpus / 'blocks/0000000108.raw'}
+    require(len(sources) == len(inventory) and sources[VENDOR] == fingerprint,
+            'ambiguous source names or changed vendor')
+    require(sha256(ROOT / VECTOR_MAIN_687113) == sha256(vendor / VECTOR_MAIN_687113.relative_to(VENDOR)),
+            'unverified Zebra vector')
+    return sources, canonical_hash(inventory), pin
+
+
+def _selection(outputs, corpus, source, digest):
+    prior = None
+    for name in PREFIX:
+        if name in outputs:
+            run = Run(name, ROOT, outputs[name], source, digest, corpus, prior=prior)
+            if prior is None:
+                prior = run
+            yield run
+
+
+def export(output, archive, contracts, corpus, shielded=None, fees=None):
+    outputs = {key: value.resolve(strict=True) for key, value in
+               [('zip219', output), ('v7-shielded', shielded), ('fees-nsm', fees)] if value is not None}
+    corpus = corpus.resolve(strict=True)
+    sources, source, pin = _sources(ROOT / VENDOR)
+    digest = integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest']
+    files = {name: ROOT / name for name in sources if name != VENDOR}
+    manifest = {'schema': SCHEMA, 'scope': SCOPE, 'selection': list(outputs), 'sourceSha256': source,
+                'sources': sources, 'sourceBytes': {name: path.stat().st_size for name, path in files.items()},
+                'contractDigest': digest, 'externalVendor': pin, 'components': {}, 'supplement': {},
+                'embedded': {EMBEDDED: {**content(identity(ROOT / EMBEDDED)), 'utf8': (ROOT / EMBEDDED).read_text()}}}
+    supplements = {str(VECTOR_MAIN_687113): ROOT / VECTOR_MAIN_687113}
+    for run in _selection(outputs, corpus, source, digest):
+        plan, paths = run.roles(sources, exporting=True)
+        for name, path in paths.items():
+            require(files.setdefault(name, path) == path and content(identity(path)) == plan['retained'][name],
+                    f'changed or conflicting dependency: {name}')
+        supplements[plan['receipt']] = run.output / 'receipt.json'
+        if run.gate == gate.GATE:
+            manifest['dependencies'] = plan
+            _, blocks = continuation(run, exporting=True)
+            supplements.update(blocks)
+        else:
+            manifest['components'][run.gate] = plan
     for i, directory in enumerate(contracts):
         for name in ('contract.diff', 'contract-update.log'):
-            supplements[f'contracts/{i}/{name}'] = directory / name
+            supplements[f'contracts/{i}/{name}'] = directory.resolve(strict=True) / name
     for name, path in supplements.items():
+        require(name not in files, f'conflicting supplement: {name}')
         manifest['supplement'][name] = content(identity(path))
         files[name] = path
     data = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
-    with tarfile.open(archive, 'x:gz') as package:
-        for name, path in sorted(files.items()):
-            require(path.is_file() and not path.is_symlink(), f'missing or indirect dependency: {name}')
-            require(not Path(name).is_absolute() and '..' not in Path(name).parts, f'bad archive path: {name}')
-            package.add(path, arcname=name, recursive=False)
-        header = tarfile.TarInfo(MANIFEST)
-        header.size = len(data)
-        package.addfile(header, io.BytesIO(data))
-    return hashlib.sha256(data).hexdigest()
+    return transport.pack(archive, files, MANIFEST, data)
 
 
 def check_file(name, expected):
-    require(not Path(name).is_absolute() and '..' not in Path(name).parts, f'bad dependency path: {name}')
-    path = ROOT / name
+    path = ROOT / transport.relative(name)
     require(path.is_file() and path.resolve() == path, f'missing or indirect dependency: {name}')
-    require(sha256(path) == expected['sha256'] and path.stat().st_size == expected.get('bytes', path.stat().st_size),
-            f'bad dependency: {name}')
-
-
-def control_summary(output, label):
-    transcript = ''.join((output / f'{label}.{stream}.log').read_text() for stream in ('stdout', 'stderr'))
-    total, skipped = parse_unittest_count(transcript, label)
-    passed = re.findall(r'^(test_\w+) \(__main__\.\w+\.\1\) \.\.\. ok$', transcript, re.MULTILINE)
-    require(skipped == 0 and transcript.rstrip().endswith('\nOK') and
-            len(re.findall(r'^Ran ', transcript, re.MULTILINE)) == 1 and
-            len(set(passed)) == len(passed) == total and MANDATORY_CASES[label + '.py'] <= set(passed),
-            f'{label}: inconsistent control transcript')
-    return dict(passedCases=sorted(passed), testsRun=total, executions=total, skipped=skipped)
+    require(compare(content(identity(path)), expected), f'bad dependency: {name}')
 
 
 def preservation_commands(root, origin, corpus, lake, python):
@@ -270,36 +263,11 @@ def check_accounting(receipt, report, literals, runner):
     return families
 
 
-def verify(expected_manifest):
-    require(sha256(ROOT / MANIFEST) == expected_manifest, f'bad dependency: {MANIFEST}')
-    manifest = load(ROOT / MANIFEST)
-    require(manifest['schema'] == 'zpoon.zip219.review.v2', 'unknown ZIP 219 manifest')
-    sources, plan = manifest['sources'], manifest['dependencies']
-    for name, digest in sources.items():
-        if name not in (EMBEDDED, VENDOR):
-            check_file(name, {'sha256': digest})
-    entry = manifest['embedded'][EMBEDDED]
-    raw = entry['utf8'].encode()
-    require(len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'] == sources[EMBEDDED],
-            f'bad embedded dependency: {EMBEDDED}')
-    require(sources[VENDOR] == plan['external']['vendor']['contentSha256'], 'bad external vendor identity')
-    for group in (plan['retained'], manifest['supplement']):
-        for name, item in group.items():
-            check_file(name, item)
-    output = ROOT / 'evidence'
-    receipt, report = load(output / 'receipt.json'), load(output / EVIDENCE)
+def _verify_zip(run, manifest, rows):
+    output, receipt = run.output, run.receipt
+    report = load(output / EVIDENCE)
     accounting, binding = receipt['executionAccounting'], report['context']
-    origin = Path(accounting['evidence']['path']).parent
-    root = Path(binding['contract']['path']).parents[1]
-    require(compare(receipt.get('schemaVersion'), 1), 'unsupported qualification receipt schema')
-    require(receipt['status'] == 'passed' and receipt['gate'] == gate.GATE and receipt['failure'] is None,
-            'invalid qualification result')
-    require(compare(plan, disposition(receipt, report, root, origin)), 'receipt dependency coverage changed')
-    require(canonical_hash(sorted(sources.items())) == binding['sourceSha256'] == accounting['sourceSha256']
-            == manifest['sourceSha256'], 'source inventory mismatch')
-    digest = integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest']
-    require(digest == manifest['contractDigest'] == report['contractDigest'] == accounting['contractDigest'],
-            'foreign contract')
+    origin, root = run.original, run.origin
     for name, item in [(EVIDENCE, accounting['evidence']), (gate.AUDIT, accounting['audit'])]:
         require(item['path'] == str(origin / name) and item in receipt['artifacts'], f'unbound {name}')
     require(report['audit'] == accounting['audit'] and report['mutationInventory'] == accounting['mutations']
@@ -310,18 +278,71 @@ def verify(expected_manifest):
     gate.verify_observations(output, report)
     gate.verify_mutations(output, report, ctx)
     literals, runner = check_launches(receipt, report, manifest, ctx)
-    corpus = ROOT / 'corpus'
-    rows, _ = guards.native.checked_inputs(corpus, output / 'profile-scheduled.json')
-    guards.verify_observations(output, report['preservation'], corpus, rows, report['buildOutputs'][guards.NATIVE]['sha256'])
-    families = check_accounting(receipt, report, literals, runner)
-    return {'sourceSha256': manifest['sourceSha256'], 'contractDigest': digest, 'manifestSha256': expected_manifest,
-            'readerSha256': sha256(Path(__file__)), 'families': families, 'executions': sum(families.values()),
-            'referenceRows': families['zip219-reference'], 'boundMutations': families['zip219-mutations'],
-            'scope': 'retained observations only; no compilation, native state replay or full vendor rehash'}
+    guards.verify_observations(output, report['preservation'], run.corpus, rows,
+                               report['buildOutputs'][guards.NATIVE]['sha256'])
+    return check_accounting(receipt, report, literals, runner)
+
+
+def verify(expected_manifest, vendor, require_all):
+    import fees_review
+    import v7_review
+    manifest = load(ROOT / MANIFEST)
+    require(manifest['schema'] == SCHEMA and manifest['scope'] == SCOPE, 'unknown review schema or scope')
+    selected = manifest['selection']
+    require(selected == [k for k in PREFIX if k in selected] and gate.GATE in selected and
+            set(selected[1:]) == manifest['components'].keys(), 'ambiguous gate selection')
+    require(not require_all or selected == list(PREFIX), 'partial gate selection')
+    plans = {gate.GATE: manifest['dependencies'], **manifest['components']}
+    members = transport.archive_files(ROOT)
+    needed = {MANIFEST, *manifest['sourceBytes']}
+    for group in [*(plan['retained'] for plan in plans.values()), manifest['supplement']]:
+        for name, item in group.items():
+            check_file(name, item)
+            needed.add(name)
+    require(members == needed, 'missing or unexpected archive members')
+    sources, source, pin = _sources(vendor)
+    require(compare(sources, manifest['sources']) and source == manifest['sourceSha256']
+            and compare(pin, manifest['externalVendor']) and compare(manifest['sourceBytes'],
+                {n: (ROOT / n).stat().st_size for n in sources if n != VENDOR}), 'source inventory mismatch')
+    entry = manifest['embedded'][EMBEDDED]
+    require(manifest['embedded'].keys() == {EMBEDDED} and
+            compare(entry, {**content(identity(ROOT / EMBEDDED)), 'utf8': (ROOT / EMBEDDED).read_text()}),
+            f'bad embedded dependency: {EMBEDDED}')
+    digest = integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest']
+    require(digest == manifest['contractDigest'], 'foreign contract')
+    outputs = {k: ROOT / PREFIX[k] for k in selected}
+    supplements = {str(VECTOR_MAIN_687113)}
+    results = {}
+    for run in _selection(outputs, ROOT / 'corpus', source, digest):
+        if run.gate == gate.GATE:
+            rows, blocks = continuation(run, exporting=False)
+            supplements.update(blocks)
+            counts = _verify_zip(run, manifest, rows)
+        elif run.gate == 'v7-shielded':
+            counts = v7_review.verify(run)
+        else:
+            counts = fees_review.verify(run)
+        plan, _ = run.roles(sources, exporting=False)
+        require(compare(plan, plans[run.gate]), f'{run.gate}: receipt dependency coverage changed')
+        require(compare(counts, run.receipt['families']) and compare(sum(counts.values()), run.receipt['executions'])
+                and all(type(n) is int and n > 0 for n in counts.values()), 'not a complete nonempty gate')
+        results[run.gate] = {'families': counts, 'executions': sum(counts.values()),
+                             'receiptSha256': sha256(run.output / 'receipt.json')}
+        supplements.add(plan['receipt'])
+    decisions = len({name.split('/')[1] for name in manifest['supplement'] if name.startswith('contracts/')})
+    require(decisions > 0 and manifest['supplement'].keys() == supplements | {
+        f'contracts/{i}/{name}' for i in range(decisions) for name in ('contract.diff', 'contract-update.log')},
+        'missing or unexpected supplementary roles')
+    for name in ('contract.diff', 'contract-update.log'):
+        decision = ROOT / f'contracts/{decisions - 1}/{name}'
+        require(decision.read_text().splitlines()[-1] == f'proposed {digest}', 'foreign contract decision')
+    return {'sourceSha256': source, 'contractDigest': digest, 'manifestSha256': expected_manifest,
+            'readerSha256': sha256(Path(__file__)), 'gates': results, 'selection': selected,
+            'partial': selected != list(PREFIX), 'scope': SCOPE, 'verifiedVendor': pin}
 
 
 if __name__ == '__main__':
     if args.operation == 'export':
-        print(export(args.run, args.archive, args.contracts))
+        print(export(args.run, args.archive, args.contracts, args.corpus, args.shielded, args.fees))
     else:
-        print(json.dumps(verify(args.manifest_sha256), sort_keys=True))
+        print(json.dumps(verify(args.manifest_sha256, args.vendor, args.require_all), sort_keys=True))

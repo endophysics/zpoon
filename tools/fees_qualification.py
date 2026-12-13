@@ -229,7 +229,7 @@ def continuation(rows):
     return [healthy, same, replay, healthy], [expected, {'error':'pools'}, {'error':'transport'}, expected]
 
 
-def controls(rows, report, ctx, required):
+def controls(rows, report, ctx, required, *, check_context=build_context):
     detections = []
     def reject(name, check):
         try:
@@ -268,7 +268,7 @@ def controls(rows, report, ctx, required):
         reject(name, lambda: compare_rows(rows, altered))
     for key in ('sourceSha256','profile','toolchain','contract'):
         changed = {**report, 'context':{**report['context'],key:None}}
-        reject('stale-'+key, lambda: build_context(ctx.directory, changed, ctx.audit['binding']))
+        reject('stale-'+key, lambda: check_context(ctx.directory, changed, ctx.audit['binding']))
     for name in ('missing-mutation','duplicate-mutation','stale-compilation','changed-response'):
         changed = deepcopy(report['mutations'])
         outcome = changed['outcomes'][0]
