@@ -18,6 +18,10 @@ CB = 'r.subsidy - f.total - r.base.feeContribution'
 FAULTS = (
     Fault('sign-reversal','ordinary-fee',ZERO, (('ModernExec',CHECK[1],'0 ≤ delta v 5 && -delta v 5 ≤ m'),)),
     Fault('coupled-sign','ordinary-positive-fee','ordinary-fee',(SOURCE,CHECK)),
+    Fault('coupled-direction', 'ironwood-zero-flags-4', 'ironwood-zero-flags-6', (
+        ('ModernSpec', 'x.isNone = true ∨ enabled', 'ownedBalance x = 0 ∨ enabled'),
+        ('ModernExec', 'x.isNone || enabled', 'decide (ownedBalance x = 0) || enabled')),
+        ('orchard-zero-flags-0', 'ironwood-zero-flags-0')),
     Fault('fee-plus-donation', A, B, (('BatchSpec','t.ordinary.map fun r => r.detail.paid',
         't.ordinary.map fun r => r.detail.paid + r.detail.voluntary'),)),
     Fault('omit-first-removal', A, 'bound-ordinary-removal-only', (('BatchSpec',
@@ -65,7 +69,7 @@ def sources():
 
 def assemble(parts, fault=None, *, prove=None):
     if prove is None:
-        prove = fault is None or fault.name == 'coupled-sign'
+        prove = fault is None or fault.name in ('coupled-sign', 'coupled-direction')
     original = parts.copy()
     if fault:
         for unit, before, after in fault.edits:
@@ -81,10 +85,10 @@ def assemble(parts, fault=None, *, prove=None):
             else:
                 body.append(line)
     if prove:
-        start = formal.index('theorem checkFee7_iff ')
-        end = formal.index('theorem checkRemoval7_iff ', start)
-        body.extend(['namespace Zcash.Experimental.NU8.Fees','open Zcash.Transaction.V7',
-                     formal[start:end], 'end Zcash.Experimental.NU8.Fees'])
+        imports.add('import Zcash.Transaction.V7.Shielded.ProjectionProofs')
+        start = formal.index('namespace Zcash.Experimental.NU8.Fees')
+        end = formal.index('theorem bind7_directions ', start)
+        body.extend([formal[start:end], 'end Zcash.Experimental.NU8.Fees'])
     return '\n'.join([*sorted(imports), *body, ''])
 
 

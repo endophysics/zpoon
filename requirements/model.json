@@ -1379,7 +1379,7 @@
           "declaration": "Zcash.Experimental.NU8.Fees.bind7_iff",
           "kind": "equivalence",
           "subject": "Bind the public shielded flow",
-          "scope": "Same paired source, role and projected balances with ZIP 219, transaction-wide directions and no transparent effect. Requires separate declaration checks."
+          "scope": "Same paired source, role and projected balances with ZIP 219, transaction-wide directions and no transparent effect. Each present Orchard and Ironwood bundle independently enables spends or outputs, even with no delta. Requires separate declaration checks."
         },
         {
           "id": "claim:transaction:experimental-fees-ordinary",
@@ -4394,6 +4394,14 @@
         {
           "container": "source:zip:zip-0248-rst",
           "path": "atlas/source/zcash-zips-source/zips/zip-0248.rst",
+          "line_start": 716,
+          "line_end": 736,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0248.rst:716-736",
+          "digest": "36ff6f1d02ba32707a2275a8d417c28df18cc52e99620ae0d48035828a13c6d5"
+        },
+        {
+          "container": "source:zip:zip-0248-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0248.rst",
           "line_start": 759,
           "line_end": 951,
           "locator": "atlas/source/zcash-zips-source/zips/zip-0248.rst:759-951",
@@ -4515,9 +4523,9 @@
           "container": "source:protocol:txnconsensus",
           "path": "atlas/source/zcash-zips-source/protocol/protocol.tex",
           "line_start": 14077,
-          "line_end": 14103,
-          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14077-14103",
-          "digest": "7fb98a0119c95a5287b4c2370edef86982f9998a6d1e8d2d9719790f3bcf9b39"
+          "line_end": 14105,
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14077-14105",
+          "digest": "a266aaabe2deea07c318eeb1c53fb15ccbc920183385048b62384172f38715ff"
         },
         {
           "container": "source:protocol:txnconsensus",
@@ -7016,6 +7024,10 @@
         },
         {
           "obligation": "obligation:transaction:experimental-fees",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0248.rst:716-736"
+        },
+        {
+          "obligation": "obligation:transaction:experimental-fees",
           "locator": "atlas/source/zcash-zips-source/zips/zip-0248.rst:759-951"
         },
         {
@@ -7076,7 +7088,7 @@
         },
         {
           "obligation": "obligation:transaction:experimental-fees",
-          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14077-14103"
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14077-14105"
         },
         {
           "obligation": "obligation:transaction:experimental-fees",
@@ -10796,7 +10808,7 @@
         "fees-source-only",
         "fees-omission"
       ],
-      "fees_requests_sha256": "a7635b4757310e254110a4869a86f14d3bab973825aa1ded1b2772cca79a4174",
+      "fees_requests_sha256": "5885173787fd7af057622d3e243970d8b507ebf529e3d19cc818b83735289254",
       "fees_mutations": [
         {
           "fault": "sign-reversal",
@@ -10808,6 +10820,12 @@
           "fault": "coupled-sign",
           "witness": "ordinary-positive-fee",
           "preserved": "ordinary-fee",
+          "kind": "behavioral-kill"
+        },
+        {
+          "fault": "coupled-direction",
+          "witness": "ironwood-zero-flags-4",
+          "preserved": "ironwood-zero-flags-6",
           "kind": "behavioral-kill"
         },
         {

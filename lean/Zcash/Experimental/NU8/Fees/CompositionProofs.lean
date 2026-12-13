@@ -37,6 +37,21 @@ theorem Ordered.coverage {co h i xs rs} (a : Ordered co h i xs rs) :
       obtain ⟨rr,hrr,source⟩ := ih.2 j y (by simpa using eq)
       exact ⟨rr,by simpa using hrr,by rwa [show i+j.succ = i+1+j by omega]⟩
 
+/-- At the same supplied ordinal, success constrains both modern bundles,
+including a bundle without a physical delta entry. -/
+theorem submit_directions {p base scope xs q} {j : Nat} {x r v projection econ}
+    (ok : (submit p base scope xs).2 = .ok q) (input : xs[j]? = some x)
+    (row : q.trace.rows[j]? = some r) (modern : r.detail = .modern v projection econ) :
+    BundleDirection7 projection.orchard ∧ BundleDirection7 projection.ironwood := by
+  obtain ⟨_,_,_,_,_,ordered,_⟩ := (submit_iff ..).mp ok
+  obtain ⟨r',atIndex,source⟩ := ordered.coverage.2 j x input
+  rw [row] at atIndex
+  have same := Option.some.inj atIndex
+  subst r'
+  have readback := source.2.2.1
+  rw [modern] at readback
+  exact readback.2.2.2.1.bundles
+
 theorem Readback.cancel {co h x d} (a : Readback co h x d) (ordinary : d.coinbase = false) :
     d.physical.total = -(d.paid + d.voluntary) ∧ 0 ≤ d.paid ∧ 0 ≤ d.voluntary := by
   cases d with

@@ -311,6 +311,12 @@ def observe_bound(request, *, changed_rule=None):
             return error('zip219')
         if any(abs(int(p.get('balance','0'))) > MAX_MONEY for p in pools) or int(pools[1].get('balance','0')) < 0:
             return error('bundleRange')
+        # Protocol 14102–14105 applies separately to each nonempty bundle.
+        # The ZIP 248 transaction-wide alternatives cannot discharge this.
+        if changed_rule != 'coupled-direction' and any(
+                p['status'] == 'projected' and not (p['enableSpends'] or p['enableOutputs'])
+                for p in pools[1:]):
+            return error('direction')
         if ((int(sap.get('balance','0')) > 0 and not sap.get('spends')) or
                 (int(sap.get('balance','0')) < 0 and not sap.get('outputs')) or
                 any((int(p.get('balance','0')) > 0 and not p.get('enableSpends',False)) or

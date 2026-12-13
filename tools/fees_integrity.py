@@ -12,6 +12,7 @@ COINBASE = 'Zcash.Transaction.V7.Coinbase'
 PROBE = 'Zcash.Runtime.FeesProbe'
 PRINCIPAL = {OWNER + '.' + n for n in (
     'declare7_iff', 'checkFee7_iff', 'bind7_iff', 'linked7_of_source', 'map_balance7', 'ordinary7',
+    'checkBundleDirection7_iff', 'bind7_directions', 'submit_directions',
     'legacy_iff', 'LegacySource.cancel', 'legacy_resolution_bridge', 'reserve_iff',
     'ReserveSource.equations', 'ReserveSource.voluntary_bound', 'ReserveSource.no_reseed',
     'ReserveSource.zero_reduction', 'ReserveSource.payout_bounds', 'ReserveSource.inherited',
@@ -23,7 +24,7 @@ PRINCIPAL.update(COINBASE + '.' + n for n in ('decode_iff','Source.reconstruct',
 CALLS = {OWNER + '.' + n for n in (
     'submit', 'analyze', 'prepare', 'inspect', 'readDetail', 'economic', 'legacy', 'legacyBody',
     'declare7', 'checkFee7', 'checkRemoval7', 'bind7', 'entitlement', 'oldClaim', 'reserve',
-    'Trace.fees', 'Trace.removals', 'settle', 'poolLoop')}
+    'checkBundleDirection7', 'Trace.fees', 'Trace.removals', 'settle', 'poolLoop')}
 CALLS.update((COINBASE + '.decode', 'Zcash.Transaction.V7.Envelope.decodeExact',
               'Zcash.Transaction.V7.Shielded.decodeWithBudget', 'Zcash.Experimental.NU8.Zip219.resolve',
               'Zcash.Experimental.NU8.Zip219.inspectOne', 'Zcash.Accounting.Historical.checkedNsmTransition',

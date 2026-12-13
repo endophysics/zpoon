@@ -876,6 +876,42 @@
       "family": "mixed-occurrence",
       "hash": "e4a4930d57ce5894e490f3874ca2d8dbd40d37567a66f02a58839e52faa0dbd8",
       "expectedHash": "001946ffb7844d5c72bbb50c6f0dc7d80091ef059159f94e1d8a7798c49e4c3c"
+    },
+    {
+      "id": "orchard-zero-flags-0",
+      "family": "bundle-direction",
+      "hash": "e854d975884280cfd837e8d437dd2803956ab10721446b80230cd2d583a62b42",
+      "expectedHash": "2a952ad57468554d35db4728fb33bc46c757754b3c0f9021d07ba2c0585bd4be"
+    },
+    {
+      "id": "orchard-zero-flags-2",
+      "family": "bundle-direction",
+      "hash": "64c2220f31639a7b42ee3472f6eb187ae4156f123b73d987295b8c35e9c6ef76",
+      "expectedHash": "74b8886e21e70cdf9cfd5c1ddd5ade157a6a5072cf4a5ec42e513b52674883a2"
+    },
+    {
+      "id": "ironwood-zero-flags-0",
+      "family": "bundle-direction",
+      "hash": "5e79e760509c5bf114310414bed9e74585a4a7ec7c5b8aab9d3b22863d18514b",
+      "expectedHash": "2a952ad57468554d35db4728fb33bc46c757754b3c0f9021d07ba2c0585bd4be"
+    },
+    {
+      "id": "ironwood-zero-flags-2",
+      "family": "bundle-direction",
+      "hash": "cd3a1fb2fe6971bbded043c1358ac2994faa60bafd32f12dab2b23b97c060f59",
+      "expectedHash": "9b1d8e2fce26ffe5e2cd85fe34d9adf08a86ac62e81978bbbe8255e70f5b98e8"
+    },
+    {
+      "id": "ironwood-zero-flags-4",
+      "family": "bundle-direction",
+      "hash": "95732604e38fc663b100e25b1ce510d0972182358a0cec21328c6725ef284d88",
+      "expectedHash": "2a952ad57468554d35db4728fb33bc46c757754b3c0f9021d07ba2c0585bd4be"
+    },
+    {
+      "id": "ironwood-zero-flags-6",
+      "family": "bundle-direction",
+      "hash": "bf88e8932fa4e5ca1524d14695ce8f7242d419e5bb2d2ed2bbc353b0c1b8a117",
+      "expectedHash": "7304207cf935537ffa693df50bc2bd9d1e6a6c378079c17dd3c914faaf6b1e15"
     }
   ],
   "models": [

@@ -261,7 +261,8 @@ def run(root, output, arguments):
     families = {'fees-reference':len(rows), 'fees-models':len(report['models']),
                 'fees-history':len(report['legacy']['observations']), 'fees-continuation':len(retry),
                 'fees-mutations':len(inventory['executed']), 'fees-controls':len(report['controls']),
-                'fees-source-only':1, 'fees-omission':1}
+                'fees-source-only':1,
+                'fees-omission':sum('omission' in row for row in report['mutations']['outcomes'])}
     require(sorted(families) == sorted(selected['required_families']) and all(families.values()),
             'wrong or empty accounting families')
     require(binding == context(), 'accounting source or toolchain changed during qualification')

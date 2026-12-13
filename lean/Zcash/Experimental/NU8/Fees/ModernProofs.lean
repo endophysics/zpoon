@@ -34,15 +34,23 @@ theorem declare7_iff (m : Int) (c : Cursor) (v : Envelope.View) :
     obtain ⟨n,w,last⟩ := h.wire
     exact ⟨v,n,⟨w,last⟩,h.registry,h.fee,h.removalRules,h.balance,rfl⟩
 
+theorem checkBundleDirection7_iff (x : Option (Shielded.Owned Shielded.Protocol.View)) :
+    checkBundleDirection7 x = true ↔ BundleDirection7 x := by
+  simp [checkBundleDirection7, BundleDirection7, or_assoc]
+
 theorem bind7_iff (m : Int) (c : Cursor) (v : Envelope.View) (p : Shielded.Projection) :
     bind7 m c v = .ok p ↔ Bound7 m c v p := by
   simp only [bind7, guard_ok, bind_ok, map_ok, Shielded.decodeWithBudget_iff,
-    Except.ok.injEq]
+    Bool.and_eq_true, checkBundleDirection7_iff, Except.ok.injEq]
   constructor
-  · rintro ⟨transparent,p',⟨src,budget⟩,linked,policy,range,direction,rfl⟩
-    exact ⟨transparent,src,budget,linked,policy,range,direction⟩
+  · rintro ⟨transparent,p',⟨src,budget⟩,linked,policy,range,⟨direction,bundles⟩,rfl⟩
+    exact ⟨transparent,src,budget,linked,policy,range,direction,bundles⟩
   · intro h
-    exact ⟨h.transparent,p,⟨h.source,h.budget⟩,h.linked,h.policy,h.range,h.direction,rfl⟩
+    exact ⟨h.transparent,p,⟨h.source,h.budget⟩,h.linked,h.policy,h.range,⟨h.direction,h.bundles⟩,rfl⟩
+
+theorem bind7_directions {m c v p} (ok : bind7 m c v = .ok p) :
+    BundleDirection7 p.orchard ∧ BundleDirection7 p.ironwood :=
+  ((bind7_iff ..).mp ok).bundles
 
 private def bucket (xs : List (Envelope.Located Int)) (t : Nat) : Int :=
   (xs.map (fun x => if x.item.key.typeId = t then x.item.body else 0)).sum

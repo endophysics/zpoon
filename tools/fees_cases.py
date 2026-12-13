@@ -537,6 +537,27 @@ def bound_cases():
         changed = deepcopy(mix)
         mutate(changed)
         rows.append({'id':name,'family':'mixed-occurrence','request':changed,'expected':{'error':reason}})
+    # The other pool funds the fee and supplies both global directions.
+    # Within each pair, the only changed byte is the target's flags.
+    for pool, flags in ((3, (0, 2)), (4, (0, 2, 4, 6))):
+        other = 7 - pool
+        for flag in flags:
+            subject = 'orchard' if pool == 3 else 'ironwood'
+            pairs = [(k, 0, *shielded.orchard(1, seed=100 if k == 3 else 160,
+                                              flags=flag if k == pool else 3)) for k in (3, 4)]
+            req = deepcopy(base)
+            req['transactions'][1]['source'] = cursor(shielded.envelope(
+                pairs=pairs, deltas=[(other, 0, 1), (5, 0, -1)]))
+            if other == 3:
+                req['balances'][3] = '100'
+            expected = {'error': 'direction'}
+            if flag in (2, 6):
+                expected = ref.observe(req)
+                if [expected.get(k) for k in ('grossFees', 'voluntary', 'mandatory', 'childReserve')] != [
+                        '3', '12', '1', '113']:
+                    raise ValueError('enabled bundle changed witness arithmetic')
+            rows.append({'id': f'{subject}-zero-flags-{flag}', 'family': 'bundle-direction',
+                         'request': req, 'expected': expected})
     return rows
 
 

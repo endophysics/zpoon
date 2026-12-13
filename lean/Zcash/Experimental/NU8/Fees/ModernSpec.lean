@@ -64,6 +64,12 @@ instance (x) : Decidable (noSpends x) := by unfold noSpends; cases x <;> infer_i
 def enabled (flag : UInt8 → Bool) (x : Option (Shielded.Owned Shielded.Protocol.View)) : Bool :=
   x.any (fun a => a.body.effects.flags.any flag)
 
+/-- Presence is determined by the paired effects, not by a nonzero delta.
+Ironwood cross-address permission is not a monetary direction. -/
+def BundleDirection7 (x : Option (Shielded.Owned Shielded.Protocol.View)) : Prop :=
+  x.isNone = true ∨ enabled Shielded.Protocol.enableSpends x = true ∨
+    enabled Shielded.Protocol.enableOutputs x = true
+
 def Direction7 (p : Shielded.Projection) : Prop :=
   (isCB7 p.envelope = true ∨
     0 < p.sapling.elim 0 (fun s => s.body.effects.spends.length) ∨
@@ -96,6 +102,7 @@ structure Bound7 (m : Int) (c : Cursor) (v : Envelope.View) (p : Shielded.Projec
   policy : Zip219.Permitted true (saplingFacts p)
   range : BundleRange7 m p
   direction : Direction7 p
+  bundles : BundleDirection7 p.orchard ∧ BundleDirection7 p.ironwood
 
 def flows7 (p : Shielded.Projection) : Contributions :=
   ⟨Flow.ofBalance 0, Flow.ofBalance 0, Flow.ofBalance (ownedBalance p.sapling),
