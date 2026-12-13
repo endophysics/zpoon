@@ -87,6 +87,23 @@ correctness. The example neither verifies the signatures nor authenticates
 the header or other unselected block suffix.
 Run `lake build Zip229`.
 
+## Personalized BLAKE2b-256
+
+[`Blake2b256.lean`](Blake2b256.lean) supplies the pure Lean hash to the staged
+V5 and V6 identity checks and to the separate history exchange. Their results
+are interpreted against the byte model without a native-provider premise.
+Run `lake build Blake2b256`.
+
+For compiled execution, run `python3 tools/zpoon.py adversarial --domain
+blake2b256 --case pure-provider` at the repository root. This builds
+`blake2b256_smoke` in a fresh tree and checks fixed raw outputs, including
+ZIP-244 vectors 2 and 0 (Sapling and Orchard). It records the toolchain,
+binary SHA-256, inputs and per-case observations under a fresh `--run-dir`.
+Omit `--case pure-provider` to run the three mutation controls too. Their
+proof builds, selected-definition comparisons and digest mismatches are
+separate evidence. Neither command runs a Rust provider or qualifies the V6
+or history execution paths.
+
 ## V1–V6 block commitments
 
 [`MixedBlockCommitments.lean`](MixedBlockCommitments.lean) starts at the

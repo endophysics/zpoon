@@ -46,6 +46,7 @@ CATALOG_TESTS = (
     "catalog_views.py",
     "contract_integrity_regressions.py",
     "observation_controls.py",
+    "blake2b256_evidence_controls.py",
     "source_package_regressions.py",
     "offline_config_regressions.py",
     "adversarial_controls.py",
@@ -71,6 +72,10 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "blake2b256_evidence_controls.py": {
+        "test_retained_results", "test_matching_wrong_answers", "test_consistent_campaign_forgery",
+        "test_work_inventory", "test_malformed_rows", "test_answers_and_status", "test_host_authority",
+    },
     "test_ironwood_recovery.py": {
         "test_chacha20_poly1305_rfc8439", "test_model_recovery_and_memo", "test_reordered_calls_rejected",
         "test_wrong_seed_derived_esk_rejected", "test_wrong_commitment_rejected", "test_wrong_ephemeral_key_rejected",

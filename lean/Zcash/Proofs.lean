@@ -28,6 +28,7 @@ import Zcash.Encoding.Words.Proofs
 import Zcash.Transaction.Identity.PreV5.Proofs
 import Zcash.Primitives.Sha256.Batch.Proofs
 import Zcash.Primitives.Blake2b256.Batch.Proofs
+import Zcash.Primitives.Blake2b256.Proofs
 import Zcash.Transaction.SignatureDigest.V3.Proofs
 import Zcash.Transaction.SignatureDigest.V3.ContextProofs
 import Zcash.Transaction.SignatureDigest.V3.Sizes

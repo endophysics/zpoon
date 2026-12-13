@@ -256,6 +256,7 @@ CONTROL_SCRIPTS = {
                    "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
+                          "tools/blake2b256_controls.py", "fixtures/golden/blake2b256.json",
                           "tools/zip_source.py", "atlas/source/source.lock.json", "atlas/source/source-manifest.json",
                           "tools/note_tree_schedule.py", "tools/note_tree_wire_controls.py",
                           "tools/historical_note_tree_qualification.py", "fixtures/historical/note-tree-traces.json.gz"),

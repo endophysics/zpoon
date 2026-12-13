@@ -655,6 +655,9 @@
     {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-batch-check","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Blake2b256.Batch.Checked"],"executable_predicates":["Zcash.Primitives.Blake2b256.Batch.check"]},
     {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-truthful","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":["Zcash.Primitives.Blake2b256.Batch.check"]},
     {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-ideal","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":[]},
+    {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-compression","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Blake2b256.Compression.Spec.compress"],"executable_predicates":["Zcash.Primitives.Blake2b256.Compression.compress"]},
+    {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-hash","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Blake2b256.Model.hash"],"executable_predicates":["Zcash.Primitives.Blake2b256.hash"]},
+    {"operation":"operation:primitives:personalized-blake2b256","claim":"claim:primitives:blake2b256-provider","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Blake2b256.Batch.Truthful","Zcash.Primitives.Blake2b256.Model.hash"],"executable_predicates":["Zcash.Primitives.Blake2b256.hash","Zcash.Primitives.Blake2b256.Batch.ideal"]},
     {"operation":"operation:transaction:v3-signature-digest","claim":"claim:transaction:zip143-digest","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.SignatureDigest.V3.DigestSpec"],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.digest"]},
     {"operation":"operation:transaction:v3-signature-digest","claim":"claim:transaction:zip143-digest","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.SignatureDigest.V3.DigestSpec"],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.digest"]},
     {"operation":"operation:transaction:v3-signature-digest","claim":"claim:transaction:zip143-exact","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.SignatureDigest.V3.DigestSpec"],"executable_predicates":["Zcash.Transaction.SignatureDigest.V3.decodeExact"]},
@@ -778,6 +781,8 @@
     {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-batch-check", "role": "source_to_executable", "direction": "converse", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Checked"], "executable_predicates": ["Zcash.Primitives.Blake2b256.Batch.check"]},
     {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-truthful", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Truthful"], "executable_predicates": ["Zcash.Primitives.Blake2b256.Batch.check"]},
     {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-ideal", "role": "source_property", "direction": "none", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Truthful"], "executable_predicates": []},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-hash", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Primitives.Blake2b256.Model.hash"], "executable_predicates": ["Zcash.Primitives.Blake2b256.hash"]},
+    {"operation": "operation:primitives:zip243-personalized-blake2b256", "claim": "claim:primitives:blake2b256-provider", "role": "executable_to_source", "direction": "forward", "source_predicates": ["Zcash.Primitives.Blake2b256.Batch.Truthful", "Zcash.Primitives.Blake2b256.Model.hash"], "executable_predicates": ["Zcash.Primitives.Blake2b256.hash", "Zcash.Primitives.Blake2b256.Batch.ideal"]},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-indexed-identity","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-header-wire","role":"source_property","direction":"none","source_predicates":["Zcash.Block.Supported.Identity.Source"],"executable_predicates":[]},
     {"operation":"operation:commitments:supported-pre-v5-header-match","claim":"claim:commitments:supported-pre-v5-staged-completion","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Sha256.Batch.Truthful"],"executable_predicates":["Zcash.Block.Supported.Identity.decodeBatchesM"]},
@@ -2542,12 +2547,15 @@
         {"rule": "rule:upgrades:effective-selection", "kind": "semantic", "status": "resolved"},
         {"rule": "rule:transparent:state-transition", "kind": "semantic", "status": "resolved"}
       ],
-      "spec": ["Zcash.Primitives.Blake2b256.Batch.Checked", "Zcash.Primitives.Blake2b256.Batch.Truthful", "Zcash.Transaction.SignatureDigest.V3.DigestSpec", "Zcash.Transaction.SignatureDigest.V3.ComponentSelection", "Zcash.Transaction.SignatureDigest.V3.ContextValid", "Zcash.Validation.Historical.V3SignatureDigest.RealJoinSplitAuthorization", "Zcash.Validation.Historical.V3SignatureDigest.V3BlockOccurrence", "Zcash.Validation.Historical.V3SignatureDigest.SourceSpentInputAt"],
-      "exec": ["Zcash.Primitives.Blake2b256.Batch.check", "Zcash.Transaction.SignatureDigest.V3.decodeExact", "Zcash.Transaction.SignatureDigest.V3.digest", "Zcash.Transaction.SignatureDigest.V3.plan", "Zcash.Transaction.SignatureDigest.V3.Batches.runM", "Zcash.Transaction.SignatureDigest.V3.Batches.run", "Zcash.Validation.Historical.V3SignatureDigest.transparentDigestAtOrdinary", "Zcash.Validation.Historical.V3SignatureDigest.joinSplitDigest"],
+      "spec": ["Zcash.Primitives.Blake2b256.Compression.Spec.compress", "Zcash.Primitives.Blake2b256.Model.hash", "Zcash.Primitives.Blake2b256.Batch.Checked", "Zcash.Primitives.Blake2b256.Batch.Truthful", "Zcash.Transaction.SignatureDigest.V3.DigestSpec", "Zcash.Transaction.SignatureDigest.V3.ComponentSelection", "Zcash.Transaction.SignatureDigest.V3.ContextValid", "Zcash.Validation.Historical.V3SignatureDigest.RealJoinSplitAuthorization", "Zcash.Validation.Historical.V3SignatureDigest.V3BlockOccurrence", "Zcash.Validation.Historical.V3SignatureDigest.SourceSpentInputAt"],
+      "exec": ["Zcash.Primitives.Blake2b256.Compression.compress", "Zcash.Primitives.Blake2b256.hash", "Zcash.Primitives.Blake2b256.Batch.check", "Zcash.Transaction.SignatureDigest.V3.decodeExact", "Zcash.Transaction.SignatureDigest.V3.digest", "Zcash.Transaction.SignatureDigest.V3.plan", "Zcash.Transaction.SignatureDigest.V3.Batches.runM", "Zcash.Transaction.SignatureDigest.V3.Batches.run", "Zcash.Validation.Historical.V3SignatureDigest.transparentDigestAtOrdinary", "Zcash.Validation.Historical.V3SignatureDigest.joinSplitDigest"],
       "claims": [
         {"id": "claim:primitives:blake2b256-batch-check", "declaration": "Zcash.Primitives.Blake2b256.Batch.check_iff", "kind": "equivalence", "subject": "exact ordered personalized BLAKE2b reply association", "scope": "The complete job, occurrence, stage, index, personalization and message identities, cardinality, and raw 32-byte width; no hash truth claim."},
         {"id": "claim:primitives:blake2b256-truthful", "declaration": "Zcash.Primitives.Blake2b256.Batch.check_truthful", "kind": "executable-refinement", "subject": "check returns the interpreted personalized hashes under truthful replies", "scope": "Truthful is an explicit premise on correctly decoded replies; the proof does not establish that the real backend is truthful."},
         {"id": "claim:primitives:blake2b256-ideal", "declaration": "Zcash.Primitives.Blake2b256.Batch.ideal_truthful", "kind": "property", "subject": "abstract ideal replies are truthful", "scope": "Finite in-process construction from the supplied interpretation, not a process availability claim.", "properties": ["ideal-batch-completion"]},
+        {"id": "claim:primitives:blake2b256-compression", "declaration": "Zcash.Primitives.Blake2b256.Compression.compress_toBitVec", "kind": "executable-refinement", "subject": "UInt64 compression implements the BitVec model", "scope": "All round counts, typed states, blocks, 128-bit counters and final flags; shared IV and schedule."},
+        {"id": "claim:primitives:blake2b256-hash", "declaration": "Zcash.Primitives.Blake2b256.hash_eq_model", "kind": "executable-refinement", "subject": "the pure Lean personalized hash implements the byte model", "scope": "All 16-byte personalizations and messages. Sequential, unkeyed, zero salt, 32 raw bytes; exact counters below 2^128 bytes and modular extension beyond. No native correspondence."},
+        {"id": "claim:primitives:blake2b256-provider", "declaration": "Zcash.Primitives.Blake2b256.ideal_hash_truthful", "kind": "executable-refinement", "subject": "pure Lean batch replies meet the byte model", "scope": "All ordered requests through the in-process hash; not external transport or process availability."},
         {"id": "claim:transaction:zip143-digest", "declaration": "Zcash.Transaction.SignatureDigest.V3.digest_iff", "kind": "equivalence", "subject": "V3 digest matches the independent ordered source relation", "scope": "Typed raw context and supplied personalized BLAKE2b-256 interpretation; no admission or signature verdict."},
         {"id": "claim:transaction:zip143-exact", "declaration": "Zcash.Transaction.SignatureDigest.V3.decodeExact_iff", "kind": "equivalence", "subject": "exact original V3 framing and signature digest", "scope": "One bounded cursor whose whole interval is the V3 transaction and an independently representable raw signing context."},
         {"id": "claim:transaction:zip143-final-message", "declaration": "Zcash.Transaction.SignatureDigest.V3.finalMessage_iff", "kind": "equivalence", "subject": "the complete ZIP 143 final message equals its ordered field serialization", "scope": "A representable context, with the original header word, group, four raw slots, lock, expiry, full raw type, and the optional outpoint/script/amount/sequence suffix."},
@@ -8902,13 +8910,13 @@
     {
       "id": "operation:primitives:personalized-blake2b256",
       "rule": "rule:transaction:v3-signature-digest",
-      "subject": "checked personalized BLAKE2b-256 assumption for ZIP 143",
+      "subject": "personalized BLAKE2b-256 and checked batch replies for ZIP 143",
       "revision": "zip-143", "upgrades": ["Overwinter"], "transaction_formats": [3],
       "definition_scope": "Exact 16-byte parameter-block personalization and exact message yield a raw 32-byte digest under the supplied interpretation of unkeyed sequential BLAKE2b. No transaction parsing or selection in the backend.",
       "application_conditions": "Each correctly decoded provider reply satisfies Truthful for its exact association. Ordered checking is necessary but does not establish truth; provider and process failures remain operational.",
       "definition": {"kind": "lean", "declaration": "Zcash.Primitives.Blake2b256.Batch.Truthful", "meaning": "abstract-contract"},
-      "executors": [{"kind": "lean", "declaration": "Zcash.Primitives.Blake2b256.Batch.check"}],
-      "claims": ["claim:primitives:blake2b256-batch-check", "claim:primitives:blake2b256-truthful", "claim:primitives:blake2b256-ideal"],
+      "executors": [{"kind": "lean", "declaration": "Zcash.Primitives.Blake2b256.Batch.check"}, {"kind": "lean", "declaration": "Zcash.Primitives.Blake2b256.hash"}],
+      "claims": ["claim:primitives:blake2b256-batch-check", "claim:primitives:blake2b256-truthful", "claim:primitives:blake2b256-ideal", "claim:primitives:blake2b256-compression", "claim:primitives:blake2b256-hash", "claim:primitives:blake2b256-provider"],
       "support": "implemented",
       "provisions": [{"obligation": "obligation:primitives:zip143-blake2b256", "locator": "atlas/source/zcash-zips-source/zips/zip-0143.rst:71-104"}],
       "unknown_gaps": ["The Rust blake2b256-batch program and its correspondence to BLAKE2b are not proved. Independent known answers and negative parameter controls qualify only the executed cases."]
@@ -9357,12 +9365,15 @@
         {
           "kind": "lean",
           "declaration": "Zcash.Primitives.Blake2b256.Batch.check"
-        }
+        },
+        {"kind": "lean", "declaration": "Zcash.Primitives.Blake2b256.hash"}
       ],
       "claims": [
         "claim:primitives:blake2b256-batch-check",
         "claim:primitives:blake2b256-truthful",
-        "claim:primitives:blake2b256-ideal"
+        "claim:primitives:blake2b256-ideal",
+        "claim:primitives:blake2b256-hash",
+        "claim:primitives:blake2b256-provider"
       ],
       "support": "implemented",
       "provisions": [

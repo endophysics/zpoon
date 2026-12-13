@@ -36,6 +36,7 @@ import Zcash.Transaction.Identity.V6.Exec
 import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 import Zcash.Transaction.SignatureDigest.V6.Exec
 import Zcash.Primitives.Sha256.Batch.Exec
+import Zcash.Primitives.Blake2b256.Exec
 import Zcash.Primitives.Blake2b256.Batch.Exec
 import Zcash.Commitments.TransactionMerkle.Exec
 import Zcash.Commitments.TransactionMerkle.Batches
