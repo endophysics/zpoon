@@ -41,6 +41,8 @@ the command front end needs Python 3.11 or later.
 | `python3 tools/zpoon.py verify --suite integration --profile NAME --inputs DIR` | One profile with its required check families; unsupported or missing work is not a pass |
 | `python3 tools/zpoon.py adversarial --tier fast` | PR/push gate: required curated cases, proofs, evidence controls, and the declared small semantic mutation set; no native corpus |
 | `python3 tools/zpoon.py adversarial --domain funding` | Fast provision-derived historical cases for one domain |
+| `python3 tools/zpoon.py adversarial --domain blake2b256 --case pure-provider` | Fresh compiled Lean hash, compression, in-process batch and staged V5 known answers |
+| `python3 tools/zpoon.py adversarial --domain blake2b256` | Same pure-provider check plus isolated offset-alias and high-counter mutations |
 | `python3 tools/zpoon.py adversarial --case transparent-same-block-dependency` | One neutral case, with exact decoded-input and expected-result identities |
 | `python3 tools/zpoon.py adversarial --mutant coinbase-sapling-reverse` | Recompile and run one isolated production mutation |
 | `python3 tools/zpoon.py adversarial --tier extended` | Larger deterministic component campaign; does not substitute for bounded qualification |
@@ -175,7 +177,10 @@ ZPOON's first-party code, Lean proofs, and documentation are available under
 either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE),
 at your option.
 
-Third-party material retains its upstream terms. See [Zebra](vendor/zebra),
+Third-party material retains its upstream terms. The BLAKE2b compression
+code, model and proof are adapted from [EthLib](https://github.com/ethereum/EthLib/tree/c91b04a0b688c48d4f01601b1bf62c2bc9a9f896/EthLib/Cryptography)
+under [CC0-1.0](lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0).
+See also [Zebra](vendor/zebra),
 the [copied fixture provenance](fixtures/upstream/manifest.toml) and its
 [upstream notice](fixtures/upstream/LICENSE-MIT), and the
 [pinned ZIP source license](atlas/source/zcash-zips-source/COPYING.rst) and

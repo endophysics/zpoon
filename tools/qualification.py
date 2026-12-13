@@ -46,6 +46,7 @@ CATALOG_TESTS = (
     "catalog_views.py",
     "contract_integrity_regressions.py",
     "observation_controls.py",
+    "blake2b256_evidence_controls.py",
     "source_package_regressions.py",
     "offline_config_regressions.py",
     "adversarial_controls.py",
@@ -69,6 +70,10 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "blake2b256_evidence_controls.py": {
+        "test_retained_results", "test_matching_wrong_answers", "test_consistent_campaign_forgery",
+        "test_work_inventory", "test_malformed_rows", "test_answers_and_status", "test_host_authority",
+    },
     "test_sapling_balance.py": {
         "test_native_fixture_openings", "test_residual_signs_and_occurrences", "test_domains_and_no_wrap",
         "test_cofactor_full_group_and_subgroup", "test_same_count_evidence_substitutions",

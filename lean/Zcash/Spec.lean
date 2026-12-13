@@ -65,6 +65,7 @@ import Zcash.Primitives.Historical
 import Zcash.Primitives.Sha256.Spec
 import Zcash.Primitives.Sha256.Batch.Spec
 import Zcash.Primitives.Blake2b256.Spec
+import Zcash.Primitives.Blake2b256.Model
 import Zcash.Primitives.Blake2b256.Batch.Spec
 import Zcash.Primitives.Offline.Contracts
 import Zcash.Primitives.Transparent

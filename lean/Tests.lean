@@ -27,6 +27,7 @@ import Tests.WireGroth16Sprout
 import Tests.WireV4
 import Tests.WireV4Coupled
 import Tests.WireV5Coupled
+import Tests.Blake2b256
 import Tests.Zip244Coupled
 import Tests.Zip244History
 import Tests.Zip229Mutations

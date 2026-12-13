@@ -287,9 +287,9 @@ def main() -> int:
     verify.add_argument("--profile")
     common_native(verify)
     adversarial = sub.add_parser("adversarial", help="execute isolated historical semantic experiments")
-    adversarial.add_argument("--domain", choices=(*catalog.NEUTRAL_DOMAINS, "script-sigops"))
+    adversarial.add_argument("--domain", choices=(*catalog.NEUTRAL_DOMAINS, "script-sigops", "blake2b256"))
     adversarial.add_argument("--mutant", help="select one exact curated mutation")
-    adversarial.add_argument("--case", help="execute one exact neutral case without mutations")
+    adversarial.add_argument("--case", help="one neutral case or, for blake2b256, pure-provider without mutations")
     adversarial.add_argument("--tier", choices=("fast", "mandatory", "extended"), default="fast")
     adversarial.add_argument("--reference", type=Path, help="pinned Zebra accounting component executable")
     adversarial.add_argument("--nullifier-reference", type=Path,
@@ -379,26 +379,38 @@ def main() -> int:
             return 0
         if args.command == "adversarial":
             import historical_adversarial
-            selected = integrity.read_contract(CONTRACT)["digest"]
+            contract = integrity.read_contract(CONTRACT)
+            selected = contract["digest"]
             if args.expected_contract_digest is not None and selected != args.expected_contract_digest:
                 raise ValueError("selected contract disagrees with the independent expected digest")
-            if args.domain == "script-sigops":
-                if args.mutant or args.case or args.tier != "fast" or args.reference or args.nullifier_reference or any(
-                        (args.nu6_observation, args.nu62_observation, args.nu63_observation, args.nu7_observation)):
-                    parser.error("script-sigops runs the complete finite fast inventory")
-                import script_sigops_mutations as faults
+            if args.domain in {"script-sigops", "blake2b256"}:
+                smoke = args.domain == "blake2b256" and args.case == "pure-provider"
+                if args.mutant or (args.case is not None and not smoke) or args.tier != "fast" or any(
+                        (args.reference, args.nullifier_reference, args.nu6_observation, args.nu62_observation,
+                         args.nu63_observation, args.nu7_observation)):
+                    parser.error(f"{args.domain} requires its finite fast inventory")
                 output = fresh_dir(args.run_dir)
                 output.mkdir(parents=True, exist_ok=False)
                 frozen = source_closure(ROOT)
-                run_checked([LAKE, "build", "Tests.ScriptSigopsDependencies"], ROOT / "lean")
-                campaign = faults.run(ROOT, output / "mutations", LAKE)
+                if args.domain == "blake2b256":
+                    import blake2b256_controls
+                    campaign = blake2b256_controls.run(ROOT, output, LAKE, contract, mutations=not smoke)
+                    label = "BLAKE2b-256"
+                else:
+                    import script_sigops_mutations as faults
+                    run_checked([LAKE, "build", "Tests.ScriptSigopsDependencies"], ROOT / "lean")
+                    campaign = faults.run(ROOT, output / "mutations", LAKE)
+                    label = "Script"
                 if frozen != source_closure(ROOT):
-                    raise ValueError("Script campaign changed baseline sources")
+                    raise ValueError(f"{label} campaign changed baseline sources")
                 campaign.update(schemaVersion=1, status="passed", sourceSha256=frozen, contractSha256=selected,
                                 domain=args.domain, tier=args.tier)
                 (output / "campaign.json").write_text(json.dumps(campaign, sort_keys=True) + "\n")
-                print(f"{len(campaign['mutants'])} Script behavioral distinctions: {output}")
+                if args.domain == "blake2b256":
+                    print(f"{campaign['baseline']['executions']} compiled pure BLAKE2b-256 observations")
+                print(f"{len(campaign['mutants'])} {label} behavioral distinctions: {output}")
                 return 0
+            del contract
             report = historical_adversarial.command(ROOT, fresh_dir(args.run_dir), digest=selected,
                                                     domain=args.domain, mutant=args.mutant, case_id=args.case,
                                                     tier=args.tier, reference=args.reference,

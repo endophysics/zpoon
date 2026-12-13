@@ -1,5 +1,14 @@
 # Changelog
 
+## Personalized BLAKE2b-256
+
+- Add a pure Lean implementation and prove that its raw digest agrees with
+  the byte-level model for every personalization and message. The in-process
+  provider now discharges the corresponding batch truthfulness premise.
+  External hashing and transport retain their existing trust boundaries.
+- Add `adversarial --domain blake2b256` to check the compiled pure provider,
+  including offsets past byte 255, high counter words and shielded V5 identity.
+
 ## ZIP 229 V6 transaction digests
 
 - Compute separate TxID, authorization, and checked signing digests from
