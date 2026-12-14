@@ -75,39 +75,8 @@ def _handoff(run, report, audit):
             row['audit'] = run.file(handoff.AUDIT)
         expected.append(row)
     require(compare(stages, expected), 'handoff invocation or build artifacts differ')
-    require(audit.get('binding') == sealed and audit.get('schema') == 'zpoon.v7-integrity.v2'
-            and audit.get('ok') is True and audit.get('violations') == []
-            and audit.get('principalTheorems') == list(v7_integrity.PRINCIPAL)
-            and all(audit['declarations'][name]['kernel'] for name in v7_integrity.PRINCIPAL)
-            and audit.get('probeKernel', {}).get('main') and audit.get('shieldedProbeKernel', {}).get('main'),
-            'missing or failed elaborated audit')
-    allowed = tomllib.loads((run.root / 'toolchains.lock.toml').read_text())['lean']['checking']['permitted_axioms']
-    require(audit['allowedAxioms'] == sorted(allowed), 'foreign V7 axiom policy')
-    for key, owner, calls in (('probeKernel', v7_integrity.OWNER, v7_integrity.ENVELOPE_CALLS),
-                              ('shieldedProbeKernel', v7_integrity.SHIELDED, v7_integrity.SHIELDED_CALLS)):
-        main = audit[key]['main']
-        require(main['name'] == 'main' and set(main['axioms']) <= set(allowed) and
-                {owner + '.' + name for name in calls} <= set(main['kernelDependencies']),
-                f'{key}: missing deployed dependencies')
-    for name, row in audit['declarations'].items():
-        if row['kind'] != 'thm':
-            continue
-        kernel = row['kernel']
-        require(kernel['name'] == name and kernel['axioms'] == row['axioms']
-                and kernel['directTypeDependencies'] == row['dependencies']['type']
-                and set(kernel['axioms']) <= set(allowed), f'{name}: inconsistent V7 proof audit')
-    graph = audit['stableImportGraph']
-    require(set(v7_integrity.STABLE) <= graph.keys(), 'missing stable compiled root')
-    pending = list(v7_integrity.STABLE)
-    seen = set()
-    while pending:
-        module = pending.pop()
-        if module not in seen and v7_integrity.matches('Zcash', module):
-            require(not any(v7_integrity.matches(prefix, module) for prefix in
-                            ('Zcash.Transaction.V7', 'Zcash.Experimental', 'Zcash.Runtime')),
-                    'experimental or runtime dependency of stable facade')
-            seen.add(module)
-            pending.extend(graph[module])
+    require(audit.get('binding') == sealed, 'audit belongs to another source or toolchain')
+    v7_integrity.validate_report(audit, run.root)
     lines = (run.output / 'v7-contract.stdout.log').read_text().splitlines()
     require(any(line.strip() == f'integrity contract {run.digest} (external expectation checked)' for line in lines),
             'missing checked contract result')

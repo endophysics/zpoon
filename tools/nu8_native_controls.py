@@ -81,6 +81,9 @@ class Native:
                 "--corpus-root", str(corpus), "--lookahead-root", str(corpus),
                 "--state-dir", str(directory / "state"), "--evidence-dir", str(directory / "evidence"),
                 "--parent-height", "105"]
+        self.transcript = (directory / "session.jsonl").open("wb")
+        self.transcript.write(canonical({"event": "start", "argv": args,
+                                         "binarySha256": file_digest(binary)}) + b"\n")
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, bufsize=0)
         self.buffer = bytearray()
         self.selector = selectors.DefaultSelector()
@@ -98,11 +101,14 @@ class Native:
             self.proc.stdin.close()
             self.proc.stdout.close()
             self.log.close()
+            self.transcript.close()
             raise
         self.hello = hello
 
     def send(self, command, **fields):
-        self.proc.stdin.write(canonical({"schemaVersion": 2, "command": command, **fields}) + b"\n")
+        frame = canonical({"schemaVersion": 2, "command": command, **fields})
+        self.transcript.write(canonical({"event": "request", "frame": frame.decode()}) + b"\n")
+        self.proc.stdin.write(frame + b"\n")
 
     def receive(self):
         deadline = time.monotonic() + 240
@@ -114,6 +120,7 @@ class Native:
             self.buffer.extend(data)
         line, _, rest = self.buffer.partition(b"\n")
         self.buffer = bytearray(rest)
+        self.transcript.write(canonical({"event": "response", "frame": line.decode()}) + b"\n")
         result = json.loads(line)
         require(result.get("schemaVersion") == 2, "invalid native response schema")
         return result
@@ -153,10 +160,13 @@ class Native:
 
     def close(self):
         try:
-            if self.proc.poll() is None:
-                response = self.request("close")
-                require(response.get("outcome") == "closed", f"native close failed: {response}")
-                require(self.proc.wait(timeout=30) == 0, "native exited unsuccessfully")
+            require(self.proc.poll() is None, "native exited before close")
+            response = self.request("close")
+            require(response.get("outcome") == "closed", f"native close failed: {response}")
+            code = self.proc.wait(timeout=30)
+            require(not self.buffer and not self.proc.stdout.read(1), "unexpected output after native close")
+            self.transcript.write(canonical({"event": "exit", "code": code}) + b"\n")
+            require(code == 0, "native exited unsuccessfully")
         finally:
             if self.proc.poll() is None:
                 self.proc.kill()
@@ -165,6 +175,7 @@ class Native:
             self.proc.stdin.close()
             self.proc.stdout.close()
             self.log.close()
+            self.transcript.close()
 
 
 def accepted(native, corpus, row):
@@ -186,7 +197,7 @@ def run_control(binary, corpus, profile, directory, rows, mutant=False):
         require(before["begin"]["state"]["height"] == 481 and
                 before["begin"]["state"]["tip"] == rows[481]["blockHash"], "snapshot is not H481")
         files = native.files()
-        require(len(files) == 376, "candidate persistence does not match verified continuation")
+        require(len(files) == len(rows[106:]), "candidate persistence does not match verified continuation")
         observations = []
         cases = [("old-claimed-481", block(corpus, rows[481]).hex()),
                  ("malformed-hex", "zz"), ("malformed-bytes", "00"),
@@ -244,17 +255,18 @@ def main():
     positive = Native(binary, corpus, null_profile, output / "null-positive", rows)
     try:
         null_accepted = accepted(positive, corpus, rows[106])
-        require(positive.snapshot()["begin"]["state"]["height"] == 106, "null positive did not commit")
+        null_snapshot = positive.snapshot()
+        require(null_snapshot["begin"]["state"]["height"] == 106, "null positive did not commit")
     finally:
         positive.close()
     baseline = run_control(binary, corpus, profile, output / "scheduled", rows)
-    report = {"schemaVersion": 1,
+    report = {"schemaVersion": 2,
               "scope": "historical-canopy-reference validate; H0..105 original checkpoint admission, H106..481 semantic commits; not projected runner or NU8 consensus",
               "candidateDispatchEvidence": "every verifier dispatch is preceded by a distinct attempt file",
               "sourcePin": SOURCE_PIN, "corpusIndexSha256": INDEX_SHA256,
               "profileSha256": digest(profile.read_bytes()), "nullProfileSha256": digest(null_profile.read_bytes()),
               "binarySha256": file_digest(binary), "nullPositive": null_accepted,
-              "scheduled": baseline}
+              "nullSnapshot": null_snapshot, "scheduled": baseline}
     if args.mutant_binary:
         mutant = args.mutant_binary.resolve()
         report["mutantBinarySha256"] = file_digest(mutant)

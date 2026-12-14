@@ -511,6 +511,10 @@ def _policy_pair(lean: Path, zebra: Path, work: Path, name: str, document: Path,
     if prefix_index is not None:
         require(reference.get("profileId") == _load(document)["profileId"],
                 f"{name}: native observer selected the wrong configured profile")
+    return _compare_policy_rows(candidate, reference, name, heights, require_nu7), evidence
+
+
+def _compare_policy_rows(candidate, reference, name, heights, require_nu7):
     candidate_rows, reference_rows = candidate.get("observations"), reference.get("observations")
     require(isinstance(candidate_rows, list) and isinstance(reference_rows, list)
             and [row.get("height") for row in candidate_rows] == list(heights)
@@ -534,7 +538,7 @@ def _policy_pair(lean: Path, zebra: Path, work: Path, name: str, document: Path,
             _compare_nsm_accounting(observed.get("nsmAccounting"), actual.get("nsmAccounting"),
                                     name, observed["height"])
         rows[observed["height"]] = observed
-    return rows, evidence
+    return rows
 
 
 def _public_direct(row: dict, name: str) -> dict:

@@ -168,7 +168,7 @@ class ShieldedRunner(unittest.TestCase):
             del stages['stages'][index][field]
             with self.assertRaisesRegex(ValueError, reason):
                 self.verify(stages)
-        with self.assertRaisesRegex(ValueError, 'missing or failed elaborated audit'):
+        with self.assertRaisesRegex(ValueError, 'shieldedProbeKernel: incomplete probe-root reports'):
             self.verify(audit=dict(self.audit, shieldedProbeKernel={}))
 
     def test_role_and_owner_repair(self):

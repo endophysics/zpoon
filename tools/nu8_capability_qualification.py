@@ -135,30 +135,92 @@ def raw_cases(path):
         yield id
 
 
-def native_cases(path, profile, null_profile, binary):
-    yield from native_observations(path, profile, null_profile, identity(binary, executable=True)["sha256"])
+def native_cases(path, profile, null_profile, binary, rows):
+    yield from native_observations(path, profile, null_profile, identity(binary, executable=True)["sha256"], rows)
 
 
-def native_observations(path, profile, null_profile, binary_sha256):
-    result = read_json(path)
+def validate_native_summary(result, profile, null_profile, binary_sha256, rows):
+    """Validate a historical summary, without asserting raw observation closure."""
+    require(type(result["schemaVersion"]) is int and result["schemaVersion"] in (1, 2)
+            and result["scope"] == "historical-canopy-reference validate; H0..105 original checkpoint admission, H106..481 semantic commits; not projected runner or NU8 consensus"
+            and result["candidateDispatchEvidence"] == "every verifier dispatch is preceded by a distinct attempt file",
+            "native summary schema or scope differs")
     require(result["sourcePin"] == native.SOURCE_PIN and result["corpusIndexSha256"] == native.INDEX_SHA256
             and result["profileSha256"] == identity(profile)["sha256"]
             and result["nullProfileSha256"] == identity(null_profile)["sha256"]
             and result["binarySha256"] == binary_sha256, "native bindings differ")
+    def accepted(row):
+        return {"schemaVersion": 2, "outcome": "accepted", "stage": "commit", "reasonCode": "ok",
+                "height": row["height"], "blockHash": row["blockHash"]}
+    base = read_json(profile)
+    require(base["profileId"] == "configured-regtest-nu7-nu8-scheduled"
+            and base["consensus"]["activations"]["nu8"] == 482, "native profile differs")
+    expected = deepcopy(base)
+    expected["profileId"] = "configured-regtest-nu7-nu8-null"
+    expected["consensus"]["activations"]["nu8"] = None
+    require(read_json(null_profile) == expected, "native profile differs")
+    require(len(rows) == 482 and [row["height"] for row in rows] == list(range(482)),
+            "native original rows differ")
     scheduled = result["scheduled"]
-    require(scheduled["acceptedRange"] == [106, 481] and scheduled["lastAccepted"]["outcome"] == "accepted"
-            and scheduled["lastAccepted"]["height"] == 481 and scheduled["candidateFileCount"] == 376,
-            "native H481 was not committed by the verifier")
-    require(result["nullPositive"]["outcome"] == "accepted" and result["nullPositive"]["height"] == 106,
-            "native positive with unscheduled cutoff did not run")
+    candidates = {f"{i:010}-{r['height']:010}-{r['rawSha256']}.raw": r['rawSha256']
+                  for i, r in enumerate(rows[106:], 1)}
+    require(scheduled["candidateFilesSha256"] == hashlib.sha256(native.canonical(candidates)).hexdigest(),
+            "native candidate summary differs")
+    require(scheduled["firstAccepted"] == accepted(rows[106]) and scheduled["lastAccepted"] == accepted(rows[481])
+            and result["nullPositive"] == accepted(rows[106]), "native positive endpoint differs")
+    hello = scheduled["hello"]
+    require(hello.get("schemaVersion") == 2 and hello.get("outcome") == "ok"
+            and hello.get("stage") == "initialize" and hello.get("reasonCode") == "ok"
+            and hello.get("sourcePin") == native.SOURCE_PIN
+            and hello.get("profileSha256") == identity(profile)["sha256"]
+            and hello.get("profileId") == read_json(profile)["profileId"]
+            and hello.get("parent") == {"height": 105, "hash": rows[105]["blockHash"]}
+            and hello.get("genesis") == {"hash": rows[0]["blockHash"], "rawSha256": rows[0]["rawSha256"]},
+            "native hello identity differs")
+    require(scheduled["acceptedRange"] == [106, rows[-1]["height"]]
+            and scheduled["candidateFileCount"] == len(candidates), "native summary continuation differs")
+    snapshot = scheduled["snapshot"]
+    require(snapshot["begin"]["state"]["height"] == 481
+            and snapshot["begin"]["state"]["tip"] == rows[481]["blockHash"]
+            and snapshot["begin"]["state"]["profileSha256"] == identity(profile)["sha256"]
+            and snapshot["begin"]["state"]["profileId"] == read_json(profile)["profileId"]
+            and hashlib.sha256(native.canonical(snapshot)).hexdigest() == scheduled["snapshotSha256"],
+            "native summary snapshot differs")
+    require(snapshot["begin"]["schemaVersion"] == snapshot["end"]["schemaVersion"] == 2
+            and snapshot["begin"]["outcome"] == "snapshot_begin"
+            and snapshot["end"]["outcome"] == "snapshot_end", "native snapshot frames differ")
+    counts, ordinals = {}, {}
+    for page in snapshot["pageIdentities"]:
+        component = page["component"]
+        require(page["ordinal"] == ordinals.get(component, 0) and type(page["count"]) is int
+                and page["count"] >= 0 and len(page["sha256"]) == 64
+                and all(c in "0123456789abcdef" for c in page["sha256"]),
+                "native snapshot page identities differ")
+        ordinals[component] = page["ordinal"] + 1
+        counts[component] = counts.get(component, 0) + page["count"]
+    require(len(snapshot["pagesSha256"]) == 64
+            and all(c in "0123456789abcdef" for c in snapshot["pagesSha256"]),
+            "native snapshot digest differs")
+    require(set(counts) <= set(snapshot["end"]["counts"])
+            and all(counts.get(k, 0) == v for k, v in snapshot["end"]["counts"].items()),
+            "native snapshot page counts differ")
+    require([item["case"] for item in scheduled["observations"]] == list(NATIVE_CASES),
+            "native refusal cases differ")
+    for item in scheduled["observations"]:
+        require(item["response"] == {"schemaVersion": 2, "outcome": "unsupported", "stage": "capability",
+                                     "reasonCode": "nu8", "height": 482}
+                and item["newCandidateAttempts"] == 0
+                and item["snapshotSha256"] == scheduled["snapshotSha256"]
+                and item["candidateFilesSha256"] == scheduled["candidateFilesSha256"],
+                "native refusal summary differs")
+
+
+def native_observations(path, profile, null_profile, binary_sha256, rows):
+    result = read_json(path)
+    validate_native_summary(result, profile, null_profile, binary_sha256, rows)
     yield "native-below-scheduled"
     yield "native-below-null"
-    for observed in scheduled["observations"]:
-        require(observed["response"] == {"schemaVersion": 2, "outcome": "unsupported", "stage": "capability",
-                                         "reasonCode": "nu8", "height": 482}, "native did not issue typed NU8 refusal")
-        require(observed["newCandidateAttempts"] == 0 and observed["snapshotSha256"] == scheduled["snapshotSha256"]
-                and observed["candidateFilesSha256"] == scheduled["candidateFilesSha256"],
-                "native refusal changed canonical state or dispatched a candidate verifier")
+    for observed in result["scheduled"]["observations"]:
         yield "native-" + observed["case"]
 
 
@@ -221,9 +283,14 @@ def run(root, output, args):
                 "--output", str(native_output)], commands, timeout=600)
     artifacts.append(identity(native_output / "configured-nu8-null.json"))
     native_report = native_output / "native-controls.json"
-    record(native_cases(native_report, profiles["scheduled"], profiles["null"], paths["native"]), native_report)
-    executables = {name: identity(path, executable=True) for name, path in paths.items()}
     retained, rows, index_sha256 = retain_prefix(corpus, output, profiles["scheduled"])
+    record(native_cases(native_report, profiles["scheduled"], native_output / "configured-nu8-null.json", paths["native"], rows), native_report)
+    import native_session_review
+    sessions = native_session_review.check_pair(native_output, profiles["scheduled"], corpus, rows,
+                                                identity(paths["native"], executable=True),
+                                                profiles["scheduled"], corpus, native_output)
+    artifacts.extend(identity(path) for path in sessions)
+    executables = {name: identity(path, executable=True) for name, path in paths.items()}
     original_manifest = read_json(manifest_path)
     env = {**os.environ, "ZPOON_HISTORY_BLAKE2B": str(paths["historyBlake2b"].resolve())}
     for variant, profile in profiles.items():

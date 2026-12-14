@@ -7,7 +7,7 @@ import shutil
 from historical_v5_bytes import _strict_equal
 from integrity import read_contract
 from mixed_block_context import _load
-from observations import identity, sha256, source_closure
+from observations import canonical_hash, identity, sha256, source_inventory
 from orchard_action_evidence import _one
 from qualification import require
 import sapling_qualification as sapling
@@ -74,10 +74,10 @@ def export(run, output):
     return sha256(output / MANIFEST)
 
 
-def verify(root, directory, digest):
+def verify(root, directory, digest, *, vendor=None):
     require(sha256(directory / MANIFEST) == digest, 'Sapling manifest digest mismatch')
     manifest = _load(directory / MANIFEST, 'Sapling inventory')
-    source = source_closure(root)
+    source = canonical_hash(source_inventory(root, vendor=vendor))
     contract = read_contract(root / 'requirements/current-contract.json')['digest']
     inventory = _inventory(directory)
     _strict_equal(manifest, {'schemaVersion': 1, 'gate': GATE, 'sourceSha256': source, 'contractSha256': contract,

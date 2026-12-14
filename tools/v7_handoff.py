@@ -110,7 +110,7 @@ def build(root, output, cases, artifacts, sealed, digest, probe):
 
 def verify(root, output, handoff, current, audit, probe):
     """Consume actual stage records and artifacts, not just an audit success flag."""
-    from v7_integrity import PRINCIPAL
+    import v7_integrity
     sealed = handoff['context']
     require(current['toolchain'] == sealed['toolchain'], 'actual toolchain changed')
     require(current == sealed, 'source closure or contract changed')
@@ -135,11 +135,7 @@ def verify(root, output, handoff, current, audit, probe):
     require(downstream.get('shieldedExample') == identity(root / SHIELDED_EXAMPLE), 'shielded example changed')
     require(audited.get('audit') == identity(output / AUDIT), 'audit artifact changed')
     require(audit.get('binding') == sealed, 'audit belongs to another source or toolchain')
-    require(audit.get('schema') == 'zpoon.v7-integrity.v2' and audit.get('ok') is True
-            and audit.get('violations') == [] and audit.get('principalTheorems') == list(PRINCIPAL)
-            and all(audit['declarations'][n]['kernel'] for n in PRINCIPAL)
-            and audit.get('probeKernel', {}).get('main') and audit.get('shieldedProbeKernel', {}).get('main'),
-            'missing or failed elaborated audit')
+    v7_integrity.validate_report(audit, root)
     with Path(contract['stdout']['path']).open(encoding='utf-8') as stream:
         require(any(line.strip() == f'integrity contract {digest} (external expectation checked)' for line in stream),
                 'missing checked contract result')

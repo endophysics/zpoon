@@ -7,7 +7,7 @@ import sys
 TRUSTED = Path(__file__).resolve().parent
 ROOT = TRUSTED.parent
 MANIFEST = 'zip219-review.json'
-SCHEMA = 'zpoon.zip219.review.v3'
+SCHEMA = 'zpoon.zip219.review.v4'
 SCOPE = 'retained observations only; no compilation, binary execution, native state replay or NU8 validation'
 sys.path.insert(0, str(TRUSTED))
 import review_transport as transport
@@ -321,7 +321,7 @@ def verify(expected_manifest, vendor, require_all):
         elif run.gate == 'v7-shielded':
             counts = v7_review.verify(run)
         else:
-            counts = fees_review.verify(run)
+            counts = fees_review.verify(run, rows)
         plan, _ = run.roles(sources, exporting=False)
         require(compare(plan, plans[run.gate]), f'{run.gate}: receipt dependency coverage changed')
         require(compare(counts, run.receipt['families']) and compare(sum(counts.values()), run.receipt['executions'])

@@ -75,7 +75,7 @@ def unpack(archive, destination, manifest, expected):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         root = Path(temp) / 'issued'
         root.mkdir()
-        with tarfile.open(archive, 'r|gz') as package:
+        with tarfile.open(archive, 'r|*') as package:
             for member in package:
                 path = root / relative(member.name)
                 key = unicodedata.normalize('NFC', member.name).casefold()

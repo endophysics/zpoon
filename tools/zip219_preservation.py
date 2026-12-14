@@ -15,6 +15,7 @@ from nu8_capability_qualification import RAW_CASES, raw_cases, native_cases, nat
 from v7_shielded_qualification import GUARDS
 from v7_reference import compare
 import zip219_reference as oracle
+import native_session_review
 
 PROFILE = 'profiles/configured-regtest-nu7.json'
 RAW = 'lean/.lake/build/bin/historical_nu8_raw_probe'
@@ -25,7 +26,7 @@ TEST = 'lean/Tests/WireV7Shielded.lean'
 DOMAIN = 'lean/Tests/HistoricalSourceDomain.lean'
 SOURCES = (PROFILE, SOURCE, TEST, DOMAIN, 'lean/Tests/HistoricalNu8RawProbe.lean',
            'tools/nu8_native_controls.py', 'tools/nu8_capability_qualification.py',
-           'tools/v7_shielded_qualification.py', 'tools/zip219_preservation.py')
+           'tools/v7_shielded_qualification.py', 'tools/zip219_preservation.py', 'tools/native_session_review.py')
 MUTANT = 'mutant/Zcash/Validation/Historical/MixedBlockValidationExec.lean'
 DRIVER = 'guard-bypass.lean'
 
@@ -176,11 +177,12 @@ def _check(root, output, report):
     candidates = output / 'native/scheduled/state/candidates'
     candidate_files = {str(path.relative_to(candidates)): native.file_digest(path)
                        for path in sorted(candidates.rglob('*')) if path.is_file()}
-    require(len(candidate_files) == 376
+    require(len(candidate_files) == len(rows[106:])
             and hashlib.sha256(native.canonical(candidate_files)).hexdigest() == scheduled['candidateFilesSha256'],
             'native candidate dispatch evidence changed')
     native_files = [output / 'native/native-controls.json', output / 'native/configured-nu8-null.json',
-                    output / 'native/scheduled/stderr.log', output / 'native/null-positive/stderr.log']
+                    output / 'native/scheduled/stderr.log', output / 'native/null-positive/stderr.log',
+                    output / 'native/scheduled/session.jsonl', output / 'native/null-positive/session.jsonl']
     require(report['nativeFiles'] == [identity(path) for path in native_files], 'native evidence changed')
     return True
 
@@ -200,20 +202,14 @@ def verify_observations(output, report, corpus, rows, binary_sha256):
     require(bypass == ['bypass-v5-dispatched', 'bypass-v6-dispatched'], 'guard bypass was not behaviorally detected')
     native_report = output / 'native/native-controls.json'
     null_profile = output / 'native/configured-nu8-null.json'
-    native_ids = list(native_observations(native_report, output / 'profile-scheduled.json', null_profile, binary_sha256))
+    native_ids = list(native_observations(native_report, output / 'profile-scheduled.json', null_profile, binary_sha256, rows))
     expected_native = ['native-below-scheduled', 'native-below-null',
                        'native-old-claimed-481', 'native-malformed-hex',
                        'native-malformed-bytes', 'native-old-claimed-481-repeat']
     require(native_ids == expected_native, 'native continuation or cutoff observations missing')
-    result = json.loads(native_report.read_bytes())
-    scheduled = result['scheduled']
-    require(scheduled['firstAccepted']['blockHash'] == rows[106]['blockHash']
-            and scheduled['firstAccepted']['height'] == 106
-            and scheduled['lastAccepted']['blockHash'] == rows[481]['blockHash']
-            and scheduled['snapshot']['begin']['state']['height'] == 481
-            and scheduled['snapshot']['begin']['state']['tip'] == rows[481]['blockHash']
-            and hashlib.sha256(native.canonical(scheduled['snapshot'])).hexdigest() == scheduled['snapshotSha256'],
-            'native continuation endpoints or snapshot changed')
+    native_session_review.check_pair(output / 'native', output / 'profile-scheduled.json', corpus, rows,
+                                     report['nativeBinary'], report['profiles']['scheduled']['path'],
+                                     report['corpus'], Path(report['nativeFiles'][0]['path']).parent)
     require(report['shieldedGuards'] == shielded and report['rawCases'] == raw and report['bypass'] == bypass
             and report['nativeCases'] == native_ids, 'preservation observations substituted')
     return True
@@ -265,14 +261,15 @@ def run(root, output, lake, cases, artifacts, corpus):
                     timeout=600 if label == 'preservation-native' else 120)
     records = cases[start:]
     native_files = [output / 'native/native-controls.json', output / 'native/configured-nu8-null.json',
-                    output / 'native/scheduled/stderr.log', output / 'native/null-positive/stderr.log']
+                    output / 'native/scheduled/stderr.log', output / 'native/null-positive/stderr.log',
+                    output / 'native/scheduled/session.jsonl', output / 'native/null-positive/session.jsonl']
     report = {'scope': 'pure-staged-raw and native historical continuation; not NU8 consensus',
               'lake': lake_id, 'lakeCommand': str(lake), 'python': python, 'pythonCommand': python_command,
               'deposit': [json.loads(s) for s in _lines(Path(deposit_log))],
               'corpus': str(corpus), 'corpusInputs': [identity(corpus / name) for name in ('manifest.json', 'prefix.index.jsonl')],
               'profiles': {key: identity(path) for key, path in profiles.items()}, 'nativeBinary': native_binary,
               'nativeFiles': [identity(path) for path in native_files],
-              'nativeCases': list(native_cases(native_files[0], profiles['scheduled'], native_files[1], root / NATIVE)),
+              'nativeCases': list(native_cases(native_files[0], profiles['scheduled'], native_files[1], root / NATIVE, rows)),
               'rawProbe': binary, 'sources': sources, 'mutantSource': mutant_id,
               'mutantOlean': identity(olean), 'driver': identity(driver), 'commands': records,
               'shieldedGuards': _lines(output / 'preservation-shielded.stdout.log'),

@@ -387,8 +387,14 @@ def _check_activation_controls(work: Path, activation: int, finalized: dict, com
     return {name: activation for name in expected}, evidence
 
 
-def check_history_backend(work: Path, backend: dict) -> list[dict]:
-    require(identity(Path(backend["path"]), executable=True) == backend, "history backend executable identity changed")
+def check_history_backend(work: Path, backend: dict, *, retained: Path | None = None) -> list[dict]:
+    if retained is None:
+        actual = identity(Path(backend["path"]), executable=True)
+    else:
+        # The transport never restores executable permissions. Frame provenance
+        # still uses the original path; read only the independently mapped file.
+        actual = {**identity(retained), "path": backend["path"]}
+    require(actual == backend, "history backend executable identity changed")
     expected = {key: backend[key] for key in ("bytes", "sha256")}
     evidence = []
     for name in ("identities.json", "identities-after.json"):
@@ -401,9 +407,9 @@ def check_history_backend(work: Path, backend: dict) -> list[dict]:
 
 
 def qualify_history(work: Path, corpus: Path, profile_data: dict, blocks: dict, comparisons: dict,
-                    *, backend: dict, end: int) -> tuple[dict, list[dict]]:
+                    *, backend: dict, end: int, retained_backend: Path | None = None) -> tuple[dict, list[dict]]:
     """Qualify genuine original blocks in a full-retention staged replay (no writes)."""
-    backend_evidence = check_history_backend(work, backend)
+    backend_evidence = check_history_backend(work, backend, retained=retained_backend)
     manifest_path = corpus / "manifest.json"
     manifest = json.loads(manifest_path.read_bytes())
     profile = profile_data["profileId"]

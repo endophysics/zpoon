@@ -1213,7 +1213,14 @@ python3 -I -B "$READER/zip219_review.py" verify --issued-root "$NEW_DIR" \
 ```
 
 The selection is ZIP 219 with its raw and native cutoff observations,
-plus the combined envelope/shielded and fee gates. Omitting either optional
+plus the combined envelope/shielded and fee gates. The v4 archive requires
+both native sessions: initialization, original block requests and replies,
+ordered snapshot pages, each refusal and the ensuing readback, and clean
+closure. The fee reader uses this checked continuation. Candidate files
+alone establish no acceptance. The v3 V7 audit carries the import graphs,
+declaration metadata and kernel reports checked by the same policy at
+acquisition and review. Older summaries do not qualify for these claims.
+Omitting either optional
 gate yields a **partial** result; omit `--require-all` only to review such a
 selection. `zip219-review.json` binds ordered artifact roles to original
 receipts, case and mutation inventories, original command contexts and
@@ -1225,6 +1232,31 @@ byte for byte. The result checks retained observations, not execution history
 attestation, fresh compilation, database replay, the projected-worker gate,
 or NU8 acceptance. Original binaries and toolchains are identified but not
 shipped; a new run requires rebuilding and provisioning native dependencies.
+
+### Reviewing the retained Linux selection
+
+Use Python with `tarfile` Zstandard support (3.14+), the independently
+selected reader, and the original handoff and supplement hashes from the
+release index. Keep this bundle private: original receipts identify their
+acquisition paths. The original component archive supplies source bytes,
+not a replacement for the Linux observations or the newer component archive.
+
+```sh
+linux_review() {
+  python3 -I -B "$READER/linux_review.py" --delivery "$DELIVERY" \
+    --handoff-sha256 "$HANDOFF_SHA256" --supplement-sha256 "$SUPPLEMENT_SHA256" "$@"
+}
+linux_review unpack "$FRESH_DIR"
+linux_review verify "$FRESH_DIR" --vendor "$ZEBRA" --parameters "$PARAMETERS"
+```
+
+The selection covers configured NU6.3 and NU7 histories, Ironwood recovery,
+Sapling statement inputs, and the NU8 capability boundary. The reader
+checks the supplied parameter files and Zebra tree against the original
+identities and reconsumes the retained observations without running archived
+programs. The older Linux native cutoff summary does not contain individual
+intermediate acceptance replies. The projected worker sessions are separate;
+neither establishes NU8 block acceptance.
 
 ### Experimental V7 fees and voluntary removals
 

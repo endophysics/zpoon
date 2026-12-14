@@ -167,7 +167,8 @@ class Run:
     def _check_preservation(self, saved):
         require(saved['scope'] == 'pure-staged-raw and native historical continuation; not NU8 consensus'
                 and saved['sources'] == [self.input(p) for p in SOURCES], 'foreign preservation sources or scope')
-        native = ['native-controls.json', 'configured-nu8-null.json', 'scheduled/stderr.log', 'null-positive/stderr.log']
+        native = ['native-controls.json', 'configured-nu8-null.json', 'scheduled/stderr.log', 'null-positive/stderr.log',
+                  'scheduled/session.jsonl', 'null-positive/session.jsonl']
         require(saved['nativeFiles'] == [self.file('native/' + p) for p in native], 'foreign native evidence')
         base = load(self.root / PROFILE)
         for variant, height in cutoff.VARIANTS.items():

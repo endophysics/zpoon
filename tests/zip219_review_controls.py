@@ -14,6 +14,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import review_transport as transport
+from native_review_controls import NativeReviewControls
+from v7_audit_review_controls import AuditReviewControls
 
 # Run the independently selected reader without compilers, writes, processes,
 # or reads from the issuer's tree, original directories or corpus.
@@ -44,7 +46,7 @@ def seal(data):
     return {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
-class ArchiveReview(unittest.TestCase):
+class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -82,6 +84,53 @@ class ArchiveReview(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(bad, result.stderr)
+
+    def check_resealed(self, name, data, reason):
+        """Rebind each affected original occurrence, including transitive fee dependencies."""
+        manifest = json.loads(self.manifest.read_bytes())
+        plans = {'evidence': manifest['dependencies'], **{
+            plan['receipt'].split('/')[0]: plan for plan in manifest['components'].values()}}
+        originals = {self.manifest: self.manifest.read_bytes()}
+        replacements = {}
+
+        def update(role, raw):
+            path = self.root / role
+            originals[path] = path.read_bytes()
+            base, rel = role.split('/', 1)
+            plan = plans[base]
+            index = manifest['supplement'] if rel == 'receipt.json' else plan['retained']
+            self.assertEqual(index[role], seal(originals[path]))
+            index[role] = seal(raw)
+            replacements[str(Path(plan['origin']['output']) / rel)] = index[role]
+            path.write_bytes(raw)
+
+        def rebind(row):
+            if isinstance(row, dict):
+                if set(row) == {'path', 'bytes', 'sha256'} and row['path'] in replacements:
+                    row.update(replacements[row['path']])
+                else:
+                    for part in row.values():
+                        rebind(part)
+            elif isinstance(row, list):
+                for part in row:
+                    rebind(part)
+
+        try:
+            update(name, data)
+            chain = (['shielded/v7-evidence.json', 'shielded/shielded-evidence.json', 'shielded/receipt.json']
+                     if name.startswith('shielded/') else
+                     ['evidence/zip219-evidence.json', 'evidence/receipt.json', 'fees/fees-evidence.json', 'fees/receipt.json'])
+            for role in chain:
+                if role.split('/')[0] in plans:
+                    row = json.loads((self.root / role).read_bytes())
+                    rebind(row)
+                    update(role, json.dumps(row, separators=(',', ':')).encode())
+            raw = json.dumps(manifest).encode()
+            self.manifest.write_bytes(raw)
+            self.check(reason, seal(raw)['sha256'])
+        finally:
+            for path, original in originals.items():
+                path.write_bytes(original)
 
     @contextmanager
     def resealed(self, reason, *, change_log=None, check_original=False):
@@ -263,6 +312,8 @@ class ArchiveReview(unittest.TestCase):
     def test_retained_dependencies(self):
         for name, substitute in [
                 ('evidence/zip219-reference.stdout.log', None),
+                ('evidence/native/null-positive/session.jsonl', None),
+                ('evidence/native/scheduled/session.jsonl', 'evidence/native/null-positive/session.jsonl'),
                 ('evidence/proof-omission/zip219-coupled-zero-output.audit.json', None),
                 ('contracts/0/contract-update.log', None),
                 ('evidence/mutation-zip219-sign-reversed.stdout.log', 'evidence/mutation-zip219-sign-strict.stdout.log'),

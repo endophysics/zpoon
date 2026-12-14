@@ -170,7 +170,8 @@ LEGACY_ADAPTER = ("crates/historical-native/eras/legacy_era_adapter.cpp",
                   "crates/historical-native/eras/legacy_script_job.hpp")
 CONTROL_SCRIPTS = {
     sigops.GATE: sigops.SOURCES,
-    nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", nu8.PROFILE,
+    nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", "tools/native_session_review.py",
+               nu8.PROFILE,
                "crates/validation-runner/src/historical_replay/nu8_qualification.rs",
                "crates/validation-runner/src/historical_replay.rs", "crates/offline-native/src/historical/engine.rs",
                "crates/offline-native/src/historical/main.rs", "crates/offline-native/Cargo.lock",
@@ -704,7 +705,8 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
                       nu63_policy: dict | None = None, nu7_profile: Path | None = None,
                       nu7_public: dict | None = None, history_backend: dict | None = None,
                       history_activations: dict | None = None,
-                      history_document: dict | None = None) -> tuple[int, dict]:
+                      history_document: dict | None = None,
+                      retained_backend: Path | None = None) -> tuple[int, dict]:
     row = load_json(work / "qualification.json")
     corpus_manifest = load_json(corpus / "manifest.json")
     with (corpus / "prefix.index.jsonl").open("rb") as index:
@@ -958,7 +960,8 @@ def historical_counts(work: Path, corpus: Path, profile: dict, *, full: bool, en
     elif history_document is not None:
         from historical_history_evidence import qualify_history
         independent, bound = qualify_history(
-            work, corpus, history_document, nu5_blocks, nu5_comparisons, backend=history_backend, end=end)
+            work, corpus, history_document, nu5_blocks, nu5_comparisons, backend=history_backend, end=end,
+            retained_backend=retained_backend)
         details["historyStage"] = {key: independent[key] for key in
                                    ("mode", "backend", "finalizations", "activeFinalizations", "rounds")}
         details["historySourceEpochs"] = independent
@@ -1103,8 +1106,8 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     return statuses, test_binary, identity(receipt)
 
 
-def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
-               parameters: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
+def unit_selections(root: Path, mode: str, selector: str):
+    """The same ordered target and case inventory governs live and retained Rust tests."""
     pkg = root / "crates/offline-native/Cargo.toml"
     if mode == "layout":
         specifications = [(["-p", "validation-core", "--lib"], "validation_core", {
@@ -1173,8 +1176,13 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
         })]
     else:
         specifications = []
+    return specifications
+
+
+def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
+               parameters: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
     counts, executables, receipts = {}, [], []
-    for args, target, tests in specifications:
+    for args, target, tests in unit_selections(root, mode, selector):
         seen, program, receipt = rust_tests(root, work, args, target, tests, parameters=parameters)
         counts.update(seen)
         executables.append(program)

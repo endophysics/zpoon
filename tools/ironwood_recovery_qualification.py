@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from historical_capture import records
+from historical_capture import SessionCapture, records
 from historical_mixed_block_commitments import note_tree_args
 from historical_native_mutation import _provider_argv
 from historical_v5_bytes import _strict_equal
@@ -20,6 +20,8 @@ from observations import canonical_hash, identity, source_closure
 from orchard_action_context import _option, _session
 from qualification import QualificationError, require, run_process
 import ironwood_recovery_reference as reference
+import mixed_block_context as mixed
+from sapling_replay import successful
 
 GATE = 'ironwood-coinbase-recovery'
 LANE = 'configured-regtest-nu63'
@@ -551,10 +553,33 @@ def _consume_fork(root, runtime, fork, observation, stage_row, artifacts, progra
     _challenge(controls, fork.corpus + '-stale-source', bind, [_flip(source), *authority[1:]])
     _challenge(controls, fork.corpus + '-stale-reference', bind,
                [*authority[:3], {**authority[3], 'sha256': _flip(authority[3]['sha256'])}])
+    _check_launches(seal, runtime, fork, observation, stage_row, artifacts, programs, option)
+    stage = _open_stage(root, SimpleNamespace(inputs=option('--inputs')), lane=fork.lane, corpus_name=fork.corpus,
+                        observation=observation, contract=contract, source=source, toolchains=toolchains)
+    _strict_equal(seal['programs'][1]['path'], str(Path(stage.transitions[fork.height-1][5]['historyStage']['backend']).resolve(strict=True)),
+                  'Ironwood history backend')
+    return _consume_semantics(runtime, fork, stage, seal, controls)
+
+
+def _check_launches(seal, runtime, fork, observation, stage_row, artifacts, programs, option, *, bound=None):
+    """Use original path labels for comparisons and only mapped files for detached reads."""
+    def selected(path):
+        return str(path.resolve(strict=True) if bound is None else path)
+
+    def identified(path):
+        if bound is None:
+            return identity(path)
+        mapped = bound(actual[str(path)], path)
+        return dict(identity(mapped), path=str(path))
+
     require(all(p in programs for i, p in enumerate(seal['programs']) if i != 1) and
             seal['programs'][1] in stage_row['executables'], 'Ironwood program not in selected inventory')
     for program in seal['programs']:
-        _strict_equal(identity(Path(program['path']), executable=True), program, 'Ironwood executable identity')
+        if bound is None:
+            _strict_equal(identity(Path(program['path']), executable=True), program, 'Ironwood executable identity')
+        else:
+            bound(program)
+    actual = {a['path']: a for a in artifacts}
     require(len(seal['programs']) == 8 and len(seal['commands']) == 2 and len(seal['launches']) == 2,
             'Ironwood execution inventory differs')
     generator, backend, worker, native, probe, sha, blake, tree = [p['path'] for p in seal['programs']]
@@ -566,10 +591,10 @@ def _consume_fork(root, runtime, fork, observation, stage_row, artifacts, progra
                   'Ironwood generator invocation')
     _strict_equal(seal['commands'][1]['command'],
                   [probe, sha, blake, '--ironwood-history', str(runtime / 'ironwood-history-initialize.jsonl'),
-                   *note_tree_args(Path(tree))], 'Ironwood checked invocation')
+                   '--note-tree', tree], 'Ironwood checked invocation')
     require(all(c['exitCode'] == 0 and not c.get('timedOut') for c in seal['commands']),
             'Ironwood process did not complete successfully')
-    _strict_equal(seal['commands'][1].get('stdin'), identity(runtime / 'ironwood-history-attempts.jsonl'),
+    _strict_equal(seal['commands'][1].get('stdin'), identified(runtime / 'ironwood-history-attempts.jsonl'),
                   'Ironwood checked input identity')
     _strict_equal([l['label'] for l in seal['launches']], ['ironwood-native', 'ironwood-worker'],
                   'Ironwood session order')
@@ -581,11 +606,9 @@ def _consume_fork(root, runtime, fork, observation, stage_row, artifacts, progra
     for actual_program, flag in ((generator, '--action-context-generator'), (probe, '--mixed-probe'),
                                  (sha, '--sha-backend'), (blake, '--blake-backend'),
                                  (tree, '--note-tree-backend')):
-        _strict_equal(actual_program, str(option(flag).resolve(strict=True)), 'Ironwood selected executable')
+        _strict_equal(actual_program, selected(option(flag)), 'Ironwood selected executable')
     for actual_program, flag in ((worker, '--worker'), (native, '--canopy-adapter')):
-        _strict_equal(actual_program, str(option_from(stage_row['command'], flag).resolve(strict=True)),
-                      'Ironwood stage executable')
-    actual = {a['path']: a for a in artifacts}
+        _strict_equal(actual_program, selected(option_from(stage_row['command'], flag)), 'Ironwood stage executable')
     require(len(actual) == len(artifacts), 'duplicate Ironwood artifacts')
     expected_paths = [runtime / SEAL, runtime / 'generated/context.json', runtime / 'generated' / fork.raw,
                       runtime / 'ironwood-history-initialize.jsonl', runtime / 'ironwood-history-attempts.jsonl',
@@ -601,15 +624,14 @@ def _consume_fork(root, runtime, fork, observation, stage_row, artifacts, progra
     require(set(actual) == fixed and set(actual) == {str(p) for p in expected_paths},
             'Ironwood artifact inventory differs')
     for p in expected_paths:
-        _strict_equal(identity(p), actual[str(p)], 'Ironwood artifact changed')
+        _strict_equal(identified(p), actual[str(p)], 'Ironwood artifact changed')
     for process in [*seal['commands'], *seal['launches']]:
         for stream in ('stdin', 'stdout', 'stderr'):
             if process.get(stream) is not None:
                 _strict_equal(process[stream], actual[process[stream]['path']], 'Ironwood ' + stream + ' seal')
-    stage = _open_stage(root, SimpleNamespace(inputs=option('--inputs')), lane=fork.lane, corpus_name=fork.corpus,
-                        observation=observation, contract=contract, source=source, toolchains=toolchains)
-    _strict_equal(backend, str(Path(stage.transitions[fork.height-1][5]['historyStage']['backend']).resolve(strict=True)),
-                  'Ironwood history backend')
+
+
+def _consume_semantics(runtime, fork, stage, seal, controls):
     raw = _generated(runtime / 'generated', fork)
     wrong_raw = None
     exchanges = [(seal['frames'], raw, seal['jobs'], seal['receipts'])]
@@ -753,6 +775,73 @@ def _challenge_inventory(cases, families, expected_counts, expected_cases, contr
         stripped = [{**c, 'families': [f for f in c['families'] if f != family]} for c in cases]
         challenge('remove-' + family, stripped)
 
+
+
+def _retained_stage(root, run, row, fork):
+    """Reconstruct the original primary stage using only relocated capture bytes."""
+    runtime = run / fork.lane / 'runtime'
+    corpus = runtime / 'inputs/corpus'
+    profile_path = root / 'profiles' / (fork.lane + '.json')
+    profile = _load(profile_path, fork.lane + ' profile')
+    # _corpus_at requires locally bound identities; the outer reader has
+    # already authenticated the captured files and their original roles.
+    bound = {'inputs': [identity(corpus / name) for name in
+                        ('manifest.json', 'prefix.index.jsonl', 'controls.index.jsonl')]}
+    corpus, manifest, index, controls = mixed._corpus_at(corpus, bound, fork.corpus)
+    require(profile.get('profileId') == fork.lane and
+            profile.get('network', {}).get('kind') == 'configured_regtest' and
+            identity(profile_path)['sha256'] == manifest['profileSha256'] and
+            (runtime / 'inputs/profile.json').read_bytes() == profile_path.read_bytes(),
+            fork.lane + ': captured profile differs')
+    capture = SessionCapture.at(runtime, 'primary-lean')
+    transitions = mixed._transitions(capture, corpus, index, manifest, fork.lane)
+    states, snapshots = mixed._states(runtime, index, manifest, fork.lane)
+    return mixed._Stage(fork.lane, row, runtime, corpus, manifest, profile, index, controls,
+                        transitions, states, snapshots, mixed._snapshot_offsets(capture.paths['response']))
+
+
+def verify_retained(root: Path, run: Path, stages: dict, source: str, contract: str, toolchains: dict, bound):
+    """Consume authenticated original observations without executing or opening recorded paths.
+
+    The caller authenticates the source, captures, receipt, invocation, authorities,
+    executables and original file identities before calling this semantic consumer.
+    """
+    root, run = Path(root), Path(run)
+    gate = stages[GATE]
+    successful(gate, GATE, 'bounded-control', source, contract, toolchains)
+    receipt = _load(run / GATE / 'runtime/receipt.json', GATE + ' receipt')
+    cases, families = receipt['cases'], receipt['families']
+    require(isinstance(cases, list) and all(isinstance(c, dict) and 'id' in c for c in cases) and
+            len(cases) == len(CASE_IDS) and len({c['id'] for c in cases}) == len(cases) and
+            {c['id'] for c in cases} == CASE_IDS, 'Ironwood case inventory differs')
+    evidence, checks = {}, []
+    def option(flag):
+        return option_from(gate['command'], flag)
+    for fork in (INTRO, LATER):
+        row = stages[fork.lane]
+        origin = option('--output') / fork.corpus
+        observation = option('--' + fork.corpus + '-observation')
+        require(observation == option_from(row['command'], '--output').parent / 'stage-observation.json',
+                'Ironwood stage association differs')
+        successful(row, fork.lane, 'bounded-verification', source, contract, toolchains)
+        stage = _retained_stage(root, run, row, fork)
+        directory = run / GATE / 'runtime' / fork.corpus
+        seal = _load(directory / SEAL, 'Ironwood selection')
+        _strict_equal([seal['source'], seal['contract']], [source, contract], 'Ironwood authority')
+        artifacts = [a for a in receipt['artifacts'] if Path(a['path']).is_relative_to(origin)]
+        _check_launches(seal, origin, fork, observation, row, artifacts, gate['executables'], option, bound=bound)
+        _strict_equal(seal['programs'][1]['path'], stage.transitions[fork.height-1][5]['historyStage']['backend'],
+                      'Ironwood history backend')
+        authority = [source, contract, seal['authority'], seal['reference']]
+        def bind(values):
+            _strict_equal(values, authority, 'Ironwood authority')
+        _challenge(checks, fork.corpus + '-stale-source', bind, [_flip(source), *authority[1:]])
+        _challenge(checks, fork.corpus + '-stale-reference', bind,
+                   [*authority[:3], {**authority[3], 'sha256': _flip(authority[3]['sha256'])}])
+        evidence.update(_consume_semantics(directory, fork, stage, seal, checks))
+    counts, expected_cases = _inventory(evidence)
+    _challenge_inventory(cases, families, counts, expected_cases, checks)
+    return checks
 
 
 def option_from(argv, flag):

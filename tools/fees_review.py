@@ -19,7 +19,7 @@ def _original_file(directory, original, name):
     return {**identity(directory / name), 'path': str(original / name)}
 
 
-def _verify(run):
+def _verify(run, history_rows):
     output, origin, original = run.output, run.origin, run.original
     receipt = run.receipt
     report = json.loads((output / 'fees-evidence.json').read_bytes())
@@ -121,11 +121,9 @@ def _verify(run):
             legacy['probe'] == report['buildOutputs'][gate.PROBE] and
             legacy['scope'] == 'accepted historical legacy accounting observations; not NU8 block acceptance',
             'foreign legacy preservation or probe')
-    history_rows, _ = fees_history.native.checked_inputs(run.corpus, run.zip_output / 'profile-scheduled.json')
-    native = json.loads((run.zip_output / 'native/native-controls.json').read_bytes())['scheduled']
-    require(native['acceptedRange'] == [106, fees_history.HEIGHT] and
-            native['lastAccepted']['blockHash'] == history_rows[fees_history.HEIGHT]['blockHash'] and
-            legacy['height'] == fees_history.HEIGHT and
+    # These are the exact original rows whose native sessions were consumed
+    # by the enclosing ZIP 219 reader, not a copied range from the summary.
+    require(history_rows[-1]['height'] == legacy['height'] == fees_history.HEIGHT and
             legacy['blockHash'] == history_rows[fees_history.HEIGHT]['blockHash'] and
             legacy['blockRawSha256'] == history_rows[fees_history.HEIGHT]['rawSha256'],
             'legacy history is not covered by the accepted continuation')
@@ -184,8 +182,8 @@ def _verify(run):
     return families
 
 
-def verify(run):
+def verify(run, history_rows):
     try:
-        return _verify(run)
+        return _verify(run, history_rows)
     except (KeyError, IndexError, TypeError, OSError, RuntimeError) as exc:
         raise ValueError(f'invalid retained fee evidence: {exc}') from exc

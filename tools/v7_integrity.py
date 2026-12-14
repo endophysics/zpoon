@@ -110,6 +110,189 @@ def owned(row):
     return matches("Zcash.Transaction.V7", row.get("home_module") or "")
 
 
+def audit_evidence(export, declarations, names):
+    """Retain the export fields used by the policy, including non-public closure rows."""
+    return {
+        "declarations": {
+            name: {"kind": row["kind"], "homeModule": row.get("home_module"),
+                   "visibility": row.get("visibility"), "axioms": row["axioms"],
+                   "typeDigest": integrity.digest(row["type"]),
+                   "typeDependencies": row["dependencies"]["type"],
+                   "ownedDependencies": row["dependencies"]["owned"]}
+            for name, row in sorted(declarations.items()) if name in names
+        },
+        "integrityViolations": export.get("integrity_violations", []),
+    }
+
+
+def validate_report(report, root):
+    """Apply one policy to the producer export and its detached representation."""
+    allowed = set(tomllib.loads((root / "toolchains.lock.toml").read_text())["lean"]["checking"]["permitted_axioms"])
+    contract = integrity.read_contract(root / "requirements/current-contract.json")
+    contract_graph = integrity._module_graph({"modules": contract["import_graph"]})
+    declarations = {row["name_text"]: row for row in contract["declarations"]}
+
+    def require(condition, message):
+        if not condition:
+            raise integrity.IntegrityError("V7 audit: " + message)
+
+    require(report.get("schema") == "zpoon.v7-integrity.v3"
+            and report.get("ok") is True and report.get("violations") == []
+            and report.get("principalTheorems") == list(PRINCIPAL),
+            "missing or failed elaborated audit")
+    require(report.get("allowedAxioms") == sorted(allowed), "foreign axiom policy")
+
+    def graph(key, roots, rules):
+        value = report.get(key)
+        require(isinstance(value, dict) and set(roots) <= value.keys(),
+                f"{key}: missing graph or root")
+        for module, imports in value.items():
+            require(isinstance(module, str) and isinstance(imports, list)
+                    and all(isinstance(item, str) and item for item in imports)
+                    and len(imports) == len(set(imports)), f"{key}: malformed graph")
+            require(all(not matches("Zcash", item) or item in value for item in imports),
+                    f"{key}: incomplete graph")
+        export = {"modules": [{"module": name, "imports": [{"module": item} for item in imports]}
+                              for name, imports in value.items()]}
+        for starts, targets in rules:
+            violations = paths(export, starts, targets)
+            require(not violations, f"{key}: import policy: {violations}")
+        # The independent contract fixes the complete reachable graph, not
+        # just the roots that happened to survive transmission.
+        reachable = {}
+        pending = list(roots)
+        while pending:
+            name = pending.pop()
+            if name in contract_graph and name not in reachable:
+                reachable[name] = contract_graph[name]
+                pending.extend(contract_graph[name])
+        require(value == reachable, f"{key}: differs from selected import graph")
+
+    graph("pureImportGraph", (FACADE, f"{OWNER}.Spec", f"{SHIELDED}.Spec",
+                              f"{SHIELDED}.ProjectionSpec"), [
+        ((OWNER, SHIELDED), FORBIDDEN_IMPORTS),
+        ((f"{OWNER}.Spec",), tuple(f"{OWNER}.{x}" for x in
+          ("Exec", "Maps", "Proofs", "Writer", "Layout", "Payload"))),
+        ((f"{SHIELDED}.Spec", f"{SHIELDED}.ProjectionSpec"),
+         tuple(f"{SHIELDED}.{x}" for x in ("Exec", "Projection", "Writer", "Assembly", "Sites"))),
+    ])
+    graph("stableImportGraph", STABLE, [
+        (STABLE, ("Zcash.Transaction.V7", "Zcash.Experimental", "Zcash.Runtime"))])
+    for key, module in (("probeImportGraph", PROBE), ("shieldedProbeImportGraph", SHIELDED_PROBE)):
+        graph(key, (module,), [((module,), tuple(x for x in FORBIDDEN_IMPORTS if x != "Zcash.Runtime"))])
+
+    def evidence(key):
+        value = report[key]
+        rows = value["declarations"]
+        require(isinstance(rows, dict) and rows and isinstance(value["integrityViolations"], list),
+                f"{key}: missing declaration evidence")
+        for name, row in rows.items():
+            require(isinstance(name, str) and name and isinstance(row, dict)
+                    and isinstance(row["kind"], str) and isinstance(row["visibility"], str)
+                    and (row["homeModule"] is None or isinstance(row["homeModule"], str))
+                    and isinstance(row["axioms"], list)
+                    and all(isinstance(x, str) for x in row["axioms"])
+                    and isinstance(row["typeDependencies"], list)
+                    and all(isinstance(x, str) for x in row["typeDependencies"])
+                    and isinstance(row["ownedDependencies"], list)
+                    and all(isinstance(x, str) for x in row["ownedDependencies"]),
+                    f"{key}: malformed declaration")
+        return rows, value["integrityViolations"]
+
+    def check_closure(rows, closure, label, module=None):
+        require((closure & declarations.keys()) <= rows.keys(),
+                f"{label}: missing kernel declaration evidence")
+        for name, row in rows.items():
+            # The contract disambiguates the two executable roots. Generated
+            # equations can be first emitted in different importing modules.
+            key = module + "#main" if module and name == "main" else name
+            expected = declarations.get(key)
+            require(expected is not None and row["visibility"] == expected["visibility"]
+                    and (row["visibility"] == "generated" or row["homeModule"] == expected["home_module"])
+                    and row["kind"] == expected["kind"] and row["typeDigest"] == expected["type_digest"]
+                    and set(row["axioms"]) == set(expected["axioms"]),
+                    f"{label}: declaration differs from contract: {name}")
+
+    def kernel(name, entry, row, label):
+        require(isinstance(entry, dict) and entry.get("name") == name
+                and entry.get("axioms") == row["axioms"]
+                and entry.get("directTypeDependencies") == row["typeDependencies"]
+                and isinstance(entry.get("kernelDependencies"), list)
+                and all(isinstance(x, str) and x for x in entry["kernelDependencies"])
+                and name in entry["kernelDependencies"]
+                and isinstance(entry.get("theoremType"), str) and entry["theoremType"]
+                and isinstance(entry.get("typeHash"), str) and entry["typeHash"].isdecimal(),
+                f"{label}: inconsistent kernel report for {name}")
+        require(set(entry["axioms"]) <= set(allowed), f"{label}: forbidden axioms for {name}")
+        return set(entry["kernelDependencies"])
+
+    rows, violations = evidence("pureEvidence")
+    selected = report["declarations"]
+    expected = {name for name, row in rows.items()
+                if matches("Zcash.Transaction.V7", row["homeModule"] or "")
+                and row["visibility"] == "public"}
+    require(isinstance(selected, dict) and set(selected) == expected and expected,
+            "incomplete owned declaration coverage")
+    require(set(PRINCIPAL) <= expected and all(rows[name]["kind"] == "thm" for name in PRINCIPAL),
+            "missing or retyped principal declaration")
+    closure = set()
+    for name in expected:
+        row, selected_row = rows[name], selected[name]
+        require(row["homeModule"] in report["pureImportGraph"]
+                and all(selected_row[field] == row[field] for field in ("kind", "homeModule", "axioms"))
+                and integrity.digest(selected_row["type"]) == row["typeDigest"]
+                and selected_row["dependencies"]["type"] == row["typeDependencies"]
+                and selected_row["dependencies"]["owned"] == row["ownedDependencies"],
+                f"inconsistent owned declaration {name}")
+        require(all(dependency in rows for dependency in row["ownedDependencies"]
+                    if matches("Zcash.Transaction.V7", dependency)),
+                f"incomplete owned declaration dependencies for {name}")
+        if row["kind"] == "thm":
+            closure.update(kernel(name, selected_row["kernel"], row, "pure"))
+        else:
+            require(selected_row["kernel"] is None, f"unexpected kernel report for {name}")
+    contracted = {name for name, row in declarations.items() if owned(row)}
+    require(contracted <= rows.keys(), "incomplete owned declaration coverage against contract")
+    check_closure(rows, closure, "pure")
+    checked = closure | {name for name, row in rows.items()
+                         if matches("Zcash.Transaction.V7", row["homeModule"] or "")}
+    for name in checked & rows.keys():
+        require(set(rows[name]["axioms"]) <= set(allowed), f"forbidden axioms for {name}")
+    for name in closure & rows.keys():
+        require(not any(matches(prefix, rows[name]["homeModule"] or "") for prefix in FORBIDDEN),
+                f"pure kernel closure reaches forbidden declaration {name}")
+    require(not any(entry.get("declaration") in checked for entry in violations),
+            "pure runtime integrity violation")
+
+    for key, evidence_key, module, owner, calls in (
+        ("probeKernel", "probeEvidence", PROBE, OWNER, ENVELOPE_CALLS),
+        ("shieldedProbeKernel", "shieldedProbeEvidence", SHIELDED_PROBE, SHIELDED, SHIELDED_CALLS),
+    ):
+        rows, violations = evidence(evidence_key)
+        reports = report[key]
+        expected = {name for name, row in rows.items()
+                    if row["homeModule"] == module and row["visibility"] == "public"
+                    and row["kind"] in {"defn", "opaque", "thm"}}
+        contracted = {("main" if name == module + "#main" else name): row
+                      for name, row in declarations.items() if row["home_module"] == module
+                      and row["visibility"] == "public"
+                      and row["kind"] in {"defn", "opaque", "thm"}}
+        require("main" in expected and isinstance(reports, dict) and set(reports) == expected == contracted.keys(),
+                f"{key}: incomplete probe-root reports")
+        closure = set()
+        for name in expected:
+            closure.update(kernel(name, reports[name], rows[name], key))
+        check_closure(rows, closure, key, module)
+        require({f"{owner}.{call}" for call in calls} <= set(reports["main"]["kernelDependencies"]),
+                f"{key}: missing deployed dependencies")
+        for name in closure & rows.keys():
+            require(not any(matches(prefix, rows[name]["homeModule"] or "")
+                            for prefix in FORBIDDEN if prefix != "Zcash.Runtime"),
+                    f"{key}: kernel closure reaches forbidden declaration {name}")
+        require(not any(entry.get("declaration") in closure for entry in violations),
+                f"{key}: probe runtime integrity violation")
+
+
 def audit() -> dict:
     binding = v7_handoff.context(ROOT)
     package = ROOT / "lean"
@@ -121,62 +304,15 @@ def audit() -> dict:
     declarations = integrity._export_declarations(pure)
     pure_graph = integrity._module_graph(pure)
     stable_graph = integrity._module_graph(stable)
-    errors: list[str] = []
-    if FACADE not in pure_graph:
-        errors.append(f"missing compiled root {FACADE}")
-    for module in STABLE:
-        if module not in stable_graph:
-            errors.append(f"missing stable compiled root {module}")
     names = sorted(name for name, row in declarations.items()
-                   if owned(row)
-                   and row["kind"] == "thm" and row.get("visibility") == "public")
-    missing = sorted(set(PRINCIPAL) - set(names))
-    if missing:
-        errors.append(f"missing principal public theorems: {missing}")
-    if not names:
-        errors.append("experimental facade exported no public envelope theorems")
-    reports = kernel_reports(names, FACADE) if names else {}
-    allowed = set(tomllib.loads((ROOT / "toolchains.lock.toml").read_text())["lean"]["checking"]["permitted_axioms"])
-    closure: set[str] = set()
-    for name, report in reports.items():
-        row = declarations[name]
-        if report["directTypeDependencies"] != row["dependencies"]["type"] or report["axioms"] != row["axioms"]:
-            errors.append(f"kernel and elaborated export disagree for {name}")
-        unallowed = set(report["axioms"]) - allowed
-        if unallowed:
-            errors.append(f"{name} uses forbidden axioms: {sorted(unallowed)}")
-        closure.update(report["kernelDependencies"])
-    # Audit all owned code as well as the actual transitive proof closure; generated
-    # compiler-lowering helpers are distinguished by the shared exporter.
-    checked_names = closure | {name for name, row in declarations.items()
-                               if owned(row)}
-    for name in sorted(checked_names):
-        row = declarations.get(name)
-        if row:
-            unallowed = set(row["axioms"]) - allowed
-            if unallowed:
-                errors.append(f"{name} uses forbidden axioms: {sorted(unallowed)}")
-    for entry in pure.get("integrity_violations", []):
-        if entry.get("declaration") in checked_names:
-            errors.append(f"runtime integrity violation: {entry}")
-    for name in sorted(closure):
-        row = declarations.get(name)
-        if row and any(matches(prefix, row.get("home_module") or "") for prefix in FORBIDDEN):
-            errors.append(f"proof kernel closure reaches forbidden declaration {name} in {row['home_module']}")
-    # Each executable owns a separate main; inspect the kernel closure actually
-    # reachable from that entry point, not just public helpers in its module.
-    probe_reports, probe_graph = audit_probe(PROBE, OWNER, ENVELOPE_CALLS, allowed, errors)
-    shielded_reports, shielded_graph = audit_probe(SHIELDED_PROBE, SHIELDED, SHIELDED_CALLS, allowed, errors)
-    errors += paths(pure, (OWNER, SHIELDED), FORBIDDEN_IMPORTS)
-    errors += paths(pure, (f"{OWNER}.Spec",),
-                    (f"{OWNER}.Exec", f"{OWNER}.Maps", f"{OWNER}.Proofs",
-                     f"{OWNER}.Writer", f"{OWNER}.Layout", f"{OWNER}.Payload"))
-    errors += paths(pure, (f"{SHIELDED}.Spec", f"{SHIELDED}.ProjectionSpec"),
-                    tuple(f"{SHIELDED}.{x}" for x in ("Exec", "Projection", "Writer", "Assembly", "Sites")))
-    errors += paths(stable, STABLE, ("Zcash.Transaction.V7", "Zcash.Experimental", "Zcash.Runtime.WireV7",
-                                     "Zcash.Runtime.Zip219Probe", "Zcash.Runtime.FeesProbe"))
-    # The source relation cannot depend on executable/native success; check the
-    # actual module graph as well as exposing its elaborated definitions below.
+                   if owned(row) and row["kind"] == "thm" and row.get("visibility") == "public")
+    reports = kernel_reports(names, FACADE)
+    allowed = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())["lean"]["checking"]["permitted_axioms"]
+    checked_names = {name for name, row in declarations.items() if owned(row)}
+    for entry in reports.values():
+        checked_names.update(entry["kernelDependencies"])
+    probe_reports, probe_graph, probe_evidence = audit_probe(PROBE)
+    shielded_reports, shielded_graph, shielded_evidence = audit_probe(SHIELDED_PROBE)
     selected = {name: {"kind": row["kind"], "homeModule": row["home_module"],
                        "type": row["type"], "premises": row["premises"], "body": row["body"],
                        "dependencies": row["dependencies"], "axioms": row["axioms"],
@@ -184,46 +320,34 @@ def audit() -> dict:
                 for name, row in sorted(declarations.items())
                 if owned(row) and row.get("visibility") == "public"}
     if binding != v7_handoff.context(ROOT):
-        errors.append("source closure, contract or actual tools changed during audit")
-    return {"schema": "zpoon.v7-integrity.v2", "ok": not errors, "binding": binding,
-            "principalTheorems": list(PRINCIPAL), "allowedAxioms": sorted(allowed),
-            "declarations": selected, "pureImportGraph": pure_graph,
-            "probeKernel": probe_reports, "probeImportGraph": probe_graph, "stableImportGraph": stable_graph,
-            "shieldedProbeKernel": shielded_reports, "shieldedProbeImportGraph": shielded_graph,
-            "violations": sorted(set(errors))}
+        raise integrity.IntegrityError("source closure, contract or actual tools changed during audit")
+    evidence_names = checked_names | {
+        dependency for name in checked_names if name in declarations
+        for dependency in declarations[name]["dependencies"]["owned"]
+        if matches("Zcash.Transaction.V7", dependency)
+    }
+    report = {"schema": "zpoon.v7-integrity.v3", "ok": True, "binding": binding,
+              "principalTheorems": list(PRINCIPAL), "allowedAxioms": sorted(allowed),
+              "declarations": selected, "pureImportGraph": pure_graph,
+              "probeKernel": probe_reports, "probeImportGraph": probe_graph, "stableImportGraph": stable_graph,
+              "shieldedProbeKernel": shielded_reports, "shieldedProbeImportGraph": shielded_graph,
+              "pureEvidence": audit_evidence(pure, declarations, evidence_names),
+              "probeEvidence": probe_evidence, "shieldedProbeEvidence": shielded_evidence,
+              "violations": []}
+    validate_report(report, ROOT)
+    return report
 
 
-def audit_probe(module, owner, required, allowed, errors):
+def audit_probe(module):
     probe = integrity.export_environment(ROOT, [module], lake=v7_handoff.lake_command())
     graph = integrity._module_graph(probe)
     declarations = integrity._export_declarations(probe)
     names = sorted(name for name, row in declarations.items()
                    if row.get("home_module") == module and row.get("visibility") == "public"
                    and row["kind"] in {"defn", "opaque", "thm"})
-    if module not in graph or "main" not in names:
-        errors.append(f"{module}: missing executable root")
-    reports = kernel_reports(names, module) if names else {}
-    closure = set()
-    for name, report in reports.items():
-        row = declarations[name]
-        if report["directTypeDependencies"] != row["dependencies"]["type"] or report["axioms"] != row["axioms"]:
-            errors.append(f"{module}: kernel and elaborated export disagree for {name}")
-        closure.update(report["kernelDependencies"])
-        if set(report["axioms"]) - allowed:
-            errors.append(f"{module}: {name} uses forbidden axioms")
-    for api in required:
-        if f"{owner}.{api}" not in reports.get("main", {}).get("kernelDependencies", []):
-            errors.append(f"{module}: main does not consume {api}")
-    for entry in probe.get("integrity_violations", []):
-        if entry.get("declaration") in closure:
-            errors.append(f"{module}: probe runtime integrity violation: {entry}")
-    for name in sorted(closure):
-        row = declarations.get(name)
-        if row and any(matches(prefix, row.get("home_module") or "")
-                       for prefix in FORBIDDEN if prefix != "Zcash.Runtime"):
-            errors.append(f"{module}: kernel closure reaches forbidden declaration {name} in {row['home_module']}")
-    errors += paths(probe, (module,), tuple(x for x in FORBIDDEN_IMPORTS if x != "Zcash.Runtime"))
-    return reports, graph
+    reports = kernel_reports(names, module)
+    closure = {dep for row in reports.values() for dep in row["kernelDependencies"]}
+    return reports, graph, audit_evidence(probe, declarations, closure | set(names))
 
 
 def main() -> int:
