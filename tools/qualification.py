@@ -75,6 +75,7 @@ MANDATORY_CASES = {
     "fees_reference_controls.py": {
         "test_present_zero_bundle", "test_legacy_modes", "test_transport_boundaries", "test_funding_priority",
         "test_dropped_no_spends", "test_relaxed_nested_objects", "test_conflated_funding_stage",
+        "test_transparent_sequence", "test_transparent_projection", "test_transparent_refusal_and_recovery",
     },
     "zip219_reference_controls.py": {
         "test_inventory_and_frozen_expectations", "test_context_and_priority",
@@ -880,6 +881,7 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     accounting = subcommands.add_parser(fees.GATE)
     accounting.set_defaults(run_component=fees.run)
     accounting.add_argument("--zip219-output", type=Path, required=True)
+    accounting.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 transparent probe")
     accounting.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                             required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import utxo_provenance_execution

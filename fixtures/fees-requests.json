@@ -266,6 +266,30 @@
       "expectedHash": "083bed38b55bd2419095ee7e9791fbd005357136542c1d0195d5a1b14633a8f0"
     },
     {
+      "id": "bound-transparent-legacy-output",
+      "family": "transparent-body",
+      "hash": "ca59fab7b76c71c99d1e56681c6bd57ef0583ad9bb2decf04c871539405f477a",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
+      "id": "bound-transparent-pq-output",
+      "family": "transparent-body",
+      "hash": "b39fecf18a4f5f3f921f8460b58f3bdccd870076d4d29b6ea09a49abd44279e2",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
+      "id": "bound-transparent-pq-input",
+      "family": "transparent-body",
+      "hash": "f7de0db7721cea3c8441094a3f14106b7b8c2629482be0ac41aff2f0429b18ca",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
+      "id": "bound-transparent-mixed-inputs",
+      "family": "transparent-body",
+      "hash": "102d7364ce235180459ab9fb4e16efa5d883fe31b3aacf5476d6383548e7900d",
+      "expectedHash": "692b916df6a88e6e8423cad0f32a3990f725b194bb55d285dbc918a645c668d6"
+    },
+    {
       "id": "bound-witness-a",
       "family": "witness-byte",
       "hash": "2780ee3f6de27b468481399ce9d692d3e42f731b4b3715788d6fec4c0c5ca4b2",
@@ -1278,6 +1302,32 @@
       "family": "nested-transport",
       "hash": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "expectedHash": "e5405e5b148fb9d869789c2391d14be88aad32a78f32076aa94272a6d8126ac3"
+    }
+  ],
+  "transparent": [
+    {
+      "id": "bound-transparent-legacy-output",
+      "family": "transparent-body",
+      "hash": "cf72b05c21f5971d713fcebef318776bdf0d129840324f5559ef3b5c911399d9",
+      "expectedHash": "172baaa914873043f099f8fa9ca92720ce6594f64d68c43896337a21fc1dd64c"
+    },
+    {
+      "id": "bound-transparent-pq-output",
+      "family": "transparent-body",
+      "hash": "eb9bde1a59a320842ad836cb0480515934346f8700acb1d051f8de0c4979793b",
+      "expectedHash": "84d01a289fe69f1d0dfec67c270c001c81e949b0140f79830ca4d03cea7b459f"
+    },
+    {
+      "id": "bound-transparent-pq-input",
+      "family": "transparent-body",
+      "hash": "93ea9e9cf49c9660f270ff2268c2e6a564932c7ddb6e8028c35567be0d6df27e",
+      "expectedHash": "2c0847d0a1e244b060e658255feaedf2e1eb6d660e95d21e8ecbd9e4908766cb"
+    },
+    {
+      "id": "bound-transparent-mixed-inputs",
+      "family": "transparent-body",
+      "hash": "71e82c75d4ef59782b2b12c27ca3df265991799bfa47b297b17829c8eddcb8f9",
+      "expectedHash": "28a5ecfcd6e3b60a3544d225cf3c35ecb64be6255c449308d3b9b74f0a1f08e8"
     }
   ],
   "models": [

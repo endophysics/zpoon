@@ -7,6 +7,8 @@
   input indices, optional fields and unknown bytes through reconstruction.
 - Add the opt-in `v7-transparent` qualification and include it in complete
   portable review. This does not enable NU8 or extend fee or spend validation.
+- Require the audited V7 build for `fees-nsm`. Check fee refusal on valid
+  transparent bodies and recovery on the next request, including in portable review.
 
 ## Personalized BLAKE2b-256
 

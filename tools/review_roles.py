@@ -21,7 +21,7 @@ OUTPUTS = {
     'v7-shielded': tuple(map(str, (handoff.PROBE, handoff.SHIELDED, handoff.PROOF, handoff.DOWNSTREAM,
                                     handoff.SHIELDED_EXAMPLE, handoff.TRANSPARENT, handoff.TRANSPARENT_EXAMPLE))),
     'v7-transparent': (str(handoff.TRANSPARENT),),
-    'fees-nsm': (fees.PROBE, fees.EXAMPLE),
+    'fees-nsm': (fees.PROBE, fees.EXAMPLE, str(handoff.TRANSPARENT)),
 }
 PREFIX = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'v7-transparent': 'transparent', 'fees-nsm': 'fees'}
 REPORT = {'zip219': 'zip219-evidence.json', 'v7-shielded': 'v7-evidence.json',
@@ -241,6 +241,8 @@ class Run:
                     requests=[row['requestSha256ById'] for row in components],
                     mutations=[row['mutations']['expected'] for row in components],
                     families=self.receipt['families'], receipt=base + '/receipt.json')
+        if self.gate == fees.GATE:
+            plan['transparentBoundary'] = account['transparentBoundary']
         return plan, paths
 
 

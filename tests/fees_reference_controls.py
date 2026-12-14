@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import fees_cases as cases
 import fees_reference as ref
+import fees_transparent as boundary
 from observations import canonical_hash
 
 
@@ -16,10 +17,52 @@ class ReferenceControls(unittest.TestCase):
         rows = cases.cases()
         cases.validate_inventory(rows)
         cls.rows = {r['id']: r for r in rows}
+        cls.ordered = rows
+        cls.start, cls.batch = boundary.sequence(rows)
+        cls.queries = boundary.queries(rows)
+        cls.projected = [boundary.oracle.observe(q) for q in cls.queries]
+        cls.replies = [row['expected'] for row in rows]
         cls.frozen = {r['id']: r['expectedHash'] for r in json.loads(cases.FIXTURE.read_bytes())['requests']}
 
     def observe(self, name, observer=ref.observe):
         return observer(self.rows[name]['request'])
+
+    def test_transparent_sequence(self):
+        observations = boundary.check(self.ordered, self.queries, self.projected, self.replies)
+        self.assertEqual([o['outcome'] for o in observations],
+                         ['transparent'] * len(boundary.SHAPES) + ['conditional-accounting'])
+        for missing in [set(boundary.SHAPES), *({name} for name in boundary.SHAPES)]:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'missing or reordered'):
+                boundary.queries([row for row in self.ordered if row['id'] not in missing])
+        without = [r for r in self.ordered if r['id'] != boundary.HEALTHY]
+        reordered = without[:self.start] + [self.batch[-1]] + without[self.start:]
+        for rows in (without, reordered):
+            with self.assertRaisesRegex(ValueError, 'missing adjacent healthy'):
+                boundary.queries(rows)
+
+    def test_transparent_projection(self):
+        source = self.rows['bound-transparent-unresolved']['request']['transactions'][1]['source']
+        self.assertEqual(ref.declared(source)['effects'][0], '')
+        for replacement in (source, dict(self.queries[0], start='1'), self.queries[1]):
+            changed = [dict(self.queries[0], **replacement), *self.queries[1:]]
+            with self.assertRaisesRegex(ValueError, 'different transparent source window'):
+                boundary.check(self.ordered, changed, self.projected, self.replies)
+        for replacement in (self.projected[1], {'stage': 'effect', 'error': 'resourceRefused'},
+                            {'stage': 'auth', 'error': 'nonCanonical'}):
+            with self.assertRaisesRegex(ValueError, 'incorrect transparent projection'):
+                boundary.check(self.ordered, self.queries, [replacement, *self.projected[1:]], self.replies)
+
+    def test_transparent_refusal_and_recovery(self):
+        altered = self.replies.copy()
+        for stage in ('framing', 'direction', 'funding', 'transport', 'shielded', 'balance'):
+            altered[self.start] = {'error': stage}
+            with self.assertRaisesRegex(ValueError, 'expected transparent refusal'):
+                boundary.check(self.ordered, self.queries, self.projected, altered)
+        end = self.start + len(boundary.SHAPES)
+        altered = self.replies.copy()
+        altered[end] = dict(altered[end], childReserve='114')
+        with self.assertRaisesRegex(ValueError, 'wrong healthy fee continuation'):
+            boundary.check(self.ordered, self.queries, self.projected, altered)
 
     def test_present_zero_bundle(self):
         for pool, disabled in (('orchard', 0), ('ironwood', 0), ('ironwood', 4)):

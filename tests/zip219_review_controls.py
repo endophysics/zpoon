@@ -394,6 +394,7 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
                  'corpus/blocks/0000000481.raw']
         if 'fees-nsm' in self.selection:
             roles += ['fees/fees-integrity.json', 'fees/fees.stdout.log',
+                      'fees/fees-transparent.stdout.log', 'fees/fees-transparent-requests.jsonl',
                       'fees/mutation-fees-coupled-direction.stdout.log', 'fees/profile-launch/altered.json']
         if 'v7-shielded' in self.selection:
             roles += ['shielded/v7-integrity.json', 'shielded/shielded-reference.stdout.log',
@@ -426,6 +427,38 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
         report = json.loads((self.root / path).read_bytes())
         report['sourceChallenge']['mutant'] = report['sourceChallenge']['baseline']
         self.check_resealed(path, json.dumps(report).encode(), 'source witness mismatch')
+
+    def test_transparent_fee_boundary(self):
+        if 'fees-nsm' not in self.selection:
+            self.skipTest('accounting component not selected')
+        evidence = 'fees/fees-evidence.json'
+        report = json.loads((self.root / evidence).read_bytes())
+        paired = report.pop('transparentBoundary')
+        self.check_resealed(evidence, json.dumps(report).encode(), 'missing transparent fee boundary')
+        report['transparentBoundary'] = dict(paired, probe=report['buildOutputs']['lean/.lake/build/bin/fees_nsm_probe'])
+        self.check_resealed(evidence, json.dumps(report).encode(), 'foreign transparent fee build')
+
+        def lines(name):
+            return (self.root / name).read_bytes().splitlines(keepends=True)
+        def reject(path, rows, reason):
+            self.check_resealed(path, b''.join(rows), reason)
+
+        path = 'fees/fees-transparent-requests.jsonl'
+        queries = lines(path)
+        reject(path, queries[1:], 'fees-transparent: substituted request')
+        reject(path, [queries[1], *queries[1:]], 'fees-transparent: substituted request')
+        path = 'fees/fees-transparent.stdout.log'
+        results = lines(path)
+        reject(path, [results[1], *results[1:]], 'incorrect transparent projection')
+        path = 'fees/fees.stdout.log'
+        fees = lines(path)
+        first = paired['observations'][0]['feeIndex']
+        last = paired['observations'][-1]['feeIndex']
+        funding = next(row for row in fees if json.loads(row) == {'error': 'funding'})
+        reject(path, [*fees[:first], funding, *fees[first+1:]], 'expected transparent refusal')
+        reject(path, fees[:last] + fees[last+1:], 'incomplete fee session')
+        fees[last], fees[last+1] = fees[last+1], fees[last]
+        reject(path, fees, 'wrong healthy fee continuation')
 
     def test_component_receipts(self):
         for gate, base, reason in [('fees-nsm', 'fees', 'accounting invocation'),

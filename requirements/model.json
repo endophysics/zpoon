@@ -10954,6 +10954,7 @@
       "required_families": [
         "fees-reference",
         "fees-reference-controls",
+        "fees-transparent-boundary",
         "fees-transport",
         "fees-profile",
         "fees-models",
@@ -10964,7 +10965,7 @@
         "fees-source-only",
         "fees-omission"
       ],
-      "fees_requests_sha256": "dc65b3137f0a73890284c0b6498693f6533ec47967084ed571102d0ed58002a9",
+      "fees_requests_sha256": "77b8420610bdee482a99ecffb32cba89c215b7d39856701e3b57375666cd219b",
       "fees_mutations": [
         {
           "fault": "sign-reversal",
@@ -11063,6 +11064,12 @@
           "kind": "behavioral-kill"
         },
         {
+          "fault": "decode-as-accounting",
+          "witness": "bound-transparent-pq-output",
+          "preserved": "bound-witness-a",
+          "kind": "behavioral-kill"
+        },
+        {
           "fault": "self-subsidy",
           "witness": "bound-wrong-cb-subsidy",
           "preserved": "bound-mixed-witness-a",
@@ -11087,7 +11094,7 @@
           "kind": "behavioral-kill"
         }
       ],
-      "expected": "Compare ordered source fields and accounting stages to independent observations; preserve inherited historical positives and complete NU8 refusal.",
+      "expected": "Compare ordered source fields and accounting stages to independent observations; require transparent refusal on the same projected legacy and PQ bodies followed by healthy accounting; preserve inherited historical positives and complete NU8 refusal.",
       "anchors": [
         {
           "path": "tools/fees_qualification.py",

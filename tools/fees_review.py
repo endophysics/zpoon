@@ -19,7 +19,7 @@ def _original_file(directory, original, name):
     return {**identity(directory / name), 'path': str(original / name)}
 
 
-def _verify(run, history_rows):
+def _verify(run, history_rows, shared):
     output, origin, original = run.output, run.origin, run.original
     receipt = run.receipt
     report = json.loads((output / 'fees-evidence.json').read_bytes())
@@ -61,17 +61,33 @@ def _verify(run, history_rows):
     hashes = gate.corpus.validate_inventory(rows)
     probe = [str(origin / gate.PROBE)]
 
-    def dispatch(name, stage, requests, expected, timeout=60, request_file=None):
+    def dispatch(name, stage, requests, expected=None, timeout=60, request_file=None, *, command=probe):
         request_file = request_file or name + '-requests.jsonl'
-        want = launch(name, probe, origin / 'lean', timeout, stdin=request_file)
+        want = launch(name, command, origin / 'lean', timeout, stdin=request_file)
         require(compare(stage, want), f'{name}: substituted invocation')
-        require(compare(_rows(output / request_file), requests) and
-                compare(_rows(output / (name + '.stdout.log')), expected),
-                f'{name}: substituted request or response')
+        require(compare(_rows(output / request_file), requests), f'{name}: substituted request or response')
+        if expected is not None:
+            require(compare(_rows(output / (name + '.stdout.log')), expected),
+                    f'{name}: substituted request or response')
         return want
 
+    paired = report.get('transparentBoundary')
+    require(isinstance(paired, dict), 'missing transparent fee boundary')
+    target = gate.transparent.handoff.TRANSPARENT
+    executable = shared.input(target)
+    predecessor = _original_file(shared.output, shared.original, 'receipt.json')
+    require(compare(run.input(target), executable) and compare(paired['probe'], executable) and
+            compare(paired['shieldedReceipt'], predecessor), 'foreign transparent fee build')
+    label = gate.boundary.LABEL
+    queries = gate.boundary.queries(rows)
+    projections = _rows(output / (label + '.stdout.log'))
+    typed = dispatch(label, paired['dispatch'], queries, command=[executable['path']])
     responses = _rows(output / 'fees.stdout.log')
-    reference = dispatch('fees', report['dispatch'], [r['request'] for r in rows], responses)
+    reference = dispatch('fees', report['dispatch'], [r['request'] for r in rows])
+    observations = gate.boundary.check(rows, queries, projections, responses)
+    require(compare(paired, dict(shieldedReceipt=predecessor, probe=executable, dispatch=typed,
+                                 observations=observations)) and compare(accounting['transparentBoundary'], paired),
+            'substituted transparent fee boundary')
     require(compare(gate.compare_rows(rows, responses), report['referenceCases']), 'substituted accounting transcripts')
     require(compare(gate.corpus.model_cases(), report['models']) and
             dict(Counter(r['family'] for r in rows)) == report['caseFamilies'], 'wrong accounting models or coverage')
@@ -148,7 +164,7 @@ def _verify(run, history_rows):
         if 'omission' in row:
             mutation_launches.append(row['omission'])
     mutation_launches.append(mutations['sourceOnly'])
-    stages = [literal, *builds, *profiles, reference, transport, continuation, history,
+    stages = [literal, *builds, *profiles, typed, reference, transport, continuation, history,
               *(row['invocation'] for row in mutation_launches)]
     require(compare(receipt['cases'], stages), 'missing, duplicate or reordered accounting invocation')
     artifacts = receipt['artifacts']
@@ -171,6 +187,7 @@ def _verify(run, history_rows):
             accounting['probe'] == report['buildOutputs'][gate.PROBE] and
             compare(accounting['mutations'], inventory), 'accounting evidence association changed')
     families = {'fees-reference-controls': literal['testsRun'], 'fees-reference': len(rows),
+                'fees-transparent-boundary': len(paired['observations']),
                 'fees-models': len(report['models']), 'fees-transport': len(requests),
                 'fees-profile': len(profiles), 'fees-history': len(observations),
                 'fees-continuation': len(retry), 'fees-mutations': len(inventory['executed']),
@@ -182,8 +199,8 @@ def _verify(run, history_rows):
     return families
 
 
-def verify(run, history_rows):
+def verify(run, history_rows, shared):
     try:
-        return _verify(run, history_rows)
+        return _verify(run, history_rows, shared)
     except (KeyError, IndexError, TypeError, OSError, RuntimeError) as exc:
         raise ValueError(f'invalid retained fee evidence: {exc}') from exc

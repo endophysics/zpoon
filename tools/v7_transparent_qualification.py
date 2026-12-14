@@ -139,6 +139,24 @@ def families(report, literals, runner):
     return counts
 
 
+def shared_build(root, prior, digest):
+    """Authenticate the same audited probe for projection and fee qualification."""
+    predecessor = identity(prior / 'receipt.json')
+    receipt = json.loads((prior / 'receipt.json').read_bytes())
+    outer = json.loads((prior / 'v7-evidence.json').read_bytes())
+    audit = json.loads((prior / handoff.AUDIT).read_bytes())
+    stages = outer['handoff']
+    require(receipt['gate'] == 'v7-shielded' and receipt['status'] == 'passed' and receipt['failure'] is None
+            and receipt['executionAccounting']['evidence'] == identity(prior / 'v7-evidence.json')
+            and receipt['cases'][:len(stages['stages'])] == stages['stages'] and stages['contractDigest'] == digest,
+            'expected the shared V7 build and selected contract')
+    sealed = handoff.context(root)
+    handoff.verify(root, prior, stages, sealed, audit, outer['probe'])
+    executable = identity(root / handoff.TRANSPARENT, executable=True)
+    require(stages['stages'][0]['transparentProbe'] == executable, 'unbound transparent executable')
+    return predecessor, executable, stages, audit
+
+
 def run(root, output, arguments):
     from qualification import run_process, run_unittest_controls
     require(root == ROOT, 'wrong transparent source tree')
@@ -146,21 +164,10 @@ def run(root, output, arguments):
     partial.report = lambda: {'component': GATE}
     cases, artifacts = partial.cases, partial.artifacts
     prior = arguments.shielded_output.resolve(strict=True)
-    predecessor = identity(prior / 'receipt.json')
-    receipt = json.loads((prior / 'receipt.json').read_bytes())
-    outer = json.loads((prior / 'v7-evidence.json').read_bytes())
-    audit = json.loads((prior / handoff.AUDIT).read_bytes())
-    stages = outer['handoff']
     digest = arguments.expected_contract_digest
-    require(receipt['gate'] == 'v7-shielded' and receipt['status'] == 'passed' and receipt['failure'] is None
-            and receipt['executionAccounting']['evidence'] == identity(prior / 'v7-evidence.json')
-            and receipt['cases'][:len(stages['stages'])] == stages['stages'] and stages['contractDigest'] == digest,
-            'expected the shared V7 build and selected contract')
-    sealed = handoff.context(root)
-    handoff.verify(root, prior, stages, sealed, audit, outer['probe'])
+    predecessor, executable, stages, audit = shared_build(root, prior, digest)
+    sealed = stages['context']
     lake = sealed['toolchain']['command']
-    executable = identity(root / handoff.TRANSPARENT, executable=True)
-    require(stages['stages'][0]['transparentProbe'] == executable, 'unbound transparent executable')
     required = scenario()['v7_mutations']
     artifacts.extend([executable, *sealed['normative']])
     artifacts.extend(identity(path) for path in (

@@ -13,6 +13,7 @@ from observations import canonical_hash
 import fees_reference as ref
 import v7_reference as wire
 import v7_shielded_cases as shielded
+import v7_transparent_cases as transparent
 import v6_reference as legacy
 
 FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/fees-requests.json'
@@ -185,7 +186,26 @@ def bound_cases():
                'deposits':'2','afterPayout':'100','afterFees':'101','childReserve':'113',
                'physicalDelta':'-5','issuedDelta':'-3','reserveDelta':'13',
                'balances':['0','0','0','0','95','2','0']}
-    rows = [{'id':'bound-witness-a','family':'witness-byte','request':base,'expected':success}]
+    # Change only the first ordinary source. The unmodified witness must
+    # immediately follow the four refusals in the same fee probe batch.
+    rows = []
+    for name, effect, auth in (
+        ('legacy-output', transparent.payload(outs=[transparent.legacy(0, b'\x6a')]), None),
+        ('pq-output', transparent.payload(pouts=[transparent.pq(0)]), None),
+        ('pq-input', transparent.payload(pins=[transparent.inp(9)]), transparent.record()),
+        ('mixed-inputs', transparent.payload(ins=[transparent.inp(3)], pins=[transparent.inp(4)]),
+         transparent.record() + transparent.record()),
+    ):
+        value = deepcopy(parsed[1]['value'])
+        value['effects'].insert(0, ['0', '0', effect.hex()])
+        if auth is not None:
+            value['auths'].insert(0, ['0', '0', auth.hex()])
+        raw = wire.encode(value)
+        request = deepcopy(base)
+        request['transactions'][1]['source'] = {'bytes': raw.hex(), 'start': '0', 'limit': str(len(raw))}
+        rows.append({'id': 'bound-transparent-' + name, 'family': 'transparent-body',
+                     'request': request, 'expected': {'error': 'transparent'}})
+    rows.append({'id':'bound-witness-a','family':'witness-byte','request':base,'expected':success})
     def fault(name, family, mutate, error):
         request = deepcopy(base)
         mutate(request)

@@ -49,6 +49,15 @@ FAULTS = (
         'PreviousMatches height b.inputs previous','PreviousMatches height b.inputs previous.reverse'),)),
     Fault('invented-transparent','bound-transparent-balanced-bypass',A,(('ModernExec',
         'if Transparent7 v then','if True then'),)),
+    Fault('decode-as-accounting', 'bound-transparent-pq-output', 'bound-witness-a', (
+        ('ModernExec', 'import Zcash.Transaction.V7.Shielded.Projection',
+         'import Zcash.Transaction.V7.Shielded.Projection\nimport Zcash.Transaction.V7.Transparent.Projection'),
+        ('ModernExec', 'if Transparent7 v then',
+         'let projected := match Transparent.select c.remaining v with\n'
+         '    | .ok (.projected _) => true\n'
+         '    | _ => false\n'
+         '  if Transparent7 v ∨ projected = true then')),
+        ('bound-transparent-legacy-output', 'bound-transparent-pq-input', 'bound-transparent-mixed-inputs')),
     Fault('self-subsidy','bound-wrong-cb-subsidy',A,(('BatchExec','b.subsidy = r.subsidy','b.subsidy = b.subsidy'),)),
     Fault('bypass-collection','bound-wrong-collection',A,(('BatchExec',COLLECT,'enforce True "collection"'),)),
     Fault('lost-occurrence',A,ZERO,(('BatchExec','| first :: ordinary => .ok ⟨first,ordinary⟩',
@@ -134,7 +143,9 @@ def intended(name, row, actual):
     else:
         # Compute the exact separating trace under just the changed rule, not
         # an oracle that accepts an arbitrary later-stage difference.
-        expected = oracle.observe_bound(row['request'], changed_rule=name)
+        # The boundary gate separately checks these witnesses were projected.
+        rule = 'invented-transparent' if name == 'decode-as-accounting' else name
+        expected = oracle.observe_bound(row['request'], changed_rule=rule)
         require(expected.get('scope') == 'conditional-accounting', f'{name}: invalid separating input')
     return not wire.compare(row['expected'],expected) and wire.compare(expected,actual)
 

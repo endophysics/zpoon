@@ -1269,15 +1269,15 @@ python3 -I -B "$READER/zip219_review.py" verify --issued-root "$NEW_DIR" \
 ```
 
 The selection is ZIP 219 with its raw and native cutoff observations,
-plus the combined envelope/shielded, transparent and fee gates. The v5 archive requires
+plus the combined envelope/shielded, transparent and fee gates. The v6 archive requires
 both native sessions: initialization, original block requests and replies,
 ordered snapshot pages, each refusal and the ensuing readback, and clean
 closure. The fee reader uses this checked continuation. Candidate files
 alone establish no acceptance. The v4 V7 audit carries the import graphs,
 declaration metadata and kernel reports checked by the same policy at
 acquisition and review. Older summaries do not qualify for these claims.
-Omitting either optional
-gate yields a **partial** result; omit `--require-all` only to review such a
+Both transparent and fee review require the shared envelope/shielded build.
+Omitting any optional gate yields a **partial** result; omit `--require-all` only to review such a
 selection. `zip219-review.json` binds ordered artifact roles to original
 receipts, case and mutation inventories, original command contexts and
 relative content identities. The reader checks the actual Zebra content,
@@ -1344,12 +1344,23 @@ neither establishes NU8 block acceptance.
 
 `fees-nsm` is an opt-in accounting check on an ordered manifest, not an
 upgrade, full block parser or installation path. Use the same checkout,
-reviewed contract and fresh successful `zip219` run as above:
+reviewed contract and fresh successful `zip219` and `v7-shielded` runs as above:
 
 ```sh
 python3 -B tools/qualification.py --root "$PWD" --output "$RUN/fees" fees-nsm \
-  --expected-contract-digest "$REVIEWED_CONTRACT" --zip219-output "$RUN/zip219"
+  --expected-contract-digest "$REVIEWED_CONTRACT" --zip219-output "$RUN/zip219" \
+  --shielded-output "$RUN/shielded"
 ```
+
+`fees-transparent-boundary` joins the shared transparent probe to the fee
+batch at the same original `bytes`, `start` and `limit`. Legacy output, PQ
+output, PQ input and mixed inputs must project with the specified records,
+then fail at exactly `transparent`. The next fee response in that invocation
+must match the entire healthy conditional result. These are cross-checks of
+the fee corpus, not extra transactions. The detached reader recovers both
+streams, the original build receipt and the ordered observations. An isolated
+mutation treats projection as accounting support; the four typed witnesses
+must then produce the independently computed (incorrectly admitted) results.
 
 From `lean/`, the compiled probe accepts JSON lines (16 MiB per invocation):
 

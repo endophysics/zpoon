@@ -9,6 +9,8 @@ import fees_cases as corpus
 import fees_history
 import fees_integrity as audit
 import fees_mutations as faults
+import fees_transparent as boundary
+import v7_transparent_qualification as transparent
 import integrity
 from observations import identity, sha256
 from v7_handoff import require
@@ -109,19 +111,19 @@ def compare_rows(rows, responses):
     return result
 
 
-def dispatch(output, name, requests, cases):
+def dispatch(output, name, requests, cases, *, probe=PROBE):
     from qualification import run_process
     path = output / f'{name}-requests.jsonl'
     with path.open('x') as stream:
         for request in requests:
             stream.write(json.dumps(request, separators=(',', ':')) + '\n')
-    _, stdout, _ = run_process(ROOT / 'lean', output, name, [str(ROOT / PROBE)], cases, timeout=60, stdin=path)
+    _, stdout, _ = run_process(ROOT / 'lean', output, name, [str(ROOT / probe)], cases, timeout=60, stdin=path)
     cases[-1]['cwd'] = str(ROOT / 'lean')
     return zip219.read_rows(Path(stdout))
 
 
-def retained(output, name, stage, requests):
-    zip219.verify_stage(output, stage, name, ROOT / 'lean', [str(ROOT / PROBE)])
+def retained(output, name, stage, requests, *, probe=PROBE):
+    zip219.verify_stage(output, stage, name, ROOT / 'lean', [str(ROOT / probe)])
     path = output / f'{name}-requests.jsonl'
     require(stage['stdin'] == identity(path) and compare(zip219.read_rows(path), requests), 'substituted accounting requests')
     return zip219.read_rows(output / f'{name}.stdout.log')
@@ -289,6 +291,14 @@ def verify(output, report, binding, selected):
     rows = corpus.cases()
     replies = retained(output, 'fees', report['dispatch'], [r['request'] for r in rows])
     require(compare(compare_rows(rows, replies), report['referenceCases']), 'substituted accounting transcripts')
+    paired = report['transparentBoundary']
+    prior = Path(paired['shieldedReceipt']['path']).parent
+    receipt, probe, _, _ = transparent.shared_build(ROOT, prior, report['contractDigest'])
+    require(paired['shieldedReceipt'] == receipt and paired['probe'] == probe, 'foreign transparent fee build')
+    queries = boundary.queries(rows)
+    projections = retained(output, boundary.LABEL, paired['dispatch'], queries, probe=transparent.handoff.TRANSPARENT)
+    require(compare(boundary.check(rows, queries, projections, replies), paired['observations']),
+            'substituted transparent fee boundary')
     require(compare(corpus.model_cases(), report['models']), 'missing literal model')
     verify_profiles(output, rows, report['profileLaunches'])
     requests, expected = transport_sequence(rows)
@@ -318,6 +328,9 @@ def run(root, output, arguments):
     lake, digest = binding['toolchain']['command'], arguments.expected_contract_digest
     require(digest == integrity.read_contract(root / 'requirements/current-contract.json')['digest'],
             'wrong independently selected accounting contract')
+    shared = arguments.shielded_output.resolve(strict=True)
+    predecessor, executable, _, _ = transparent.shared_build(root, shared, digest)
+    artifacts.append(executable)
     literal_counts, tests, _ = run_unittest_controls(root, output, gate=GATE,
         tests=('fees_reference_controls.py',), family='fees-reference-controls')
     cases.extend(tests)
@@ -336,7 +349,12 @@ def run(root, output, arguments):
     hashes = corpus.validate_inventory(rows)
     report['profileLaunches'] = launch_profiles(output, rows, cases, artifacts)
     verify_profiles(output, rows, report['profileLaunches'])
+    queries = boundary.queries(rows)
+    projections = dispatch(output, boundary.LABEL, queries, cases, probe=transparent.handoff.TRANSPARENT)
+    paired = {'shieldedReceipt': predecessor, 'probe': executable, 'dispatch': cases[-1]}
     responses = dispatch(output, 'fees', (r['request'] for r in rows), cases)
+    paired['observations'] = boundary.check(rows, queries, projections, responses)
+    report['transparentBoundary'] = paired
     report.update(dispatch=cases[-1], referenceCases=compare_rows(rows, responses), models=corpus.model_cases(),
                   caseFamilies=dict(Counter(r['family'] for r in rows)))
     requests, expected = transport_sequence(rows)
@@ -357,6 +375,7 @@ def run(root, output, arguments):
     artifacts.append(sealed)
     inventory = verify(output, json.loads(evidence.read_bytes()), binding, selected)
     families = {**literal_counts, 'fees-reference':len(rows), 'fees-models':len(report['models']),
+                'fees-transparent-boundary':len(paired['observations']),
                 'fees-transport':len(requests), 'fees-profile':len(report['profileLaunches']),
                 'fees-history':len(report['legacy']['observations']), 'fees-continuation':len(retry),
                 'fees-mutations':len(inventory['executed']), 'fees-controls':len(report['controls']),
@@ -371,5 +390,6 @@ def run(root, output, arguments):
         require(item == identity(Path(item['path'])), f"changed accounting artifact: {item['path']}")
     partial.execution_accounting = {'unit':'experimental fee and reserve observations',
         'sourceSha256':binding['sourceSha256'], 'contractDigest':digest, 'requestSha256ById':hashes,
+        'transparentBoundary': paired,
         'audit':report['audit'], 'evidence':sealed, 'mutations':inventory, 'probe':report['buildOutputs'][PROBE]}
     return families, cases, artifacts

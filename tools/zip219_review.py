@@ -7,7 +7,7 @@ import sys
 TRUSTED = Path(__file__).resolve().parent
 ROOT = TRUSTED.parent
 MANIFEST = 'zip219-review.json'
-SCHEMA = 'zpoon.zip219.review.v5'
+SCHEMA = 'zpoon.zip219.review.v6'
 SCOPE = 'retained observations only; no compilation, binary execution, native state replay or NU8 validation'
 sys.path.insert(0, str(TRUSTED))
 import review_transport as transport
@@ -23,7 +23,7 @@ def arguments():
     make.add_argument('--corpus', type=Path, required=True, help='original pinned NU7 corpus')
     make.add_argument('--shielded', type=Path, help='combined envelope and shielded gate output')
     make.add_argument('--transparent', type=Path, help='transparent gate using this exact shielded build')
-    make.add_argument('--fees', type=Path, help='fees gate using this exact ZIP 219 output')
+    make.add_argument('--fees', type=Path, help='fees gate using this exact ZIP 219 output and shared V7 build')
     extract = commands.add_parser('unpack')
     extract.add_argument('archive', type=Path)
     extract.add_argument('destination', type=Path)
@@ -94,6 +94,7 @@ def _selection(outputs, corpus, source, digest):
 
 def export(output, archive, contracts, corpus, shielded=None, fees=None, transparent=None):
     require(transparent is None or shielded is not None, 'transparent requires the shared V7 build')
+    require(fees is None or shielded is not None, 'fees require the shared V7 build')
     outputs = {key: value.resolve(strict=True) for key, value in
                [('zip219', output), ('v7-shielded', shielded), ('v7-transparent', transparent),
                 ('fees-nsm', fees)] if value is not None}
@@ -108,6 +109,9 @@ def export(output, archive, contracts, corpus, shielded=None, fees=None, transpa
     supplements = {str(VECTOR_MAIN_687113): ROOT / VECTOR_MAIN_687113}
     for run in _selection(outputs, corpus, source, digest):
         plan, paths = run.roles(sources, exporting=True)
+        if run.gate == 'fees-nsm':
+            require(plan['transparentBoundary']['shieldedReceipt'] == identity(outputs['v7-shielded'] / 'receipt.json'),
+                    'foreign transparent fee build')
         for name, path in paths.items():
             require(files.setdefault(name, path) == path and content(identity(path)) == plan['retained'][name],
                     f'changed or conflicting dependency: {name}')
@@ -296,6 +300,7 @@ def verify(expected_manifest, vendor, require_all):
             set(selected[1:]) == manifest['components'].keys(), 'ambiguous gate selection')
     require(not require_all or selected == list(PREFIX), 'partial gate selection')
     require('v7-transparent' not in selected or 'v7-shielded' in selected, 'transparent requires the shared V7 build')
+    require('fees-nsm' not in selected or 'v7-shielded' in selected, 'fees require the shared V7 build')
     plans = {gate.GATE: manifest['dependencies'], **manifest['components']}
     members = transport.archive_files(ROOT)
     needed = {MANIFEST, *manifest['sourceBytes']}
@@ -328,7 +333,7 @@ def verify(expected_manifest, vendor, require_all):
         elif run.gate == 'v7-transparent':
             counts = v7_review.verify_transparent(run, shared_build)
         else:
-            counts = fees_review.verify(run, rows)
+            counts = fees_review.verify(run, rows, shared_build)
         plan, _ = run.roles(sources, exporting=False)
         require(compare(plan, plans[run.gate]), f'{run.gate}: receipt dependency coverage changed')
         require(compare(counts, run.receipt['families']) and compare(sum(counts.values()), run.receipt['executions'])
