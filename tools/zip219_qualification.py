@@ -48,7 +48,7 @@ def research_profile(path):
 
 def context():
     binding = handoff.context(ROOT)
-    lock, manifest, zip248, protocol = binding['normative']
+    lock, manifest, zip248, protocol, _ = binding['normative']
     manifest_data = json.loads(Path(manifest['path']).read_bytes())
     validate_pin(json.loads(Path(lock['path']).read_bytes()), manifest_data, zip248)
     require(protocol['sha256'] == 'a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8',

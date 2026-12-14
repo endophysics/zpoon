@@ -1038,12 +1038,12 @@ The 16 MiB probe batch limit is a transport bound, not a consensus rule.
 
 ```sh
 RUN=$(mktemp -d)
-python3 -B tools/qualification.py --root . --output "$RUN/component" \
+python3 -B tools/qualification.py --root . --output "$RUN/shielded" \
   v7-shielded --shielded-probe lean/.lake/build/bin/v7_shielded_probe \
   --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
 ```
 
-This runs the envelope gate afresh, builds both inspectors and downstream
+This runs the envelope gate afresh, builds all three inspectors and downstream
 examples, checks their kernel closures and the selected pure contract, then
 executes the [shielded inventory](../fixtures/v7-shielded-requests.json).
 The independent Python oracle shares the reviewed outer parser, encoder and
@@ -1100,6 +1100,62 @@ binds revision `534549fe6b4c851b4785515fd03380cbea9e1a23`, 1,642 files
 and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`.
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
+
+### Experimental V7 transparent and PQ payloads
+
+`Zcash.Transaction.V7.Transparent.project` (import `Zcash.Experimental.NU8`)
+inspects an exact raw envelope, not an activated transaction. Its `Checked`
+result distinguishes absence, an opaque variant and a projected `(0,0)`.
+The [downstream example](../examples/downstream/V7Transparent.lean) composes
+it with the shielded and coinbase readers on the same original cursor.
+
+[ZIP 248](../atlas/source/zcash-zips-source/zips/zip-0248.rst#L1731-L1916)
+requires all four canonical counts: legacy inputs, legacy outputs, PQ inputs,
+PQ outputs. An effect must contain at least one item. Both the LE32 lock
+time and the authorization entry are present exactly when there are inputs.
+A record contains two variable byte strings, not a fixed signature. Nonempty
+metadata starts with a variant; only nonzero variants can have associated
+data. `sites` pairs records by kind and local input index. `outputs` counts
+every serialized legacy output before the PQ outputs; `wordIndex` refuses
+overflow. `Owner.physical` retains signed declaration or absence, not funding.
+The writer re-encodes fields; the remainder retains every delta and each
+unmodified effect or authorization record at its original map index.
+
+[ZIP 273](../atlas/source/zcash-zips-source/zips/zip-0273.md#L226-L303)
+defines the selected 42-byte output: signed LE64, format, scheme and 32
+commitment bytes. There is no output script. The structural codec retains
+negative values and undefined pairs. `localChecks` separately tests output
+money ranges, PQ pair `(0,1)`, non-null PQ inputs, no inputs of either kind
+for a type-1 effect, and variant-zero metadata by kind. `agrees` checks only
+a supplied kind and outpoint. Neither helper establishes availability,
+unspentness, uniqueness or authorization. Legacy `SIGHASH_ALL` is a rule on
+nonempty operands actually passed to signature opcodes, not on the last
+script byte. Digest construction, Script execution, PQ push and body rules,
+commitment checking and Bonsai verification remain outside the codec.
+`Fees.Transparent7` still excludes transparent effects, auth and nonzero delta.
+
+Use the shielded run above without rebuilding or changing its checkout:
+
+```sh
+python3 -B tools/qualification.py --root . --output "$RUN/transparent" \
+  v7-transparent --shielded-output "$RUN/shielded" \
+  --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
+lean/.lake/build/bin/v7_transparent_probe < "$RUN/transparent/transparent-requests.jsonl"
+```
+
+The probe uses the same JSON lines and outer allowances as the shielded
+probe. `items` is one shared cap across all four lists. Before each loop
+the reader checks available bytes at minima 40, 9, 40 and 42, respectively;
+the two authorization lists use the already charged input counts and a
+three-byte record minimum. Byte and item refusals are operational, not
+Script limits or consensus rejections. The [case inventory](../fixtures/v7-transparent-requests.json)
+binds ordered requests. An independent Python body reader and serializer
+compare all fields and reconstructed bytes. The source-only experiment
+evaluates the metadata predicate on the original and weakened domains.
+The coupled experiment relaxes that predicate in both reader and grammar,
+still proves `decode_iff`, and must disagree with the fixed expectation.
+A separate proof-free execution cannot earn proof credit. No upstream
+production parser comparison or genuine PQ execution is claimed.
 
 ### Experimental ZIP 219
 
@@ -1196,7 +1252,7 @@ privately: original transcripts include machine-local paths.
 ```sh
 MANIFEST_SHA256=$(python3 -I -B tools/zip219_review.py export "$RUN/zip219" review.tar.gz \
   --contracts "$DECISION" --corpus "$INPUTS/corpora/nu7" \
-  --shielded "$RUN/shielded" --fees "$RUN/fees")
+  --shielded "$RUN/shielded" --transparent "$RUN/transparent" --fees "$RUN/fees")
 python3 -B tests/zip219_review_controls.py review.tar.gz "$MANIFEST_SHA256"
 ```
 
@@ -1213,11 +1269,11 @@ python3 -I -B "$READER/zip219_review.py" verify --issued-root "$NEW_DIR" \
 ```
 
 The selection is ZIP 219 with its raw and native cutoff observations,
-plus the combined envelope/shielded and fee gates. The v4 archive requires
+plus the combined envelope/shielded, transparent and fee gates. The v5 archive requires
 both native sessions: initialization, original block requests and replies,
 ordered snapshot pages, each refusal and the ensuing readback, and clean
 closure. The fee reader uses this checked continuation. Candidate files
-alone establish no acceptance. The v3 V7 audit carries the import graphs,
+alone establish no acceptance. The v4 V7 audit carries the import graphs,
 declaration metadata and kernel reports checked by the same policy at
 acquisition and review. Older summaries do not qualify for these claims.
 Omitting either optional

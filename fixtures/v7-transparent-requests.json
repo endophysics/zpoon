@@ -1,0 +1,420 @@
+{
+  "source": "fe4349d6a619e05226c261a9b2517c86a5fe18bf",
+  "requests": [
+    {
+      "id": "absent",
+      "family": "presence",
+      "hash": "d474c7d901b020d0f26d2236b5b27a341e5d16cf4b5dfae3d630c5dd2db538a3"
+    },
+    {
+      "id": "opaque",
+      "family": "presence",
+      "hash": "309cf7e34c0345f3f5d04614742fb290132f1dcfd5e53f911b7755e0f38bd981"
+    },
+    {
+      "id": "legacy-in",
+      "family": "positive",
+      "hash": "34fc587328c5c668b532ea80a436ce28922ebf1480ee1d3f7754fdbdacb28d03"
+    },
+    {
+      "id": "legacy-out",
+      "family": "positive",
+      "hash": "9b698c343d26c74976c80b7c869107fb7f7930e23d2ecb501bfaeb91c8a672f3"
+    },
+    {
+      "id": "pq-in",
+      "family": "positive",
+      "hash": "a628a50b078a98d537daec1198e37c5638d6a0df1eef3395f086a0f6c9ebf271"
+    },
+    {
+      "id": "pq-out",
+      "family": "positive",
+      "hash": "42c2a7d1ea003b33ee76743c2fc1bce9e66f49ff2d8678f25a8e8aa31eebfcca"
+    },
+    {
+      "id": "mixed",
+      "family": "owner",
+      "hash": "a3adfd7cef62620405d4e61793dcc01552a00c69a962c983b2a7558346435e42"
+    },
+    {
+      "id": "mixed-other",
+      "family": "owner",
+      "hash": "cdd047224081bcc5d53f3dcb839fd501ebc95de82f9d3ca99535bdaa76416b4d"
+    },
+    {
+      "id": "changed-outside-window",
+      "family": "owner",
+      "hash": "5e756197ce466c818ecbaf1aa0d9d2491a72bfc96bb6b3f036ab5b34aab5991a"
+    },
+    {
+      "id": "changed-neighbor",
+      "family": "owner",
+      "hash": "ac4d973d57c4e36c8aa6153462da131398753a8f6163423bbd9efea6bf60500a"
+    },
+    {
+      "id": "all-pools",
+      "family": "composition",
+      "hash": "b695f455d5e579f17fb7dce536b011a83e61f904a36c9dde33a99db1929bbfd3"
+    },
+    {
+      "id": "coinbase",
+      "family": "composition",
+      "hash": "2f6c473cd6348263b2a0ed4ab0082eb1737034a5a9a39f1a408c48e5f1b9fcae"
+    },
+    {
+      "id": "missing-pq-counts",
+      "family": "framing",
+      "hash": "b3d61c4b49a2b3ed5a1ded688cd0c79a7ece524a99a3d2422ab8a998efd1b9ea"
+    },
+    {
+      "id": "empty",
+      "family": "shape",
+      "hash": "cabda0a9f69b42a5efb00068d2f3ec6fb5595051e7915ee694aed51927e0a632"
+    },
+    {
+      "id": "missing-lock",
+      "family": "framing",
+      "hash": "fb487969a775fdc2990b889a3d43640f28b121b17b3b37732d99bd95bfb83472"
+    },
+    {
+      "id": "unexpected-lock",
+      "family": "framing",
+      "hash": "3226fd0d988e7535affd21b65a29cf0c5e7e64b6126a8c9fc125ac596f37801f"
+    },
+    {
+      "id": "trailing-auth",
+      "family": "framing",
+      "hash": "4a68719f1256add325f54a5eabb946e33a8bdf8801c1f6a0f0309271d1f01ff2"
+    },
+    {
+      "id": "trailing-effect",
+      "family": "framing",
+      "hash": "9b159b16e8a97ac1160355ba1173393e77bee247d419a4dfb9978714e715de2b"
+    },
+    {
+      "id": "unknown-info",
+      "family": "metadata",
+      "hash": "fa43fb5614463ef4adeaca7b77cb27bd61860fd32a992de5945a8229a60c4ab6"
+    },
+    {
+      "id": "zero-extra",
+      "family": "metadata",
+      "hash": "f10328b82c15fba3f8ef18c74f7e6cc63cf832620ba01f38759a501e03d57af6"
+    },
+    {
+      "id": "long-pq-script",
+      "family": "metadata",
+      "hash": "d37a1889732fdaf6426dd4692d639b1947eea54fe1bc165fc72a5fc9dd045dd6"
+    },
+    {
+      "id": "negative",
+      "family": "values",
+      "hash": "f865867ad0c3d07fc7b84673b74c814fb34ea6436bd376349bd631962da47047"
+    },
+    {
+      "id": "extra-auth",
+      "family": "pair",
+      "hash": "448fb12031cb94a0d4d25d16ccff33907460042d13a012d9726e22e9cb9304b2"
+    },
+    {
+      "id": "missing-auth",
+      "family": "pair",
+      "hash": "f932b62156b75da380e0a13b35e964c104b40c80af170c0632aeff32fe7a25e9"
+    },
+    {
+      "id": "delta-only",
+      "family": "pair",
+      "hash": "7d9f5423131a86179479af1ab0fb264446cd13730b83191dd5339ce6b021a11a"
+    },
+    {
+      "id": "short-input",
+      "family": "adversarial",
+      "hash": "bf1070a730783b434f356a11a686afdc2553949c9048aef899d59020983c476b"
+    },
+    {
+      "id": "short-pq-output",
+      "family": "adversarial",
+      "hash": "00740a82a9fdaaa333a7db11644694124dd9ea8e37089208533ecf617c4c7464"
+    },
+    {
+      "id": "huge-count",
+      "family": "adversarial",
+      "hash": "78f406d9e349c07b5371fc4994f866de8165c16ede1bb3ace19444b01ccb7e34"
+    },
+    {
+      "id": "nonminimal-count",
+      "family": "adversarial",
+      "hash": "b9d5fe2bebe9c9a006d2e060fcd820b7db6c71d95aa240e475a5b83cd8e44d63"
+    },
+    {
+      "id": "empty-info",
+      "family": "adversarial",
+      "hash": "e7a038ffde5718ef5d6c6c926abfce4c4e028146f2430f561f53b8377a7fba36"
+    },
+    {
+      "id": "huge-info",
+      "family": "adversarial",
+      "hash": "ca7e4f5e448f52974108cc6f7098354944b4a4af2dea6c1a6ca0dfa6e7a30bb7"
+    },
+    {
+      "id": "short-auth",
+      "family": "adversarial",
+      "hash": "c952e0693494c41c7116b72188af859e747b47c1ba9c736744d4ef3db8c8592c"
+    },
+    {
+      "id": "nonminimal-info",
+      "family": "adversarial",
+      "hash": "366025c99ba958d709ca45320f888875637c7ecbf38f4144ef8e548ec1792072"
+    },
+    {
+      "id": "surplus-record",
+      "family": "adversarial",
+      "hash": "8acb3664c4d08c19fc181f39df89184d60d4db0dd6bb2b2851e3bd3496507fb8"
+    },
+    {
+      "id": "short-pq-count",
+      "family": "adversarial",
+      "hash": "7859e914b0af6bf4e5df7e420420c130c77a471fa51602da440e6f0d74334a9a"
+    },
+    {
+      "id": "short-adjacent",
+      "family": "framing",
+      "hash": "ec5a2e5cbc607856fcb0c8118105f8b97bba3717d7101e9480451d1cb04d04d8"
+    },
+    {
+      "id": "null-pq",
+      "family": "local",
+      "hash": "febb4935270bce17805ccbf4f3589906272b8dca107f18ac7900c3d03fbb7f00"
+    },
+    {
+      "id": "coinbase-input",
+      "family": "local",
+      "hash": "87d2869616fc36c3ddcb9a1c9813cfd3489e2a91165590e5d055f93dc9035788"
+    },
+    {
+      "id": "pq-unknown-info",
+      "family": "local",
+      "hash": "971b7c2025f8f5a2fe789aadef94990fe475db8b495bbbd4a3d50cbc1d49339a"
+    },
+    {
+      "id": "pq-zero",
+      "family": "values",
+      "hash": "086e1d2deb1bca376ab4242990beec1c7b94bc614bbebe49cbf9803b5e59b26d"
+    },
+    {
+      "id": "pq-min",
+      "family": "values",
+      "hash": "25893121e6416f51f3ddcecd4fe9f78bc2a2c4dd6ee7be8d031d68c526577ef4"
+    },
+    {
+      "id": "pq-max",
+      "family": "values",
+      "hash": "7823fe33c46d14f90022d9da0a2edf64210fe6f3b8f1a31e1bf6fba10411a5c0"
+    },
+    {
+      "id": "pq-money-max",
+      "family": "values",
+      "hash": "74965f1129a2d1e6cad7105d931ef08452abaa395474f3129812187acb2ac983"
+    },
+    {
+      "id": "pq-money-over",
+      "family": "values",
+      "hash": "be678e92c497327a02b71af26d1e66b98e834466d8c9ec311af3611c33a18c0c"
+    },
+    {
+      "id": "pq-format",
+      "family": "values",
+      "hash": "d67af22c9b46a5d4e603ecf8c1030c4be5798d22580dac4be324cafafe637e56"
+    },
+    {
+      "id": "pq-scheme",
+      "family": "values",
+      "hash": "3fa23c2490e8739146b1b2091f8385d58cadfb93f7e3a3cafd1632c99bbbe367"
+    },
+    {
+      "id": "legacy-negative",
+      "family": "values",
+      "hash": "b821af875807b3a82b48edce8481569e315353e697fac895a272f0befe6a551d"
+    },
+    {
+      "id": "identical-inputs",
+      "family": "indices",
+      "hash": "267266b6d20296e381e024b4246098f1b2b01b58605e178c99b30f316acf12bb"
+    },
+    {
+      "id": "script-252",
+      "family": "compact",
+      "hash": "21746ec617ed2af682d2f696c8d19ccf86163bff2d01bcbd51b29a407bc6403f"
+    },
+    {
+      "id": "script-253",
+      "family": "compact",
+      "hash": "1d5b007aeaed6ef68397df66aa28007830b3a6da613729e19729bd21b62f74ba"
+    },
+    {
+      "id": "outputs-252",
+      "family": "count-boundary",
+      "hash": "c4a4f8c90d166270092ef58aaf2e8564ad9bb5761ca7e399406fbdc5205d73c1"
+    },
+    {
+      "id": "info-252",
+      "family": "compact",
+      "hash": "7f79d839d50efd98b4eb4796a2fbd896b9723279c46f5515c1c87362ec0064a2"
+    },
+    {
+      "id": "outputs-253",
+      "family": "count-boundary",
+      "hash": "e168301c76b418f912b590c6fc8ce23136fe110ca0047d8aec9ac3a338d9f628"
+    },
+    {
+      "id": "info-253",
+      "family": "compact",
+      "hash": "2bbead3fcc05ac182e7dd745f29ed7470b1701e09abffbc1b78d2c146f4a28f4"
+    },
+    {
+      "id": "multi-push-script",
+      "family": "metadata",
+      "hash": "7ac6835fe6de36d4611f8d8bd9b0f10c0d34cb2846d485e41ca29ab61c72f28f"
+    },
+    {
+      "id": "multi-signature-nonall",
+      "family": "metadata",
+      "hash": "510c9eb2f6b2b63004cb9c668b30c436bf42f5d0bf0bee8341de251069d89704"
+    },
+    {
+      "id": "auth-count-prefix",
+      "family": "framing",
+      "hash": "771f1343e4f07196390b7a8a2f16865279a0694aa77a50005c7525c56523e138"
+    },
+    {
+      "id": "max-le32",
+      "family": "values",
+      "hash": "3525d79294e994a5ed605cc0c48d608dcc82973624c97ee0a642f02a7dd35517"
+    },
+    {
+      "id": "malformed-output-script",
+      "family": "values",
+      "hash": "bace83a7a01de0daa8dd6de5ff30ef48bea8c0a0c40df77465a93d764946477d"
+    },
+    {
+      "id": "truncated-pq-input",
+      "family": "framing",
+      "hash": "b3cf0ad3d4b25cb06449d91216a5721a6b6b4cf35f174f297c1e356429e27eaa"
+    },
+    {
+      "id": "huge-script-length",
+      "family": "framing",
+      "hash": "7dd94118149258e8861cd53baa354be1b2ff741c3570e3c670184f0f0386f0db"
+    },
+    {
+      "id": "nonminimal-script-length",
+      "family": "framing",
+      "hash": "251c30d52352eb75f2d793f065b4f456eb74a5df86305319e26429501f0dd292"
+    },
+    {
+      "id": "coinbase-pq-input-only",
+      "family": "local",
+      "hash": "e43f8aef1577d255b09dc0524e94b962a7d7b0aebb14afdc4b7abf765045dae7"
+    },
+    {
+      "id": "physical-zero-delta",
+      "family": "exact",
+      "hash": "4dc2adc4e3ac3d44125174393044d30629ca379be1fd0956f604060947715d1f"
+    },
+    {
+      "id": "legacy-extremes",
+      "family": "values",
+      "hash": "562d21849328b63b251b14fe7bbe8913fcc6dd319394b588f291e39cde556343"
+    },
+    {
+      "id": "pq-empty-script",
+      "family": "metadata",
+      "hash": "7f18d391d54ab5caf421fec1dd96b9ec51b693c7776eab76ec3bd3e442adab2c"
+    },
+    {
+      "id": "auth-distinct",
+      "family": "owner",
+      "hash": "b5d4e7b38c7f73429b4ed7d38a42889e5a633d449c2eaa8b68991290ac7f3d4d"
+    },
+    {
+      "id": "auth-reordered",
+      "family": "owner",
+      "hash": "eb07193874f726414849864e13dd0c75a1fbd954561b0f055e510a7e3386ec7e"
+    },
+    {
+      "id": "auth-wrong-boundary",
+      "family": "framing",
+      "hash": "555bf674b64ba7ccf66fa67a4279cd707debf004cd643ce85e523c59076730e0"
+    },
+    {
+      "id": "missing-second-kind-auth",
+      "family": "framing",
+      "hash": "e4456fceba6d9853e9b66248a73afcf72f70b13ce959c1b0af68eee5dbe9e721"
+    },
+    {
+      "id": "script-short-adjacent",
+      "family": "framing",
+      "hash": "20f85ad10cb93938d856c35e900b357a42d848c496ec1ec1e323122cb2166ea5"
+    },
+    {
+      "id": "items-exact",
+      "family": "budget",
+      "hash": "742d5c62101bb67dd5ec9bad29469f1ff742e296e5c4f27abf2407090c6861f9"
+    },
+    {
+      "id": "items-refused",
+      "family": "budget",
+      "hash": "c40fee7456d889e052c899d84b38403e347d4714b72a6a1ede77384d66b49e29"
+    },
+    {
+      "id": "items-preflight",
+      "family": "budget",
+      "hash": "aba332ee45f72a1b86faafb85c86e6eb6a9b9c97df51f03e62a8ff9221f58e6e"
+    },
+    {
+      "id": "four-list-items-exact",
+      "family": "budget",
+      "hash": "9d04833eebceb92ef880bc56c6b230a9c2076c445dd0fc7abd4f6f4cf484929e"
+    },
+    {
+      "id": "four-list-items-short",
+      "family": "budget",
+      "hash": "86431637f44935e47158ed9076ca3337100bfae4d36ef3d595c3add6fc74bbb3"
+    },
+    {
+      "id": "payload-exact",
+      "family": "budget",
+      "hash": "985a4933606d4a0a31923838518ffb7b49eeb29354cad4f3d8caaebc2a2c65ad"
+    },
+    {
+      "id": "payload-refused",
+      "family": "budget",
+      "hash": "0ff41a06dbd1eea50ac2166c51d9ab26bdfd00e3fd16ceaec43002455f1f6509"
+    },
+    {
+      "id": "auth-payload-refused",
+      "family": "budget",
+      "hash": "5b6f5bb63cab560bf234342c46a43da6ff625ccfac3ea4912358cddb6e5d74d7"
+    },
+    {
+      "id": "total-payload-exact",
+      "family": "budget",
+      "hash": "9609bacf46e802d65c315d32690e1a3b6ba16fb21a60c2b2dab454b0ae53508c"
+    },
+    {
+      "id": "total-payload-refused",
+      "family": "budget",
+      "hash": "8f7a1e7a00065c2679bdbc46f9faa3b51215f14b5f28640d00a9ac5fb9ba9223"
+    },
+    {
+      "id": "outer-trailing-exact",
+      "family": "exact",
+      "hash": "2a07e77979815e7e335e4108a8f57c3526502236587b172d617367fbb2226c06"
+    },
+    {
+      "id": "failure-then-healthy",
+      "family": "sequence",
+      "hash": "9b698c343d26c74976c80b7c869107fb7f7930e23d2ecb501bfaeb91c8a672f3"
+    }
+  ]
+}

@@ -10,6 +10,9 @@ from v7_reference import compare
 ROOT = Path(__file__).resolve().parents[1]
 ENVELOPE = 'Zcash.Transaction.V7.Envelope.'
 SHIELDED = 'Zcash.Transaction.V7.Shielded.'
+TRANSPARENT = 'Zcash.Transaction.V7.Transparent.'
+TRANSPARENT_BODY = {TRANSPARENT + 'decode_iff': (TRANSPARENT + 'decode', TRANSPARENT + 'BodySpec',
+                                                TRANSPARENT + 'Metadata', TRANSPARENT + 'readRecord')}
 ZIP219 = 'Zcash.Experimental.NU8.Zip219.'
 
 # Independent of the assembler's module and example selection. Require local
@@ -33,11 +36,12 @@ FEE_DIRECTION = {
 REQUIRED = {'baseline': OUTER, 'coupled-zero': OUTER,
             'shielded-baseline': INNER, 'shielded-coupled-orchard-cross': INNER,
             'shielded-coupled-proof-u16': INNER,
+            'transparent-baseline': TRANSPARENT_BODY, 'transparent-coupled-metadata': TRANSPARENT_BODY,
             'zip219-baseline': POLICY, 'zip219-coupled-zero-output': POLICY,
             'fees-baseline': FEE_SIGN | FEE_DIRECTION, 'fees-coupled-sign': FEE_SIGN,
             'fees-coupled-direction': FEE_DIRECTION}
 OMISSIONS = {'coupled-zero', 'shielded-coupled-orchard-cross', 'zip219-coupled-zero-output',
-             'fees-coupled-sign', 'fees-coupled-direction'}
+             'transparent-coupled-metadata', 'fees-coupled-sign', 'fees-coupled-direction'}
 
 
 def require(ok, reason):

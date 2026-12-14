@@ -1,4 +1,4 @@
-"""Reconsume retained V7 envelope and shielded observations without replaying them."""
+"""Reconsume retained V7 envelope, shielded and transparent observations without replaying them."""
 from collections import Counter
 import json
 import tomllib
@@ -12,6 +12,8 @@ import v7_qualification as envelope
 import v7_shielded_cases
 import v7_shielded_mutations
 import v7_shielded_qualification as shielded
+import v7_transparent_qualification as transparent
+from observations import identity
 from v7_reference import compare
 
 require = envelope.require
@@ -68,9 +70,10 @@ def _handoff(run, report, audit):
                'stdout': run.file(label + '.stdout.log'), 'stderr': run.file(label + '.stderr.log')}
         if label == 'v7-build':
             row.update(probe=run.input(handoff.PROBE), proof=run.input(handoff.PROOF),
-                       shieldedProbe=run.input(handoff.SHIELDED))
+                       shieldedProbe=run.input(handoff.SHIELDED), transparentProbe=run.input(handoff.TRANSPARENT))
         elif label == 'v7-downstream':
-            row.update(example=run.input(handoff.DOWNSTREAM), shieldedExample=run.input(handoff.SHIELDED_EXAMPLE))
+            row.update(example=run.input(handoff.DOWNSTREAM), shieldedExample=run.input(handoff.SHIELDED_EXAMPLE),
+                       transparentExample=run.input(handoff.TRANSPARENT_EXAMPLE))
         elif label == 'v7-audit':
             row['audit'] = run.file(handoff.AUDIT)
         expected.append(row)
@@ -208,6 +211,45 @@ def _verify(run):
             and run.receipt['families'] == families and run.receipt['executions'] == sum(families.values()),
             'V7 family accounting differs')
     return families
+
+
+def verify_transparent(run, prior):
+    """The already verified shared gate owns the build, downstream example and audit."""
+    report = _json(run, transparent.REPORT)
+    predecessor = {**identity(prior.output / 'receipt.json'), 'path': str(prior.original / 'receipt.json')}
+    executable = prior.input(handoff.TRANSPARENT)
+    transparent.binding(report, prior.context, run.digest, predecessor, executable)
+    require(compare(run.input(handoff.TRANSPARENT), executable), 'different transparent executable')
+    rows = transparent.corpus.cases()
+    require(compare(_rows(run, transparent.REQUESTS), [r['request'] for r in rows]) and
+            compare(report['requests'], run.file(transparent.REQUESTS)), 'transparent request corpus differs')
+    checked = transparent.compare_rows(rows, _rows(run, 'transparent-reference.stdout.log'))
+    require(compare(report['referenceCases'], checked) and compare(report['controls'], transparent.controls(rows, checked))
+            and compare(report['caseFamilies'], dict(Counter(r['family'] for r in rows))),
+            'transparent retained observations differ')
+    guards = (run.output / 'transparent-guards.stdout.log').read_text().splitlines()
+    require(report['guards'] == guards == transparent.GUARDS, 'transparent guard inventory differs')
+    lake = prior.context['toolchain']['command']
+    dispatch = _stage(run, 'transparent-reference', [executable['path']], 60, stdin=transparent.REQUESTS)
+    require(compare(report['dispatch'], dispatch), 'foreign transparent dispatch')
+    context = audit_tools.Context(run.output, lake, _json(prior, handoff.AUDIT),
+                                  original_directory=run.original, original_root=run.origin)
+    literal = run.control('v7_transparent_reference_controls')
+    cases = [dispatch, _stage(run, 'transparent-guards', [lake, 'env', 'lean', 'Tests/WireV7Transparent.lean'], 120),
+             literal]
+    receipt_cases = run.receipt['cases']
+    require(len(receipt_cases) > len(cases), 'missing transparent invocations')
+    baseline = receipt_cases[len(cases)]
+    faults = transparent.mutations
+    _baseline(run, context, baseline, checked, faults.FAULTS, faults.sources(), faults.assemble, 'transparent-')
+    cases.append(baseline)
+    cases.extend(transparent.verify_challenges(report, checked, context))
+    runner = run.control('v7_transparent_runner_controls', str(run.original / transparent.REPORT), str(prior.original))
+    cases.append(runner)
+    require(compare(receipt_cases, cases), 'missing, reordered or substituted transparent invocation')
+    require(compare(run.receipt['executionAccounting'], transparent.accounting(report, run.file(transparent.REPORT))),
+            'transparent accounting differs')
+    return transparent.families(report, literal['testsRun'], runner['testsRun'])
 
 
 def verify(run):

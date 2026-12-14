@@ -76,6 +76,9 @@ name = "V7Envelope"
 name = "V7Shielded"
 
 [[lean_lib]]
+name = "V7Transparent"
+
+[[lean_lib]]
 name = "Zip219"
 
 [[lean_lib]]

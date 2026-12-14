@@ -163,6 +163,14 @@ witnesses at original V5 indices, a V6 Output-only net, and the complete
 installed delta. `ModernSapling` excludes blocks containing V4 Sapling
 bundles from the all-bundle conclusion. Run `lake build SaplingBalance`.
 
+## Experimental V7 transparent projection
+
+Run `lake build V7Transparent`. [`V7Transparent.lean`](V7Transparent.lean)
+joins independent transparent and shielded projections to an original
+coinbase occurrence on the same cursor. Its two-body example uses different
+intervals of one buffer, not a block parser. These optional targets do not
+extend the stable imports.
+
 ## Orchard and Ironwood note trees
 
 [`NoteTrees.lean`](NoteTrees.lean) connects the original `cmx` occurrences

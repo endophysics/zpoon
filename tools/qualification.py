@@ -85,6 +85,17 @@ MANDATORY_CASES = {
         "test_guard_omissions", "test_mandatory_mutations", "test_ordinary_execution_binding",
         "test_wrong_proof_or_probe",
     },
+    "v7_transparent_reference_controls.py": {
+        "test_literal_absent_and_output", "test_literal_input_and_metadata", "test_literal_failures",
+        "test_original_binding_and_composition", "test_pq_raw_and_local_checks",
+        "test_serializer_and_strict_comparison", "test_prefix_is_outer_only_and_auth_order_is_visible",
+        "test_inventory_is_ordered_and_frozen",
+    },
+    "v7_transparent_runner_controls.py": {
+        "test_acquired_evidence", "test_inventory_substitution", "test_wrong_owner_or_status",
+        "test_source_probe_or_receipt_substitution", "test_mutation_coverage_and_stage",
+        "test_source_and_coupled_challenges",
+    },
     "v7_shielded_reference_controls.py": {
         "test_literal_empty_and_reconstruction", "test_literal_failures_and_positive_companions",
         "test_source_identity_and_fields", "test_strict_comparator_and_owner_poison",
@@ -853,6 +864,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     payloads.add_argument("--shielded-probe", type=Path, required=True)
     payloads.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                           required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_transparent_qualification as transparent
+    typed = subcommands.add_parser(transparent.GATE)
+    typed.set_defaults(run_component=transparent.run)
+    typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
+    typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                       required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import zip219_qualification as zip219
     policy = subcommands.add_parser(zip219.GATE)
     policy.set_defaults(run_component=zip219.run)

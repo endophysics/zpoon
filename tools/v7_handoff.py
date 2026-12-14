@@ -14,6 +14,9 @@ from observations import identity, source_closure
 PROBE = Path('lean/.lake/build/bin/v7_envelope_probe')
 SHIELDED = Path('lean/.lake/build/bin/v7_shielded_probe')
 SHIELDED_EXAMPLE = Path('examples/downstream/.lake/build/lib/lean/V7Shielded.olean')
+TRANSPARENT = Path('lean/.lake/build/bin/v7_transparent_probe')
+TRANSPARENT_EXAMPLE = Path('examples/downstream/.lake/build/lib/lean/V7Transparent.olean')
+ZIP273 = 'ed110d49d8d5f9a2a58610331d770c3a435a9ca077e7c3c090aa6731d1367582'
 PROOF = Path('lean/.lake/build/lib/lean/Zcash/Experimental/NU8.olean')
 DOWNSTREAM = Path('examples/downstream/.lake/build/lib/lean/V7Envelope.olean')
 AUDIT = 'v7-integrity.json'
@@ -60,6 +63,11 @@ def context(root):
     tools = tool_selection(root / 'lean', lake, pin)
     require(tool_selection(root / 'examples/downstream', lake, pin) == tools,
             'downstream toolchain differs from proof toolchain')
+    atlas = root / 'atlas/source'
+    pq = identity(atlas / 'zcash-zips-source/zips/zip-0273.md')
+    manifest = json.loads((atlas / 'source-manifest.json').read_bytes())
+    require(pq['sha256'] == ZIP273 and [row['sha256'] for row in manifest['files']
+            if row['path'] == 'zips/zip-0273.md'] == [ZIP273], 'wrong ZIP 273 revision')
     # Lake env resolves the local downstream manifest before sealing a fresh tree.
     return {'sourceSha256': source_closure(root), 'toolchain': {
                 **tools, 'command': lake, 'launcher': identity(Path(lake), executable=True),
@@ -69,15 +77,15 @@ def context(root):
             'auditRoot': identity(root / 'lean/Zcash/Meta/V7IntegrityAudit.lean'),
             'normative': [identity(root / 'atlas/source' / path) for path in (
                 'source.lock.json', 'source-manifest.json', 'zcash-zips-source/zips/zip-0248.rst',
-                'zcash-zips-source/protocol/protocol.tex')]}
+                'zcash-zips-source/protocol/protocol.tex')] + [pq]}
 
 
 def commands(root, output, lake, digest):
     return {
         'v7-build': (root / 'lean', [lake, 'build', 'Zcash.Experimental.NU8', 'v7_envelope_probe',
-                                    'v7_shielded_probe', 'Tests.HistoricalSourceDomain',
+                                    'v7_shielded_probe', 'v7_transparent_probe', 'Tests.HistoricalSourceDomain',
                                     'Zcash.Validation.Historical.MixedBlockProjectionExec']),
-        'v7-downstream': (root / 'examples/downstream', [lake, 'build', 'V7Envelope', 'V7Shielded']),
+        'v7-downstream': (root / 'examples/downstream', [lake, 'build', 'V7Envelope', 'V7Shielded', 'V7Transparent']),
         'v7-audit': (root, [sys.executable, '-B', 'tools/v7_integrity.py', '--output', str(output / AUDIT)]),
         'v7-contract': (root, [sys.executable, '-B', 'tools/zpoon.py', '--expected-contract-digest', digest, 'check']),
     }
@@ -96,11 +104,13 @@ def build(root, output, cases, artifacts, sealed, digest, probe):
             stage['probe'] = identity(probe, executable=True)
             stage['proof'] = identity(root / PROOF)
             stage['shieldedProbe'] = identity(root / SHIELDED, executable=True)
-            artifacts.extend([stage['probe'], stage['proof'], stage['shieldedProbe']])
+            stage['transparentProbe'] = identity(root / TRANSPARENT, executable=True)
+            artifacts.extend([stage['probe'], stage['proof'], stage['shieldedProbe'], stage['transparentProbe']])
         elif label == 'v7-downstream':
             stage['example'] = identity(root / DOWNSTREAM)
             stage['shieldedExample'] = identity(root / SHIELDED_EXAMPLE)
-            artifacts.extend([stage['example'], stage['shieldedExample']])
+            stage['transparentExample'] = identity(root / TRANSPARENT_EXAMPLE)
+            artifacts.extend([stage['example'], stage['shieldedExample'], stage['transparentExample']])
         elif label == 'v7-audit':
             stage['audit'] = identity(output / AUDIT)
             artifacts.append(stage['audit'])
@@ -133,6 +143,8 @@ def verify(root, output, handoff, current, audit, probe):
     require(downstream.get('example') == identity(root / DOWNSTREAM), 'downstream output changed')
     require(built.get('shieldedProbe') == identity(root / SHIELDED, executable=True), 'shielded probe changed')
     require(downstream.get('shieldedExample') == identity(root / SHIELDED_EXAMPLE), 'shielded example changed')
+    require(built.get('transparentProbe') == identity(root / TRANSPARENT, executable=True), 'transparent probe changed')
+    require(downstream.get('transparentExample') == identity(root / TRANSPARENT_EXAMPLE), 'transparent example changed')
     require(audited.get('audit') == identity(output / AUDIT), 'audit artifact changed')
     require(audit.get('binding') == sealed, 'audit belongs to another source or toolchain')
     v7_integrity.validate_report(audit, root)

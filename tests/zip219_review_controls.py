@@ -74,9 +74,10 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
             self.assertEqual(checked['sourceSha256'], receipt['executionAccounting']['sourceSha256'])
             self.assertEqual(checked['selection'], self.selection)
             self.assertEqual(set(checked['gates']), set(self.selection))
-            self.assertEqual(checked['partial'], self.selection != ['zip219', 'v7-shielded', 'fees-nsm'])
+            self.assertEqual(checked['partial'], self.selection != ['zip219', 'v7-shielded', 'v7-transparent', 'fees-nsm'])
             for gate in self.selection:
-                base = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'fees-nsm': 'fees'}[gate]
+                base = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'v7-transparent': 'transparent',
+                        'fees-nsm': 'fees'}[gate]
                 data = (self.root / base / 'receipt.json').read_bytes()
                 issued = json.loads(data)
                 self.assertEqual(checked['gates'][gate], {'families': issued['families'],
@@ -117,11 +118,13 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
 
         try:
             update(name, data)
-            chain = (['shielded/v7-evidence.json', 'shielded/shielded-evidence.json', 'shielded/receipt.json']
-                     if name.startswith('shielded/') else
+            chain = (['shielded/v7-evidence.json', 'shielded/shielded-evidence.json', 'shielded/receipt.json',
+                      'transparent/transparent-evidence.json', 'transparent/receipt.json']
+                     if name.startswith(('shielded/', 'transparent/')) else
                      ['evidence/zip219-evidence.json', 'evidence/receipt.json', 'fees/fees-evidence.json', 'fees/receipt.json'])
             for role in chain:
-                if role.split('/')[0] in plans:
+                if role != name and role.split('/')[0] in plans and not (
+                        name.startswith('transparent/') and role.startswith('shielded/')):
                     row = json.loads((self.root / role).read_bytes())
                     rebind(row)
                     update(role, json.dumps(row, separators=(',', ':')).encode())
@@ -383,7 +386,7 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
                     self.manifest.write_bytes(original)
 
     def test_selection_and_dependencies(self):
-        complete = self.selection == ['zip219', 'v7-shielded', 'fees-nsm']
+        complete = self.selection == ['zip219', 'v7-shielded', 'v7-transparent', 'fees-nsm']
         self.check(None if complete else 'partial gate selection', require_all=True)
         with tempfile.TemporaryDirectory() as empty:
             self.check('unverified external Zebra contents', vendor=empty)
@@ -395,6 +398,9 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
         if 'v7-shielded' in self.selection:
             roles += ['shielded/v7-integrity.json', 'shielded/shielded-reference.stdout.log',
                       'shielded/context-wrap.stdout.log']
+        if 'v7-transparent' in self.selection:
+            roles += ['transparent/transparent-reference.stdout.log', 'transparent/transparent-coupled-metadata.audit.json',
+                      'transparent/transparent-source-mutant.lean']
         for name in roles:
             with self.subTest(name=name):
                 path = self.root / name
@@ -404,8 +410,26 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
                 finally:
                     original.rename(path)
 
+    def test_transparent_observations(self):
+        if 'v7-transparent' not in self.selection:
+            self.skipTest('transparent component not selected')
+        path = 'transparent/transparent-reference.stdout.log'
+        results = [json.loads(line) for line in (self.root / path).read_text().splitlines()]
+        ids = json.loads(self.manifest.read_bytes())['components']['v7-transparent']['referenceCases'][0]
+        for case, donor in [('mixed', 'mixed-other'), ('opaque', 'absent'), ('missing-auth', 'legacy-in')]:
+            with self.subTest(case=case):
+                changed = results.copy()
+                changed[ids.index(case)] = changed[ids.index(donor)]
+                data = ''.join(json.dumps(row) + '\n' for row in changed).encode()
+                self.check_resealed(path, data, case + ': transparent observation mismatch')
+        path = 'transparent/transparent-evidence.json'
+        report = json.loads((self.root / path).read_bytes())
+        report['sourceChallenge']['mutant'] = report['sourceChallenge']['baseline']
+        self.check_resealed(path, json.dumps(report).encode(), 'source witness mismatch')
+
     def test_component_receipts(self):
         for gate, base, reason in [('fees-nsm', 'fees', 'accounting invocation'),
+                                   ('v7-transparent', 'transparent', 'transparent invocation'),
                                    ('v7-shielded', 'shielded', 'V7 invocation')]:
             if gate not in self.selection:
                 continue

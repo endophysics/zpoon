@@ -19,11 +19,13 @@ import nu8_capability_qualification as cutoff
 OUTPUTS = {
     'zip219': (policy.PROBE, RAW, NATIVE, policy.EXAMPLE, str(handoff.PROOF)),
     'v7-shielded': tuple(map(str, (handoff.PROBE, handoff.SHIELDED, handoff.PROOF, handoff.DOWNSTREAM,
-                                    handoff.SHIELDED_EXAMPLE))),
+                                    handoff.SHIELDED_EXAMPLE, handoff.TRANSPARENT, handoff.TRANSPARENT_EXAMPLE))),
+    'v7-transparent': (str(handoff.TRANSPARENT),),
     'fees-nsm': (fees.PROBE, fees.EXAMPLE),
 }
-PREFIX = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'fees-nsm': 'fees'}
-REPORT = {'zip219': 'zip219-evidence.json', 'v7-shielded': 'v7-evidence.json', 'fees-nsm': 'fees-evidence.json'}
+PREFIX = {'zip219': 'evidence', 'v7-shielded': 'shielded', 'v7-transparent': 'transparent', 'fees-nsm': 'fees'}
+REPORT = {'zip219': 'zip219-evidence.json', 'v7-shielded': 'v7-evidence.json',
+          'v7-transparent': 'transparent-evidence.json', 'fees-nsm': 'fees-evidence.json'}
 
 
 def content(item):
@@ -132,13 +134,14 @@ class Run:
         _absolute(self.python)
         base = 'atlas/source/'
         lock, index = (load(self.root / base / name) for name in ('source.lock.json', 'source-manifest.json'))
-        pins = {'zips/zip-0248.rst': envelope.ZIP, 'protocol/protocol.tex': lock['protocol_sha256']}
+        pins = {'zips/zip-0248.rst': envelope.ZIP, 'protocol/protocol.tex': lock['protocol_sha256'],
+                'zips/zip-0273.md': handoff.ZIP273}
         require(lock['protocol_sha256'] == 'a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8',
                 'wrong protocol revision')
         binding = dict(sourceSha256=self.source, toolchain=tool, contract=self.input('requirements/current-contract.json'),
                        auditRoot=self.input('lean/Zcash/Meta/V7IntegrityAudit.lean'))
         owner = 'v7'
-        if self.gate != 'v7-shielded':
+        if self.gate in ('zip219', fees.GATE):
             owner = 'fees' if self.gate == fees.GATE else 'zip219'
             binding.update(profile=self.input(PROFILE), inventory=self.input(f'fixtures/{owner}-requests.json'))
             native = self.context['nativeToolchain']

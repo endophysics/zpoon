@@ -7,7 +7,7 @@ import sys
 TRUSTED = Path(__file__).resolve().parent
 ROOT = TRUSTED.parent
 MANIFEST = 'zip219-review.json'
-SCHEMA = 'zpoon.zip219.review.v4'
+SCHEMA = 'zpoon.zip219.review.v5'
 SCOPE = 'retained observations only; no compilation, binary execution, native state replay or NU8 validation'
 sys.path.insert(0, str(TRUSTED))
 import review_transport as transport
@@ -22,6 +22,7 @@ def arguments():
     make.add_argument('--contracts', action='append', type=Path, required=True)
     make.add_argument('--corpus', type=Path, required=True, help='original pinned NU7 corpus')
     make.add_argument('--shielded', type=Path, help='combined envelope and shielded gate output')
+    make.add_argument('--transparent', type=Path, help='transparent gate using this exact shielded build')
     make.add_argument('--fees', type=Path, help='fees gate using this exact ZIP 219 output')
     extract = commands.add_parser('unpack')
     extract.add_argument('archive', type=Path)
@@ -91,9 +92,11 @@ def _selection(outputs, corpus, source, digest):
             yield run
 
 
-def export(output, archive, contracts, corpus, shielded=None, fees=None):
+def export(output, archive, contracts, corpus, shielded=None, fees=None, transparent=None):
+    require(transparent is None or shielded is not None, 'transparent requires the shared V7 build')
     outputs = {key: value.resolve(strict=True) for key, value in
-               [('zip219', output), ('v7-shielded', shielded), ('fees-nsm', fees)] if value is not None}
+               [('zip219', output), ('v7-shielded', shielded), ('v7-transparent', transparent),
+                ('fees-nsm', fees)] if value is not None}
     corpus = corpus.resolve(strict=True)
     sources, source, pin = _sources(ROOT / VENDOR)
     digest = integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest']
@@ -292,6 +295,7 @@ def verify(expected_manifest, vendor, require_all):
     require(selected == [k for k in PREFIX if k in selected] and gate.GATE in selected and
             set(selected[1:]) == manifest['components'].keys(), 'ambiguous gate selection')
     require(not require_all or selected == list(PREFIX), 'partial gate selection')
+    require('v7-transparent' not in selected or 'v7-shielded' in selected, 'transparent requires the shared V7 build')
     plans = {gate.GATE: manifest['dependencies'], **manifest['components']}
     members = transport.archive_files(ROOT)
     needed = {MANIFEST, *manifest['sourceBytes']}
@@ -320,6 +324,9 @@ def verify(expected_manifest, vendor, require_all):
             counts = _verify_zip(run, manifest, rows)
         elif run.gate == 'v7-shielded':
             counts = v7_review.verify(run)
+            shared_build = run
+        elif run.gate == 'v7-transparent':
+            counts = v7_review.verify_transparent(run, shared_build)
         else:
             counts = fees_review.verify(run, rows)
         plan, _ = run.roles(sources, exporting=False)
@@ -343,6 +350,6 @@ def verify(expected_manifest, vendor, require_all):
 
 if __name__ == '__main__':
     if args.operation == 'export':
-        print(export(args.run, args.archive, args.contracts, args.corpus, args.shielded, args.fees))
+        print(export(args.run, args.archive, args.contracts, args.corpus, args.shielded, args.fees, args.transparent))
     else:
         print(json.dumps(verify(args.manifest_sha256, args.vendor, args.require_all), sort_keys=True))

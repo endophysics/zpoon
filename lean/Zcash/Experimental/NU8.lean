@@ -6,6 +6,10 @@ import Zcash.Transaction.V7.Shielded.LocalityProofs
 import Zcash.Transaction.V7.Shielded.ReadbackProofs
 import Zcash.Transaction.V7.Shielded.Reassemble
 import Zcash.Transaction.V7.Shielded.SiteProofs
+import Zcash.Transaction.V7.Transparent.LocalityProofs
+import Zcash.Transaction.V7.Transparent.ReadbackProofs
+import Zcash.Transaction.V7.Transparent.Reassemble
+import Zcash.Transaction.V7.Transparent.IndexProofs
 import Zcash.Experimental.NU8.Zip219.BatchProofs
 import Zcash.Experimental.NU8.Fees.CompositionProofs
 
@@ -18,7 +22,10 @@ and `encode` on `View.materialize` for checked outer reconstruction.
 
 `Zcash.Transaction.V7.Shielded.project` additionally pairs all three understood
 shielded variants, exposes source-backed signature sites and retains the opaque
-remainder. Neither operation constructs a digest or decides Mainnet acceptance.
+remainder. `Zcash.Transaction.V7.Transparent.project` gives the legacy and PQ
+lists, optional authorization and lock time, and indexed original fields.
+`localChecks` does not resolve coins or execute either kind of script.
+None of these operations constructs a digest or decides Mainnet acceptance.
 
 `Zcash.Experimental.NU8.Zip219.run` consumes a supplied deployment, parent cut,
 Sapling balance and ordered cursor manifest. Its per-transaction component

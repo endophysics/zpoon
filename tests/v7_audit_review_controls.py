@@ -16,11 +16,12 @@ class AuditReviewControls:
                 data = (json.dumps(report, sort_keys=True, separators=(',', ':')) + '\n').encode()
                 self.check_resealed(path, data, reason)
 
-        for key in ('pureImportGraph', 'probeImportGraph', 'shieldedProbeImportGraph'):
+        for key in ('pureImportGraph', 'probeImportGraph', 'shieldedProbeImportGraph', 'transparentProbeImportGraph'):
             check('missing ' + key, key + ': missing graph or root', lambda r, k=key: r.pop(k))
         for key, root in (('pureImportGraph', 'Zcash.Experimental.NU8'),
                           ('probeImportGraph', 'Zcash.Runtime.WireV7.Probe'),
                           ('shieldedProbeImportGraph', 'Zcash.Runtime.WireV7.ShieldedProbe'),
+                          ('transparentProbeImportGraph', 'Zcash.Runtime.WireV7.TransparentProbe'),
                           ('stableImportGraph', 'Zcash')):
             check('missing root ' + root, key + ': missing graph or root',
                   lambda r, k=key, n=root: r[k].pop(n))
@@ -48,7 +49,7 @@ class AuditReviewControls:
             graph['Zcash.Validation'] = []
         check('probe intermediate forbidden import', 'probeImportGraph: import policy', probe_import)
 
-        for key in ('probeKernel', 'shieldedProbeKernel'):
+        for key in ('probeKernel', 'shieldedProbeKernel', 'transparentProbeKernel'):
             check('missing probe report ' + key, key + ': incomplete probe-root reports',
                   lambda r, k=key: r[k].pop(next(n for n in r[k] if n != 'main')))
             check('foreign probe report ' + key, key + ': incomplete probe-root reports',

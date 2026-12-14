@@ -1,5 +1,13 @@
 # Changelog
 
+## Experimental V7 transparent payloads
+
+- Inspect the original legacy and PQ input, output and authorization records
+  of transparent bundle `(0,0)`. Preserve shared output numbering, per-kind
+  input indices, optional fields and unknown bytes through reconstruction.
+- Add the opt-in `v7-transparent` qualification and include it in complete
+  portable review. This does not enable NU8 or extend fee or spend validation.
+
 ## Personalized BLAKE2b-256
 
 - Add a pure Lean implementation and prove that its raw digest agrees with

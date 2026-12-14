@@ -24,6 +24,8 @@ PROBE = "Zcash.Runtime.WireV7.Probe"
 OWNER = "Zcash.Transaction.V7.Envelope"
 SHIELDED = "Zcash.Transaction.V7.Shielded"
 SHIELDED_PROBE = "Zcash.Runtime.WireV7.ShieldedProbe"
+TRANSPARENT = "Zcash.Transaction.V7.Transparent"
+TRANSPARENT_PROBE = "Zcash.Runtime.WireV7.TransparentProbe"
 STABLE = ("Zcash", "Zcash.Spec", "Zcash.Exec", "Zcash.Proofs",
           "Zcash.Transaction.Supported.Spec", "Zcash.Transaction.Supported.Exec",
           "Zcash.Validation.Historical.MixedBlockProjectionExec")
@@ -52,6 +54,19 @@ PRINCIPAL = tuple(f"{OWNER}.{name}" for name in (
     "Owner.Original.records", "Owner.Original.balance_source", "opaqueEntries_iff", "Source.saplingSites",
     "Source.protocolSites", "context_index", "context_binding", "context_readback", "project_iff",
     "Checked.reconstruct_original", "decodeWithBudget_original",
+)) + tuple(f"{TRANSPARENT}.{name}" for name in (
+    "inputMinimum", "pqMinimum", "recordMinimum", "readInput_iff", "readPQ_iff", "readRawRecord_iff",
+    "readRecord_iff", "readEffects_iff", "readAuth_iff", "decode_iff", "encode_source", "encode_readback",
+    "BodySpec.reconstruct", "BodySpec.replace_source", "decodeWithBudget_iff", "decodeWithBudget_mono",
+    "wellFormed_readback", "encode_rejected_iff", "decode_replace_source", "opaqueEntries_iff",
+    "Owner.Original.effect_record", "Owner.Original.auth_record", "Owner.Original.balance_source",
+    "Owner.Original.effect_prefix", "Owner.Original.auth_prefix", "SelectionSpec.exhaustive",
+    "readEffects_budget_bounds", "BodySpec.legacy_pair", "BodySpec.pq_pair", "untouchedEntries_iff",
+    "sites_iff", "sites_length", "site_coverage", "site_input_origin", "site_auth_origin",
+    "site_auth_original_bytes", "record_span_exact",
+    "source_site_relations", "outputs_iff", "outputs_length", "output_origin", "wordIndex_iff",
+    "legacyValues_iff", "pqCreation_iff", "pqNonNull_iff", "coinbaseInputs_iff", "pqVariants_iff",
+    "legacyVariants_iff", "agrees_iff", "project_iff", "Checked.reconstruct_original", "decodeWithBudget_original",
 ))
 # Pure envelope code must not gain deployment, runtime, crypto, or state authority.
 FORBIDDEN = ("Zcash.Runtime", "Zcash.Validation", "Zcash.Network", "Zcash.Upgrades",
@@ -104,6 +119,9 @@ ENVELOPE_CALLS = ("decodePrefixWithBudget", "decodeExactWithBudget", "decodeChec
 SHIELDED_CALLS = ("decodeWithBudget", "Sapling.decode", "Protocol.decode", "Projection.reassemble",
                   "Sapling.encode", "Protocol.encode", "Projection.remainder", "spendSites", "actionSites",
                   "saplingBinding", "protocolBinding", "UseSite.context")
+TRANSPARENT_CALLS = ("decodeWithBudget", "select", "decode", "readInput", "readPQ", "readRecord",
+                     "readEffects", "readAuth", "encode", "Projection.reassemble", "Projection.remainder",
+                     "sites", "outputs", "localChecks", "Owner.balance", "Owner.coinbase")
 
 
 def owned(row):
@@ -136,7 +154,7 @@ def validate_report(report, root):
         if not condition:
             raise integrity.IntegrityError("V7 audit: " + message)
 
-    require(report.get("schema") == "zpoon.v7-integrity.v3"
+    require(report.get("schema") == "zpoon.v7-integrity.v4"
             and report.get("ok") is True and report.get("violations") == []
             and report.get("principalTheorems") == list(PRINCIPAL),
             "missing or failed elaborated audit")
@@ -169,8 +187,10 @@ def validate_report(report, root):
         require(value == reachable, f"{key}: differs from selected import graph")
 
     graph("pureImportGraph", (FACADE, f"{OWNER}.Spec", f"{SHIELDED}.Spec",
-                              f"{SHIELDED}.ProjectionSpec"), [
-        ((OWNER, SHIELDED), FORBIDDEN_IMPORTS),
+                              f"{SHIELDED}.ProjectionSpec", f"{TRANSPARENT}.Spec", f"{TRANSPARENT}.ProjectionSpec"), [
+        ((OWNER, SHIELDED, TRANSPARENT), FORBIDDEN_IMPORTS),
+        ((f"{TRANSPARENT}.Spec", f"{TRANSPARENT}.ProjectionSpec"),
+         tuple(f"{TRANSPARENT}.{x}" for x in ("Exec", "Projection", "Writer", "Assembly", "Sites"))),
         ((f"{OWNER}.Spec",), tuple(f"{OWNER}.{x}" for x in
           ("Exec", "Maps", "Proofs", "Writer", "Layout", "Payload"))),
         ((f"{SHIELDED}.Spec", f"{SHIELDED}.ProjectionSpec"),
@@ -178,7 +198,8 @@ def validate_report(report, root):
     ])
     graph("stableImportGraph", STABLE, [
         (STABLE, ("Zcash.Transaction.V7", "Zcash.Experimental", "Zcash.Runtime"))])
-    for key, module in (("probeImportGraph", PROBE), ("shieldedProbeImportGraph", SHIELDED_PROBE)):
+    for key, module in (("probeImportGraph", PROBE), ("shieldedProbeImportGraph", SHIELDED_PROBE),
+                        ("transparentProbeImportGraph", TRANSPARENT_PROBE)):
         graph(key, (module,), [((module,), tuple(x for x in FORBIDDEN_IMPORTS if x != "Zcash.Runtime"))])
 
     def evidence(key):
@@ -203,7 +224,7 @@ def validate_report(report, root):
         require((closure & declarations.keys()) <= rows.keys(),
                 f"{label}: missing kernel declaration evidence")
         for name, row in rows.items():
-            # The contract disambiguates the two executable roots. Generated
+            # The contract disambiguates the executable roots. Generated
             # equations can be first emitted in different importing modules.
             key = module + "#main" if module and name == "main" else name
             expected = declarations.get(key)
@@ -267,6 +288,7 @@ def validate_report(report, root):
     for key, evidence_key, module, owner, calls in (
         ("probeKernel", "probeEvidence", PROBE, OWNER, ENVELOPE_CALLS),
         ("shieldedProbeKernel", "shieldedProbeEvidence", SHIELDED_PROBE, SHIELDED, SHIELDED_CALLS),
+        ("transparentProbeKernel", "transparentProbeEvidence", TRANSPARENT_PROBE, TRANSPARENT, TRANSPARENT_CALLS),
     ):
         rows, violations = evidence(evidence_key)
         reports = report[key]
@@ -297,7 +319,7 @@ def audit() -> dict:
     binding = v7_handoff.context(ROOT)
     package = ROOT / "lean"
     lake = binding["toolchain"]["command"]
-    checked([lake, "build", FACADE, PROBE, SHIELDED_PROBE, *STABLE, "Zcash.Meta.IntegrityExport",
+    checked([lake, "build", FACADE, PROBE, SHIELDED_PROBE, TRANSPARENT_PROBE, *STABLE, "Zcash.Meta.IntegrityExport",
              "Zcash.Meta.V7IntegrityAudit"], package)
     pure = integrity.export_environment(ROOT, [FACADE], lake=lake)
     stable = integrity.export_environment(ROOT, STABLE, lake=lake)
@@ -313,6 +335,7 @@ def audit() -> dict:
         checked_names.update(entry["kernelDependencies"])
     probe_reports, probe_graph, probe_evidence = audit_probe(PROBE)
     shielded_reports, shielded_graph, shielded_evidence = audit_probe(SHIELDED_PROBE)
+    transparent_reports, transparent_graph, transparent_evidence = audit_probe(TRANSPARENT_PROBE)
     selected = {name: {"kind": row["kind"], "homeModule": row["home_module"],
                        "type": row["type"], "premises": row["premises"], "body": row["body"],
                        "dependencies": row["dependencies"], "axioms": row["axioms"],
@@ -326,11 +349,13 @@ def audit() -> dict:
         for dependency in declarations[name]["dependencies"]["owned"]
         if matches("Zcash.Transaction.V7", dependency)
     }
-    report = {"schema": "zpoon.v7-integrity.v3", "ok": True, "binding": binding,
+    report = {"schema": "zpoon.v7-integrity.v4", "ok": True, "binding": binding,
               "principalTheorems": list(PRINCIPAL), "allowedAxioms": sorted(allowed),
               "declarations": selected, "pureImportGraph": pure_graph,
               "probeKernel": probe_reports, "probeImportGraph": probe_graph, "stableImportGraph": stable_graph,
               "shieldedProbeKernel": shielded_reports, "shieldedProbeImportGraph": shielded_graph,
+              "transparentProbeKernel": transparent_reports, "transparentProbeImportGraph": transparent_graph,
+              "transparentProbeEvidence": transparent_evidence,
               "pureEvidence": audit_evidence(pure, declarations, evidence_names),
               "probeEvidence": probe_evidence, "shieldedProbeEvidence": shielded_evidence,
               "violations": []}

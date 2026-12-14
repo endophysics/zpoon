@@ -1245,6 +1245,7 @@ def _validate_model_links(
             _require(all(isinstance(family, str) and family for family in families), f"scenario {scenario_id} has malformed required family", errors)
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
         inventory = {"scenario:experimental-v7-envelope": "v7", "scenario:experimental-v7-shielded": "v7",
+                     "scenario:experimental-v7-transparent": "v7",
                      "scenario:experimental-zip219": "zip219",
                      "scenario:experimental-fees": "fees"}.get(scenario_id)
         for key in ("v7", "zip219", "fees"):
