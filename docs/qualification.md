@@ -1289,6 +1289,32 @@ attestation, fresh compilation, database replay, the projected-worker gate,
 or NU8 acceptance. Original binaries and toolchains are identified but not
 shipped; a new run requires rebuilding and provisioning native dependencies.
 
+### Final private transparent delivery
+
+The outer transport includes the entire original handoff under `previous/`
+(including its compressed probe and original Linux archive) and a separately
+qualified `components/` directory. Put the new `review.tar.gz`, `manifest.sha256`,
+detached `verified.json`, `controls.log`, and the two **raw** tested binaries
+`v7_transparent_probe` and `fees_nsm_probe` there. Keep acquisition paths and
+machine receipts private. Zebra is still external; other component build
+products are identified for rebuilding, not promised as archive members.
+
+Use an independent reader and Python 3.14+ for Zstandard. Select the historical
+handoff hash independently of the new export. Save the export pins separately;
+apply `verify` to the actual transferred archive, not its staging directory:
+
+```sh
+python3 -I -B "$READER/transparent_delivery.py" "$ARCHIVE" --previous-sha256 "$ORIGINAL" \
+  export "$STAGE" --revision "$REVISION" > export-pins.json
+python3 -I -B "$READER/transparent_delivery.py" "$RECEIVED" --previous-sha256 "$ORIGINAL" \
+  verify --archive-sha256 "$ARCHIVE_SHA256" --handoff-sha256 "$HANDOFF_SHA256" > delivery-check.json
+```
+
+The check binds membership, both original probe identities, current probe
+bytes, and the component report to the selected export. It does not rerun
+binaries, inspect external prerequisites, or replace the detached semantic
+review above. The original Linux run belongs only to its recorded revision.
+
 ### Reviewing the retained Linux selection
 
 Use Python with `tarfile` Zstandard support (3.14+), the independently
