@@ -1,5 +1,11 @@
 # Changelog
 
+## Historical Script checks on the experimental branch
+
+Require the same source-bound V5/V6 Script execution as the stable library in
+both mixed-block finishers. Keep pre-V5 validation and the configured NU8
+cutoff unchanged. The experimental payload readers do not authorize V7 spends.
+
 ## Experimental V7 transparent payloads
 
 - Inspect the original legacy and PQ input, output and authorization records

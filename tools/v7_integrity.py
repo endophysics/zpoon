@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,16 @@ def validate_report(report, root):
     ])
     graph("stableImportGraph", STABLE, [
         (STABLE, ("Zcash.Transaction.V7", "Zcash.Experimental", "Zcash.Runtime"))])
+    # Cross-check direct first-party edges from the supplied source itself.
+    # The kernel graph above, not a text scan, remains the import authority.
+    for module, imports in report["stableImportGraph"].items():
+        if not matches("Zcash", module):
+            continue
+        path = (root / "lean").joinpath(*module.split(".")).with_suffix(".lean")
+        source_imports = re.findall(r"(?m)^[ \t]*(?:(?:public|meta|private)[ \t]+)*import[ \t]+(Zcash(?:\.\w+)*)\b",
+                                    path.read_text())
+        require(set(source_imports) == {name for name in imports if matches("Zcash", name)},
+                f"stable source imports differ from elaborated dependencies: {module}")
     for key, module in (("probeImportGraph", PROBE), ("shieldedProbeImportGraph", SHIELDED_PROBE),
                         ("transparentProbeImportGraph", TRANSPARENT_PROBE)):
         graph(key, (module,), [((module,), tuple(x for x in FORBIDDEN_IMPORTS if x != "Zcash.Runtime"))])

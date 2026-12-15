@@ -1231,6 +1231,12 @@ H108 V5 coinbase interval to the component at H108 and a hypothetical H482
 cut. The latter is a field-only comparison, not a replay of its authorization
 at H482. Both use a supplied zero starting balance, not a claim about the
 H481 ledger. The native adapter is **not** a ZIP 219 oracle.
+The same complete H108 block, containing only its original V5 coinbase, is
+also supplied to the raw probe with a separate synthetic parent and a cutoff
+at H600. Immediately below the cut it reaches the first SHA request. At and
+after the cut pure and staged preparation refuse NU8 before hashing; the
+staged publication path retains the parent. This tests early dispatch, not
+whether the old block could extend that supplied parent.
 `zip219-evidence.json` retains the comparisons, mutation
 witnesses and preservation controls; `zip219-integrity.json` records elaborated
 premises, definition bodies, kernel dependencies and axioms. A coupled
@@ -1288,6 +1294,50 @@ byte for byte. The result checks retained observations, not execution history
 attestation, fresh compilation, database replay, the projected-worker gate,
 or NU8 acceptance. Original binaries and toolchains are identified but not
 shipped; a new run requires rebuilding and provisioning native dependencies.
+
+### Reconciled Script and experimental delivery
+
+This selection contains exactly two **current** capsules: `script-vm.tar.gz`
+from the [Script gate](script-execution.md) and `components.tar.gz` from
+the complete component export above. Use one reconciled checkout. Resolve
+the downstream manifest (`cd examples/downstream && lake env lean --version`)
+**before** either acquisition. Keep the generated `lake-manifest.json`
+in both source inventories. Select the same revision, measured source closure
+and reviewed contract for both. The revision is an external selection, not
+inferred from a filename or attested by a receipt.
+
+Use the independently selected `tools/` directory, Python 3.11+ and the actual
+pinned Zebra tree (`python3 -B tools/zpoon.py vendor zebra`). The two manifest
+pins below are the digests printed by the individual exporters. Keep the
+distribution private; it includes original paths and executable bytes.
+
+```sh
+deliver() {
+  python3 -I -B "$READER/script_delivery.py" "$ARCHIVE" --vendor "$ZEBRA" \
+    --revision "$REVISION" --source-sha256 "$SOURCE" --contract-digest "$REVIEWED" "$@"
+}
+deliver export "$CAPSULES" --script-manifest-sha256 "$SCRIPT" \
+  --components-manifest-sha256 "$COMPONENTS" > distribution.json
+shasum -a 256 distribution.json
+```
+
+Send the descriptor digest and source selection independently. After transfer,
+use the same function with the received archive and the trusted reader:
+
+```sh
+deliver verify distribution.json --descriptor-sha256 "$DESCRIPTOR" > verified.json
+```
+
+The internal `delivery.json` inventories the two compressed files, excluding
+itself. The detached descriptor binds its hash, the final archive size and hash,
+and that exact inventory. Both operations unpack to fresh directories and run
+the Script reader and the component reader with `--require-all`, not a binary
+from either campaign. This checks retained observations, including the original
+source, raw responses and mutation results. It does not re-execute validation.
+Prior distributions (including the larger transparent handoff below) are
+references only: neither their members nor a separate Linux or full bounded
+pass belong to this selection. To challenge the final archive, run
+`python3 -B tests/script_delivery_controls.py "$ARCHIVE" distribution.json "$ZEBRA" -v`.
 
 ### Final private transparent delivery
 

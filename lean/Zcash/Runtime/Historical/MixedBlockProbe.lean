@@ -1,6 +1,7 @@
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.NoteTree
+import Zcash.Runtime.Historical.ScriptProbe
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.SignatureDigest.Blake2b
@@ -261,6 +262,12 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .headerCommitment => plain ("header", "combined-commitment")
   | .combinedReceipt => plain ("complete", "combined-receipt")
   | .sigopsProvider => plain ("operational", "sigops_provider")
+  | .scriptExecution (.script tx input reason) =>
+      { attributed tx ("script", "evaluation") with
+        detail := some (Json.mkObj [("input", toJson input), ("failure", .str (reprStr reason))]) }
+  | .scriptExecution .context => plain ("source", "script-context")
+  | .scriptExecution error =>
+      { plain ("provider", "script-transcript") with detail := some (.str (reprStr error)) }
   | .ironwoodRecovery error =>
       { plain ("provider", "ironwood-recovery") with detail := some (toJson (reprStr error)) }
   | .completion .receipt => plain ("provider", "receipt-association")
@@ -404,12 +411,38 @@ private def installedAmountWitness (scope : MixedBlockValidation.Prepared) : Jso
 private def finish (backend : History.Backend) (noteBackend : NoteTree.Backend)
     (rounds noteRounds : IO.Ref (Array Json))
     (blake : List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
-    (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt) :
+    (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt)
+    (challenge : Option String := none) (scriptReport : Option (IO.Ref Json) := none) :
     Transport MixedBlockValidation.Accepted := do
   let historyCall := fun call request => ExceptT.mk (Except.ok <$> backend.exchange rounds call request)
-  let noteCall := fun request => ExceptT.mk (Except.ok <$> noteBackend.exchange (some noteRounds) request)
+  let capture ← scriptReport.mapM fun report => do
+    let notes ← IO.mkRef ([] : List (NoteTreeStaged.Request × NoteTreeStaged.Reply))
+    pure (report, notes)
+  let noteCall := fun request => ExceptT.mk do
+    let response ← noteBackend.exchange (some noteRounds) request
+    if let some (_, notes) := capture then
+      if let .ok [reply] := response then
+        notes.modify ((request, reply) :: ·)
+    pure (.ok response)
   let noteJob ← (← noteBackend.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
-  let result ← MixedBlockValidation.finishM blake historyCall noteCall job noteJob scope receipts
+  let run ← ExceptT.mk do
+    try
+      return .ok (← ScriptTrace.capture noteBackend.path job scope.commitments.projection scope.prepared receipts)
+    catch e =>
+      let kind := if e.toString.contains "script-backend resource:" then "resource" else "provider"
+      return .error (plain (kind, "script-exchange"))
+  let checked ← match challenge with
+    | none => pure run.receipts
+    | some name => liftM (ScriptTrace.challenge name run.receipts)
+  let result ← MixedBlockValidation.finishM (run.exchange blake) historyCall noteCall job noteJob scope checked
+  if let some (report, notes) := capture then
+    let observed ← (notes.get : IO (List (NoteTreeStaged.Request × NoteTreeStaged.Reply)))
+    let observation ← ScriptProbe.observe scope job run checked challenge result observed.reverse snapshotJson
+    (report.set observation : IO Unit)
+  match result with
+  | .ok _ | .error (.scriptExecution (.script ..)) =>
+    unless ← run.exhausted do throw (plain ("provider", "script-surplus"))
+  | _ => pure ()
   if let .error (.historyTransport error) := result then
     backend.retireRejectedStream error
   result.mapError (fun error =>
@@ -917,7 +950,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let some line ← ioResult (← reader.readFrame) | return ()
     let frame ← ioResult (Json.parse line)
     let object ← ioResult (frame.getObj?)
-    unless object.size == 3 do throw (IO.userError "invalid raw history frame fields")
+    let challenge := if mode == "--script-history" then (frame.getObjValAs? String "challenge").toOption else none
+    unless object.size == (if challenge.isSome then 4 else 3) do
+      throw (IO.userError "invalid raw history frame fields")
     let request ← ioResult (frame.getObjVal? "request")
     let source ← ioResult ((decode request).mapError fun (_, code) => code)
     let received ← ioResult (frame.getObjValAs? Nat "receivedAt")
@@ -936,8 +971,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let rounds ← IO.mkRef #[]
     let noteRounds ← IO.mkRef #[]
     let preparation ← (sessionPrepare sha blake trace before received source).run
+    let scriptReport ← if mode == "--script-history" then some <$> IO.mkRef Json.null else pure none
     let result ← match preparation with
-      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts).run
+      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport).run
       | .error refusal => pure (.error refusal)
     state := MixedBlockValidation.publishState before result
     let fields := [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
@@ -946,19 +982,25 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
+    let fields ← match scriptReport with
+      | some report => pure (("scriptCheck", ← report.get) :: fields)
+      | none => pure fields
     let verdict ← match result with
       | .ok accepted => do
         pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
+          (if mode == "--script-history" then [("scriptTrace", ScriptTrace.traceJson accepted.receipts)] else []) ++
           (if ironwood then [("ironwoodRecovered", .arr (accepted.completion.ironwoodRecovered.toArray.map
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if ironwood then [("detail", refusal.detail.getD .null)] else [])
+          (if ironwood then [("detail", refusal.detail.getD .null)]
+           else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
+           else [])
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--sapling-history|--ironwood-history) INITIALIZE --note-tree NATIVE]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--ironwood-history) INITIALIZE --note-tree NATIVE]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -970,7 +1012,7 @@ def run (args : List String) : IO UInt32 := do
       match options with
       | [mode, genesis, "--note-tree", notePath] =>
           unless mode == "--checked-history" || mode == "--sigops-history" || mode == "--sapling-history" ||
-              mode == "--ironwood-history" do
+              mode == "--ironwood-history" || mode == "--script-history" do
             return ← usage
           let notes ← NoteTree.Backend.create notePath
           try

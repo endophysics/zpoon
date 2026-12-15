@@ -119,6 +119,7 @@ import Zcash.Pools.Transparent.Proofs
 import Zcash.Pools.Transparent.Script.Proofs
 import Zcash.Validation.Historical.SigopsProofs
 import Zcash.Chain.Historical.SigopsProofs
+import Zcash.Chain.Historical.ScriptExecutionProofs
 import Zcash.Validation.Offline.Proofs
 import Zcash.Chain.Historical.LedgerProofs
 import Zcash.Chain.Historical.PoolCompositionProofs

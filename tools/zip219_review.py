@@ -149,6 +149,7 @@ def preservation_commands(root, origin, corpus, lake, python):
         'preservation-domain': [lake, 'env', 'lean', 'Tests/HistoricalSourceDomain.lean'],
         'preservation-shielded': [lake, 'env', 'lean', 'Tests/WireV7Shielded.lean'],
         'preservation-raw': [str(root / guards.RAW)],
+        guards.OLD_FORMAT: [str(root / guards.RAW), 'old-format'],
         'preservation-mutant-build': [lake, 'env', '/usr/bin/env', overlay, 'lean', f'--root={origin / "mutant"}',
                                       '-o', str(mutant.with_suffix('.olean')), str(mutant)],
         'preservation-bypass': [lake, 'env', '/usr/bin/env', overlay, 'lean', str(origin / guards.DRIVER)],
@@ -215,8 +216,9 @@ def check_launches(receipt, report, manifest, ctx):
     dispatch = launch('zip219-reference', [str(root / gate.PROBE)], cwd=root / 'lean',
                       timeout=60, stdin='zip219-requests.jsonl')
     group([report['dispatch']], [dispatch], 'reference')
+    inputs = {'historical-deposit': 'historical-deposit.jsonl', guards.OLD_FORMAT: guards.OLD_INPUT}
     preservation = [launch(label, command, timeout=600 if label == 'preservation-native' else 120,
-                           stdin='historical-deposit.jsonl' if label == 'historical-deposit' else None)
+                           stdin=inputs.get(label))
                     for label, command in preservation_commands(root, origin, corpus, lake, python).items()]
     group(saved['commands'], preservation, 'preservation')
 

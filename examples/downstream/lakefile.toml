@@ -1,5 +1,5 @@
 name = "consensusDownstream"
-defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Blake2b256", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "NoteTrees", "SaplingInputs", "SaplingBalance", "IronwoodRecovery", "ScriptSigops"]
+defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Blake2b256", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "NoteTrees", "SaplingInputs", "SaplingBalance", "IronwoodRecovery", "ScriptSigops", "ScriptExecution"]
 
 [[require]]
 name = "zcashLean"
@@ -95,3 +95,10 @@ name = "IronwoodRecovery"
 
 [[lean_lib]]
 name = "ScriptSigops"
+
+[[lean_lib]]
+name = "ScriptExecution"
+
+[[lean_exe]]
+name = "script_execution_examples"
+root = "ScriptExecutionExamples"

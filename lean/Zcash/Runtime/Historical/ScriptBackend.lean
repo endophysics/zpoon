@@ -1,0 +1,224 @@
+import Zcash.Runtime.Historical.Frames
+import Zcash.Runtime.LegacyIdentity.Sha256
+import Zcash.Runtime.SignatureDigest.Blake2b
+import Zcash.Pools.Transparent.Script.VM.Types
+
+namespace Zcash.Runtime.Historical.ScriptBackend
+
+open Lean
+open Zcash.Runtime.LegacyIdentity (encodeHex decodeHex)
+open Zcash.Pools.Transparent.Script
+open Zcash.Primitives.Blake2b256
+
+private def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
+private def maxFrame : Nat := 40 * 1024 * 1024
+private def maxBatch : Nat := 1024
+private structure Session where
+  child : IO.Process.Child childConfig
+  replies : Frames.Reader
+
+structure Backend where private mk ::
+  path : String
+  session : IO.Ref (Option Session)
+
+def Backend.create (path : String) : IO Backend := do
+  pure ⟨path, ← IO.mkRef none⟩
+
+def Backend.stop (backend : Backend) : IO Unit := do
+  if let some session ← backend.session.swap none then
+    if (← session.child.tryWait).isNone then
+      session.child.kill
+      let _ ← session.child.wait
+      pure ()
+
+private def openSession (backend : Backend) : IO Session := do
+  if let some session ← backend.session.get then return session
+  let child ← IO.Process.spawn {
+    toStdioConfig := childConfig, cmd := backend.path, args := #["--script-primitive-lines"] }
+  let session := ⟨child, ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) (maxFrame - 1)⟩
+  backend.session.set (some session)
+  return session
+
+private def phaseName : VM.Phase → String
+  | .unlock => "unlock" | .lock => "lock" | .redeem => "redeem"
+private def algorithmName : VM.Algorithm → String
+  | .ripemd160 => "ripemd160" | .sha1 => "sha1" | .sha256 => "sha256"
+  | .hash160 => "hash160" | .hash256 => "hash256"
+private def siteFields (s : VM.Site) : List (String × Json) :=
+  [("phase", .str (phaseName s.phase)), ("program", .str (encodeHex s.program)),
+   ("pc", toJson s.pc), ("opcode", toJson s.opcode), ("ordinal", toJson s.ordinal)]
+private def candidateFields (c : VM.Candidate) : List (String × Json) :=
+  siteFields c.site ++ [("signatureIndex", toJson c.signatureIndex),
+    ("keyIndex", toJson c.keyIndex), ("operand", .str (encodeHex c.operand)),
+    ("key", .str (encodeHex c.key))]
+
+/-- The complete, occurrence-local event, including the pending result. -/
+def eventJson : VM.Event → Json
+  | .attempt c => Json.mkObj (("kind", .str "attempt") :: candidateFields c)
+  | .hash s a input output => Json.mkObj (("kind", .str "hash") :: siteFields s ++
+      [("algorithm", .str (algorithmName a)), ("input", .str (encodeHex input)),
+       ("output", .str (encodeHex output))])
+  | .verify t digest result => Json.mkObj (("kind", .str "verify") :: candidateFields t.candidate ++
+      [("der", .str (encodeHex t.der)), ("tag", toJson t.tag.toNat),
+       ("digest", .str (encodeHex digest)), ("result", toJson result)])
+
+private def blakeJson (r : Batch.Request) : Json := Json.mkObj [
+  ("kind", .str "blake"),
+  ("identity", Json.mkObj [("job", toJson r.job), ("occurrence", toJson r.occurrence),
+    ("stage", .str (Zcash.Runtime.SignatureDigest.stageName r.stage)), ("index", toJson r.index),
+    ("signingRequest", toJson r.signingRequest), ("version", toJson r.version)]),
+  ("personalization", .str (encodeHex r.personalization.val)), ("input", .str (encodeHex r.input))]
+
+-- Preserve duplicate-key detection, including escaped duplicate names, before
+-- JSON objects become maps. Context is arbitrary JSON, bounded in depth.
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+private def token (c : Char) : Parser Unit := pchar c *> ws
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+private def jsonString : Parser String := pchar '"' *> Json.Parser.str <* ws
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+private def wireValue (nested : Option (Parser Json)) : Parser Json := do
+  match ← peek! with
+  | '"' => return .str (← jsonString)
+  | 'n' => skipString "null" *> ws *> pure .null
+  | 't' => skipString "true" *> ws *> pure (.bool true)
+  | 'f' => skipString "false" *> ws *> pure (.bool false)
+  | c =>
+    if c == '-' || ('0' ≤ c && c ≤ '9') then return .num (← Json.Parser.num <* ws)
+    else match nested with
+    | none => fail "unexpected value"
+    | some read =>
+      if c == '[' then
+        token '['
+        if (← peek!) == ']' then token ']' *> pure (.arr #[]) else
+          let first ← read
+          let rows ← manyCore (token ',' *> read) #[first]
+          token ']'
+          return .arr rows
+      else if c == '{' then
+        token '{'
+        if (← peek!) == '}' then token '}' *> pure (.obj ∅) else
+          let field := do
+            let key ← jsonString
+            token ':'
+            pure (key, ← read)
+          let first ← field
+          let fields ← many (token ',' *> field)
+          token '}'
+          let mut kvs := (∅ : Std.TreeMap.Raw String Json).insert first.1 first.2
+          for (key, value) in fields do
+            if kvs.contains key then fail "duplicate key"
+            kvs := kvs.insert key value
+          return .obj kvs
+      else fail "unexpected value"
+open Std.Internal.Parsec.String in
+private def wireJson : Nat → Parser Json
+  | 0 => wireValue none
+  | n + 1 => wireValue (some (wireJson n))
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+private def parseRows (line : String) : Except String (Array Json) :=
+  Parser.run (ws *> wireJson 32 <* eof) line >>= Json.getArr?
+
+private def failure (kind detail : String) : IO α :=
+  throw (IO.userError s!"script-backend {kind}: {detail}")
+
+private def exchange (backend : Backend) (requests : Array Json) : IO (Array Json) := do
+  if requests.isEmpty then return #[]
+  if requests.size > maxBatch then failure "resource" "batch limit"
+  let line := (Json.arr requests).compress ++ "\n"
+  -- Leave space for the echoed requests and all result envelopes.
+  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+  try
+    let session ← try openSession backend catch e => failure "transport" s!"{e}"
+    let frame ← try
+      session.child.stdin.putStr line
+      session.child.stdin.flush
+      session.replies.readFrame
+    catch e => failure "transport" s!"{e}"
+    let body ← match frame with
+      | .error e => failure "protocol" e
+      | .ok none =>
+        if (← session.child.tryWait) == some 2 then
+          failure "provider" "worker refused request"
+        else
+          failure "transport" "worker closed stdout"
+      | .ok (some body) => pure body
+    let rows ← match parseRows body with
+      | .error e => failure "protocol" e
+      | .ok rows => pure rows
+    if rows.size != requests.size then failure "protocol" "cardinality"
+    let mut results := #[]
+    for i in [:requests.size] do
+      let row := rows[i]!
+      let object ← match row.getObj? with
+        | .error _ => failure "protocol" "reply object"
+        | .ok o => pure o
+      if object.size != 2 then failure "protocol" "reply fields"
+      let echo ← match row.getObjVal? "request" with
+        | .error _ => failure "protocol" "missing echo"
+        | .ok v => pure v
+      if echo != requests[i]! then failure "protocol" "request association"
+      let result ← match row.getObjVal? "result" with
+        | .error _ => failure "protocol" "missing result"
+        | .ok v => pure v
+      results := results.push result
+    return results
+  catch e =>
+    try backend.stop catch _ => pure ()
+    throw e
+
+private def resultBytes (value : Json) (width : Nat) : IO ByteArray := do
+  let text ← match value.getStr? with
+    | .error _ => failure "protocol" "digest type"
+    | .ok s => pure s
+  if text.utf8ByteSize != 2 * width || !text.toList.all (fun c =>
+      ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')) then
+    failure "protocol" "digest encoding"
+  match decodeHex value with
+  | .ok bytes => return bytes
+  | .error _ => failure "protocol" "digest encoding"
+
+/-- Ordered typed BLAKE2b requests are sent in one worker frame. -/
+def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
+  try
+    if batch.length > maxBatch then failure "resource" "batch limit"
+    if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
+    if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
+        r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (· != 6)) then
+      failure "resource" "BLAKE coordinate limit"
+    if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
+      failure "resource" "BLAKE frame limit"
+    let rows ← exchange backend (batch.map blakeJson).toArray
+    let mut replies := []
+    for (request, result) in batch.zip rows.toList do
+      let digest ← resultBytes result 32
+      replies := ⟨request, digest⟩ :: replies
+    return replies.reverse
+  catch e =>
+    try backend.stop catch _ => pure ()
+    throw e
+
+/-- A single pending hash or signature check; transport errors never become false. -/
+def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
+  try
+    match event with
+    | .attempt _ => failure "protocol" "attempt is not a primitive request"
+    | .hash _ _ input output =>
+      if !output.isEmpty then failure "protocol" "hash output must be empty"
+      if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
+    | .verify _ digest result =>
+      if digest.size != 32 || result then failure "protocol" "invalid verify request"
+    let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
+    let rows ← exchange backend #[request]
+    let result := rows[0]!
+    match event with
+    | .attempt _ => failure "protocol" "attempt"
+    | .hash s a input _ => return .hash s a input (← resultBytes result a.width)
+    | .verify trial digest _ =>
+      match result with
+      | .bool b => return .verify trial digest b
+      | _ => failure "protocol" "verify result type"
+  catch e =>
+    try backend.stop catch _ => pure ()
+    throw e
+
+end Zcash.Runtime.Historical.ScriptBackend

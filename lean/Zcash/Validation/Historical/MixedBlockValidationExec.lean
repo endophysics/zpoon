@@ -6,6 +6,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.NoteTreeValidation
 import Zcash.Validation.Historical.SigopsExec
+import Zcash.Validation.Historical.ScriptExecutionExec
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.IronwoodRecoveryExec
 import Zcash.Commitments.HistoryAuthorization.Exec
@@ -35,6 +36,7 @@ inductive Error where
   | headerCommitment
   | combinedReceipt
   | sigopsProvider
+  | scriptExecution (error : ScriptExecution.Error)
   | completion (error : RejectReason)
   | history (error : CheckedHistory.Error)
   | historyTransport (error : HistoryStaged.Error)
@@ -143,6 +145,7 @@ def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Si
   let checked ← checkHeader blake scope
   let notes ← planNotes scope receipts
   let _ ← (SaplingAuthorization.check blake scope.commitments.projection receipts).mapError .saplingInputs
+  let _ ← (ScriptExecution.check blake scope.commitments.projection scope.prepared receipts).mapError .scriptExecution
   let completed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
     (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
   let parent ← planHistory checked notes completed
@@ -184,6 +187,8 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
     let notes ← ExceptT.mk (pure (planNotes scope receipts))
     let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$>
       SaplingAuthorization.checkM exchange job scope.commitments.projection receipts)
+    let _ ← ExceptT.mk ((·.mapError Error.scriptExecution) <$>
+      ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
     let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
       NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
     let completed ← ExceptT.mk (pure (built.mapError Error.noteTree))

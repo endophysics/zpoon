@@ -29,6 +29,8 @@ SOURCES = (PROFILE, SOURCE, TEST, DOMAIN, 'lean/Tests/HistoricalNu8RawProbe.lean
            'tools/v7_shielded_qualification.py', 'tools/zip219_preservation.py', 'tools/native_session_review.py')
 MUTANT = 'mutant/Zcash/Validation/Historical/MixedBlockValidationExec.lean'
 DRIVER = 'guard-bypass.lean'
+OLD_FORMAT = 'preservation-old-format'
+OLD_INPUT = 'historical-block.hex'
 
 
 def _overlay(root, output):
@@ -115,6 +117,24 @@ def _deposit(corpus, rows):
     return requests, expected
 
 
+def _raw_cases(output, requests):
+    raw = list(raw_cases(output / 'preservation-raw.stdout.log'))
+    require(len(raw) == len(RAW_CASES) + 1 and set(raw) == set(RAW_CASES) | {'draft-registries'},
+            'raw capability observations missing or substituted')
+    source = requests[0]['transactions'][0]['bytes']
+    require((output / OLD_INPUT).read_bytes() == (source + '\n').encode(), 'foreign historical cutoff block')
+    below = dict(stage='decode', kind='provider', code='unexpected-sha', stateUnchanged=True,
+                 shaCalls=1, blakeCalls=0, providerCalls=1)
+    staged = dict(stage='prepare', kind='capability', code='nu8', stateUnchanged=True,
+                  shaCalls=0, blakeCalls=0, providerCalls=0)
+    expected = [dict(id=f'old-format-{height+1}', below=below, parentHeight=height,
+                     pure='unsupportedNu8', staged=staged) for height in (599, 600)]
+    require(not (output / f'{OLD_FORMAT}.stderr.log').read_bytes() and
+            compare([json.loads(s) for s in _lines(output / f'{OLD_FORMAT}.stdout.log')], expected),
+            'old-format capability refusal or provider work differs')
+    return raw + [row['id'] for row in expected]
+
+
 def _check(root, output, report):
     root, output = root.resolve(), output.resolve()
     require(report.get('scope') == 'pure-staged-raw and native historical continuation; not NU8 consensus',
@@ -154,6 +174,7 @@ def _check(root, output, report):
         ('preservation-domain', [lake_command, 'env', 'lean', 'Tests/HistoricalSourceDomain.lean']),
         ('preservation-shielded', [lake_command, 'env', 'lean', 'Tests/WireV7Shielded.lean']),
         ('preservation-raw', [binary['path']]),
+        (OLD_FORMAT, [binary['path'], 'old-format']),
         ('preservation-mutant-build', [lake_command, 'env', '/usr/bin/env', f'LEAN_PATH={lean_path}',
                                        'lean', f'--root={output / "mutant"}', '-o', str(olean), str(mutant)]),
         ('preservation-bypass', [lake_command, 'env', '/usr/bin/env', f'LEAN_PATH={lean_path}',
@@ -169,6 +190,8 @@ def _check(root, output, report):
                 and record.get('timedOut') is False
                 and record.get('timeoutSeconds') == (600 if label == 'preservation-native' else 120),
                 f'{label}: command identity or execution changed')
+        if label == OLD_FORMAT:
+            require(record.get('stdin') == identity(output / OLD_INPUT), 'changed historical cutoff input')
         for stream in ('stdout', 'stderr'):
             path = output / f'{label}.{stream}.log'
             require(record.get(stream) == identity(path), f'{label}: {stream} changed')
@@ -195,9 +218,7 @@ def verify_observations(output, report, corpus, rows, binary_sha256):
             and compare(report['deposit'], expected), 'missing or substituted historical deposit')
     shielded = _lines(output / 'preservation-shielded.stdout.log')
     require(len(shielded) == len(GUARDS) and set(shielded) == GUARDS, 'shielded guards missing or substituted')
-    raw = list(raw_cases(output / 'preservation-raw.stdout.log'))
-    require(len(raw) == len(RAW_CASES) + 1 and set(raw) == set(RAW_CASES) | {'draft-registries'},
-            'raw capability observations missing or substituted')
+    raw = _raw_cases(output, requests)
     bypass = _lines(output / 'preservation-bypass.stdout.log')
     require(bypass == ['bypass-v5-dispatched', 'bypass-v6-dispatched'], 'guard bypass was not behaviorally detected')
     native_report = output / 'native/native-controls.json'
@@ -231,6 +252,7 @@ def run(root, output, lake, cases, artifacts, corpus):
     requests, _ = _deposit(corpus, rows)
     deposit_file = output / 'historical-deposit.jsonl'
     deposit_file.write_text(''.join(json.dumps(req) + '\n' for req in requests))
+    (output / OLD_INPUT).write_text(requests[0]['transactions'][0]['bytes'] + '\n')
     mutant = output / MUTANT
     mutant.parent.mkdir(parents=True)
     _overlay(root, output)
@@ -249,6 +271,7 @@ def run(root, output, lake, cases, artifacts, corpus):
         ('preservation-domain', [str(lake), 'env', 'lean', 'Tests/HistoricalSourceDomain.lean']),
         ('preservation-shielded', [str(lake), 'env', 'lean', 'Tests/WireV7Shielded.lean']),
         ('preservation-raw', [binary['path']]),
+        (OLD_FORMAT, [binary['path'], 'old-format']),
         ('preservation-mutant-build', [str(lake), 'env', '/usr/bin/env', f'LEAN_PATH={lean_path}',
                                        'lean', f'--root={output / "mutant"}', '-o', str(olean), str(mutant)]),
         ('preservation-bypass', [str(lake), 'env', '/usr/bin/env', f'LEAN_PATH={lean_path}',
@@ -258,6 +281,7 @@ def run(root, output, lake, cases, artifacts, corpus):
                                  '--corpus', str(corpus), '--output', str(output / 'native')]),
     ]:
         run_process(root / 'lean', output, label, argv, cases,
+                    stdin=output / OLD_INPUT if label == OLD_FORMAT else None,
                     timeout=600 if label == 'preservation-native' else 120)
     records = cases[start:]
     native_files = [output / 'native/native-controls.json', output / 'native/configured-nu8-null.json',
@@ -273,7 +297,7 @@ def run(root, output, lake, cases, artifacts, corpus):
               'rawProbe': binary, 'sources': sources, 'mutantSource': mutant_id,
               'mutantOlean': identity(olean), 'driver': identity(driver), 'commands': records,
               'shieldedGuards': _lines(output / 'preservation-shielded.stdout.log'),
-              'rawCases': list(raw_cases(output / 'preservation-raw.stdout.log')),
+              'rawCases': _raw_cases(output, requests),
               'bypass': _lines(output / 'preservation-bypass.stdout.log')}
     _check(root, output, report)
     artifacts.extend([lake_id, binary, native_binary, python, *sources, mutant_id, identity(driver), identity(olean),

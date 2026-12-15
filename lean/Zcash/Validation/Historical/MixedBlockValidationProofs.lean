@@ -6,6 +6,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Validation.Historical.NoteTreeValidationProofs
 import Zcash.Validation.Historical.SaplingCheckProofs
+import Zcash.Validation.Historical.ScriptStagedProofs
 import Zcash.Commitments.HistoryAuthorization.Proofs
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
@@ -139,7 +140,11 @@ theorem finish_success_plans (blake : Zcash.Primitives.Blake2b256.Interpretation
         cases gate : SaplingAuthorization.check blake scope.commitments.projection receipts with
         | error e => simp [finish, header, notePlan, gate] at accepted
         | ok u => cases u; rfl
-      simp only [finish, sapling, Except.mapError, Except.bind, bind] at accepted
+      have script : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts = .ok () := by
+        cases gate : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts with
+        | error e => simp [finish, header, notePlan, sapling, gate] at accepted
+        | ok u => cases u; rfl
+      simp only [finish, sapling, script, Except.mapError, Except.bind, bind] at accepted
       cases built : Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
           (NoteTreeValidation.plan notes.inputs notes.native) with
       | error error => simp [finish, header, notePlan, built] at accepted
@@ -181,6 +186,16 @@ theorem finish_sapling {blake sinsemilla scope receipts result}
   rw [same, returned]
   cases gate : SaplingAuthorization.check blake scope.commitments.projection receipts with
   | error e => simp [finish, header, notes, gate] at accepted
+  | ok u => cases u; rfl
+
+theorem finish_scripts {blake sinsemilla scope receipts result}
+    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    ScriptExecution.check blake result.commitments.projection result.prepared result.receipts = .ok () := by
+  obtain ⟨_, _, _, header, same, returned, notes, _⟩ := finish_success_plans blake scope receipts result accepted
+  have sapling := finish_sapling accepted
+  simp only [Accepted.commitments, Accepted.prepared, same, returned] at sapling ⊢
+  cases gate : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts with
+  | error e => simp [finish, header, notes, sapling, gate] at accepted
   | ok u => cases u; rfl
 
 theorem finish_success_steps (blake : Zcash.Primitives.Blake2b256.Interpretation) (scope : Prepared)
@@ -578,6 +593,14 @@ theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpreta
         | ok u => cases u; rfl
       have sapling := SaplingAuthorization.checkM_sound blake exchange truth job _ receipts passed
       rw [passed] at accepted
+      have executed : ScriptExecution.checkM (m := Id) exchange job scope.commitments.projection
+          scope.prepared receipts = .ok () := by
+        cases gate : ScriptExecution.checkM (m := Id) exchange job scope.commitments.projection
+            scope.prepared receipts with
+        | error e => simp [header, notesEq, gate] at accepted
+        | ok u => cases u; rfl
+      have script := ScriptExecution.checkM_sound blake exchange truth job _ _ _ executed
+      rw [executed] at accepted
       cases noteRun : NoteTreeStaged.run (m := Id) noteExchange (noteContext noteJob scope)
           (NoteTreeValidation.plan notes.inputs notes.native) with
       | error error => simp [header, notesEq, noteRun] at accepted
@@ -603,7 +626,7 @@ theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpreta
                   have staged : (Except.ok ⟨checked, receipts, completion, after⟩ : Except Error Accepted) = .ok result := by
                     simp [header, notesEq, noteRun, historyEq, parentRun, nextRun] at accepted
                     first | exact accepted | exact congrArg Except.ok accepted
-                  simpa [finish, header, notesEq, sapling, noteEval, historyEq, parentEval, nextEval] using staged
+                  simpa [finish, header, notesEq, sapling, script, noteEval, historyEq, parentEval, nextEval] using staged
 
 /-- The two checked stages used by the compiled probe establish the
 whole-source and actual-parent validation relation, with the same residual

@@ -223,6 +223,7 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
             ('preservation-native', 'command', ['/bin/true']),
             ('preservation-native', 'timeoutSeconds', 120),
             ('preservation-raw', 'exitCode', False),
+            ('preservation-old-format', 'stdin', None),
             ('zip219_runner_controls', 'command', ['/bin/true']),
             ('zip219_reference_controls', 'stderr', None),
             ('zip219_reference_controls', 'script', {}),
@@ -243,6 +244,22 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
                                 stage[field] = value
                             if label in ('zip219-reference', 'zip219-build') and field == 'command':
                                 stage['cwd'] = '/unrelated'
+
+    def test_old_format_cutoff(self):
+        for name, before, after, reason in (
+            ('historical-block.hex', b'04', b'00', 'foreign historical cutoff block'),
+            ('preservation-old-format.stdout.log', b'"providerCalls":0', b'"providerCalls":1',
+             'old-format capability refusal'),
+            ('preservation-old-format.stdout.log', b'unsupportedNu8', b'truncated',
+             'old-format capability refusal'),
+            ('preservation-old-format.stderr.log', b'', b'unexpected pure digest',
+             'old-format capability refusal'),
+        ):
+            with self.subTest(name=name, before=before):
+                path = self.root / 'evidence' / name
+                original = path.read_bytes()
+                self.assertIn(before, original)
+                self.check_resealed('evidence/' + name, original.replace(before, after, 1), reason)
 
     def test_contract_and_control_transcripts(self):
         runner = (self.root / 'evidence/zip219_runner_controls.stderr.log').read_text()

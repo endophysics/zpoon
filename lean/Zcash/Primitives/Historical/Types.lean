@@ -5,6 +5,7 @@ import Zcash.Upgrades.Historical
 import Zcash.Commitments.Historical
 import Zcash.Transaction.Historical
 import Zcash.Pools.Orchard.Recovery.Types
+import Zcash.Pools.Transparent.Script.VM.Types
 
 namespace Zcash.Primitives.Historical
 
@@ -137,6 +138,16 @@ structure SaplingBatch where
   validated : Bool
   deriving DecidableEq, BEq
 
+/-- Produced by the interactive Script worker, not by the whole-transaction
+native verdict. The job includes the entire ordered resolution and raw source
+identity; each inner transcript has its own input ordinal. -/
+structure ScriptTranscript where
+  job : Job
+  version : Nat
+  branch : Nat
+  inputs : List (Nat × List Zcash.Pools.Transparent.Script.VM.Event)
+  deriving DecidableEq, BEq
+
 /-- Per-operation native response data. It is intentionally separate from
 aggregate completion and worker state. -/
 structure Receipt where
@@ -163,6 +174,7 @@ structure Receipt where
   ironwoodFrontier : Option ByteArray := none
   saplingAuthorization : Option SaplingBatch := none
   ironwoodRecovery : List Zcash.Pools.Orchard.Recovery.Trace := []
+  scriptExecution : Option ScriptTranscript := none
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical

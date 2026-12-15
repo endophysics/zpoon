@@ -3,13 +3,14 @@ import Tests.NU8Source
 import Zcash.Runtime.Historical.MixedBlockProbe
 
 open Lean
+open Zcash.Validation.Historical
 open Tests.HistoricalSourceDomain (nu8Parent)
 open Zcash.Runtime.Historical.MixedBlockProbe (observeRawPreparation)
 
-private def frame (job : Nat) : String :=
+private def frame (job : Nat) (source : String := "00") : String :=
   (Json.mkObj [("id", toJson s!"raw-{job}"), ("job", toJson job),
-    ("sourceHex", toJson "00"), ("start", toJson (0 : Nat)),
-    ("limit", toJson (1 : Nat)), ("parentHistoryRoot", .null)]).compress
+    ("sourceHex", toJson source), ("start", toJson (0 : Nat)),
+    ("limit", toJson (source.length / 2)), ("parentHistoryRoot", .null)]).compress
 
 private def runCase (id : String) (height : Nat) : IO Unit := do
   let parent := { nu8Parent with height := height }
@@ -28,7 +29,34 @@ private def runCase (id : String) (height : Nat) : IO Unit := do
     ("parentHeight", toJson height), ("candidateHeight", toJson (height + 1)),
     ("cutoffHeight", toJson (600 : Nat)), ("observations", toJson [first, second])]).compress
 
-def main : IO Unit := do
+-- Any pure digest demand is also observable: the consumer requires empty stderr.
+private def unexpectedDigest (input : ByteArray) : Zcash.Primitives.Sha256.Digest :=
+  dbgTrace s!"unexpected pure digest of {input.size} bytes" fun _ =>
+    ⟨⟨Array.replicate 32 0⟩, by decide⟩
+
+private def oldFormat : IO Unit := do
+  let input ← IO.getStdin
+  let source := (← input.getLine).trimAscii.toString
+  let bytes ← IO.ofExcept (Zcash.Runtime.LegacyIdentity.decodeHex (toJson source))
+  let cursor : Zcash.Encoding.Fields.Cursor := ⟨bytes, 0, bytes.size⟩
+  let .ok plan := MixedBlockProjection.planExact cursor
+    | throw (IO.userError "incomplete historical block")
+  let [.v5 _ _] := plan.transactions
+    | throw (IO.userError "expected the historical V5 coinbase alone")
+  -- Same complete bytes reach the first digest request immediately below the cut.
+  let below ← observeRawPreparation { nu8Parent with height := 598 } (frame 1 source)
+  for height in [599, 600] do
+    let parent := { nu8Parent with height := height }
+    let .error (.prepare (.unsupported .nu8)) :=
+        MixedBlockValidation.prepare unexpectedDigest (fun _ => unexpectedDigest) parent cursor 0
+      | throw (IO.userError "pure route did not refuse NU8")
+    let staged ← observeRawPreparation parent (frame (height - 597) source)
+    IO.println (Json.mkObj [("id", toJson s!"old-format-{height+1}"), ("below", below),
+      ("parentHeight", toJson height), ("pure", toJson "unsupportedNu8"), ("staged", staged)]).compress
+
+def main (args : List String) : IO Unit := do
+  if args == ["old-format"] then return ← oldFormat
+  unless args.isEmpty do throw (IO.userError "unexpected arguments")
   runCase "raw-below-malformed" 598
   runCase "raw-at-malformed" 599
   runCase "raw-after-malformed" 600
