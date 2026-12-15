@@ -74,10 +74,11 @@ theorem transfer_events :
 not caller-supplied append summaries. This theorem checks ownership and value
 installation, not the native tree algorithms or hidden-note values. -/
 theorem exact_block_pool_installation
-    (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (before : State)
+    (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (before : State)
     (raw : ByteArray) (receivedAt : Nat) (receipts : Prepared → List Receipt)
     (result : MixedBlockValidation.Accepted) (parent : AcceptedHistory before)
-    (accepted : MixedBlockValidation.validateExact sha hash sinsemilla before ⟨raw, 0, raw.size⟩ receivedAt receipts =
+    (accepted : MixedBlockValidation.validateExact sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ receivedAt receipts =
       .ok result) :
     PoolStateEffects.SourceInstalledPoolEffects result.prepared result.receipts result.after ∧
     result.after.orchard.valueBalance = before.orchard.valueBalance + result.prepared.orchardDelta ∧
@@ -95,10 +96,11 @@ theorem exact_block_pool_installation
 /-- An exact accepted route supplies `source.accepted`, whose installed-slice
 premise yields the active-empty Orchard frame for the actual prepared block. -/
 theorem exact_block_orchard_active_empty_frame
-    (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (before : State)
+    (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (before : State)
     (raw : ByteArray) (receivedAt : Nat) (receipts : Prepared → List Receipt)
     (result : MixedBlockValidation.Accepted) (parent : AcceptedHistory before)
-    (accepted : MixedBlockValidation.validateExact sha hash sinsemilla before ⟨raw, 0, raw.size⟩ receivedAt receipts =
+    (accepted : MixedBlockValidation.validateExact sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ receivedAt receipts =
       .ok result)
     (active : result.prepared.era.hasOrchard = true)
     (absent : ∀ transaction ∈ result.commitments.projection.block.transactions, transaction.orchard = none) :

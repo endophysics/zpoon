@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export and reconsume sealed script-vm observations without executing archived code."""
+"""Export and reconsume sealed Script or Sapling tree observations without executing archived code."""
 import argparse
 import hashlib
 import json
@@ -15,6 +15,18 @@ from source_identity import vendor_content
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'script-vm-capsule.json'
 SCHEMA = 'zpoon.script-vm.capsule.v1'
+FORMATS = {'script-vm': (MANIFEST, SCHEMA),
+           'sapling-tree-component': ('sapling-tree-capsule.json', 'zpoon.sapling-tree.capsule.v1')}
+
+
+def reader(name):
+    if name == 'sapling-tree-component':
+        import sapling_tree_qualification as gate
+    else:
+        require(name == 'script-vm', 'unknown evidence gate')
+        import script_vm_qualification as gate
+    return gate
+
 SCOPE = 'retained observations only; no archived command or executable is run'
 SUFFIXES = {'.c', '.cxx', '.cpp', '.h', '.hpp', '.rs', '.lock', '.toml', '.lean', '.py', '.sh', '.json', '.nix', '.md'}
 SKIP = {'.git', '.lake', 'target', '__pycache__', '.cargo-home'}
@@ -97,7 +109,8 @@ def vendor_pin(root, vendor):
 def trusted_reader(roles, gate):
     """Only independently installed Python modules identical to the sealed source may check it."""
     trusted = Path(__file__).resolve().parent
-    require(Path(gate.__file__).resolve() == trusted / 'script_vm_qualification.py', 'untrusted gate reader')
+    module = {'script-vm': 'script_vm_qualification.py', 'sapling-tree-component': 'sapling_tree_qualification.py'}
+    require(Path(gate.__file__).resolve() == trusted / module[gate.GATE], 'untrusted gate reader')
     scripts = {path.name: path for path in trusted.glob('*.py')}
     sealed = {role.removeprefix('source/tools/') for role in roles
               if role.startswith('source/tools/') and '/' not in role.removeprefix('source/tools/')
@@ -107,26 +120,28 @@ def trusted_reader(roles, gate):
         require(content(path) == roles['source/tools/' + name], 'reader differs from sealed source: ' + name)
 
 
-def receipt_check(receipt):
+def receipt_check(receipt, name='script-vm'):
     require(type(receipt.get('schemaVersion')) is int and receipt['schemaVersion'] == 1 and
-            receipt.get('gate') == 'script-vm' and receipt.get('status') == 'passed' and
-            receipt.get('failure') is None, 'invalid script-vm receipt')
+            receipt.get('gate') == name and receipt.get('status') == 'passed' and
+            receipt.get('failure') is None, f'invalid {name} receipt')
     families, cases = receipt['families'], receipt['cases']
     require(isinstance(families, dict) and families and all(isinstance(k, str) and type(v) is int and v > 0
             for k, v in families.items()) and type(receipt['executions']) is int and
             receipt['executions'] == sum(families.values()) and isinstance(cases, list) and cases,
-            'invalid script-vm accounting')
+            f'invalid {name} accounting')
     return cases, families
 
 
-def export(output, archive, root=ROOT):
+def export(output, archive, root=ROOT, *, name='script-vm'):
+    filename, schema = FORMATS[name]
+    selected = name
     root, output = root.resolve(strict=True), output.resolve(strict=True)
     archive = archive.resolve()
     require(root != output and not output.is_relative_to(root / 'tools'), 'invalid output directory')
     require(not archive.is_relative_to(root) and not archive.is_relative_to(output),
             'archive must not modify the source or sealed output')
     receipt = transport.load(output / 'receipt.json')
-    cases, families = receipt_check(receipt)
+    cases, families = receipt_check(receipt, selected)
     pin = vendor_pin(root, root / 'vendor/zebra')
     rows, sources = inventory(root, pin['contentSha256'])
     closure = canonical_hash(rows)
@@ -182,26 +197,28 @@ def export(output, archive, root=ROOT):
         require(path.as_posix() not in originals or originals[path.as_posix()] == role, 'conflicting original identity')
         originals[path.as_posix()] = role
     # Check before sealing, using the exact same maintained reader as detached use.
-    import script_vm_qualification as gate
+    gate = reader(selected)
     trusted_reader(roles, gate)
     gate.check_evidence(output, cases, families, resolve=lambda path: absolute(str(path)))
-    manifest = {'schema': SCHEMA, 'gate': 'script-vm', 'scope': SCOPE, 'evidenceClass': 'retained observations',
+    manifest = {'schema': schema, 'gate': selected, 'scope': SCOPE, 'evidenceClass': 'retained observations',
                 'sourceSha256': closure, 'sourceInventory': rows, 'externalVendor': pin, 'contractDigest': contract,
                 'origin': {'source': str(root), 'output': str(output)}, 'roles': roles, 'originalPaths': originals,
                 'receipt': 'output/receipt.json', 'dependencies': 'output/dependencies.json'}
     data = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
-    return transport.pack(archive, files, MANIFEST, data)
+    return transport.pack(archive, files, filename, data)
 
 
-def verify(issued, expected, vendor):
+def verify(issued, expected, vendor, *, name='script-vm'):
+    filename, schema = FORMATS[name]
+    selected = name
     issued = issued.resolve(strict=True)
-    transport.regular(issued / MANIFEST)
-    require(transport.digest(issued / MANIFEST) == expected, 'bad manifest digest')
-    manifest = transport.load(issued / MANIFEST)
-    require(manifest['schema'] == SCHEMA and manifest['gate'] == 'script-vm' and manifest['scope'] == SCOPE and
+    transport.regular(issued / filename)
+    require(transport.digest(issued / filename) == expected, 'bad manifest digest')
+    manifest = transport.load(issued / filename)
+    require(manifest['schema'] == schema and manifest['gate'] == selected and manifest['scope'] == SCOPE and
             manifest['evidenceClass'] == 'retained observations', 'unknown capsule scope')
     roles = manifest['roles']
-    require(isinstance(roles, dict) and transport.archive_files(issued) == {MANIFEST, *roles}, 'capsule member mismatch')
+    require(isinstance(roles, dict) and transport.archive_files(issued) == {filename, *roles}, 'capsule member mismatch')
     for role, expected_content in roles.items():
         path = issued / transport.relative(role)
         require(content(path) == expected_content, 'bad dependency: ' + role)
@@ -239,7 +256,7 @@ def verify(issued, expected, vendor):
         require(name in originals, 'unmapped original path: ' + name)
         return issued / transport.relative(originals[name])
     receipt = transport.load(issued / manifest['receipt'])
-    cases, families = receipt_check(receipt)
+    cases, families = receipt_check(receipt, selected)
     deps = transport.load(issued / manifest['dependencies'])
     contract = integrity.read_contract(issued / 'source/requirements/current-contract.json')['digest']
     require(deps['sourceSha256'] == manifest['sourceSha256'] and
@@ -250,10 +267,10 @@ def verify(issued, expected, vendor):
     for item in all_items:
         require(content(resolve(item['path'])) == identity(item), 'foreign original identity')
     # This import resolves in the independently selected reader, never in the archive.
-    import script_vm_qualification as gate
+    gate = reader(selected)
     trusted_reader(roles, gate)
     gate.check_evidence(issued / 'output', cases, families, resolve=resolve)
-    return {'gate': 'script-vm', 'evidenceClass': manifest['evidenceClass'], 'scope': SCOPE,
+    return {'gate': selected, 'evidenceClass': manifest['evidenceClass'], 'scope': SCOPE,
             'sourceSha256': manifest['sourceSha256'], 'contractDigest': contract, 'families': families,
             'executions': receipt['executions'], 'manifestSha256': expected,
             'receiptSha256': roles[manifest['receipt']]['sha256']}
@@ -261,6 +278,7 @@ def verify(issued, expected, vendor):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--gate', choices=FORMATS, default='script-vm')
     commands = parser.add_subparsers(dest='operation', required=True)
     make = commands.add_parser('export')
     make.add_argument('output', type=Path)
@@ -275,11 +293,11 @@ def main():
     check.add_argument('--vendor', type=Path, required=True)
     args = parser.parse_args()
     if args.operation == 'export':
-        print(export(args.output, args.archive))
+        print(export(args.output, args.archive, name=args.gate))
     elif args.operation == 'unpack':
-        transport.unpack(args.archive, args.destination, MANIFEST, args.manifest_sha256)
+        transport.unpack(args.archive, args.destination, FORMATS[args.gate][0], args.manifest_sha256)
     else:
-        print(json.dumps(verify(args.issued_root, args.manifest_sha256, args.vendor), sort_keys=True))
+        print(json.dumps(verify(args.issued_root, args.manifest_sha256, args.vendor, name=args.gate), sort_keys=True))
 
 
 if __name__ == '__main__':

@@ -14,10 +14,10 @@ completion. Its transaction and Action ordinals are checked against the
 original transaction's prepared event, while the parent sequence is an
 explicit proof witness for the selected pool alone. -/
 theorem installedOccurrence {sha : Sha256.Interpretation} {blake : Blake2b256.Interpretation}
-    {sinsemilla : Sinsemilla} {before : State} {raw : ByteArray} {receivedAt : Nat}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {before : State} {raw : ByteArray} {receivedAt : Nat}
     {scope : MixedBlockValidation.Prepared} {result : Accepted} {receipts : List Receipt}
     (prepared : prepare sha blake before ⟨raw, 0, raw.size⟩ receivedAt = .ok scope)
-    (accepted : finish blake sinsemilla scope receipts = .ok result) (reachable : AcceptedHistory before)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) (reachable : AcceptedHistory before)
     (pool : Pool) (active : NoteTreeValidation.Pool.active pool scope.prepared = true)
     (earlier : List Node)
     (parent : TreeRepresents sinsemilla earlier (NoteTreeValidation.Pool.parent pool scope.prepared.before).current)
@@ -45,11 +45,11 @@ theorem installedOccurrence {sha : Sha256.Interpretation} {blake : Blake2b256.In
 /-- Join the verified instance and the installed node at the same original
 site from a successful step. Neither case needs Action witness extraction. -/
 theorem installedVerifiedAction {sha : Sha256.Interpretation} {blake : Blake2b256.Interpretation}
-    {sinsemilla : Sinsemilla} {before : State} {raw : ByteArray} {receivedAt : Nat}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {before : State} {raw : ByteArray} {receivedAt : Nat}
     {scope : MixedBlockValidation.Prepared} {result : Accepted} {receipts : List Receipt}
     {group decoder algorithms source plan} {action : ActionAuthorization.ActionUse}
     (prepared : prepare sha blake before ⟨raw, 0, raw.size⟩ receivedAt = .ok scope)
-    (installed : finish blake sinsemilla scope receipts = .ok result)
+    (installed : finish blake sinsemilla pedersen scope receipts = .ok result)
     (verified : ActionAuthorization.AcceptedUse group decoder blake algorithms source scope.prepared
       scope.commitments.projection raw receipts plan)
     (active : NoteTreeValidation.Pool.active source.pool.notePool scope.prepared = true)
@@ -72,9 +72,9 @@ theorem installedVerifiedAction {sha : Sha256.Interpretation} {blake : Blake2b25
 
 /-- At a joint active step the two different parent representations extend
 independently. The MMR consumer names the same completion's root inputs. -/
-theorem bothPools {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+theorem bothPools {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : MixedBlockValidation.Prepared} {result : Accepted} {receipts : List Receipt}
-    (accepted : finish blake sinsemilla scope receipts = .ok result)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result)
     (orchardActive : scope.prepared.era.hasOrchard = true) (ironwoodActive : scope.prepared.era.hasIronwood = true)
     (oldOrchard oldIronwood : List Node)
     (orchard : TreeRepresents sinsemilla oldOrchard scope.prepared.before.orchard.current)

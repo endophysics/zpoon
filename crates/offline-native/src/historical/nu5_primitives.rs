@@ -1830,14 +1830,14 @@ fn write_sprout_frontier(frontier: &Frontier<zebra_chain::sprout::tree::Node, 29
     })
 }
 
-fn parse_sapling_frontier(bytes: &str) -> Result<Frontier<sapling_crypto::Node, 32>, String> {
+pub(super) fn parse_sapling_frontier(bytes: &str) -> Result<Frontier<sapling_crypto::Node, 32>, String> {
     parse_cdata_frontier(&decode_hex(bytes, "saplingFrontier", 4096)?, 32, |raw| {
         Option::<sapling_crypto::Node>::from(sapling_crypto::Node::from_bytes(raw))
             .ok_or_else(|| "Sapling frontier contains a noncanonical node".to_owned())
     })
 }
 
-fn write_sapling_frontier(frontier: &Frontier<sapling_crypto::Node, 32>) -> Result<Vec<u8>, String> {
+pub(super) fn write_sapling_frontier(frontier: &Frontier<sapling_crypto::Node, 32>) -> Result<Vec<u8>, String> {
     write_cdata_frontier(frontier, |node| Ok(node.to_bytes()))
 }
 

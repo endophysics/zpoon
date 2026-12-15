@@ -11,9 +11,9 @@ open Zcash.Types Zcash.Primitives Zcash.Primitives.Historical
 open NoteTreeOccurrences (Pool Occurrence fromOriginal)
 open NoteTreeValidation (TreeRepresents)
 
-private theorem finish_installs_compared {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+private theorem finish_installs_compared {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : Prepared} {receipts : List Receipt} {result : Accepted}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     acceptPrepared scope.prepared result.completion = .ok result.after := by
   obtain ⟨_, _, _, read, _, finalized⟩ := finish_success_steps blake scope receipts result accepted
   obtain ⟨_, compared, installed⟩ := CheckedHistory.finalize_success_completion finalized
@@ -23,9 +23,9 @@ private theorem finish_installs_compared {blake : Blake2b256.Interpretation} {si
 /-- Both pool instances use their own checked parent, ordered raw stream,
 compared cache, and installed slice. Receipt truth for either native
 whole-tree append (or the native MMR append) is not a premise. -/
-theorem finish_preserves_noteTree {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+theorem finish_preserves_noteTree {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : Prepared} {receipts : List Receipt} {result : Accepted} (pool : Pool)
-    (accepted : finish blake sinsemilla scope receipts = .ok result)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result)
     (active : NoteTreeValidation.Pool.active pool scope.prepared = true)
     (parent : TreeRepresents sinsemilla earlier (NoteTreeValidation.Pool.parent pool scope.prepared.before).current) :
     SourceTreeExtension sinsemilla pool scope.commitments.projection
@@ -67,9 +67,9 @@ theorem finish_preserves_noteTree {blake : Blake2b256.Interpretation} {sinsemill
 
 /-- The selected MMR candidate leaf came from that completion. The previous
 root/header commitment is checked by the existing retained-parent consumer. -/
-theorem finish_noteTree_history {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+theorem finish_noteTree_history {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : Prepared} {receipts : List Receipt} {result : Accepted}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     SourceHeaderCommitment scope.prepared result.completion.sapling.root result.completion.blockCommitment ∧
     ∃ selected candidate,
       CheckedHistory.selectWindows scope.prepared = .ok selected ∧
@@ -93,9 +93,9 @@ theorem finish_noteTree_history {blake : Blake2b256.Interpretation} {sinsemilla 
 
 /-- Every field committed by the selected leaf is read from the installed
 state in that format, including both modern roots in a v3 leaf. -/
-theorem finish_leaf_matches_installed {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+theorem finish_leaf_matches_installed {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : Prepared} {receipts : List Receipt} {result : Accepted}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     ∃ selection candidate,
       CheckedHistory.selectWindows scope.prepared = .ok selection ∧
       CheckedHistory.candidateLeaf scope.prepared result.completion selection.next = .ok candidate ∧
@@ -112,14 +112,14 @@ theorem finish_leaf_matches_installed {blake : Blake2b256.Interpretation} {sinse
   exact source window leaf selected found
 
 /-- The native verification and other-pool meanings still apply to the exact
-accepted schedule. The three compared append operations only need coverage
+accepted schedule. The four compared append operations only need coverage
 and shape; their mathematical meaning is supplied by the checked builds. -/
-theorem finish_nonTreeNativeMeanings {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla}
+theorem finish_nonTreeNativeMeanings {blake : Blake2b256.Interpretation} {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     {scope : Prepared} {receipts : List Receipt} {result : Accepted}
-    (accepted : finish blake sinsemilla scope receipts = .ok result)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result)
     (primitives : HistoricalPrimitives) (raw : ByteArray)
     (native : ∀ job receipt, (job, receipt) ∈ scope.prepared.jobs.zip receipts →
-      job.kind ≠ .historyAppend → job.kind ≠ .orchardAppend → job.kind ≠ .ironwoodAppend →
+      job.kind ≠ .historyAppend → job.kind ≠ .orchardAppend → job.kind ≠ .ironwoodAppend → job.kind ≠ .saplingAppend →
       SourceNativeJob primitives
         (nextNativeContext raw scope.prepared.before scope.prepared.block scope.prepared.era) job receipt) :
     NoteTreeValidation.ExactNonTreeNativeMeanings primitives

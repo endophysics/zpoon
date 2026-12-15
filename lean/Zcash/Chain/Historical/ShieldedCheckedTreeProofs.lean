@@ -15,11 +15,11 @@ steps. The staged constructor retains the same resource and truth domains as
 inductive FixedNoteStep (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
     (sinsemilla : Sinsemilla) (before : State) (raw : ByteArray) (receivedAt : Nat)
     (result : MixedBlockValidation.Accepted) : Prop where
-  | pure {scope : MixedBlockValidation.Prepared} {receipts : List Receipt} :
+  | pure {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {scope : MixedBlockValidation.Prepared} {receipts : List Receipt} :
       MixedBlockValidation.prepare sha hash before ⟨raw, 0, raw.size⟩ receivedAt = .ok scope →
-      MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result →
+      MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result →
       FixedNoteStep sha hash sinsemilla before raw receivedAt result
-  | staged {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
+  | staged {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
       {plan : MixedBlockProjection.Plan}
       (shaExchange : List Sha256.Batch.Request → List Sha256.Batch.Reply)
       (blakeExchange : List Request → List Reply)
@@ -29,13 +29,15 @@ inductive FixedNoteStep (sha : Sha256.Interpretation) (hash : Blake2b256.Interpr
       (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
         Truthful hash [request] replies)
       (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
-      (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange) (job noteJob : Nat) :
+      (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+      (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+      (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange) (job noteJob : Nat) :
       MixedBlockProjection.planExact ⟨raw, 0, raw.size⟩ = .ok plan →
       MixedBlockCommitments.checkCount plan.view.transactions.length = .ok () →
       MixedBlockCommitments.Staged.ResourceBound plan →
       MixedBlockValidation.prepareExactM (m := Id) shaExchange blakeExchange job before
         ⟨raw, 0, raw.size⟩ receivedAt = .ok scope →
-      MixedBlockValidation.finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob
+      MixedBlockValidation.finishM (m := Id) blakeExchange historyExchange noteExchange saplingExchange job noteJob
         scope receipts = .ok result →
       FixedNoteStep sha hash sinsemilla before raw receivedAt result
 
@@ -44,22 +46,22 @@ theorem FixedNoteStep.observation {sha hash sinsemilla before raw receivedAt res
     MixedStepObservation sha hash before raw receivedAt result := by
   cases step with
   | pure prepared finished => exact .pure prepared finished
-  | staged se be st bt he ht ne nt job nj planned count bound prepared finished =>
-      exact .staged se be st bt he ht ne nt job nj planned count bound prepared finished
+  | staged se be st bt he ht ne nt pe pt job nj planned count bound prepared finished =>
+      exact .staged se be st bt he ht ne nt pe pt job nj planned count bound prepared finished
 
 theorem FixedNoteStep.completion {sha hash sinsemilla before raw receivedAt result}
     (step : FixedNoteStep sha hash sinsemilla before raw receivedAt result) :
-    ∃ (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
+    ∃ (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
       MixedBlockValidation.PreparedSource sha hash before ⟨raw, 0, raw.size⟩ receivedAt scope ∧
-      MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result := by
-  obtain ⟨scope, receipts, finished⟩ : ∃ (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
-      MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result := by
+      MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
+  obtain ⟨pedersen, scope, receipts, finished⟩ : ∃ (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
+      MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
     cases step with
-    | pure _ finished => exact ⟨_, _, finished⟩
-    | staged _ be _ bt he ht ne nt job nj _ _ _ _ finished =>
-        exact ⟨_, _, MixedBlockValidation.finishM_success_truthful hash be bt he ht ne nt job nj _ _ result finished⟩
+    | pure _ finished => exact ⟨_, _, _, finished⟩
+    | staged _ be _ bt he ht ne nt pe pt job nj _ _ _ _ finished =>
+        exact ⟨_, _, _, MixedBlockValidation.finishM_success_truthful hash be bt he ht ne nt pe pt job nj _ _ result finished⟩
   have binding := (MixedBlockValidation.finish_success_steps hash scope receipts result finished).2.1
-  exact ⟨scope, receipts, by simpa only [binding] using step.observation.source.1.1, finished⟩
+  exact ⟨pedersen, scope, receipts, by simpa only [binding] using step.observation.source.1.1, finished⟩
 
 /-- The block list and state are exactly those of the ordinary mixed history. -/
 inductive FixedNoteHistory (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
@@ -125,7 +127,7 @@ theorem FixedNoteHistory.checkedTrees {sha hash sinsemilla blocks state}
   | @step blocks before raw receivedAt result history observed ih =>
       intro pool
       obtain ⟨leaves, encoded, parent⟩ := ih pool
-      obtain ⟨scope, receipts, source, finished⟩ := observed.completion
+      obtain ⟨_, scope, receipts, source, finished⟩ := observed.completion
       have scopeEq := (MixedBlockValidation.finish_success_steps hash scope receipts result finished).2.1
       have parentEq : scope.prepared.before = before := source.binding.1
       have projectionEq : scope.commitments.projection = result.commitments.projection := by
@@ -404,7 +406,7 @@ theorem FixedNoteStep.installedLeaf {sha hash sinsemilla before raw receivedAt r
         Zcash.Commitments.History.SourceLeaf window.epoch.format
           (CheckedHistory.sourceLeafFields window.epoch.format (result.prepared.before.height + 1)
             result.prepared.block (PoolRoots.ofState result.after)) leaf := by
-  obtain ⟨scope, receipts, _, finished⟩ := observed.completion
+  obtain ⟨_, scope, receipts, _, finished⟩ := observed.completion
   have scopeEq := (MixedBlockValidation.finish_success_steps hash scope receipts result finished).2.1
   have preparedEq : scope.prepared = result.prepared := by
     simp only [MixedBlockValidation.Accepted.prepared, scopeEq]

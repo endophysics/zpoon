@@ -19,7 +19,7 @@ use std::{
 };
 
 use ff::PrimeField;
-use incrementalmerkletree::frontier::Frontier;
+use incrementalmerkletree::{frontier::Frontier, Hashable, Level};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use sinsemilla::HashDomain;
@@ -28,7 +28,7 @@ use zebra_chain::orchard::tree::{
     legacy::LegacyFrontier, Node, NoteCommitmentTree, NoteCommitmentUpdate,
 };
 
-use super::{nu5_primitives::orchard_frontier_bytes, write_frame};
+use super::{nu5_primitives::{orchard_frontier_bytes, parse_sapling_frontier, write_sapling_frontier}, write_frame};
 
 const DOMAIN: &str = "z.cash:Orchard-MerkleCRH";
 const MAX_BATCH: usize = 16;
@@ -38,6 +38,8 @@ const MAX_LEAVES: usize = 1024;
 // Optional tag, u64 position, leaf, right-leaf tag, one-byte vector
 // length, and at most 32 siblings (including the optional right leaf).
 const MAX_FRONTIER_BYTES: usize = 1 + 8 + 32 + 1 + 1 + 32 * 32;
+// Two option-tagged leaves, one CompactSize byte, and 31 tagged parents.
+const MAX_SAPLING_FRONTIER_BYTES: usize = 2 * 33 + 1 + 31 * 33;
 
 type NoteFrontier = Frontier<Node, 32>;
 
@@ -72,35 +74,87 @@ pub(super) fn run_lines(arguments: &[OsString]) -> Result<(), String> {
     if !arguments.is_empty() {
         return Err("--note-tree-lines takes no additional arguments".into());
     }
+    let hash = HashDomain::new(DOMAIN);
+    serve_compression("note-tree", |line| compress_batch(&hash, line))
+}
+
+pub(super) fn run_sapling_lines(arguments: &[OsString]) -> Result<(), String> {
+    if !arguments.is_empty() {
+        return Err("--sapling-tree-lines takes no additional arguments".into());
+    }
+    serve_compression("sapling-tree", compress_sapling_batch)
+}
+
+fn serve_compression(
+    label: &str,
+    compress: impl for<'a> Fn(&'a [u8]) -> Result<Vec<CompressionReply<'a>>, String>,
+) -> Result<(), String> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut line = Vec::new();
-    let hash = HashDomain::new(DOMAIN);
     loop {
         line.clear();
-        let len = (&mut input)
-            .take((MAX_LINE_BYTES + 1) as u64)
+        let len = (&mut input).take((MAX_LINE_BYTES + 1) as u64)
             .read_until(b'\n', &mut line)
-            .map_err(|error| format!("reading note-tree request frame: {error}"))?;
-        if len == 0 {
-            return Ok(());
-        }
+            .map_err(|error| format!("reading {label} request frame: {error}"))?;
+        if len == 0 { return Ok(()); }
         if len > MAX_LINE_BYTES || line.last() != Some(&b'\n') {
-            return Err("note-tree framing refusal: oversized or unterminated line".into());
+            return Err(format!("{label} framing refusal: oversized or unterminated line"));
         }
-        let reply = compress_batch(&hash, &line)
-            .map_err(|error| format!("note-tree request refusal: {error}"))?;
+        let reply = compress(&line).map_err(|error| format!("{label} request refusal: {error}"))?;
         write_frame(&mut output, reply)?;
     }
 }
 
-fn compress_batch<'a>(hash: &HashDomain, line: &'a [u8]) -> Result<Vec<CompressionReply<'a>>, String> {
+fn requests(line: &[u8]) -> Result<Vec<&RawValue>, String> {
     let requests: Vec<&RawValue> = serde_json::from_slice(line)
         .map_err(|error| format!("invalid request array: {error}"))?;
     if !(1..=MAX_BATCH).contains(&requests.len()) {
         return Err(format!("expected 1..={MAX_BATCH} compression requests"));
     }
-    requests.into_iter().enumerate().map(|(index, request)| {
+    Ok(requests)
+}
+
+fn compress_sapling_batch(line: &[u8]) -> Result<Vec<CompressionReply<'_>>, String> {
+    requests(line)?.into_iter().enumerate().map(|(index, request)| {
+        let (level, left, right) = checked_sapling_message(request)
+            .map_err(|error| format!("request {index}: {error}"))?;
+        let node = sapling_crypto::Node::combine(Level::from(level), &left, &right);
+        Ok(CompressionReply { request, result: Some(hex::encode(node.to_bytes())) })
+    }).collect()
+}
+
+fn checked_sapling_message(raw: &RawValue) -> Result<(u8, sapling_crypto::Node, sapling_crypto::Node), String> {
+    let request: CompressionRequest = parse_object(raw.get().as_bytes())?;
+    for (field, text) in [("candidate", &request.candidate), ("parent", &request.parent),
+        ("rawSha256", &request.raw_sha256)] {
+        decode_fixed::<32>(field, text)?;
+    }
+    if request.pool != "sapling" || request.domain != "Zcash_PH" {
+        return Err("unexpected Sapling pool or domain".into());
+    }
+    if !matches!(request.phase.as_str(), "empty" | "parent" | "append" | "next")
+        || (request.phase == "empty" && request.position != 0) || request.level >= 32 {
+        return Err("invalid Sapling phase, position or level".into());
+    }
+    let decode = |field, text: &str| -> Result<sapling_crypto::Node, String> {
+        Option::from(sapling_crypto::Node::from_bytes(decode_fixed::<32>(field, text)?))
+            .ok_or_else(|| format!("{field}: noncanonical Sapling node"))
+    };
+    let left = decode("left", &request.left)?;
+    let right = decode("right", &request.right)?;
+    let message = decode_fixed::<65>("message", &request.message)?;
+    if message[64] & 0xf0 != 0
+        || (0..6).any(|i| bit(&message, i) != bit(&[request.level], i))
+        || (0..255).any(|i| bit(&message, 6 + i) != bit(&left.to_bytes(), i))
+        || (0..255).any(|i| bit(&message, 261 + i) != bit(&right.to_bytes(), i)) {
+        return Err("message does not encode the supplied Sapling level and ordered children".into());
+    }
+    Ok((request.level, left, right))
+}
+
+fn compress_batch<'a>(hash: &HashDomain, line: &'a [u8]) -> Result<Vec<CompressionReply<'a>>, String> {
+    requests(line)?.into_iter().enumerate().map(|(index, request)| {
         let message = checked_message(request)
             .map_err(|error| format!("request {index}: {error}"))?;
         Ok(CompressionReply { request, result: compress(hash, &message).map(hex::encode) })
@@ -206,6 +260,62 @@ pub(super) fn run_observation(arguments: &[OsString]) -> Result<(), String> {
     let request = parse_object(&input)
         .map_err(|error| format!("malformed note-tree observation: {error}"))?;
     write_frame(&mut io::stdout().lock(), observe(request)?)
+}
+
+pub(super) fn run_sapling_observation(arguments: &[OsString]) -> Result<(), String> {
+    if !arguments.is_empty() { return Err("--observe-sapling-tree takes no additional arguments".into()); }
+    let mut input = Vec::new();
+    io::stdin().lock().take((MAX_OBSERVATION_BYTES + 1) as u64)
+        .read_to_end(&mut input).map_err(|e| e.to_string())?;
+    if input.len() > MAX_OBSERVATION_BYTES { return Err("Sapling observation exceeds input bound".into()); }
+    let request: ObservationRequest = parse_object(&input)?;
+    write_frame(&mut io::stdout().lock(), observe_sapling(request)?)
+}
+
+fn observe_sapling(request: ObservationRequest) -> Result<Observation, String> {
+    if request.leaves.len() > MAX_LEAVES { return Err("Sapling observation exceeds leaf bound".into()); }
+    let mut frontier = match request.parent_frontier {
+        None => Frontier::empty(),
+        Some(text) => {
+            if text.is_empty() || text.len() > 2 * MAX_SAPLING_FRONTIER_BYTES || !is_lower_hex(&text) {
+                return Err("malformed parentFrontier".into());
+            }
+            parse_sapling_frontier(&text)?
+        }
+    };
+    let mut zebra: Option<zebra_chain::sapling::tree::NoteCommitmentTree> = if request.compare_tree {
+        use zebra_chain::sapling::tree::legacy::LegacyFrontier;
+        Some(serde_json::from_value(json!({
+            "inner": LegacyFrontier::from(frontier.clone()), "cached_root": null
+        })).map_err(|e| format!("constructing Zebra Sapling comparison tree: {e}"))?)
+    } else { None };
+    for (index, text) in request.leaves.into_iter().enumerate() {
+        let bytes = decode_fixed::<32>("leaf", &text)?;
+        let leaf = Option::from(sapling_crypto::note::ExtractedNoteCommitment::from_bytes(&bytes))
+            .ok_or_else(|| format!("malformed leaf {index}: noncanonical Sapling node"))?;
+        let appended = frontier.append(sapling_crypto::Node::from_cmu(&leaf));
+        if let Some(tree) = zebra.as_mut() {
+            if tree.append(leaf).is_ok() != appended { return Err("Zebra Sapling append mismatch".into()); }
+        }
+        if !appended { return Err(format!("Sapling capacity refusal at leaf {index}")); }
+    }
+    let count = frontier.tree_size();
+    let position = frontier.value().map(|tip| u64::from(tip.position()));
+    let mut root = frontier.root().to_bytes();
+    let bytes = write_sapling_frontier(&frontier)?;
+    if let Some(tree) = zebra {
+        let zebra_root: [u8; 32] = tree.root().into();
+        if tree.count() != count || tree.position() != position || zebra_root != root {
+            return Err("Zebra Sapling observation comparison mismatch".into());
+        }
+        let legacy: zebra_chain::sapling::tree::legacy::LegacyNoteCommitmentTree = tree.into();
+        let zebra_frontier: Frontier<sapling_crypto::Node, 32> = legacy.inner.into();
+        if write_sapling_frontier(&zebra_frontier)? != bytes {
+            return Err("Zebra Sapling frontier comparison mismatch".into());
+        }
+    }
+    root.reverse();
+    Ok(Observation { count, position, root: hex::encode(root), frontier: hex::encode(bytes) })
 }
 
 fn parse_object<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, String> {
@@ -316,6 +426,74 @@ mod tests {
         assert!(compress_batch(&hash, format!("[{request}]").as_bytes()).is_err());
         let duplicate = format!("[{{\"job\":1,{}", &original[1..]) + "]";
         assert!(compress_batch(&hash, duplicate.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn sapling_message_checks_padding_order_and_discriminator() {
+        let leaf = format!("01{}", "00".repeat(31));
+        let mut message = [0u8; 65];
+        message[0] = 1 << 6;
+        message[32] = 1 << 5;
+        let mut request = json!({
+            "job": 1, "round": 0, "candidate": "19".repeat(32),
+            "parent": "fa".repeat(32), "rawSha256": "54".repeat(32),
+            "pool": "sapling", "phase": "empty", "position": 0, "level": 0,
+            "left": leaf, "right": leaf, "domain": "Zcash_PH", "message": hex::encode(message),
+        });
+        let check = |value: &serde_json::Value| {
+            let raw = serde_json::value::to_raw_value(value).unwrap();
+            checked_sapling_message(&raw).is_ok()
+        };
+        assert!(check(&request));
+        let raw = serde_json::to_string(&request).unwrap();
+        let duplicate = format!("[{{\"job\":1,{}", &raw[1..]) + "]";
+        assert!(compress_sapling_batch(duplicate.as_bytes()).is_err());
+        let frame = format!("[{raw}]");
+        let reply = compress_sapling_batch(frame.as_bytes()).unwrap();
+        assert_eq!(reply[0].request.get(), raw);
+        assert!(reply[0].result.is_some());
+        message[64] = 0x10;
+        request["message"] = json!(hex::encode(message));
+        assert!(!check(&request));
+        request["pool"] = json!("orchard");
+        assert!(!check(&request));
+    }
+
+    #[test]
+    fn sapling_reader_normalizes_redundant_absent_parent() {
+        let leaf = format!("01{}", "00".repeat(31));
+        let parent = format!("01{leaf}000100");
+        let result = observe_sapling(ObservationRequest {
+            leaves: vec![], parent_frontier: Some(parent), compare_tree: true,
+        }).unwrap();
+        assert_eq!(result.frontier, format!("01{leaf}0000"));
+        assert_eq!(result.count, 1);
+    }
+
+    #[test]
+    fn sapling_supplied_frontier_accepts_last_leaf_then_refuses_excess() {
+        let leaf = Option::<sapling_crypto::Node>::from(sapling_crypto::Node::from_bytes({
+            let mut raw = [0; 32];
+            raw[0] = 1;
+            raw
+        })).unwrap();
+        let parent = Frontier::<_, 32>::from_parts(
+            (u64::from(u32::MAX) - 1).into(), leaf, vec![leaf; 31],
+        ).unwrap();
+        let leaf_hex = hex::encode(leaf.to_bytes());
+        let initial = hex::encode(write_sapling_frontier(&parent).unwrap());
+        let full = observe_sapling(ObservationRequest {
+            leaves: vec![leaf_hex.clone()], parent_frontier: Some(initial), compare_tree: true,
+        }).unwrap();
+        assert_eq!(full.count, 1u64 << 32);
+        let empty = observe_sapling(ObservationRequest {
+            leaves: vec![], parent_frontier: Some(full.frontier.clone()), compare_tree: true,
+        }).unwrap();
+        assert_eq!(empty.frontier, full.frontier);
+        assert_eq!(empty.root, full.root);
+        assert!(observe_sapling(ObservationRequest {
+            leaves: vec![leaf_hex], parent_frontier: Some(full.frontier), compare_tree: true,
+        }).err().unwrap().contains("capacity refusal"));
     }
 
     #[test]

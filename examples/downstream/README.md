@@ -142,6 +142,15 @@ primitive truth to read two original Actions and their completion records.
 Distinct observed values imply distinct recovered notes. No whole-operation
 recovery or hidden-balance premise is required. Run `lake build IronwoodRecovery`.
 
+## Sapling tree
+
+`lake build SaplingTree` checks [the consumer](SaplingTree.lean).
+`firstInstalled` uses exact raw-block acceptance, a represented parent
+and an actual first original output. It gives that output's bytes and
+position in the represented next sequence. `emptyBase` separately needs
+the selected genesis root and frontier to agree with the interpreted empty
+tree. Neither proves full anchor or nullifier history.
+
 ## Sapling inputs
 
 `SaplingInputs.lean` starts from original V5 Spend and V6 Output indices.

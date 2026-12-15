@@ -104,8 +104,9 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
   cases policy : CheckedHistory.selectWindows scope.prepared <;>
     cases trees : NoteTreeValidation.prepare scope.prepared scope.commitments.projection <;>
     cases refusal : NoteTreeValidation.failedAppend scope.prepared receipts <;>
+    cases declined : saplingRefused scope.prepared receipts <;>
     cases folded : CheckedHistory.readCompletion scope.prepared receipts <;>
-    simp [planNotes, policy, trees, refusal, folded] at ok
+    simp [planNotes, policy, trees, refusal, declined, folded] at ok
   cases counts : Sigops.agrees scope.commitments.projection scope.prepared receipts <;>
     simp [counts] at ok
   rename_i native
@@ -118,59 +119,84 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
     cases ok
     exact ⟨rfl, rfl, rfl, rfl, recovery⟩
 
+theorem compareSapling_success {modern completed : Completion} {tree : TreeState}
+    (ok : compareSapling modern tree = .ok completed) :
+    completed = modern ∧ completed.sapling = tree := by
+  unfold compareSapling at ok
+  split at ok
+  · rename_i same
+    subst tree
+    cases Except.ok.inj ok
+    exact ⟨rfl, rfl⟩
+  · cases ok
+
 /-- Every successful raw completion supplies the very same compared note
 tree object to the MMR plan and the installed-state result. -/
 theorem finish_success_plans (blake : Zcash.Primitives.Blake2b256.Interpretation)
-    {sinsemilla : Sinsemilla} (scope : Prepared) (receipts : List Receipt) (result : Accepted)
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (scope : Prepared) (receipts : List Receipt) (result : Accepted)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     ∃ notes parent next,
       checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
       result.receipts = receipts ∧ planNotes scope receipts = .ok notes ∧
       Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
         (NoteTreeValidation.plan notes.inputs notes.native) = .ok result.completion ∧
       planHistory result.checked notes result.completion = .ok parent ∧ Plan.eval blake parent = .ok next ∧
-      Plan.eval blake next = .ok (.ok result.after) := by
+      Plan.eval blake next = .ok (.ok result.after) ∧
+      Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
+        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) = .ok result.completion.sapling := by
   cases header : checkHeader blake scope with
   | error error => simp [finish, header] at accepted
   | ok checked =>
+    obtain ⟨computed, tree⟩ : ∃ t, Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
+        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) = .ok t := by
+      cases built : Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
+        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) with
+      | error e => simp [finish, header, built] at accepted
+      | ok value => exact ⟨value, rfl⟩
     cases notePlan : planNotes scope receipts with
-    | error error => simp [finish, header, notePlan] at accepted
+    | error error => simp [finish, header, tree, notePlan] at accepted
     | ok notes =>
       have sapling : SaplingAuthorization.check blake scope.commitments.projection receipts = .ok () := by
         cases gate : SaplingAuthorization.check blake scope.commitments.projection receipts with
-        | error e => simp [finish, header, notePlan, gate] at accepted
+        | error e => simp [finish, header, tree, notePlan, gate] at accepted
         | ok u => cases u; rfl
       have script : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts = .ok () := by
         cases gate : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts with
-        | error e => simp [finish, header, notePlan, sapling, gate] at accepted
+        | error e => simp [finish, header, tree, notePlan, sapling, gate] at accepted
         | ok u => cases u; rfl
       simp only [finish, sapling, script, Except.mapError, Except.bind, bind] at accepted
       cases built : Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
           (NoteTreeValidation.plan notes.inputs notes.native) with
-      | error error => simp [finish, header, notePlan, built] at accepted
+      | error error => simp [finish, header, tree, notePlan, built] at accepted
       | ok completion =>
+        obtain ⟨completed, compared⟩ : ∃ c, compareSapling completion computed = .ok c := by
+          cases comp : compareSapling completion computed with
+          | error e => simp [header, tree, notePlan, built, comp] at accepted
+          | ok value => exact ⟨value, rfl⟩
+        obtain ⟨same, installedTree⟩ := compareSapling_success compared
+        subst completed
         cases history : planHistory checked notes completion with
-        | error error => simp [finish, header, notePlan, built, history] at accepted
+        | error error => simp [finish, header, tree, notePlan, built, compared, history] at accepted
         | ok parent =>
           cases parentEval : Plan.eval blake parent with
-          | error error => simp [finish, header, notePlan, built, history, parentEval] at accepted
+          | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval] at accepted
           | ok next =>
             cases nextEval : Plan.eval blake next with
-            | error error => simp [finish, header, notePlan, built, history, parentEval, nextEval] at accepted
+            | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
             | ok installed =>
               cases installed with
-              | error error => simp [finish, header, notePlan, built, history, parentEval, nextEval] at accepted
+              | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
               | ok after =>
                 have same : (⟨checked, receipts, completion, after⟩ : Accepted) = result := by
-                  simpa [finish, header, notePlan, built, history, parentEval, nextEval] using accepted
+                  simpa [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] using accepted
                 cases same
                 refine ⟨notes, parent, next, ?_, checkHeader_success_scope blake scope checked header,
-                  rfl, ?_, ?_, ?_, parentEval, nextEval⟩ <;> first | assumption | rfl
+                  rfl, ?_, ?_, ?_, parentEval, nextEval, installedTree.symm ▸ tree⟩ <;> first | assumption | rfl
 
 /-- The gate ran on the receipt vector and the completion actually returned,
 not a new provider snapshot or a separately constructed list. -/
-theorem finish_recovery {blake sinsemilla scope receipts result}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+theorem finish_recovery {blake sinsemilla pedersen scope receipts result}
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     IronwoodRecovery.check result.commitments.projection result.prepared result.receipts
       result.completion.ironwoodRecovered = .ok () := by
   obtain ⟨_, _, _, _, same, returned, planned, built, _⟩ :=
@@ -178,35 +204,35 @@ theorem finish_recovery {blake sinsemilla scope receipts result}
   simpa only [Accepted.commitments, Accepted.prepared, same, returned, (NoteTreeValidation.plan_success built).1]
     using (planNotes_success planned).2.2.2.2
 
-theorem finish_sapling {blake sinsemilla scope receipts result}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+theorem finish_sapling {blake sinsemilla pedersen scope receipts result}
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     SaplingAuthorization.check blake result.commitments.projection result.receipts = .ok () := by
-  obtain ⟨_, _, _, header, same, returned, notes, _⟩ := finish_success_plans blake scope receipts result accepted
+  obtain ⟨_, _, _, header, same, returned, notes, _, _, _, _, tree⟩ := finish_success_plans blake scope receipts result accepted
   change SaplingAuthorization.check blake result.checked.scope.commitments.projection result.receipts = _
   rw [same, returned]
   cases gate : SaplingAuthorization.check blake scope.commitments.projection receipts with
-  | error e => simp [finish, header, notes, gate] at accepted
+  | error e => simp [finish, header, tree, notes, gate] at accepted
   | ok u => cases u; rfl
 
-theorem finish_scripts {blake sinsemilla scope receipts result}
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+theorem finish_scripts {blake sinsemilla pedersen scope receipts result}
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     ScriptExecution.check blake result.commitments.projection result.prepared result.receipts = .ok () := by
-  obtain ⟨_, _, _, header, same, returned, notes, _⟩ := finish_success_plans blake scope receipts result accepted
+  obtain ⟨_, _, _, header, same, returned, notes, _, _, _, _, tree⟩ := finish_success_plans blake scope receipts result accepted
   have sapling := finish_sapling accepted
   simp only [Accepted.commitments, Accepted.prepared, same, returned] at sapling ⊢
   cases gate : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts with
-  | error e => simp [finish, header, notes, sapling, gate] at accepted
+  | error e => simp [finish, header, tree, notes, sapling, gate] at accepted
   | ok u => cases u; rfl
 
 theorem finish_success_steps (blake : Zcash.Primitives.Blake2b256.Interpretation) (scope : Prepared)
-    {sinsemilla : Sinsemilla} (receipts : List Receipt) (result : Accepted)
-    (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (receipts : List Receipt) (result : Accepted)
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
       result.receipts = receipts ∧
       completeReceipts scope.prepared scope.prepared.jobs receipts 0 = .ok result.completion ∧
       result.checked.combined.all (fun value => result.completion.blockCommitment == some value) = true ∧
       CheckedHistory.finalize blake scope.prepared receipts = .ok result.after := by
-  obtain ⟨notes, parent, next, header, binding, sameReceipts, planned, built, history, first, last⟩ :=
+  obtain ⟨notes, parent, next, header, binding, sameReceipts, planned, built, history, first, last, _⟩ :=
     finish_success_plans blake scope receipts result accepted
   obtain ⟨chosen, _, folded, _⟩ := planNotes_success planned
   have native := (NoteTreeValidation.plan_success built).1
@@ -231,7 +257,7 @@ theorem finish_success_source
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
     (receipts : List Receipt) (result : Accepted)
     (preparedSource : PreparedSource sha blake state cursor receivedAt scope)
-    {sinsemilla : Sinsemilla} (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
   obtain ⟨header, sameScope, sameReceipts, completed, combined, finalized⟩ :=
     finish_success_steps blake scope receipts result accepted
@@ -253,7 +279,7 @@ theorem finish_success_history
     (receipts : List Receipt) (result : Accepted) (blocks : List CheckedHistory.AcceptedOccurrence)
     (prepared : PreparedSource sha blake state cursor receivedAt scope)
     (ancestry : CheckedHistory.HistoryOf blake blocks state)
-    {sinsemilla : Sinsemilla} (accepted : finish blake sinsemilla scope receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
     CheckedHistory.HistoryOf blake (blocks ++ [
       ⟨cursor.bytes.extract cursor.position cursor.limit, result.commitments.projection.block,
         state.height + 1, CheckedHistory.PoolRoots.ofState result.after⟩]) result.after := by
@@ -499,12 +525,12 @@ theorem validateExact_success_source
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    {sinsemilla : Sinsemilla} (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (accepted : validateExact sha blake sinsemilla pedersen state cursor receivedAt receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
   cases prepared : prepare sha blake state cursor receivedAt with
   | error error => simp [validateExact, prepared] at accepted
   | ok scope =>
-      have finished : finish blake sinsemilla scope (receipts scope.prepared) = .ok result := by
+      have finished : finish blake sinsemilla pedersen scope (receipts scope.prepared) = .ok result := by
         simpa [validateExact, prepared] using accepted
       exact finish_success_source sha blake state cursor receivedAt scope (receipts scope.prepared) result
         (prepare_success_source sha blake state cursor receivedAt scope prepared) finished
@@ -516,12 +542,12 @@ theorem validateExact_success_preparation
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    {sinsemilla : Sinsemilla} (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (accepted : validateExact sha blake sinsemilla pedersen state cursor receivedAt receipts = .ok result) :
     prepareBlock state result.commitments.projection.block receivedAt = .ok result.prepared := by
   cases prepared : prepare sha blake state cursor receivedAt with
   | error error => simp [validateExact, prepared] at accepted
   | ok scope =>
-      have finished : finish blake sinsemilla scope (receipts scope.prepared) = .ok result := by
+      have finished : finish blake sinsemilla pedersen scope (receipts scope.prepared) = .ok result := by
         simpa [validateExact, prepared] using accepted
       obtain ⟨_, sameScope, _, _, _, _⟩ := finish_success_steps blake scope
         (receipts scope.prepared) result finished
@@ -535,7 +561,7 @@ theorem validateExact_success_admission
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) (result : Accepted)
-    {sinsemilla : Sinsemilla} (accepted : validateExact sha blake sinsemilla state cursor receivedAt receipts = .ok result) :
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} (accepted : validateExact sha blake sinsemilla pedersen state cursor receivedAt receipts = .ok result) :
     SourceBlockAdmission state result.commitments.projection.block receivedAt result.prepared.era
       result.prepared.feeTotal result.prepared.deferredNetChange result.prepared.totalSubsidy
       result.prepared.nextNsmValueBalance :=
@@ -565,18 +591,20 @@ theorem checkHeaderM_truthful (blake : Zcash.Primitives.Blake2b256.Interpretatio
   | parentHistory => simp [checkHeaderM, checkHeader, selected]
 
 /-- Association checks do not imply primitive truth. In addition to both
-BLAKE2b channels, use truthful Sinsemilla replies at the exact note stages. -/
+BLAKE2b channels, use truthful Sinsemilla and Pedersen replies at the exact note stages. -/
 theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ requests, Truthful blake requests (exchange requests))
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
       Truthful blake [request] replies)
-    {sinsemilla : Sinsemilla}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
     (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+    (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+    (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange)
     (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt) (result : Accepted)
-    (accepted : finishM (m := Id) exchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
-    finish blake sinsemilla scope receipts = .ok result := by
+    (accepted : finishM (m := Id) exchange historyExchange noteExchange saplingExchange job noteJob scope receipts = .ok result) :
+    finish blake sinsemilla pedersen scope receipts = .ok result := by
   have truthfulHeader := checkHeaderM_truthful blake exchange truth job scope
   have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
   simp only [finishM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
@@ -584,6 +612,18 @@ theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpreta
   cases header : checkHeader blake scope with
   | error error => simp [header] at accepted
   | ok checked =>
+    obtain ⟨computed, treeRun⟩ : ∃ t, SaplingTreeStaged.run (m := Id) saplingExchange
+        (saplingContext noteJob scope) (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) =
+          .ok (.ok t) := by
+      cases sent : SaplingTreeStaged.run (m := Id) saplingExchange (saplingContext noteJob scope)
+          (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) with
+      | error e => simp [header, sent] at accepted
+      | ok tree =>
+        cases tree with
+        | error e => simp [header, sent] at accepted
+        | ok value => exact ⟨value, rfl⟩
+    have treeEval := SaplingTreeStaged.run_sound saplingTruth (saplingContext noteJob scope) treeRun
+    rw [treeRun] at accepted
     cases notesEq : planNotes scope receipts with
     | error error => simp [header, notesEq] at accepted
     | ok notes =>
@@ -609,24 +649,31 @@ theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpreta
         cases built with
         | error error => simp [header, notesEq, noteRun] at accepted
         | ok completion =>
+          obtain ⟨completed, compared⟩ : ∃ c, compareSapling completion computed = .ok c := by
+            cases comp : compareSapling completion computed with
+            | error e => simp [header, notesEq, noteRun, comp] at accepted
+            | ok value => exact ⟨value, rfl⟩
+          have same := (compareSapling_success compared).1
+          subst completed
+          simp only [header, notesEq, noteRun, Except.mapError, compared] at accepted
           cases historyEq : planHistory checked notes completion with
-          | error error => simp [header, notesEq, noteRun, historyEq] at accepted
+          | error error => simp [historyEq] at accepted
           | ok parent =>
             cases parentRun : HistoryStaged.run (m := Id) historyExchange job .parent parent with
-            | error error => simp [header, notesEq, noteRun, historyEq, parentRun] at accepted
+            | error error => simp [historyEq, parentRun] at accepted
             | ok next =>
               cases nextRun : HistoryStaged.run (m := Id) historyExchange job .next next with
-              | error error => simp [header, notesEq, noteRun, historyEq, parentRun, nextRun] at accepted
+              | error error => simp [historyEq, parentRun, nextRun] at accepted
               | ok installed =>
                 have parentEval := HistoryStaged.run_success_eval historyExchange historyTruth job .parent parentRun
                 have nextEval := HistoryStaged.run_success_eval historyExchange historyTruth job .next nextRun
                 cases installed with
-                | error error => simp [header, notesEq, noteRun, historyEq, parentRun, nextRun] at accepted
+                | error error => simp [historyEq, parentRun, nextRun] at accepted
                 | ok after =>
                   have staged : (Except.ok ⟨checked, receipts, completion, after⟩ : Except Error Accepted) = .ok result := by
-                    simp [header, notesEq, noteRun, historyEq, parentRun, nextRun] at accepted
+                    simp [historyEq, parentRun, nextRun] at accepted
                     first | exact accepted | exact congrArg Except.ok accepted
-                  simpa [finish, header, notesEq, sapling, script, noteEval, historyEq, parentEval, nextEval] using staged
+                  simpa [finish, header, treeEval, notesEq, sapling, script, noteEval, compared, historyEq, parentEval, nextEval] using staged
 
 /-- The two checked stages used by the compiled probe establish the
 whole-source and actual-parent validation relation, with the same residual
@@ -640,16 +687,18 @@ theorem staged_success_source
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
       Truthful blake [request] replies)
-    {sinsemilla : Sinsemilla}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
     (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+    (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+    (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange)
     (job noteJob : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
     (planned : MixedBlockProjection.planExact cursor = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
     (scope : Prepared) (receipts : List Receipt) (result : Accepted)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange saplingExchange job noteJob scope receipts = .ok result) :
     Source sha blake state cursor receivedAt result := by
   have boundary : nu8Preflight state = false := by
     cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
@@ -664,7 +713,7 @@ theorem staged_success_source
       exact finish_success_source sha blake state cursor receivedAt scope receipts result
         (prepareFromResult_success_source sha blake state cursor receivedAt commitments scope raw scopedPreparation)
         (finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth
-          noteExchange noteTruth job noteJob scope receipts result accepted)
+          noteExchange noteTruth saplingExchange saplingTruth job noteJob scope receipts result accepted)
 
 /-- Truthful staged construction and completion retain the ordinary
 preparation equation for the scope actually installed by the result. -/
@@ -677,16 +726,18 @@ theorem staged_success_preparation
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
       Truthful blake [request] replies)
-    {sinsemilla : Sinsemilla}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
     (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+    (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+    (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange)
     (job noteJob : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
     (planned : MixedBlockProjection.planExact cursor = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
     (scope : Prepared) (receipts : List Receipt) (result : Accepted)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange saplingExchange job noteJob scope receipts = .ok result) :
     prepareBlock state result.commitments.projection.block receivedAt = .ok result.prepared := by
   have boundary : nu8Preflight state = false := by
     cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
@@ -698,7 +749,7 @@ theorem staged_success_preparation
       have scopedPreparation : prepareFromResult state commitments receivedAt = .ok scope := by
         simpa [prepareExactM, decoded] using prepared
       have finished := finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth
-        noteExchange noteTruth job noteJob scope receipts result accepted
+        noteExchange noteTruth saplingExchange saplingTruth job noteJob scope receipts result accepted
       obtain ⟨_, sameScope, _, _, _, _⟩ := finish_success_steps blake scope receipts result finished
       have ordinary := prepareFromResult_success_preparation state commitments receivedAt scope scopedPreparation
       simpa only [Accepted.commitments, Accepted.prepared, sameScope] using ordinary
@@ -714,21 +765,23 @@ theorem staged_success_admission
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
       Truthful blake [request] replies)
-    {sinsemilla : Sinsemilla}
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
     (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
     (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+    (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+    (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange)
     (job noteJob : Nat) (state : State) {cursor : Zcash.Encoding.Fields.Cursor} {plan : MixedBlockProjection.Plan}
     (planned : MixedBlockProjection.planExact cursor = .ok plan)
     (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
     (bound : MixedBlockCommitments.Staged.ResourceBound plan) (receivedAt : Nat)
     (scope : Prepared) (receipts : List Receipt) (result : Accepted)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope)
-    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob scope receipts = .ok result) :
+    (accepted : finishM (m := Id) blakeExchange historyExchange noteExchange saplingExchange job noteJob scope receipts = .ok result) :
     SourceBlockAdmission state result.commitments.projection.block receivedAt result.prepared.era
       result.prepared.feeTotal result.prepared.deferredNetChange result.prepared.totalSubsidy
       result.prepared.nextNsmValueBalance :=
   prepareBlock_success_admission state result.commitments.projection.block receivedAt result.prepared
     (staged_success_preparation sha blake shaExchange blakeExchange shaTruth blakeTruth historyExchange
-      historyTruth noteExchange noteTruth job noteJob state planned count bound receivedAt scope receipts result prepared accepted)
+      historyTruth noteExchange noteTruth saplingExchange saplingTruth job noteJob state planned count bound receivedAt scope receipts result prepared accepted)
 
 end Zcash.Validation.Historical.MixedBlockValidation

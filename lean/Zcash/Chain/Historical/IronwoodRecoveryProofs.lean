@@ -50,7 +50,7 @@ theorem accepted (history : MixedExecutionHistory sha hash blocks before)
     | none => jobs result.prepared = [] ∧ responses result.receipts = [] ∧ result.completion.ironwoodRecovered = []
     | some v => ∃ r, AcceptedBundle p raw result v r := by
   obtain ⟨composition, ledger⟩ := observed.poolComposition history.poolHistory.1
-  obtain ⟨_, _, _, _, finished⟩ := observed.noteCompletion
+  obtain ⟨_, _, _, _, _, finished⟩ := observed.noteCompletion
   have checked := MixedBlockValidation.finish_recovery finished
   refine ⟨composition, ledger, ?_⟩
   cases active : selected result.commitments.projection with
@@ -90,17 +90,28 @@ preflight has failed. No primitive-truth premise is required for refusal. -/
 theorem refusal_retains {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
     {error : MixedBlockValidation.Error} (failed : planNotes scope receipts = .error error)
     (prior : State) (hash : Blake2b256.Interpretation) (sinsemilla : NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
     (exchange : List Blake2b256.Batch.Request → List Blake2b256.Batch.Reply)
     (history : Zcash.Commitments.History.HashCall → Blake2b256.Batch.Request →
       Except HistoryStaged.Error (List Blake2b256.Batch.Reply))
-    (trees : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)) (job noteJob : Nat) :
-    publishState prior (finish hash sinsemilla scope receipts) = prior ∧
-    publishState prior (finishM (m := Id) exchange history trees job noteJob scope receipts) = prior := by
+    (trees : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+    (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)) (job noteJob : Nat) :
+    publishState prior (finish hash sinsemilla pedersen scope receipts) = prior ∧
+    publishState prior (finishM (m := Id) exchange history trees saplingExchange job noteJob scope receipts) = prior := by
   constructor
-  · cases h : MixedBlockValidation.checkHeader hash scope <;>
-      simp [finish, h, failed, bind, Except.bind, publishState]
-  · cases h : MixedBlockValidation.checkHeaderM (m := Id) exchange job scope <;>
-      simp [finishM, h, failed, bind, pure, ExceptT.mk, ExceptT.run, ExceptT.bind, ExceptT.bindCont, publishState]
+  · cases h : finish hash sinsemilla pedersen scope receipts with
+    | error => rfl
+    | ok accepted =>
+      obtain ⟨_, _, _, _, _, _, plan, _⟩ := MixedBlockValidation.finish_success_plans hash scope receipts accepted h
+      simp [failed] at plan
+  · have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
+    cases h : MixedBlockValidation.checkHeaderM (m := Id) exchange job scope <;>
+      simp only [finishM, h, bind, pure, ExceptT.mk, ExceptT.run, ExceptT.bind, ExceptT.bindCont,
+        mapId] <;> try rfl
+    cases sent : SaplingTreeStaged.run (m := Id) saplingExchange (MixedBlockValidation.saplingContext noteJob scope)
+        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) with
+    | error => rfl
+    | ok built => cases built <;> simp [Except.mapError, failed, publishState]
 
 /-- A contradiction at the exact completion fold suffices to rule out publication,
 even if another preflight check refuses before the contradiction is reached. -/

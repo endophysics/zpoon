@@ -1,4 +1,5 @@
 import Zcash.Validation.Historical.NoteTreeValidationProofs
+import Zcash.Validation.Historical.TreeRoundBounds
 
 namespace Zcash.Validation.Historical.NoteTreeValidation
 
@@ -8,109 +9,21 @@ set_option maxHeartbeats 2000000
 
 open NoteTreeStaged (Program Site PositionsBounded)
 
-private theorem bounded_bind (s : Sinsemilla) (p : Program α) (f : α → Program β)
-    (hp : PositionsBounded s p) (hf : PositionsBounded s (f (Plan.eval (combine s) p))) :
-    PositionsBounded s (p >>= f) := by
-  induction p with
-  | done a => exact hf
-  | call r k ih => exact ⟨hp.1, ih _ hp.2 hf⟩
-
-private theorem bounded_request (s : Sinsemilla) (role : Site) (level : Level) (a b : Node)
-    (h : role.position < capacity depth) : PositionsBounded s (Plan.request role level a b) :=
-  ⟨h, trivial⟩
-
-private theorem bounded_empty (s : Sinsemilla) (h : Nat) (bound : h ≤ depth) :
-    PositionsBounded s (EmptyRoots.build Site.empty uncommitted h bound) := by
-  induction h with
-  | zero => trivial
-  | succ h ih =>
-    apply bounded_bind s _ _ (ih (by omega))
-    apply bounded_bind s
-    · exact bounded_request s _ _ _ _ (by simp [Site.position, capacity, depth])
-    · trivial
-
-private theorem bounded_tipRoot (s : Sinsemilla) (role : Site) (pos : role.position < capacity depth)
-    (tip : Tip Node h) (bound : h ≤ depth) (empty : EmptyRoots Node h) :
-    PositionsBounded s (tip.root role bound empty) := by
-  induction tip with
-  | leaf => trivial
-  | left child ih =>
-    cases empty with
-    | fork _ rest =>
-      apply bounded_bind s _ _ (ih (by omega) rest)
-      exact bounded_request s _ _ _ _ pos
-  | right _ child ih =>
-    cases empty with
-    | fork _ rest =>
-      apply bounded_bind s _ _ (ih (by omega) rest)
-      exact bounded_request s _ _ _ _ pos
-
-private theorem bounded_root (s : Sinsemilla) (role : Site) (pos : role.position < capacity depth)
-    (tree : Frontier Node depth) (empty : EmptyRoots Node depth) :
-    PositionsBounded s (tree.root role empty) := by
-  cases tree with
-  | none => trivial
-  | some tip => exact bounded_tipRoot s role pos tip _ empty
-
-private theorem bounded_push (s : Sinsemilla) (role : Site) (pos : role.position < capacity depth)
-    (value : Node) (tip : Tip Node h) (bound : h ≤ depth) :
-    PositionsBounded s (tip.push role value bound) := by
-  induction tip with
-  | leaf => trivial
-  | left child ih =>
-    apply bounded_bind s _ _ (ih (by omega))
-    split <;> trivial
-  | right _ child ih =>
-    apply bounded_bind s _ _ (ih (by omega))
-    split
-    · apply bounded_bind s
-      · exact bounded_request s _ _ _ _ pos
-      · trivial
-    · trivial
-
-private theorem bounded_unchecked (s : Sinsemilla) (role : Site) (pos : role.position < capacity depth)
-    (tree : Frontier Node depth) (value : Node) :
-    PositionsBounded s (appendUnchecked role tree value) := by
-  cases tree with
-  | none => trivial
-  | some tip =>
-    apply bounded_bind s _ _ (bounded_push s role pos value tip _)
-    split <;> trivial
-
-private theorem bounded_steps (s : Sinsemilla) (pool : NoteTreeOccurrences.Pool) (position : Nat)
-    (tree : Frontier Node depth) (leaves : List Node)
-    (bound : position + leaves.length ≤ capacity depth) :
-    PositionsBounded s (appendSteps (Site.append pool) position tree leaves) := by
-  induction leaves generalizing tree position with
-  | nil => trivial
-  | cons value rest ih =>
-    apply bounded_bind s _ _ (bounded_unchecked s _ (by simp [Site.position] ; simp at bound; omega) tree value)
-    split
-    · trivial
-    · apply ih
-      simp at bound ⊢
-      omega
-
-private theorem bounded_many (s : Sinsemilla) (input : Input)
-    (bound : input.frontier.count + input.leaves.length ≤ capacity depth) :
-    PositionsBounded s (appendMany (Site.append input.pool) input.frontier input.leaves) := by
-  simp only [appendMany, bound, ↓reduceIte]
-  exact bounded_steps s input.pool input.frontier.count input.frontier input.leaves bound
-
 private theorem bounded_pool (s : Sinsemilla) (empty : EmptyRoots Node depth) (input : Input)
     (bound : input.frontier.count + input.leaves.length ≤ capacity depth) :
     PositionsBounded s (buildPool empty input) := by
-  apply bounded_bind s _ _ (bounded_root s _ (by
+  apply TreeRoundBounds.bind (combine s) _ _ _ (TreeRoundBounds.root (combine s) _ _ (by
     simp only [Site.position]; have h := input.frontier.count_le; have p := capacity_pos depth; omega) _ _)
   split
   · trivial
   · split
     · trivial
-    · apply bounded_bind s _ _ (bounded_many s input bound)
+    · apply TreeRoundBounds.bind (combine s) _ _ _ (TreeRoundBounds.many (combine s) _
+        (Site.append input.pool) (by intro position h; simpa [Site.position] using h) _ _ bound)
       split
       · trivial
       · rename_i next _
-        apply bounded_bind s _ _ (bounded_root s _ (by
+        apply TreeRoundBounds.bind (combine s) _ _ _ (TreeRoundBounds.root (combine s) _ _ (by
           simp only [Site.position]; have h := next.count_le; have p := capacity_pos depth; omega) _ _)
         trivial
 
@@ -129,18 +42,19 @@ theorem plan_positions (s : Sinsemilla) (inputs : Inputs) (native : Completion)
     (orchard : ∀ i, inputs.orchard = some i → i.frontier.count + i.leaves.length ≤ capacity depth)
     (ironwood : ∀ i, inputs.ironwood = some i → i.frontier.count + i.leaves.length ≤ capacity depth) :
     PositionsBounded s (plan inputs native) := by
-  have emptyBound := bounded_empty s depth (Nat.le_refl depth)
+  have emptyBound := TreeRoundBounds.empty (combine s) (fun site : Site => site.position < capacity depth)
+    Site.empty (by simp [Site.position, capacity, depth]) uncommitted depth (Nat.le_refl depth)
   unfold plan
   split
   · trivial
-  · apply bounded_bind s emptyRoots _
+  · apply TreeRoundBounds.bind (combine s) _ emptyRoots _
     · exact emptyBound
     · split
       · trivial
-      · apply bounded_bind s _ _ (bounded_use s _ _ _ orchard)
+      · apply TreeRoundBounds.bind (combine s) _ _ _ (bounded_use s _ _ _ orchard)
         split
         · trivial
-        · apply bounded_bind s _ _ (bounded_use s _ _ _ ironwood)
+        · apply TreeRoundBounds.bind (combine s) _ _ _ (bounded_use s _ _ _ ironwood)
           split <;> trivial
 
 /-- Resource and geometry contracts independently discharge the generic ideal

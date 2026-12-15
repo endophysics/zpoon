@@ -1,6 +1,8 @@
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.NoteTree
+import Zcash.Runtime.Historical.SaplingTree
+import Zcash.Runtime.Historical.SaplingTreePureReplay
 import Zcash.Runtime.Historical.ScriptProbe
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.LegacyIdentity.Sha256
@@ -241,6 +243,28 @@ private def noteTransportFailure : NoteTreeStaged.Error → Failure
   | .transportFailure => ("provider", "note-tree-process")
   | .nativeRefusal => ("provider", "note-tree-compression-refusal")
 
+private def saplingTreeFailure : SaplingTreeValidation.Error → Failure
+  | .parentEncoding _ => ("sapling-tree", "parent-encoding")
+  | .parentCount => ("sapling-tree", "parent-count")
+  | .parentRoot => ("sapling-tree", "parent-root")
+  | .activationParent => ("sapling-tree", "activation-parent")
+  | .commitmentEncoding _ _ => ("source", "sapling-commitment-encoding")
+  | .sourceCount => ("source", "sapling-source-count")
+  | .capacity => ("sapling-tree", "capacity")
+  | .resourceLimit => ("resource", "sapling-tree-limit")
+  | .emptyRoot => ("sapling-tree", "empty-root")
+  | .nativeRefusal => ("sapling-tree", "native-append-refusal")
+  | .comparison => ("sapling-tree", "receipt-disagreement")
+
+private def saplingTransportFailure : SaplingTreeStaged.Error → Failure
+  | .requestLimit => ("resource", "sapling-tree-request")
+  | .roundLimit => ("resource", "sapling-tree-round")
+  | .malformedReply => ("provider", "sapling-tree-reply")
+  | .association => ("association", "sapling-tree-echo")
+  | .cardinality => ("association", "sapling-tree-cardinality")
+  | .transportFailure => ("provider", "sapling-tree-process")
+  | .nativeRefusal => ("provider", "sapling-tree-compression-refusal")
+
 private def validationFailure : MixedBlockValidation.Error → Refusal
   | .commitments error => commitmentFailure error
   | .staged error => stagedFailure error
@@ -291,6 +315,12 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
         | _ => plain (noteTreeFailure error)
       { refusal with detail := some detail }
   | .noteTreeTransport error => plain (noteTransportFailure error)
+  | .saplingTree error =>
+      let refusal := match error with
+        | .commitmentEncoding transaction _ => attributed transaction (saplingTreeFailure error)
+        | _ => plain (saplingTreeFailure error)
+      { refusal with detail := some (toJson (reprStr error)) }
+  | .saplingTreeTransport error => plain (saplingTransportFailure error)
   | .saplingInputs (.schedule (.batch error)) => plain (blakeFailure error)
   | .saplingInputs error => { plain ("provider", "sapling-inputs") with detail := some (toJson (reprStr error)) }
 
@@ -332,12 +362,18 @@ private def resultFields (result : MixedBlockCommitments.Result) (combined : Opt
    ("duplicateTxids", toJson (Zcash.Commitments.TransactionMerkle.duplicateIds ids)),
    ("combined", optionalHash combined)]
 
-private def stateJson (state : State) (saplingBalance : Bool := false) (ironwoodBalance : Bool := false) : Json := Json.mkObj <| [
+private def stateJson (state : State) (saplingBalance : Bool := false) (ironwoodBalance : Bool := false)
+    (saplingTree : Bool := false) : Json := Json.mkObj <| [
   ("height", toJson state.height), ("tip", hashJson state.tip),
   ("profile", toJson state.profile.profileId), ("profileSha256", toJson state.profile.profileSha256),
   ("historyRoot", optionalHash (state.history.map (·.root))),
   ("historyBranch", toJson (state.history.map (·.branchId))), ("historyLeaves", toJson (state.history.map (·.leafCount)))] ++
   (if saplingBalance then [("saplingValueBalance", toJson state.sapling.valueBalance)] else []) ++
+  (if saplingTree then [
+    ("saplingTree", Json.mkObj [("active", toJson state.sapling.active),
+      ("root", hashJson state.sapling.current.root),
+      ("frontier", toJson (Zcash.Runtime.LegacyIdentity.encodeHex state.sapling.current.frontier)),
+      ("leafCount", toJson state.sapling.current.leafCount)])] else []) ++
   (if ironwoodBalance then [("ironwoodValueBalance", toJson state.ironwood.valueBalance)] else [])
 
 private def snapshotJson (state : State) : IO Json := do
@@ -359,8 +395,20 @@ private def headerRule : HeaderRoot → String
   | .parentHistory => "parent-history"
   | .historyAndAuthorization => "history-and-authorization"
 
+private structure TreeBackends where
+  note : NoteTree.Backend
+  sapling : NoteTree.Backend
+  saplingTrace : IO.Ref (Array Json)
+
+private def TreeBackends.create (path : String) : IO TreeBackends := do
+  pure ⟨← NoteTree.Backend.create path, ← NoteTree.Backend.createSapling path, ← IO.mkRef #[]⟩
+
+private def TreeBackends.stop (trees : TreeBackends) : IO Unit := do
+  trees.note.stop
+  trees.sapling.stop
+
 private structure CompletionContext where
-  noteBackend : NoteTree.Backend
+  noteBackend : TreeBackends
   backend : History.Backend
   receipts : List Zcash.Primitives.Historical.Receipt
   trace : IO.Ref (Array Json)
@@ -408,25 +456,47 @@ private def installedAmountWitness (scope : MixedBlockValidation.Prepared) : Jso
     ("allIndividualMoneyRange", toJson <| coordinates.all fun (_, value) => moneyRange consensus value),
     ("total", toJson total), ("aggregateExceedsMax", toJson (decide (total > consensus.subsidy.maxMoney)))]
 
-private def finish (backend : History.Backend) (noteBackend : NoteTree.Backend)
+private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (rounds noteRounds : IO.Ref (Array Json))
     (blake : List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
     (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt)
-    (challenge : Option String := none) (scriptReport : Option (IO.Ref Json) := none) :
+    (challenge : Option String := none) (scriptReport : Option (IO.Ref Json) := none)
+    (replay : Option SaplingTreePureReplay.Recorder := none) :
     Transport MixedBlockValidation.Accepted := do
-  let historyCall := fun call request => ExceptT.mk (Except.ok <$> backend.exchange rounds call request)
-  let noteCall := fun request => ExceptT.mk (Except.ok <$> noteBackend.exchange (some noteRounds) request)
-  let noteJob ← (← noteBackend.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
+  let historyCall := fun call request => ExceptT.mk do
+    let response ← backend.exchange rounds call request
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordBlake recorder replies
+    return .ok response
+  liftM (noteBackend.saplingTrace.set #[] : IO Unit)
+  let noteCall := fun request => ExceptT.mk do
+    let response ← noteBackend.note.exchange (some noteRounds) request
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordNote recorder request replies
+    return .ok response
+  let saplingCall := fun request => ExceptT.mk do
+    let response ← SaplingTree.exchange noteBackend.sapling (some noteBackend.saplingTrace) request
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordSapling recorder request replies
+    return .ok response
+  let noteJob ← (← noteBackend.note.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
+  let saplingJob ← (← noteBackend.sapling.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
+  unless saplingJob == noteJob do throw (plain ("association", "sapling-tree-job"))
   let run ← ExceptT.mk do
     try
-      return .ok (← ScriptTrace.capture noteBackend.path job scope.commitments.projection scope.prepared receipts)
+      return .ok (← ScriptTrace.capture noteBackend.note.path job scope.commitments.projection scope.prepared receipts)
     catch e =>
       let kind := if e.toString.contains "script-backend resource:" then "resource" else "provider"
       return .error (plain (kind, "script-exchange"))
   let checked ← match challenge with
     | none => pure run.receipts
     | some name => liftM (ScriptTrace.challenge name run.receipts)
-  let result ← MixedBlockValidation.finishM (run.exchange blake) historyCall noteCall job noteJob scope checked
+  let recordedBlake := fun batch => do
+    let replies ← run.exchange blake batch
+    if let some recorder := replay then
+      liftM (SaplingTreePureReplay.recordBlake recorder replies)
+    pure replies
+  let result ← MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
   if let some report := scriptReport then
     let observation ← liftM (ScriptProbe.observe scope job run checked challenge result)
     liftM (report.set observation : IO Unit)
@@ -474,6 +544,7 @@ private def evaluate (sha blake : String) (context : Option Context) (request : 
   if let some completion := context.bind (·.completion) then
     completion.trace.set #[]
     completion.noteTrace.set #[]
+    completion.noteBackend.saplingTrace.set #[]
   let decoded := decode request
   let result ← match decoded with
     | .error failure => pure (.error (plain failure))
@@ -496,7 +567,8 @@ private def evaluate (sha blake : String) (context : Option Context) (request : 
       match context.completion with
       | some completion =>
         pure [("beforeSnapshot", ← snapshotJson context.state), ("historyTrace", .arr (← completion.trace.get)),
-          ("noteTreeTrace", .arr (← completion.noteTrace.get))]
+          ("noteTreeTrace", .arr (← completion.noteTrace.get)),
+          ("saplingTreeTrace", .arr (← completion.noteBackend.saplingTrace.get))]
       | none => pure []
     | none => pure []
   return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson (← trace.get).reverse)] ++
@@ -651,6 +723,18 @@ private def sameStateFields (left right : State) : Bool :=
     left.prefix.toList == right.prefix.toList
 
 
+private def sameCompletion (left right : Completion) : Bool :=
+  left.sigops == right.sigops &&
+    sameTreeState left.sprout right.sprout &&
+    sameTreeState left.sapling right.sapling &&
+    left.trace == right.trace && left.history == right.history &&
+    left.recovered == right.recovered &&
+    sameTreeState left.orchard right.orchard &&
+    left.orchardRecovered == right.orchardRecovered &&
+    left.blockCommitment == right.blockCommitment &&
+    sameTreeState left.ironwood right.ironwood &&
+    left.ironwoodRecovered == right.ironwoodRecovered
+
 private def completionContextFields (state : State) : List (String × Json) :=
   [("restored", stateJson state), ("effective", stateJson state), ("before", stateJson state),
     ("scope", toJson "completion")] ++ policyFields state
@@ -686,6 +770,7 @@ private def rawPreflightControl (trace : List Json) (state : State) (request : R
     (receivedAt : Nat) (expected : Refusal) : Except String Bool := do
   let (sha, blake) ← rawInterpretations trace
   match MixedBlockValidation.validateExact sha blake (fun _ _ => none)
+      (fun _ _ => Zcash.Pools.Sapling.NoteTree.uncommitted)
       state request.cursor receivedAt (fun _ => []) with
   | .error error =>
     let observed := validationFailure error
@@ -752,18 +837,20 @@ def observeRawPreparation (state : State) (frame : String) : IO Json := do
     ("shaCalls", toJson (← shaCalls.get)), ("blakeCalls", toJson (← blakeCalls.get)),
     ("providerCalls", toJson ((← shaCalls.get) + (← blakeCalls.get)))]
 
-private def sessionStep (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
+private def sessionStep (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (trace : IO.Ref (List Json)) (rounds noteRounds : IO.Ref (Array Json)) (state : State)
     (receivedAt : Nat) (receipts : List Zcash.Primitives.Historical.Receipt)
     (request : Request) : Transport MixedBlockValidation.Accepted := do
+  liftM (notes.saplingTrace.set #[] : IO Unit)
   let scope ← sessionPrepare sha blake trace state receivedAt request
   finish history notes rounds noteRounds (blakeExchange blake trace) request.job scope receipts
 
-private def sessionRefusal (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
+private def sessionRefusal (notes : TreeBackends) (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
     (equality : List (String × Json)) (refusal : Refusal) : IO Json := do
   let (kind, code) := refusal.failure
   return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace),
-    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds), ("noteTreeTrace", .arr noteRounds)] ++
+    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds), ("noteTreeTrace", .arr noteRounds),
+    ("saplingTreeTrace", .arr (← notes.saplingTrace.get))] ++
     completionContextFields state ++ [("status", toJson "refused"), ("kind", toJson kind), ("code", toJson code),
       ("stateEquality", Json.mkObj equality)] ++
       (match refusal.detail with
@@ -791,11 +878,12 @@ private def sigopFields (enabled : Bool) (accepted : MixedBlockValidation.Accept
   return [("sigops", Json.mkObj [("legacy", toJson plan.legacy), ("total", toJson accepted.completion.sigops),
     ("transactions", toJson rows)])]
 
-private def sessionSuccess (counts : Bool) (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
+private def sessionSuccess (notes : TreeBackends) (counts : Bool) (request : Json) (trace : List Json) (rounds noteRounds : Array Json) (state : State)
     (accepted : MixedBlockValidation.Accepted)
     (equality : List (String × Json)) : IO Json := do
   return Json.mkObj <| [("request", request), ("provider", "lean-staged"), ("trace", toJson trace),
-    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds), ("noteTreeTrace", .arr noteRounds)] ++
+    ("beforeSnapshot", ← snapshotJson state), ("historyTrace", .arr rounds), ("noteTreeTrace", .arr noteRounds),
+    ("saplingTreeTrace", .arr (← notes.saplingTrace.get))] ++
     completionContextFields state ++ [("status", toJson "ok"), ("stateEquality", Json.mkObj equality)] ++
     (← sigopFields counts accepted) ++ (← nextFields accepted.after) ++
     resultFields accepted.commitments accepted.checked.combined
@@ -818,7 +906,7 @@ private def requireSessionEnd (reader : Frames.Reader) : IO Unit := do
   | .ok (some _) => throw (IO.userError "continuation has an unexpected request")
   | .error reason => throw (IO.userError reason)
 
-private def serveContinuation (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
+private def serveContinuation (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (poisonInitial : State) (suppliedReset : Option State) (received : Nat)
     (poisoned healthy : List Zcash.Primitives.Historical.Receipt) (nextReceived : Nat)
     (nextReceipts : List Zcash.Primitives.Historical.Receipt)
@@ -848,10 +936,10 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       if rawControl then [(if rawAdmissionOnly then "pureRawAdmission" else "pureRawRefusal", toJson rawMatch)] else []
   match poisonResult with
   | .error refusal =>
-      writeSessionResponse output (← sessionRefusal poisonJson (← poisonTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionRefusal notes poisonJson (← poisonTrace.get).reverse (← rounds.get)
         (← noteRounds.get) poisonBefore poisonEquality refusal)
   | .ok accepted =>
-      writeSessionResponse output (← sessionSuccess counts poisonJson (← poisonTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionSuccess notes counts poisonJson (← poisonTrace.get).reverse (← rounds.get)
         (← noteRounds.get) poisonBefore accepted poisonEquality)
       throw (IO.userError "poisoned completion was accepted")
   if let some parent := suppliedReset then retained.set parent
@@ -871,7 +959,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
     ("installed", toJson (!(sameStateFields healthyBefore after)))]
   let healthyAccepted ← match healthyResult with
     | .error refusal =>
-        writeSessionResponse output (← sessionRefusal healthyJson (← healthyTrace.get).reverse (← rounds.get)
+        writeSessionResponse output (← sessionRefusal notes healthyJson (← healthyTrace.get).reverse (← rounds.get)
           (← noteRounds.get) healthyBefore
           [("scheme", toJson "State.fields"),
             ("initialRetained", toJson (sameStateFields healthyInitial healthyBefore))] refusal)
@@ -882,7 +970,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
     else pure false
   if rawControl && !rawHealthy then throw (IO.userError "raw healthy preparation disagrees")
   retained.set healthyAccepted.after
-  writeSessionResponse output (← sessionSuccess counts healthyJson (← healthyTrace.get).reverse (← rounds.get)
+  writeSessionResponse output (← sessionSuccess notes counts healthyJson (← healthyTrace.get).reverse (← rounds.get)
     (← noteRounds.get) healthyBefore healthyAccepted
       (healthyEquality healthyAccepted.after ++ if rawControl then [("pureRawPrepared", toJson rawHealthy)] else []))
   if resetAfterHealthy then retained.set healthyInitial
@@ -898,7 +986,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
   let resetApplied := resetAfterHealthy && sameStateFields healthyInitial followupBefore
   match followupResult with
   | .error refusal =>
-      writeSessionResponse output (← sessionRefusal followupJson (← followupTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionRefusal notes followupJson (← followupTrace.get).reverse (← rounds.get)
         (← noteRounds.get) followupBefore
         [("scheme", toJson "State.fields"), ("consumedInstalled", toJson false),
           ("resetAfterHealthy", toJson resetApplied)] refusal)
@@ -908,7 +996,7 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
       let consumed := sameStateFields healthyAccepted.after followupAccepted.prepared.before &&
         sameStateFields healthyAccepted.after followupBefore
       retained.set followupAccepted.after
-      writeSessionResponse output (← sessionSuccess counts followupJson (← followupTrace.get).reverse (← rounds.get)
+      writeSessionResponse output (← sessionSuccess notes counts followupJson (← followupTrace.get).reverse (← rounds.get)
         (← noteRounds.get) followupBefore followupAccepted
         [("scheme", toJson "State.fields"), ("consumedInstalled", toJson consumed),
           ("installed", toJson (!(sameStateFields followupBefore followupAccepted.after)))])
@@ -927,10 +1015,12 @@ private def readCheckedGenesis (path : System.FilePath) : IO (State × Json) :=
 
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
-private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : NoteTree.Backend)
+private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) : IO Unit := do
   let ironwood := mode == "--ironwood-history"
-  let observe := fun s => stateJson s (mode == "--sapling-history") ironwood
+  let tree := mode == "--sapling-tree-history"
+  let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree
+  let pureSelection ← if tree then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
   let (initial, reply) ← readCheckedGenesis genesis
@@ -961,11 +1051,31 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       exchangeInto blake (if (batch.head?.bind (·.signingRequest)).isSome then saplingTrace else trace) batch
     let rounds ← IO.mkRef #[]
     let noteRounds ← IO.mkRef #[]
+    notes.saplingTrace.set #[]
     let preparation ← (sessionPrepare sha blake trace before received source).run
     let scriptReport ← if mode == "--script-history" then some <$> IO.mkRef Json.null else pure none
+    let replay ← if tree &&
+        (pureSelection == some "all" ||
+          (pureSelection.map (fun selection => (selection.splitOn ",").contains source.id)).getD false) then
+      some <$> SaplingTreePureReplay.create
+    else pure none
     let result ← match preparation with
-      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport).run
+      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay).run
       | .error refusal => pure (.error refusal)
+    let pureResult ← match replay, preparation, result with
+      | some recorder, .ok scope, .ok accepted =>
+        match ← SaplingTreePureReplay.replay recorder scope accepted.receipts with
+        | .error reason => throw (IO.userError ("pure finish replay: " ++ reason))
+        | .ok pureAccepted =>
+          let completion := sameCompletion pureAccepted.completion accepted.completion
+          let after := sameStateFields pureAccepted.after accepted.after
+          let header := pureAccepted.checked.combined == accepted.checked.combined
+          unless completion && after && header do
+            throw (IO.userError "pure finish replay differs from staged result")
+          pure <| some (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
+            ("stateEqual", toJson after), ("headerEqual", toJson header)])
+      | some _, _, .error _ => pure <| some (Json.mkObj [("status", toJson "staged-refused")])
+      | _, _, _ => pure none
     state := MixedBlockValidation.publishState before result
     let fields := [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
       ("before", observe before), ("installed", observe state), ("modern", Protocol.modernSnapshot state),
@@ -973,9 +1083,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
+    let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
+      else pure fields
     let fields ← match scriptReport with
       | some report => pure (("scriptCheck", ← report.get) :: fields)
       | none => pure fields
+    let fields := match pureResult with
+      | some observation => ("pureFinish", observation) :: fields
+      | none => fields
     let verdict ← match result with
       | .ok accepted => do
         pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
@@ -991,7 +1106,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--ironwood-history) INITIALIZE --note-tree NATIVE]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--ironwood-history) INITIALIZE --note-tree NATIVE]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -1003,9 +1118,9 @@ def run (args : List String) : IO UInt32 := do
       match options with
       | [mode, genesis, "--note-tree", notePath] =>
           unless mode == "--checked-history" || mode == "--sigops-history" || mode == "--sapling-history" ||
-              mode == "--ironwood-history" || mode == "--script-history" do
+              mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" do
             return ← usage
-          let notes ← NoteTree.Backend.create notePath
+          let notes ← TreeBackends.create notePath
           try
             serveCheckedHistory sha blake history notes genesis mode
             return 0
@@ -1016,7 +1131,7 @@ def run (args : List String) : IO UInt32 := do
       | [prefixPath, received, "--without-history"] =>
           serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, none, true⟩)
       | [prefixPath, received, finalize, "--note-tree", notePath] =>
-          let notes ← NoteTree.Backend.create notePath
+          let notes ← TreeBackends.create notePath
           try
             let completion : CompletionContext := ⟨notes, history, ← loadReceipts finalize, ← IO.mkRef #[], ← IO.mkRef #[]⟩
             serve sha blake (some ⟨← loadParent history prefixPath, ← receivedTime received, some completion, false⟩)
@@ -1045,7 +1160,7 @@ def run (args : List String) : IO UInt32 := do
               | some (orchard, fault) => suppliedNoteParent accepted orchard fault
               | none => accepted
           let reset := if supplied || noteFault.isSome then some accepted else none
-          let notes ← NoteTree.Backend.create notePath
+          let notes ← TreeBackends.create notePath
           try
             serveContinuation sha blake history notes initial reset (← receivedTime received)
               (← loadReceipts poisoned) (← loadReceipts healthy) (← receivedTime nextReceived)

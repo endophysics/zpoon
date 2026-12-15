@@ -144,7 +144,7 @@ theorem MixedStepObservation.saplingUse {sha hash before raw receivedAt result} 
     (paired : (source.job, receipt) ∈ result.prepared.jobs.zip result.receipts)
     (shape : SourceReceiptShape result.prepared source.job receipt) :
     ∃ plan, AcceptedUse hash result raw source receipt plan := by
-  obtain ⟨_, _, _, _, finished⟩ := observed.noteCompletion
+  obtain ⟨_, _, _, _, _, finished⟩ := observed.noteCompletion
   have selected := original.selected
   rw [← shape.1.1] at selected
   have checked := check_member (MixedBlockValidation.finish_sapling finished) (List.of_mem_zip paired).2
@@ -180,11 +180,11 @@ namespace Zcash.Validation.Historical.MixedBlockValidation
 
 /-- A mismatched adapter stream cannot change the published state, even
 if an earlier stage already failed. The continuation sees the exact parent. -/
-theorem sapling_refusal {hash sinsemilla} {scope : Prepared} {receipts}
+theorem sapling_refusal {hash sinsemilla pedersen} {scope : Prepared} {receipts}
     (rejected : SaplingAuthorization.check hash scope.commitments.projection receipts ≠ .ok ())
     (next : State → α) :
-    next (publishState scope.prepared.before (finish hash sinsemilla scope receipts)) = next scope.prepared.before := by
-  cases done : finish hash sinsemilla scope receipts with
+    next (publishState scope.prepared.before (finish hash sinsemilla pedersen scope receipts)) = next scope.prepared.before := by
+  cases done : finish hash sinsemilla pedersen scope receipts with
   | error _ => rfl
   | ok result =>
     obtain ⟨_, _, _, _, same, returned, _⟩ := finish_success_plans hash scope receipts result done

@@ -24,17 +24,21 @@ private structure Session where
 /-- Owned by one worker. A successful child is reused across rounds and jobs. -/
 structure Backend where private mk ::
   path : String
+  mode : String
   session : IO.Ref (Option Session)
   nextJob : IO.Ref Nat
   activeJob : IO.Ref (Option Nat)
 
 def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none⟩
+  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none⟩
+
+def Backend.createSapling (path : String) : IO Backend := do
+  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none⟩
 
 private def openSession (backend : Backend) : IO Session := do
   if let some session ← backend.session.get then return session
   let child ← IO.Process.spawn {
-    toStdioConfig := childConfig, cmd := backend.path, args := #["--note-tree-lines"] }
+    toStdioConfig := childConfig, cmd := backend.path, args := #[backend.mode] }
   let session := ⟨child, ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) (maxFrameBytes - 1)⟩
   backend.session.set (some session)
   return session
@@ -171,17 +175,39 @@ private def transact (backend : Backend) (line : String) : IO (Except Error (Arr
     | .ok (some body) => return readReplyArray body
   catch _ => return .error (← noReply backend)
 
+/-- Shared framed session and strict JSON parser for both compression channels. -/
+def Backend.exchangeJson (backend : Backend) (job : Nat) (expected : Json) :
+    IO (Except Error (Array Json)) := do
+  let exchange : ExceptT Error IO (Array Json) := do
+    unless (← backend.activeJob.get) == some job do throw .association
+    let line := (Json.arr #[expected]).compress ++ "\n"
+    if line.utf8ByteSize > maxFrameBytes then throw .requestLimit
+    let rows ← ExceptT.mk (transact backend line)
+    if rows.size != 1 then throw .cardinality
+    let row := rows[0]!
+    let object ← row.getObj?.mapError (fun _ => Error.malformedReply) |> ExceptT.mk ∘ pure
+    if object.size != 2 then throw .malformedReply
+    let echo ← row.getObjVal? "request" |>.mapError (fun _ => Error.malformedReply) |> ExceptT.mk ∘ pure
+    unless echo == expected do throw .association
+    unless (row.getObjVal? "result").isOk do throw .malformedReply
+    return rows
+  let result ← exchange.run
+  if let .error _ := result then
+    try backend.stop catch _ => pure ()
+  return result
+
+/-- Retire a stream after an invalid algorithm-specific result. -/
+def Backend.retire (backend : Backend) : IO Unit := do
+  try backend.stop catch _ => pure ()
+
 /-- One dependent compression per round. Optional trace rows retain the sent
 request object and returned reply array after association and format checks;
 they are not evidence of the provider's mathematical truthfulness. -/
 def Backend.exchange (backend : Backend) (trace : Option (IO.Ref (Array Json)))
     (request : Request) : IO (Except Error (List Reply)) := do
   let exchange : ExceptT Error IO (List Reply) := do
-    unless (← backend.activeJob.get) == some request.context.job do throw .association
     let expected ← ExceptT.mk (pure (requestJson request))
-    let line := (Json.arr #[expected]).compress ++ "\n"
-    if line.utf8ByteSize > maxFrameBytes then throw .requestLimit
-    let rows ← ExceptT.mk (transact backend line)
+    let rows ← ExceptT.mk (backend.exchangeJson request.context.job expected)
     let reply ← ExceptT.mk (pure (parseReply request expected rows))
     if let some trace := trace then
       trace.modify (·.push (Json.mkObj [("request", expected), ("replies", .arr rows)]))

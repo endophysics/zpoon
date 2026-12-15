@@ -59,6 +59,10 @@ CATALOG_TESTS = (
     "test_script_vm_reference.py",
     "test_script_vm_capsule.py",
     "test_sapling_balance.py",
+    "test_sapling_tree_reference.py",
+    "test_sapling_tree_vectors.py",
+    "test_sapling_tree_mutations.py",
+    "sapling_tree_genuine.py",
 )
 MUTATION_CONTROLS = {
     "coupled checker and predicate change",
@@ -74,6 +78,31 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "sapling_tree_evidence_controls.py": {
+        "test_unmodified_detached_inputs", "test_refusal_retries", "test_late_root_prefixes",
+        "test_retry_after_preflight_does_not_skip_a_job", "test_wire_retry_job",
+        "test_retry_message_and_child", "test_no_dependent_work_after_failure",
+        "test_frozen_compression_nodes", "test_metadata_only_current_stage",
+        "test_missing_and_foreign_authority", "test_payload_substitution_under_unchanged_jobs",
+        "test_launch_omissions_and_substitutions",
+    },
+    "test_sapling_tree_reference.py": {
+        "test_compression_boundaries", "test_independent_interval_order_and_batch",
+        "test_reader_writer_distinction", "test_inventory_and_compression_controls",
+        "test_schedule_rejects_relabelled_round", "test_supplied_capacity_and_empty_append",
+    },
+    "test_sapling_tree_vectors.py": {
+        "test_fixed_vectors_accept_matching_queries", "test_distinct_canonical_substitutions_fail",
+        "test_request_binding", "test_six_bit_level_and_high_child_bits",
+    },
+    "test_sapling_tree_mutations.py": {
+        "test_launch_provenance_rejects_corruption", "test_exact_inventory_rejects_missing_and_equal_count_substitution",
+        "test_frozen_parameter_expectations_distinguish_mutations", "test_resealed_unrelated_patch_is_rejected",
+        "test_evidence_reader_rejects_changed_or_escaping_file",
+    },
+    "sapling_tree_genuine.py": {
+        "test_exact_packing_and_source_context", "test_missing_and_foreign_reply", "test_same_root_wrong_frontier_control",
+    },
     "blake2b256_evidence_controls.py": {
         "test_retained_results", "test_matching_wrong_answers", "test_consistent_campaign_forgery",
         "test_work_inventory", "test_malformed_rows", "test_answers_and_status", "test_host_authority",
@@ -783,6 +812,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     sigops.arguments(subcommands.add_parser(sigops.GATE))
     import script_vm_qualification as script_vm
     script_vm.arguments(subcommands.add_parser(script_vm.GATE))
+    import sapling_tree_qualification as sapling_tree
+    sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)
