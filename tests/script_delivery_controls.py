@@ -93,8 +93,9 @@ class Delivery(unittest.TestCase):
 
     def test_omitted_observations(self):
         for name in ('output/receipt.json', 'output/history/script-history.stdout.jsonl',
-                     'output/mutations/absent-staged-interpreter-caller/mutant-proof.stdout',
-                     'output/mutations/absent-interpreter-caller/mutant-proof.stdout',
+                     *(f'output/mutations/callers/{name}/{file}'
+                       for name in ('absent-interpreter-caller', 'absent-staged-interpreter-caller')
+                       for file in ('proof.stdout', 'observe.stdout')),
                      'source/' + delivery.GENERATED):
             with self.subTest(name=name):
                 path = self.issued / name

@@ -1339,6 +1339,51 @@ references only: neither their members nor a separate Linux or full bounded
 pass belong to this selection. To challenge the final archive, run
 `python3 -B tests/script_delivery_controls.py "$ARCHIVE" distribution.json "$ZEBRA" -v`.
 
+### Transferring an original Script delivery with caller controls
+
+Use a clean independent `git archive` export of the original revision for
+`ORIGINAL`. Use the reviewed follow-up checkout's `tools/` directory for
+`READER`. Use the original checkout's `script_delivery.py` and distribution
+controls when checking the original evidence alone.
+Do not run either reader from the received files. The original, unchanged
+`review/distribution.json` selects `review/reconciled.tar.gz`. The outer
+transfer also contains the original `source/` checkout, including its recorded
+downstream manifest, `source-inventory.json`, the follow-up assurance files
+under `changes/` and fresh caller evidence under `callers/`. The delta is
+measured separately; it never replaces files in the original checkout.
+
+With the original gate output and the same live providers, build the Lean
+dependencies and acquire just the additional caller evidence. Never select
+a program from an evidence archive. `REVIEW` is the directory containing the
+two original distribution files, `DESCRIPTOR` their independent descriptor
+digest and `FOLLOWUP` the assurance revision.
+
+```sh
+(cd lean && lake build +Zcash.Runtime.Historical.MixedBlockProbe)
+python3 -B tools/script_vm_mutations.py "$OUT" "$CALLERS" \\
+  --sha "$SHA" --blake "$BLAKE" --native "$NATIVE/historical-canopy-reference"
+transfer() {
+  python3 -I -B "$READER/script_transfer.py" "$TRANSFER" \\
+    --original "$ORIGINAL" --vendor "$ZEBRA" "$@"
+}
+transfer export --review "$REVIEW" --callers "$CALLERS" --revision "$FOLLOWUP" \\
+  --original-descriptor-sha256 "$DESCRIPTOR" > transfer-descriptor.json
+shasum -a 256 transfer-descriptor.json
+```
+
+Send the **entire** transfer and detached descriptor privately. Send the
+descriptor digest separately. After any copying or repacking, use the actual
+received files, independent checkouts, verified Zebra, and a fresh destination:
+
+```sh
+transfer verify transfer-descriptor.json "$RECEIVED" --descriptor-sha256 "$TRANSFER_PIN"
+python3 -B tests/script_transfer_controls.py "$TRANSFER" transfer-descriptor.json "$ZEBRA" "$TRANSFER_PIN" -v
+```
+
+Export issues a descriptor only after extracting the final object and running
+the checks. Verification repeats that process, including both original readers.
+A filtered source export or a collection of receipts is not this delivery.
+
 ### Final private transparent delivery
 
 The outer transport includes the entire original handoff under `previous/`

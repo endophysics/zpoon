@@ -28,6 +28,7 @@ SOURCES = (
     'tools/script_vm_composed.py', 'tools/script_vm_fork.py', 'tools/v4_signature_digest_cases.py',
     'tools/mixed_block_reference.py', history.composed.POW,
     'tools/script_vm_native.py', 'tools/script_vm_instrument.py', 'tools/script_vm_mutations.py',
+    'tools/script_caller_witness.py', 'lean/Tests/ScriptCallerWitness.lean',
     'tools/script_vm_capsule.py', 'tools/review_transport.py', 'tools/script_sigops_exchange.py',
     'tools/script_sigops_jobs.py', 'tools/script_sigops_route.py', 'tools/utxo_provenance_reference.py',
     'tools/zip244_reference.py', 'tools/zip229_reference.py', 'tools/qualification.py', 'tools/execution.py',

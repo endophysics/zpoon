@@ -57,6 +57,22 @@ and the paged state snapshot. Script refusals must agree before any note or
 history rounds. Separate isolated builds remove each caller; the unmodified
 proof must lose the corresponding successful-check fact.
 
+The caller controls also run one unchanged Lean witness against three
+independently compiled modules: baseline, pure call removed, staged call
+removed. A compatibility-protocol prefix supplies H425. Exact H426 bytes,
+native receipt coverage, static sigops and the rest of completion stay fixed.
+Both standalone Script checks must accept the observed verification and
+report `falseTop` at transaction 2, input 0 when its result alone is flipped.
+The baseline retains H425 on that fault. Only the altered finisher may
+publish the H426 tip and history root. Its healthy companion must still
+succeed. The reader checks the actual transcripts and the staged note and
+history rounds, not just the proof diagnostics.
+
+This is a local finisher distinction, **not** an accepted block at the worker
+or network boundary. In particular the staged mutant leaves its Script signing
+batches unused. The actor has a separate exhaustion check. A missing witness,
+timeout, build error or unrelated refusal cannot earn behavioral credit.
+
 ## Reproduction
 
 Use the pinned toolchains and prepared Linux inputs. `script-vm` is separate from `script-sigops`. The bounded command builds its required binaries and runs both gates:
