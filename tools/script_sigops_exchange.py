@@ -59,8 +59,9 @@ class RecordedSession:
 class Exchanges:
     """Only capture starts processes. Replay re-derives every input and counter."""
 
-    def __init__(self, root: Path, out: Path, saved=None):
+    def __init__(self, root: Path, out: Path, saved=None, *, probe_timeout=120):
         self.root, self.out, self.saved = root, out, saved
+        self.probe_timeout = probe_timeout
         self.sessions, self.probes = [], []
 
     @contextmanager
@@ -103,7 +104,8 @@ class Exchanges:
         stderr = self.out / f'{label}.stderr.log'
         if self.saved is None:
             with stdin.open('rb') as request, stdout.open('xb') as response, stderr.open('xb') as error:
-                result = subprocess.run(command, cwd=self.root, stdin=request, stdout=response, stderr=error, timeout=120)
+                result = subprocess.run(command, cwd=self.root, stdin=request, stdout=response, stderr=error,
+                                        timeout=self.probe_timeout)
             require(result.returncode == 0, f'{label}: probe exited {result.returncode}')
         self.probes.append(dict(label=label, command=command, exitCode=0, inputs=[identity(p) for p in inputs],
                                 stdin=identity(stdin), stdout=identity(stdout), stderr=identity(stderr)))

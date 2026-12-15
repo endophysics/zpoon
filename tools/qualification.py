@@ -56,6 +56,8 @@ CATALOG_TESTS = (
     "test_ironwood_recovery_gate.py",
     "note_tree_trace_regressions.py",
     "test_script_sigops_reference.py",
+    "test_script_vm_reference.py",
+    "test_script_vm_capsule.py",
     "test_sapling_balance.py",
 )
 MUTATION_CONTROLS = {
@@ -104,6 +106,16 @@ MANDATORY_CASES = {
         "test_job_and_receipt_accounting", "test_failed_positive_script", "test_foreign_execute_context",
         "test_unrelated_snapshot_field", "test_route_case_inventory", "test_probe_interval_and_finalize",
         "test_session_termination_and_order", "test_probe_disposition", "test_failed_successor_script",
+    },
+    "test_script_vm_reference.py": {
+        "test_inventory", "test_fixed_source_witnesses", "test_hand_derived_traces", "test_index_arity_precedes_width",
+    },
+    "test_script_vm_capsule.py": {
+        "test_export_unpack_and_reconsume_without_original", "test_detached_positive_and_identity",
+        "test_same_count_case_substitution_rejected", "test_same_count_family_substitution_rejected",
+        "test_missing_and_substituted_contents_rejected", "test_resealed_positive_association_rejected",
+        "test_original_path_never_falls_back", "test_omitted_source_inventory_rejected",
+        "test_changed_binary_and_contract_pair_rejected", "test_unsafe_archive_members_rejected",
     },
     "test_script_sigops_reference.py": {
         "test_literal_source_witnesses", "test_inventory_and_zero_execution_rejected",
@@ -769,6 +781,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     subcommands.add_parser("lean-integrity")
     import script_sigops_qualification as sigops
     sigops.arguments(subcommands.add_parser(sigops.GATE))
+    import script_vm_qualification as script_vm
+    script_vm.arguments(subcommands.add_parser(script_vm.GATE))
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)

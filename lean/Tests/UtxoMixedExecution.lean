@@ -1,6 +1,7 @@
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.NoteTree
 import Zcash.Runtime.Historical.Protocol
+import Zcash.Runtime.Historical.ScriptTrace
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Validation.Historical.V5SignatureDigestExec
@@ -290,6 +291,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .headerCommitment => "header_commitment"
   | .combinedReceipt => "combined_receipt"
   | .sigopsProvider => "sigops_provider"
+  | .scriptExecution error => s!"script_execution: {reprStr error}"
   | .history .receiptDisagreement => "receipt_disagreement"
   | .history .nativeHistoryShape => "native_history_shape"
   | .history (.history error) => s!"history: {reprStr error}"
@@ -386,8 +388,15 @@ private def observe (provider : Provider) (notes : Option NoteTree.Backend) (bef
       let noteCall := notes.exchange (some noteTrace)
       let verdict : Except MixedBlockValidation.Error MixedBlockValidation.Accepted ← match ← notes.allocateJob with
         | .error error => pure (.error (.noteTreeTransport error))
-        | .ok noteJob =>
-          MixedBlockValidation.finishM blake (historyExchange provider trace) noteCall job noteJob scope receipts
+        | .ok noteJob => do
+          let run ← ScriptTrace.capture notes.path job scope.commitments.projection scope.prepared receipts
+          let result ← MixedBlockValidation.finishM (run.exchange blake) (historyExchange provider trace)
+            noteCall job noteJob scope run.receipts
+          match result with
+          | .ok _ | .error (.scriptExecution (.script ..)) =>
+            unless ← run.exhausted do throw (IO.userError "unconsumed Script signing exchanges")
+          | _ => pure ()
+          pure result
       let historyTrace ← trace.get
       let noteTreeTrace := some (← noteTrace.get)
       let installed := some (MixedBlockValidation.publishState state verdict)

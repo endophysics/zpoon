@@ -7,6 +7,7 @@ mod engine;
 mod note_tree_probe;
 mod nu5_primitives;
 mod profile;
+mod script_primitives;
 mod snapshot;
 mod spend_conflicts_probe;
 use std::{
@@ -58,6 +59,7 @@ fn main() -> ExitCode {
     let result = match arguments.first().and_then(|argument| argument.to_str()) {
         Some("--observe-spend-conflicts") => observe_spend_conflicts(&arguments[1..]),
         Some("--note-tree-lines") => note_tree_probe::run_lines(&arguments[1..]),
+        Some("--script-primitive-lines") => script_primitives::run_lines(&arguments[1..]),
         Some("--observe-note-tree") => note_tree_probe::run_observation(&arguments[1..]),
         _ => {
             let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
