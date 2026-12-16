@@ -814,6 +814,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     script_vm.arguments(subcommands.add_parser(script_vm.GATE))
     import sapling_tree_qualification as sapling_tree
     sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
+    import concrete_blake_qualification as concrete_blake
+    concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)

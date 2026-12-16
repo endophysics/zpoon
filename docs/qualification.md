@@ -1086,6 +1086,42 @@ Checked history is conditional on interpreted primitives and
 parent ancestry, not on an opaque history-append result; unrelated Script,
 proof and signature verification retain their native premises.
 
+### Opt-in concrete BLAKE adoption
+
+`concrete-blake` is a separate component gate, not a change to the default
+bounded suite. See [the invocation and call map](native-checks.md#local-personalized-blake2b-256-in-the-checked-actor).
+`ConcreteBlake.validateExact_source` binds pure success to the byte model.
+`validateExactM_step` and `Step.mixed` bridge successful preparation and
+completion on the stated counted, bounded plan to the installed mixed
+observation. `Step.source`, `Step.checked` and `Step.saplingTree` expose
+ordinary preparation, checked history, checked message and tree consequences.
+They do not require a BLAKE interpretation or truth premise from the caller.
+`staged_success_pure` compares successes, not external failure behavior.
+
+The historical Script manifest authenticates original blocks, timestamps,
+genesis and native inputs for the selected configured Regtest prefix and
+siblings. No previously recorded acceptance is used. Each actor maintains
+its own state. The independent Python readers reconstruct ordered hash
+layers, signing trials, previous-output use, history and tree handoffs.
+The comparisons share protocol constants, fixtures, and non-BLAKE
+providers. `hashlib` is a reference for these observations, not a proof of
+independence from every linked library. Pure replay reuses observed SHA and
+tree interpretations, never a BLAKE table. Full snapshots include the
+stored NSM value and dormant pools as well as the paged maps.
+
+The interposer counts the one-shot BLAKE path, observes both MMR phases
+and records actual Script requests and results. Its local lane refuses
+external BLAKE requests but forwards hash opcodes, ECDSA and tree work.
+Captured native requests challenge those traps separately. Replay faults
+exercise the real checked consumer before publication, not just a JSON
+comparison. The separate NU8 probe uses a supplied boundary state and
+counted refusing exchanges. Timings include tracing, process and interposer
+costs, not pure revalidation or snapshot emission; they are not a throughput
+comparison. The semantic and axiom checks cover the elaborated Lean
+definitions, not the compiler, platform or extraction. Earlier vector and
+counter evidence is reused only for matching primitive identities and is
+not counted as a new route witness.
+
 ### History-derived transparent coins
 
 The [public example](../examples/downstream/UtxoProvenance.lean) starts at

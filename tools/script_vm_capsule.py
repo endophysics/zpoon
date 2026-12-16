@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export and reconsume sealed Script or Sapling tree observations without executing archived code."""
+"""Export and reconsume checked actor observations without executing archived code."""
 import argparse
 import hashlib
 import json
@@ -16,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'script-vm-capsule.json'
 SCHEMA = 'zpoon.script-vm.capsule.v1'
 FORMATS = {'script-vm': (MANIFEST, SCHEMA),
+           'concrete-blake': ('concrete-blake-capsule.json', 'zpoon.concrete-blake.capsule.v1'),
            'sapling-tree-component': ('sapling-tree-capsule.json', 'zpoon.sapling-tree.capsule.v1')}
 
 
 def reader(name):
-    if name == 'sapling-tree-component':
+    if name == 'concrete-blake':
+        import concrete_blake_qualification as gate
+    elif name == 'sapling-tree-component':
         import sapling_tree_qualification as gate
     else:
         require(name == 'script-vm', 'unknown evidence gate')
@@ -109,7 +112,8 @@ def vendor_pin(root, vendor):
 def trusted_reader(roles, gate):
     """Only independently installed Python modules identical to the sealed source may check it."""
     trusted = Path(__file__).resolve().parent
-    module = {'script-vm': 'script_vm_qualification.py', 'sapling-tree-component': 'sapling_tree_qualification.py'}
+    module = {'script-vm': 'script_vm_qualification.py', 'sapling-tree-component': 'sapling_tree_qualification.py',
+              'concrete-blake': 'concrete_blake_qualification.py'}
     require(Path(gate.__file__).resolve() == trusted / module[gate.GATE], 'untrusted gate reader')
     scripts = {path.name: path for path in trusted.glob('*.py')}
     sealed = {role.removeprefix('source/tools/') for role in roles
