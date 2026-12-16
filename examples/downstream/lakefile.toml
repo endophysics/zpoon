@@ -82,6 +82,9 @@ name = "V7Transparent"
 name = "V7Digests"
 
 [[lean_lib]]
+name = "TypedCoins"
+
+[[lean_lib]]
 name = "Zip219"
 
 [[lean_lib]]

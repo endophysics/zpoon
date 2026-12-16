@@ -175,6 +175,10 @@ name = "historical_sapling_tree_component"
 root = "Tests.SaplingTreeComponent"
 
 [[lean_exe]]
+name = "typed_coin_probe"
+root = "Zcash.Runtime.TypedCoinProbe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

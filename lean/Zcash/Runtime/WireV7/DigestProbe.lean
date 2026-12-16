@@ -1,4 +1,4 @@
-import Zcash.Runtime.WireV7.Transport
+import Zcash.Runtime.WireV7.DigestObservation
 import Zcash.Transaction.Digest.V7.Exec
 import Zcash.Transaction.Digest.V7.Reconstruction
 
@@ -7,6 +7,7 @@ and actual legacy demands are not authenticated by this transport. -/
 namespace Zcash.Runtime.WireV7.DigestProbe
 open Lean Zcash.Types Zcash.Encoding.Fields Zcash.Transaction.Digest.V7
 open Zcash.Primitives.Blake2b256 Zcash.Runtime.WireV7.Transport
+open Zcash.Runtime.WireV7.DigestObservation
 
 private def number (j : Json) (name : String) := j.getObjVal? name >>= Json.getNat?
 private def bytes (j : Json) (name : String) := j.getObjVal? name >>= decodeHex
@@ -35,48 +36,6 @@ private def coins (j : Json) : Except String Coins := do
     return PQSpentCoin.mk (← point x) ⟨value, ← byte x "format", ← byte x "scheme", ← wire x "commitment"⟩
   return ⟨← number j "occurrence", legacy.toList, pq.toList⟩
 
-private def kindName : Kind → String
-  | .legacy => "legacy" | .pq => "pq" | .spend => "spend" | .action => "action" | .binding => "binding"
-
-private def siteId (j : Json) : Except String SiteId := do
-  let name ← j.getObjValAs? String "kind"
-  let some kind := [Kind.legacy, .pq, .spend, .action, .binding].find? (kindName · == name)
-    | throw "unknown signing-site kind"
-  return ⟨⟨← number j "type", ← number j "variant"⟩, kind, ← j.getObjValAs? (Option Nat) "index"⟩
-
-private def siteFields (s : Site) :=
-  [("type", toJson s.id.key.typeId), ("variant", toJson s.id.key.variant),
-   ("kind", toJson (kindName s.id.kind)), ("index", toJson s.id.index), ("info", hex s.info)]
-
-private def roles := #["header", "deltas", "prevouts", "sequence", "outputs", "pqEffects", "transparent",
-  "coinbase", "spendCompact", "spendNoncompact", "spends", "outputCompact", "outputMemos",
-  "outputNoncompact", "saplingOutputs", "sapling", "orchardCompact", "orchardMemos", "orchardNoncompact",
-  "orchard", "ironwoodCompact", "ironwoodMemos", "ironwoodNoncompact", "ironwood", "effects", "txid",
-  "pqAuth", "transparentAuth", "saplingAuth", "orchardAuth", "ironwoodAuth", "auths", "auth", "amounts",
-  "scripts", "pqSpent", "signature"]
-
-private def observation (o : Observation) : Except String Json := do
-  let r := o.request
-  let some name := roles[r.index]? | throw "unknown digest role"
-  unless r.stage = .primitive ∧ r.index = Staged.roleIndex o.role do throw "incorrect primitive role"
-  return Json.mkObj [("role", toJson name), ("person", hex r.personalization.val),
-    ("job", toJson r.job), ("occurrence", toJson r.occurrence), ("version", toJson r.version),
-    ("signingRequest", toJson r.signingRequest), ("input", hex r.input), ("digest", hex o.digest.val)]
-
-private def success (id route : String) (out : Computed) : Except String Json := do
-  let q := out.query
-  let rows := out.work.elim [] Prod.snd
-  unless rows.length = out.result.signatures.length do throw "wrong signing cardinality"
-  let signatures := rows.zipWith (fun s d => Json.mkObj (siteFields s.site ++
-    [("context", hex s.context), ("digest", hex d.val)])) out.result.signatures
-  let trace ← out.result.trace.mapM observation
-  return Json.mkObj [("id", toJson id), ("status", toJson "ok"), ("route", toJson route),
-    ("job", toJson q.scope.job), ("occurrence", toJson q.scope.occurrence),
-    ("start", toJson q.cursor.position), ("limit", toJson q.cursor.limit),
-    ("branch", toJson out.view.envelope.header.branch), ("contextual", toJson q.branch.isSome),
-    ("reconstructed", hex (fields out.view).reassemble), ("txid", hex out.result.txid.val),
-    ("auth", hex out.result.auth.val), ("sites", toJson ((inventory out.view).map (Json.mkObj ∘ siteFields))),
-    ("signatures", toJson signatures), ("trace", toJson trace)]
 
 private def failure (id : String) (err : Zcash.Transaction.Digest.V7.Error) : Json :=
   let reason := match err with

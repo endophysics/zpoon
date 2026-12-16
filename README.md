@@ -31,8 +31,10 @@ providers and a distinct Zebra full-Commit path.
 
 On the experimental NU8 branch, `import Zcash.Experimental.NU8` also exposes
 [V7 transaction digests and variant-zero signing](docs/qualification.md#experimental-v7-transaction-digests).
-The caller supplies spent outputs. Computing these messages does not verify
-signatures or enable NU8 consensus.
+The raw digest API takes supplied spent outputs. For
+[typed coin resolution](docs/qualification.md#experimental-typed-coin-resolution),
+start with a retained inventory and ordered original V5–V7 transactions instead.
+Neither operation verifies signatures or enables NU8 consensus.
 
 ## Commands
 

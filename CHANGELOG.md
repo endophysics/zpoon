@@ -1,5 +1,12 @@
 # Changelog
 
+## Experimental typed coin resolution
+
+- Resolve legacy and PQ inputs in one inventory, including outputs of earlier
+  V5–V7 transactions. Use those coins for V7 signing and checked gross transfers.
+- Inspect the conditional proposal with `typed_coin_probe` and qualify it with
+  `typed-coins`. This does not install state or authorize a spend.
+
 ## Experimental V7 transaction digests
 
 - Construct ZIP 248 transaction IDs, authorizing-data commitments and

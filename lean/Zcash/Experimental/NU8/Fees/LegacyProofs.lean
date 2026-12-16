@@ -183,26 +183,31 @@ private theorem legacyShieldedIn_eq {co : Consensus} {b : LegacyBody} {value : I
   simp only [List.sum_nil] at zEq
   omega
 
-theorem LegacySource.cancel {co height c previous l}
-    (s : LegacySource co height c previous l) (o : l.coinbase = false) :
-    l.flows.deltas.total = -l.fee := by
-  obtain ⟨b, _, _, _, amounts, _, cb, flow⟩ := s
-  have noncb : b.coinbase = false := cb ▸ o
+/-- The arithmetic does not depend on where the previous outputs originated. -/
+theorem LegacyAmounts.cancel {co b previous fee}
+    (amounts : LegacyAmounts co b previous fee) (noncb : b.coinbase = false) :
+    (b.flows previous).deltas.total = -fee := by
   simp only [LegacyAmounts, noncb, Bool.false_eq_true, ↓reduceIte] at amounts
-  obtain ⟨ti, si, vi, vo, tiStage, siStage, viStage, voStage, _, fee, _⟩ := amounts
+  obtain ⟨ti, si, vi, vo, tiStage, siStage, viStage, voStage, _, feeEq, _⟩ := amounts
   have tiEq := checkedSum_eq tiStage
   have siEq := legacyShieldedIn_eq siStage
   have viEq := checkedAdd_eq viStage
   have voEq := legacyValueOut_eq voStage
-  rw [flow]
   change ((b.outputs.map Output.value).sum - (previous.map Previous.value).sum) +
     (0 - 0) + (Flow.ofBalance b.sapling).delta +
     (Flow.ofBalance (b.orchard.getD 0)).delta +
-    (Flow.ofBalance (b.ironwood.getD 0)).delta = -l.fee
+    (Flow.ofBalance (b.ironwood.getD 0)).delta = -fee
   rw [Flow.ofBalance_delta, Flow.ofBalance_delta, Flow.ofBalance_delta]
   simp only [Int.max_def] at siEq voEq
   split at siEq <;> split at siEq <;>
     split at voEq <;> split at voEq <;> split at voEq <;> split at siEq <;> omega
+
+theorem LegacySource.cancel {co height c previous l}
+    (s : LegacySource co height c previous l) (o : l.coinbase = false) :
+    l.flows.deltas.total = -l.fee := by
+  obtain ⟨b, _, _, _, amounts, _, cb, flow⟩ := s
+  rw [flow]
+  exact amounts.cancel (cb ▸ o)
 
 theorem historicalReadback5 (roles : V5Projection.Roles) (scope : V5Projection.Scope)
     (b : V5Projection.Body) (admission : V5Projection.DTOAdmission b)

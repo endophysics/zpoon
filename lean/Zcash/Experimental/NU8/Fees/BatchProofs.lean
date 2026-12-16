@@ -79,13 +79,14 @@ theorem prepare_iff (co h xs t) : prepare co h xs = .ok t ↔ Ordered co h 0 xs 
     | cons r rs => cases v; exact a
   · rcases t with ⟨r,rs⟩; exact fun h => ⟨_, h, rfl⟩
 
-private theorem pools_iff (co b) : poolsOk co b = true ↔ InRange co b := by
+theorem pools_iff (co b) : poolsOk co b = true ↔ InRange co b := by
   simp [poolsOk, InRange, money_iff, and_assoc]
 
 private theorem issued_iff (co b) : issuedOk co b = true ↔ IssuedRange co b := by
   simp [issuedOk, IssuedRange, pools_iff, money_iff, and_assoc]
 
-theorem poolLoop_iff (co b rs last) : poolLoop co b rs = some last ↔ PoolSteps co b rs last := by
+theorem poolLoop_iff (co b rs last) :
+    poolLoop co (fun r : Row => r.detail.physical) b rs = some last ↔ PoolSteps co b rs last := by
   induction rs generalizing b with
   | nil =>
     constructor
@@ -99,14 +100,18 @@ theorem poolLoop_iff (co b rs last) : poolLoop co b rs = some last ↔ PoolSteps
       · intro e; contradiction
     · intro s
       cases s with
-      | next h rest => rw [if_pos ((pools_iff ..).mpr h)]; exact (ih _).mpr rest
+      | next h rest => rw [ite_eq_left ((pools_iff ..).mpr h)]; exact (ih _).mpr rest
 
-theorem settle_iff (co b f rs out) : settle co b f rs = some out ↔ Settlement co b f rs out := by
-  unfold settle
+theorem settleBy_iff (co b f) (change : α → Deltas) (rs : List α) (out : Balances) :
+    settleBy co b f change rs = some out ↔
+      IssuedRange co b ∧ poolLoop co change b.physical rs = some out.physical ∧
+      out.deferred = b.deferred + credit f.deposits 0 ∧
+      out.fdldf = b.fdldf + credit f.deposits 1 ∧
+      f.total = credit f.deposits 0 + credit f.deposits 1 ∧ IssuedRange co out := by
+  unfold settleBy
   dsimp only
   by_cases a : issuedOk co b = true
-  · simp only [a, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Option.bind_eq_some_iff,
-      poolLoop_iff]
+  · simp only [a, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Option.bind_eq_some_iff]
     constructor
     · rintro ⟨p,steps,accepted⟩
       split at accepted
@@ -117,8 +122,11 @@ theorem settle_iff (co b f rs out) : settle co b f rs = some out ↔ Settlement 
       rintro ⟨_,steps,hd,ho,exactD,finalRange⟩
       change d = _ at hd; change o = _ at ho
       subst d; subst o
-      exact ⟨p,steps,if_pos ⟨exactD,(issued_iff ..).mpr finalRange⟩⟩
-  · simp [Settlement, ← issued_iff, a]
+      exact ⟨p,steps,ite_eq_left ⟨exactD,(issued_iff ..).mpr finalRange⟩⟩
+  · simp [← issued_iff, a]
+
+theorem settle_iff (co b f rs out) : settle co b f rs = some out ↔ Settlement co b f rs out := by
+  simp only [settle, settleBy_iff, poolLoop_iff, Settlement]
 
 /-- The selected legacy domain is past the activation disbursement. Obtain the
 same checked claim without replacing the inherited schedule by supplied deposits. -/
@@ -180,7 +188,7 @@ theorem entitlement_iff {co h parent fees u r} (a : ReserveSource co h parent fe
   | modern v p b => cases b <;>
     simp [entitlement, Entitled, step_ok, enforce_ok, money_iff, and_assoc]
 
-private theorem select_iff (p k scope f) : selectFunding p k scope = .ok f ↔
+theorem selectFunding_iff (p k scope f) : selectFunding p k scope = .ok f ↔
     Zip219.Context p k.candidate true ∧ Selected p k ∧ scope = .feesAndFields f ∧ f.cut = k := by
   rw [← Zip219.resolve_iff]
   unfold selectFunding
@@ -189,7 +197,7 @@ private theorem select_iff (p k scope f) : selectFunding p k scope = .ok f ↔
   | ok active => cases active <;> cases scope <;> simp <;> split <;> grind
 
 theorem analyze_iff (p base scope xs q) : analyze p base scope xs = .ok q ↔ Component p base scope xs q := by
-  simp only [analyze, step_ok, select_iff, prepare_iff, need_ok, reserve_iff, enforce_ok, settle_iff,
+  simp only [analyze, step_ok, selectFunding_iff, prepare_iff, need_ok, reserve_iff, enforce_ok, settle_iff,
     pure, Except.pure, Except.ok.injEq]
   constructor
   · rintro ⟨f,⟨ct,se,sc,k⟩,t,ordered,r,a,_,sub,⟨⟩,claim,out,settled,rfl⟩

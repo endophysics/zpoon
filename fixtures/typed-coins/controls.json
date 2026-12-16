@@ -1,0 +1,562 @@
+{
+  "canonical_case_json_sha256": "995d09a55f466910dcce59103db497b51c4cf8dabca285ac98b2063747cae2fb",
+  "legacy_sha256": "617cbf21e83211c187e2e95c2bfdb5d98217284784e8e53a5e79544803070b71",
+  "cases": [
+    {
+      "family": "failure-continuation",
+      "id": "healthy-continuation"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "digest-coupled"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "digest-retagged"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "digest-changed-script"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "digest-changed-value"
+    },
+    {
+      "family": "signing",
+      "id": "selected-site"
+    },
+    {
+      "family": "signing",
+      "id": "missing-site"
+    },
+    {
+      "family": "signing",
+      "id": "bad-suffix"
+    },
+    {
+      "family": "signing",
+      "id": "unsupported-metadata"
+    },
+    {
+      "family": "amounts",
+      "id": "gross-small-net"
+    },
+    {
+      "family": "accounting",
+      "id": "aggregate-fee-rounding"
+    },
+    {
+      "family": "amounts",
+      "id": "gross-overflow-cancelled-net"
+    },
+    {
+      "family": "accounting",
+      "id": "delta-mismatch"
+    },
+    {
+      "family": "parent",
+      "id": "missing"
+    },
+    {
+      "family": "parent",
+      "id": "key-mismatch"
+    },
+    {
+      "family": "parent",
+      "id": "same-height-parent"
+    },
+    {
+      "family": "parent",
+      "id": "fabricated-creator"
+    },
+    {
+      "family": "parent",
+      "id": "invalid-version"
+    },
+    {
+      "family": "parent",
+      "id": "v7-origin-before-activation"
+    },
+    {
+      "family": "consumption",
+      "id": "null-input"
+    },
+    {
+      "family": "identity",
+      "id": "equal-output-distinct-indices"
+    },
+    {
+      "family": "parent",
+      "id": "origin-version-1"
+    },
+    {
+      "family": "parent",
+      "id": "origin-version-4"
+    },
+    {
+      "family": "parent",
+      "id": "origin-version-5"
+    },
+    {
+      "family": "parent",
+      "id": "origin-version-6"
+    },
+    {
+      "family": "parent",
+      "id": "origin-version-7"
+    },
+    {
+      "family": "pq",
+      "id": "pq-parent-spend"
+    },
+    {
+      "family": "parent",
+      "id": "parent-unknown-scheme"
+    },
+    {
+      "family": "parent",
+      "id": "parent-pq-old-version"
+    },
+    {
+      "family": "kind",
+      "id": "wrong-kind"
+    },
+    {
+      "family": "kind",
+      "id": "cross-kind-repeat"
+    },
+    {
+      "family": "consumption",
+      "id": "repeat-in-transaction"
+    },
+    {
+      "family": "consumption",
+      "id": "repeat-across-transactions"
+    },
+    {
+      "family": "dependencies",
+      "id": "two-level-chain"
+    },
+    {
+      "family": "dependencies",
+      "id": "forward-reference"
+    },
+    {
+      "family": "index-retention",
+      "id": "skipped-opreturn-before-pq"
+    },
+    {
+      "family": "maturity",
+      "id": "maturity-before"
+    },
+    {
+      "family": "maturity",
+      "id": "maturity-at"
+    },
+    {
+      "family": "coinbase",
+      "id": "coinbase-spend-outputs"
+    },
+    {
+      "family": "failure-continuation",
+      "id": "failed-prefix"
+    },
+    {
+      "family": "identity",
+      "id": "duplicate-txid"
+    },
+    {
+      "family": "mixed-dependencies",
+      "id": "mixed-chain-v5"
+    },
+    {
+      "family": "mixed-dependencies",
+      "id": "mixed-chain-v6"
+    },
+    {
+      "family": "mixed-dependencies",
+      "id": "mixed-v5-v7-v6"
+    },
+    {
+      "family": "accounting",
+      "id": "mixed-legacy-fee-collection"
+    },
+    {
+      "family": "parent",
+      "id": "duplicate-parent-key"
+    },
+    {
+      "family": "kind",
+      "id": "split-kind-parent-key"
+    },
+    {
+      "family": "parent",
+      "id": "future-parent"
+    },
+    {
+      "family": "signing",
+      "id": "legacy-selection-refused"
+    },
+    {
+      "family": "sources",
+      "id": "bounded-v5"
+    },
+    {
+      "family": "sources",
+      "id": "trailing-v5"
+    },
+    {
+      "family": "sources",
+      "id": "bounded-v6"
+    },
+    {
+      "family": "sources",
+      "id": "trailing-v6"
+    },
+    {
+      "family": "kind",
+      "id": "legacy-consumes-created-pq"
+    },
+    {
+      "family": "identity",
+      "id": "parent-overwrite"
+    },
+    {
+      "family": "identity",
+      "id": "parent-overwrite-after-spend"
+    },
+    {
+      "family": "coinbase",
+      "id": "coinbase-pq-creation"
+    },
+    {
+      "family": "coinbase",
+      "id": "same-block-coinbase-spend"
+    },
+    {
+      "family": "amounts",
+      "id": "amount-zero"
+    },
+    {
+      "family": "amounts",
+      "id": "amount-maximum"
+    },
+    {
+      "family": "output-policy",
+      "id": "output-negative"
+    },
+    {
+      "family": "output-policy",
+      "id": "output-over-money"
+    },
+    {
+      "family": "output-policy",
+      "id": "output-unknown-format"
+    },
+    {
+      "family": "output-policy",
+      "id": "output-unknown-scheme"
+    },
+    {
+      "family": "accounting",
+      "id": "shielded-only"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "shielded-site-transparent-input"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "shielded-site-changed-script"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "mixed-kinds-gross"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "mixed-kinds-changed-commitment"
+    },
+    {
+      "family": "coinbase",
+      "id": "legacy-coinbase-v5"
+    },
+    {
+      "family": "coinbase",
+      "id": "legacy-coinbase-v6"
+    },
+    {
+      "family": "capability",
+      "id": "epoch-zero"
+    },
+    {
+      "family": "capability",
+      "id": "budget-small"
+    },
+    {
+      "family": "capability",
+      "id": "preactivation"
+    },
+    {
+      "family": "capability",
+      "id": "unknown-variant"
+    },
+    {
+      "family": "transport",
+      "id": "noncanonical-amount"
+    },
+    {
+      "family": "sources",
+      "id": "trailing-source"
+    },
+    {
+      "family": "sources",
+      "id": "bounded-source"
+    },
+    {
+      "family": "failure-continuation",
+      "id": "staged-failure"
+    },
+    {
+      "family": "failure-continuation",
+      "id": "same-parent-replacement"
+    },
+    {
+      "family": "sources",
+      "id": "wrong-branch-v5"
+    },
+    {
+      "family": "sources",
+      "id": "wrong-branch-v6"
+    },
+    {
+      "family": "sources",
+      "id": "wrong-branch-v7"
+    },
+    {
+      "family": "signing",
+      "id": "successful-demand"
+    },
+    {
+      "family": "capability",
+      "id": "budget-at-limit"
+    },
+    {
+      "family": "capability",
+      "id": "budget-over-limit"
+    },
+    {
+      "family": "coinbase",
+      "id": "pq-at-activation"
+    },
+    {
+      "family": "maturity",
+      "id": "pq-coinbase-maturity-at"
+    },
+    {
+      "family": "maturity",
+      "id": "pq-coinbase-maturity-before"
+    },
+    {
+      "family": "coinbase",
+      "id": "pq-coinbase-pq-output-restricted"
+    },
+    {
+      "family": "index-retention",
+      "id": "large-and-embedded-opreturn-before-pq"
+    },
+    {
+      "family": "transport",
+      "id": "malformed-pq-commitment"
+    },
+    {
+      "family": "accounting",
+      "id": "negative-coinbase-contribution"
+    },
+    {
+      "family": "accounting",
+      "id": "positive-parent-reissuance"
+    },
+    {
+      "family": "amounts",
+      "id": "legacy-checked-sum-overflow"
+    },
+    {
+      "family": "digest-coupling",
+      "id": "shielded-site-changed-amount"
+    },
+    {
+      "family": "accounting",
+      "id": "different-funding-profile"
+    },
+    {
+      "family": "accounting",
+      "id": "different-funding-tip"
+    },
+    {
+      "family": "accounting",
+      "id": "different-funding-height"
+    },
+    {
+      "family": "accounting",
+      "id": "different-deposits"
+    },
+    {
+      "family": "sources",
+      "id": "repeated-occurrence"
+    },
+    {
+      "family": "coinbase",
+      "id": "coinbase-with-input"
+    },
+    {
+      "family": "coinbase",
+      "id": "pq-coinbase-legacy-output-restricted"
+    },
+    {
+      "family": "kind",
+      "id": "v5-wrong-parent-kind"
+    },
+    {
+      "family": "coinbase",
+      "id": "v5-configured-unshielded-spend"
+    },
+    {
+      "family": "kind",
+      "id": "v6-wrong-parent-kind"
+    },
+    {
+      "family": "coinbase",
+      "id": "v6-configured-unshielded-spend"
+    },
+    {
+      "family": "native-overlap",
+      "id": "legacy-native-overlap"
+    }
+  ],
+  "reference": [
+    "test_transport_refusal",
+    "test_adjacent_failure_replacement",
+    "test_selected_branch_and_budget",
+    "test_pq_coinbase_maturity",
+    "test_legacy_script_filter_and_pq_commitment",
+    "test_fees_and_legacy_overflow",
+    "test_changed_amount_reaches_shielded_signer",
+    "test_inventory_and_flow",
+    "test_derived_signing_changes",
+    "test_rejections_preserve_parent",
+    "test_index_retention",
+    "test_continuation_and_boundary",
+    "test_equal_output_ordinals",
+    "test_three_version_chain",
+    "test_aggregate_rounding",
+    "test_mixed_kind_coupling_and_unrelated_preservation",
+    "test_shielded_signer_commits_to_spent_transparent_coin"
+  ],
+  "audited": [
+    "Zcash.Experimental.NU8.Coins.readFrame_iff",
+    "Zcash.Experimental.NU8.Coins.digestPoint_wire",
+    "Zcash.Experimental.NU8.Coins.Original.modern_epoch",
+    "Zcash.Experimental.NU8.Coins.load_iff",
+    "Zcash.Experimental.NU8.Coins.Imported.lookup",
+    "Zcash.Experimental.NU8.Coins.Imported.valid",
+    "Zcash.Experimental.NU8.Coins.consume_iff",
+    "Zcash.Experimental.NU8.Coins.install_iff",
+    "Zcash.Experimental.NU8.Coins.walk_iff",
+    "Zcash.Experimental.NU8.Coins.creations_iff",
+    "Zcash.Experimental.NU8.Coins.Aligned.index",
+    "Zcash.Experimental.NU8.Coins.Consumption.wasLive",
+    "Zcash.Experimental.NU8.Coins.Consumption.remaining",
+    "Zcash.Experimental.NU8.Coins.Consumption.unique",
+    "Zcash.Experimental.NU8.Coins.Installation.lookup",
+    "Zcash.Experimental.NU8.Coins.Walk.inventory",
+    "Zcash.Experimental.NU8.Coins.Walk.coverage",
+    "Zcash.Experimental.NU8.Coins.aligned_coinsMatch",
+    "Zcash.Experimental.NU8.Coins.signing_fidelity",
+    "Zcash.Experimental.NU8.Coins.spent_partition_length",
+    "Zcash.Experimental.NU8.Coins.sign_iff",
+    "Zcash.Experimental.NU8.Coins.signed_original",
+    "Zcash.Experimental.NU8.Coins.assess_iff",
+    "Zcash.Experimental.NU8.Coins.legacy_readback_subset",
+    "Zcash.Experimental.NU8.Coins.legacyResolved_subset_iff",
+    "Zcash.Experimental.NU8.Coins.modern_equal_gross",
+    "Zcash.Experimental.NU8.Coins.submit_iff",
+    "Zcash.Experimental.NU8.Coins.submit_inventory",
+    "Zcash.Experimental.NU8.Coins.submit_no_self",
+    "Zcash.Experimental.NU8.Coins.submit_modern",
+    "Zcash.Experimental.NU8.Coins.submit_legacy",
+    "Zcash.Experimental.NU8.Coins.public_accounting",
+    "Zcash.Experimental.NU8.Coins.compose",
+    "Zcash.Experimental.NU8.Coins.failure_preserves",
+    "Zcash.Experimental.NU8.Coins.embedLegacy_injective",
+    "Zcash.Experimental.NU8.Coins.CertifiedImport.original_entries",
+    "Zcash.Experimental.NU8.Coins.submit_certified",
+    "Zcash.Experimental.NU8.Coins.SourceResolvedInputs.toTyped",
+    "Zcash.Runtime.TypedCoinProbe.run"
+  ],
+  "dependencies": {
+    "Zcash.Experimental.NU8.Coins.submit_iff": [
+      "Zcash.Experimental.NU8.Coins.walk_iff",
+      "Zcash.Experimental.NU8.Coins.readFrame_iff",
+      "Zcash.Experimental.NU8.Coins.load_iff",
+      "Zcash.Experimental.NU8.Coins.signRows_iff",
+      "Zcash.Experimental.NU8.Coins.assess_iff",
+      "Zcash.Experimental.NU8.Fees.selectFunding_iff"
+    ],
+    "Zcash.Experimental.NU8.Coins.submit_inventory": [
+      "Zcash.Experimental.NU8.Coins.Walk.inventory",
+      "Zcash.Experimental.NU8.Coins.Installation.lookup",
+      "Zcash.Experimental.NU8.Coins.Consumption.unique",
+      "Zcash.Experimental.NU8.Coins.Consumption.wasLive"
+    ],
+    "Zcash.Experimental.NU8.Coins.submit_certified": [
+      "Zcash.Experimental.NU8.Coins.submit_inventory",
+      "Zcash.Experimental.NU8.Coins.CertifiedImport.original_entries"
+    ],
+    "Zcash.Experimental.NU8.Coins.submit_modern": [
+      "Zcash.Experimental.NU8.Coins.signed_original",
+      "Zcash.Experimental.NU8.Coins.aligned_coinsMatch",
+      "Zcash.Experimental.NU8.Coins.signing_fidelity",
+      "Zcash.Transaction.Digest.V7.Computation.resolved",
+      "Zcash.Transaction.Digest.V7.concrete_iff",
+      "Zcash.Experimental.NU8.Coins.EconomicReadback.transparent"
+    ],
+    "Zcash.Experimental.NU8.Coins.submit_legacy": [
+      "Zcash.Experimental.NU8.Coins.Original.legacy",
+      "Zcash.Experimental.NU8.Coins.previousCoins_iff",
+      "Zcash.Experimental.NU8.Coins.EconomicReadback.transparent"
+    ],
+    "Zcash.Experimental.NU8.Coins.public_accounting": [
+      "Zcash.Experimental.NU8.Coins.modern_balance",
+      "Zcash.Experimental.NU8.Fees.LegacyAmounts.cancel",
+      "Zcash.Experimental.NU8.Fees.ReserveSource.equations",
+      "Zcash.Experimental.NU8.Coins.settlement_transfer"
+    ],
+    "Zcash.Experimental.NU8.Coins.compose": [
+      "Zcash.Experimental.NU8.Coins.public_accounting",
+      "Zcash.Experimental.NU8.Coins.EconomicPoolSteps.sum"
+    ],
+    "Zcash.Runtime.TypedCoinProbe.run": [
+      "Zcash.Experimental.NU8.Coins.submit",
+      "Zcash.Experimental.NU8.Coins.walk",
+      "Zcash.Experimental.NU8.Coins.consume",
+      "Zcash.Experimental.NU8.Coins.install",
+      "Zcash.Experimental.NU8.Coins.readFrame",
+      "Zcash.Experimental.NU8.Coins.sign",
+      "Zcash.Experimental.NU8.Coins.signCached",
+      "Zcash.Experimental.NU8.Coins.assess",
+      "Zcash.Experimental.NU8.Coins.legacyResolved",
+      "Zcash.Experimental.NU8.Coins.modernFlows",
+      "Zcash.Transaction.Identity.V5.digest",
+      "Zcash.Transaction.Identity.V6.digest",
+      "Zcash.Transaction.Digest.V7.concrete",
+      "Zcash.Primitives.Blake2b256.hash"
+    ]
+  },
+  "specifications": [
+    "Zcash.Experimental.NU8.Coins.FrameSpec",
+    "Zcash.Experimental.NU8.Coins.InventorySpec",
+    "Zcash.Experimental.NU8.Coins.EconomicsSpec"
+  ]
+}

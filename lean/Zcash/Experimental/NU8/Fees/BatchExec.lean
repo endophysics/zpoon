@@ -82,19 +82,25 @@ def poolsOk (co : Consensus) (b : Deltas) :=
 def issuedOk (co : Consensus) (b : Balances) :=
   poolsOk co b.physical && moneyRange co b.deferred && moneyRange co b.fdldf && moneyRange co b.issued
 
-def poolLoop (co : Consensus) : Deltas → List Row → Option Deltas
+/-- Each component projects the checked physical effect of its own row.
+Settlement never needs to synthesize a legacy transaction or spent context. -/
+def poolLoop (co : Consensus) (change : α → Deltas) : Deltas → List α → Option Deltas
   | b, [] => some b
   | b, x :: xs =>
-    let next := b.add x.detail.physical
-    if poolsOk co next then poolLoop co next xs else none
+    let next := b.add (change x)
+    if poolsOk co next then poolLoop co change next xs else none
 
-def settle (co : Consensus) (b : Balances) (f : Funding) (rs : List Row) : Option Balances := do
+def settleBy (co : Consensus) (b : Balances) (f : Funding) (change : α → Deltas)
+    (rs : List α) : Option Balances := do
   if !issuedOk co b then none else
-    let physical ← poolLoop co b.physical rs
+    let physical ← poolLoop co change b.physical rs
     let d := credit f.deposits 0
     let other := credit f.deposits 1
     let out : Balances := ⟨physical,b.deferred+d,b.fdldf+other⟩
     if f.total = d + other ∧ issuedOk co out then some out else none
+
+def settle (co : Consensus) (b : Balances) (f : Funding) (rs : List Row) : Option Balances :=
+  settleBy co b f (fun r => r.detail.physical) rs
 
 def selectFunding (p : Profile) (k : Cut) (scope : Scope) : Except String Funding :=
   match Zip219.resolve p k.candidate with

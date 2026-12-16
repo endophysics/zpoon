@@ -1101,6 +1101,84 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental typed coin resolution
+
+`Zcash.Experimental.NU8.Coins.submit` takes a retained parent and an ordered
+list of bounded original transactions. It returns the unchanged parent and
+either an error or a conditional proposal. The [example](../examples/downstream/TypedCoins.lean)
+obtains both a gross transfer and signing messages for the same occurrence.
+The earlier `Fees.submit` remains restricted: its previous outputs are
+parent-only and it does not accept a transparent V7 transfer.
+
+One map keyed by wire-order TxID and uint32 index holds legacy scripts or
+PQ format, scheme and commitment. The immutable parent ID set is checked
+even after a spend. Each transaction consumes legacy then PQ inputs and
+only then makes its outputs available. Every encoded legacy output advances
+the index and contributes value, even if its script starts with `6a` or
+exceeds 10,000 bytes. PQ indices start after **all** legacy outputs.
+A PQ commitment is not a script. Only format 0, scheme 1 is supported.
+The configured overlay activates PQ with NU8, not at a public height. It
+inherits maturity 100 and permits unshielded older-format coinbase spends;
+a V7 spend of any coinbase coin must have no transparent outputs.
+
+Signing extends the original V7 roots with the resolved amounts and
+conditions. Even a shielded signer commits to this vector. A `demand`
+signature operand is supplied, not a VM execution trace. A V7 transparent
+delta is inputs minus outputs; the physical ledger change has the opposite
+sign. Separate gross limits still apply even at zero net. The live inventory
+is not a pool-balance certificate. The checked fee, removal and reserve
+rules retain the [monetary limitations](nu8-source-inventory.md).
+
+The JSONL probe uses decimal strings for cut fields, amounts, ordinals,
+indices and budgets; signing-site selectors retain the digest API's JSON
+integer fields. Use lowercase wire hex. Supply `entries` as key and coin
+pairs, `transactions` as ordered `ordinal`, `source` (`bytes`, `start`,
+`limit`) and `selection` objects (`null` selects all), and one `context`,
+`balances`, `reserve`, `funding`, `epoch`, `job` and `budget`. See
+[the case generator](../tools/typed_coin_cases.py) for complete examples.
+A batch is limited to 16 MiB. Per request the inspector supports 4,096
+parent entries, 256 transactions, 256 KiB of selected source, a budget up
+to 2,000,000 and a 16 MiB proposal. Transport and resource failures are
+operational, not consensus verdicts.
+
+Run from the checkout with a fresh external `RUN` directory, a reviewed
+contract digest and an external copy of the pinned Zebra tree at `ZEBRA`:
+
+```sh
+PROBE=lean/.lake/build/bin/typed_coin_probe
+(cd lean && lake build typed_coin_probe +Zcash.Experimental.NU8)
+(cd examples/downstream && lake build +TypedCoins)
+python3 -B tools/qualification.py --root . --output "$RUN/gate" typed-coins \
+  --probe "$PROBE" --expected-contract-digest "$REVIEWED_CONTRACT"
+python3 -B tools/typed_coin_review.py export --root . --output "$RUN/gate" \
+  --probe "$PROBE" --vendor "$ZEBRA" --revision "$(git rev-parse HEAD)" \
+  --archive "$RUN/coins.tar.gz" --descriptor "$RUN/descriptor.json"
+```
+
+Retain the printed descriptor digest separately as `DESCRIPTOR_SHA256`.
+From a trusted matching reader checkout, not from the untrusted archive:
+
+```sh
+python3 -B tools/typed_coin_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/coins.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+python3 -B tests/typed_coin_review_controls.py --vendor "$ZEBRA" \
+  --archive "$RUN/coins.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+```
+
+The gate compares complete results with independent byte, finite-map,
+digest and accounting readers. The [retained native overlap](../fixtures/typed-coins/legacy.json)
+pins a configured NU6.3 fork projection and six input observations. Those
+unchanged V5/V6 source intervals, IDs, spent outputs and transfers are
+comparable because neither their formats nor the previous-output bytes
+depend on the replacement prefix. The V4 outputs are imported as supplied
+coins. This is not a new native run, V7 oracle, authorization result or
+evidence of ancestry at the experimental cut. `submit_certified` instead
+requires an actual certified historical state and exact table agreement.
+External funding, authentic balances, block framing, remaining policy,
+global budgets and cryptographic verification remain separate obligations.
+
 ### Experimental V7 transaction digests
 
 Import `Zcash.Experimental.NU8` and use `Zcash.Transaction.Digest.V7.concrete`

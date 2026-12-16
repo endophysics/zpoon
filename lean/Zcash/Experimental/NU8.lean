@@ -12,6 +12,8 @@ import Zcash.Transaction.V7.Transparent.Reassemble
 import Zcash.Transaction.V7.Transparent.IndexProofs
 import Zcash.Experimental.NU8.Zip219.BatchProofs
 import Zcash.Experimental.NU8.Fees.CompositionProofs
+import Zcash.Experimental.NU8.Coins.AccountingProofs
+import Zcash.Experimental.NU8.Coins.LegacyProofs
 import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -37,4 +39,8 @@ decisions and checked public transition do not select a complete NU8 policy.
 `Fees.declare7` reads a declaration only. `Fees.submit` checks the ordered
 accounting slice and returns the original parent alongside a conditional
 proposal or an error. Neither function authorizes a transaction or a block.
+
+`Coins.submit` takes the original ordered transactions and a retained typed
+inventory. It derives both the signing and accounting inputs and returns a
+conditional proposal. Local inventory validity does not prove ancestry.
 -/
