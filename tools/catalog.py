@@ -494,7 +494,8 @@ MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees")
 
 
 def _experimental_owner(owner: Any) -> bool:
-    return owner in MIXED_EXPERIMENTAL or str(owner).startswith("Zcash.Transaction.V7.")
+    return (owner in MIXED_EXPERIMENTAL or owner == "Zcash.Transaction.Digest.V7"
+            or str(owner).startswith("Zcash.Transaction.V7."))
 
 
 def _validate_upgrades(value: Any, where: str, upgrade_order: dict[str, int],
@@ -1246,16 +1247,22 @@ def _validate_model_links(
             _require(len(families) == len(set(families)), f"scenario {scenario_id} repeats a required family", errors)
         inventory = {"scenario:experimental-v7-envelope": "v7", "scenario:experimental-v7-shielded": "v7",
                      "scenario:experimental-v7-transparent": "v7",
+                     "scenario:experimental-v7-digests": "digest",
                      "scenario:experimental-zip219": "zip219",
                      "scenario:experimental-fees": "fees"}.get(scenario_id)
-        for key in ("v7", "zip219", "fees"):
+        for key in ("v7", "zip219", "fees", "digest"):
+            identity = "digest_controls_sha256" if key == "digest" else f"{key}_requests_sha256"
             if key != inventory:
-                _require(f"{key}_requests_sha256" not in scenario and f"{key}_mutations" not in scenario,
+                _require(identity not in scenario and f"{key}_mutations" not in scenario,
                          f"{scenario_id} cannot own {key.upper()} inventories", errors)
         if inventory:
             component = scenario_id.removeprefix("scenario:experimental-")
             path = root / f"fixtures/{component}-requests.json"
-            _require(path.is_file() and scenario.get(f"{inventory}_requests_sha256") == _sha256_bytes(path.read_bytes()),
+            identity = f"{inventory}_requests_sha256"
+            if inventory == "digest":
+                path = root / f"fixtures/{component}/controls.json"
+                identity = "digest_controls_sha256"
+            _require(path.is_file() and scenario.get(identity) == _sha256_bytes(path.read_bytes()),
                      f"{scenario_id} requires the reviewed {inventory.upper()} request inventory", errors)
             faults = scenario.get(f"{inventory}_mutations")
             valid = isinstance(faults, list) and faults and all(

@@ -447,7 +447,7 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     # Opt-in roots may consume stable foundations, never the reverse.
     if "Zcash.Experimental.NU8.Spec" in modules:
         pairs |= {(root, target) for root in ("Zcash.Spec", "Zcash.Exec", "Zcash.Proofs")
-                  for target in ("Zcash.Experimental", "Zcash.Transaction.V7")}
+                      for target in ("Zcash.Experimental", "Zcash.Transaction.V7", "Zcash.Transaction.Digest.V7")}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
               if theorem != "Zcash.Accounting.ArithmeticProofs"}
@@ -495,8 +495,8 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
         home = _required_string(declarations[name].get("home_module"), f"specification {name}.home_module")
         owners.add(home)
         research = any(_matches_prefix(prefix, name) and _matches_prefix(prefix, home)
-                       for prefix in ("Zcash.Transaction.V7", "Zcash.Experimental.NU8.Zip219",
-                                      "Zcash.Experimental.NU8.Fees"))
+                       for prefix in ("Zcash.Transaction.V7", "Zcash.Transaction.Digest.V7",
+                                      "Zcash.Experimental.NU8.Zip219", "Zcash.Experimental.NU8.Fees"))
         root, reachable = (experimental, opt_in) if research else (public, stable)
         if home not in reachable:
             violations.append(f"registered specification {name} in {home} is not reachable from {root}")

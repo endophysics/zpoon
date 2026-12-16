@@ -2,6 +2,14 @@
 
 Run `lake build` from this directory to build the examples as a separate package against Zpoon's public library.
 
+## Experimental V7 transaction digests
+
+Run `lake build V7Digests`. [The example](V7Digests.lean) checks a mixed
+transaction and one with no transparent inputs through the local BLAKE2b
+exchange. `signing_at` recovers the original bytes and the exact message at
+any selected inventory position. Its coins and signatures are synthetic;
+see [scope and qualification](../../docs/qualification.md#experimental-v7-transaction-digests).
+
 ## Experimental ZIP 219
 
 `lake build Zip219` checks [a supplied V5 withdrawal and V7 effecting-map

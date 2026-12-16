@@ -159,6 +159,10 @@ name = "v7_transparent_probe"
 root = "Zcash.Runtime.WireV7.TransparentProbe"
 
 [[lean_exe]]
+name = "v7_digest_probe"
+root = "Zcash.Runtime.WireV7.DigestProbe"
+
+[[lean_exe]]
 name = "zip219_probe"
 root = "Zcash.Runtime.Zip219Probe"
 

@@ -29,6 +29,11 @@ providers and a distinct Zebra full-Commit path.
 - [`tools/zpoon.py`](tools/zpoon.py) runs checks and maps requirements to rules,
   proofs, and verification evidence.
 
+On the experimental NU8 branch, `import Zcash.Experimental.NU8` also exposes
+[V7 transaction digests and variant-zero signing](docs/qualification.md#experimental-v7-transaction-digests).
+The caller supplies spent outputs. Computing these messages does not verify
+signatures or enable NU8 consensus.
+
 ## Commands
 
 Install the toolchains in `lean/lean-toolchain` and `rust-toolchain.toml`;

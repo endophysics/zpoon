@@ -12,6 +12,7 @@ import Zcash.Transaction.V7.Transparent.Reassemble
 import Zcash.Transaction.V7.Transparent.IndexProofs
 import Zcash.Experimental.NU8.Zip219.BatchProofs
 import Zcash.Experimental.NU8.Fees.CompositionProofs
+import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
 Experimental ZIP 248 framing. Open `Zcash.Transaction.V7.Envelope`.
@@ -25,7 +26,9 @@ shielded variants, exposes source-backed signature sites and retains the opaque
 remainder. `Zcash.Transaction.V7.Transparent.project` gives the legacy and PQ
 lists, optional authorization and lock time, and indexed original fields.
 `localChecks` does not resolve coins or execute either kind of script.
-None of these operations constructs a digest or decides Mainnet acceptance.
+`Zcash.Transaction.Digest.V7.concrete` constructs ZIP 248 roots and optional
+variant-zero messages from the bounded cursor. Its spent coins are supplied;
+no V7 operation here decides Mainnet acceptance.
 
 `Zcash.Experimental.NU8.Zip219.run` consumes a supplied deployment, parent cut,
 Sapling balance and ordered cursor manifest. Its per-transaction component

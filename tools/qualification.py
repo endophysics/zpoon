@@ -885,6 +885,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
     typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_digest_qualification as digests
+    signing = subcommands.add_parser(digests.GATE)
+    signing.set_defaults(run_component=digests.run)
+    signing.add_argument("--probe", type=Path, required=True)
+    signing.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                         required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import zip219_qualification as zip219
     policy = subcommands.add_parser(zip219.GATE)
     policy.set_defaults(run_component=zip219.run)

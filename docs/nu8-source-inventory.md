@@ -33,7 +33,7 @@ Historical profiles accept `consensus.activations.nu8` as an optional cutoff str
 
 [`Zcash.Network.NU8`](../lean/Zcash/Network/NU8.lean) records Draft ZIP 280's branch ID `0x42e13092`, Testnet peer minimum `170200`, Mainnet peer minimum `170210`, and Draft ZIP 248's V7 group ID `0x8787a320`. Public Mainnet activation is separately marked unpublished. Neither the peer metadata nor the draft availability of V5, V6 and V7 changes transaction acceptance.
 
-`operation:transaction:experimental-v7-envelope` and `operation:transaction:experimental-v7-shielded` do not use this metadata to authorize transactions. Only variant-zero Sapling, Orchard and Ironwood bodies have experimental wire projections. Registry and deployment enforcement, V7 digests, accounting and NU8 consensus acceptance remain unavailable.
+The experimental V7 envelope, transparent and shielded projections do not use this metadata to authorize transactions. [Transaction digests](qualification.md#experimental-v7-transaction-digests) consume the original branch word and can check it against an independently supplied epoch. That comparison does not select a deployment, apply the registry, authenticate spent coins or admit a transaction. The accounting and Sapling balance components remain separate from complete NU8 acceptance.
 
 | Registry | Selected draft source |
 |---|---|

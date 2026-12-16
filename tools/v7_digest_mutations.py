@@ -1,0 +1,416 @@
+"""Isolated source mutations against the original-byte digest probe.
+
+The reference is the independent ZIP-248 reader; retained Lean is never executed
+by verification. Commands are relative to the project and temporary overlay.
+"""
+from copy import deepcopy
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import tempfile
+
+import v7_digest_cases as cases
+import v7_digest_reference as reference
+from review_transport import load
+
+D = 'Zcash/Transaction/Digest/V7/'
+PROBE = 'Zcash/Runtime/WireV7/DigestProbe.lean'
+# (file, exact old text, replacement, witness, targeted trace role, field, operation)
+FAULTS = {
+ 'map-tags': ('Build.lean', '(.bytes (key x.key)) (child x.body)', '(.bytes .empty) (child x.body)', 'mixed-pure', 'effects', 'input', 'untag'),
+ 'conditional-empty': ('Build.lean', 'if ss.isEmpty then .bytes .empty else', 'if false then .bytes .empty else', 'sapling-output-only', 'spends', 'input', 'nonempty'),
+ 'pq-empty-effects': ('Build.lean', '(pqEffects t)', '(if t.pqInputs.isEmpty && t.pqOutputs.isEmpty then .empty else pqEffects t)', 'legacy-all', 'pqEffects', 'input', 'empty'),
+ 'pq-spent': ('Build.lean', 'let pq := collect c.pq fun x => pqOutput x.output', 'let pq := ByteArray.empty', 'site-2-binding-binding', 'pqSpent', 'input', 'empty'),
+ 'local-index': ('Context.lean', 'legacyContext input.data coin (appendLE .empty 2 i)', 'legacyContext input.data coin (appendLE .empty 2 0)', 'site-0-legacy-1', 'signature', 'input', 'lastzero'),
+ 'le16-bound': ('Context.lean', 'if i < 65536 then some (appendLE .empty 2 i) else none', 'if i < 65535 then some (appendLE .empty 2 i) else none', 'index-65535', '', '', 'index'),
+ 'metadata': ('Build.lean', 'def sig (r : Shielded.SignatureValue) := frame r.info ++ r.signature', 'def sig (r : Shielded.SignatureValue) := r.signature', 'sapling-spend-only', 'saplingAuth', 'input', 'shorter'),
+ 'ironwood-domain': ('Build.lean', 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"', 'pool-4-disabled', 'ironwoodCompact', 'person', 'orchard'),
+ 'proof-size': ('Build.lean', 'let body := a.anchor ++ a.proof ++ collect a.actionSigs sig ++ sig a.binding', 'let body := a.anchor ++ frame a.proof ++ collect a.actionSigs sig ++ sig a.binding', 'pool-3-disabled', 'orchardAuth', 'input', 'proofsize'),
+ 'coinbase-count': ('Build.lean', 'let ds := count c.deposits.length ++ collect c.deposits', 'let ds := collect c.deposits', 'coinbase-raw-counts', 'coinbase', 'input', 'depositcount'),
+ 'selected-context': ('Context.lean', 'legacyContext input.data coin (appendLE .empty 2 i)', 'legacyContext input.data { coin with output := { coin.output with value := 0 } } (appendLE .empty 2 i)', 'site-0-legacy-1', 'signature', 'input', 'selectedvalue'),
+ 'context-bypass': ('Context.lean', 'if CoinsMatch v occurrence coins then', 'if True then', 'wrong-occurrence', '', '', 'bypass'),
+ 'anchor-effects': ('Build.lean', 'def plan (f : Fields) (work : Option (Coins × List Signing)) : Plan :=\n  ⟨identity f.effects, auth f.effects.header.branch f.auths, work.map fun w => sign w.1 w.2⟩', 'def plan (f : Fields) (work : Option (Coins × List Signing)) : Plan :=\n  let anchor := f.auths.foldl (fun b x => match x.body with | .sapling a => a.anchor.getD .empty | _ => b) ByteArray.empty\n  let tx := identity f.effects\n  let tx := match tx.body with\n    | .cat h (.cat d (.hash r p b)) => { tx with body := .cat h (.cat d (.hash r p (.cat b (.bytes anchor)))) }\n    | _ => tx\n  ⟨tx, auth f.effects.header.branch f.auths, work.map fun w => sign w.1 w.2⟩', 'changed-sapling-anchor', 'effects', 'input', 'anchor'),
+ 'no-input-shortcut': ('Staged.lean', '    ⟨txid, auth, observations.map Observation.digest,\n      txTrace', '    ⟨txid, auth, (match signing.amounts.body, signing.scripts.body, signing.pqSpent.body with\n      | .bytes a, .bytes b, .bytes c => if a.isEmpty && b.isEmpty && c.isEmpty then observations.map (fun _ => txid) else observations.map Observation.digest\n      | _, _, _ => observations.map Observation.digest),\n      txTrace', 'sapling-spend-only', '', '', 'shortcut'),
+}
+
+POSITIVE = {
+ 'map-tags': 'empty-roots', 'conditional-empty': 'sapling-spend-only',
+ 'pq-empty-effects': 'pq-all', 'pq-spent': 'sapling-spend-only',
+ 'local-index': 'site-0-pq-0', 'le16-bound': 'index-65534',
+ 'metadata': 'empty-roots', 'ironwood-domain': 'pool-3-disabled',
+ 'proof-size': 'sapling-spend-only', 'coinbase-count': 'empty-roots',
+ 'selected-context': 'site-2-binding-binding', 'context-bypass': 'mixed-pure',
+ 'no-input-shortcut': 'mixed-pure', 'anchor-effects': 'empty-roots',
+}
+
+
+def _json(x):
+    return (json.dumps(x, sort_keys=True, indent=2) + '\n').encode()
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _source(root, name):
+    return (root / 'lean' / D / name).read_text()
+
+
+def _mutate(text, old, new):
+    _require(text.count(old) == 1, 'mutation anchor is not unique: ' + old)
+    return text.replace(old, new, 1)
+
+
+def _fault_source(root, name, module, old, new):
+    source = _mutate(_source(root, module), old, new)
+    if name == 'anchor-effects':
+        source = _mutate(source, 'a.anchor.getD .empty ++ collect a.spendProofs id', 'collect a.spendProofs id')
+    return source
+
+
+def _rows():
+    rows = {r['id']: r for _, r in cases.cases()}
+    rows['index-65534'] = {'id': 'index-65534', 'op': 'index', 'index': 65534}
+    return rows
+
+
+def _trace(result, role):
+    rows = [x for x in result['trace'] if x['role'] == role]
+    _require(len(rows) == 1, 'expected one ' + role)
+    return rows[0]
+
+
+def _distinction(name, req, baseline, mutant):
+    _, _, _, _, role, field, op = FAULTS[name]
+    if op == 'index':
+        return baseline == {'id': req['id'], 'status': 'ok', 'encoding': 'ffff'} and mutant == {'id': req['id'], 'status': 'error', 'error': 'overflow'}
+    if op == 'bypass':
+        good = deepcopy(req); good['coins']['occurrence'] = good['occurrence']
+        expected = reference.expected(good)
+        return baseline == {'id': req['id'], 'status': 'error', 'error': 'coins'} and mutant == expected
+    if op == 'shortcut':
+        expected = deepcopy(baseline)
+        for signature in expected['signatures']:
+            signature['digest'] = baseline['txid']
+        return bool(expected['signatures']) and mutant == expected and mutant != baseline
+    if mutant.get('status') != 'ok' or baseline.get('status') != 'ok':
+        return False
+    a, b = _trace(baseline, role), _trace(mutant, role)
+    x, y = bytes.fromhex(a[field]), bytes.fromhex(b[field])
+    if op == 'untag':
+        aa = bytes.fromhex(_trace(baseline, 'auths')['input'])
+        ab = bytes.fromhex(_trace(mutant, 'auths')['input'])
+        # Both maps in this mixed witness have one-byte type and variant tags.
+        def untagged(message, observed):
+            return (bool(message) and len(message) % 34 == 0 and
+                    observed == b''.join(message[i+2:i+34] for i in range(0, len(message), 34)))
+        return untagged(x, y) and untagged(aa, ab)
+    if op == 'nonempty':
+        compact = reference.H('ZTxIdSSpendCHash', b'')
+        noncompact = reference.H('ZTxIdSSpendNH_v6', b'')
+        return x == b'' and y == compact + noncompact
+    if op == 'empty': return bool(x) and y == b''
+    if op == 'lastzero': return x[:-2] == y[:-2] and x[-2:] == b'\x01\x00' and y[-2:] == b'\x00\x00'
+    if op == 'shorter':
+        # One Spend proof, followed by the two full signature fields.
+        return x[224:226] == b'\x01\x00' and x[290:292] == b'\x01\x00' and y == x[:224] + x[226:290] + x[292:]
+    if op == 'orchard': return x == b'ZTxIdIrnActCH_v6' and y == b'ZTxIdOrcActCHash' and a['input'] == b['input']
+    if op == 'anchor':
+        auth = bytes.fromhex(_trace(baseline, 'saplingAuth')['input'])
+        return y == x + auth[:32] and _trace(mutant, 'saplingAuth')['input'] == auth[32:].hex()
+    if op == 'proofsize':
+        prefix = reference.CS(_proof_length(req))
+        return y == x[:32] + prefix + x[32:]
+    if op == 'depositcount': return x[:12] == y[:12] and x[12] == 2 and y[12:] == x[13:]
+    if op == 'selectedvalue': return x[:167] == y[:167] and x[167:175] != y[167:175] and y[167:175] == bytes(8) and x[175:] == y[175:]
+    return False
+
+
+def _validate_response(name, baseline, mutant):
+    if name in ('le16-bound', 'context-bypass', 'no-input-shortcut'):
+        return
+    _require(mutant.keys() == baseline.keys(), name + ': response fields changed')
+    before, after = baseline['trace'], mutant['trace']
+    if name == 'conditional-empty':
+        before = list(before)
+        position = next(i for i, t in enumerate(before) if t['role'] == 'spends')
+        template = before[position]
+        added = []
+        for role, person in (('spendCompact', 'ZTxIdSSpendCHash'), ('spendNoncompact', 'ZTxIdSSpendNH_v6')):
+            row = dict(template, role=role, person=person.encode().hex(), input='', digest=reference.H(person, b'').hex())
+            added.append(row)
+        before[position:position] = added
+    _require(len(before) == len(after), name + ': trace cardinality changed')
+    replacements = []
+    target = FAULTS[name][4]
+    for a, b in zip(before, after):
+        for k in ('role', 'job', 'occurrence', 'version', 'signingRequest'):
+            _require(a[k] == b[k], name + ': trace association changed')
+        intended = (a['role'] == target or (name == 'anchor-effects' and a['role'] == 'saplingAuth')
+                    or (name == 'map-tags' and a['role'] == 'auths'))
+        if intended and name != 'ironwood-domain':
+            _require(a['person'] == b['person'], name + ': unrelated personalization changed')
+        if not intended:
+            expected_input = bytes.fromhex(a['input'])
+            for old, new in replacements:
+                expected_input = expected_input.replace(old, new)
+            _require(b['input'] == expected_input.hex() and a['person'] == b['person'], name + ': unrelated message changed: ' + a['role'])
+        _require(hashlib.blake2b(bytes.fromhex(b['input']), digest_size=32, person=bytes.fromhex(b['person'])).hexdigest() == b['digest'], name + ': wrong primitive digest')
+        if a['digest'] != b['digest']:
+            replacements.append((bytes.fromhex(a['digest']), bytes.fromhex(b['digest'])))
+    expected = deepcopy(baseline)
+    expected['trace'] = after
+    expected['txid'] = _trace(mutant, 'txid')['digest']
+    expected['auth'] = _trace(mutant, 'auth')['digest']
+    sigs = [x for x in after if x['role'] == 'signature']
+    _require(len(sigs) == len(expected['signatures']), name + ': signature inventory changed')
+    for sig, trace in zip(expected['signatures'], sigs):
+        sig['digest'] = trace['digest']
+        sig['context'] = trace['input'][262:]
+    _require(mutant == expected, name + ': unrelated response field changed')
+
+
+def _proof_length(req):
+    # The independent shielded parser reports the aggregate proof payload.
+    import v7_shielded_reference as sh
+    budget = req['budget']
+    rr = {'bytes': req['source'], 'start': str(req['start']), 'limit': str(req['limit']),
+          'budget': {k: str(budget) for k in ('perMap', 'entries', 'payload', 'totalPayload', 'items')}}
+    pools = sh.observe(rr)['pools']
+    return len(reference.field(next(p for p in pools if int(p['type']) == 3)['proof']))
+
+
+def _record_process(cmd, cwd, env, input_bytes=None):
+    p = subprocess.run(cmd, cwd=cwd, env=env, input=input_bytes, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=120)
+    return {'code': p.returncode, 'stdout': p.stdout.decode(), 'stderr': p.stderr.decode()}
+
+
+def _compile(root, overlay, name, changed, *, proof=False):
+    # Lean resolves each module from the first matching package root. Populate
+    # the isolated root with hard-linked prerequisite oleans, never overwriting
+    # a link: mutated outputs are unlinked before compilation.
+    def link_or_copy(src, dst):
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+    shutil.copytree(root / 'lean/.lake/build/lib/lean', overlay, copy_function=link_or_copy)
+    target = overlay / D / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(changed)
+    base = root / 'lean'
+    env = os.environ.copy()
+    env['LEAN_PATH'] = str(overlay) + os.pathsep + str(base / '.lake/build/lib/lean')
+    commands = []
+    def compile_file(relative, source=None):
+        src = overlay / relative
+        if source is not None:
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_bytes(source.read_bytes())
+        out = overlay / relative.replace('.lean', '.olean')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)
+        cmd = ['lean', '-R', str(overlay), '-o', str(out), str(src)]
+        result = _record_process(cmd, base, env)
+        commands.append((relative, result))
+        return result
+    first = compile_file(D + name)
+    if first['code'] != 0: return commands, env
+    if proof:
+        compile_file(D + 'TreeProofs.lean', base / D / 'TreeProofs.lean')
+        return commands, env
+    if name != 'Spec.lean':
+        compile_file(D + 'Exec.lean', base / D / 'Exec.lean')
+    return commands, env
+
+
+def _baseline_probe(root, requests):
+    payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
+    result = _record_process([str(root / 'lean/.lake/build/bin/v7_digest_probe')], root, os.environ.copy(), payload)
+    _require(result['code'] == 0 and not result['stderr'], 'baseline probe failure')
+    return [json.loads(line) for line in result['stdout'].splitlines()]
+
+
+def _commands(modules, probe, baseline=False):
+    return {'compile': modules, 'compile_argv': ['lean', '-R', '<overlay>', '-o', '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
+            'baseline_argv': ['lean/.lake/build/bin/v7_digest_probe'] if baseline else None,
+            'probe_argv': ['lean', '-R', '<overlay>', '--run', '<overlay>/' + PROBE] if probe else None,
+            'stdin': 'requests.json as JSONL' if probe else None,
+            'lean_cwd': 'lean', 'baseline_cwd': '.' if baseline else None,
+            'generator': 'tools/v7_digest_cases.py', 'seed': cases.SEED,
+            'reference': 'tools/v7_digest_reference.py',
+            'zip_revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
+
+
+def _run_probe(root, overlay, env, requests):
+    probe = overlay / PROBE
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_bytes((root / 'lean' / PROBE).read_bytes())
+    cmd = ['lean', '-R', str(overlay), '--run', str(probe)]
+    payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
+    result = _record_process(cmd, root / 'lean', env, payload)
+    _require(result['code'] == 0, 'mutant probe failed: ' + result['stderr'] + result['stdout'])
+    return [json.loads(line) for line in result['stdout'].splitlines()]
+
+
+def _refinement_failure(text):
+    errors = [line for line in text.splitlines() if 'error:' in line]
+    return (len(errors) == 1 and 'TreeProofs.lean:' in errors[0] and
+            'Tactic `rfl` failed' in errors[0] and 'ZTxIdIrnActCH_v6' in text and
+            'case protocol.ironwood' in text and 'Meaning.effect' in text)
+
+
+def _refinement(root, directory, temp):
+    old, new = 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"'
+    spec = _mutate(_source(root, 'Spec.lean'), old, new)
+    build = _mutate(_source(root, 'Build.lean'), old, new)
+    outcomes = {}
+    for coupled in (False, True):
+        name = 'coupled-domain' if coupled else 'source-only-domain'
+        dst = directory / name
+        dst.mkdir()
+        (dst / 'Spec.lean').write_text(spec)
+        if coupled:
+            (dst / 'Build.lean').write_text(build)
+        overlay = temp / name
+        logs, env = _compile(root, overlay, 'Spec.lean', spec, proof=not coupled)
+        if coupled:
+            path = overlay / D / 'Build.lean'
+            path.write_text(build)
+            for module in ('Build.lean', 'TreeProofs.lean', 'Exec.lean'):
+                src = overlay / D / module
+                if module != 'Build.lean':
+                    src.write_bytes((root / 'lean' / D / module).read_bytes())
+                out = src.with_suffix('.olean')
+                out.unlink(missing_ok=True)
+                log = _record_process(['lean', '-R', str(overlay), '-o', str(out), str(src)], root / 'lean', env)
+                logs.append((D + module, log))
+                _require(log['code'] == 0, name + ': refinement compilation failed: ' + log['stdout'] + log['stderr'])
+            req = deepcopy(_rows()['pool-4-disabled'])
+            positive = deepcopy(_rows()['pool-3-disabled'])
+            requests = [req, positive]
+            expected = [reference.expected(r) for r in requests]
+            _require(_baseline_probe(root, requests) == expected, 'coupled baseline differs from reference')
+            observed = _run_probe(root, overlay, env, requests)
+            _require(len(observed) == 2 and observed[1] == expected[1] and _distinction('ironwood-domain', req, expected[0], observed[0]), 'coupled reference challenge failed')
+            _validate_response('ironwood-domain', expected[0], observed[0])
+            (dst / 'requests.json').write_bytes(_json(requests))
+            (dst / 'baseline.json').write_bytes(_json(expected))
+            (dst / 'results.json').write_bytes(_json(observed))
+            outcomes[name] = 'passing-refinement-reference-kill'
+        else:
+            _require(len(logs) == 2 and logs[0][1]['code'] == 0 and logs[1][1]['code'] != 0, 'source-only refinement was not rejected')
+            text = logs[1][1]['stdout'] + logs[1][1]['stderr']
+            _require(_refinement_failure(text), 'wrong refinement failure: ' + text)
+            outcomes[name] = 'expected-refinement-failure'
+        normalized = [{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]
+        (dst / 'compile-results.json').write_bytes(_json(normalized))
+        (dst / 'commands.json').write_bytes(_json(_commands([p for p, _ in logs], coupled, coupled)))
+    return outcomes
+
+
+def _verify_refinement(root, directory):
+    old, new = 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"'
+    result = {}
+    for coupled in (False, True):
+        name = 'coupled-domain' if coupled else 'source-only-domain'
+        dst = directory / name
+        expected_files = {'Spec.lean', 'compile-results.json', 'commands.json'}
+        if coupled:
+            expected_files |= {'Build.lean', 'requests.json', 'baseline.json', 'results.json'}
+        _require(dst.is_dir() and not dst.is_symlink() and {p.name for p in dst.iterdir()} == expected_files, name + ': artifact inventory mismatch')
+        _require(all(p.is_file() and not p.is_symlink() for p in dst.iterdir()), name + ': invalid artifact')
+        _require((dst / 'Spec.lean').read_text() == _mutate(_source(root, 'Spec.lean'), old, new), name + ': spec mismatch')
+        read = lambda n: load(dst / n)
+        logs = read('compile-results.json')
+        modules = [D + 'Spec.lean']
+        if coupled:
+            modules += [D + 'Build.lean', D + 'TreeProofs.lean', D + 'Exec.lean']
+        else:
+            modules.append(D + 'TreeProofs.lean')
+        _require(read('commands.json') == _commands(modules, coupled, coupled) and [x['module'] for x in logs] == modules, name + ': command mismatch')
+        if coupled:
+            _require((dst / 'Build.lean').read_text() == _mutate(_source(root, 'Build.lean'), old, new), name + ': build mismatch')
+            _require(all(x['code'] == 0 and 'error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': refinement did not pass')
+            requests = [deepcopy(_rows()['pool-4-disabled']), deepcopy(_rows()['pool-3-disabled'])]
+            expected = [reference.expected(r) for r in requests]
+            observed = read('results.json')
+            _require(read('requests.json') == requests and read('baseline.json') == expected and len(observed) == 2 and observed[1] == expected[1] and _distinction('ironwood-domain', requests[0], expected[0], observed[0]), name + ': reference challenge mismatch')
+            _validate_response('ironwood-domain', expected[0], observed[0])
+            result[name] = 'passing-refinement-reference-kill'
+        else:
+            text = logs[1]['stdout'] + logs[1]['stderr']
+            _require(logs[0]['code'] == 0 and logs[1]['code'] != 0 and _refinement_failure(text),
+                     name + ': wrong refinement failure')
+            result[name] = 'expected-refinement-failure'
+    return result
+
+
+def run(root: Path, directory: Path) -> dict:
+    root, directory = Path(root).resolve(), Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    rows = _rows()
+    result = {}
+    with tempfile.TemporaryDirectory(prefix='v7-digest-mutations-') as tmp:
+        for name, (module, old, new, witness, _, _, _) in FAULTS.items():
+            dst = directory / name; dst.mkdir()
+            source = _fault_source(root, name, module, old, new)
+            (dst / 'mutant.lean').write_text(source)
+            req = deepcopy(rows[witness]); req['route'] = 'pure' if req['op'] != 'index' else req.get('route', 'pure')
+            # Include an independent unaffected positive with every experiment.
+            positive = deepcopy(rows[POSITIVE[name]])
+            requests = [req, positive]
+            expected = [reference.expected(x) for x in requests]
+            baseline = _baseline_probe(root, requests)
+            _require(baseline == expected, name + ': baseline disagrees with reference')
+            overlay = Path(tmp) / name
+            logs, env = _compile(root, overlay, module, source)
+            _require(all(x[1]['code'] == 0 for x in logs), name + ': compilation failed ' + str(logs))
+            observed = _run_probe(root, overlay, env, requests)
+            _require(len(observed) == 2 and observed[1] == expected[1] and _distinction(name, req, expected[0], observed[0]), name + ': intended distinction not observed')
+            _validate_response(name, expected[0], observed[0])
+            (dst / 'requests.json').write_bytes(_json(requests))
+            (dst / 'baseline.json').write_bytes(_json(baseline))
+            (dst / 'results.json').write_bytes(_json(observed))
+            (dst / 'compile-results.json').write_bytes(_json([{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]))
+            (dst / 'commands.json').write_bytes(_json(_commands([x[0] for x in logs], True, True)))
+            result[name] = 'behavioral-kill'
+        result.update(_refinement(root, directory, Path(tmp)))
+    return result
+
+
+def verify(root: Path, directory: Path) -> dict:
+    root, directory = Path(root), Path(directory)
+    _require(directory.is_dir(), 'missing mutation directory')
+    _require({p.name for p in directory.iterdir()} == set(FAULTS) | {'source-only-domain', 'coupled-domain'}, 'mutation inventory mismatch')
+    rows = _rows(); result = {}
+    for name, (module, old, new, witness, _, _, _) in FAULTS.items():
+        dst = directory / name
+        _require(dst.is_dir() and not dst.is_symlink(), name + ': invalid directory')
+        _require({p.name for p in dst.iterdir()} == {'mutant.lean', 'requests.json', 'baseline.json', 'results.json', 'compile-results.json', 'commands.json'}, name + ': artifact inventory mismatch')
+        for p in dst.iterdir(): _require(p.is_file() and not p.is_symlink(), 'non-regular artifact')
+        _require((dst / 'mutant.lean').read_text() == _fault_source(root, name, module, old, new), name + ': mutant source mismatch')
+        read = lambda n: load(dst / n)
+        req = deepcopy(rows[witness]); req['route'] = 'pure' if req['op'] != 'index' else req.get('route', 'pure')
+        requests = [req, deepcopy(rows[POSITIVE[name]])]
+        expected = [reference.expected(x) for x in requests]
+        _require(read('requests.json') == requests and read('baseline.json') == expected, name + ': witness mismatch')
+        _require(read('commands.json') == _commands([D + module, D + 'Exec.lean'], True, True), name + ': command mismatch')
+        logs = read('compile-results.json')
+        _require([x['module'] for x in logs] == [D + module, D + 'Exec.lean'] and all(x['code'] == 0 and 'error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')
+        observed = read('results.json')
+        _require(isinstance(observed, list) and len(observed) == 2 and observed[1] == expected[1] and _distinction(name, req, expected[0], observed[0]), name + ': distinction mismatch')
+        _validate_response(name, expected[0], observed[0])
+        # Independently validate every retained primitive, not just the changed row.
+        for r in observed:
+            if r.get('status') == 'ok' and 'trace' in r:
+                for t in r['trace']:
+                    _require(hashlib.blake2b(bytes.fromhex(t['input']), digest_size=32, person=bytes.fromhex(t['person'])).hexdigest() == t['digest'], name + ': invalid digest')
+        result[name] = 'behavioral-kill'
+    result.update(_verify_refinement(root, directory))
+    return result

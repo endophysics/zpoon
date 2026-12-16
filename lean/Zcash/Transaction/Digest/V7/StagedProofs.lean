@@ -1,0 +1,321 @@
+import Zcash.Transaction.Digest.V7.Staged
+import Zcash.Primitives.Blake2b256.Proofs
+
+namespace Zcash.Transaction.Digest.V7
+open Zcash.Primitives.Blake2b256
+
+@[simp] theorem Message.eval_size (hash : Interpretation) (message : Message) :
+    (message.eval hash).size = message.size := by
+  induction message with
+  | bytes b => rfl
+  | cat a b ha hb => simp [Message.eval, Message.size, ha, hb]
+  | hash role person body ih => simp [Message.eval, Message.size, (hash person (body.eval hash)).property]
+
+@[simp] theorem Staged.pureMessage_value (hash : Interpretation) (scope : Scope) (message : Message) :
+    (pureMessage hash scope message).1 = message.eval hash := by
+  induction message with
+  | bytes b => rfl
+  | cat a b ha hb => simp [pureMessage, Message.eval, ← ha, ← hb]
+  | hash role person body ih => simp [pureMessage, Message.eval, ← ih]
+
+@[simp] theorem Staged.pureRoot_value (hash : Interpretation) (scope : Scope) (root : Root) :
+    (pureRoot hash scope root).1 = root.eval hash := by
+  have h := pureMessage_value hash scope root.body
+  cases hbody : pureMessage hash scope root.body with
+  | mk input trace =>
+    simp only [hbody] at h
+    simp [pureRoot, Root.eval, hbody, h]
+
+theorem Staged.roleIndex_injective : Function.Injective roleIndex := by
+  intro a b h
+  cases a <;> cases b <;> simp_all [roleIndex]
+
+@[simp] theorem Staged.request_version (scope role person input signing) :
+    (request scope role person input signing).version = some 7 := rfl
+
+private theorem checked_rows (hash : Interpretation) (rows : List (Role × Batch.Request)) :
+    (rows.zip ((rows.map Prod.snd).map fun req => hash req.personalization req.input)).map
+      (fun ((role, req), digest) => (⟨role, req, digest⟩ : Observation)) =
+    rows.map (fun (role, req) => (⟨role, req, hash req.personalization req.input⟩ : Observation)) := by
+  induction rows with
+  | nil => rfl
+  | cons row rows ih =>
+    cases row with
+    | mk role req =>
+      simp only [List.map_cons, List.zip_cons_cons]
+      exact congrArg (List.cons _) ih
+
+/-- The provider premise gives primitive meanings, not merely echoed requests. -/
+theorem Staged.checked_eq_direct (hash : Interpretation) (exchange : Exchange)
+    (truth : ∀ requests, ∃ replies, exchange requests = .ok replies ∧ Batch.Truthful hash requests replies) :
+    checked exchange = direct hash := by
+  funext rows
+  obtain ⟨replies, got, truthful⟩ := truth (rows.map Prod.snd)
+  simp only [checked, direct, got, Except.mapError, bind, Except.bind]
+  rw [Batch.check_truthful truthful]
+  change Except.ok _ = Except.ok _
+  apply congrArg Except.ok
+  simpa only [List.map_map, Function.comp_def] using checked_rows hash rows
+
+/-- A successful untrusted batch retains the original ordered requests and
+width-checked outputs. No primitive truthfulness is assumed. -/
+theorem Staged.checked_association (exchange : Exchange) (rows : List (Role × Batch.Request))
+    (observations : List Observation) (success : checked exchange rows = .ok observations) :
+    ∃ replies digests,
+      exchange (rows.map Prod.snd) = .ok replies ∧
+      Batch.Checked (rows.map Prod.snd) replies digests ∧
+      observations = (rows.zip digests).map (fun ((role, req), digest) => ⟨role, req, digest⟩) := by
+  cases hx : exchange (rows.map Prod.snd) with
+  | error e => simp [checked, hx, Except.mapError, bind, Except.bind] at success
+  | ok replies =>
+    cases hc : Batch.check (rows.map Prod.snd) replies with
+    | error e => simp [checked, hx, hc, Except.mapError, bind, Except.bind] at success
+    | ok digests =>
+      refine ⟨replies, digests, rfl, (Batch.check_iff _ _ _).mp hc, ?_⟩
+      simpa [checked, hx, hc, Except.mapError, bind, Except.bind, pure, Except.pure] using success.symm
+
+/-- Provider failure remains distinct from malformed replies. -/
+theorem Staged.checked_transport (exchange : Exchange) (rows : List (Role × Batch.Request))
+    (failed : exchange (rows.map Prod.snd) = .error ()) :
+    checked exchange rows = .error .transport := by
+  simp [checked, failed, Except.mapError, bind, Except.bind]
+
+theorem Staged.checked_bad_reply (exchange : Exchange) (rows : List (Role × Batch.Request))
+    (replies : List Batch.Reply) (error : Batch.Error)
+    (received : exchange (rows.map Prod.snd) = .ok replies)
+    (rejected : Batch.check (rows.map Prod.snd) replies = .error error) :
+    checked exchange rows = .error (.batch error) := by
+  simp [checked, received, rejected, Except.mapError, bind, Except.bind]
+
+@[simp] theorem Staged.executeMessage_direct (hash : Interpretation) (scope : Scope) (message : Message) :
+    executeMessage (direct hash) scope message = .ok (pureMessage hash scope message) := by
+  induction message with
+  | bytes b => rfl
+  | cat a b ha hb =>
+    cases ea : pureMessage hash scope a
+    cases eb : pureMessage hash scope b
+    simp [executeMessage, pureMessage, ha, hb, ea, eb, bind, Except.bind, pure, Except.pure]
+  | hash role person body ih =>
+    cases eb : pureMessage hash scope body
+    simp [executeMessage, pureMessage, ih, eb, direct, bind, Except.bind, pure, Except.pure, request]
+
+@[simp] theorem Staged.executeRoot_direct (hash : Interpretation) (scope : Scope) (root : Root) :
+    executeRoot (direct hash) scope root = .ok (pureRoot hash scope root) := by
+  cases eb : pureMessage hash scope root.body
+  simp [executeRoot, pureRoot, executeMessage_direct, eb, direct, bind, Except.bind, pure, Except.pure, request]
+
+@[simp] theorem Staged.execute_direct (hash : Interpretation) (scope : Scope) (plan : Plan) :
+    execute (direct hash) scope plan = .ok (purePlan hash scope plan) := by
+  cases htx : pureRoot hash scope plan.txid
+  cases hau : pureRoot hash scope plan.auth
+  cases hs : plan.signing with
+  | none =>
+    simp [execute, purePlan, executeRoot_direct, htx, hau, hs, bind, Except.bind, pure, Except.pure]
+  | some signing =>
+    cases ham : pureRoot hash scope signing.amounts
+    cases hsc : pureRoot hash scope signing.scripts
+    cases hpq : pureRoot hash scope signing.pqSpent
+    simp [execute, purePlan, executeRoot_direct, htx, hau, hs, ham, hsc, hpq,
+      direct, request, bind, Except.bind, pure, Except.pure, List.map_map]
+
+/-- Successful dependency-ordered checked execution with any truthful exchange. -/
+theorem runPlan_truthful (hash : Interpretation) (exchange : Staged.Exchange)
+    (truth : ∀ requests, ∃ replies, exchange requests = .ok replies ∧ Batch.Truthful hash requests replies)
+    (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :
+    runPlan exchange scope plan limit = .ok (purePlan hash scope plan) := by
+  simp [runPlan, within, Staged.checked_eq_direct hash exchange truth]
+
+/-- The landed concrete provider is connected to the BLAKE byte model. -/
+theorem concretePlan_model (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :
+    concretePlan scope plan limit = .ok (purePlan Model.hash scope plan) := by
+  apply runPlan_truthful Model.hash concreteExchange
+  intro requests
+  refine ⟨Batch.ideal Zcash.Primitives.Blake2b256.hash requests, rfl, ?_⟩
+  exact ideal_hash_truthful requests
+  exact within
+
+@[simp] theorem purePlan_txid (hash : Interpretation) (scope : Scope) (plan : Plan) :
+    (purePlan hash scope plan).txid = plan.txid.eval hash := by
+  simp [purePlan]
+  cases Staged.pureRoot hash scope plan.txid
+  cases Staged.pureRoot hash scope plan.auth
+  cases plan.signing <;> simp_all
+
+@[simp] theorem purePlan_auth (hash : Interpretation) (scope : Scope) (plan : Plan) :
+    (purePlan hash scope plan).auth = plan.auth.eval hash := by
+  simp [purePlan]
+  cases Staged.pureRoot hash scope plan.txid
+  cases Staged.pureRoot hash scope plan.auth
+  cases plan.signing <;> simp_all
+
+theorem purePlan_signatures (hash : Interpretation) (scope : Scope) (plan : Plan) :
+    (purePlan hash scope plan).signatures =
+      match plan.signing with
+      | none => []
+      | some signing =>
+        signing.suffixes.map fun suffix =>
+          hash signing.person (Staged.signatureInput (plan.txid.eval hash)
+            (signing.amounts.eval hash) (signing.scripts.eval hash)
+            (signing.pqSpent.eval hash) suffix) := by
+  have ht := Staged.pureRoot_value hash scope plan.txid
+  have ha := Staged.pureRoot_value hash scope plan.auth
+  cases htx : Staged.pureRoot hash scope plan.txid
+  cases hau : Staged.pureRoot hash scope plan.auth
+  cases hs : plan.signing with
+  | none => simp [purePlan, htx, hau, hs]
+  | some signing =>
+    have hm := Staged.pureRoot_value hash scope signing.amounts
+    have hc := Staged.pureRoot_value hash scope signing.scripts
+    have hp := Staged.pureRoot_value hash scope signing.pqSpent
+    cases ham : Staged.pureRoot hash scope signing.amounts
+    cases hsc : Staged.pureRoot hash scope signing.scripts
+    cases hpq : Staged.pureRoot hash scope signing.pqSpent
+    simp_all [purePlan, List.map_map]
+
+/-- Every checked input size is obtained structurally; hashing is not performed
+during the budget preflight. -/
+def Message.Bounded (bound : Nat) : Message → Prop
+  | .bytes _ => True
+  | .cat a b => a.Bounded bound ∧ b.Bounded bound
+  | .hash _ _ body => body.Bounded bound ∧ body.size ≤ bound
+
+theorem Message.fits_iff (bound : Nat) (message : Message) :
+    message.fits bound = true ↔ message.Bounded bound := by
+  induction message with
+  | bytes b => simp [fits, Bounded]
+  | cat a b ha hb => simp [fits, Bounded, ha, hb]
+  | hash role person body ih => simp [fits, Bounded, ih]
+
+theorem Root.fits_iff (bound : Nat) (root : Root) :
+    root.fits bound = true ↔ root.body.Bounded bound ∧ root.body.size ≤ bound := by
+  simp [Root.fits, Message.fits_iff]
+
+theorem fits_iff (plan : Plan) (limit : Nat) :
+    Fits plan limit ↔
+      let bound := min limit Batch.maxInputBytes
+      (plan.txid.body.Bounded bound ∧ plan.txid.body.size ≤ bound) ∧
+      (plan.auth.body.Bounded bound ∧ plan.auth.body.size ≤ bound) ∧
+      match plan.signing with
+      | none => True
+      | some s =>
+        (s.amounts.body.Bounded bound ∧ s.amounts.body.size ≤ bound) ∧
+        (s.scripts.body.Bounded bound ∧ s.scripts.body.size ≤ bound) ∧
+        (s.pqSpent.body.Bounded bound ∧ s.pqSpent.body.size ≤ bound) ∧
+        ∀ suffix ∈ s.suffixes, 129 + suffix.bytes.size ≤ bound := by
+  cases hs : plan.signing <;>
+    simp [Fits, fits, hs, Root.fits_iff, List.all_eq_true, and_assoc]
+
+@[simp] theorem signatureInput_size (txid amounts scripts pqSpent : Digest) (suffix : Suffix) :
+    (Staged.signatureInput txid amounts scripts pqSpent suffix).size = 129 + suffix.bytes.size := by
+  simp [Staged.signatureInput, txid.property, amounts.property, scripts.property, pqSpent.property]
+  rfl
+
+/-- Each primitive request emitted by a bounded message uses an input within
+the structural preflight bound, independently of the hash interpretation. -/
+theorem Staged.pureMessage_trace_within (hash : Interpretation) (scope : Scope)
+    (message : Message) (bound : Nat) (bounded : message.Bounded bound) :
+    ∀ row ∈ (pureMessage hash scope message).2, row.request.input.size ≤ bound := by
+  induction message with
+  | bytes b => simp [pureMessage]
+  | cat a b ha hb =>
+    have bounds : a.Bounded bound ∧ b.Bounded bound := bounded
+    have left := ha bounds.1
+    have right := hb bounds.2
+    cases ea : pureMessage hash scope a
+    cases eb : pureMessage hash scope b
+    simp only [ea] at left
+    simp only [eb] at right
+    simp only [pureMessage, ea, eb, List.mem_append]
+    intro row member
+    rcases member with member | member
+    · exact left row member
+    · exact right row member
+  | hash role person body ih =>
+    have bounds : body.Bounded bound ∧ body.size ≤ bound := bounded
+    have child := ih bounds.1
+    have value := pureMessage_value hash scope body
+    cases eb : pureMessage hash scope body with
+    | mk input trace =>
+      simp only [eb] at value
+      simp only [eb] at child
+      have size : input.size ≤ bound := by rw [value, Message.eval_size]; exact bounds.2
+      simp only [pureMessage, eb, List.mem_append, List.mem_singleton]
+      intro row member
+      rcases member with member | rfl
+      · exact child row member
+      · exact size
+
+theorem Staged.pureRoot_trace_within (hash : Interpretation) (scope : Scope)
+    (root : Root) (bound : Nat)
+    (bounded : root.body.Bounded bound ∧ root.body.size ≤ bound) :
+    ∀ row ∈ (pureRoot hash scope root).2, row.request.input.size ≤ bound := by
+  have child := pureMessage_trace_within hash scope root.body bound bounded.1
+  have value := pureMessage_value hash scope root.body
+  cases eb : pureMessage hash scope root.body with
+  | mk input trace =>
+    simp only [eb] at value
+    simp only [eb] at child
+    have size : input.size ≤ bound := by rw [value, Message.eval_size]; exact bounded.2
+    simp only [pureRoot, eb, List.mem_append, List.mem_singleton]
+    intro row member
+    rcases member with member | rfl
+    · exact child row member
+    · exact size
+
+theorem purePlan_trace_within (hash : Interpretation) (scope : Scope) (plan : Plan)
+    (limit : Nat) (within : Fits plan limit) :
+    ∀ row ∈ (purePlan hash scope plan).trace,
+      row.request.input.size ≤ min limit Batch.maxInputBytes := by
+  have bounds := (fits_iff plan limit).mp within
+  have tx := Staged.pureRoot_trace_within hash scope plan.txid _ bounds.1
+  have auth := Staged.pureRoot_trace_within hash scope plan.auth _ bounds.2.1
+  cases htx : Staged.pureRoot hash scope plan.txid
+  cases hau : Staged.pureRoot hash scope plan.auth
+  cases hs : plan.signing with
+  | none =>
+    simp only [hs] at bounds
+    simp only [htx] at tx
+    simp only [hau] at auth
+    simp only [purePlan, htx, hau, hs, List.mem_append]
+    intro row member
+    rcases member with member | member
+    · exact tx row member
+    · exact auth row member
+  | some signing =>
+    simp only [hs] at bounds
+    have amounts := Staged.pureRoot_trace_within hash scope signing.amounts _ bounds.2.2.1
+    have scripts := Staged.pureRoot_trace_within hash scope signing.scripts _ bounds.2.2.2.1
+    have pq := Staged.pureRoot_trace_within hash scope signing.pqSpent _ bounds.2.2.2.2.1
+    have suffixes := bounds.2.2.2.2.2
+    cases ham : Staged.pureRoot hash scope signing.amounts
+    cases hsc : Staged.pureRoot hash scope signing.scripts
+    cases hpq : Staged.pureRoot hash scope signing.pqSpent
+    simp only [htx] at tx
+    simp only [hau] at auth
+    simp only [ham] at amounts
+    simp only [hsc] at scripts
+    simp only [hpq] at pq
+    simp only [purePlan, htx, hau, hs, ham, hsc, hpq, List.mem_append, List.mem_map]
+    intro row member
+    rcases member with ((((txmem | authmem) | amem) | smem) | pmem) | ⟨suffix, member, rfl⟩
+    · exact tx row txmem
+    · exact auth row authmem
+    · exact amounts row amem
+    · exact scripts row smem
+    · exact pq row pmem
+    · simpa [Staged.request] using suffixes suffix member
+
+/-- On truthful exchange the checked trace also obeys the preflight bound. -/
+theorem runPlan_truthful_trace_within (hash : Interpretation) (exchange : Staged.Exchange)
+    (truth : ∀ requests, ∃ replies, exchange requests = .ok replies ∧ Batch.Truthful hash requests replies)
+    (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :
+    ∃ result, runPlan exchange scope plan limit = .ok result ∧
+      ∀ row ∈ result.trace, row.request.input.size ≤ min limit Batch.maxInputBytes :=
+  ⟨purePlan hash scope plan, runPlan_truthful hash exchange truth scope plan limit within,
+    purePlan_trace_within hash scope plan limit within⟩
+
+theorem runPlan_over_budget (exchange : Staged.Exchange) (scope : Scope) (plan : Plan) (limit : Nat)
+    (notFits : ¬ Fits plan limit) : runPlan exchange scope plan limit = .error .budget := by
+  simp [runPlan, notFits]
+
+end Zcash.Transaction.Digest.V7

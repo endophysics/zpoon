@@ -1,5 +1,13 @@
 # Changelog
 
+## Experimental V7 transaction digests
+
+- Construct ZIP 248 transaction IDs, authorizing-data commitments and
+  variant-zero signing messages from a bounded transaction and typed
+  supplied coins. Inspect all sites or select one by bundle, role and index.
+- Add the opt-in `v7-digests` qualification and detached review. Neither
+  digest construction nor a matching supplied outpoint authorizes a spend.
+
 ## Historical Script checks on the experimental branch
 
 Require the same source-bound V5/V6 Script execution as the stable library in

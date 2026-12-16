@@ -1101,6 +1101,101 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental V7 transaction digests
+
+Import `Zcash.Experimental.NU8` and use `Zcash.Transaction.Digest.V7.concrete`
+on a `Query`. The [downstream example](../examples/downstream/V7Digests.lean)
+selects legacy, PQ, Sapling and both Action pools and checks a separate
+shielded-only transaction. Its records and spent outputs are synthetic.
+**Construction is not admission.** An occurrence is a transport tag, not
+a location proved from a block. Matching an outpoint does not authenticate
+the spent value or spending condition, or show availability or maturity.
+
+The [pinned ZIP 248 equations](../atlas/source/zcash-zips-source/zips/zip-0248.rst#L1236-L1612)
+use the raw four-word header, every canonical delta entry (including
+unregistered delta-only keys), and the ordered, tagged effect and auth maps.
+Only variant-zero effect types 0 through 4 and corresponding authorizations
+except type 1 have body algorithms. An unsupported body key is returned,
+not hashed as opaque bytes. The base projections still require paired
+records, canonical metadata framing and the selected shielded count, proof
+length and flag rules. A known projected delta needs its effect. Raw
+coinbase decoding retains all deposits, counts and signal data separately
+from economic `Shape`. No balancing or registry decision follows.
+`branch = none` uses the encoded word, including zero. `some epoch`
+additionally requires a nonzero matching word; the caller must select that
+epoch independently. Neither operation activates an upgrade.
+
+`roots` needs no coins. Signing requires both ordered lists at this
+occurrence, even for binding signatures. Legacy entries supply the original
+outer script, PQ entries the format, scheme and 32 commitment bytes.
+Amounts must fit signed LE64, not necessarily the consensus money range.
+`one` selects a source site by its bundle key, role and kind-local index;
+`all` fails as a unit if any site cannot sign. The entire metadata must be
+`00`. Raw auth still commits unknown, structurally permitted metadata.
+`demand` additionally checks the suffix of a supplied nonempty legacy
+signature (`01`); it neither discovers VM trials nor commits that suffix.
+The `index` probe checks LE16 representability only, not site existence.
+
+`construct_iff` relates the exact bounded cursor, selection, supplied coins
+and capacity to the independent message trees and actual results.
+`Computation.resolved` needs equality to both ordered resolver lists.
+`Computation.authorization_change` fixes effect fields, located inputs,
+coins and selected site metadata. A change to associated spent data changes
+a child preimage, not provably its hash. The checked exchange binds V7,
+job, occurrence, role, signing request, personalization, input and width.
+Every child precedes its parent; final signing requests form one batch.
+External replies need truth in addition to association. `concrete_iff`
+uses the local Lean BLAKE2b-256 refinement instead. Raw hashes use wire
+order. Neither security against collisions nor V7 authorization, funding,
+block construction or state installation is established. The transparent
+fee guard and complete NU8 refusal remain in force.
+
+Use a fresh external directory, a provisioned Zebra checkout, the reviewed
+contract digest and the reviewed revision. The source checkout needs both
+Lake manifests; build the opt-in example before sealing.
+
+```sh
+RUN=$(mktemp -d)
+PROBE=lean/.lake/build/bin/v7_digest_probe
+(cd lean && lake build v7_digest_probe +Zcash.Experimental.NU8)
+(cd examples/downstream && lake build +V7Digests)
+python3 -B tools/qualification.py --root . --output "$RUN/gate" v7-digests \
+  --probe "$PROBE" --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
+python3 -B tests/v7_digest_runner_controls.py "$RUN/gate"
+"$PROBE" < "$RUN/gate/requests.jsonl"
+```
+
+The [case generator](../tools/v7_digest_cases.py) is frozen by the
+[controls](../fixtures/v7-digests/controls.json), including the ZIP's
+empty PQ spent literal. The [Python reference](../tools/v7_digest_reference.py)
+reuses the independent envelope, transparent and shielded readers, not Lean
+builders or the probe. It compares all messages, personalizations, hashes,
+site identities, contexts, reconstructed bytes and typed errors. No native
+V7 implementation comparison is claimed. The pure probe directly applies
+the Lean hash; staged challenges perturb actual checked replies; concrete
+uses the unmodified in-process exchange. The runner also records scoped
+V5/V6 preservation, declaration and import checks, isolated behavioral
+mutations, the source-only refinement failure and the coupled change that
+passes refinement but disagrees with the unchanged reference.
+
+For private transfer, supply `ZEBRA` **outside** the source root. Keep the
+archive intact and send the printed descriptor SHA-256 separately. From a
+separately obtained reviewed checkout, supply that value as `PIN` and an
+independent copy of the pinned Zebra contents. Verification reads the
+retained observations; it does not execute the archived probe or readers.
+
+```sh
+python3 -B tools/v7_digest_review.py export --root . --output "$RUN/gate" \
+  --probe "$PROBE" --vendor "$ZEBRA" --revision "$REVISION" \
+  --archive "$RUN/digests.tar.gz" --descriptor "$RUN/descriptor.json"
+python3 -B tools/v7_digest_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/digests.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$PIN"
+python3 -B tests/v7_digest_review_controls.py --vendor "$ZEBRA" \
+  --archive "$RUN/digests.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$PIN"
+```
+
 ### Experimental V7 transparent and PQ payloads
 
 `Zcash.Transaction.V7.Transparent.project` (import `Zcash.Experimental.NU8`)

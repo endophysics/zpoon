@@ -62,6 +62,31 @@
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-transition","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition"],"executable_predicates":["Zcash.Experimental.NU8.Zip219.transition"]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-prefixes","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition","Zcash.Experimental.NU8.Zip219.NonIncreasing"],"executable_predicates":[]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-consumer","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Zip219.run"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V7.Source","Zcash.Transaction.Digest.V7.Allowed"],"executable_predicates":["Zcash.Transaction.Digest.V7.decode"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-source","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V7.Source","Zcash.Transaction.Digest.V7.Allowed"],"executable_predicates":["Zcash.Transaction.Digest.V7.decode"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-fields","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Source"],"executable_predicates":["Zcash.Transaction.Digest.V7.Fields.reassemble","Zcash.Transaction.Digest.V7.fields"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-effect-entries","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Source"],"executable_predicates":["Zcash.Transaction.Digest.V7.fields"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-auth-entries","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Source"],"executable_predicates":["Zcash.Transaction.Digest.V7.fields"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-plan","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Meaning.Trees"],"executable_predicates":["Zcash.Transaction.Digest.V7.Build.plan"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-selection","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V7.Eligible"],"executable_predicates":["Zcash.Transaction.Digest.V7.select"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-selection","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V7.Eligible"],"executable_predicates":["Zcash.Transaction.Digest.V7.select"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-contexts","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V7.ContextBytes"],"executable_predicates":["Zcash.Transaction.Digest.V7.context"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-contexts","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V7.ContextBytes"],"executable_predicates":["Zcash.Transaction.Digest.V7.context"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-endpoint","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V7.Computation","Zcash.Transaction.Digest.V7.Provider"],"executable_predicates":["Zcash.Transaction.Digest.V7.construct"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-endpoint","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V7.Computation","Zcash.Transaction.Digest.V7.Provider"],"executable_predicates":["Zcash.Transaction.Digest.V7.construct"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-concrete","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Digest.V7.Computation"],"executable_predicates":["Zcash.Transaction.Digest.V7.concrete"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-concrete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Digest.V7.Computation"],"executable_predicates":["Zcash.Transaction.Digest.V7.concrete"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-complete","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Ready","Zcash.Transaction.Digest.V7.Provider"],"executable_predicates":["Zcash.Transaction.Digest.V7.construct"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-epoch","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Computation"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-inventory","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Computation","Zcash.Transaction.Digest.V7.CoinsMatch","Zcash.Transaction.Digest.V7.ContextBytes"],"executable_predicates":["Zcash.Transaction.Digest.V7.inventory"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-resolver","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Computation","Zcash.Transaction.Digest.V7.Fidelity","Zcash.Transaction.Digest.V7.Eligible","Zcash.Transaction.Digest.V7.Meaning.preimage"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-auth-change","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Computation"],"executable_predicates":["Zcash.Transaction.Digest.V7.inputLists"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-spent-change","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.CoinsMatch"],"executable_predicates":["Zcash.Transaction.Digest.V7.Build.sign"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-roots","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Digests"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-txid","role":"source_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Digests"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-checked","role":"representation_property","direction":"none","source_predicates":["Zcash.Primitives.Blake2b256.Batch.Checked"],"executable_predicates":["Zcash.Transaction.Digest.V7.Staged.checked"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-staged","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Fits","Zcash.Primitives.Blake2b256.Batch.Truthful"],"executable_predicates":["Zcash.Transaction.Digest.V7.runPlan","Zcash.Transaction.Digest.V7.purePlan"]},
+    {"operation":"operation:transaction:experimental-v7-digests","claim":"claim:transaction:experimental-v7-digests-realization","role":"representation_property","direction":"none","source_predicates":["Zcash.Transaction.Digest.V7.Fits"],"executable_predicates":["Zcash.Transaction.Digest.V7.concretePlan","Zcash.Transaction.Digest.V7.purePlan"]},
     {"operation":"operation:transaction:experimental-v7-transparent","claim":"claim:transaction:experimental-v7-transparent-projection","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V7.Transparent.Source","Zcash.Transaction.V7.Transparent.Budget.Allows"],"executable_predicates":["Zcash.Transaction.V7.Transparent.decodeWithBudget"]},
     {"operation":"operation:transaction:experimental-v7-transparent","claim":"claim:transaction:experimental-v7-transparent-projection","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.V7.Transparent.Source","Zcash.Transaction.V7.Transparent.Budget.Allows"],"executable_predicates":["Zcash.Transaction.V7.Transparent.decodeWithBudget"]},
     {"operation":"operation:transaction:experimental-v7-transparent","claim":"claim:transaction:experimental-v7-transparent-checked","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.V7.Transparent.Source","Zcash.Transaction.V7.Transparent.Budget.Allows"],"executable_predicates":["Zcash.Transaction.V7.Transparent.project"]},
@@ -1298,7 +1323,7 @@
         "zip-0243.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The selected V4 signature-digest construction remains separate from authorization and admission; the randomized example transactions do not establish full validity."},
         "zip-0244.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "V5 transaction digest constructions and source-bound mixed V1–V6 transaction trees, authorization trees and selected combined header checks are independently catalogued. Primitive fidelity, Script, verification of authorization, and accepted ancestry remain outside those construction claims."},
         "zip-0246.rst": {"classification": "superseded", "status": "excluded", "rationale": "Withdrawn digests for the withdrawn V6 format retained for historical cross-references. ZIP 229 remains the selected V6 digest authority."},
-        "zip-0248.rst": {"classification": "unresolved", "status": "incomplete", "rationale": "The pinned draft supplies experimental outer framing, selected payloads, and scoped accounting and policy components. No registry, activation, complete validation, digest or wallet support is implied."},
+        "zip-0248.rst": {"classification": "unresolved", "status": "incomplete", "rationale": "The pinned draft supplies experimental outer framing, selected payloads, transaction digests, and scoped accounting and policy components. No registry, activation, complete validation or wallet support is implied."},
         "zip-0252.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The published NU5 schedule and v4/v5 acceptance are represented by bounded configured lanes, not a public-network deployment."},
         "zip-0253.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6 deployment, branch context, and retained v4/v5 formats are scoped consensus obligations."},
         "zip-0255.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU6.1 deployment, branch identity, activation, and inherited activation semantics are scoped for the bounded configured lane; ZIP 201 peer management remains excluded."},
@@ -1678,6 +1703,46 @@
       "incomplete_reason": "Not branch or registry admission, authorization, other pools, a wallet rule, whole-block framing, installed state, or an executable NU8 epoch. Mainnet activation is unpublished."
     },
     {
+      "id": "rule:transaction:experimental-v7-digests",
+      "owner": "Zcash.Transaction.Digest.V7",
+      "domain": "transaction",
+      "upgrades": ["experimental"],
+      "source_refs": ["source:zip:zip-0248-rst"],
+      "depends_on": [
+        {"rule":"rule:transaction:experimental-v7-envelope","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-transparent","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-shielded","kind":"composition","status":"resolved"}
+      ],
+      "spec": ["Zcash.Transaction.Digest.V7.Meaning.Trees","Zcash.Transaction.Digest.V7.Meaning.identityTree","Zcash.Transaction.Digest.V7.Meaning.authTree","Zcash.Transaction.Digest.V7.Meaning.signing","Zcash.Transaction.Digest.V7.Meaning.preimage","Zcash.Transaction.Digest.V7.Meaning.effect","Zcash.Transaction.Digest.V7.Meaning.authorization","Zcash.Transaction.Digest.V7.Meaning.deltas"],
+      "exec": ["Zcash.Transaction.Digest.V7.decode","Zcash.Transaction.Digest.V7.fields","Zcash.Transaction.Digest.V7.Fields.reassemble","Zcash.Transaction.Digest.V7.inventory","Zcash.Transaction.Digest.V7.select","Zcash.Transaction.Digest.V7.context","Zcash.Transaction.Digest.V7.Build.plan","Zcash.Transaction.Digest.V7.Build.sign","Zcash.Transaction.Digest.V7.construct","Zcash.Transaction.Digest.V7.concrete","Zcash.Transaction.Digest.V7.runPlan","Zcash.Transaction.Digest.V7.purePlan","Zcash.Transaction.Digest.V7.Staged.checked","Zcash.Transaction.Digest.V7.concretePlan","Zcash.Transaction.Digest.V7.concreteExchange","Zcash.Runtime.WireV7.DigestProbe.run"],
+      "claims": [
+        {"id":"claim:transaction:experimental-v7-digests-source","declaration":"Zcash.Transaction.Digest.V7.decode_iff","kind":"equivalence","subject":"Parse the supported interval","scope":"Exact wire envelope and supported typed payloads, with separate capacity premises."},
+        {"id":"claim:transaction:experimental-v7-digests-fields","declaration":"Zcash.Transaction.Digest.V7.Source.reconstruct","kind":"property","subject":"Reassemble from decomposed fields","scope":"The same bounded source, including all canonical framing, not a reconstruction from hashes.","properties":["fields"]},
+        {"id":"claim:transaction:experimental-v7-digests-effect-entries","declaration":"Zcash.Transaction.Digest.V7.Source.effect_entries","kind":"property","subject":"Cover original effect entries","scope":"Same order, original paired tags and complete re-encoded payloads.","properties":["effect-entries"]},
+        {"id":"claim:transaction:experimental-v7-digests-auth-entries","declaration":"Zcash.Transaction.Digest.V7.Source.auth_entries","kind":"property","subject":"Cover original auth entries","scope":"Same order, original paired tags and complete re-encoded payloads.","properties":["auth-entries"]},
+        {"id":"claim:transaction:experimental-v7-digests-plan","declaration":"Zcash.Transaction.Digest.V7.Build.plan_fields","kind":"property","subject":"Build the specified message trees","scope":"All fields and requested work, before applying a hash.","properties":["plan"]},
+        {"id":"claim:transaction:experimental-v7-digests-selection","declaration":"Zcash.Transaction.Digest.V7.select_iff","kind":"equivalence","subject":"Select source signing sites","scope":"All sites, one site or a supplied legacy demand. Association, metadata, suffix and local index restrictions apply."},
+        {"id":"claim:transaction:experimental-v7-digests-contexts","declaration":"Zcash.Transaction.Digest.V7.context_iff","kind":"equivalence","subject":"Encode selected input and local context","scope":"A supplied site and context. Selection separately establishes existence and coin association."},
+        {"id":"claim:transaction:experimental-v7-digests-endpoint","declaration":"Zcash.Transaction.Digest.V7.construct_iff","kind":"equivalence","subject":"Construct transaction and signing digests","scope":"Source, requested operation and budgets at the same occurrence. Direct interpretation, checked truthful exchange or local realization."},
+        {"id":"claim:transaction:experimental-v7-digests-concrete","declaration":"Zcash.Transaction.Digest.V7.concrete_iff","kind":"equivalence","subject":"Consume the bounded transaction using local BLAKE2b","scope":"The landed byte model, without an external provider premise."},
+        {"id":"claim:transaction:experimental-v7-digests-complete","declaration":"Zcash.Transaction.Digest.V7.Ready.constructs","kind":"property","subject":"Construct from admissible fields","scope":"For every ready query with the declared provider meaning and budgets.","properties":["complete"]},
+        {"id":"claim:transaction:experimental-v7-digests-epoch","declaration":"Zcash.Transaction.Digest.V7.Computation.epoch","kind":"property","subject":"Associate both outer domains","scope":"Independently supplied nonzero component branch, not activation.","properties":["epoch"]},
+        {"id":"claim:transaction:experimental-v7-digests-inventory","declaration":"Zcash.Transaction.Digest.V7.Computation.all_sites","kind":"property","subject":"Cover the entire original site inventory","scope":"All-site success: exact length, one variant-zero context and wrapped digest at each index, including binding sites.","properties":["inventory"]},
+        {"id":"claim:transaction:experimental-v7-digests-resolver","declaration":"Zcash.Transaction.Digest.V7.Computation.resolved","kind":"property","subject":"Instantiate the exact signature messages with resolved coins","scope":"Conditional on equality of both ordered typed resolver lists. No provenance established here.","properties":["resolver"]},
+        {"id":"claim:transaction:experimental-v7-digests-auth-change","declaration":"Zcash.Transaction.Digest.V7.Computation.authorization_change","kind":"property","subject":"Separate authorization and signing","scope":"Two successful constructions with identical effects, input coordinates, selected sites and coins.","properties":["auth-change"]},
+        {"id":"claim:transaction:experimental-v7-digests-spent-change","declaration":"Zcash.Transaction.Digest.V7.CoinsMatch.changed_message","kind":"property","subject":"Detect individual spent changes before hashing","scope":"Different associated coins at the same occurrence change an aggregate child message, without hash injectivity.","properties":["spent-change"]},
+        {"id":"claim:transaction:experimental-v7-digests-roots","declaration":"Zcash.Transaction.Digest.V7.Digests.same_roots","kind":"property","subject":"Separate spent coins from both roots","scope":"Same effect and authorization fields and interpretation; signing work may differ.","properties":["roots"]},
+        {"id":"claim:transaction:experimental-v7-digests-txid","declaration":"Zcash.Transaction.Digest.V7.Digests.same_txid","kind":"property","subject":"Separate authorization from transaction identity","scope":"Equal effect fields and interpretation; authorization fields may differ.","properties":["txid"]},
+        {"id":"claim:transaction:experimental-v7-digests-checked","declaration":"Zcash.Transaction.Digest.V7.Staged.checked_association","kind":"property","subject":"Associate every returned hash","scope":"Ordered request echoes and correct digest widths do not alone establish truth.","properties":["checked"]},
+        {"id":"claim:transaction:experimental-v7-digests-staged","declaration":"Zcash.Transaction.Digest.V7.runPlan_truthful","kind":"property","subject":"Compose checked dependencies","scope":"Truthful successful exchange on each requested batch and all messages within budget.","properties":["staged"]},
+        {"id":"claim:transaction:experimental-v7-digests-realization","declaration":"Zcash.Transaction.Digest.V7.concretePlan_model","kind":"property","subject":"Realize the pure plan","scope":"Local exchange with the in-process hash and message bounds.","properties":["realization"]}
+      ],
+      "native_premises": [],
+      "discrepancies": [],
+      "scenarios": ["scenario:experimental-v7-digests"],
+      "incomplete_reason": "Supplied output values and spending conditions need resolver fidelity. No unspentness, maturity, deployment, unsupported body or signing algorithms, dynamic V7 Script use, Bonsai, shielded verification, collision security, funding, block acceptance or NU8 state installation."
+    },
+    {
       "id": "rule:transaction:experimental-v7-transparent",
       "owner": "Zcash.Transaction.V7.Transparent",
       "domain": "transaction",
@@ -1708,7 +1773,7 @@
       "native_premises": [],
       "discrepancies": [],
       "scenarios": ["scenario:experimental-v7-transparent"],
-      "incomplete_reason": "No deployment, V7 digest, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."
+      "incomplete_reason": "No deployment, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."
     },
     {
       "id": "rule:transaction:experimental-v7-shielded",
@@ -1742,7 +1807,7 @@
       ],
       "native_premises": [],
       "scenarios": ["scenario:experimental-v7-shielded"],
-      "incomplete_reason": "No registry or activation decision, transparent or other opaque bodies, V7 digest, verification, accounting or complete transaction validity."
+      "incomplete_reason": "No registry or activation decision, transparent or other opaque bodies, verification, accounting or complete transaction validity."
     },
     {
       "id": "rule:transaction:experimental-v7-envelope", "owner": "Zcash.Transaction.V7.Envelope", "domain": "transaction",
@@ -3711,7 +3776,7 @@
       ],
       "native_premises": [],
       "scenarios": ["scenario:nu8-capability-boundary"],
-      "incomplete_reason": "NU7 is the last modeled execution era. The historical route refuses at a configured NU8 cutoff. Experimental V7 framing and selected shielded wire projections are separate. Registry and deployment enforcement, V7 digests, accounting and NU8 consensus acceptance remain unavailable."
+      "incomplete_reason": "NU7 is the last modeled execution era. The historical route refuses at a configured NU8 cutoff. Experimental V7 framing, payloads, transaction digests and conditional accounting are separate. Registry enforcement, deployment and NU8 consensus acceptance remain unavailable."
     },
     {
       "id": "rule:accounting:nu61-funding-and-deferred",
@@ -4697,11 +4762,33 @@
       "rules": ["rule:transaction:experimental-zip219"]
     },
     {
+      "id": "obligation:transaction:experimental-v7-digests",
+      "subject": "Experimental V7 transaction digests and variant-zero signing",
+      "scope": "ZIP 248 tagged effect and authorization trees, all canonical deltas, and variant-zero signing from exact original fields, typed legacy and PQ supplied coins and original sites. Raw or independently supplied nonzero matching branch. Includes the in-process BLAKE2b-256 realization.",
+      "support": "partial",
+      "unknown_gaps": ["Supplied output values and spending conditions need resolver fidelity. No unspentness, maturity, deployment, unsupported body or signing algorithms, dynamic V7 Script use, Bonsai, shielded verification, collision security, funding, block acceptance or NU8 state installation."],
+      "provisions": [
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":358,"line_end":396,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396","digest":"a9c9f10cea945589a1100f93a4570df1e453814368477d738684cf8630faca3a"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":603,"line_end":677,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:603-677","digest":"586580f95f8db3147a36dc7d8197be96009c1696cf5b2c8d82b7e56fdffd675b"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1203,"line_end":1235,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1203-1235","digest":"ef5a558e929cde8fecb91234ce6caee940c47412d85921bbae6b98da2a66b121"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1236,"line_end":1380,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1236-1380","digest":"a425eb262ab1026cb83c7c077f5fd381cc8ed2b9c7391a1e918b80758e06bab9"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1381,"line_end":1569,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1381-1569","digest":"45fbb5bf50c064352de4838c2e1104512656116552f87c0bda647a31b3c53aaf"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1570,"line_end":1612,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1570-1612","digest":"79646d41d79397a08359e886286db4fa43eb38731161de553f58a61648825446"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1885,"line_end":1916,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1885-1916","digest":"3bd76113b2f882c454587b234d2b6090a70f6cb03f9fc3032427072a78620c1e"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1917,"line_end":2096,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1917-2096","digest":"0e1e8453ec77fe43d9985647fbb3d62e3fc30d282b892ff01ce9d464df415f22"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2126,"line_end":2182,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2126-2182","digest":"579d2403e57233e7caea039478830cf43761c2ca93f44381e19b6d5a3621a454"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2227,"line_end":2251,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2227-2251","digest":"e037c38f08b5e91451d47420795ac0f8d690ae24ef9a473718a77ba6809b3d78"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2375,"line_end":2530,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2375-2530","digest":"6d0a12b4e60e777679dc8b9f3908471ba168f1cec8f20df0e4f0aae5666103cb"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2665,"line_end":2806,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2665-2806","digest":"66b3793ed920d56b05bfa93bd663b0d16fbbb36e3e849bf5dc7669d3b68cb439"}
+      ],
+      "rules": ["rule:transaction:experimental-v7-digests"]
+    },
+    {
       "id": "obligation:transaction:experimental-v7-transparent",
       "subject": "Experimental V7 transparent and PQ payloads",
       "scope": "ZIP 248 type zero, variant zero: four counted lists, conditional lock time, same-kind authorization, metadata, shared output ordinals and ZIP 273 fixed-width PQ outputs. Narrow local checks only.",
       "support": "partial",
-      "unknown_gaps": ["No deployment, V7 digest, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."],
+      "unknown_gaps": ["No deployment, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."],
       "provisions": [
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":603,"line_end":677,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:603-677","digest":"586580f95f8db3147a36dc7d8197be96009c1696cf5b2c8d82b7e56fdffd675b"},
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":716,"line_end":725,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:716-725","digest":"ae9a4f8a47c9a8184cdb90a9afc75111f67d5604d2bf2a9c79f384abcb2dc0e6"},
@@ -4718,7 +4805,7 @@
       "subject": "Experimental V7 shielded payloads and original map ownership",
       "scope": "ZIP 248 variant-zero Sapling, Orchard and Ironwood exact paired payloads, signed delta or absence, signature wrappers and indexed use sites. Other entries stay opaque.",
       "support": "partial",
-      "unknown_gaps": ["No registry or activation decision, transparent or other opaque bodies, V7 digest, verification, accounting or complete transaction validity."],
+      "unknown_gaps": ["No registry or activation decision, transparent or other opaque bodies, verification, accounting or complete transaction validity."],
       "provisions": [
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":450,"line_end":601,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:450-601","digest":"6b4bf934ae1d7680884c17665482b75a82590b1df22d9f1205834715184aa1ce"},
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":603,"line_end":677,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:603-677","digest":"586580f95f8db3147a36dc7d8197be96009c1696cf5b2c8d82b7e56fdffd675b"},
@@ -5751,7 +5838,7 @@
       "subject": "Distinguish V7 registration, draft activation, provisional pairs and lockbox assignments",
       "scope": "Source metadata only; registered pairs, selected sighash variants and lockbox IDs do not authorize any V7 transaction or activate a funding stream.",
       "support": "partial",
-      "unknown_gaps": ["These registries provide metadata, not parsing or validation. Outer framing is separate (operation:transaction:experimental-v7-envelope). Digest semantics, transaction validity and funding execution are unavailable; the disbursement bundle type is not assigned."],
+      "unknown_gaps": ["These registries provide metadata, not parsing or validation. Outer framing is separate (operation:transaction:experimental-v7-envelope). Experimental transaction digests are separate. Transaction validity and funding execution are unavailable; the disbursement bundle type is not assigned."],
       "provisions": [
         {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":73,"line_end":92,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:73-92","digest":"293df58031be8e90958010b70d1d127c789dec028ebe22fb13420bc281e87a7f"},
         {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":358,"line_end":396,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396","digest":"a9c9f10cea945589a1100f93a4570df1e453814368477d738684cf8630faca3a"},
@@ -6875,6 +6962,7 @@
   "reviewed_obligations": [
     "obligation:transaction:experimental-fees",
     "obligation:transaction:experimental-zip219",
+    "obligation:transaction:experimental-v7-digests",
     "obligation:transaction:experimental-v7-transparent",
     "obligation:transaction:experimental-v7-shielded",
     "obligation:transaction:experimental-v7-envelope",
@@ -7302,6 +7390,52 @@
       "application_conditions": "Supplied validated profile and parent-derived height. Explicit unscheduled is inactive. A manifest is not a block; amount failure is separate from ZIP 219 failure."
     },
     {
+      "id": "operation:transaction:experimental-v7-digests",
+      "rule": "rule:transaction:experimental-v7-digests",
+      "subject": "Experimental V7 transaction digests and variant-zero signing",
+      "revision": "experimental-nu8-zip248",
+      "upgrades": ["experimental"],
+      "transaction_formats": [7],
+      "definition_scope": "ZIP 248 tagged effect and authorization trees, all canonical deltas, and variant-zero signing from exact original fields, typed legacy and PQ supplied coins and original sites. Raw or independently supplied nonzero matching branch. Includes the in-process BLAKE2b-256 realization.",
+      "definition": {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.Meaning.Trees"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.decode"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.fields"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.Fields.reassemble"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.inventory"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.select"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.context"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.Build.plan"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.Build.sign"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.construct"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.concrete"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.runPlan"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.purePlan"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.Staged.checked"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.concretePlan"},
+        {"kind":"lean","declaration":"Zcash.Transaction.Digest.V7.concreteExchange"},
+        {"kind":"lean","declaration":"Zcash.Runtime.WireV7.DigestProbe.run"}
+      ],
+      "claims": ["claim:transaction:experimental-v7-digests-source","claim:transaction:experimental-v7-digests-fields","claim:transaction:experimental-v7-digests-effect-entries","claim:transaction:experimental-v7-digests-auth-entries","claim:transaction:experimental-v7-digests-plan","claim:transaction:experimental-v7-digests-selection","claim:transaction:experimental-v7-digests-contexts","claim:transaction:experimental-v7-digests-endpoint","claim:transaction:experimental-v7-digests-concrete","claim:transaction:experimental-v7-digests-complete","claim:transaction:experimental-v7-digests-epoch","claim:transaction:experimental-v7-digests-inventory","claim:transaction:experimental-v7-digests-resolver","claim:transaction:experimental-v7-digests-auth-change","claim:transaction:experimental-v7-digests-spent-change","claim:transaction:experimental-v7-digests-roots","claim:transaction:experimental-v7-digests-txid","claim:transaction:experimental-v7-digests-checked","claim:transaction:experimental-v7-digests-staged","claim:transaction:experimental-v7-digests-realization"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:358-396"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:603-677"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1203-1235"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1236-1380"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1381-1569"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1570-1612"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1885-1916"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1917-2096"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2126-2182"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2227-2251"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2375-2530"},
+        {"obligation":"obligation:transaction:experimental-v7-digests","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2665-2806"}
+      ],
+      "unknown_gaps": ["Supplied output values and spending conditions need resolver fidelity. No unspentness, maturity, deployment, unsupported body or signing algorithms, dynamic V7 Script use, Bonsai, shielded verification, collision security, funding, block acceptance or NU8 state installation."],
+      "application_conditions": "Exact supported envelope and payloads, sufficient source and message bounds, and an eligible selection for signing. Staged external answers require truth. Synthetic occurrence tags do not establish history."
+    },
+    {
       "id": "operation:transaction:experimental-v7-transparent",
       "rule": "rule:transaction:experimental-v7-transparent",
       "subject": "Experimental V7 transparent and PQ payloads",
@@ -7343,7 +7477,7 @@
         {"obligation":"obligation:transaction:experimental-v7-transparent","locator":"atlas/source/zcash-zips-source/zips/zip-0273.md:226-260"},
         {"obligation":"obligation:transaction:experimental-v7-transparent","locator":"atlas/source/zcash-zips-source/zips/zip-0273.md:278-303"}
       ],
-      "unknown_gaps": ["No deployment, V7 digest, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."],
+      "unknown_gaps": ["No deployment, typed UTXO resolution, double-spend check, funding, Script or Bonsai execution, authorization or block acceptance."],
       "application_conditions": "Exact experimental envelope only. Operational caps are not consensus rules. Unknown bundle variants remain opaque."
     },
     {
@@ -7384,7 +7518,7 @@
         {"obligation":"obligation:transaction:experimental-v7-shielded","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2254-2387"},
         {"obligation":"obligation:transaction:experimental-v7-shielded","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2533-2683"}
       ],
-      "unknown_gaps": ["No registry or activation decision, transparent or other opaque bodies, V7 digest, verification, accounting or complete transaction validity."],
+      "unknown_gaps": ["No registry or activation decision, transparent or other opaque bodies, verification, accounting or complete transaction validity."],
       "application_conditions": "Experimental exact raw envelope only. Resource refusal is operational, not a consensus decision."
     },
     {"id": "operation:ironwood:coinbase-recovery", "rule": "rule:ironwood:coinbase-recovery", "subject": "Ironwood coinbase zero-OVK recovery and consumption", "revision": "ZIP-213-V6-Ironwood", "upgrades": ["NU6.3", "NU7"], "definition_scope": "Every serialized Action, complete authenticated V3 plaintext, zero OVK, exact original encodings and final projection.", "application_conditions": "Supported V6 coinbase, parent-selected era; nonempty Ironwood only, including zero-valued outputs. Absence implies no recovery job or results.", "definition": {"kind": "lean", "declaration": "Zcash.Pools.Orchard.Recovery.Related"}, "executors": [{"kind": "lean", "declaration": "Zcash.Pools.Orchard.Recovery.run"}, {"kind": "lean", "declaration": "Zcash.Pools.Orchard.Recovery.Note.project"}, {"kind": "lean", "declaration": "Zcash.Pools.Orchard.Recovery.check"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.IronwoodRecovery.check"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.MixedBlockValidation.planNotes"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.MixedBlockValidation.finish"}, {"kind": "lean", "declaration": "Zcash.Validation.Historical.MixedBlockValidation.finishM"}], "claims": ["claim:ironwood:recover-sound", "claim:ironwood:recover-complete", "claim:ironwood:determinacy", "claim:ironwood:encoding", "claim:ironwood:replay", "claim:ironwood:accepted-inventory", "claim:ironwood:indexed-completion", "claim:ironwood:failure-retains", "claim:ironwood:disagreement"], "provisions": [{"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:8924-9060"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:3903-3930"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:6731-6745"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10606-10606"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10674-10689"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10725-10744"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10911-10945"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12883-12915"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13399-13420"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14548-14604"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/zips/zip-0229.md:52-69"}, {"obligation": "obligation:ironwood:zero-ovk", "locator": "atlas/source/zcash-zips-source/zips/zip-0258.md:237-244"}], "support": "partial", "unknown_gaps": ["Concrete primitive implementation truth, instrumentation fidelity, and authenticity of imported ancestry remain conditional. No incoming recovery, historical Orchard, Sapling, wallet, NU8 or V7 claim."]},
@@ -11202,6 +11336,37 @@
         {"path":"tools/zip219_qualification.py","anchor":"def run("},
         {"path":"tools/zip219_reference.py","anchor":"def observe("},
         {"path":"lean/Zcash/Runtime/Zip219Probe.lean","anchor":"def evaluate "}
+      ]
+    },
+    {
+      "id": "scenario:experimental-v7-digests",
+      "owner": "Zcash.Transaction.Digest.V7",
+      "mode": "investigative",
+      "domains": ["transaction","encoding","runtime"],
+      "upgrades": ["experimental"],
+      "required_families": ["digest-roots","digest-source","digest-deltas","digest-unsupported","digest-transparent","digest-mixed","digest-noninterference","digest-effects","digest-association","digest-spent","digest-site","digest-demand","digest-sapling","digest-protocol","digest-metadata","digest-coinbase","digest-fault","digest-index","digest-preservation","digest-mutations"],
+      "digest_controls_sha256": "ce5e33eba31e5c791a9cb6c0a930aad182aee716c51d7116bad5e3f4bf2a4279",
+      "digest_mutations": [
+        {"fault":"map-tags","witness":"mixed-pure","preserved":"empty-roots","kind":"behavioral-kill"},
+        {"fault":"conditional-empty","witness":"sapling-output-only","preserved":"sapling-spend-only","kind":"behavioral-kill"},
+        {"fault":"pq-empty-effects","witness":"legacy-all","preserved":"pq-all","kind":"behavioral-kill"},
+        {"fault":"pq-spent","witness":"site-2-binding-binding","preserved":"sapling-spend-only","kind":"behavioral-kill"},
+        {"fault":"local-index","witness":"site-0-legacy-1","preserved":"site-0-pq-0","kind":"behavioral-kill"},
+        {"fault":"le16-bound","witness":"index-65535","preserved":"index-65534","kind":"behavioral-kill"},
+        {"fault":"metadata","witness":"sapling-spend-only","preserved":"empty-roots","kind":"behavioral-kill"},
+        {"fault":"ironwood-domain","witness":"pool-4-disabled","preserved":"pool-3-disabled","kind":"behavioral-kill"},
+        {"fault":"proof-size","witness":"pool-3-disabled","preserved":"sapling-spend-only","kind":"behavioral-kill"},
+        {"fault":"coinbase-count","witness":"coinbase-raw-counts","preserved":"empty-roots","kind":"behavioral-kill"},
+        {"fault":"selected-context","witness":"site-0-legacy-1","preserved":"site-2-binding-binding","kind":"behavioral-kill"},
+        {"fault":"context-bypass","witness":"wrong-occurrence","preserved":"mixed-pure","kind":"behavioral-kill"},
+        {"fault":"anchor-effects","witness":"changed-sapling-anchor","preserved":"empty-roots","kind":"behavioral-kill"},
+        {"fault":"no-input-shortcut","witness":"sapling-spend-only","preserved":"mixed-pure","kind":"behavioral-kill"}
+      ],
+      "expected": "Compare the complete independent ZIP 248 message inventory and every hash, isolate source and coupled mistakes, check the selected endpoint and reject omitted or substituted observations.",
+      "anchors": [
+        {"path":"tools/v7_digest_qualification.py","anchor":"def run("},
+        {"path":"tools/v7_digest_reference.py","anchor":"def expected("},
+        {"path":"lean/Zcash/Runtime/WireV7/DigestProbe.lean","anchor":"def run "}
       ]
     },
     {

@@ -1,0 +1,180 @@
+"""Original-byte ZIP 248 qualification. Verification consumes data, never archived programs."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tomllib
+
+import integrity
+from observations import canonical_hash, sha256
+from review_transport import archive_files, load, require, unique
+import v7_digest_audit as audit
+import v7_digest_cases as corpus
+import v7_digest_mutations as mutations
+import v7_digest_preservation as preservation
+import v7_digest_reference as oracle
+import v7_digest_review as review
+
+GATE = 'v7-digests'
+ROOT = Path(__file__).resolve().parents[1]
+CONTROLS = 'fixtures/v7-digests/controls.json'
+COMMANDS = {
+    'build': ('lean', ['lake', 'build', 'v7_digest_probe', '+Zcash', '+Zcash.Proofs',
+                       '+Zcash.Experimental.NU8', '+Tests.HistoricalSourceDomain',
+                       '+Zcash.Runtime.Historical.Protocol', '+Zcash.Validation.Historical.V6PreparedSigningStaged']),
+    'example': ('examples/downstream', ['lake', 'env', 'lean', 'V7Digests.lean']),
+    'audit': ('lean', ['lake', 'env', 'lean', 'Tests/V7DigestDependencies.lean']),
+    'reference': ('.', ['python3', '-B', 'tests/v7_digest_reference_controls.py']),
+    'probe': ('.', [review.PROBE]),
+    **{key: ('lean', ['lake', 'env', 'lean', path.removeprefix('lean/')])
+       for key, path in preservation.SOURCES.items()},
+}
+
+
+def encoded(row):
+    return json.dumps(row, sort_keys=True, separators=(',', ':'), allow_nan=False).encode() + b'\n'
+
+
+def selection(root):
+    model = load(root / 'requirements/model.json')
+    scenario, = [s for s in model['scenarios'] if s['id'] == 'scenario:experimental-' + GATE]
+    controls = load(root / CONTROLS)
+    rows = corpus.cases()
+    require(canonical_hash(rows) == controls['canonical_case_json_sha256'] and
+            sha256(root / CONTROLS) == scenario['digest_controls_sha256'], 'different original request inventory')
+    require(len({q['id'] for _, q in rows}) == len(rows), 'duplicate original case')
+    plan = [{'fault': fault, 'kind': 'behavioral-kill', 'witness': spec[3], 'preserved': mutations.POSITIVE[fault]}
+            for fault, spec in mutations.FAULTS.items()]
+    require(scenario['digest_mutations'] == plan, 'changed mutation selection')
+    return scenario, rows
+
+
+def inputs(root, probe, vendor):
+    contract = integrity.read_contract(root / 'requirements/current-contract.json')['digest']
+    rows = review.sources(root, vendor)
+    pin = load(root / 'requirements/vendor-zebra.json')
+    require(dict(rows)['vendor/zebra'] == pin['contentSha256'], 'wrong Zebra source')
+    return {'sourceSha256': canonical_hash(rows), 'contractDigest': contract,
+            'probe': review.content(probe), 'zipRevision': review.PIN,
+            'inputs': {name: review.content(root / name) for name in (*review.EXTRA, CONTROLS)},
+            'generator': 'tools/v7_digest_cases.py', 'seed': corpus.SEED,
+            'oracle': 'tools/v7_digest_reference.py', 'productionComparison': 'unavailable for selected draft'}
+
+
+def observe(root, output, key, stdin=None):
+    cwd, argv = COMMANDS[key]
+    if key == 'reference':
+        argv = [sys.executable, *argv[1:]]
+    result = subprocess.run(argv, cwd=root / cwd, input=stdin, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=300)
+    for stream in ('stdout', 'stderr'):
+        (output / (key + '.' + stream)).write_bytes(getattr(result, stream))
+    require(result.returncode == 0, f'{key} exited {result.returncode}: see {key}.stdout and {key}.stderr')
+
+
+def compare(rows, observed):
+    require(len(observed) == len(rows), 'incomplete digest response sequence')
+    for (_, request), actual in zip(rows, observed, strict=True):
+        expected = oracle.expected(request)
+        # JSON booleans and numbers must not compare equal. Order of list entries
+        # matters even for identical source bytes or primitive replies.
+        if encoded(actual) != encoded(expected):
+            keys = sorted(k for k in set(actual) | set(expected)
+                          if k not in actual or k not in expected or encoded(actual[k]) != encoded(expected[k]))
+            raise ValueError(f"{request['id']}: different digest observation: {keys}")
+
+
+def commands():
+    return [{'cwd': cwd, 'argv': argv, 'stdin': 'requests.jsonl' if key == 'probe' else None,
+             'stdout': ('preservation/' if key in preservation.SOURCES else '') + key + '.stdout',
+             'stderr': None if key in preservation.SOURCES else key + '.stderr', 'exit': 0}
+            for key, (cwd, argv) in COMMANDS.items()]
+
+
+def observations(root, output):
+    scenario, rows = selection(root)
+    original = b''.join(encoded(q) for _, q in rows)
+    require((output / 'requests.jsonl').read_bytes() == original, 'original requests differ')
+    for key in ('audit', 'probe', 'example', 'reference'):
+        require(not (output / (key + '.stderr')).read_bytes(), key + ': unexpected stderr')
+    require((output / 'audit.stdout').read_bytes() == audit.expected(), 'incomplete declaration audit')
+    require((output / 'reference.stdout').read_text() == f'v7 digest independent controls: {len(rows)} cases passed\n',
+            'reference controls did not pass')
+    require(not (output / 'example.stdout').read_bytes(), 'unexpected downstream diagnostics')
+    build = (output / 'build.stdout').read_text() + (output / 'build.stderr').read_text()
+    require('Build completed successfully' in build and 'error:' not in build, 'missing digest build')
+    observed = [json.loads(line, object_pairs_hook=unique) for line in (output / 'probe.stdout').read_bytes().splitlines()]
+    compare(rows, observed)
+    guards = preservation.verify(root, output / 'preservation')
+    experiments = mutations.verify(root, output / 'mutations')
+    expected = {r['fault']: r['kind'] for r in scenario['digest_mutations']}
+    expected.update({'source-only-domain': 'expected-refinement-failure',
+                     'coupled-domain': 'passing-refinement-reference-kill'})
+    require(experiments == expected, 'wrong mutation outcomes')
+    cases = [{'family': 'digest-' + family, 'id': req['id'], 'outcome': result.get('error', result['status'])}
+             for (family, req), result in zip(rows, observed, strict=True)]
+    cases.extend({'family': 'digest-preservation', 'id': name, 'outcome': outcome} for name, outcome in guards.items())
+    cases.extend({'family': 'digest-mutations', 'id': name, 'outcome': outcome} for name, outcome in experiments.items())
+    families = dict(Counter(row['family'] for row in cases))
+    require(set(families) == set(scenario['required_families']), 'missing or unexpected digest family')
+    return families, cases
+
+
+def toolchain(root):
+    def lake(*args):
+        return subprocess.check_output(['lake', 'env', 'lean', *args], cwd=root / 'lean', text=True).strip()
+    prefix = Path(lake('--print-prefix'))
+    return {'version': lake('--version'), 'lean': sha256(prefix / 'bin/lean'),
+            'lake': sha256(prefix / 'bin/lake'), 'python': sha256(Path(sys.executable)),
+            'pythonVersion': sys.version.split()[0]}
+
+
+def artifacts(output):
+    return [{'path': name, **review.content(output / name)} for name in sorted(archive_files(output) - {'receipt.json'})]
+
+
+def verify(root, output, probe, vendor):
+    require(probe == root / review.PROBE, 'wrong probe path')
+    report = load(output / 'campaign.json')
+    tools = report['tools']
+    pin = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
+    require(set(tools) == {'version', 'lean', 'lake', 'python', 'pythonVersion'} and
+            pin['source_commit'] in tools['version'] and pin['release'].lstrip('v') in tools['version'] and
+            all(re.fullmatch('[0-9a-f]{64}', tools[key]) for key in ('lean', 'lake', 'python')) and
+            re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong campaign toolchain')
+    selected = inputs(root, probe, vendor)
+    require(encoded(report) == encoded(dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
+    names = {'requests.jsonl', 'campaign.json', 'receipt.json'} | {
+        f'{key}.{suffix}' for key in COMMANDS if key not in preservation.SOURCES for suffix in ('stdout', 'stderr')}
+    require({p.name for p in output.iterdir()} == names | {'preservation', 'mutations'}, 'unexpected campaign inventory')
+    families, cases = observations(root, output)
+    receipt = {'schemaVersion': 1, 'gate': GATE, 'status': 'passed', 'families': families,
+               'executions': len(cases), 'cases': cases, 'artifacts': artifacts(output), 'failure': None}
+    require(encoded(load(output / 'receipt.json')) == encoded(receipt), 'digest receipt differs')
+    return {**selected, 'tools': tools, 'families': families, 'executions': len(cases),
+            'receiptSha256': sha256(output / 'receipt.json')}
+
+
+def run(root, output, arguments):
+    require(root == ROOT and not output.is_relative_to(root), 'use this checkout and an external output directory')
+    probe = arguments.probe.resolve(strict=True)
+    require(probe == root / review.PROBE, 'build and select the V7 digest probe')
+    vendor = root / 'vendor/zebra'
+    selected = inputs(root, probe, vendor)
+    require(selected['contractDigest'] == arguments.expected_contract_digest, 'unexpected digest contract')
+    _, rows = selection(root)
+    payload = b''.join(encoded(request) for _, request in rows)
+    (output / 'requests.jsonl').write_bytes(payload)
+    tools = toolchain(root)
+    for key in ('build', 'example', 'audit', 'reference', 'probe'):
+        observe(root, output, key, payload if key == 'probe' else None)
+    compare(rows, [json.loads(line, object_pairs_hook=unique)
+                   for line in (output / 'probe.stdout').read_bytes().splitlines()])
+    preservation.run(root, output / 'preservation')
+    mutations.run(root, output / 'mutations')
+    families, cases = observations(root, output)
+    require(selected == inputs(root, probe, vendor) and tools == toolchain(root), 'campaign inputs changed')
+    (output / 'campaign.json').write_bytes(encoded(dict(selected, tools=tools, commands=commands())))
+    return families, cases, artifacts(output)
