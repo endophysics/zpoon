@@ -25,14 +25,13 @@ def drive (call : Nat → VM.Event → IO VM.Event) (plan : VM.Plan Unit)
     let .verify _ _ valid := answer | throw (IO.userError "script-backend protocol: expected verification")
     drive call (next valid) (events.push answer)
 
-/-- The first pass through a dynamically selected tree requests BLAKE digests
-from a persistent worker. The second pass consumes those *same* replies via
-`Staged.runM`, including its full echoed-request and width checks. -/
+/-- The first pass computes the dynamically selected BLAKE digests before
+verification. The second pass consumes the retained replies via `Staged.runM`. -/
 abbrev Batches := IO.Ref (Array (List Batch.Reply))
 
 def answer (backend : ScriptBackend.Backend) (batches : Batches) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input : Nat) (identity : Json)
-    (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
+    (ordinal : Nat) (event : VM.Event) (concrete : Bool := false) : IO VM.Event := do
   let context := Json.mkObj [("source", identity), ("job", toJson job), ("transaction", toJson txIndex),
     ("version", toJson (version tx)), ("branch", toJson tx.branch), ("input", toJson input),
     ("ordinal", toJson ordinal)]
@@ -41,7 +40,7 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches) (job txIndex : 
   | .hash .. => backend.call context event
   | .verify trial .. =>
     let exchange := fun requests => do
-      let replies ← backend.blake requests
+      let replies ← if concrete then ScriptBackend.Backend.localBlake requests else backend.blake requests
       batches.modify (·.push replies)
       return replies
     match ← ScriptDigest.messageM exchange job txIndex tx previous input ordinal trial with
@@ -50,7 +49,8 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches) (job txIndex : 
     | .ok digest => backend.call context (.verify trial digest.val false)
 
 def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
-    (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt) :
+    (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
+    (concrete : Bool := false) :
     IO (List Receipt) := do
   -- A malformed or refused native frame must reach the usual completion
   -- guard unchanged. Never request work on a foreign previous-output vector.
@@ -71,7 +71,8 @@ def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
         ("height", toJson r.job.height)]
       for wire in spends tx r.job.txIndex, coin in r.job.previousOutputs do
         if failed then break
-        let (events, verdict) ← drive (answer backend batches job r.job.txIndex tx r.job.previousOutputs i origin)
+        let (events, verdict) ← drive (fun ordinal event =>
+          answer backend batches job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete)
           (program tx i wire coin)
         inputs := inputs.push (i,events)
         i := i+1
@@ -83,14 +84,16 @@ structure Capture where
   receipts : List Receipt
   replies : Array (List Batch.Reply)
   position : IO.Ref Nat
+  concrete : Bool
+  mismatch : IO.Ref Bool
 
 def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
-    (prepared : Prepared) (receipts : List Receipt) : IO Capture := do
+    (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false) : IO Capture := do
   let provider ← ScriptBackend.Backend.create path
   try
     let batches ← IO.mkRef #[]
-    let enriched ← attach provider batches job projection prepared receipts
-    return ⟨enriched, ← batches.get, ← IO.mkRef 0⟩
+    let enriched ← attach provider batches job projection prepared receipts concrete
+    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false⟩
   finally
     provider.stop
 
@@ -103,10 +106,57 @@ def Capture.exchange [Monad m] [MonadLiftT IO m] (run : Capture)
   else
     let i ← liftM (run.position.get : IO Nat)
     liftM (run.position.set (i+1) : IO Unit)
-    pure (run.replies[i]?.getD [])
+    let retained := run.replies[i]?.getD []
+    if run.concrete then
+      let expected ← liftM (ScriptBackend.Backend.localBlake requests)
+      if retained != expected then
+        liftM (run.mismatch.set true : IO Unit)
+        return []
+    pure retained
+
+def Capture.replayMismatch (run : Capture) : IO Bool :=
+  run.mismatch.get
 
 def Capture.exhausted (run : Capture) : IO Bool := do
   return (← run.position.get) == run.replies.size
+
+/-- Corrupt an actual retained local replay batch before the checked consumer runs. -/
+def Capture.challengeReplay (run : Capture) (name : String) : IO Capture := do
+  unless run.concrete do throw (IO.userError "replay challenge requires concrete capture")
+  unless (← run.position.get) == 0 do throw (IO.userError "replay challenge requires fresh capture")
+  let some batch := run.replies[0]? | throw (IO.userError "replay challenge did not reach a batch")
+  let first :: tail := batch | throw (IO.userError "replay challenge did not reach a reply")
+  if name == "replay-extra" then return {run with replies := run.replies.push batch}
+  if name == "replay-drop" then return {run with replies := run.replies.pop}
+  let mut target := 0
+  let altered ← match name with
+    | "replay-digest" =>
+      if first.digest.isEmpty then throw (IO.userError "replay challenge has empty digest")
+      pure ({first with digest := first.digest.set! 0 (first.digest[0]! ^^^ 1)} :: tail)
+    | "replay-personalization" =>
+      let p := first.request.personalization
+      let bytes := p.val.set! 0 (p.val[0]! ^^^ 1)
+      if h : bytes.size = 16 then
+        let wrong := Zcash.Primitives.Blake2b256.hash ⟨bytes, h⟩ first.request.input
+        pure ({first with digest := wrong.val} :: tail)
+      else throw (IO.userError "unexpected personalization width")
+    | "replay-missing" => pure tail
+    | "replay-surplus" => pure (batch ++ [first])
+    | "replay-job" => pure ({first with request := {first.request with job := first.request.job + 1}} :: tail)
+    | "replay-role" =>
+      let stage := if first.request.stage == .primitive then Batch.Stage.final else Batch.Stage.primitive
+      pure ({first with request := {first.request with stage}} :: tail)
+    | "replay-site" => pure ({first with request := {first.request with index := first.request.index + 1}} :: tail)
+    | "replay-stale" =>
+      let some index := (List.range run.replies.size).find? (fun i =>
+        i > 0 && run.replies[i]?.getD [] != batch)
+        | throw (IO.userError "replay challenge did not reach a distinct later batch")
+      target := index
+      pure batch
+    | _ => throw (IO.userError "unknown replay challenge")
+  let position ← IO.mkRef 0
+  let mismatch ← IO.mkRef false
+  return {run with replies := run.replies.set! target altered, position, mismatch}
 
 /-- Fault injection is selected only by the checked-history probe. Mutate the
 actual completed input, not a reconstruction that never reaches finishM. -/

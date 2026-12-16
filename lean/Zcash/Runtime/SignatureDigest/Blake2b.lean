@@ -170,15 +170,25 @@ private def requestInRange (request : Request) : Bool :=
     (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64)) &&
     (match request.version with | none => true | some version => decide (version = 6))
 
+/-- The selected local actor preserves the native coordinate and framing
+domain even though it doesn't write this request to a pipe. -/
+def envelope (requests : List Request) : Transport (Json × String) := do
+  if !(requests.all requestInRange) then throw .requestLimit
+  let request := toJson (requests.map requestJson)
+  let encoded := request.compress
+  if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
+  return (request, encoded)
+
+def replyJson (reply : Reply) : Json :=
+  (requestJson reply.request).setObjVal! "digest"
+    (toJson (Zcash.Runtime.LegacyIdentity.encodeHex reply.digest))
+
 /-- One physical call records the exact request and returned JSON before any
 reply validation. Process and representation failures never become a digest. -/
 def exchange (backend : String) (trace : IO.Ref (List Json))
     (requests : List Request) : Transport (List Reply) := do
   if requests.isEmpty then return []
-  if !(requests.all requestInRange) then throw .requestLimit
-  let request := toJson (requests.map requestJson)
-  let encoded := request.compress
-  if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
+  let (request, encoded) ← envelope requests
   let processed ← (try
     (do return some (← IO.Process.output { cmd := backend } (some encoded)))
     catch _ => pure none : IO (Option IO.Process.Output))

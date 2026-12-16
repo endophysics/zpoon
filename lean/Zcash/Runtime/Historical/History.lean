@@ -1,6 +1,7 @@
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.HistoryExec
+import Zcash.Validation.Historical.ConcreteBlakeExec
 import Zcash.Validation.Historical.HistoryStaged
 
 namespace Zcash.Runtime.Historical.History
@@ -57,6 +58,25 @@ private def parseHistoryReply (row : Json) : Except String Reply := do
     throw "unexpected history reply field"
   Zcash.Runtime.SignatureDigest.parseReply row
 
+private def record (trace : IO.Ref (Array Json)) (call : HashCall) (request : Json)
+    (replies : Array Json) : IO Unit :=
+  trace.modify (·.push (Json.mkObj [
+    ("format", toJson (formatNumber call.epoch.format)), ("branchId", toJson call.epoch.branch.toNat),
+    ("request", request), ("replies", .arr replies)]))
+
+/-- Same checked singleton and phase trace, without access to any worker. -/
+def concreteExchange (trace : IO.Ref (Array Json))
+    (call : HashCall) (request : Request) : IO (Except HistoryStaged.Error (List Reply)) := do
+  let wire := Zcash.Runtime.SignatureDigest.requestJson request
+  if (Json.arr #[wire]).compress.utf8ByteSize > maxFrameBytes then return .error .requestLimit
+  match ConcreteBlake.historyExchange call request with
+  | .error error => return .error error
+  | .ok replies =>
+    let rows := replies.toArray.map Zcash.Runtime.SignatureDigest.replyJson
+    if (Json.arr rows).compress.utf8ByteSize > maxFrameBytes then return .error .requestLimit
+    record trace call wire rows
+    return .ok replies
+
 def Backend.exchange (backend : Backend) (trace : IO.Ref (Array Json))
     (call : HashCall) (request : Request) : IO (Except HistoryStaged.Error (List Reply)) := do
   let requestJson := Zcash.Runtime.SignatureDigest.requestJson request
@@ -78,9 +98,7 @@ def Backend.exchange (backend : Backend) (trace : IO.Ref (Array Json))
   match decoded with
   | .error error => return .error error
   | .ok (rows, replies) =>
-    trace.modify (·.push (Json.mkObj [
-      ("format", toJson (formatNumber call.epoch.format)), ("branchId", toJson call.epoch.branch.toNat),
-      ("request", requestJson), ("replies", .arr rows)]))
+    record trace call requestJson rows
     return .ok replies.toList
 
 private def constructionReason : Zcash.Commitments.History.Error → String
