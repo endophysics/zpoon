@@ -1,0 +1,104 @@
+import Zcash.Validation.Historical.MixedBlockValidationExec
+import Zcash.Validation.Historical.SaplingTreeStagedSpec
+
+/-! Qualification-only replay of the actual pure finisher. The tables contain
+primitive observations made by the checked staged execution, not an independent
+cryptographic oracle. Each observed semantic key must have a unique value.
+Unobserved inputs have an explicit total default; no primitive truth is claimed. -/
+namespace Zcash.Runtime.Historical.SaplingTreePureReplay
+
+open Zcash.Validation.Historical
+open Zcash.Primitives.Historical (Receipt)
+open Zcash.Primitives.Blake2b256 (Digest Interpretation)
+
+private abbrev BlakeKey := ByteArray × ByteArray
+private abbrev TreeKey := String × List Bool
+private abbrev OrchardNode := Zcash.Pools.Orchard.NoteTree.Node
+private abbrev SaplingNode := Zcash.Pools.Sapling.NoteTree.Node
+
+structure Recorder where
+  private blake : IO.Ref (List (BlakeKey × Digest))
+  private note : IO.Ref (List (TreeKey × Option OrchardNode))
+  private sapling : IO.Ref (List (TreeKey × SaplingNode))
+  private invalid : IO.Ref Bool
+
+def create : IO Recorder := do
+  pure ⟨← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef false⟩
+
+/-- The wrapper calls this only for replies returned by the real exchange.
+The staged finisher independently verifies echo, cardinality and width. -/
+def recordBlake (recorder : Recorder)
+    (replies : List Zcash.Primitives.Blake2b256.Batch.Reply) : IO Unit := do
+  for reply in replies do
+    if h : reply.digest.size = 32 then
+      recorder.blake.modify (((reply.request.personalization.val, reply.request.input),
+        ⟨reply.digest, h⟩) :: ·)
+    else
+      recorder.invalid.set true
+
+def recordNote (recorder : Recorder) (request : NoteTreeStaged.Request)
+    (replies : List NoteTreeStaged.Reply) : IO Unit := do
+  for reply in replies do
+    if reply.echo != request then recorder.invalid.set true
+    let call := request.call
+    let key := (Zcash.Pools.Orchard.NoteTree.domain,
+      Zcash.Pools.Orchard.NoteTree.sourceMessage
+        (Zcash.Pools.Orchard.NoteTree.layer call.level) call.left call.right)
+    recorder.note.modify ((key, reply.result) :: ·)
+
+def recordSapling (recorder : Recorder) (request : SaplingTreeStaged.Request)
+    (replies : List SaplingTreeStaged.Reply) : IO Unit := do
+  for reply in replies do
+    if reply.echo != request then recorder.invalid.set true
+    let call := request.call
+    let key := (Zcash.Pools.Sapling.NoteTree.domain,
+      Zcash.Pools.Sapling.NoteTree.sourceMessage
+        (Zcash.Pools.Sapling.NoteTree.layer call.level) call.left call.right)
+    recorder.sapling.modify ((key, reply.result) :: ·)
+
+/-- Immutable, total finite interpretation. The fallback concerns only keys
+not represented in the transcript. -/
+private def lookup [BEq κ] (table : List (κ × α)) (key : κ) (fallback : α) : α :=
+  ((table.find? fun entry => entry.1 == key).map Prod.snd).getD fallback
+
+/-- Every recorded response must agree with the resulting total interpretation,
+including repeated inputs with different transport roles. -/
+private def consistent [BEq κ] [BEq α] (table : List (κ × α)) (fallback : α) : Bool :=
+  table.all fun (key, value) => lookup table key fallback == value
+
+-- Distinct transport occurrences of the same semantic request must not
+-- silently select one of two contradictory provider outputs.
+example : consistent [(1, 2), (1, 2), (3, 4)] 0 = true := by decide
+example : consistent [(1, 2), (1, 3)] 0 = false := by decide
+example : lookup [(1, 2)] 3 0 = 0 := by decide
+
+/-- A total extension of exactly the observed Sapling compression graph.
+Staged success covers every reached input of the same deterministic plan. -/
+def interpretation (recorder : Recorder) : IO (Except String Zcash.Pools.Sapling.NoteTree.Pedersen) := do
+  if ← recorder.invalid.get then return .error "invalid recorded primitive response"
+  let table ← recorder.sapling.get
+  -- Even an empty append computes empty roots. Never replay a missing exchange.
+  let some (_, fallback) := table.head? | return .error "missing Pedersen observations"
+  unless consistent table fallback do return .error "conflicting Pedersen replies"
+  return .ok fun domain message => lookup table (domain, message) fallback
+
+/-- Evaluate the real pure finisher on the staged preparation and native
+receipts. Every recorded primitive response is checked against the selected
+total interpretations. This is execution evidence, not provider truth. -/
+def replay (recorder : Recorder) (scope : MixedBlockValidation.Prepared)
+    (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) := do
+  let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded primitive response"
+  let blake ← recorder.blake.get
+  let note ← recorder.note.get
+  unless consistent blake Zcash.Primitives.Blake2b256.zero &&
+      consistent note none do
+    return .error "conflicting primitive replay inputs"
+  let hash : Interpretation := fun personal input =>
+    lookup blake (personal.val, input) Zcash.Primitives.Blake2b256.zero
+  let sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla := fun domain message =>
+    lookup note (domain, message) none
+  match MixedBlockValidation.finish hash sinsemilla pedersen scope receipts with
+  | .error _ => return .error "pure finisher refused"
+  | .ok accepted => return .ok accepted
+
+end Zcash.Runtime.Historical.SaplingTreePureReplay

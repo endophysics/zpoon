@@ -84,6 +84,7 @@ from history_worker_recovery import FAILURES as HISTORY_WORKER_FAILURES, FAMILY 
 from utxo_provenance_component import FAMILIES as UTXO_FAMILIES, GATE as UTXO_GATE, TARGET as UTXO_COMPONENT
 import script_sigops_qualification as sigops
 import script_vm_qualification as script_vm
+import sapling_tree_qualification as sapling_tree
 import utxo_provenance_execution as utxo_history
 import nu8_capability_qualification as nu8
 import sapling_qualification as sapling
@@ -120,6 +121,7 @@ COMPONENT_BACKENDS = {
     MIXED_GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     sigops.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     script_vm.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
+    sapling_tree.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     sapling.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
     recovery.GATE: {"sha-backend": "sha256-batch", "blake-backend": "blake2b256-batch"},
 }
@@ -138,6 +140,7 @@ HISTORY_EPOCHS = (
 CONTROL_GATES = {
     sigops.GATE: {"families": sigops.FAMILIES},
     script_vm.GATE: {"families": script_vm.FAMILIES},
+    sapling_tree.GATE: {"families": sapling_tree.FAMILIES},
     HISTORY_GATE: {"families": HISTORY_FAMILIES},
     NOTE_TREE_GATE: {"families": NOTE_TREE_FAMILIES},
     sapling.GATE: {"families": sapling.FAMILIES},
@@ -174,6 +177,7 @@ LEGACY_ADAPTER = ("crates/historical-native/eras/legacy_era_adapter.cpp",
 CONTROL_SCRIPTS = {
     sigops.GATE: sigops.SOURCES,
     script_vm.GATE: script_vm.SOURCES,
+    sapling_tree.GATE: sapling_tree.SOURCES,
     nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", "tools/native_session_review.py",
                nu8.PROFILE,
                "crates/validation-runner/src/historical_replay/nu8_qualification.rs",
@@ -1236,6 +1240,10 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                            "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
+        if sapling_tree.GATE in control_scenarios:
+            gates.append(({sapling_tree.GATE}, root / "lean", [lake, "build", sapling_tree.TARGET, MIXED_PROBE,
+                          "+Tests.SaplingTreeDependencies", "+Tests.SaplingTreeFinisherMutationGuard",
+                          "+Tests.SaplingTreeCodecMutationGuard"], sapling_tree.TARGET))
         if script_vm.GATE in control_scenarios:
             gates.append(({script_vm.GATE}, root / "lean", [lake, "build", script_vm.TARGET, MIXED_PROBE,
                           "historical_worker", "+Tests.ScriptVMDependencies"], script_vm.TARGET))
@@ -1307,7 +1315,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
     canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE,
-                        sigops.GATE, script_vm.GATE} & (control_scenarios or {}).keys()
+                        sigops.GATE, script_vm.GATE, sapling_tree.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
     if replay is None and (historical_canopy or canopy_consumers):
@@ -1776,9 +1784,9 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
-    if gate == script_vm.GATE:
+    if gate in {script_vm.GATE, sapling_tree.GATE}:
         if assets is None:
-            raise FileNotFoundError("script-vm requires --inputs with the configured NU7 corpus")
+            raise FileNotFoundError(f"{gate} requires --inputs with the configured NU7 corpus")
         inputs.extend(identity(assets / "corpora/nu7" / name) for name in
                       ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
     if gate == sigops.GATE:
@@ -1815,6 +1823,12 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
                     "--lake", os.environ.get("ZPOON_LAKE", "lake")]
+    if gate == sapling_tree.GATE:
+        if assets is None or nu7_evidence is None:
+            raise FileNotFoundError(f"{gate} requires current NU7 observation and --inputs")
+        command += ["--mixed-probe", str(root / "lean/.lake/build/bin" / MIXED_PROBE),
+                    "--sapling-tree-component", str(root / "lean/.lake/build/bin" / sapling_tree.TARGET),
+                    "--note-tree-backend", str(canopy), "--inputs", str(assets), "--nu7-observation", str(nu7_evidence)]
     if gate == NOTE_TREE_GATE:
         command += ["--note-tree-component", str(root / "lean/.lake/build/bin" / NOTE_TREE_COMPONENT),
                     "--note-tree-backend", str(canopy)]
@@ -1916,8 +1930,16 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
-        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, recovery.GATE, sigops.GATE, script_vm.GATE}:
+        if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, recovery.GATE,
+                    sigops.GATE, script_vm.GATE, sapling_tree.GATE}:
             binaries.append(identity(canopy, executable=True))
+        if gate == sapling_tree.GATE:
+            if nu7_evidence is None:
+                raise FileNotFoundError(f"{gate} lacks a current NU7 observation")
+            inputs.append(identity(nu7_evidence))
+            binaries.extend(identity(path, executable=True) for path in (
+                root / "lean/.lake/build/bin" / sapling_tree.TARGET, root / "lean/.lake/build/bin" / MIXED_PROBE,
+                *(target_dir(root) / "release" / binary for binary in COMPONENT_BACKENDS[gate].values())))
         if gate in {sigops.GATE, script_vm.GATE}:
             target = sigops.TARGET if gate == sigops.GATE else script_vm.TARGET
             binaries.extend(identity(path, executable=True) for path in (
@@ -2025,6 +2047,12 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == sapling_tree.GATE:
+            sapling_tree.check_evidence(runtime, details["cases"], families, current=(assets, nu7_evidence))
+            deps = load_json(runtime / "dependencies.json")
+            require(deps["sourceSha256"] == source and deps["contractDigest"] == contract and
+                    deps["toolchains"] == toolchains and deps["origin"] == "current-nu7" and
+                    all(binary in deps["files"] for binary in binaries), "foreign Sapling qualification")
         if gate == script_vm.GATE:
             script_vm.check_evidence(runtime, details["cases"], families)
             require(all(case["evidence"] in artifacts for case in details["cases"]), "Script VM evidence not retained")

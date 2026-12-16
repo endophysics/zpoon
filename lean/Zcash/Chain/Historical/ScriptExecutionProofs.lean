@@ -54,7 +54,7 @@ theorem accepted_input (observed : MixedStepObservation sha hash state raw recei
   have choice : selected accepted.commitments.projection r.job = some tx := by
     simp only [selected, kind, ite_true, location, original, Option.bind_some]
     cases tx <;> rfl
-  obtain ⟨_, _, _, _, finished⟩ := observed.noteCompletion
+  obtain ⟨_, _, _, _, _, finished⟩ := observed.noteCompletion
   obtain ⟨t, coin, events, trace, job, format, branch, agrees, allowed, atInput, execution⟩ :=
     input_source (MixedBlockValidation.finish_scripts finished) truth member choice
       (by rw [location]; exact positive) framed found
@@ -101,9 +101,10 @@ theorem AcceptedInput.trial {previous coin events} {event : Nat} {trial : VM.Tri
 
 theorem rejection_retains {scope : MixedBlockValidation.Prepared} {receipts e} (prior : State) (hash : Blake2b256.Interpretation)
     (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
     (rejected : check hash scope.commitments.projection scope.prepared receipts = .error e) :
-    MixedBlockValidation.publishState prior (MixedBlockValidation.finish hash sinsemilla scope receipts) = prior := by
-  cases done : MixedBlockValidation.finish hash sinsemilla scope receipts with
+    MixedBlockValidation.publishState prior (MixedBlockValidation.finish hash sinsemilla pedersen scope receipts) = prior := by
+  cases done : MixedBlockValidation.finish hash sinsemilla pedersen scope receipts with
   | error => rfl
   | ok result =>
     obtain ⟨_, _, _, _, same, returned, _⟩ := MixedBlockValidation.finish_success_plans hash scope receipts result done

@@ -19,11 +19,11 @@ staged form retains the landed refinement's resource domain and primitive
 truthfulness conditions. Neither form asserts the native meaning of receipts. -/
 inductive MixedStepObservation (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
     (before : State) (raw : ByteArray) (receivedAt : Nat) (result : MixedBlockValidation.Accepted) : Prop where
-  | pure {sinsemilla : Sinsemilla} {scope : MixedBlockValidation.Prepared} {receipts : List Receipt} :
+  | pure {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {scope : MixedBlockValidation.Prepared} {receipts : List Receipt} :
       MixedBlockValidation.prepare sha hash before ⟨raw, 0, raw.size⟩ receivedAt = .ok scope →
-      MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result →
+      MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result →
       MixedStepObservation sha hash before raw receivedAt result
-  | staged {sinsemilla : Sinsemilla} {scope : MixedBlockValidation.Prepared}
+  | staged {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen} {scope : MixedBlockValidation.Prepared}
       {receipts : List Receipt} {plan : MixedBlockProjection.Plan}
       (shaExchange : List Sha256.Batch.Request → List Sha256.Batch.Reply)
       (blakeExchange : List Request → List Reply)
@@ -33,13 +33,15 @@ inductive MixedStepObservation (sha : Sha256.Interpretation) (hash : Blake2b256.
       (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →
         Truthful hash [request] replies)
       (noteExchange : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
-      (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange) (job noteJob : Nat) :
+      (noteTruth : NoteTreeStaged.Truthful sinsemilla noteExchange)
+      (saplingExchange : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+      (saplingTruth : SaplingTreeStaged.Truthful pedersen saplingExchange) (job noteJob : Nat) :
       MixedBlockProjection.planExact ⟨raw, 0, raw.size⟩ = .ok plan →
       MixedBlockCommitments.checkCount plan.view.transactions.length = .ok () →
       MixedBlockCommitments.Staged.ResourceBound plan →
       MixedBlockValidation.prepareExactM (m := Id) shaExchange blakeExchange job before
         ⟨raw, 0, raw.size⟩ receivedAt = .ok scope →
-      MixedBlockValidation.finishM (m := Id) blakeExchange historyExchange noteExchange job noteJob
+      MixedBlockValidation.finishM (m := Id) blakeExchange historyExchange noteExchange saplingExchange job noteJob
         scope receipts = .ok result →
       MixedStepObservation sha hash before raw receivedAt result
 
@@ -59,38 +61,40 @@ theorem MixedStepObservation.source {sha : Sha256.Interpretation} {hash : Blake2
       obtain ⟨_, scope, receipts, _, _, finalized⟩ := finish_success_steps hash _ _ result finished
       exact ⟨source, by simpa only [Accepted.commitments, Accepted.prepared, scope] using ordinary,
         by simpa only [Accepted.prepared, scope, receipts] using finalized⟩
-  | staged shaExchange blakeExchange shaTruth blakeTruth historyExchange historyTruth noteExchange noteTruth job noteJob
+  | staged shaExchange blakeExchange shaTruth blakeTruth historyExchange historyTruth noteExchange noteTruth saplingExchange saplingTruth job noteJob
       planned count bound prepared finished =>
       have source := staged_success_source sha hash shaExchange blakeExchange shaTruth blakeTruth
-        historyExchange historyTruth noteExchange noteTruth job noteJob before planned count bound
+        historyExchange historyTruth noteExchange noteTruth saplingExchange saplingTruth job noteJob before planned count bound
         receivedAt _ _ result prepared finished
       have ordinary := staged_success_preparation sha hash shaExchange blakeExchange shaTruth blakeTruth
-        historyExchange historyTruth noteExchange noteTruth job noteJob before planned count bound
+        historyExchange historyTruth noteExchange noteTruth saplingExchange saplingTruth job noteJob before planned count bound
         receivedAt _ _ result prepared finished
       have direct := finishM_success_truthful hash blakeExchange blakeTruth historyExchange historyTruth
-        noteExchange noteTruth job noteJob _ _ result finished
+        noteExchange noteTruth saplingExchange saplingTruth job noteJob _ _ result finished
       obtain ⟨_, scope, receipts, _, _, finalized⟩ := finish_success_steps hash _ _ result direct
       exact ⟨source, ordinary, by simpa only [Accepted.prepared, scope, receipts] using finalized⟩
 
 /-- Recover the exact source-bound scope and pure completion under the
-Sinsemilla interpretation of this step, including for a truthful staged run. -/
+Sinsemilla and Pedersen interpretations of this step, including for a truthful staged run. -/
 theorem MixedStepObservation.noteCompletion {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
     {before : State} {raw : ByteArray} {receivedAt : Nat} {result : MixedBlockValidation.Accepted}
     (observed : MixedStepObservation sha hash before raw receivedAt result) :
-    ∃ (sinsemilla : Sinsemilla) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
+    ∃ (sinsemilla : Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
       MixedBlockValidation.PreparedSource sha hash before ⟨raw, 0, raw.size⟩ receivedAt scope ∧
-      MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result := by
-  obtain ⟨sinsemilla, scope, receipts, finished⟩ :
-      ∃ (sinsemilla : Sinsemilla) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
-        MixedBlockValidation.finish hash sinsemilla scope receipts = .ok result := by
+      MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
+  obtain ⟨sinsemilla, pedersen, scope, receipts, finished⟩ :
+      ∃ (sinsemilla : Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt),
+        MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
     cases observed with
-    | pure _ finished => exact ⟨_, _, _, finished⟩
-    | staged _ blakeExchange _ blakeTruth historyExchange historyTruth noteExchange noteTruth job noteJob
+    | pure _ finished => exact ⟨_, _, _, _, finished⟩
+    | staged _ blakeExchange _ blakeTruth historyExchange historyTruth noteExchange noteTruth saplingExchange saplingTruth job noteJob
         _ _ _ _ finished =>
-        exact ⟨_, _, _, finishM_success_truthful hash blakeExchange blakeTruth historyExchange historyTruth
-          noteExchange noteTruth job noteJob _ _ result finished⟩
+        exact ⟨_, _, _, _, finishM_success_truthful hash blakeExchange blakeTruth historyExchange historyTruth
+          noteExchange noteTruth saplingExchange saplingTruth job noteJob _ _ result finished⟩
   have binding := (finish_success_steps hash scope receipts result finished).2.1
-  exact ⟨sinsemilla, scope, receipts, by simpa only [binding] using observed.source.1.1, finished⟩
+  exact ⟨sinsemilla, pedersen, scope, receipts, by simpa only [binding] using observed.source.1.1, finished⟩
 
 /-- Genesis initialization followed by the actual mixed steps, each appended
 at its installed height with its original buffer, projected DTO and post-state

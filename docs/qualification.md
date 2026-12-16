@@ -1973,12 +1973,60 @@ fail before candidate MMR construction, leave the same accepted state in
 the actor, and be followed by a healthy retry whose state is used by the
 next genuine block.
 
-For another pool, establish its node domain and compression first; then
-prove that a finite frontier represents its ordered, padded tree. Bind its
-stored codec, exact original event order, capacity and activation before
-installing any root. Give the pool its own state and reply identities,
-feed only the installed roots to the selected history format, and keep
-primitive truth and prior-sequence provenance separate.
+### Sapling note tree
+
+The mixed validator checks the retained Sapling cache and constructs its
+successor from the original V4, V5 and V6 `cmu` occurrences. It compares
+the complete native tree result and installs the computed one. The direct
+Sapling/Blossom header rule and the applicable history leaf use that
+installed root. Before Sapling the cache stays inactive; resetting a
+history epoch does not reset Sapling. The older receipt-only worker still
+has its own native append contract.
+
+`validateExact_saplingTree` requires successful exact mixed validation
+and a retained parent representing the earlier leaf sequence under the
+same Pedersen interpretation. It does not require the native append to be
+correct. The staged result additionally needs original planning and
+resource bounds and truthful primitive replies. The empty base needs
+agreement with the genesis root and writer bytes. Neither a well-formed
+cache nor root equality authenticates its ancestry. These results do not
+restrict the Spend circuit's noncanonical path representations.
+
+The first-party Rust CData reader permits redundant absent parent slots
+on nonempty frontiers; writing normalizes them. The checked cache requires
+shortest writer form, so an empty append retains the exact bytes. This
+is a supplied-state requirement, not a new block rule. Both pinned zcashd
+`IncrementalMerkleTree::wfcheck` implementations reject a final absent
+parent. Conversely the SDK's `CommitmentTree::from_frontier` can materialize
+all 31 parent slots. No interchangeability of these reader domains, or
+canonical field validation by a C++ `uint256` reader, is assumed.
+
+[Run the Sapling control](native-checks.md#sapling-note-tree-component)
+to compare bounded numeric toy trees, independent interval and CData
+expectations, the pinned SDK and Lean. The `sapling-tree-symbolic` family
+name is retained for inventory continuity; its toy merge is not injective.
+The depth-32 comparisons share native Pedersen and exercise the SDK, not
+an additional Zebra tree comparison. Each bottom-up call binds `Zcash_PH`,
+a six-bit level and two ordered 255-bit children; the top four bits of the
+packed 65th byte are padding. Four high-bit, layer and child-order vectors
+have separately fixed outputs. Reproduce their derivation offline with
+`python3 -B tools/sapling_tree_vectors.py`. Exact association alone cannot
+detect an echoed but false field result.
+
+Refusal evidence checks the primitive prefix and the retry's complete
+schedule, accounting for preflight failures that allocate no job. The
+portable run also challenges the reader on disposable copies of its own
+observations. The mutation report distinguishes behavioral, combined and
+elaborated integrity controls. It records compiler invocations with logical
+working directories and import paths, plus the source, stdin, generated
+modules and selected imports. A dependency guard is not a block rejection.
+
+The configured prefix checks activation, nonempty original outputs, an
+epoch reset, and a wrong-frontier refusal followed by the genuine retry
+on the retained state. V5/V6 positives also replay the pure finisher on
+the actual staged preparation using finite primitive observations. The
+altered zero-balance and copied-transaction examples exercise extraction
+only; maximum-count fixtures are supplied frontiers, not chain replays.
 
 ### Checked cross-pool composition
 

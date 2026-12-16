@@ -1,6 +1,8 @@
 import Std.Data.HashMap
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.NoteTree
+import Zcash.Runtime.Historical.SaplingTree
+import Zcash.Runtime.Historical.SaplingTreePureReplay
 import Zcash.Runtime.Historical.ScriptTrace
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Primitives.Blake2b256.Exec
@@ -55,7 +57,8 @@ private def get (value : Except String α) : IO α :=
   | .ok x => pure x
   | .error reason => throw (IO.userError reason)
 
-private def observe (history : History.Backend) (notes : NoteTree.Backend) (sha native prefixPath framePath : String) : IO Json := do
+private def observe (history : History.Backend) (notes sapling : NoteTree.Backend)
+    (sha native prefixPath framePath : String) : IO Json := do
   let before ← readParent history prefixPath
   let frame ← get (Json.parse (← IO.FS.readFile framePath))
   let request ← get (frame.getObjVal? "request")
@@ -101,11 +104,19 @@ private def observe (history : History.Backend) (notes : NoteTree.Backend) (sha 
           unless previous == answer.result do throw (IO.userError "inconsistent compression")
         else table.modify (·.insert key answer.result)
       return reply
+    let .ok saplingJob ← sapling.allocateJob | throw (IO.userError "Sapling job")
+    unless saplingJob == noteJob do throw (IO.userError "inconsistent tree job")
+    let recorder ← SaplingTreePureReplay.create
+    let saplingCall := fun request => do
+      let response ← SaplingTree.exchange sapling none request
+      if let .ok replies := response then SaplingTreePureReplay.recordSapling recorder request replies
+      return response
     let result ← MixedBlockValidation.finishM (run.exchange blakeCall) (history.exchange rounds) noteCall
-      job noteJob scope checked
+      saplingCall job noteJob scope checked
+    let pedersen ← get (← SaplingTreePureReplay.interpretation recorder)
     let answers ← table.get
     let sinsemilla : Sinsemilla := fun d message => if d == domain then answers[message]?.join else none
-    let pureResult := MixedBlockValidation.finish blakeHash sinsemilla scope checked
+    let pureResult := MixedBlockValidation.finish blakeHash sinsemilla pedersen scope checked
     rows := rows.push <| Json.mkObj [("checked", ScriptTrace.traceJson checked),
       ("check", direct), ("checkM", staged), ("finish", ← finishRow before checked pureResult),
       ("finishM", ← finishRow before checked result), ("consumed", toJson (← run.position.get)),
@@ -117,8 +128,10 @@ def main (args : List String) : IO Unit := do
   let [sha, blake, native, prefixPath, framePath] := args | throw (IO.userError "expected providers, prefix and frame")
   let history ← History.Backend.create blake
   let notes ← NoteTree.Backend.create native
+  let sapling ← NoteTree.Backend.createSapling native
   try
-    IO.println (← observe history notes sha native prefixPath framePath).compress
+    IO.println (← observe history notes sapling sha native prefixPath framePath).compress
   finally
+    sapling.stop
     notes.stop
     history.stop

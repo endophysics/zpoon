@@ -544,6 +544,48 @@ digest reference, not the SDK field, point or key constructors. The
 `historical-nu5-fixture --sapling-context PROFILE CORPUS NEW_DIR` factory
 is test-only and requires the pinned configured NU6.3 prefix.
 
+### Sapling note-tree component
+
+The `sapling-tree-component` control needs the mixed actor, the bounded
+component and the selected NU7 prefix. Use a new output directory. For a
+portable run, use the issued Script campaign whose manifest SHA-256 is
+`b77442ec93db2bfe8c956cb5fdcf275ae6d7b8166cc175597e3e8b48fa696b6a`.
+This reuses its original blocks, initialization and production receipts,
+not its acceptance results or any archived executable.
+
+```sh
+(cd lean && lake build historical_sapling_tree_component mixed_block_commitments_probe \
+  +Tests.SaplingTreeDependencies +Tests.SaplingTreeFinisherMutationGuard +Tests.SaplingTreeCodecMutationGuard)
+cargo build --offline --locked --release -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
+cargo build --offline --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin historical-canopy-reference
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/tree" sapling-tree-component \
+  --sapling-tree-component lean/.lake/build/bin/historical_sapling_tree_component \
+  --mixed-probe lean/.lake/build/bin/mixed_block_commitments_probe \
+  --sha-backend target/release/sha256-batch --blake-backend target/release/blake2b256-batch \
+  --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
+  --script-capsule "$ISSUED_SCRIPT_ROOT"
+```
+
+The live combined campaign instead uses
+`--inputs "$INPUTS" --nu7-observation "$NU7_OBSERVATION"` on the last line.
+This `current-nu7` lane requires the original stage, including its worker and
+native captures, at verification time. Its observation metadata alone cannot
+authenticate receipts. Detached export and verification of that lane are
+refused. The retained Script lane does not qualify as a fresh NU7 capture.
+
+Export outside the checkout. Pin the printed manifest digest separately.
+The relocated reader requires identical installed checking tools and the
+selected external Zebra tree, but does not execute archived code.
+
+```sh
+python3 -B tools/script_vm_capsule.py --gate sapling-tree-component export "$RUN/tree" "$ARCHIVE"
+python3 -B tools/script_vm_capsule.py --gate sapling-tree-component unpack "$ARCHIVE" "$ISSUED" \
+  --manifest-sha256 "$DIGEST"
+python3 -B tools/script_vm_capsule.py --gate sapling-tree-component verify --issued-root "$ISSUED" \
+  --manifest-sha256 "$DIGEST" --vendor vendor/zebra
+```
+
 ### Orchard-protocol note-tree component
 
 The bounded `note-tree-component` uses the locked `historical-canopy-reference`

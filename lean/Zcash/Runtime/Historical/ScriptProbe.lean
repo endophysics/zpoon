@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Zcash.Runtime.Historical.ScriptTrace
+import Zcash.Runtime.Historical.SaplingTreePureReplay
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Primitives.Blake2b256.Exec
 
@@ -75,17 +76,19 @@ extra work. In particular a native refusal is not an interpreted VM failure. -/
 def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTrace.Capture)
     (checked : List Receipt) (challenge : Option String)
     (result : Except MixedBlockValidation.Error MixedBlockValidation.Accepted)
-    (notes : List NoteObservation) (snapshot : Zcash.Validation.Historical.State → IO Json) : IO Json := do
+    (notes : List NoteObservation) (recorder : SaplingTreePureReplay.Recorder)
+    (snapshot : Zcash.Validation.Historical.State → IO Json) : IO Json := do
   let value : Except ScriptExecution.Error Unit ← match result with
     | .ok _ => pure (.ok ())
     | .error (.scriptExecution e) => pure (.error e)
     | .error _ => return .null
+  let pedersen ← IO.ofExcept (← SaplingTreePureReplay.interpretation recorder)
   let direct := ScriptExecution.check Zcash.Primitives.Blake2b256.hash scope.commitments.projection scope.prepared checked
   let pureFinish ← match result with
     | .error _ => do
-      -- A Script refusal precedes every compression and history update.
+      -- Sapling precedes Script; only the modern trees and MMR are still unreached.
       unless notes.isEmpty do throw (IO.userError "note work after Script refusal")
-      match MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash (fun _ _ => none) scope checked with
+      match MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash (fun _ _ => none) pedersen scope checked with
       | .error (.scriptExecution error) => pure (outcome (.error error))
       | _ => throw (IO.userError "pure finish missed Script refusal")
     | .ok staged => do
@@ -93,7 +96,7 @@ def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTra
         | throw (IO.userError "missing checked note plan")
       let some interpretation := replayNotes (NoteTreeValidation.plan planned.inputs planned.native) notes
         | throw (IO.userError "inconsistent checked note observations")
-      let .ok accepted := MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash interpretation scope checked
+      let .ok accepted := MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash interpretation pedersen scope checked
         | throw (IO.userError "pure finish rejected staged success")
       pure <| Json.mkObj [("receipts", toJson (accepted.receipts == staged.receipts)),
         ("state", toJson ((← snapshot accepted.after) == (← snapshot staged.after)))]

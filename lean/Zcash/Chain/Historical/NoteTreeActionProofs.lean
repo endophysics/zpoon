@@ -42,7 +42,8 @@ theorem UtxoProvenance.MixedStepObservation.actionAuthorizationFromNonTree
   have verification : source.job.kind = .orchardVerify ∨ source.job.kind = .ironwoodVerify := by
     rw [original.selected.kind]
     cases source.pool <;> simp [ActionAuthorization.Pool.jobKind]
-  have meaning := native.2 source.job receipt paired (by rcases verification with h | h <;> simp [h])
+  have meaning := native.2 source.job receipt paired
+    (by rcases verification with h | h <;> simp [h]) (by rcases verification with h | h <;> simp [h])
     (by rcases verification with h | h <;> simp [h]) (by rcases verification with h | h <;> simp [h])
   obtain ⟨plan, accepted⟩ := ActionAuthorization.accepted_use_of_receipt original paired shape meaning adapter
   exact ⟨source, plan, owner, index, accepted⟩

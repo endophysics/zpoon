@@ -5,6 +5,7 @@ import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationSpec
 import Zcash.Validation.Historical.NoteTreeValidation
+import Zcash.Validation.Historical.SaplingTreeValidation
 import Zcash.Validation.Historical.SigopsExec
 import Zcash.Validation.Historical.ScriptExecutionExec
 import Zcash.Validation.Historical.SaplingAuthorizationExec
@@ -20,6 +21,7 @@ open Zcash.Commitments.Historical
 open Zcash.Commitments.History (HashCall Plan)
 open Zcash.Primitives.Historical
 open Zcash.Pools.Orchard.NoteTree (Sinsemilla combine)
+open Zcash.Pools.Sapling.NoteTree (Pedersen)
 
 /-- Failures introduced by the source-bound mixed-block adapter. Existing
 preparation and completion failures retain their original error values, while
@@ -42,6 +44,8 @@ inductive Error where
   | historyTransport (error : HistoryStaged.Error)
   | noteTree (error : NoteTreeValidation.Error)
   | noteTreeTransport (error : NoteTreeStaged.Error)
+  | saplingTree (error : SaplingTreeValidation.Error)
+  | saplingTreeTransport (error : SaplingTreeStaged.Error)
   | saplingInputs (error : SaplingAuthorization.Error)
   | ironwoodRecovery (error : IronwoodRecovery.Error)
   deriving DecidableEq
@@ -112,6 +116,18 @@ private def historyFailure : CheckedHistory.Error → Error
   | .rejected reason => .completion reason
   | error => .history error
 
+/-- Only an exact failing Sapling append prefix is a refusal of the
+redundant comparison. Other failures stay with the receipt owner. -/
+def saplingRefused (prepared : Zcash.Validation.Historical.Prepared) (receipts : List Receipt) : Bool :=
+  match receipts.getLast? with
+  | some receipt => receipt.job.kind == .saplingAppend && !receipt.ok &&
+      exactFailedPrefix prepared prepared.jobs receipts
+  | none => false
+
+def compareSapling (native : Completion) (computed : TreeState) : Except Error Completion :=
+  if computed = native.sapling then .ok { native with sapling := computed }
+  else .error (.saplingTree .comparison)
+
 structure NoteFinalization where
   selected : CheckedHistory.Selection
   inputs : NoteTreeValidation.Inputs
@@ -125,6 +141,7 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
   let inputs ← (NoteTreeValidation.prepare scope.prepared scope.commitments.projection).mapError .noteTree
   if let some pool := NoteTreeValidation.failedAppend scope.prepared receipts then
     throw (.noteTree (.nativeRefusal pool))
+  if saplingRefused scope.prepared receipts then throw (.saplingTree .nativeRefusal)
   let native ← (CheckedHistory.readCompletion scope.prepared receipts).mapError historyFailure
   -- `finish` and `finishM` have already checked the authorization commitment.
   -- A contradiction in an otherwise successful reply is not a bad header.
@@ -141,13 +158,16 @@ def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed 
 /-- Checked construction precedes both MMR phases. Neither the old opaque
 append provider nor a caller chooses the installed tree values. -/
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
-    (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
+    (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
   let checked ← checkHeader blake scope
+  let computed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
+    (SaplingTreeValidation.plan scope.prepared scope.commitments.projection)).mapError .saplingTree
   let notes ← planNotes scope receipts
   let _ ← (SaplingAuthorization.check blake scope.commitments.projection receipts).mapError .saplingInputs
   let _ ← (ScriptExecution.check blake scope.commitments.projection scope.prepared receipts).mapError .scriptExecution
-  let completed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
+  let modern ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
     (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
+  let completed ← compareSapling modern computed
   let parent ← planHistory checked notes completed
   let next ← (Plan.eval blake parent).mapError (fun e => .history (.history e))
   let installed ← (Plan.eval blake next).mapError (fun e => .history (.history e))
@@ -176,14 +196,22 @@ def checkHeaderM [Monad m] (exchange : List Request → m (List Reply)) (job : N
 def noteContext (noteJob : Nat) (scope : Prepared) : NoteTreeStaged.Context :=
   ⟨noteJob, scope.prepared.block.hash, scope.prepared.before.tip, scope.prepared.block.rawSha256⟩
 
+def saplingContext (noteJob : Nat) (scope : Prepared) : SaplingTreeStaged.Context :=
+  ⟨noteJob, scope.prepared.block.hash, scope.prepared.before.tip, scope.prepared.block.rawSha256⟩
+
 /-- The real dependency-ordered exchanges use the very same note-tree and
 history plans as pure construction. A refused round cannot feed the MMR. -/
 def finishM [Monad m] (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
     (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) :=
   (do
     let checked ← ExceptT.mk (checkHeaderM exchange job scope)
+    let tree ← ExceptT.mk ((·.mapError Error.saplingTreeTransport) <$>
+      SaplingTreeStaged.run saplingExchange (saplingContext noteJob scope)
+        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection))
+    let computed ← ExceptT.mk (pure (tree.mapError Error.saplingTree))
     let notes ← ExceptT.mk (pure (planNotes scope receipts))
     let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$>
       SaplingAuthorization.checkM exchange job scope.commitments.projection receipts)
@@ -191,7 +219,8 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
       ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
     let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
       NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
-    let completed ← ExceptT.mk (pure (built.mapError Error.noteTree))
+    let modern ← ExceptT.mk (pure (built.mapError Error.noteTree))
+    let completed ← ExceptT.mk (pure (compareSapling modern computed))
     let parent ← ExceptT.mk (pure (planHistory checked notes completed))
     let next ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .parent parent)
     let installed ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .next next)
@@ -244,11 +273,12 @@ theorem prepareExactM_nu8 [Monad m]
 commitment are still checked by the existing completion path; their
 cryptographic validity is deliberately not claimed by this endpoint. -/
 def validateExact (sha : Zcash.Primitives.Sha256.Interpretation)
-    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla) (state : State)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (state : State)
     (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) : Except Error Accepted := do
   let scope ← prepare sha blake state cursor receivedAt
-  finish blake sinsemilla scope (receipts scope.prepared)
+  finish blake sinsemilla pedersen scope (receipts scope.prepared)
 
 /-- The raw actor's only publication boundary. Preparation, note-tree
 compression, comparison and history must all complete before a state changes. -/

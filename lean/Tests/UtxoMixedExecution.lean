@@ -1,5 +1,6 @@
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.NoteTree
+import Zcash.Runtime.Historical.SaplingTree
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.Historical.ScriptTrace
 import Zcash.Runtime.SignatureDigest.Blake2b
@@ -305,6 +306,8 @@ private def validationCode : MixedBlockValidation.Error → String
   | .historyTransport error => reprStr error
   | .noteTree error => s!"note_tree: {reprStr error}"
   | .noteTreeTransport error => s!"note_tree_transport: {reprStr error}"
+  | .saplingTree error => s!"sapling_tree: {reprStr error}"
+  | .saplingTreeTransport error => s!"sapling_tree_transport: {reprStr error}"
   | .saplingInputs error => s!"sapling_inputs: {reprStr error}"
   | .ironwoodRecovery error => s!"ironwood_recovery: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
@@ -344,7 +347,9 @@ private def initializeGenesis (frame : Json) (projection : MixedBlockProjection.
     return { rejected none "initialize" (code.getD "expected_initialize_result") with projection := some projection }
   | (_, .snapshot _) => throw (IO.userError "initialize command unexpectedly returned a snapshot")
 
-private def observe (provider : Provider) (notes : Option NoteTree.Backend) (before : Option State)
+private abbrev TreeBackends := NoteTree.Backend × NoteTree.Backend
+
+private def observe (provider : Provider) (notes : Option TreeBackends) (before : Option State)
     (job : Nat) (row : Json) : IO Observation := do
   let kind ← IO.ofExcept ((← member row "kind").getStr?)
   let raw ← IO.ofExcept (decodeHex (← member row "raw"))
@@ -382,16 +387,18 @@ private def observe (provider : Provider) (notes : Option NoteTree.Backend) (bef
         return {
           outcome := "prepared", after := before, projection := some scope.commitments.projection,
           signing, contexts := some scope.prepared.scriptContexts, jobs }
-      let some notes := notes | throw (IO.userError "block finalization requires --note-tree NATIVE")
+      let some (notes, sapling) := notes | throw (IO.userError "block finalization requires --note-tree NATIVE")
       let trace ← IO.mkRef #[]
       let noteTrace ← IO.mkRef #[]
       let noteCall := notes.exchange (some noteTrace)
       let verdict : Except MixedBlockValidation.Error MixedBlockValidation.Accepted ← match ← notes.allocateJob with
         | .error error => pure (.error (.noteTreeTransport error))
         | .ok noteJob => do
+          let .ok saplingJob ← sapling.allocateJob | throw (IO.userError "Sapling job limit")
+          unless saplingJob = noteJob do throw (IO.userError "inconsistent tree job")
           let run ← ScriptTrace.capture notes.path job scope.commitments.projection scope.prepared receipts
           let result ← MixedBlockValidation.finishM (run.exchange blake) (historyExchange provider trace)
-            noteCall job noteJob scope run.receipts
+            noteCall (SaplingTree.exchange sapling none) job noteJob scope run.receipts
           match result with
           | .ok _ | .error (.scriptExecution (.script ..)) =>
             unless ← run.exhausted do throw (IO.userError "unconsumed Script signing exchanges")
@@ -430,7 +437,7 @@ private def response (before : Option State) (snapshot : Bool) (observation : Ob
       ("noteTreeTrace", .arr rounds), ("noteTreesBefore", (before.map noteTreesJson).getD .null),
       ("noteTreesAfter", (observation.after.map noteTreesJson).getD .null)])).getD []
 
-private def serve (provider : Provider) (notes : Option NoteTree.Backend) : IO Unit := do
+private def serve (provider : Provider) (notes : Option TreeBackends) : IO Unit := do
   let input ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   let out ← IO.getStdout
   let mut state : Option State := none
@@ -457,7 +464,7 @@ end Tests.UtxoMixedExecution
 
 open Tests.UtxoMixedExecution Zcash.Runtime.Historical in
 def main (args : List String) : IO UInt32 := do
-  let serveWith (python script : String) (notes : Option NoteTree.Backend) : IO UInt32 := do
+  let serveWith (python script : String) (notes : Option TreeBackends) : IO UInt32 := do
     let child ← IO.Process.spawn { toStdioConfig := childConfig, cmd := python, args := #[script] }
     try
       let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) Protocol.maxFrameBytes
@@ -470,8 +477,11 @@ def main (args : List String) : IO UInt32 := do
   | [python, script] => serveWith python script none
   | [python, script, "--note-tree", path] =>
     let notes ← NoteTree.Backend.create path
-    try serveWith python script (some notes)
-    finally notes.stop
+    let sapling ← NoteTree.Backend.createSapling path
+    try serveWith python script (some (notes, sapling))
+    finally
+      sapling.stop
+      notes.stop
   | _ =>
     IO.eprintln "usage: historical_utxo_mixed_probe PYTHON PROVIDER [--note-tree NATIVE]"
     return 2

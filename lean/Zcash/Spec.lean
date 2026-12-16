@@ -86,6 +86,12 @@ import Zcash.Validation.Historical.NoteTreeStagedSpec
 import Zcash.Validation.Historical.NoteTreeValidationSpec
 import Zcash.Chain.Historical.NoteTreeSpec
 import Zcash.Validation.Historical.NoteTreeNativeSpec
+import Zcash.Pools.Sapling.NoteTree.Spec
+import Zcash.Pools.Sapling.NoteTree.CodecSpec
+import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
+import Zcash.Validation.Historical.SaplingTreeStagedSpec
+import Zcash.Validation.Historical.SaplingTreeValidationSpec
+import Zcash.Chain.Historical.SaplingTreeSpec
 import Zcash.Validation.Historical.ShieldedEvents
 import Zcash.Validation.Historical.ShieldedInventory
 import Zcash.Validation.Historical.HistoryChainSpec

@@ -59,6 +59,8 @@ fn main() -> ExitCode {
     let result = match arguments.first().and_then(|argument| argument.to_str()) {
         Some("--observe-spend-conflicts") => observe_spend_conflicts(&arguments[1..]),
         Some("--note-tree-lines") => note_tree_probe::run_lines(&arguments[1..]),
+        Some("--sapling-tree-lines") => note_tree_probe::run_sapling_lines(&arguments[1..]),
+        Some("--observe-sapling-tree") => note_tree_probe::run_sapling_observation(&arguments[1..]),
         Some("--script-primitive-lines") => script_primitives::run_lines(&arguments[1..]),
         Some("--observe-note-tree") => note_tree_probe::run_observation(&arguments[1..]),
         _ => {

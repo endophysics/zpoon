@@ -21,7 +21,7 @@ theorem accepted_source (observed : MixedStepObservation sha hash state raw rece
     ∃ plan, fromOriginal accepted.commitments.projection accepted.prepared = some plan ∧
       BlockSource sha hash state raw receivedAt accepted plan := by
   obtain ⟨mixed, prepared, _⟩ := observed.source
-  obtain ⟨_, scope, receipts, _, finished⟩ := observed.noteCompletion
+  obtain ⟨_, _, scope, receipts, _, finished⟩ := observed.noteCompletion
   obtain ⟨_, _, _, _, scopeEq, receiptEq, planned, _, _, _⟩ := finish_success_plans hash scope receipts accepted finished
   have check : agrees accepted.commitments.projection accepted.prepared accepted.receipts = true := by
     simpa only [Accepted.commitments, Accepted.prepared, scopeEq, receiptEq] using
@@ -121,9 +121,10 @@ theorem accepted_history {blocks : List CheckedHistory.AcceptedOccurrence}
 of the values returned by the note-tree or MMR primitives. -/
 theorem mismatch_retains {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
     (hash : Blake2b256.Interpretation) (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
     (before : State) (mismatch : agrees scope.commitments.projection scope.prepared receipts = false) :
-    publishState before (finish hash sinsemilla scope receipts) = before := by
-  cases result : finish hash sinsemilla scope receipts with
+    publishState before (finish hash sinsemilla pedersen scope receipts) = before := by
+  cases result : finish hash sinsemilla pedersen scope receipts with
   | error => rfl
   | ok success =>
     obtain ⟨_, _, _, _, _, _, planned, _, _, _⟩ := finish_success_plans hash scope receipts success result
@@ -134,10 +135,11 @@ theorem mismatch_retains {scope : MixedBlockValidation.Prepared} {receipts : Lis
 an installed state. Replies need not be assumed truthful, or even successful. -/
 theorem over_limit_retains {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
     (hash : Blake2b256.Interpretation) (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
     (before : State) (made : fromOriginal scope.commitments.projection scope.prepared = some plan)
     (above : maxBlockSigops < plan.total) :
-    publishState before (finish hash sinsemilla scope receipts) = before := by
-  cases result : finish hash sinsemilla scope receipts with
+    publishState before (finish hash sinsemilla pedersen scope receipts) = before := by
+  cases result : finish hash sinsemilla pedersen scope receipts with
   | error => rfl
   | ok success =>
     obtain ⟨_, _, _, _, _, _, planned, _, _, _⟩ := finish_success_plans hash scope receipts success result
