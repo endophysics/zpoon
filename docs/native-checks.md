@@ -492,6 +492,35 @@ compression; the qualification command names that provider through
 `--note-tree-backend`. A structural or prepare-only invocation does not
 perform note-tree installation.
 
+### Local personalized BLAKE2b-256 in the checked actor
+
+`mixed_block_commitments_probe` keeps the native provider by default. The
+opt-in `--concrete-blake-history` session starts at checked initialization,
+not at a supplied projection. It uses the same original cursor, retained
+parent, receipt jobs, `prepareExactM`, `finishM` and `publishState` as native
+history. Selection is fixed before the first frame; neither a frame nor a
+provider failure can change it.
+
+| Checked call | Local selection | What still checks or supplies it |
+| --- | --- | --- |
+| V5/V6 identity and authorization, authorization parents, combined header | `ConcreteBlake.exchange` at the mixed actor's batch boundary | Original-byte schedules, message and frame limits, ordered full echo and width |
+| Sapling authorization input | Same batch boundary, separate signing trace | Checked message and mandatory receipt comparison; not a proof of signatures or proofs |
+| Dynamic Script trial | `ScriptTrace.capture` selects local batches **before** asking for ECDSA | Retain and compare the selected replies during checked replay; check exact consumption, including false trials |
+| Parent and next ZIP 221 rounds | `ConcreteBlake.historyExchange` at the singleton boundary | Same phased plans, request bounds, response checks and round traces |
+
+`ConcreteBlake.validateExact` fixes the pure hash too. The byte model, not
+another provider's output, interprets these calls. Total function equality
+does not remove operational limits or make the RFC counter bound vacuous.
+The comparison lane can run a second, native actor for evidence; it never
+supplies a missing local answer.
+
+Pre-V5 SHA identities, SHA Merkle construction, Script hash opcodes and
+ECDSA, foreign projection, proof and signature verification, Ironwood
+recovery (including its internal hashes), Sinsemilla and Pedersen keep their
+own boundaries. Native observers may hash internally. The local selection
+does not authenticate ancestry, initial roots, deployment or profiles,
+change `discrepancy:script-prohibited-message`, or enable NU8.
+
 ### Sapling batch boundary
 
 `historical-canopy-reference` compares the original Sapling interval with
