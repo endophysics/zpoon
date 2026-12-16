@@ -7,6 +7,9 @@
   supplied coins. Inspect all sites or select one by bundle, role and index.
 - Add the opt-in `v7-digests` qualification and detached review. Neither
   digest construction nor a matching supplied outpoint authorizes a spend.
+- Prove checked success for fallible hash providers. Distinguish unchanged
+  challenges from rejected replies, require type-exact mutation evidence,
+  and qualify both transparent context bounds.
 
 ## Historical Script checks on the experimental branch
 

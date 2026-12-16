@@ -56,4 +56,110 @@ private def inspect (mixed : Bool) : Bool := Id.run do
 
 #guard inspect true
 #guard inspect false
+
+/-- This consumer needs no assurance that unrelated requests can be served. -/
+theorem fallible_signing_at {exchange q out coins site} {i : Nat}
+    (truth : Staged.TruthfulOnSuccess Model.hash exchange)
+    (done : construct (.checked exchange) q = .ok out)
+    (op : q.operation = .sign coins .all) (atSite : (inventory out.view)[i]? = some site) :
+    (fields out.view).reassemble = q.cursor.bytes.extract q.cursor.position q.cursor.limit ∧
+    CoinsMatch out.view q.scope.occurrence coins ∧ site.info = ByteArray.mk #[0] ∧
+    ∃ bytes, ContextBytes out.view coins site bytes ∧
+      out.result.signatures[i]? = some (Model.hash (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+        (Meaning.preimage Model.hash out.result.txid coins ⟨site, bytes⟩)) := by
+  have computed := construct_checked_sound Model.hash exchange truth q out done
+  obtain ⟨associated, _, messages⟩ := computed.all_sites op
+  exact ⟨computed.ready.original.reconstruct, associated, messages i site atSite⟩
+
+private def rejectEmpty : Staged.Exchange
+  | [] => .error ()
+  | requests => concreteExchange requests
+
+private theorem rejectEmpty_truthful : Staged.TruthfulOnSuccess Model.hash rejectEmpty := by
+  intro requests replies received
+  cases requests with
+  | nil => simp [rejectEmpty] at received
+  | cons request requests =>
+    have same : Batch.ideal Zcash.Primitives.Blake2b256.hash (request :: requests) = replies := by
+      simpa [rejectEmpty, concreteExchange, Batch.ideal] using received
+    subst replies
+    exact ideal_hash_truthful _
+
+example : rejectEmpty [] = .error () := rfl
+
+example : ¬ ∀ requests, ∃ replies, rejectEmpty requests = .ok replies ∧
+    Batch.Truthful Model.hash requests replies := by
+  intro total
+  obtain ⟨replies, got, _⟩ := total []
+  simp [rejectEmpty] at got
+
+example (q out) (done : construct (.checked rejectEmpty) q = .ok out) :
+    Computation Model.hash q out :=
+  construct_checked_sound Model.hash rejectEmpty rejectEmpty_truthful q out done
+
+private def rootsQuery : Query :=
+  let raw := Envelope.append .empty ⟨⟨0x80000007,0x8787a320,1,0⟩, [], [], []⟩
+  ⟨⟨raw,0,raw.size⟩,⟨2,9⟩,20000,some 1,.roots⟩
+
+private def refuseRequired : Staged.Exchange := fun requests =>
+  if requests.any (fun req => req.index == Staged.roleIndex .header) then .error ()
+  else concreteExchange requests
+
+private theorem refuseRequired_truthful : Staged.TruthfulOnSuccess Model.hash refuseRequired := by
+  intro requests replies received
+  unfold refuseRequired at received
+  split at received
+  · simp at received
+  · have same : Batch.ideal Zcash.Primitives.Blake2b256.hash requests = replies := by
+      simpa [concreteExchange, Batch.ideal] using received
+    subst replies
+    exact ideal_hash_truthful _
+
+private def signedFallibleObservation : Bool := Id.run do
+  let raw := sample false
+  let coins : Coins := ⟨9,[],[]⟩
+  let q : Query := ⟨⟨raw,0,raw.size⟩,⟨2,9⟩,20000,some 1,.sign coins .all⟩
+  let .ok out := construct (.checked rejectEmpty) q | return false
+  let some (_, rows) := out.work | return false
+  let expected := rows.map fun row => Zcash.Primitives.Blake2b256.hash
+    (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+    (Meaning.preimage Zcash.Primitives.Blake2b256.hash out.result.txid coins row)
+  return (fields out.view).reassemble == raw && decide (rows.length = 2) &&
+    decide (out.result.signatures = expected)
+
+private def fallibleObservation : Bool × Bool × Bool :=
+  let positive := construct (.checked rejectEmpty) rootsQuery
+  let exactBytes := match positive with
+    | .ok out => (fields out.view).reassemble == rootsQuery.cursor.bytes
+    | .error _ => false
+  let succeeded := match positive with
+    | .ok _ => true
+    | .error _ => false
+  let transport := match construct (.checked refuseRequired) rootsQuery with
+    | .error (.provider .transport) => true
+    | _ => false
+  (succeeded, exactBytes, transport)
+
+#guard fallibleObservation == (true, true, true)
+#guard signedFallibleObservation
+#eval do
+  let emptyRefused := match rejectEmpty [] with | .error () => true | .ok _ => false
+  IO.println s!"unrelated empty batch refused: {emptyRefused}"
+  match construct (.checked rejectEmpty) rootsQuery with
+  | .ok out =>
+    IO.println "fallible roots success: true"
+    IO.println s!"original bytes reconstructed: {(fields out.view).reassemble == rootsQuery.cursor.bytes}"
+    IO.println s!"fallible signing exact bytes and two messages: {signedFallibleObservation}"
+    IO.println s!"source bytes: {toString rootsQuery.cursor.bytes.data.toList}"
+    IO.println s!"txid bytes: {toString out.result.txid.val.data.toList}"
+    IO.println s!"auth bytes: {toString out.result.auth.val.data.toList}"
+  | .error _ => IO.println "fallible roots success: false"
+  let transport := match construct (.checked refuseRequired) rootsQuery with
+    | .error (.provider .transport) => true
+    | _ => false
+  IO.println s!"required batch transport failure: {transport}"
+
+example (q out) (done : construct (.checked refuseRequired) q = .ok out) :
+    Computation Model.hash q out :=
+  construct_checked_sound Model.hash refuseRequired refuseRequired_truthful q out done
 end Downstream.V7Digests

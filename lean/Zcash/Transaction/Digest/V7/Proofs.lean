@@ -90,6 +90,23 @@ theorem construct_iff {route hash} (provider : Provider route hash) (q out) :
     refine ⟨out.view, out.work, h.ready, ?_⟩
     rw [← h.observed, ← h.query]
 
+/-- A successful checked byte execution is source-computed under primitive
+truth of successful replies alone. No unrelated batch must be available. -/
+theorem construct_checked_sound (hash : Interpretation) (exchange : Staged.Exchange)
+    (truth : Staged.TruthfulOnSuccess hash exchange) (q : Query) (out : Computed)
+    (success : construct (.checked exchange) q = .ok out) :
+    Computation hash q out := by
+  simp only [construct, bind_ok, map_ok, decode_iff, guard_ok, resolve_iff, pure_ok,
+    Build.to_source, evaluate] at success
+  obtain ⟨v, ⟨source, allowed⟩, agrees, work, requested, result, execution, same⟩ := success
+  obtain ⟨fitsPlan, resultEq⟩ := runPlan_success_sound hash exchange truth q.scope
+    (Meaning.plan (fields v) work) q.budget result execution
+  subst out
+  have ready : Ready q v work := ⟨source, allowed, agrees, requested, fitsPlan⟩
+  have trees : Meaning.Trees (fields v) work (Meaning.plan (fields v) work) := ⟨rfl, rfl, rfl⟩
+  cases resultEq
+  exact ⟨rfl, ready, trees.realize hash q.scope, rfl⟩
+
 /-- No external primitive premise on the checked in-process realization. -/
 theorem concrete_iff (q out) : concrete q = .ok out ↔ Computation Model.hash q out :=
   construct_iff .localHash q out

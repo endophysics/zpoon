@@ -38,6 +38,40 @@ def record(x):
 
 
 def expected(request):
+    return expectation(request)[0]
+
+
+def expectation(request):
+    """Derive the challenged batch from the independent unperturbed schedule."""
+    ordinary = _ordinary(request)
+    fault = request.get('fault')
+    if fault is None:
+        return ordinary, None
+    if request['route'] != 'staged':
+        raise ValueError('only the staged exchange accepts challenges')
+    final = fault in ('swap', 'omit', 'extra', 'signing')
+    challenge = {'fault': fault, 'batch': 'signatures' if final else 'header',
+                 'cardinality': None, 'classification': 'not-applied'}
+    # Preflight failures precede every exchange. Roots have no final signing
+    # batch; an all-sites request with no sites has an actual empty batch.
+    if ordinary['status'] != 'ok' or (final and request['op'] == 'roots'):
+        return ordinary, challenge
+    size = len(ordinary['signatures']) if final else 1
+    challenge['cardinality'] = size
+    if not size:
+        return ordinary, challenge
+    if fault == 'swap' and size == 1:
+        challenge['classification'] = 'unchanged'
+        return ordinary, challenge
+    # Each selected site has a distinct signing request, so reversing two
+    # or more requests changes the echo even for byte-identical payloads.
+    challenge['classification'] = 'rejected'
+    reason = {'transport': 'transport', 'omit': 'wrongCardinality',
+              'extra': 'wrongCardinality', 'width': 'digestWidth'}.get(fault, 'requestMismatch')
+    return {'id': request['id'], 'status': 'error', 'error': reason}, challenge
+
+
+def _ordinary(request):
     ident = request['id']
     def error(kind, key=None):
         result = {'id': ident, 'status': 'error', 'error': kind}
@@ -50,10 +84,10 @@ def expected(request):
 
     raw = bytes.fromhex(request['source'])
     start, limit, budget = request['start'], request['limit'], request['budget']
-    if start < 0 or limit < start or limit > len(raw):
-        return error('envelope')
     if limit - start > budget:
         return error('budget')
+    if start < 0 or limit < start or limit > len(raw):
+        return error('envelope')
     budgets = {'perMap': str(budget), 'entries': str(budget), 'payload': str(budget),
                'totalPayload': str(budget), 'items': str(budget)}
     reader_request = {'bytes': raw.hex(), 'start': str(start), 'limit': str(limit), 'budget': budgets}
@@ -125,6 +159,12 @@ def expected(request):
                     return error('coins')
         if request['op'] == 'all':
             selected = sites
+        elif request['op'] == 'transparent-index':
+            kind, index = request['kind'], request['index']
+            first = next((s for s in sites if s['kind'] == kind and s['index'] == 0), None)
+            if first is None or index >= request['count']:
+                return error('site')
+            selected = [dict(first, index=index)]
         else:
             q = request['site']
             selected = [x for x in sites if all(x[k] == q[k] for k in ('type', 'variant', 'kind', 'index'))] if q else []
@@ -142,8 +182,10 @@ def expected(request):
             if i is not None and i >= 65536: return error('overflow')
             kind = site['kind']
             if kind in ('legacy', 'pq'):
-                x = (ins if kind == 'legacy' else pins)[i]
-                c = coins[kind][i]
+                # The compact component repeats the first associated pair.
+                source_index = 0 if request['op'] == 'transparent-index' else i
+                x = (ins if kind == 'legacy' else pins)[source_index]
+                c = coins[kind][source_index]
                 prev = field(x['hash']) + field(x['prevoutIndex'][1])
                 seq = field(x['sequence'][1])
                 if kind == 'legacy':
@@ -155,6 +197,9 @@ def expected(request):
             else:
                 context = b'' if i is None else le(i, 2)
             contexts.append(context)
+        if request['op'] == 'transparent-index':
+            return {'id': ident, 'status': 'ok', 'kind': kind, 'index': index,
+                    'context': contexts[0].hex()}
 
     trace = []
     def digest(role, person, message, signing=None):
@@ -238,12 +283,6 @@ def expected(request):
             signatures.append({**site, 'context': context.hex(), 'digest': sig.hex()})
     if any(len(bytes.fromhex(row['input'])) > min(budget, 16 * 1024 * 1024) for row in trace):
         return error('budget')
-    fault = request['fault'] if request['route'] == 'staged' else None
-    if fault:
-        if fault == 'transport': return error('transport')
-        if fault in ('omit', 'extra'): return error('wrongCardinality')
-        if fault == 'width': return error('digestWidth')
-        return error('requestMismatch')
     return {'id': ident, 'status': 'ok', 'route': request['route'], 'job': request['job'],
             'occurrence': request['occurrence'], 'start': start, 'limit': limit, 'branch': branch,
             'contextual': request['branch'] is not None, 'reconstructed': raw[start:limit].hex(),

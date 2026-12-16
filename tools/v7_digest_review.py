@@ -11,6 +11,7 @@ import tempfile
 import review_transport as transport
 from observations import canonical_hash, source_inventory
 from source_identity import vendor_content
+from v7_digest_json import equal, load
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'v7-digest-delivery.json'
@@ -24,7 +25,7 @@ require = transport.require
 
 
 def encoded(value):
-    return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True) + '\n').encode()
+    return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False) + '\n').encode()
 
 
 def content(path):
@@ -35,8 +36,8 @@ def content(path):
 def external(vendor, source):
     vendor = vendor.resolve(strict=True)
     require(vendor.is_dir() and not vendor.is_relative_to(source.resolve()), 'Zebra must be external to source')
-    pin = transport.load(source / 'requirements/vendor-zebra.json')
-    require(pin == transport.load(ROOT / 'requirements/vendor-zebra.json') and
+    pin = load(source / 'requirements/vendor-zebra.json')
+    require(equal(pin, load(ROOT / 'requirements/vendor-zebra.json')) and
             vendor_content(vendor) == (pin['fileCount'], pin['contentSha256']),
             'unverified external Zebra contents')
     return pin
@@ -47,8 +48,8 @@ def sources(root, vendor):
     require(len(dict(rows)) == len(rows), 'duplicate source inventory')
     for name in EXTRA:
         content(root / name)
-    lock = transport.load(root / LOCK)
-    manifest = transport.load(root / ZIP_MANIFEST)
+    lock = load(root / LOCK)
+    manifest = load(root / ZIP_MANIFEST)
     require(lock['commit'] == manifest['commit'] == PIN and lock['repository'] == manifest['repository'],
             'wrong ZIP source pin')
     selected = [r for r in manifest['files'] if r['path'] == 'zips/zip-0248.rst']
@@ -95,7 +96,7 @@ def export(root, output, probe, vendor, archive, revision):
     files.update({'gate/' + name: output / name for name in transport.archive_files(output)})
     require(any(name.startswith('gate/') for name in files), 'empty gate')
     inventory = {name: content(path) for name, path in sorted(files.items())}
-    contract = transport.load(root / 'requirements/current-contract.json')['digest']
+    contract = load(root / 'requirements/current-contract.json')['digest']
     require(re.fullmatch(r'[0-9a-f]{64}', contract) is not None, 'invalid contract digest')
     manifest = {'schema': 'zpoon.v7-digest-delivery.v1', 'revision': revision,
                 'sourceSha256': canonical_hash(rows), 'sourceInventory': rows,
@@ -110,37 +111,37 @@ def export(root, output, probe, vendor, archive, revision):
 
 def verify(archive, descriptor, vendor):
     require(descriptor['schema'] == 'zpoon.v7-digest-descriptor.v1' and
-            content(archive) == descriptor['archive'], 'wrong archive or descriptor')
+            equal(content(archive), descriptor['archive']), 'wrong archive or descriptor')
     with tempfile.TemporaryDirectory() as temp:
         issued = Path(temp).resolve() / 'issued'
         transport.unpack(archive, issued, MANIFEST, descriptor['manifestSha256'])
-        manifest = transport.load(issued / MANIFEST)
+        manifest = load(issued / MANIFEST)
         require(manifest['schema'] == 'zpoon.v7-digest-delivery.v1' and
                 re.fullmatch(r'[0-9a-f]{40}', manifest['revision']) is not None,
                 'wrong delivery schema or revision')
-        require(all(manifest[k] == descriptor[k] for k in ('revision', 'sourceSha256', 'contractDigest', 'vendor')),
+        require(all(equal(manifest[k], descriptor[k]) for k in ('revision', 'sourceSha256', 'contractDigest', 'vendor')),
                 'descriptor selection differs')
         files = manifest['files']
         require(transport.archive_files(issued) == set(files) | {MANIFEST}, 'missing or unexpected archive member')
         for name, expected in files.items():
-            require(name.startswith(('source/', 'gate/')) and content(issued / transport.relative(name)) == expected,
+            require(name.startswith(('source/', 'gate/')) and equal(content(issued / transport.relative(name)), expected),
                     'changed archive member: ' + name)
         source, gate = issued / 'source', issued / 'gate'
         pin = external(vendor, source)
-        require(pin == descriptor['vendor'], 'wrong external Zebra')
+        require(equal(pin, descriptor['vendor']), 'wrong external Zebra')
         rows = sources(source, vendor.resolve(strict=True))
         require([list(row) for row in rows] == manifest['sourceInventory'] and
                 canonical_hash(rows) == manifest['sourceSha256'], 'source closure differs')
         names = {name for name, _ in rows if name != 'vendor/zebra'} | set(EXTRA) | {PROBE}
         require({name[7:] for name in files if name.startswith('source/')} == names,
                 'missing or unexpected source member')
-        require(transport.load(source / 'requirements/current-contract.json')['digest'] == manifest['contractDigest'],
+        require(load(source / 'requirements/current-contract.json')['digest'] == manifest['contractDigest'],
                 'wrong contract digest')
         trusted(source)
         probe = source / PROBE
         # Verification compares retained bytes only, including the non-executable probe.
         result = qualify(source, gate, probe, vendor.resolve(strict=True))
-        require(result == manifest['qualification'], 'qualification readback differs')
+        require(equal(result, manifest['qualification']), 'qualification readback differs')
         return {'revision': manifest['revision'], 'sourceSha256': manifest['sourceSha256'],
                 'contractDigest': manifest['contractDigest'], 'vendor': pin, 'qualification': result,
                 'scope': 'detached evidence verification; archived probe not executed'}
@@ -169,7 +170,7 @@ def main():
         result = {'descriptorSha256': transport.digest(args.descriptor), **descriptor}
     else:
         require(transport.digest(args.descriptor) == args.descriptor_sha256, 'wrong descriptor pin')
-        result = verify(archive, transport.load(args.descriptor), args.vendor)
+        result = verify(archive, load(args.descriptor), args.vendor)
     sys.stdout.buffer.write(encoded(result))
 
 

@@ -1,6 +1,5 @@
 """Original-byte ZIP 248 qualification. Verification consumes data, never archived programs."""
 from collections import Counter
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -9,7 +8,8 @@ import tomllib
 
 import integrity
 from observations import canonical_hash, sha256
-from review_transport import archive_files, load, require, unique
+from review_transport import archive_files, require
+from v7_digest_json import encoded, equal, load, loads
 import v7_digest_audit as audit
 import v7_digest_cases as corpus
 import v7_digest_mutations as mutations
@@ -33,10 +33,6 @@ COMMANDS = {
 }
 
 
-def encoded(row):
-    return json.dumps(row, sort_keys=True, separators=(',', ':'), allow_nan=False).encode() + b'\n'
-
-
 def selection(root):
     model = load(root / 'requirements/model.json')
     scenario, = [s for s in model['scenarios'] if s['id'] == 'scenario:experimental-' + GATE]
@@ -47,7 +43,7 @@ def selection(root):
     require(len({q['id'] for _, q in rows}) == len(rows), 'duplicate original case')
     plan = [{'fault': fault, 'kind': 'behavioral-kill', 'witness': spec[3], 'preserved': mutations.POSITIVE[fault]}
             for fault, spec in mutations.FAULTS.items()]
-    require(scenario['digest_mutations'] == plan, 'changed mutation selection')
+    require(equal(scenario['digest_mutations'], plan), 'changed mutation selection')
     return scenario, rows
 
 
@@ -76,14 +72,38 @@ def observe(root, output, key, stdin=None):
 
 def compare(rows, observed):
     require(len(observed) == len(rows), 'incomplete digest response sequence')
-    for (_, request), actual in zip(rows, observed, strict=True):
-        expected = oracle.expected(request)
-        # JSON booleans and numbers must not compare equal. Order of list entries
-        # matters even for identical source bytes or primitive replies.
-        if encoded(actual) != encoded(expected):
+    cases = []
+    for (family, request), actual in zip(rows, observed, strict=True):
+        expected, challenge = oracle.expectation(request)
+        require(isinstance(actual, dict), f"{request['id']}: not a digest observation")
+        if not equal(actual, expected):
             keys = sorted(k for k in set(actual) | set(expected)
-                          if k not in actual or k not in expected or encoded(actual[k]) != encoded(expected[k]))
+                          if k not in actual or k not in expected or not equal(actual[k], expected[k]))
             raise ValueError(f"{request['id']}: different digest observation: {keys}")
+        case = {'family': 'digest-' + family, 'id': request['id'],
+                'outcome': actual.get('error', actual['status'])}
+        if challenge is not None:
+            case['challenge'] = challenge
+        cases.append(case)
+    return cases
+
+
+def _provider_cases(output, observed):
+    # The ordinary staged roots were already checked against the independent
+    # reader. The downstream exchange must return those same roots despite
+    # refusing an unrelated batch. Check the actual required refusal separately.
+    roots, = [row for row in observed if row['id'] == 'provider-roots']
+    lines = ['unrelated empty batch refused: true', 'fallible roots success: true',
+             'original bytes reconstructed: true', 'fallible signing exact bytes and two messages: true',
+             'source bytes: ' + str(list(bytes.fromhex(roots['reconstructed']))),
+             'txid bytes: ' + str(list(bytes.fromhex(roots['txid']))),
+             'auth bytes: ' + str(list(bytes.fromhex(roots['auth']))),
+             'required batch transport failure: true']
+    require((output / 'example.stdout').read_text().splitlines() == lines,
+            'fallible provider observations differ')
+    return [{'family': 'digest-provider', 'id': name, 'outcome': outcome} for name, outcome in (
+        ('unrelated-empty-batch', 'refused'), ('fallible-roots', 'ok'),
+        ('fallible-signing', 'ok'), ('required-header-batch', 'transport'))]
 
 
 def commands():
@@ -102,19 +122,17 @@ def observations(root, output):
     require((output / 'audit.stdout').read_bytes() == audit.expected(), 'incomplete declaration audit')
     require((output / 'reference.stdout').read_text() == f'v7 digest independent controls: {len(rows)} cases passed\n',
             'reference controls did not pass')
-    require(not (output / 'example.stdout').read_bytes(), 'unexpected downstream diagnostics')
     build = (output / 'build.stdout').read_text() + (output / 'build.stderr').read_text()
     require('Build completed successfully' in build and 'error:' not in build, 'missing digest build')
-    observed = [json.loads(line, object_pairs_hook=unique) for line in (output / 'probe.stdout').read_bytes().splitlines()]
-    compare(rows, observed)
+    observed = [loads(line) for line in (output / 'probe.stdout').read_bytes().splitlines()]
+    cases = compare(rows, observed)
+    cases.extend(_provider_cases(output, observed))
     guards = preservation.verify(root, output / 'preservation')
     experiments = mutations.verify(root, output / 'mutations')
     expected = {r['fault']: r['kind'] for r in scenario['digest_mutations']}
     expected.update({'source-only-domain': 'expected-refinement-failure',
                      'coupled-domain': 'passing-refinement-reference-kill'})
-    require(experiments == expected, 'wrong mutation outcomes')
-    cases = [{'family': 'digest-' + family, 'id': req['id'], 'outcome': result.get('error', result['status'])}
-             for (family, req), result in zip(rows, observed, strict=True)]
+    require(equal(experiments, expected), 'wrong mutation outcomes')
     cases.extend({'family': 'digest-preservation', 'id': name, 'outcome': outcome} for name, outcome in guards.items())
     cases.extend({'family': 'digest-mutations', 'id': name, 'outcome': outcome} for name, outcome in experiments.items())
     families = dict(Counter(row['family'] for row in cases))
@@ -145,14 +163,14 @@ def verify(root, output, probe, vendor):
             all(re.fullmatch('[0-9a-f]{64}', tools[key]) for key in ('lean', 'lake', 'python')) and
             re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong campaign toolchain')
     selected = inputs(root, probe, vendor)
-    require(encoded(report) == encoded(dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
+    require(equal(report, dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
     names = {'requests.jsonl', 'campaign.json', 'receipt.json'} | {
         f'{key}.{suffix}' for key in COMMANDS if key not in preservation.SOURCES for suffix in ('stdout', 'stderr')}
     require({p.name for p in output.iterdir()} == names | {'preservation', 'mutations'}, 'unexpected campaign inventory')
     families, cases = observations(root, output)
     receipt = {'schemaVersion': 1, 'gate': GATE, 'status': 'passed', 'families': families,
                'executions': len(cases), 'cases': cases, 'artifacts': artifacts(output), 'failure': None}
-    require(encoded(load(output / 'receipt.json')) == encoded(receipt), 'digest receipt differs')
+    require(equal(load(output / 'receipt.json'), receipt), 'digest receipt differs')
     return {**selected, 'tools': tools, 'families': families, 'executions': len(cases),
             'receiptSha256': sha256(output / 'receipt.json')}
 
@@ -170,8 +188,7 @@ def run(root, output, arguments):
     tools = toolchain(root)
     for key in ('build', 'example', 'audit', 'reference', 'probe'):
         observe(root, output, key, payload if key == 'probe' else None)
-    compare(rows, [json.loads(line, object_pairs_hook=unique)
-                   for line in (output / 'probe.stdout').read_bytes().splitlines()])
+    compare(rows, [loads(line) for line in (output / 'probe.stdout').read_bytes().splitlines()])
     preservation.run(root, output / 'preservation')
     mutations.run(root, output / 'mutations')
     families, cases = observations(root, output)

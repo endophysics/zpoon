@@ -74,6 +74,116 @@ theorem Staged.checked_association (exchange : Exchange) (rows : List (Role × B
       refine ⟨replies, digests, rfl, (Batch.check_iff _ _ _).mp hc, ?_⟩
       simpa [checked, hx, hc, Except.mapError, bind, Except.bind, pure, Except.pure] using success.symm
 
+/-- Primitive meaning of every reply that the exchange actually returns.
+This imposes no availability requirement on any batch. -/
+def Staged.TruthfulOnSuccess (hash : Interpretation) (exchange : Exchange) : Prop :=
+  ∀ requests replies, exchange requests = .ok replies → Batch.Truthful hash requests replies
+
+theorem Staged.checked_success_direct (hash : Interpretation) (exchange : Exchange)
+    (truth : TruthfulOnSuccess hash exchange) (rows : List (Role × Batch.Request))
+    (observations : List Observation) (success : checked exchange rows = .ok observations) :
+    direct hash rows = .ok observations := by
+  obtain ⟨replies, _, got, _, _⟩ := checked_association exchange rows observations success
+  have check := Batch.check_truthful (truth _ _ got)
+  have eq : checked exchange rows = direct hash rows := by
+    simp only [checked, direct, got, Except.mapError, bind, Except.bind, check]
+    change Except.ok _ = Except.ok _
+    apply congrArg Except.ok
+    simpa only [List.map_map, Function.comp_def] using checked_rows hash rows
+  rw [← eq]
+  exact success
+
+private theorem Staged.executeMessage_success (h k : Handler)
+    (refines : ∀ rows obs, h rows = .ok obs → k rows = .ok obs)
+    (scope : Scope) (message : Message) (result)
+    (success : executeMessage h scope message = .ok result) :
+    executeMessage k scope message = .ok result := by
+  induction message generalizing result with
+  | bytes b => simpa [executeMessage] using success
+  | cat a b ia ib =>
+    cases ha : executeMessage h scope a with
+    | error e => simp [executeMessage, ha, bind, Except.bind] at success
+    | ok av =>
+      cases hb : executeMessage h scope b with
+      | error e => simp [executeMessage, ha, hb, bind, Except.bind] at success
+      | ok bv =>
+        have ka := ia av ha
+        have kb := ib bv hb
+        cases av
+        cases bv
+        simpa [executeMessage, ha, hb, ka, kb, bind, Except.bind, pure, Except.pure] using success
+  | hash role person body ih =>
+    cases hb : executeMessage h scope body with
+    | error e => simp [executeMessage, hb, bind, Except.bind] at success
+    | ok bv =>
+      have kb := ih bv hb
+      cases bv with
+      | mk input trace =>
+        cases hr : h [(role, request scope role person input)] with
+        | error e => simp [executeMessage, hb, hr, bind, Except.bind] at success
+        | ok rows =>
+          have kr := refines _ _ hr
+          simpa [executeMessage, hb, hr, kb, kr, bind, Except.bind] using success
+
+private theorem Staged.executeRoot_success (h k : Handler)
+    (refines : ∀ rows obs, h rows = .ok obs → k rows = .ok obs)
+    (scope : Scope) (root : Root) (result)
+    (success : executeRoot h scope root = .ok result) :
+    executeRoot k scope root = .ok result := by
+  cases hb : executeMessage h scope root.body with
+  | error e => simp [executeRoot, hb, bind, Except.bind] at success
+  | ok bv =>
+    have kb := executeMessage_success h k refines scope root.body bv hb
+    cases bv with
+    | mk input trace =>
+      cases hr : h [(root.role, request scope root.role root.person input)] with
+      | error e => simp [executeRoot, hb, hr, bind, Except.bind] at success
+      | ok rows =>
+        have kr := refines _ _ hr
+        simpa [executeRoot, hb, hr, kb, kr, bind, Except.bind] using success
+
+private theorem Staged.execute_success (h k : Handler)
+    (refines : ∀ rows obs, h rows = .ok obs → k rows = .ok obs)
+    (scope : Scope) (plan : Plan) (result)
+    (success : execute h scope plan = .ok result) :
+    execute k scope plan = .ok result := by
+  cases ht : executeRoot h scope plan.txid with
+  | error e => simp [execute, ht, bind, Except.bind] at success
+  | ok tx =>
+    have kt := executeRoot_success h k refines scope plan.txid tx ht
+    cases ha : executeRoot h scope plan.auth with
+    | error e => simp [execute, ht, ha, bind, Except.bind] at success
+    | ok au =>
+      have ka := executeRoot_success h k refines scope plan.auth au ha
+      cases tx
+      cases au
+      cases hs : plan.signing with
+      | none => simpa [execute, ht, ha, kt, ka, hs, bind, Except.bind, pure, Except.pure] using success
+      | some signing =>
+        cases hm : executeRoot h scope signing.amounts with
+        | error e => simp [execute, ht, ha, hs, hm, bind, Except.bind] at success
+        | ok am =>
+          have km := executeRoot_success h k refines scope signing.amounts am hm
+          cases hc : executeRoot h scope signing.scripts with
+          | error e => simp [execute, ht, ha, hs, hm, hc, bind, Except.bind] at success
+          | ok sc =>
+            have kc := executeRoot_success h k refines scope signing.scripts sc hc
+            cases hp : executeRoot h scope signing.pqSpent with
+            | error e => simp [execute, ht, ha, hs, hm, hc, hp, bind, Except.bind] at success
+            | ok pq =>
+              have kp := executeRoot_success h k refines scope signing.pqSpent pq hp
+              cases am
+              cases sc
+              cases pq
+              simp only [execute, ht, ha, hs, hm, hc, hp, bind, Except.bind] at success
+              simp only [execute, kt, ka, hs, km, kc, kp, bind, Except.bind]
+              split at success
+              next e he => simp at success
+              next rows he =>
+                have kr := refines _ _ he
+                simp [kr, pure, Except.pure] at *
+                exact success
+
 /-- Provider failure remains distinct from malformed replies. -/
 theorem Staged.checked_transport (exchange : Exchange) (rows : List (Role × Batch.Request))
     (failed : exchange (rows.map Prod.snd) = .error ()) :
@@ -124,6 +234,21 @@ theorem runPlan_truthful (hash : Interpretation) (exchange : Staged.Exchange)
     (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :
     runPlan exchange scope plan limit = .ok (purePlan hash scope plan) := by
   simp [runPlan, within, Staged.checked_eq_direct hash exchange truth]
+
+/-- Successful execution needs only primitive truth of successful replies;
+availability of unrelated or required batches is not assumed. -/
+theorem runPlan_success_sound (hash : Interpretation) (exchange : Staged.Exchange)
+    (truth : Staged.TruthfulOnSuccess hash exchange) (scope : Scope) (plan : Plan)
+    (limit : Nat) (result : Result) (success : runPlan exchange scope plan limit = .ok result) :
+    Fits plan limit ∧ result = purePlan hash scope plan := by
+  by_cases within : Fits plan limit
+  · have executed : Staged.execute (Staged.checked exchange) scope plan = .ok result := by
+      simpa [runPlan, within] using success
+    have direct := Staged.execute_success (Staged.checked exchange) (Staged.direct hash)
+      (Staged.checked_success_direct hash exchange truth) scope plan result executed
+    rw [Staged.execute_direct] at direct
+    exact ⟨within, (Except.ok.inj direct).symm⟩
+  · simp [runPlan, within] at success
 
 /-- The landed concrete provider is connected to the BLAKE byte model. -/
 theorem concretePlan_model (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :

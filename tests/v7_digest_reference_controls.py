@@ -19,7 +19,33 @@ def run():
     assert hashlib.sha256(packed).hexdigest() == frozen['canonical_case_json_sha256']
     requests = {q['id']: q for _, q in rows}
     assert len(requests) == len(rows)
-    results = {name: ref.expected(q) for name, q in requests.items()}
+    predictions = {name: ref.expectation(q) for name, q in requests.items()}
+    results = {name: response for name, (response, _) in predictions.items()}
+    for label, source, count in [('roots', 'empty-roots', None), ('zero', 'coinbase-plain-all', 0),
+                                 ('one', 'site-2-binding-binding', 1),
+                                 ('', 'mixed-all', len(results['mixed-all']['signatures']))]:
+        for fault in ('swap', 'omit', 'extra', 'signing'):
+            name = 'fault-' + (label+'-' if label else '') + fault
+            result, challenge = predictions[name]
+            assert requests[name] == dict(requests[source], route='staged', fault=fault, id=name)
+            assert challenge['batch'] == 'signatures' and challenge['cardinality'] == count
+            if label in ('roots', 'zero') or (label == 'one' and fault == 'swap'):
+                assert challenge['classification'] == ('unchanged' if label == 'one' else 'not-applied')
+                assert result == dict(results[source], route='staged', id=name)
+            else:
+                assert challenge['classification'] == 'rejected'
+                assert result['error'] == ('wrongCardinality' if fault in ('omit', 'extra') else 'requestMismatch')
+    for source in ('budget-only', 'unknown-effect'):
+        name = 'fault-' + source
+        assert predictions[name][1]['classification'] == 'not-applied'
+        assert results[name] == dict(results[source], id=name)
+    for kind in ('legacy', 'pq'):
+        prefix = kind+'-context-'
+        first = results[kind+'-all']['signatures'][0]['context']
+        assert results[prefix+'65535']['context'] == first[:-4] + 'ffff'
+        assert results[prefix+'65536']['error'] == 'overflow'
+        assert results[prefix+'missing']['error'] == 'site'
+        assert results[prefix+'unassociated']['error'] == 'coins'
     for name in ('empty-roots', 'mixed-all', 'legacy-all', 'pq-all', 'outputs-only',
                  'sapling-spend-only', 'sapling-output-only', 'sapling-mixed',
                  'pool-3-disabled', 'pool-4-disabled', 'coinbase-raw-counts', 'delta-boundaries',
@@ -113,6 +139,7 @@ def run():
                         ('wrong-kind-outpoint','coins'),('wrong-pq-width','coins'),('hash-budget-refused','budget'),
                         ('fault-omit','wrongCardinality'),('fault-width','digestWidth'),
                         ('fault-swap','requestMismatch'),('fault-transport','transport'),
+                        ('bounds-and-budget','budget'),('bounds-only','envelope'),('budget-only','budget'),
                         ('zero-branch-contextual','branch'),('missing-metadata','payload'),
                         ('missing-coin','coins'),('spent-int64-underflow','coins'),
                         ('spent-int64-overflow','coins'),('site-wrong-type','site'),

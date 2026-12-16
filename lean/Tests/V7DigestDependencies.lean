@@ -63,6 +63,10 @@ private def proofRoots : List Name := [
   `Zcash.Transaction.Digest.V7.Source.effect_keys,
   `Zcash.Transaction.Digest.V7.Source.auth_keys,
   `Zcash.Transaction.Digest.V7.Staged.checked_association,
+  `Zcash.Transaction.Digest.V7.Staged.checked_success_direct,
+  `Zcash.Transaction.Digest.V7.runPlan_success_sound,
+  `Zcash.Transaction.Digest.V7.construct_checked_sound,
+  `Zcash.Transaction.Digest.V7.context_iff,
   `Zcash.Transaction.Digest.V7.runPlan_truthful,
   `Zcash.Transaction.Digest.V7.concretePlan_model,
   `Zcash.Primitives.Blake2b256.hash_eq_model]
@@ -138,6 +142,17 @@ run_cmd do
       `Zcash.Transaction.Digest.V7.concretePlan_model] do
     requireClosure env endpoint [dep]
     IO.println s!"digest-audit: dependency {endpoint} -> {dep}"
+  let fallible := `Zcash.Transaction.Digest.V7.construct_checked_sound
+  for dep in [`Zcash.Transaction.Digest.V7.decode_iff,
+      `Zcash.Transaction.Digest.V7.select_iff,
+      `Zcash.Transaction.Digest.V7.Build.to_source,
+      `Zcash.Transaction.Digest.V7.Meaning.Trees.realize,
+      `Zcash.Transaction.Digest.V7.runPlan_success_sound,
+      `Zcash.Transaction.Digest.V7.Staged.checked_success_direct,
+      `Zcash.Transaction.Digest.V7.Staged.checked_association,
+      `Zcash.Primitives.Blake2b256.Batch.check_truthful] do
+    requireClosure env fallible [dep]
+    IO.println s!"digest-audit: dependency {fallible} -> {dep}"
   let concrete := `Zcash.Transaction.Digest.V7.concrete_iff
   for dep in [`Zcash.Transaction.Digest.V7.construct_iff,
       `Zcash.Primitives.Blake2b256.ideal_hash_truthful,
@@ -147,6 +162,7 @@ run_cmd do
   let construct := `Zcash.Transaction.Digest.V7.construct
   for dep in [`Zcash.Transaction.Digest.V7.decode,
       `Zcash.Transaction.Digest.V7.select,
+      `Zcash.Transaction.Digest.V7.contextIndexed,
       `Zcash.Transaction.Digest.V7.Build.plan,
       `Zcash.Transaction.Digest.V7.runPlan,
       `Zcash.Transaction.Digest.V7.Staged.checked,
@@ -175,7 +191,7 @@ run_cmd do
 
   -- These roots may consume the byte parsers and hash primitives, but must
   -- not acquire deployment, chain, validation or NU8 fee authority.
-  for root in [construct, `Zcash.Transaction.Digest.V7.concrete_iff] do
+  for root in [construct, concrete, fallible] do
     for dep in (closure env root).toArray do
       if forbiddenAuthority.any (fun ns => ns.isPrefixOf dep) then
         throwError "{root} crosses authority boundary at {dep}"

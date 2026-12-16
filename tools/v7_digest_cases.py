@@ -36,6 +36,10 @@ def cases():
     empty = envelope()
     add('roots', 'empty-roots', empty)
     add('roots', 'empty-contextual', empty, branch=int(sh.HEADER[2]), route='concrete')
+    # Same exact input as the downstream fallible exchange, for comparison
+    # against both the ordinary checked route and the independent reader.
+    add('roots', 'provider-roots', envelope(header=sh.HEADER[:2]+['1','0']),
+        job=2, occurrence=9, budget=20000, branch=1, route='staged')
     add('roots', 'wrong-branch', empty, branch=1)
     zero_branch = envelope(header=sh.HEADER[:2]+['0',sh.HEADER[3]])
     add('roots', 'zero-branch-raw', zero_branch)
@@ -46,6 +50,9 @@ def cases():
     add('source', 'trailing-bytes', empty+b'!')
     add('source', 'truncated', empty[:-1])
     add('source', 'budget-refused', empty, budget=4)
+    add('source', 'bounds-and-budget', empty, limit=len(empty)+1, budget=0)
+    add('source', 'bounds-only', empty, limit=len(empty)+1)
+    add('source', 'budget-only', empty, budget=0)
     add('deltas', 'delta-boundaries', envelope(deltas=[(5,0,-(1<<63)), (6,0,(1<<63)-1), (253,7,-1), (254,1,17)]))
     add('deltas', 'delta-positive', envelope(deltas=[(5,0,9), (6,0,12)]))
     add('deltas', 'delta-absent', empty)
@@ -180,8 +187,29 @@ def cases():
         op='all', coins=ctx())
     duplicate_e, duplicate_a = sh.orchard(2,SEED,flags=3,duplicate=True)
     add('association', 'duplicate-actions', envelope([(3,0,duplicate_e)],[(3,0,duplicate_a)]), op='all', coins=ctx())
+    original = {q['id']: q for _, q in rows}
+    for label, source in [('roots', 'empty-roots'), ('zero', 'coinbase-plain-all'),
+                          ('one', 'site-2-binding-binding')]:
+        for fault in ('swap', 'omit', 'extra', 'signing'):
+            rows.append(('fault', dict(original[source], id=f'fault-{label}-{fault}',
+                                       route='staged', fault=fault)))
+    for source in ('budget-only', 'unknown-effect'):
+        rows.append(('fault', dict(original[source], id='fault-'+source,
+                                   route='staged', fault='transport')))
     for fault in ('swap','omit','extra','width','job','occurrence','version','role','signing','input','person','transport'):
         add('fault', 'fault-'+fault, mixed, op='all', coins=allcoins, route='staged', fault=fault)
+    # Repeat one associated input, authorization and coin in the component,
+    # not in a purported network transaction or a 65537-signature hash plan.
+    for kind in ('legacy', 'pq'):
+        seed = original[kind+'-all']
+        for label, index, count in [('65535', 65535, 65537), ('65536', 65536, 65537),
+                                    ('missing', 65536, 65536), ('unassociated', 65535, 65537)]:
+            component = dict(seed, id=f'{kind}-context-{label}', op='transparent-index',
+                             kind=kind, index=index, count=count)
+            if label == 'unassociated':
+                component['coins'] = deepcopy(seed['coins'])
+                component['coins'][kind][0]['index'] += 1
+            rows.append(('transparent-index', component))
     for n in (0,1,255,256,65535,65536):
         rows.append(('index', {'id':'index-%s'%n, 'op':'index', 'index':n}))
     return rows

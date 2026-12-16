@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from v7_digest_json import load, loads
+
 
 SOURCES = {
     'v5': 'lean/Tests/Zip244History.lean',
@@ -47,21 +49,11 @@ def _digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _json_no_duplicates(text):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            _require(key not in result, 'duplicate JSON key: ' + key)
-            result[key] = value
-        return result
-    return json.loads(text, object_pairs_hook=pairs)
-
-
 def _line_report(path, prefix):
     lines = path.read_text(encoding='utf-8').splitlines()
     selected = [line[len(prefix):] for line in lines if line.startswith(prefix)]
     _require(len(selected) == 1, 'missing or duplicate report ' + prefix)
-    return _json_no_duplicates(selected[0])
+    return loads(selected[0])
 
 
 def _rows(rows):
@@ -106,7 +98,7 @@ def verify(root: Path, directory: Path) -> dict:
     _require({p.name for p in directory.iterdir()} == FILES, 'unexpected preservation artifacts')
     _require((directory / 'record.json').is_file() and not (directory / 'record.json').is_symlink(),
              'missing or indirect preservation record')
-    record = _json_no_duplicates((directory / 'record.json').read_text(encoding='utf-8'))
+    record = load(directory / 'record.json')
     _require(set(record) == {'schema', 'sources', 'stdout', 'outcomes'} and
              record['schema'] == 'zpoon.v7-digest-preservation.v1', 'invalid preservation record')
     _require(record['sources'] == {path: _digest(root / path) for path in SOURCES.values()},

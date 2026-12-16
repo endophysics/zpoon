@@ -7,7 +7,10 @@ Run `lake build` from this directory to build the examples as a separate package
 Run `lake build V7Digests`. [The example](V7Digests.lean) checks a mixed
 transaction and one with no transparent inputs through the local BLAKE2b
 exchange. `signing_at` recovers the original bytes and the exact message at
-any selected inventory position. Its coins and signatures are synthetic;
+any selected inventory position. `fallible_signing_at` needs only a
+successful checked call and truth of returned primitive replies. The
+example also refuses an unrelated empty batch and distinguishes a
+required header failure. Its coins and signatures are synthetic;
 see [scope and qualification](../../docs/qualification.md#experimental-v7-transaction-digests).
 
 ## Experimental ZIP 219

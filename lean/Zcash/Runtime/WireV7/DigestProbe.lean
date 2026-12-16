@@ -119,12 +119,67 @@ private def exchange (fault : Option String) : Staged.Exchange := fun requests =
       | _ => { r with personalization := Zcash.Transaction.Digest.V5.domain "ZTxIdVPDeltaHash" }
     return { first with request := changed } :: tail
 
+private def expandTransparent (view : Joined) (supplied : Coins) (kind : String) (count : Nat) :
+    Except SignError (Joined × Coins × Kind) := do
+  let some t := view.transparent | throw .site
+  let some auth := t.body.auth | throw .site
+  let effects := t.body.effects
+  if kind == "legacy" then
+    let some input := effects.inputs.head? | throw .site
+    let some record := auth.legacy.head? | throw .site
+    let some coin := supplied.legacy.head? | throw .coins
+    let effects := { effects with inputs := List.replicate count input }
+    let auth := { auth with legacy := List.replicate count record }
+    let t := { t with body := { t.body with effects := effects, auth := some auth } }
+    pure ({ view with transparent := some t },
+      { supplied with legacy := List.replicate count coin }, Kind.legacy)
+  else
+    let some input := effects.pqInputs.head? | throw .site
+    let some record := auth.pq.head? | throw .site
+    let some coin := supplied.pq.head? | throw .coins
+    let effects := { effects with pqInputs := List.replicate count input }
+    let auth := { auth with pq := List.replicate count record }
+    let t := { t with body := { t.body with effects := effects, auth := some auth } }
+    pure ({ view with transparent := some t },
+      { supplied with pq := List.replicate count coin }, Kind.pq)
+
+/-- Representational component witness: the repeated entries are not a
+network-valid transaction. The original source and supplied coins are checked
+before constructing the synthetic component. -/
+private def transparentIndex (id : String) (j : Json) : Except String Json := do
+  let kind ← j.getObjValAs? String "kind"
+  unless kind == "legacy" || kind == "pq" do throw "unknown transparent kind"
+  let index ← number j "index"
+  let count ← number j "count"
+  unless count ≤ 65537 do throw "component count exceeds observation limit"
+  let c : Cursor := ⟨← bytes j "source", ← number j "start", ← number j "limit"⟩
+  let occurrence ← number j "occurrence"
+  let _ ← number j "job"
+  let view ← match decode (← number j "budget") c with
+    | .ok view => pure view
+    | .error e => return failure id (.source e)
+  let branch ← j.getObjValAs? (Option Nat) "branch"
+  unless Agrees branch view.envelope.header.branch do return failure id .branch
+  let .ok supplied := coins (← j.getObjVal? "coins") | return failure id (.signing .coins)
+  unless CoinsMatch view occurrence supplied do return failure id (.signing .coins)
+  let some t := view.transparent | return failure id (.signing .site)
+  let (synthetic, expanded, siteKind) ← match expandTransparent view supplied kind count with
+    | .ok result => pure result
+    | .error e => return failure id (.signing e)
+  let site : SiteId := ⟨t.owner.key, siteKind, some index⟩
+  match select synthetic occurrence expanded (.one site) with
+  | .error e => return failure id (.signing e)
+  | .ok [row] => return Json.mkObj [("id", toJson id), ("status", toJson "ok"),
+      ("kind", toJson kind), ("index", toJson index), ("context", hex row.context)]
+  | .ok _ => throw "wrong signing cardinality"
+
 private def observe (j : Json) : Except String Json := do
   let id ← j.getObjValAs? String "id"
   let op ← j.getObjValAs? String "op"
   if op = "index" then
     let some b := indexBytes (← number j "index") | return failure id (.signing .overflow)
     return Json.mkObj [("id", toJson id), ("status", toJson "ok"), ("encoding", hex b)]
+  if op = "transparent-index" then return ← transparentIndex id j
   let name ← j.getObjValAs? String "route"
   let fault ← j.getObjValAs? (Option String) "fault"
   if let some f := fault then

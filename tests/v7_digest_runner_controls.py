@@ -19,7 +19,7 @@ def controls(original):
         output = Path(temp).resolve() / 'gate'
         shutil.copytree(original, output)
         receipt = gate.load(original / 'receipt.json')
-        rows = [json.loads(line) for line in (original / 'probe.stdout').read_bytes().splitlines()]
+        rows = [gate.loads(line) for line in (original / 'probe.stdout').read_bytes().splitlines()]
         positions = {row['id']: i for i, row in enumerate(rows)}
 
         def reject(label, name, changed, reason):
@@ -74,18 +74,72 @@ def controls(original):
         raw[positions['duplicate-occurrence']] = raw[positions['mixed-all']]
         reject('original-occurrence', 'requests.jsonl', b''.join(raw), 'original requests differ')
         reject('audit-edge', 'audit.stdout', gate.audit.expected().split(b'digest-audit: dependency')[0], 'incomplete declaration audit')
+        reject('missing-signing-batch', 'probe.stdout',
+               b''.join(gate.encoded(row) for row in rows if row['id'] != 'fault-zero-omit'),
+               'incomplete digest response sequence')
+        for name, replacement in (
+                ('fault-roots-swap', 'fault-swap'), ('fault-roots-omit', 'fault-omit'),
+                ('fault-roots-extra', 'fault-extra'), ('fault-roots-signing', 'fault-signing'),
+                ('fault-one-swap', 'fault-swap'), ('fault-zero-omit', 'fault-omit'),
+                ('fault-budget-only', 'fault-transport'), ('fault-unknown-effect', 'fault-transport'),
+                ('bounds-and-budget', 'bounds-only'), ('bounds-only', 'budget-only'),
+                ('budget-only', 'bounds-only'), ('provider-roots', 'empty-roots'),
+                ('legacy-context-65535', 'pq-context-65535'), ('pq-context-65535', 'legacy-context-65535'),
+                ('legacy-context-65536', 'legacy-context-missing'), ('pq-context-65536', 'pq-context-missing')):
+            substitute(name, lambda row: row['id'] == name, replacement)
+        for kind in ('legacy', 'pq'):
+            name = kind + '-context-unassociated'
+            substitute(name, lambda row: row['id'] == name, kind + '-context-65535')
+        example = (original / 'example.stdout').read_bytes().splitlines(keepends=True)
+        reject('missing-fallible-observation', 'example.stdout', b''.join(example[:-1]),
+               'fallible provider observations differ')
+        reject('replaced-fallible-observation', 'example.stdout', b''.join(example[:-1] + example[:1]),
+               'fallible provider observations differ')
+        metadata = 'mutations/metadata/results.json'
+        mutant = gate.load(original / metadata)
+        mutant[0]['signatures'][0]['index'] = False
+        reject('boolean-mutant-index', metadata, gate.encoded(mutant), 'metadata: unrelated response field changed')
+        log = 'mutations/coupled-domain/compile-results.json'
+        records = gate.load(original / log)
+        records[0]['code'] = False
+        reject('boolean-compile-code', log, gate.encoded(records), 'compilation evidence mismatch')
+        records[0]['code'] = 0
+        data = gate.encoded(records)
+        reject('duplicate-compile-code', log, data.replace(b'"code":0', b'"code":0,"code":0', 1),
+               'duplicate JSON key')
+        reject('nonfinite-compile-code', log, data.replace(b'"code":0', b'"code":1e9999', 1),
+               'non-finite JSON number')
+        for kind in ('legacy', 'pq'):
+            folder = 'mutations/' + kind + '-context-bound/'
+            reject(kind+'-widening', folder+'results.json', (original / (folder+'baseline.json')).read_bytes(),
+                   'distinction mismatch')
         reject('coupled-baseline', 'mutations/coupled-domain/results.json',
-               (original / 'mutations/coupled-domain/baseline.json').read_bytes(), 'reference challenge mismatch')
+               (original / 'mutations/coupled-domain/baseline.json').read_bytes(), 'distinction mismatch')
         reject('mutation-source', 'mutations/metadata/mutant.lean',
                (original / 'mutations/map-tags/mutant.lean').read_bytes(), 'mutant source mismatch')
-        (output / 'receipt.json').write_bytes(gate.encoded(dict(receipt, cases=receipt['cases'][::-1])))
-        try:
-            gate.verify(ROOT, output, probe, vendor)
-        except ValueError as exc:
-            assert 'digest receipt differs' in str(exc), exc
-        else:
-            raise AssertionError('reordered receipt accepted')
-        results.append('receipt-order')
+        def reject_receipt(label, cases):
+            (output / 'receipt.json').write_bytes(gate.encoded(dict(receipt, cases=cases)))
+            try:
+                gate.verify(ROOT, output, probe, vendor)
+            except ValueError as exc:
+                assert 'digest receipt differs' in str(exc), exc
+            else:
+                raise AssertionError(label + ': accepted')
+            results.append(label)
+
+        reject_receipt('receipt-order', receipt['cases'][::-1])
+        cases = deepcopy(receipt['cases'])
+        case = next(c for c in cases if c['id'] == 'fault-one-swap')
+        assert case['challenge']['classification'] == 'unchanged'
+        case['challenge']['classification'] = 'rejected'
+        reject_receipt('identity-permutation-credit', cases)
+        del case['challenge']
+        reject_receipt('missing-challenge', cases)
+        cases = deepcopy(receipt['cases'])
+        case = next(c for c in cases if c['id'] == 'fault-zero-omit')
+        assert case['challenge']['cardinality'] == 0
+        case['challenge']['cardinality'] = False
+        reject_receipt('boolean-batch-size', cases)
     return results
 
 

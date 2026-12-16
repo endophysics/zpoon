@@ -14,7 +14,7 @@ import tempfile
 
 import v7_digest_cases as cases
 import v7_digest_reference as reference
-from review_transport import load
+from v7_digest_json import equal, load, loads
 
 D = 'Zcash/Transaction/Digest/V7/'
 PROBE = 'Zcash/Runtime/WireV7/DigestProbe.lean'
@@ -26,6 +26,8 @@ FAULTS = {
  'pq-spent': ('Build.lean', 'let pq := collect c.pq fun x => pqOutput x.output', 'let pq := ByteArray.empty', 'site-2-binding-binding', 'pqSpent', 'input', 'empty'),
  'local-index': ('Context.lean', 'legacyContext input.data coin (appendLE .empty 2 i)', 'legacyContext input.data coin (appendLE .empty 2 0)', 'site-0-legacy-1', 'signature', 'input', 'lastzero'),
  'le16-bound': ('Context.lean', 'if i < 65536 then some (appendLE .empty 2 i) else none', 'if i < 65535 then some (appendLE .empty 2 i) else none', 'index-65535', '', '', 'index'),
+ 'legacy-context-bound': ('Context.lean', '| .legacy, some i =>\n      if i < 65536 then', '| .legacy, some i =>\n      if i < 65537 then', 'legacy-context-65536', '', '', 'transparent-overflow'),
+ 'pq-context-bound': ('Context.lean', '| .pq, some i =>\n      if i < 65536 then', '| .pq, some i =>\n      if i < 65537 then', 'pq-context-65536', '', '', 'transparent-overflow'),
  'metadata': ('Build.lean', 'def sig (r : Shielded.SignatureValue) := frame r.info ++ r.signature', 'def sig (r : Shielded.SignatureValue) := r.signature', 'sapling-spend-only', 'saplingAuth', 'input', 'shorter'),
  'ironwood-domain': ('Build.lean', 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"', 'pool-4-disabled', 'ironwoodCompact', 'person', 'orchard'),
  'proof-size': ('Build.lean', 'let body := a.anchor ++ a.proof ++ collect a.actionSigs sig ++ sig a.binding', 'let body := a.anchor ++ frame a.proof ++ collect a.actionSigs sig ++ sig a.binding', 'pool-3-disabled', 'orchardAuth', 'input', 'proofsize'),
@@ -40,6 +42,7 @@ POSITIVE = {
  'map-tags': 'empty-roots', 'conditional-empty': 'sapling-spend-only',
  'pq-empty-effects': 'pq-all', 'pq-spent': 'sapling-spend-only',
  'local-index': 'site-0-pq-0', 'le16-bound': 'index-65534',
+ 'legacy-context-bound': 'legacy-context-65535', 'pq-context-bound': 'pq-context-65535',
  'metadata': 'empty-roots', 'ironwood-domain': 'pool-3-disabled',
  'proof-size': 'sapling-spend-only', 'coinbase-count': 'empty-roots',
  'selected-context': 'site-2-binding-binding', 'context-bypass': 'mixed-pure',
@@ -48,7 +51,7 @@ POSITIVE = {
 
 
 def _json(x):
-    return (json.dumps(x, sort_keys=True, indent=2) + '\n').encode()
+    return (json.dumps(x, sort_keys=True, indent=2, allow_nan=False) + '\n').encode()
 
 
 def _require(condition, message):
@@ -87,16 +90,22 @@ def _trace(result, role):
 def _distinction(name, req, baseline, mutant):
     _, _, _, _, role, field, op = FAULTS[name]
     if op == 'index':
-        return baseline == {'id': req['id'], 'status': 'ok', 'encoding': 'ffff'} and mutant == {'id': req['id'], 'status': 'error', 'error': 'overflow'}
+        return equal(baseline, {'id': req['id'], 'status': 'ok', 'encoding': 'ffff'}) and equal(mutant, {'id': req['id'], 'status': 'error', 'error': 'overflow'})
+    if op == 'transparent-overflow':
+        positive = reference.expected(_rows()[POSITIVE[name]])
+        expected = dict(positive, id=req['id'], index=req['index'],
+                        context=positive['context'][:-4] + '0000')
+        return (equal(baseline, {'id': req['id'], 'status': 'error', 'error': 'overflow'})
+                and positive['context'].endswith('ffff') and equal(mutant, expected))
     if op == 'bypass':
         good = deepcopy(req); good['coins']['occurrence'] = good['occurrence']
         expected = reference.expected(good)
-        return baseline == {'id': req['id'], 'status': 'error', 'error': 'coins'} and mutant == expected
+        return equal(baseline, {'id': req['id'], 'status': 'error', 'error': 'coins'}) and equal(mutant, expected)
     if op == 'shortcut':
         expected = deepcopy(baseline)
         for signature in expected['signatures']:
             signature['digest'] = baseline['txid']
-        return bool(expected['signatures']) and mutant == expected and mutant != baseline
+        return bool(expected['signatures']) and equal(mutant, expected) and not equal(mutant, baseline)
     if mutant.get('status') != 'ok' or baseline.get('status') != 'ok':
         return False
     a, b = _trace(baseline, role), _trace(mutant, role)
@@ -131,7 +140,7 @@ def _distinction(name, req, baseline, mutant):
 
 
 def _validate_response(name, baseline, mutant):
-    if name in ('le16-bound', 'context-bypass', 'no-input-shortcut'):
+    if name in ('le16-bound', 'context-bypass', 'no-input-shortcut', 'legacy-context-bound', 'pq-context-bound'):
         return
     _require(mutant.keys() == baseline.keys(), name + ': response fields changed')
     before, after = baseline['trace'], mutant['trace']
@@ -148,8 +157,9 @@ def _validate_response(name, baseline, mutant):
     replacements = []
     target = FAULTS[name][4]
     for a, b in zip(before, after):
+        _require(isinstance(b, dict) and b.keys() == a.keys(), name + ': trace fields changed')
         for k in ('role', 'job', 'occurrence', 'version', 'signingRequest'):
-            _require(a[k] == b[k], name + ': trace association changed')
+            _require(equal(a[k], b[k]), name + ': trace association changed')
         intended = (a['role'] == target or (name == 'anchor-effects' and a['role'] == 'saplingAuth')
                     or (name == 'map-tags' and a['role'] == 'auths'))
         if intended and name != 'ironwood-domain':
@@ -171,7 +181,7 @@ def _validate_response(name, baseline, mutant):
     for sig, trace in zip(expected['signatures'], sigs):
         sig['digest'] = trace['digest']
         sig['context'] = trace['input'][262:]
-    _require(mutant == expected, name + ': unrelated response field changed')
+    _require(equal(mutant, expected), name + ': unrelated response field changed')
 
 
 def _proof_length(req):
@@ -233,7 +243,7 @@ def _baseline_probe(root, requests):
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
     result = _record_process([str(root / 'lean/.lake/build/bin/v7_digest_probe')], root, os.environ.copy(), payload)
     _require(result['code'] == 0 and not result['stderr'], 'baseline probe failure')
-    return [json.loads(line) for line in result['stdout'].splitlines()]
+    return [loads(line) for line in result['stdout'].splitlines()]
 
 
 def _commands(modules, probe, baseline=False):
@@ -255,7 +265,7 @@ def _run_probe(root, overlay, env, requests):
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
     result = _record_process(cmd, root / 'lean', env, payload)
     _require(result['code'] == 0, 'mutant probe failed: ' + result['stderr'] + result['stdout'])
-    return [json.loads(line) for line in result['stdout'].splitlines()]
+    return [loads(line) for line in result['stdout'].splitlines()]
 
 
 def _refinement_failure(text):
@@ -263,6 +273,22 @@ def _refinement_failure(text):
     return (len(errors) == 1 and 'TreeProofs.lean:' in errors[0] and
             'Tactic `rfl` failed' in errors[0] and 'ZTxIdIrnActCH_v6' in text and
             'case protocol.ironwood' in text and 'Meaning.effect' in text)
+
+
+def _validate_observations(name, requests, expected, observed):
+    _require(isinstance(observed, list) and len(observed) == 2
+             and isinstance(observed[0], dict) and equal(observed[1], expected[1])
+             and _distinction(name, requests[0], expected[0], observed[0]),
+             name + ': distinction mismatch')
+    _validate_response(name, expected[0], observed[0])
+
+
+def _valid_logs(logs, modules, codes):
+    return (isinstance(logs, list) and len(logs) == len(modules)
+            and all(isinstance(row, dict) and set(row) == {'module', 'code', 'stdout', 'stderr'}
+                    and row['module'] == module and type(row['code']) is int and row['code'] == code
+                    and isinstance(row['stdout'], str) and isinstance(row['stderr'], str)
+            for row, module, code in zip(logs, modules, codes)))
 
 
 def _refinement(root, directory, temp):
@@ -295,16 +321,15 @@ def _refinement(root, directory, temp):
             positive = deepcopy(_rows()['pool-3-disabled'])
             requests = [req, positive]
             expected = [reference.expected(r) for r in requests]
-            _require(_baseline_probe(root, requests) == expected, 'coupled baseline differs from reference')
+            _require(equal(_baseline_probe(root, requests), expected), 'coupled baseline differs from reference')
             observed = _run_probe(root, overlay, env, requests)
-            _require(len(observed) == 2 and observed[1] == expected[1] and _distinction('ironwood-domain', req, expected[0], observed[0]), 'coupled reference challenge failed')
-            _validate_response('ironwood-domain', expected[0], observed[0])
+            _validate_observations('ironwood-domain', requests, expected, observed)
             (dst / 'requests.json').write_bytes(_json(requests))
             (dst / 'baseline.json').write_bytes(_json(expected))
             (dst / 'results.json').write_bytes(_json(observed))
             outcomes[name] = 'passing-refinement-reference-kill'
         else:
-            _require(len(logs) == 2 and logs[0][1]['code'] == 0 and logs[1][1]['code'] != 0, 'source-only refinement was not rejected')
+            _require(len(logs) == 2 and logs[0][1]['code'] == 0 and logs[1][1]['code'] == 1, 'source-only refinement was not rejected')
             text = logs[1][1]['stdout'] + logs[1][1]['stderr']
             _require(_refinement_failure(text), 'wrong refinement failure: ' + text)
             outcomes[name] = 'expected-refinement-failure'
@@ -333,20 +358,21 @@ def _verify_refinement(root, directory):
             modules += [D + 'Build.lean', D + 'TreeProofs.lean', D + 'Exec.lean']
         else:
             modules.append(D + 'TreeProofs.lean')
-        _require(read('commands.json') == _commands(modules, coupled, coupled) and [x['module'] for x in logs] == modules, name + ': command mismatch')
+        _require(equal(read('commands.json'), _commands(modules, coupled, coupled))
+                 and _valid_logs(logs, modules, [0] * len(modules) if coupled else [0, 1]),
+                 name + ': command or compilation evidence mismatch')
         if coupled:
             _require((dst / 'Build.lean').read_text() == _mutate(_source(root, 'Build.lean'), old, new), name + ': build mismatch')
-            _require(all(x['code'] == 0 and 'error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': refinement did not pass')
+            _require(all('error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': refinement did not pass')
             requests = [deepcopy(_rows()['pool-4-disabled']), deepcopy(_rows()['pool-3-disabled'])]
             expected = [reference.expected(r) for r in requests]
             observed = read('results.json')
-            _require(read('requests.json') == requests and read('baseline.json') == expected and len(observed) == 2 and observed[1] == expected[1] and _distinction('ironwood-domain', requests[0], expected[0], observed[0]), name + ': reference challenge mismatch')
-            _validate_response('ironwood-domain', expected[0], observed[0])
+            _require(equal(read('requests.json'), requests) and equal(read('baseline.json'), expected), name + ': reference challenge mismatch')
+            _validate_observations('ironwood-domain', requests, expected, observed)
             result[name] = 'passing-refinement-reference-kill'
         else:
             text = logs[1]['stdout'] + logs[1]['stderr']
-            _require(logs[0]['code'] == 0 and logs[1]['code'] != 0 and _refinement_failure(text),
-                     name + ': wrong refinement failure')
+            _require(_refinement_failure(text), name + ': wrong refinement failure')
             result[name] = 'expected-refinement-failure'
     return result
 
@@ -367,13 +393,12 @@ def run(root: Path, directory: Path) -> dict:
             requests = [req, positive]
             expected = [reference.expected(x) for x in requests]
             baseline = _baseline_probe(root, requests)
-            _require(baseline == expected, name + ': baseline disagrees with reference')
+            _require(equal(baseline, expected), name + ': baseline disagrees with reference')
             overlay = Path(tmp) / name
             logs, env = _compile(root, overlay, module, source)
             _require(all(x[1]['code'] == 0 for x in logs), name + ': compilation failed ' + str(logs))
             observed = _run_probe(root, overlay, env, requests)
-            _require(len(observed) == 2 and observed[1] == expected[1] and _distinction(name, req, expected[0], observed[0]), name + ': intended distinction not observed')
-            _validate_response(name, expected[0], observed[0])
+            _validate_observations(name, requests, expected, observed)
             (dst / 'requests.json').write_bytes(_json(requests))
             (dst / 'baseline.json').write_bytes(_json(baseline))
             (dst / 'results.json').write_bytes(_json(observed))
@@ -399,13 +424,12 @@ def verify(root: Path, directory: Path) -> dict:
         req = deepcopy(rows[witness]); req['route'] = 'pure' if req['op'] != 'index' else req.get('route', 'pure')
         requests = [req, deepcopy(rows[POSITIVE[name]])]
         expected = [reference.expected(x) for x in requests]
-        _require(read('requests.json') == requests and read('baseline.json') == expected, name + ': witness mismatch')
-        _require(read('commands.json') == _commands([D + module, D + 'Exec.lean'], True, True), name + ': command mismatch')
+        _require(equal(read('requests.json'), requests) and equal(read('baseline.json'), expected), name + ': witness mismatch')
+        _require(equal(read('commands.json'), _commands([D + module, D + 'Exec.lean'], True, True)), name + ': command mismatch')
         logs = read('compile-results.json')
-        _require([x['module'] for x in logs] == [D + module, D + 'Exec.lean'] and all(x['code'] == 0 and 'error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')
+        _require(_valid_logs(logs, [D + module, D + 'Exec.lean'], [0, 0]) and all('error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')
         observed = read('results.json')
-        _require(isinstance(observed, list) and len(observed) == 2 and observed[1] == expected[1] and _distinction(name, req, expected[0], observed[0]), name + ': distinction mismatch')
-        _validate_response(name, expected[0], observed[0])
+        _validate_observations(name, requests, expected, observed)
         # Independently validate every retained primitive, not just the changed row.
         for r in observed:
             if r.get('status') == 'ok' and 'trace' in r:

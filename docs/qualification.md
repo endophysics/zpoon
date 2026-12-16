@@ -1134,7 +1134,22 @@ Amounts must fit signed LE64, not necessarily the consensus money range.
 `00`. Raw auth still commits unknown, structurally permitted metadata.
 `demand` additionally checks the suffix of a supplied nonempty legacy
 signature (`01`); it neither discovers VM trials nor commits that suffix.
-The `index` probe checks LE16 representability only, not site existence.
+
+The public source decoder checks the remaining length against the budget
+**before** checking the envelope. For a 19-byte source with start 0 and
+limit 20, budget 0 gives `budget`; adequate capacity gives `envelope`.
+With the correct limit and budget 0 it still gives `budget`. These are
+component errors, not consensus judgments.
+
+The `index` probe checks LE16 representability only. `transparent-index`
+first decodes the original component and checks both supplied lists. It
+then repeats the first input, authorization record and matching coin of
+the requested kind. Like `construct` on a single signing site, it uses
+`select` and the indexed legacy or PQ context constructor. With 65,537
+entries, local index 65,535 ends in `ff ff` and 65,536 returns `overflow`;
+with one fewer entry the latter returns `site`. Widening either guard
+exposes `00 00` truncation. These synthetic arrays test representation,
+not transaction validity. The component does not hash a signing plan.
 
 `construct_iff` relates the exact bounded cursor, selection, supplied coins
 and capacity to the independent message trees and actual results.
@@ -1144,8 +1159,20 @@ coins and selected site metadata. A change to associated spent data changes
 a child preimage, not provably its hash. The checked exchange binds V7,
 job, occurrence, role, signing request, personalization, input and width.
 Every child precedes its parent; final signing requests form one batch.
-External replies need truth in addition to association. `concrete_iff`
-uses the local Lean BLAKE2b-256 refinement instead. Raw hashes use wire
+
+`Staged.TruthfulOnSuccess` requires that **every returned batch** has
+the declared primitive meaning, not that any batch must be returned.
+Given this premise and actual checked success, `runPlan_success_sound`
+recovers budget fit and the complete direct result. `construct_checked_sound`
+recovers `Computation` for the same query and output. This is one-way:
+completeness needs availability for the required schedule. The checked
+cases of `construct_iff` and `Ready.constructs` use the stronger sufficient
+condition of truthful availability on *every* batch. The downstream
+consumer rejects the empty batch while completing roots and signing on
+nonempty batches; a separate provider refuses the required header and
+returns `transport`. No failure-prefix execution claim follows.
+
+`concrete_iff` uses the local Lean BLAKE2b-256 refinement instead. Raw hashes use wire
 order. Neither security against collisions nor V7 authorization, funding,
 block construction or state installation is established. The transparent
 fee guard and complete NU8 refusal remain in force.
@@ -1159,8 +1186,10 @@ RUN=$(mktemp -d)
 PROBE=lean/.lake/build/bin/v7_digest_probe
 (cd lean && lake build v7_digest_probe +Zcash.Experimental.NU8)
 (cd examples/downstream && lake build +V7Digests)
+python3 -B tests/v7_digest_reference_controls.py
 python3 -B tools/qualification.py --root . --output "$RUN/gate" v7-digests \
   --probe "$PROBE" --expected-contract-digest "$ZPOON_EXPECTED_CONTRACT_SHA256"
+python3 -B tests/v7_digest_mutation_controls.py "$RUN/gate"
 python3 -B tests/v7_digest_runner_controls.py "$RUN/gate"
 "$PROBE" < "$RUN/gate/requests.jsonl"
 ```
@@ -1178,11 +1207,29 @@ V5/V6 preservation, declaration and import checks, isolated behavioral
 mutations, the source-only refinement failure and the coupled change that
 passes refinement but disagrees with the unchanged reference.
 
+The independent reader derives each challenged batch from the unmodified
+request. The receipt records the target, cardinality and classification:
+`not-applied` for preflight refusal, no signing batch or an empty batch;
+`unchanged` for singleton reversal; `rejected` only for an effective
+perturbation with the intended error. Neither an identity permutation nor
+a missing target counts as a rejection. Mutation evidence uses ordered,
+type-preserving JSON comparisons for both the witness and the unaffected
+control, including trace identities, commands and exit codes. Duplicate
+keys and non-finite numbers are rejected. The runner and transfer controls
+repair artifact identities before testing semantic rejection.
+
 For private transfer, supply `ZEBRA` **outside** the source root. Keep the
 archive intact and send the printed descriptor SHA-256 separately. From a
 separately obtained reviewed checkout, supply that value as `PIN` and an
 independent copy of the pinned Zebra contents. Verification reads the
 retained observations; it does not execute the archived probe or readers.
+`verify` recomputes the external file count and content hash against
+[`requirements/vendor-zebra.json`](../requirements/vendor-zebra.json).
+Use the selected revision, not the current upstream branch. For fresh
+execution on another platform, use the reviewed checkout with its
+[toolchain pins](../toolchains.lock.toml), provision the same source at
+`vendor/zebra`, and run the builds above in a clean tree. The retained
+probe belongs to its recorded build target, not the recipient's platform.
 
 ```sh
 python3 -B tools/v7_digest_review.py export --root . --output "$RUN/gate" \

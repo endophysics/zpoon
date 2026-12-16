@@ -13,10 +13,12 @@ import review_transport as transport
 import v7_digest_review as review
 
 
-def rejected(label, action):
+def rejected(label, action, reason=None):
     try:
         action()
-    except (ValueError, KeyError, OSError, TypeError, AssertionError, json.JSONDecodeError):
+    except (ValueError, KeyError, OSError, TypeError, AssertionError) as exc:
+        if reason is not None and (not isinstance(exc, ValueError) or reason not in str(exc)):
+            raise AssertionError(f'{label}: wrong rejection: {exc}') from exc
         return
     raise AssertionError(label + ' was accepted')
 
@@ -37,7 +39,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         if not nested:
             raise AssertionError('real delivery has no nested mutation evidence')
 
-        def reseal(label, mutation):
+        def reseal(label, mutation, reason=None):
             directory = base / label
             shutil.copytree(original, directory)
             manifest = copy.deepcopy(original_manifest)
@@ -48,7 +50,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             revised = copy.deepcopy(selected)
             revised['archive'] = review.content(output)
             revised['manifestSha256'] = pin
-            rejected(label, lambda: review.verify(output, revised, vendor))
+            rejected(label, lambda: review.verify(output, revised, vendor), reason)
 
         def omit(name):
             def mutate(directory, manifest):
@@ -63,6 +65,25 @@ def controls(archive, descriptor, descriptor_pin, vendor):
                 manifest['files'][name] = review.content(path)
             return mutate
 
+        def false_index(directory, manifest):
+            name = 'mutations/metadata/results.json'
+            path = directory / 'gate' / name
+            rows = review.load(path)
+            index = rows[0]['signatures'][0]['index']
+            assert type(index) is int and index == 0
+            rows[0]['signatures'][0]['index'] = False
+            path.write_bytes(review.encoded(rows))
+            identity = review.content(path)
+            manifest['files']['gate/' + name] = identity
+            receipt_path = directory / 'gate/receipt.json'
+            receipt = review.load(receipt_path)
+            entry, = [a for a in receipt['artifacts'] if a['path'] == name]
+            entry.update(identity)
+            receipt_path.write_bytes(review.encoded(receipt))
+            manifest['files']['gate/receipt.json'] = review.content(receipt_path)
+            manifest['qualification']['receiptSha256'] = transport.digest(receipt_path)
+
+        reseal('boolean-index', false_index, 'metadata: unrelated response field changed')
         reseal('omitted-mutation', omit(nested[0]))
         reseal('omitted-source', omit('source/lean/lake-manifest.json'))
         reseal('changed-source', alter('source/' + review.ZIP))
@@ -85,7 +106,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         wrong = copy.deepcopy(selected)
         wrong['archive']['sha256'] = '0' * 64
         rejected('wrong archive', lambda: review.verify(archive, wrong, vendor))
-    return {'status': 'passed', 'controls': ['omitted-mutation', 'omitted-source', 'changed-source',
+    return {'status': 'passed', 'controls': ['boolean-index', 'omitted-mutation', 'omitted-source', 'changed-source',
             'changed-probe', 'changed-contract', 'omitted-reader', 'wrong-zebra', 'wrong-revision',
             'wrong-source', 'wrong-contract', 'wrong-archive']}
 
