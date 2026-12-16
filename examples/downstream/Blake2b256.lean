@@ -2,6 +2,7 @@ import Zcash.Primitives.Blake2b256.Proofs
 import Zcash.Transaction.Identity.V5.Proofs
 import Zcash.Transaction.Digest.V6.StagedProofs
 import Zcash.Validation.Historical.HistoryStagedProofs
+import Zcash.Validation.Historical.ConcreteBlakeProofs
 
 namespace Downstream.Blake2b256
 
@@ -41,5 +42,30 @@ theorem staged_history {α : Type} (job : Nat) (phase : HistoryStaged.Phase)
   intro call r replies returned
   cases Except.ok.inj returned
   exact ideal_hash_truthful [r]
+
+/-- The selected adapter consumes the original complete block buffer and
+returns the source certificate for its actual installed result. -/
+theorem installed_source (sha : Zcash.Primitives.Sha256.Interpretation)
+    (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
+    (before : State) (raw : ByteArray) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Zcash.Primitives.Historical.Receipt)
+    (result : MixedBlockValidation.Accepted)
+    (accepted : ConcreteBlake.validateExact sha sinsemilla pedersen before
+      ⟨raw, 0, raw.size⟩ receivedAt receipts = .ok result) :
+    MixedBlockValidation.Source sha Model.hash before ⟨raw, 0, raw.size⟩ receivedAt result ∧
+      MixedBlockValidation.publishState before
+        (ConcreteBlake.validateExact sha sinsemilla pedersen before
+          ⟨raw, 0, raw.size⟩ receivedAt receipts) = result.after := by
+  exact ⟨ConcreteBlake.validateExact_source sha sinsemilla pedersen before _ receivedAt receipts result accepted,
+    by rw [accepted]; rfl⟩
+
+/-- Either pure or truthful staged concrete steps carry the same installed
+history and checked source relationship. -/
+theorem installed_step {sha before raw receivedAt result}
+    (step : ConcreteBlake.Step sha before raw receivedAt result) :
+    MixedBlockValidation.Source sha Model.hash before ⟨raw, 0, raw.size⟩ receivedAt result ∧
+      CheckedHistory.finalize Model.hash result.prepared result.receipts = .ok result.after :=
+  ⟨step.source.1, step.source.2.2⟩
 
 end Downstream.Blake2b256
