@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'script-vm-capsule.json'
 SCHEMA = 'zpoon.script-vm.capsule.v1'
 FORMATS = {'script-vm': (MANIFEST, SCHEMA),
-           'concrete-blake': ('concrete-blake-capsule.json', 'zpoon.concrete-blake.capsule.v1'),
+           'concrete-blake': ('concrete-blake-capsule.json', 'zpoon.concrete-blake.capsule.v2'),
            'sapling-tree-component': ('sapling-tree-capsule.json', 'zpoon.sapling-tree.capsule.v1')}
 
 

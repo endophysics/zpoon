@@ -1098,6 +1098,24 @@ ordinary preparation, checked history, checked message and tree consequences.
 They do not require a BLAKE interpretation or truth premise from the caller.
 `staged_success_pure` compares successes, not external failure behavior.
 
+Qualification stages the selected Lean inputs in a new directory, builds
+both probes and the audit targets with Lake's download cache disabled,
+and uses only that build's imports for the audits and semantic export.
+`build.json` identifies the inputs, toolchain, commands, module files,
+Lake traces and linked executables. `fresh-integrity.json` ties the raw
+export to this build. The reader recomputes the owned semantic digests,
+types, compiler metadata, axioms and import graph for the selected closure
+against the existing contract. It does not update the contract. The two
+records are prerequisites of the recorded launches, including on relocation.
+The capsule retains the staged inputs and artifacts. A previously issued
+v1 observation is not a build receipt.
+
+The stale-source controls change the adapter input and history dispatch
+while keeping the accepted build fixed. These test freshness rejection,
+not the behavior of compiled mutants. The build record relies on the
+builder and pinned tools. It is not proof of process execution or compiler
+correctness, and it does not attest how the supplied native providers were built.
+
 The historical Script manifest authenticates original blocks, timestamps,
 genesis and native inputs for the selected configured Regtest prefix and
 siblings. No previously recorded acceptance is used. Each actor maintains

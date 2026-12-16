@@ -528,7 +528,8 @@ def parse_unittest_count(transcript: str, label: str) -> tuple[int, int]:
 
 def run_process(root: Path, output: Path, label: str, argv: list[str], cases: list[dict[str, Any]], *,
                 timeout: float | None = None, check: bool = True, env: dict[str, str] | None = None,
-                resource_limit: tuple[int, int] | None = None, stdin: Path | None = None) -> tuple[str, str, int]:
+                resource_limit: tuple[int, int] | None = None, stdin: Path | None = None,
+                read_transcript: bool = True) -> tuple[str, str, int]:
     stdout = output / f"{label}.stdout.log"
     stderr = output / f"{label}.stderr.log"
     input_identity = identity(stdin) if stdin is not None else None
@@ -577,7 +578,9 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
                             pass
                         process.wait()
                 status = process.returncode
-    transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
+    transcript = ""
+    if read_transcript:
+        transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
     cases.append({"label": label, "command": argv, "exitCode": status,
                   "stdout": identity(stdout), "stderr": identity(stderr)})
     if input_identity is not None:

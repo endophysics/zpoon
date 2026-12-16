@@ -6,9 +6,10 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
+import concrete_blake_build as build
+import concrete_blake_build_controls as binding
 import concrete_blake_sessions as sessions
 from historical_v5_bytes import _strict_equal as equal, _expect_refusal
 from integrity import read_contract
@@ -18,7 +19,7 @@ from qualification import require, run_process
 from review_transport import load
 
 GATE = 'concrete-blake'
-PROGRAMS = ('mixed_probe', 'nu8_probe', 'sha_backend', 'blake_backend', 'note_tree_backend')
+NATIVE = ('sha_backend', 'blake_backend', 'note_tree_backend')
 PROFILE = 'profiles/configured-regtest-nu7.json'
 MONITOR = 'tools/concrete_blake_monitor.py'
 PROOFS = ('validateExact_source', 'validateExactM_step', 'Step.mixed', 'Step.source',
@@ -43,6 +44,7 @@ AUDITS = {'proof': 'Tests/ConcreteBlakeDependencies.lean', 'runtime': 'Tests/Con
           'downstream': '../examples/downstream/Blake2b256.lean'}
 TRAPS = {'batch': [], 'parent': ['--history-lines'], 'next': ['--history-lines'], 'script': ['--script-primitive-lines']}
 GROUPS = {
+    'concrete-blake-build': binding.CASES,
     'concrete-blake-proof': (*PROOFS, 'premise-rejection', 'runtime-closure', 'downstream'),
     'concrete-blake-original': ('v5-full-installation', 'v6-full-installation', 'pure-exact-v5', 'pure-exact-v6',
                                 'sapling-v5', 'sapling-v6', 'header-parent-next', 'nonempty-reset'),
@@ -58,7 +60,7 @@ GROUPS = {
 
 def arguments(parser):
     parser.set_defaults(run_component=run)
-    for key in (*PROGRAMS, 'script_capsule', 'algorithm_evidence'):
+    for key in (*NATIVE, 'script_capsule', 'algorithm_evidence'):
         parser.add_argument('--' + key.replace('_', '-'), type=Path, required=True)
 
 
@@ -166,7 +168,7 @@ def _traps(output):
 def _launches(deps, original):
     paths = {k: v['path'] for k, v in deps['programs'].items()}
     monitor = str(original / 'monitor')
-    lean_path = {'LEAN_PATH': str(Path(deps['root']) / 'lean/.lake/build/lib/lean')}
+    lean_path = build.environment(deps['programs'], original, imports=True)
     for label, script in AUDITS.items():
         yield label, [paths['lean'], script], None, lean_path, 0, 120
     yield 'nu8', [paths['nu8_probe']], None, {}, 0, 60
@@ -190,9 +192,10 @@ def _launches(deps, original):
 
 def _check_launches(root, output, deps, report, locate):
     original = Path(deps['output'])
+    equal(report['prerequisites'], deps['prerequisites'], 'foreign campaign build or integrity record')
     require((output / 'monitor').read_bytes() == _monitor(deps['programs'], root), 'foreign operation monitor')
     for call, (label, argv, stdin, env, exit_code, timeout) in zip(report['commands'], _launches(deps, original), strict=True):
-        expected = dict(label=label, command=argv, env=env, cwd=str(Path(deps['root']) / 'lean'),
+        expected = dict(label=label, command=argv, env=env, cwd=str(original / 'build/lean'),
                         exitCode=exit_code, timedOut=False, timeoutSeconds=timeout)
         paths = {s: original / f'{label}.{s}.log' for s in ('stdout', 'stderr')}
         if stdin:
@@ -289,7 +292,7 @@ def check_evidence(output, cases, families, *, resolve=None):
         equal(identity(path) | {'path': item['path']}, item, 'sealed dependency')
         return path
 
-    require(set(deps['programs']) == {*PROGRAMS, 'lean', 'python'}, 'incomplete provider inventory')
+    require(set(deps['programs']) == {*NATIVE, *build.ACTORS, 'lean', 'python'}, 'incomplete provider inventory')
     for item in deps['programs'].values():
         locate(item)
     root = locate(deps['sources'][0]).parents[1]
@@ -301,32 +304,40 @@ def check_evidence(output, cases, families, *, resolve=None):
                 source_closure(root) == deps['sourceSha256'], 'stale source or output')
     contract = read_contract(root / 'requirements/current-contract.json')
     require(contract['digest'] == deps['contractDigest'], 'unselected concrete route contract')
+    record, export = build.verify(root, output, deps, contract, locate, fresh=False)
     _algorithm(output, root, contract)
     _audit(output)
     report = load(output / 'observations.json')
+    equal(report['binding'], binding.exercise(root, output, deps, contract, record, export), 'build controls')
     _check_launches(root, output, deps, report, locate)
     equal(report['observations'], _observe(output, root, sessions.originals(output)), 'paired evidence')
 
 
 def run(root, output, args):
     from zpoon import toolchain_identities
-    programs = {key: identity(getattr(args, key), executable=True) for key in PROGRAMS}
-    lake = os.environ.get('ZPOON_LAKE', 'lake')
-    prefix = subprocess.check_output([lake, 'env', 'lean', '--print-prefix'], cwd=root / 'lean', text=True).strip()
-    programs['lean'] = identity(Path(prefix) / 'bin/lean', executable=True)
+    programs = {key: identity(getattr(args, key), executable=True) for key in NATIVE}
     programs['python'] = identity(Path(sys.executable), executable=True)
     contract = read_contract(root / 'requirements/current-contract.json')
     deps = dict(root=str(root), output=str(output), sourceSha256=source_closure(root), contractDigest=contract['digest'],
                 programs=programs, sources=[identity(root / name) for name in SOURCES], toolchains=toolchain_identities(native=True),
                 reference=dict(python=sys.version, blakeModule=hashlib.blake2b.__module__))
-    _save(output / 'dependencies.json', deps)
     shutil.copyfile(args.algorithm_evidence, output / 'algorithm.raw')
-    _algorithm(output, root, contract)
     issued = args.script_capsule.resolve(strict=True)
     shutil.copyfile(issued / 'script-vm-capsule.json', output / 'script-capsule.raw')
     for name in ('initialize.jsonl', 'script-fork.input.jsonl'):
         shutil.copyfile(issued / 'output/history' / name, output / name)
     frames = sessions.originals(output)
+    build.issue(root, output, deps, contract)
+    _save(output / 'dependencies.json', deps)
+
+    def locate(item):
+        path = Path(item['path'])
+        equal(identity(path, executable=True), item, 'changed build tool')
+        return path
+
+    record, export = build.verify(root, output, deps, contract, locate, fresh=True)
+    _algorithm(output, root, contract)
+    controls = binding.exercise(root, output, deps, contract, record, export)
     monitor = output / 'monitor'
     monitor.write_bytes(_monitor(programs, root))
     monitor.chmod(0o700)
@@ -340,18 +351,21 @@ def run(root, output, args):
         if label == 'trap-batch':
             for name, requests in _traps(output).items():
                 _save(output / f'trap-{name}.input.jsonl', requests)
-        env = {k: v for k, v in os.environ.items() if not k.startswith('ZPOON_MONITOR_')}
-        _, _, rc = run_process(root / 'lean', output, label, argv, commands, stdin=stdin,
-                               env=env | extra, timeout=timeout, check=False)
-        commands[-1].update(env=extra, cwd=str(root / 'lean'))
+        env = {} if label in AUDITS else {k: v for k, v in os.environ.items() if not k.startswith('ZPOON_MONITOR_')}
+        cwd = output / 'build/lean'
+        _, _, rc = run_process(cwd, output, label, argv, commands, stdin=stdin,
+                               env=env | extra, timeout=timeout, check=False, read_transcript=False)
+        commands[-1].update(env=extra, cwd=str(cwd))
         require(rc == status, f'{label}: unexpected exit {rc}; see {label}.stderr.log')
         if label == 'nu8':
             _audit(output)
-    report = dict(commands=commands, observations=_observe(output, root, frames))
+    report = dict(commands=commands, prerequisites=deps['prerequisites'], binding=controls,
+                  observations=_observe(output, root, frames))
     _save(output / 'observations.json', report)
     _check_launches(root, output, deps, report, lambda item: Path(item['path']))
     require(deps['sourceSha256'] == source_closure(root), 'source changed during paired qualification')
+    build.verify(root, output, deps, contract, locate, fresh=True)
     for item in programs.values():
         equal(identity(Path(item['path']), executable=True), item, 'provider changed during campaign')
     return ({key: len(rows) for key, rows in GROUPS.items()}, _inventory(),
-            [identity(p) for p in sorted(output.rglob('*')) if p.is_file()])
+            [identity(p) for p in sorted(output.iterdir()) if p.is_file()] + list(record['executables'].values()))

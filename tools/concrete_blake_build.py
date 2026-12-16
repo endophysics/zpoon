@@ -1,0 +1,233 @@
+"""One clean-room Lake build for both concrete-BLAKE lanes and their audits.
+
+The build and export records are engineering attestations by the selected
+builder, not a proof of either compiler correctness or process execution.
+Detached consumption never runs the retained programs or imports their code.
+"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tomllib
+
+import integrity
+from historical_mutation import lean_inventory
+from historical_v5_bytes import _strict_equal as equal
+from observations import canonical_hash, identity, sha256
+from qualification import require, run_process
+from review_transport import load
+
+ACTORS = {'mixed_probe': 'mixed_block_commitments_probe', 'nu8_probe': 'historical_nu8_raw_probe'}
+MAIN = 'Zcash.Runtime.Historical.MixedBlockMain'
+PROOFS = 'Zcash.Validation.Historical.ConcreteBlakeProofs'
+TESTS = ('Tests.ConcreteBlakeDependencies', 'Tests.ConcreteBlakeRuntime', 'Tests.HistoricalNu8RawProbe',
+         'Tests.HistoricalSourceDomain', 'Tests.NU8Source')
+TARGETS = (*ACTORS.values(), '+Tests.ConcreteBlakeDependencies', '+Tests.ConcreteBlakeRuntime')
+DOWNSTREAM = 'examples/downstream/Blake2b256.lean'
+RECORDS = ('build.json', 'fresh-integrity.json')
+TOOLS = ('lean', 'lake', 'leanc', 'clang')
+LIB = Path('lean/.lake/build/lib/lean')
+BIN = Path('lean/.lake/build/bin')
+
+
+def _save(path, value):
+    with path.open('x') as out:
+        json.dump(value, out, sort_keys=True, separators=(',', ':'))
+        out.write('\n')
+
+
+def inputs(root):
+    return {'lean/' + name: digest for name, digest in lean_inventory(root / 'lean').items()} | {
+        DOWNSTREAM: sha256(root / DOWNSTREAM)}
+
+
+def _sources(record, selected, staged):
+    equal(record['inputs'], selected, 'stale build source')
+    equal(staged, selected, 'different isolated build inputs')
+
+
+def _modules(root):
+    # Lean generates shared equation/congruence lemmas in the first module
+    # needing them. Preserve the contract's library import order, then add
+    # only our executable root (other roots each define a different `main`).
+    from zpoon import selected_modules
+    library, applications = selected_modules(root)
+    require(MAIN in applications and PROOFS in library, 'missing concrete consumer module')
+    return [*library, MAIN]
+
+
+def _import_set(work):
+    lib = work / LIB
+    expected = {module.replace('.', '/') + '.olean' for module in (*_modules(work), *TESTS)}
+    actual = {p.relative_to(lib).as_posix() for p in lib.rglob('*.olean')}
+    require(actual == expected, 'fresh import module set differs: ' + str(sorted(actual ^ expected)))
+    files = {}
+    for name in sorted(expected):
+        module = lib / name
+        for path in (module, module.with_suffix('.trace')):
+            files[path.relative_to(work).as_posix()] = sha256(path)
+    for name in ACTORS.values():
+        for suffix in ('.trace', '.rsp'):
+            path = work / BIN / (name + suffix)
+            files[path.relative_to(work).as_posix()] = sha256(path)
+    return files
+
+
+def environment(programs, original, *, imports):
+    # No inherited LEAN_PATH, Lake overrides, or workspace build directories.
+    env = {'PATH': str(Path(programs['lean']['path']).parent) + ':/usr/bin:/bin'}
+    if imports:
+        env['LEAN_PATH'] = str(original / 'build' / LIB)
+    return env
+
+
+def _steps(tools, work):
+    lean = tools['lean']['path']
+    modules = _modules(work)
+    return (
+        ('compiler', [lean, '--version'], 30),
+        ('lake', [tools['lake']['path'], '--version'], 30),
+        ('build', [tools['lake']['path'], '--no-cache', '--rehash', '--fail-fast', '--no-ansi',
+                   'build', *TARGETS, *('+' + m for m in modules)], 1800),
+        ('export', [lean, '--run', 'Zcash/Meta/IntegrityExport.lean', '--',
+                    *(word for name in modules for word in ('--module', name)), '--owned-prefix', 'Zcash'], 900),
+    )
+
+
+def _execute(output, tools, step):
+    label, command, timeout = step
+    cwd = output / 'build/lean'
+    env = environment(tools, output, imports=label == 'export')
+    rows = []
+    run_process(cwd, output, label, command, rows, timeout=timeout, env=env, read_transcript=False)
+    return dict(rows[0], cwd=str(cwd), env=env)
+
+
+def _launches(output, original, record, export):
+    tools = record['tools']
+    for step, row in zip(_steps(tools, output / 'build'), [*record['commands'], export['command']], strict=True):
+        label, command, timeout = step
+        expected = dict(label=label, command=command, timeoutSeconds=timeout, exitCode=0, timedOut=False,
+                        cwd=str(original / 'build/lean'), env=environment(tools, original, imports=label == 'export'))
+        for stream in ('stdout', 'stderr'):
+            name = f'{label}.{stream}.log'
+            expected[stream] = identity(output / name) | {'path': str(original / name)}
+        equal(row, expected, 'fresh ' + label + ' launch')
+
+
+def _semantic(path, contract):
+    """Recompute the selected projection from raw owned kernel declarations."""
+    observed = load(path)
+    requested = _modules(path.parent / 'build')
+    equal(observed['requested_modules'], requested, 'integrity roots')
+    equal(observed['owned_prefixes'], ['Zcash'], 'integrity ownership')
+    equal(observed['toolchain'], contract['toolchain'], 'integrity toolchain')
+    modules = {r['module']: r for r in contract['import_graph']}
+    modules = {name: modules[name] for name in requested}
+    equal(observed['modules'], [modules[name] for name in sorted(modules)], 'fresh module import graph')
+    # Use the same key as zpoon.current_model: stand-alone Lake roots each own `main`.
+    for row in observed['declarations']:
+        if row['home_module'] == MAIN and row['name_text'] == 'main':
+            row['name_text'] = MAIN + '#main'
+    declarations = integrity._export_declarations(observed)
+    partial = [name for name in contract['runtime_partial_loops'] if name in declarations]
+    violations, _ = integrity._export_integrity_violations(observed, declarations, {'runtime_partial_loops': partial})
+    require(not violations, 'fresh compiler integrity: ' + '; '.join(violations))
+    selected = {r['name_text']: r for r in contract['declarations'] if r['home_module'] in modules}
+    require(selected.keys() == declarations.keys(), 'fresh declaration inventory differs')
+    for name, row in declarations.items():
+        actual = {key: row[key] for key in ('name_text', 'home_module', 'kind', 'visibility', 'compiler', 'axioms')}
+        actual['type_digest'] = integrity.digest(row['type'])
+        equal(actual, selected[name], 'fresh type, compiler and axioms: ' + name)
+    definitions = integrity._semantic_definition_rows(declarations)
+    expected = [r for r in contract['definitions'] if r['name'] in selected]
+    equal(definitions, expected, 'fresh semantic definition closure')
+    return dict(modules=len(modules), declarations=len(selected), definitions=len(definitions),
+                declarationSha256=canonical_hash(selected), definitionSha256=canonical_hash(definitions),
+                publicTheorems=[r for r in selected.values() if r['home_module'] == PROOFS and
+                                r['kind'] == 'thm' and r['visibility'] == 'public'])
+
+
+def _programs(work, original, record, programs):
+    for key, name in ACTORS.items():
+        path = BIN / name
+        built = identity(work / path) | {'path': str(original / 'build' / path)}
+        equal(built, record['executables'][key], 'substituted build output: ' + key)
+        equal(programs[key], built, 'unbound executable: ' + key)
+    equal(programs['lean'], record['tools']['lean'], 'foreign audit compiler')
+
+
+def _prerequisite(record, export, deps, contract):
+    require(record and record.get('schema') == 'zpoon.concrete-blake.build.v1', 'missing or foreign build receipt')
+    require(export and export.get('schema') == 'zpoon.concrete-blake.integrity.v1', 'missing or foreign integrity receipt')
+    require(record['sourceSha256'] == deps['sourceSha256'], 'stale build source closure')
+    require(record['contractDigest'] == deps['contractDigest'] == contract['digest'], 'wrong selected build contract')
+    equal(record['toolchains'], deps['toolchains'], 'different build toolchain')
+    require(export['buildSha256'] == canonical_hash(record), 'integrity export from another build')
+    require(export['importsSha256'] == canonical_hash(record['artifacts']), 'foreign audit imports')
+
+
+def _tools(root, output, record, locate):
+    tools = record['tools']
+    require(set(tools) == set(TOOLS), 'incomplete build tools')
+    for key, item in tools.items():
+        require(Path(item['path']) == Path(tools['lean']['path']).with_name(key), 'different build tool prefix')
+        locate(item)
+    version = (output / 'compiler.stdout.log').read_text().strip()
+    pin = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
+    require(version == record['toolchains']['lean'] and pin['release'].removeprefix('v') in version and
+            pin['source_commit'] in version and (output / 'lake.stdout.log').read_text().strip(),
+            'unselected Lean build toolchain')
+
+
+def verify(root, output, deps, contract, locate, *, fresh):
+    """No path from a receipt is executed or used as a detached filesystem root."""
+    original = Path(deps['output'])
+    work = output / 'build'
+    for name in RECORDS:
+        require((output / name).is_file(), 'missing build prerequisite: ' + name)
+    record, export = (load(output / name) for name in RECORDS)
+    _prerequisite(record, export, deps, contract)
+    _sources(record, inputs(root), inputs(work))
+    _programs(work, original, record, deps['programs'])
+    _tools(root, output, record, locate)
+    equal(_import_set(work), record['artifacts'], 'substituted audit artifact')
+    _launches(output, original, record, export)
+    expected = [identity(output / name) | {'path': str(original / name)} for name in RECORDS]
+    equal(deps['prerequisites'], expected, 'substituted qualification prerequisite')
+    if not fresh:
+        equal(_semantic(output / 'export.stdout.log', contract), export['observed'], 'different fresh integrity export')
+    return record, export
+
+
+def issue(root, output, deps, contract):
+    work = output / 'build'
+    work.mkdir()
+    selected = inputs(root)
+    for name in selected:
+        dest = work / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, dest)
+    equal(inputs(work), selected, 'fresh build source copy')
+    lean = work / 'lean'
+    prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=lean, text=True).strip()).resolve(strict=True)
+    tools = {name: identity(prefix / 'bin' / name, executable=True) for name in TOOLS}
+    require(not (lean / '.lake').exists(), 'isolated build contains previous artifacts')
+    *steps, export_step = _steps(tools, work)
+    commands = [_execute(output, tools, step) for step in steps]
+    equal(inputs(work), selected, 'source changed during build')
+    # Retain the actual imports and Lake compilation/link traces. Intermediate
+    # C and object files in this new workspace are not used by the audits.
+    shutil.rmtree(lean / '.lake/build/ir')
+    programs = {key: identity(work / BIN / name, executable=True) for key, name in ACTORS.items()}
+    deps['programs'].update(programs, lean=tools['lean'])
+    record = dict(schema='zpoon.concrete-blake.build.v1', sourceSha256=deps['sourceSha256'],
+                  contractDigest=contract['digest'], inputs=selected, tools=tools, toolchains=deps['toolchains'],
+                  commands=commands, artifacts=_import_set(work), executables=programs)
+    _save(output / RECORDS[0], record)
+    command = _execute(output, tools, export_step)
+    observed = _semantic(output / 'export.stdout.log', contract)
+    export = dict(schema='zpoon.concrete-blake.integrity.v1', buildSha256=canonical_hash(record),
+                  importsSha256=canonical_hash(record['artifacts']), command=command, observed=observed)
+    _save(output / RECORDS[1], export)
+    deps['prerequisites'] = [identity(output / name) for name in RECORDS]

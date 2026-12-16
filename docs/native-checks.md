@@ -521,9 +521,8 @@ own boundaries. Native observers may hash internally. The local selection
 does not authenticate ancestry, initial roots, deployment or profiles,
 change `discrepancy:script-prohibited-message`, or enable NU8.
 
-Build the mixed actor and providers as above, plus
-`(cd lean && lake build historical_nu8_raw_probe +Tests.ConcreteBlakeDependencies +Tests.ConcreteBlakeRuntime)`.
-For an ordinary session use the same initialization and ordered
+For ordinary use build the mixed actor and providers as above.
+Use the same initialization and ordered
 `request`/`receivedAt`/`finalize` JSON lines as `--checked-history`:
 
 ```sh
@@ -543,8 +542,6 @@ manifest named below and the reviewed BLAKE fast campaign `campaign.json`
 
 ```sh
 python3 -B tools/qualification.py --root "$PWD" --output "$RUN/blake" concrete-blake \
-  --mixed-probe lean/.lake/build/bin/mixed_block_commitments_probe \
-  --nu8-probe lean/.lake/build/bin/historical_nu8_raw_probe \
   --sha-backend target/release/sha256-batch --blake-backend target/release/blake2b256-batch \
   --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
   --script-capsule "$ISSUED_SCRIPT_ROOT" --algorithm-evidence "$ALGORITHM_CAMPAIGN"
@@ -555,9 +552,12 @@ python3 -B tools/script_vm_capsule.py --gate concrete-blake verify --issued-root
   --manifest-sha256 "$DIGEST" --vendor vendor/zebra
 ```
 
-Use a new run directory. Export outside the checkout; pin the emitted
-manifest digest as `DIGEST` before unpacking. The verifier needs separately
-installed matching Python tools, not the original build directory.
+Use a new run directory outside the source inventory. The gate builds both
+Lean executables and their audit imports itself, with no supplied mixed or
+NU8 probe and no reuse of `lean/.lake`. Supply the native providers separately.
+Export outside the checkout; pin the emitted v2 manifest digest as `DIGEST`
+before unpacking. The verifier needs separately installed matching Python
+tools and the matching external Zebra tree, not the original build directory.
 
 
 ### Sapling batch boundary
