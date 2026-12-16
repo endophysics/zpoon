@@ -39,6 +39,7 @@ def selection(root):
     controls = load(root / CONTROLS)
     rows = corpus.cases()
     require(canonical_hash(rows) == controls['canonical_case_json_sha256'] and
+            canonical_hash(corpus.protocol_cases()) == controls['canonical_protocol_json_sha256'] and
             sha256(root / CONTROLS) == scenario['digest_controls_sha256'], 'different original request inventory')
     require(len({q['id'] for _, q in rows}) == len(rows), 'duplicate original case')
     plan = [{'fault': fault, 'kind': 'behavioral-kill', 'witness': spec[3], 'preserved': mutations.POSITIVE[fault]}
@@ -68,6 +69,26 @@ def observe(root, output, key, stdin=None):
     for stream in ('stdout', 'stderr'):
         (output / (key + '.' + stream)).write_bytes(getattr(result, stream))
     require(result.returncode == 0, f'{key} exited {result.returncode}: see {key}.stdout and {key}.stderr')
+
+
+def _run_protocol_controls(root, output):
+    # A protocol failure aborts runBatch. Never include these inputs in the
+    # successful JSONL stream, or count process failures as digest refusals.
+    records = []
+    for request, _ in corpus.protocol_cases():
+        data = encoded(request)
+        result = subprocess.run([review.PROBE], cwd=root, input=data, capture_output=True, timeout=30)
+        records.append({'cwd': '.', 'argv': result.args, 'stdin': data.decode(), 'exit': result.returncode,
+                        'stdout': result.stdout.decode(), 'stderr': result.stderr.decode()})
+    (output / 'protocol-errors.json').write_bytes(encoded(records))
+    _verify_protocol_controls(output)
+
+
+def _verify_protocol_controls(output):
+    expected = [{'cwd': '.', 'argv': [review.PROBE], 'stdin': encoded(request).decode(), 'exit': 1,
+                 'stdout': '', 'stderr': f'uncaught exception: {diagnostic}\n'}
+                for request, diagnostic in corpus.protocol_cases()]
+    require(equal(load(output / 'protocol-errors.json'), expected), 'wrong input protocol failure')
 
 
 def compare(rows, observed):
@@ -126,6 +147,7 @@ def observations(root, output):
     require('Build completed successfully' in build and 'error:' not in build, 'missing digest build')
     observed = [loads(line) for line in (output / 'probe.stdout').read_bytes().splitlines()]
     cases = compare(rows, observed)
+    _verify_protocol_controls(output)
     cases.extend(_provider_cases(output, observed))
     guards = preservation.verify(root, output / 'preservation')
     experiments = mutations.verify(root, output / 'mutations')
@@ -164,7 +186,7 @@ def verify(root, output, probe, vendor):
             re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong campaign toolchain')
     selected = inputs(root, probe, vendor)
     require(equal(report, dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
-    names = {'requests.jsonl', 'campaign.json', 'receipt.json'} | {
+    names = {'requests.jsonl', 'protocol-errors.json', 'campaign.json', 'receipt.json'} | {
         f'{key}.{suffix}' for key in COMMANDS if key not in preservation.SOURCES for suffix in ('stdout', 'stderr')}
     require({p.name for p in output.iterdir()} == names | {'preservation', 'mutations'}, 'unexpected campaign inventory')
     families, cases = observations(root, output)
@@ -189,6 +211,7 @@ def run(root, output, arguments):
     for key in ('build', 'example', 'audit', 'reference', 'probe'):
         observe(root, output, key, payload if key == 'probe' else None)
     compare(rows, [loads(line) for line in (output / 'probe.stdout').read_bytes().splitlines()])
+    _run_protocol_controls(root, output)
     preservation.run(root, output / 'preservation')
     mutations.run(root, output / 'mutations')
     families, cases = observations(root, output)

@@ -212,7 +212,106 @@ def cases():
             rows.append(('transparent-index', component))
     for n in (0,1,255,256,65535,65536):
         rows.append(('index', {'id':'index-%s'%n, 'op':'index', 'index':n}))
+
+    seeds = {q['id']: q for family, q in rows if family in ('index', 'transparent-index')}
+    for name in ('index-65535', 'legacy-context-65535', 'pq-context-65535'):
+        for fault in ('transport', 'width', 'swap', 'omit', 'extra', 'signing'):
+            rows.append(('component-fault', dict(seeds[name], id=name+'-'+fault, route='staged', fault=fault)))
+    # Neither a staged route nor even a route field is needed by these branches.
+    rows.append(('component-fault', dict(seeds['index-65536'], id='index-overflow-fault', fault='width')))
+    rows.append(('component-fault', dict(seeds['pq-context-missing'], id='pq-missing-fault', fault='swap')))
+
+    def wire(name, seed='mixed-pure', **changes):
+        rows.append(('coin-wire', dict(original[seed], id=name, **changes)))
+
+    def changed_coin(source, kind, key, value):
+        coins = deepcopy(source['coins'])
+        coins[kind][0][key] = value
+        return coins
+
+    for name, kind, key, value in (
+            ('script-uppercase', 'legacy', 'script', 'AB'),
+            ('script-whitespace', 'legacy', 'script', '51 52'),
+            ('commitment-uppercase', 'pq', 'commitment', 'AB'*32),
+            ('script-lowercase', 'legacy', 'script', 'ab'),
+            ('script-contiguous', 'legacy', 'script', '5152'),
+            ('script-empty', 'legacy', 'script', ''),
+            ('commitment-lowercase', 'pq', 'commitment', 'ab'*32)):
+        wire(name, coins=changed_coin(original['mixed-pure'], kind, key, value))
+    for name, kind, key, value in (
+            ('script-odd', 'legacy', 'script', 'abc'),
+            ('script-invalid', 'legacy', 'script', 'gg'),
+            ('script-nontext', 'legacy', 'script', 51),
+            ('hash-short', 'legacy', 'hash', 'ab'*31),
+            ('hash-uppercase', 'pq', 'hash', pq_coins[0]['hash'].upper()),
+            ('commitment-long', 'pq', 'commitment', 'ab'*33),
+            ('commitment-space', 'pq', 'commitment', 'ab '*32),
+            ('commitment-null', 'pq', 'commitment', None),
+            ('index-negative', 'legacy', 'index', -1),
+            ('index-uint32-overflow', 'pq', 'index', 1 << 32),
+            ('index-decimal', 'legacy', 'index', 99.0),
+            ('format-boolean', 'pq', 'format', False),
+            ('format-overflow', 'pq', 'format', 256),
+            ('scheme-negative', 'pq', 'scheme', -1),
+            ('scheme-decimal', 'pq', 'scheme', 1.0),
+            ('value-boolean', 'legacy', 'value', True),
+            ('value-decimal', 'pq', 'value', 9.0),
+            ('value-string', 'legacy', 'value', '-2')):
+        source = kind + '-all'
+        wire(name, source, coins=changed_coin(original[source], kind, key, value))
+    wire('occurrence-decimal', 'legacy-all', coins=ctx(legacy_coins, occurrence=23.0))
+    wire('coins-null', 'legacy-all', coins=None)
+    wire('coins-missing-list', 'legacy-all', coins={'occurrence': 23, 'legacy': legacy_coins})
+    wire('coins-not-array', 'legacy-all', coins=dict(ctx(legacy_coins), pq={}))
+    wire('roots-ignore-coins', 'empty-roots', coins=wrong_width)
+    roots = dict(original['empty-roots'], id='roots-without-coins')
+    del roots['coins']
+    rows.append(('coin-wire', roots))
+
+    # Vary just the competing phase. A converted but unassociated or out-of-
+    # range coin cannot mask a source or branch error. A wire failure can.
+    unknown_source = {k: original['unknown-effect'][k] for k in ('source', 'limit')}
+    wire('pq-width-budget', 'wrong-pq-width', budget=0)
+    wire('pq-width-branch', 'wrong-pq-width', branch=1)
+    wire('pq-width-unsupported', 'wrong-pq-width', **unknown_source)
+    wire('one-width-budget', 'site-0-pq-1', coins=wrong_width, budget=0)
+    wire('demand-width-branch', 'demand-good', coins=wrong_width, branch=1)
+    wire('valid-coins-unsupported', **unknown_source)
+    wire('valid-coins-envelope', 'legacy-all', limit=len(legacy_raw)+1)
+    wire('int64-budget', 'spent-int64-overflow', budget=0)
+    wire('int64-branch', 'spent-int64-underflow', branch=1)
+    wire('association-unsupported', 'reordered-coins', **unknown_source)
+    wire('association-branch', 'wrong-occurrence', branch=1)
+    wire('hash-uppercase-branch', 'pq-all', branch=1,
+         coins=changed_coin(original['pq-all'], 'pq', 'hash', pq_coins[0]['hash'].upper()))
+    wire('uint32-max-branch', 'pq-all', branch=1,
+         coins=changed_coin(original['pq-all'], 'pq', 'index', (1 << 32)-1))
+    wire('uint32-overflow-branch', 'pq-all', branch=1,
+         coins=changed_coin(original['pq-all'], 'pq', 'index', 1 << 32))
+    wire('wire-before-provider', 'wrong-pq-width', route='staged', fault='transport')
+    component = seeds['legacy-context-65535']
+    bad = changed_coin(component, 'legacy', 'script', 'AB')
+    for label, changes in (('coins', {}), ('budget', {'budget': 0}), ('branch', {'branch': 1}),
+                           ('unsupported', unknown_source)):
+        rows.append(('coin-wire', dict(component, id='component-wire-'+label, coins=bad, **changes)))
     return rows
+
+
+def protocol_cases():
+    """Each input terminates its own process. None is a digest observation."""
+    raw = outer.encode({'header': sh.HEADER, 'deltas': [], 'effects': [], 'auths': []})
+    sign = {'op': 'all', 'route': 'pure', 'fault': None, 'source': raw.hex(),
+            'start': 0, 'limit': len(raw), 'job': 17, 'occurrence': 23, 'budget': 200000, 'branch': None}
+    empty = {'occurrence': 23, 'legacy': [], 'pq': []}
+    return [
+        ({'id': 'boolean-index', 'op': 'index', 'index': False}, 'Natural number expected'),
+        (dict(sign, id='missing-coins'), 'property not found: coins'),
+        (dict(sign, id='uppercase-source', source='AB', coins=None), 'expected lowercase hex'),
+        (dict(sign, id='invalid-operation', op='other', coins=empty), 'unknown operation'),
+        (dict(sign, id='invalid-challenge', fault='transport', coins=empty), 'invalid reply challenge'),
+        (dict(sign, id='odd-signature', op='demand', coins=empty, signature='a',
+              site={'kind': 'legacy', 'type': 0, 'variant': 0, 'index': 0}), 'odd hex length'),
+    ]
 
 
 def le32(n):

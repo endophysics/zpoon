@@ -1,7 +1,8 @@
 {
   "authority": "ZIP 248 fe4349d6a619e05226c261a9b2517c86a5fe18bf",
   "fixture_generator": "tools/v7_digest_cases.py; deterministic pattern v7_shielded_cases.data; seed 41",
-  "canonical_case_json_sha256": "7a4bc71e4eab54a80cfdb925157d995d4d779625ed7805a0627c394c81312f75",
+  "canonical_case_json_sha256": "733df5ee93c25738bba24b679722fdbe3db1f5c6f4ec8c2c33fbadc8bf6e6c86",
+  "canonical_protocol_json_sha256": "79706ddeef1f9f5d51c2a4cdd484040d55855493ffb836b812c949b35f0e4353",
   "empty_pq_spent_zip_literal": "a75ca9c4c29a38765ce37eeae16602daa650c1b1e89c2b08373602761da37aa9",
   "empty_roots": {
     "txid": "61316202dbab9af84c28616ccf2478d15b1f9c6f5c68569ee4e3bc232df658c7",

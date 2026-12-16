@@ -65,6 +65,17 @@ def controls(archive, descriptor, descriptor_pin, vendor):
                 manifest['files'][name] = review.content(path)
             return mutate
 
+        def repair(directory, manifest, receipt, name=None):
+            if name is not None:
+                identity = review.content(directory / 'gate' / name)
+                manifest['files']['gate/' + name] = identity
+                entry, = [a for a in receipt['artifacts'] if a['path'] == name]
+                entry.update(identity)
+            receipt_path = directory / 'gate/receipt.json'
+            receipt_path.write_bytes(review.encoded(receipt))
+            manifest['files']['gate/receipt.json'] = review.content(receipt_path)
+            manifest['qualification']['receiptSha256'] = transport.digest(receipt_path)
+
         def false_index(directory, manifest):
             name = 'mutations/metadata/results.json'
             path = directory / 'gate' / name
@@ -73,17 +84,31 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             assert type(index) is int and index == 0
             rows[0]['signatures'][0]['index'] = False
             path.write_bytes(review.encoded(rows))
-            identity = review.content(path)
-            manifest['files']['gate/' + name] = identity
-            receipt_path = directory / 'gate/receipt.json'
-            receipt = review.load(receipt_path)
-            entry, = [a for a in receipt['artifacts'] if a['path'] == name]
-            entry.update(identity)
-            receipt_path.write_bytes(review.encoded(receipt))
-            manifest['files']['gate/receipt.json'] = review.content(receipt_path)
-            manifest['qualification']['receiptSha256'] = transport.digest(receipt_path)
+            repair(directory, manifest, review.load(directory / 'gate/receipt.json'), name)
+
+        def false_credit(directory, manifest):
+            receipt = review.load(directory / 'gate/receipt.json')
+            cases = {row['id']: row for row in receipt['cases']}
+            cases['legacy-context-65535-width']['challenge'] = cases['fault-width']['challenge']
+            repair(directory, manifest, receipt)
+
+        def wrong_phase(directory, manifest):
+            receipt = review.load(directory / 'gate/receipt.json')
+            path = directory / 'gate/probe.stdout'
+            lines = path.read_bytes().splitlines(keepends=True)
+            index, = [i for i, line in enumerate(lines) if json.loads(line)['id'] == 'pq-width-budget']
+            result = json.loads(lines[index])
+            assert result['error'] == 'coins'
+            result['error'] = 'budget'
+            lines[index] = (json.dumps(result, sort_keys=True, separators=(',', ':')) + '\n').encode()
+            path.write_bytes(b''.join(lines))
+            case, = [c for c in receipt['cases'] if c['id'] == result['id']]
+            case['outcome'] = result['error']
+            repair(directory, manifest, receipt, 'probe.stdout')
 
         reseal('boolean-index', false_index, 'metadata: unrelated response field changed')
+        reseal('fictitious-rejection', false_credit, 'digest receipt differs')
+        reseal('coin-error-order', wrong_phase, 'pq-width-budget: different digest observation')
         reseal('omitted-mutation', omit(nested[0]))
         reseal('omitted-source', omit('source/lean/lake-manifest.json'))
         reseal('changed-source', alter('source/' + review.ZIP))
@@ -106,7 +131,8 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         wrong = copy.deepcopy(selected)
         wrong['archive']['sha256'] = '0' * 64
         rejected('wrong archive', lambda: review.verify(archive, wrong, vendor))
-    return {'status': 'passed', 'controls': ['boolean-index', 'omitted-mutation', 'omitted-source', 'changed-source',
+    return {'status': 'passed', 'controls': ['boolean-index', 'fictitious-rejection', 'coin-error-order',
+                                             'omitted-mutation', 'omitted-source', 'changed-source',
             'changed-probe', 'changed-contract', 'omitted-reader', 'wrong-zebra', 'wrong-revision',
             'wrong-source', 'wrong-contract', 'wrong-archive']}
 

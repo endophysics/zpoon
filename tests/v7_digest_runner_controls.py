@@ -87,6 +87,32 @@ def controls(original):
                 ('legacy-context-65535', 'pq-context-65535'), ('pq-context-65535', 'legacy-context-65535'),
                 ('legacy-context-65536', 'legacy-context-missing'), ('pq-context-65536', 'pq-context-missing')):
             substitute(name, lambda row: row['id'] == name, replacement)
+        # Keep every original request and case ID. Substitute the old
+        # predictions or the failure of a different phase, not just a count.
+        for name, replacement in (
+                ('index-65535-transport', 'fault-transport'), ('legacy-context-65535-width', 'fault-width'),
+                ('pq-context-65535-omit', 'fault-omit'), ('pq-context-65535-swap', 'fault-swap'),
+                ('script-uppercase', 'script-lowercase'), ('script-whitespace', 'script-contiguous'),
+                ('commitment-uppercase', 'commitment-lowercase'), ('script-empty', 'script-invalid'),
+                ('pq-width-budget', 'budget-only'), ('pq-width-branch', 'wrong-branch'),
+                ('pq-width-unsupported', 'unknown-effect'), ('wire-before-provider', 'fault-transport'),
+                ('component-wire-branch', 'component-wire-coins'), ('component-wire-budget', 'component-wire-coins'),
+                ('component-wire-unsupported', 'component-wire-coins'), ('int64-budget', 'spent-int64-overflow'),
+                ('association-branch', 'wrong-occurrence'), ('roots-ignore-coins', 'wrong-pq-width')):
+            substitute(name, lambda row: row['id'] == name, replacement)
+        for name in ('index-65535-extra', 'pq-context-65535-signing', 'script-whitespace', 'pq-width-budget'):
+            reject('omit-'+name, 'probe.stdout', b''.join(gate.encoded(row) for row in rows if row['id'] != name),
+                   'incomplete digest response sequence')
+        protocol = gate.load(original / 'protocol-errors.json')
+        reject('omitted-protocol-error', 'protocol-errors.json', gate.encoded(protocol[1:]),
+               'wrong input protocol failure')
+        protocol[0]['exit'] = True
+        reject('boolean-protocol-exit', 'protocol-errors.json', gate.encoded(protocol),
+               'wrong input protocol failure')
+        protocol[0]['exit'] = 1
+        protocol[0]['stderr'] = protocol[1]['stderr']
+        reject('unrelated-protocol-error', 'protocol-errors.json', gate.encoded(protocol),
+               'wrong input protocol failure')
         for kind in ('legacy', 'pq'):
             name = kind + '-context-unassociated'
             substitute(name, lambda row: row['id'] == name, kind + '-context-65535')
@@ -140,6 +166,17 @@ def controls(original):
         assert case['challenge']['cardinality'] == 0
         case['challenge']['cardinality'] = False
         reject_receipt('boolean-batch-size', cases)
+        for name, fault in (('index-65535-transport', 'fault-transport'),
+                            ('legacy-context-65535-signing', 'fault-signing'),
+                            ('pq-context-65535-extra', 'fault-extra')):
+            cases = deepcopy(receipt['cases'])
+            by_id = {c['id']: c for c in cases}
+            component = by_id[name]
+            assert component['challenge']['batch'] is None and component['challenge']['cardinality'] is None
+            component['challenge']['classification'] = 'rejected'
+            reject_receipt('false-credit-'+name, cases)
+            component['challenge'] = by_id[fault]['challenge']
+            reject_receipt('invented-batch-'+name, cases)
     return results
 
 

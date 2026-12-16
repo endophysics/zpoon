@@ -1135,6 +1135,29 @@ Amounts must fit signed LE64, not necessarily the consensus money range.
 `demand` additionally checks the suffix of a supplied nonempty legacy
 signature (`01`); it neither discovers VM trials nor commits that suffix.
 
+The JSON probe distinguishes **wire conversion** from **coin association**.
+Its qualification inputs use integer tokens for integers, not Booleans,
+strings or decimal fractions such as `9.0`. Coin occurrence is a natural,
+outpoint index a uint32, and PQ format and scheme are bytes. Hashes and PQ
+commitments are exactly 32 bytes. Hex is lowercase, even-length and contains
+no whitespace; the empty legacy script is valid. Both coin lists must be
+arrays. After conversion, ordered outpoints, occurrence and signed LE64
+range are checked against the decoded transaction and query.
+
+- `all`, `one` and `demand` convert supplied coins before evaluating the
+  query. A malformed coin returns `coins` even with insufficient budget,
+  an unsupported bundle or a wrong branch. A well-formed but unassociated
+  coin or an out-of-range integer fails **after** source and branch checks.
+- `transparent-index` decodes the source and checks the branch **before**
+  conversion. `roots` ignores coins entirely, including an absent field.
+- On a signing request a present but malformed `coins` argument gives a
+  typed `coins` error. A missing argument, malformed top-level source hex,
+  malformed demand signature hex or unknown operation with valid arguments
+  aborts the input batch instead. The gate runs protocol controls in
+  separate processes and checks exact input, exit status, empty stdout and
+  diagnostic in `protocol-errors.json`. These are not digest observations
+  or provider `transport` refusals.
+
 The public source decoder checks the remaining length against the budget
 **before** checking the envelope. For a 19-byte source with start 0 and
 limit 20, budget 0 gives `budget`; adequate capacity gives `envelope`.
@@ -1149,7 +1172,11 @@ the requested kind. Like `construct` on a single signing site, it uses
 entries, local index 65,535 ends in `ff ff` and 65,536 returns `overflow`;
 with one fewer entry the latter returns `site`. Widening either guard
 exposes `00 00` truncation. These synthetic arrays test representation,
-not transaction validity. The component does not hash a signing plan.
+not transaction validity. Both `index` and `transparent-index` return
+before the probe reads `route` or `fault`. Neither constructs a hash plan
+or invokes a provider. Their challenges preserve the ordinary response and
+record `not-applied` with **null batch and cardinality**, not a checked
+rejection or an empty signing batch.
 
 `construct_iff` relates the exact bounded cursor, selection, supplied coins
 and capacity to the independent message trees and actual results.

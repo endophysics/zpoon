@@ -5,6 +5,7 @@ message construction, personalization, selection and BLAKE2b are local here.
 The ZIP source pin is fe4349d6a619e05226c261a9b2517c86a5fe18bf.
 """
 import hashlib
+import re
 
 import v7_reference as outer
 import v7_transparent_reference as transparent
@@ -37,6 +38,87 @@ def record(x):
     return CS(len(info)) + info + field(x['signature'])
 
 
+class ProtocolError(ValueError):
+    """The probe would terminate the input batch, not emit a digest error."""
+
+
+def _get(obj, name):
+    if not isinstance(obj, dict):
+        raise ProtocolError('object expected')
+    if name not in obj:
+        raise ProtocolError('property not found: ' + name)
+    return obj[name]
+
+
+def _text(obj, name):
+    value = _get(obj, name)
+    if not isinstance(value, str):
+        raise ProtocolError('String expected')
+    return value
+
+
+def _hex(obj, name, width=None):
+    text = _text(obj, name)
+    size = len(text) if text.isascii() else len(text.encode('utf-8'))
+    if size % 2:
+        raise ProtocolError('odd hex length')
+    if not re.fullmatch('[0-9a-f]*', text):
+        raise ProtocolError('expected lowercase hex')
+    if width is not None and len(text) != 2 * width:
+        raise ProtocolError(f'expected {width} wire bytes')
+    return bytes.fromhex(text)
+
+
+def _nat(obj, name, *, optional=False):
+    value = _get(obj, name)
+    if optional and value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise ProtocolError('Natural number expected')
+    return value
+
+
+def _coin(row, kind):
+    value = _get(row, 'value')
+    if type(value) is not int:
+        raise ProtocolError('Integer expected')
+    index = _nat(row, 'index')
+    if index >= 1 << 32:
+        raise ProtocolError('outpoint index exceeds uint32')
+    coin = {'value': value, 'index': index, 'hash': _hex(row, 'hash', 32)}
+    if kind == 'legacy':
+        coin['script'] = _hex(row, 'script')
+    else:
+        for name in ('format', 'scheme'):
+            coin[name] = _nat(row, name)
+            if coin[name] >= 256:
+                raise ProtocolError('expected byte')
+        coin['commitment'] = _hex(row, 'commitment', 32)
+    return coin
+
+
+def _coins(request):
+    # Fetching the argument is part of the outer protocol. Only conversion
+    # *inside* the coin reader maps failure to the typed signing error.
+    supplied = _get(request, 'coins')
+    coins = {}
+    try:
+        for kind in ('legacy', 'pq'):
+            rows = _get(supplied, kind)
+            if not isinstance(rows, list):
+                raise ProtocolError('array expected')
+            coins[kind] = [_coin(row, kind) for row in rows]
+        coins['occurrence'] = _nat(supplied, 'occurrence')
+    except ProtocolError:
+        return None
+    return coins
+
+
+_COMPONENTS = ('index', 'transparent-index')
+_FINAL = ('swap', 'omit', 'extra', 'signing')
+_FAULTS = _FINAL + ('width', 'job', 'occurrence', 'role', 'version', 'input', 'person', 'transport')
+
+
 def expected(request):
     return expectation(request)[0]
 
@@ -47,9 +129,12 @@ def expectation(request):
     fault = request.get('fault')
     if fault is None:
         return ordinary, None
-    if request['route'] != 'staged':
-        raise ValueError('only the staged exchange accepts challenges')
-    final = fault in ('swap', 'omit', 'extra', 'signing')
+    # Both component operations return before provider dispatch, even if
+    # the caller supplied a route and a fault. Neither has a target batch.
+    if request['op'] in _COMPONENTS:
+        return ordinary, {'fault': fault, 'batch': None, 'cardinality': None,
+                          'classification': 'not-applied'}
+    final = fault in _FINAL
     challenge = {'fault': fault, 'batch': 'signatures' if final else 'header',
                  'cardinality': None, 'classification': 'not-applied'}
     # Preflight failures precede every exchange. Roots have no final signing
@@ -72,21 +157,60 @@ def expectation(request):
 
 
 def _ordinary(request):
-    ident = request['id']
+    ident = _text(request, 'id')
+    op = _text(request, 'op')
+
     def error(kind, key=None):
         result = {'id': ident, 'status': 'error', 'error': kind}
         if key is not None:
             result['key'] = {'type': key[0], 'variant': key[1]}
         return result
-    if request['op'] == 'index':
-        n = request['index']
+
+    if op == 'index':
+        n = _nat(request, 'index')
         return error('overflow') if n >= 65536 else {'id': ident, 'status': 'ok', 'encoding': le(n, 2).hex()}
 
-    raw = bytes.fromhex(request['source'])
-    start, limit, budget = request['start'], request['limit'], request['budget']
+    component = op == 'transparent-index'
+    if component:
+        if _text(request, 'kind') not in ('legacy', 'pq'):
+            raise ProtocolError('unknown transparent kind')
+        _nat(request, 'index')
+        if _nat(request, 'count') > 65537:
+            raise ProtocolError('component count exceeds observation limit')
+    else:
+        route = _text(request, 'route')
+        fault = _get(request, 'fault')
+        if fault is not None and (route != 'staged' or fault not in _FAULTS):
+            raise ProtocolError('invalid reply challenge')
+
+    raw = _hex(request, 'source')
+    start, limit = _nat(request, 'start'), _nat(request, 'limit')
+    _nat(request, 'job')
+    occurrence = _nat(request, 'occurrence')
+    if not component and op != 'roots':
+        coins = _coins(request)
+        if coins is None:
+            return error('coins')
+        if op in ('one', 'demand'):
+            target = _get(request, 'site')
+            if _text(target, 'kind') not in ('legacy', 'pq', 'spend', 'action', 'binding'):
+                raise ProtocolError('unknown signing-site kind')
+            _nat(target, 'type')
+            _nat(target, 'variant')
+            _nat(target, 'index', optional=True)
+            if op == 'demand':
+                signature = _hex(request, 'signature')
+        elif op != 'all':
+            raise ProtocolError('unknown operation')
+    budget = _nat(request, 'budget')
+    if not component:
+        epoch = _nat(request, 'branch', optional=True)
+        if route not in ('pure', 'staged', 'concrete'):
+            raise ProtocolError('unknown provider route')
+
     if limit - start > budget:
         return error('budget')
-    if start < 0 or limit < start or limit > len(raw):
+    if limit < start or limit > len(raw):
         return error('envelope')
     budgets = {'perMap': str(budget), 'entries': str(budget), 'payload': str(budget),
                'totalPayload': str(budget), 'items': str(budget)}
@@ -128,8 +252,14 @@ def _ordinary(request):
             except transparent.Failure:
                 return error('payload')
     branch = int(value['header'][2])
-    if request['branch'] is not None and (request['branch'] == 0 or request['branch'] != branch):
+    if component:
+        epoch = _nat(request, 'branch', optional=True)
+    if epoch is not None and (epoch == 0 or epoch != branch):
         return error('branch')
+    if component:
+        coins = _coins(request)
+        if coins is None:
+            return error('coins')
 
     sites = []
     def add(typ, kind, index, info):
@@ -143,37 +273,34 @@ def _ordinary(request):
         add(typ, 'binding', None, field(pool['binding']['info']))
 
     selected, contexts = [], []
-    coins = request['coins']
-    if request['op'] != 'roots':
+    if op != 'roots':
+        # Association and representability are semantic checks, after decode
+        # and epoch agreement even for an already converted signing argument.
         ins = tr['inputs'] if tr else []
         pins = tr['pqInputs'] if tr else []
-        if coins is None or coins['occurrence'] != request['occurrence'] or len(coins['legacy']) != len(ins) or len(coins['pq']) != len(pins):
+        if coins['occurrence'] != occurrence or len(coins['legacy']) != len(ins) or len(coins['pq']) != len(pins):
             return error('coins')
         for xs, ys in ((ins, coins['legacy']), (pins, coins['pq'])):
             for x, y in zip(xs, ys):
-                if x['hash'][2] != y['hash'] or int(x['prevoutIndex'][0]) != y['index']:
+                if field(x['hash']) != y['hash'] or int(x['prevoutIndex'][0]) != y['index']:
                     return error('coins')
                 if not -(1 << 63) <= y['value'] < (1 << 63):
                     return error('coins')
-                if xs is pins and (not 0 <= y['format'] < 256 or not 0 <= y['scheme'] < 256 or len(bytes.fromhex(y['commitment'])) != 32):
-                    return error('coins')
-        if request['op'] == 'all':
+        if op == 'all':
             selected = sites
-        elif request['op'] == 'transparent-index':
+        elif component:
             kind, index = request['kind'], request['index']
             first = next((s for s in sites if s['kind'] == kind and s['index'] == 0), None)
             if first is None or index >= request['count']:
                 return error('site')
             selected = [dict(first, index=index)]
         else:
-            q = request['site']
-            selected = [x for x in sites if all(x[k] == q[k] for k in ('type', 'variant', 'kind', 'index'))] if q else []
+            selected = [x for x in sites if all(x[k] == target[k] for k in ('type', 'variant', 'kind', 'index'))]
             if not selected:
                 return error('site')
-            if request['op'] == 'demand':
+            if op == 'demand':
                 if selected[0]['kind'] != 'legacy':
                     return error('site')
-                signature = bytes.fromhex(request['signature'])
                 if signature and signature[-1] != 1:
                     return error('suffix')
         for site in selected:
@@ -183,21 +310,21 @@ def _ordinary(request):
             kind = site['kind']
             if kind in ('legacy', 'pq'):
                 # The compact component repeats the first associated pair.
-                source_index = 0 if request['op'] == 'transparent-index' else i
+                source_index = 0 if component else i
                 x = (ins if kind == 'legacy' else pins)[source_index]
                 c = coins[kind][source_index]
                 prev = field(x['hash']) + field(x['prevoutIndex'][1])
                 seq = field(x['sequence'][1])
                 if kind == 'legacy':
-                    script = bytes.fromhex(c['script'])
+                    script = c['script']
                     context = prev + signed(c['value']) + CS(len(script)) + script + seq + le(i, 2)
                 else:
                     context = (b'ZTxPqSigContext_' + prev + signed(c['value']) + bytes([c['format'], c['scheme']]) +
-                               bytes.fromhex(c['commitment']) + seq + le(i, 2))
+                               c['commitment'] + seq + le(i, 2))
             else:
                 context = b'' if i is None else le(i, 2)
             contexts.append(context)
-        if request['op'] == 'transparent-index':
+        if component:
             return {'id': ident, 'status': 'ok', 'kind': kind, 'index': index,
                     'context': contexts[0].hex()}
 
@@ -234,13 +361,13 @@ def _ordinary(request):
                 sp = digest('spendCompact', 'ZTxIdSSpendCHash', b''.join(fs(x)[1] for x in spends))
                 sp += digest('spendNoncompact', 'ZTxIdSSpendNH_v6', b''.join(fs(x)[0] + fs(x)[2] for x in spends))
             sp = digest('spends', 'ZTxIdSSpendsHash', sp)
-            op = b''
+            output_message = b''
             if outputs:
-                op = digest('outputCompact', 'ZTxIdSOutC__Hash', b''.join(fs(x)[1] + fs(x)[2] + fs(x)[3][:52] for x in outputs))
-                op += digest('outputMemos', 'ZTxIdSOutM__Hash', b''.join(fs(x)[3][52:564] for x in outputs))
-                op += digest('outputNoncompact', 'ZTxIdSOutN__Hash', b''.join(fs(x)[0] + fs(x)[3][564:] + fs(x)[4] for x in outputs))
-            op = digest('saplingOutputs', 'ZTxIdSOutputHash', op)
-            effects[typ] = digest('sapling', 'ZTxIdSaplingH_v7', sp + op)
+                output_message = digest('outputCompact', 'ZTxIdSOutC__Hash', b''.join(fs(x)[1] + fs(x)[2] + fs(x)[3][:52] for x in outputs))
+                output_message += digest('outputMemos', 'ZTxIdSOutM__Hash', b''.join(fs(x)[3][52:564] for x in outputs))
+                output_message += digest('outputNoncompact', 'ZTxIdSOutN__Hash', b''.join(fs(x)[0] + fs(x)[3][564:] + fs(x)[4] for x in outputs))
+            output_digest = digest('saplingOutputs', 'ZTxIdSOutputHash', output_message)
+            effects[typ] = digest('sapling', 'ZTxIdSaplingH_v7', sp + output_digest)
         else:
             rows = [[field(x) for x in row[1]] for row in pool['actions']]
             prefix = 'orchard' if typ == 3 else 'ironwood'
@@ -271,10 +398,10 @@ def _ordinary(request):
     amap = digest('auths', 'ZTxAuthBnd__Hash', b''.join(CS(int(t))+CS(int(v))+auths[int(t)] for t,v,_ in value['auths']))
     auth = digest('auth', b'ZTxAuthHash_'+le(branch,4), amap)
     signatures = []
-    if request['op'] != 'roots':
+    if op != 'roots':
         amounts = digest('amounts', 'ZTxTrAmountsHash', b''.join(signed(x['value']) for x in coins['legacy']))
-        scripts = digest('scripts', 'ZTxTrScriptsHash', b''.join(CS(len(bytes.fromhex(x['script'])))+bytes.fromhex(x['script']) for x in coins['legacy']))
-        pqspent = digest('pqSpent', 'ZTxPqSpentOutHsh', b''.join(signed(x['value'])+bytes([x['format'], x['scheme']])+bytes.fromhex(x['commitment']) for x in coins['pq']))
+        scripts = digest('scripts', 'ZTxTrScriptsHash', b''.join(CS(len(x['script']))+x['script'] for x in coins['legacy']))
+        pqspent = digest('pqSpent', 'ZTxPqSpentOutHsh', b''.join(signed(x['value'])+bytes([x['format'], x['scheme']])+x['commitment'] for x in coins['pq']))
         kinds = {'legacy': 0, 'pq': 1, 'spend': 2, 'action': 3, 'binding': 4}
         for site, context in zip(selected, contexts):
             sn = (site['type']*5+kinds[site['kind']])*65537 + (0 if site['index'] is None else 1+site['index'])

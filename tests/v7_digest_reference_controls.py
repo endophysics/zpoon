@@ -17,10 +17,30 @@ def run():
     rows = cases.cases()
     packed = json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()
     assert hashlib.sha256(packed).hexdigest() == frozen['canonical_case_json_sha256']
+    protocol = cases.protocol_cases()
+    packed = json.dumps(protocol, sort_keys=True, separators=(',', ':')).encode()
+    assert hashlib.sha256(packed).hexdigest() == frozen['canonical_protocol_json_sha256']
+    for request, diagnostic in protocol:
+        try:
+            ref.expectation(request)
+        except ref.ProtocolError as exc:
+            assert str(exc) == diagnostic, (request['id'], exc)
+        else:
+            raise AssertionError(request['id'] + ': protocol failure treated as a digest observation')
     requests = {q['id']: q for _, q in rows}
     assert len(requests) == len(rows)
     predictions = {name: ref.expectation(q) for name, q in requests.items()}
     results = {name: response for name, (response, _) in predictions.items()}
+    for source in ('index-65535', 'legacy-context-65535', 'pq-context-65535'):
+        assert predictions[source][1] is None
+        for fault in ('transport', 'width', 'swap', 'omit', 'extra', 'signing'):
+            name = source + '-' + fault
+            assert requests[name] == dict(requests[source], route='staged', fault=fault, id=name)
+            assert predictions[name] == (dict(results[source], id=name), {
+                'fault': fault, 'batch': None, 'cardinality': None, 'classification': 'not-applied'})
+    for name, source in [('index-overflow-fault', 'index-65536'), ('pq-missing-fault', 'pq-context-missing')]:
+        assert predictions[name] == (dict(results[source], id=name), {
+            'fault': requests[name]['fault'], 'batch': None, 'cardinality': None, 'classification': 'not-applied'})
     for label, source, count in [('roots', 'empty-roots', None), ('zero', 'coinbase-plain-all', 0),
                                  ('one', 'site-2-binding-binding', 1),
                                  ('', 'mixed-all', len(results['mixed-all']['signatures']))]:
@@ -66,6 +86,36 @@ def run():
         return bytes.fromhex(trace(name, role)['input'])
     def digest(name, role):
         return bytes.fromhex(trace(name, role)['digest'])
+    for name in ('script-uppercase', 'script-whitespace', 'commitment-uppercase', 'script-odd',
+                 'script-invalid', 'script-nontext', 'hash-short', 'hash-uppercase', 'commitment-long',
+                 'commitment-space', 'commitment-null', 'index-negative', 'index-uint32-overflow',
+                 'index-decimal', 'format-boolean', 'format-overflow', 'scheme-negative', 'scheme-decimal',
+                 'value-boolean', 'value-decimal', 'value-string', 'occurrence-decimal', 'coins-null',
+                 'coins-missing-list', 'coins-not-array', 'pq-width-budget', 'pq-width-branch',
+                 'pq-width-unsupported', 'one-width-budget', 'demand-width-branch', 'hash-uppercase-branch',
+                 'uint32-overflow-branch', 'component-wire-coins', 'wire-before-provider'):
+        assert results[name] == {'id': name, 'status': 'error', 'error': 'coins'}, name
+    assert predictions['wire-before-provider'][1]['classification'] == 'not-applied'
+    for name, source in (
+            ('valid-coins-unsupported', 'unknown-effect'), ('valid-coins-envelope', 'bounds-only'),
+            ('association-unsupported', 'unknown-effect'), ('association-branch', 'wrong-branch'),
+            ('int64-budget', 'budget-only'), ('int64-branch', 'wrong-branch'),
+            ('uint32-max-branch', 'wrong-branch'), ('component-wire-branch', 'wrong-branch'),
+            ('component-wire-budget', 'budget-only'), ('component-wire-unsupported', 'unknown-effect'),
+            ('roots-ignore-coins', 'empty-roots'), ('roots-without-coins', 'empty-roots'),
+            ('commitment-lowercase', 'changed-pq-commitment')):
+        assert results[name] == dict(results[source], id=name), name
+    for name, script in [('script-lowercase', b'\xab'), ('script-contiguous', b'\x51\x52'), ('script-empty', b'')]:
+        sized = bytes([len(script)]) + script
+        assert message(name, 'scripts') == sized + b'\x01\x51'
+        context = bytes.fromhex(results[name]['signatures'][0]['context'])
+        assert context[36+8:-6] == sized
+        assert results[name]['txid'] == results['mixed-pure']['txid']
+        assert results[name]['auth'] == results['mixed-pure']['auth']
+        assert digest(name, 'scripts') != digest('mixed-pure', 'scripts')
+    assert message('commitment-lowercase', 'pqSpent')[10:42] == b'\xab'*32
+    assert bytes.fromhex(results['commitment-lowercase']['signatures'][2]['context'])[-38:-6] == b'\xab'*32
+
     # The empty transaction consists of four original header words and three
     # independently personalized, empty map messages. No map count is hashed.
     raw = bytes.fromhex(requests['empty-roots']['source'])

@@ -10,6 +10,9 @@
 - Prove checked success for fallible hash providers. Distinguish unchanged
   challenges from rejected replies, require type-exact mutation evidence,
   and qualify both transparent context bounds.
+- Keep non-hashing index probes out of reply rejection counts. Check
+  supplied-coin wire errors in each operation's actual order and report
+  malformed input batches separately from typed signing failures.
 
 ## Historical Script checks on the experimental branch
 
