@@ -1,5 +1,9 @@
-import Zcash.Block.Framing.Proofs
-import Zcash.Header.Wire.Proofs
+module
+
+public import Zcash.Block.Framing.Proofs
+public import Zcash.Header.Wire.Proofs
+
+@[expose] public section
 
 namespace Zcash.Block.Framing
 

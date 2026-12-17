@@ -1,4 +1,8 @@
-import Zcash.Header.Compact
+module
+
+public import Zcash.Header.Compact
+
+@[expose] public section
 
 namespace Zcash.Header.Compact
 

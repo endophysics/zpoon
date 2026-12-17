@@ -1,8 +1,12 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Transaction.SignatureDigest.V3.Sizes
-import Zcash.Transaction.SignatureDigest.V4.Exec
-import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Transaction.SignatureDigest.V3.Sizes
+public import Zcash.Transaction.SignatureDigest.V4.Exec
+public import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4
 

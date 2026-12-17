@@ -1,7 +1,11 @@
-import Lean
-import Lean.Util.CollectAxioms
-import Zcash.Header.Historical.Exec
-import Tests.HistoricalDifficultyMutationFixtures
+module
+
+public import Lean
+public import Lean.Util.CollectAxioms
+public import Zcash.Header.Historical.Exec
+public import Tests.HistoricalDifficultyMutationFixtures
+
+public meta section
 
 open Lean Elab Command Meta
 

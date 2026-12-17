@@ -1,6 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Accounting.Arithmetic
-import Zcash.Pools.Transparent.Spec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Accounting.Arithmetic
+public import Zcash.Pools.Transparent.Spec
+
+@[expose] public section
+
 namespace Zcash.Pools.Transparent
 
 open Zcash.Types
@@ -188,6 +193,7 @@ private def journalTable (entries : List ReadEntry) : Except KernelError UtxoTab
     | some _ => .error .invalidSnapshot) (∅ : UtxoTable)
 
 /-- Runtime journal application keeps explicit absence rows and emits canonical map-key order. -/
+@[no_expose]
 def applyJournalEntries (entries : List ReadEntry) (changes : List Change) :
     Except KernelError (List ReadEntry) := do
   let table ← journalTable entries
@@ -196,6 +202,7 @@ def applyJournalEntries (entries : List ReadEntry) (changes : List Change) :
   | (next, .ok _) => .ok (tableEntries next)
 
 /-- State-returning form of the public entry-list operation, for non-mutation laws. -/
+@[no_expose]
 def attemptJournalEntries (entries : List ReadEntry) (changes : List Change) :
     List ReadEntry × Except KernelError (List ReadEntry) :=
   match journalTable entries with
@@ -208,6 +215,7 @@ def attemptJournalEntries (entries : List ReadEntry) (changes : List Change) :
 /-- Coinbases use the supplied resolved maturity policy.  Mainnet/testnet
 retain the source unshielded-spend restriction; configured Regtest deliberately
 permits it. -/
+@[no_expose]
 def checkCoinbaseSpend (policy : MaturityPolicy) (network : UInt8) (height : UInt32)
     (utxo : Utxo) (hasTransparentOutputs : Bool) : Except KernelError Unit := do
   if supportedSpendNetwork network then
@@ -447,6 +455,7 @@ private def prepareStateCertified (policy : MaturityPolicy) (input : Preparation
 /-- Public preparation executes the single certified kernel path under the
 resolved domain policy; proof fields are erased and introduce no second
 validation pass. -/
+@[no_expose]
 def prepareState (policy : MaturityPolicy) (input : PreparationInput) :
     Except KernelError StatePrepared :=
   (prepareStateCertified policy input).map (fun certificate => certificate.prepared)

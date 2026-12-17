@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Pools.Sprout.Fields
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Pools.Sprout.Fields
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Groth16Wire
 

@@ -1,7 +1,11 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.Identity.PreV5.Proofs
-import Zcash.Validation.Historical.V5ComputedProjectionProofs
-import Zcash.Validation.Historical.V5PrefixExec
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.Identity.PreV5.Proofs
+public import Zcash.Validation.Historical.V5ComputedProjectionProofs
+public import Zcash.Validation.Historical.V5PrefixExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

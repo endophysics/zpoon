@@ -15,6 +15,7 @@ PREPARED = Path("Tests/Zip229Prepared.lean")
 EFFECT = Path("Zcash/Transaction/Digest/V6/Exec.lean")
 EFFECT_SPEC = EFFECT.with_name("Spec.lean")
 EFFECT_PROOFS = EFFECT.with_name("Proofs.lean")
+EFFECT_PROPERTIES = EFFECT.with_name("EffectProperties.lean")
 IDENTITY = Path("Zcash/Transaction/Identity/V6/Exec.lean")
 AUTH = Path("Zcash/Transaction/AuthorizationCommitment/V6/Exec.lean")
 SIGN = Path("Zcash/Transaction/SignatureDigest/V6/Exec.lean")
@@ -27,7 +28,7 @@ USE = PREFIX.with_name("V6SignatureDigestExec.lean")
 PREPARED_STAGED = PREFIX.with_name("V6PreparedSigningStaged.lean")
 USE_SPEC = USE.with_name("V6SignatureDigestSpec.lean")
 USE_PROOFS = USE.with_name("V6SignatureDigestProofs.lean")
-COUPLED = {EFFECT_SPEC, EFFECT, EFFECT_PROOFS, IDENTITY, IDENTITY.with_name("Spec.lean"),
+COUPLED = {EFFECT_SPEC, EFFECT, EFFECT_PROOFS, EFFECT_PROPERTIES, IDENTITY, IDENTITY.with_name("Spec.lean"),
            IDENTITY.with_name("Proofs.lean"), SIGN, SIGN.with_name("Spec.lean"), SIGN.with_name("Proofs.lean")}
 
 MUTATION_INVENTORY = (
@@ -62,9 +63,9 @@ def _swap(old, new):
 
 
 def _coupled_domain(text, occurrences):
-    original = '"ZTxIdIrnActCH_v6"'
+    original = '(Zcash.Transaction.Digest.V5.domain "ZTxIdIrnActCH_v6")'
     require(text.count(original) == occurrences, "ZIP229 coupled domain change has an unreviewed source footprint")
-    return text.replace(original, '"ZTxIdOrcActCHash"')
+    return text.replace(original, '(Zcash.Transaction.Digest.V5.domain "ZTxIdOrcActCHash")')
 
 def _replace_once(text, old, new, name):
     require(text.count(old) == 1, f"{name} has an unreviewed source footprint")
@@ -170,6 +171,7 @@ def experiments():
         EFFECT_SPEC: lambda text: _coupled_domain(text, 1),
         EFFECT: lambda text: _coupled_domain(text, 1),
         EFFECT_PROOFS: lambda text: _coupled_domain(text, 2),
+        EFFECT_PROPERTIES: lambda text: _coupled_domain(text, 2),
     }, COUPLED, WITNESS, ("zip229IronwoodCompactDomain",))
     yield ("zip229-ironwood-signature-ordinal-zero-coupled", "coupled-source-executable", {
         USE_SPEC: _ironwood_signature_ordinal_zero_spec,
@@ -269,7 +271,7 @@ def run(root, output, commands, artifacts):
     lake, compiler = select_tools(lean)
     witnesses = {path: identity(lean / path) for path in (WITNESS, PREPARED)}
     baseline_steps = []
-    targets = ["Tests.Zip229Mutations", "Tests.WireV6Mutations", "Tests.WirePreV5IdentityDomain",
+    targets = ["Tests.Zip229Mutations", "Tests.Zip229ModeApplications", "Tests.WireV6Mutations", "Tests.WirePreV5IdentityDomain",
                "Zcash.Transaction.Identity.V6.Proofs", "Zcash.Transaction.SignatureDigest.V6.Proofs",
                "Zcash.Validation.Historical.V6SignatureDigestProofs",
                "Zcash.Validation.Historical.V6PreparedSigningStaged"]
@@ -290,16 +292,15 @@ def run(root, output, commands, artifacts):
         case = work / identifier
         row, evidence = check_experiment(lean, case, compiler, build, witness, changes, rebuild, assertions,
                                          category, json_build_diagnostics=True)
-        modules = []
-        for relative, step in zip(compilation_order(lean, rebuild), row["commands"][:-1], strict=True):
+        actual_rebuild = {Path(path) for path in row["rebuildModules"]}
+        modules = row["modules"]
+        for relative, step, module in zip(compilation_order(lean, actual_rebuild), row["commands"][:-1], modules,
+                                          strict=True):
             _successful_lean_build(case, step["label"], f"{identifier} {step['label']}")
-            olean = identity((case / "oleans" / relative).with_suffix(".olean"))
-            require(olean["bytes"] > 0, f"{identifier}: missing compiled {relative} artifact")
-            modules.append({"module": str(relative), "source": identity(case / "source" / relative), "olean": olean})
+            require(module["olean"]["bytes"] > 0, f"{identifier}: missing compiled {relative} artifact")
         require(row["commands"][-1]["stderr"]["bytes"] == 0, f"{identifier}: witness stderr contradicts semantic result")
         row.update(executions=1, independentWitnesses=list(assertions), modules=modules)
         artifacts.extend(evidence)
-        artifacts.extend(module[key] for module in modules for key in ("source", "olean"))
         commands.append(row)
         rows.append(row)
     require(len(rows) == len(MUTATION_INVENTORY) + 1 and

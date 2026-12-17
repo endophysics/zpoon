@@ -1,7 +1,15 @@
+module
+import all Tests.HistoricalFundingPhaseFixtures
+import all Zcash.Network.Historical
+
 import Tests.HistoricalFundingQueryPhase
 import Tests.HistoricalFundingLateBlossom
 import Zcash.Accounting.Historical.Proofs
 import Zcash.Upgrades.Historical
+meta import Tests.HistoricalFundingQueryPhase
+meta import Tests.HistoricalFundingLateBlossom
+meta import Zcash.Accounting.Historical.Proofs
+meta import Zcash.Upgrades.Historical
 
 namespace Tests.HistoricalFundingPhase
 

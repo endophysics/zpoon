@@ -1,8 +1,13 @@
-import Zcash.Types
-import Zcash.Encoding.Fields.LittleEndian
-import Zcash.Encoding.Fields.Spec
-import Zcash.Header.Compact
-import Zcash.Primitives.Blake2b256.Spec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Types
+public import Zcash.Encoding.Fields.LittleEndian
+public import Zcash.Encoding.Fields.Spec
+public import Zcash.Header.Compact
+public import Zcash.Primitives.Blake2b256.Spec
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 
@@ -33,7 +38,7 @@ structure Epoch where
 
 /-- ZIP 221 personalizes the BLAKE2b parameter block; it does not prefix the message. -/
 def Epoch.personalization (epoch : Epoch) : Zcash.Primitives.Blake2b256.Personalization :=
-  ⟨appendLE "ZcashHistory".toUTF8 4 epoch.branch.toNat, rfl⟩
+  ⟨appendLE "ZcashHistory".toUTF8 4 epoch.branch.toNat, by rfl⟩
 
 structure PoolSummary where
   firstRoot : Hash32
@@ -150,6 +155,7 @@ private def parentPool? (left right : Option PoolSummary) : Option PoolSummary :
 /-- The digest is supplied by the surrounding source tree relation, which
 binds it to the concatenated complete serializations of both children.
 For same-format children, pool presence is preserved. -/
+@[no_expose]
 def sourceParent (left right : Node) (digest : Hash32) : Node where
   subtreeCommitment := digest
   firstTime := left.firstTime

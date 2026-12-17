@@ -1,6 +1,10 @@
-import Zcash.Transaction.Legacy.Proofs
-import Zcash.Transaction.V1.ValueReadbackProofs
-import Zcash.Transaction.EffectiveV2.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.Legacy.Proofs
+public import Zcash.Transaction.V1.ValueReadbackProofs
+public import Zcash.Transaction.EffectiveV2.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Legacy
 

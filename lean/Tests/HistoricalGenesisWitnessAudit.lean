@@ -1,6 +1,10 @@
-import Lean
-import Lean.Util.CollectAxioms
-import Tests.HistoricalGenesisFixtures
+module
+
+public import Lean
+public import Lean.Util.CollectAxioms
+public import Tests.HistoricalGenesisFixtures
+
+public meta section
 
 open Lean Elab Command Meta
 

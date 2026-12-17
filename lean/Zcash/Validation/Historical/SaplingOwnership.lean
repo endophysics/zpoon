@@ -1,8 +1,12 @@
-import Zcash.Validation.Historical.ActionAuthorizationOwnership
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Validation.Historical.SaplingAuthorizationSpec
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Pools.Sapling.WireV5.ReaderProofs
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationOwnership
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Validation.Historical.SaplingAuthorizationSpec
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Pools.Sapling.WireV5.ReaderProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

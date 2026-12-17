@@ -1,6 +1,10 @@
-import Zcash.Block.Framing.Spec
-import Zcash.Header.Wire.Exec
-import Zcash.Encoding.Fields.CompositionExec
+module
+
+public import Zcash.Block.Framing.Spec
+public import Zcash.Header.Wire.Exec
+public import Zcash.Encoding.Fields.CompositionExec
+
+@[expose] public section
 
 namespace Zcash.Block.Framing
 

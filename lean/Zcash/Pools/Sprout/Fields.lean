@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Encoding.Words.Spec
-import Zcash.Pools.Sprout
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Encoding.Words.Spec
+public import Zcash.Pools.Sprout
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Fields
 
@@ -49,7 +53,7 @@ def sourceAmount (word : UInt64) : Int := Int.ofNat word.toNat
 /-- Native CAmount interpretation of one raw uint64 word. -/
 def nativeCAmount (word : UInt64) : Int := signedI64FromWord word.toNat
 
-private def fieldsWithAmounts (value : Scalars) (vpubOld vpubNew : Int) :
+def fieldsWithAmounts (value : Scalars) (vpubOld vpubNew : Int) :
     Zcash.Pools.Sprout.JoinSplit :=
   { vpubOld, vpubNew, anchor := value.anchor, nullifiers := value.nullifiers
     commitments := value.commitments }

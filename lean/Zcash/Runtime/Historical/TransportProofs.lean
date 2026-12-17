@@ -1,5 +1,10 @@
-import Zcash.Chain.Historical
-import Zcash.Runtime.Historical.Protocol
+module
+import all Zcash.Runtime.Historical.Protocol
+
+public import Zcash.Chain.Historical
+public import Zcash.Runtime.Historical.Protocol
+
+public section
 
 namespace Zcash.Runtime.Historical
 

@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Script.VM.Values
+module
+
+public import Zcash.Pools.Transparent.Script.VM.Values
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 
@@ -42,6 +46,7 @@ private def numeric2 (op : Nat) (a b : ByteArray) (rest alt : Stack) : Except Fa
   else .ok (encodeNumber n :: rest, alt)
 
 /-- Deterministic local operations, with the head of each stack at the top. -/
+@[no_expose]
 def localOp (op : Nat) (stack alt : Stack) : Except Failure (Stack × Stack) :=
   match op, stack, alt with
   | 107, a :: s, t => .ok (s, a :: t)

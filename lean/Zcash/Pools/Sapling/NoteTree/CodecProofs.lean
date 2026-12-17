@@ -1,8 +1,12 @@
-import Zcash.Pools.Sapling.NoteTree.Codec
-import Zcash.Pools.Orchard.NoteTree.Proofs
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Pools.Sapling.Statement.Proofs
+module
+
+public import Zcash.Pools.Sapling.NoteTree.Codec
+public import Zcash.Pools.Orchard.NoteTree.Proofs
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Pools.Sapling.Statement.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.NoteTree.Codec
 

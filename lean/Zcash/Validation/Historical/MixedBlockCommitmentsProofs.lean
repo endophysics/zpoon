@@ -1,8 +1,12 @@
-import Zcash.Validation.Historical.MixedBlockCommitmentsExec
-import Zcash.Validation.Historical.MixedBlockProjectionProofs
-import Zcash.Validation.Historical.SupportedIdentityProofs
-import Zcash.Commitments.AuthorizationMerkle.Proofs
-import Zcash.Transaction.Digest.V6.EffectProperties
+module
+
+public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
+public import Zcash.Validation.Historical.MixedBlockProjectionProofs
+public import Zcash.Validation.Historical.SupportedIdentityProofs
+public import Zcash.Commitments.AuthorizationMerkle.Proofs
+public import Zcash.Transaction.Digest.V6.EffectProperties
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments
 

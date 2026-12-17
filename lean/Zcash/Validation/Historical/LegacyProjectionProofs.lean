@@ -1,6 +1,10 @@
-import Zcash.Pools.Sprout.Wire.Proofs
-import Zcash.Transaction.Legacy.Proofs
-import Zcash.Validation.Historical.LegacyProjectionExec
+module
+
+public import Zcash.Pools.Sprout.Wire.Proofs
+public import Zcash.Transaction.Legacy.Proofs
+public import Zcash.Validation.Historical.LegacyProjectionExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.LegacyProjection
 

@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Pools.Sprout.FieldsExec
-import Zcash.Pools.Sprout.Groth16Wire.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Pools.Sprout.FieldsExec
+public import Zcash.Pools.Sprout.Groth16Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Groth16Wire
 

@@ -1,6 +1,10 @@
-import Zcash.Pools.Sapling.WireV5.LocalityProofs
-import Zcash.Transaction.Transparent.Wire.LocalityProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
+module
+
+public import Zcash.Pools.Sapling.WireV5.LocalityProofs
+public import Zcash.Transaction.Transparent.Wire.LocalityProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V5
 

@@ -1,5 +1,9 @@
-import Zcash.Commitments.HistoryAuthorization.Spec
-import Zcash.Primitives.Blake2b256.Batch.Exec
+module
+
+public import Zcash.Commitments.HistoryAuthorization.Spec
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+
+@[expose] public section
 
 namespace Zcash.Commitments.HistoryAuthorization
 

@@ -1,6 +1,10 @@
-import Zcash.Runtime.Historical.ScriptBackend
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Validation.Historical.ScriptExecutionExec
+module
+
+public import Zcash.Runtime.Historical.ScriptBackend
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Validation.Historical.ScriptExecutionExec
+
+public section
 
 namespace Zcash.Runtime.Historical.ScriptTrace
 

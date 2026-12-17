@@ -1,5 +1,9 @@
-import Zcash.Primitives.Historical
-import Zcash.Validation.Historical.Spec
+module
+
+public import Zcash.Primitives.Historical
+public import Zcash.Validation.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

@@ -1,6 +1,11 @@
-import Zcash.Transaction.Digest.V6.Spec
-import Zcash.Transaction.SignatureDigest.V5.Spec
-import Zcash.Transaction.V6.Spec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V6.Spec
+public import Zcash.Transaction.SignatureDigest.V5.Spec
+public import Zcash.Transaction.V6.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V6
 

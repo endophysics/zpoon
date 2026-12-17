@@ -1,5 +1,9 @@
+module
+
 import Zcash.Commitments.History.FrontierExec
 import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Commitments.History.FrontierExec
+meta import Zcash.Runtime.LegacyIdentity.Sha256
 
 namespace Tests.HistoryNumericControls
 

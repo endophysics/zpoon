@@ -1,6 +1,10 @@
-import Lean
-import Lean.Util.CollectAxioms
-import Tests.HistoricalNu7AccountingMutationFixtures
+module
+
+public import Lean
+public import Lean.Util.CollectAxioms
+public import Tests.HistoricalNu7AccountingMutationFixtures
+
+public meta section
 
 open Lean Elab Command Meta
 

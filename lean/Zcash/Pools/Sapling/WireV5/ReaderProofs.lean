@@ -1,5 +1,9 @@
-import Zcash.Pools.Sapling.WireV5.ExtentProofs
-import Zcash.Pools.Sapling.WireV5.RefinementProofs
+module
+
+public import Zcash.Pools.Sapling.WireV5.ExtentProofs
+public import Zcash.Pools.Sapling.WireV5.RefinementProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV5
 

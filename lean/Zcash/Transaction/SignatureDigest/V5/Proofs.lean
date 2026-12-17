@@ -1,8 +1,13 @@
-import Zcash.Transaction.Digest.V5.EffectsProofs
-import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
-import Zcash.Transaction.SignatureDigest.V5.Exec
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
-import Zcash.Transaction.V5.Proofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V5.EffectsProofs
+public import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
+public import Zcash.Transaction.SignatureDigest.V5.Exec
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+public import Zcash.Transaction.V5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V5
 

@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Historical
+module
+
+public import Zcash.Pools.Transparent.Historical
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

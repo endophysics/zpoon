@@ -1,5 +1,10 @@
-import Zcash.Transaction.AuthorizationCommitment.V5.Spec
-import Zcash.Transaction.V5.Exec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.AuthorizationCommitment.V5.Spec
+public import Zcash.Transaction.V5.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5.Fields
 

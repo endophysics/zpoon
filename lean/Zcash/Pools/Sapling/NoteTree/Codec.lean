@@ -1,5 +1,9 @@
-import Zcash.Pools.Sapling.NoteTree.CodecSpec
-import Zcash.Encoding.Fields.Exec
+module
+
+public import Zcash.Pools.Sapling.NoteTree.CodecSpec
+public import Zcash.Encoding.Fields.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.NoteTree.Codec
 

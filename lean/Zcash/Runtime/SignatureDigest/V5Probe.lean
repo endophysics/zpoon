@@ -1,3 +1,5 @@
+module
+
 import Zcash.Block.Supported.Exec
 import Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import Zcash.Transaction.Identity.V5.Exec
@@ -86,7 +88,7 @@ private def runControls (backend : String) (limit : Nat) : IO Unit :=
 
 end Zcash.Runtime.Zip244
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   match args with
   | [backend] => do
     Zcash.Runtime.Zip244.run backend Zcash.Primitives.Blake2b256.Batch.maxInputBytes

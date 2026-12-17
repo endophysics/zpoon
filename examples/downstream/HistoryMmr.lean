@@ -1,4 +1,8 @@
-import Zcash
+module
+
+public import Zcash
+
+public section
 
 namespace HistoryMmrExample
 

@@ -1,8 +1,12 @@
-import Zcash.Block.Supported.Spec
-import Zcash.Commitments.History.NodeSpec
-import Zcash.Validation.Historical.BlockProjectionSpec
-import Zcash.Validation.Historical.Integration
-import Zcash.Validation.Historical.Spec
+module
+
+public import Zcash.Block.Supported.Spec
+public import Zcash.Commitments.History.NodeSpec
+public import Zcash.Validation.Historical.BlockProjectionSpec
+public import Zcash.Validation.Historical.Integration
+public import Zcash.Validation.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.CheckedHistory
 

@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Batch.Spec
-import Zcash.Transaction.SignatureDigest.V3.Context
+module
+
+public import Zcash.Primitives.Blake2b256.Batch.Spec
+public import Zcash.Transaction.SignatureDigest.V3.Context
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V3
 
@@ -14,15 +18,19 @@ private def person (values : List Nat) (width : values.length = 16) : Personaliz
     simpa [ascii] using width⟩
 
 /-- ZIP 143's four fixed component personalizations. -/
+@[no_expose]
 def prevoutsPersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 80, 114, 101, 118, 111, 117, 116, 72, 97, 115, 104] rfl
 
+@[no_expose]
 def sequencePersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 83, 101, 113, 117, 101, 110, 99, 72, 97, 115, 104] rfl
 
+@[no_expose]
 def outputsPersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 79, 117, 116, 112, 117, 116, 115, 72, 97, 115, 104] rfl
 
+@[no_expose]
 def joinSplitsPersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 74, 83, 112, 108, 105, 116, 115, 72, 97, 115, 104] rfl
 

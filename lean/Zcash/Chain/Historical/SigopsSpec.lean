@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.SigopsSpec
-import Zcash.Validation.Historical.MixedBlockValidationSpec
-import Zcash.Validation.Historical.PoolEffectsSpec
-import Zcash.Validation.Historical.UtxoOriginalSpec
+module
+
+public import Zcash.Validation.Historical.SigopsSpec
+public import Zcash.Validation.Historical.MixedBlockValidationSpec
+public import Zcash.Validation.Historical.PoolEffectsSpec
+public import Zcash.Validation.Historical.UtxoOriginalSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

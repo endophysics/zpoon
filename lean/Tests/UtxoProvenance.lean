@@ -1,4 +1,7 @@
+module
+
 import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Runtime.Historical.Protocol
 
 namespace Tests.UtxoProvenance
 
@@ -85,7 +88,7 @@ end Tests.UtxoProvenance
 
 open Lean
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let input ← IO.getStdin
   let out ← IO.getStdout
   repeat

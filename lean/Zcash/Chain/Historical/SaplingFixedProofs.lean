@@ -1,7 +1,11 @@
-import Zcash.Chain.Historical.SaplingHistoryProofs
-import Zcash.Chain.Historical.SaplingTreeProofs
-import Zcash.Chain.Historical.ShieldedMixedProofs
-import Zcash.Validation.Historical.ConcreteBlakeProofs
+module
+
+public import Zcash.Chain.Historical.SaplingHistoryProofs
+public import Zcash.Chain.Historical.SaplingTreeProofs
+public import Zcash.Chain.Historical.ShieldedMixedProofs
+public import Zcash.Validation.Historical.ConcreteBlakeProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

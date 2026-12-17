@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.IronwoodRecoveryProofs
+module
+
+public import Zcash.Chain.Historical.IronwoodRecoveryProofs
+
+public section
 
 namespace IronwoodRecoveryExample
 

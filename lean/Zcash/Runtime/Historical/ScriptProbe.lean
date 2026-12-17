@@ -1,6 +1,10 @@
-import Zcash.Runtime.Historical.ScriptTrace
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Primitives.Blake2b256.Exec
+module
+
+public import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Primitives.Blake2b256.Exec
+
+public section
 
 namespace Zcash.Runtime.Historical.ScriptProbe
 

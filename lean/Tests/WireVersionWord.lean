@@ -1,4 +1,7 @@
+module
+
 import Zcash.Transaction.VersionWord.Proofs
+meta import Zcash.Transaction.VersionWord.Proofs
 
 namespace Tests.WireVersionWord
 

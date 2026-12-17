@@ -1,7 +1,11 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Encoding.Words.Spec
-import Zcash.Pools.Sprout
-import Zcash.Pools.Sprout.Fields
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Encoding.Words.Spec
+public import Zcash.Pools.Sprout
+public import Zcash.Pools.Sprout.Fields
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Wire
 
@@ -102,7 +106,7 @@ def materialize (bytes : ByteArray) (view : View) : Value :=
 
 end View
 
-private def fieldsWithAmounts (view : View) (vpubOld vpubNew : Int) :
+def fieldsWithAmounts (view : View) (vpubOld vpubNew : Int) :
     Zcash.Pools.Sprout.JoinSplit :=
   { vpubOld
     vpubNew

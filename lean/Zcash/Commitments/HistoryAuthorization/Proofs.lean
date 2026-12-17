@@ -1,6 +1,10 @@
-import Zcash.Commitments.HistoryAuthorization.Exec
-import Zcash.Encoding.Words.Proofs
-import Zcash.Primitives.Blake2b256.Batch.Proofs
+module
+
+public import Zcash.Commitments.HistoryAuthorization.Exec
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+
+@[expose] public section
 
 namespace Zcash.Commitments.HistoryAuthorization
 

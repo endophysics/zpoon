@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Accounting.Historical.Exec
 
@@ -201,4 +203,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Zcash.Runtime.Historical.PolicyObserver
 
-def main (args : List String) : IO UInt32 := Zcash.Runtime.Historical.PolicyObserver.run args
+public def main (args : List String) : IO UInt32 := Zcash.Runtime.Historical.PolicyObserver.run args

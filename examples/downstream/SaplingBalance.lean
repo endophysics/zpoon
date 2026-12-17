@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.SaplingBalanceProofs
+module
+
+public import Zcash.Chain.Historical.SaplingBalanceProofs
+
+public section
 
 namespace SaplingBalance
 

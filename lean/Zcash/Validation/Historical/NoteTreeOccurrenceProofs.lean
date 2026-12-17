@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.PoolCompositionProofs
-import Zcash.Validation.Historical.NoteTreeReadbackProofs
+module
+
+public import Zcash.Chain.Historical.PoolCompositionProofs
+public import Zcash.Validation.Historical.NoteTreeReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeOccurrences
 

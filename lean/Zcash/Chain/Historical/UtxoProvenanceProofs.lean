@@ -1,6 +1,10 @@
-import Zcash.Chain.Historical.UtxoProvenanceSpec
-import Zcash.Validation.Historical.UtxoProvenanceProofs
-import Zcash.Validation.Historical.HistoryChainProofs
+module
+
+public import Zcash.Chain.Historical.UtxoProvenanceSpec
+public import Zcash.Validation.Historical.UtxoProvenanceProofs
+public import Zcash.Validation.Historical.HistoryChainProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

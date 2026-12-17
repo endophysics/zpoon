@@ -1,3 +1,5 @@
+module
+
 import Zcash.Transaction.Envelope.Exec
 
 namespace Tests.WireEnvelope

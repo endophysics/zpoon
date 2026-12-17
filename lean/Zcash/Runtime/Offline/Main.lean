@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.Offline.Protocol
 
 namespace Worker.Offline
@@ -77,4 +79,4 @@ def run (args : List String) : IO Unit := do
 
 end Worker.Offline
 
-def main (args : List String) : IO Unit := Worker.Offline.run args
+public def main (args : List String) : IO Unit := Worker.Offline.run args

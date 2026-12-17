@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.ConcreteBlakeExec
-import Zcash.Primitives.Blake2b256.Proofs
-import Zcash.Chain.Historical.UtxoMixedProofs
+module
+
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Chain.Historical.UtxoMixedProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ConcreteBlake
 

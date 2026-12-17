@@ -1,5 +1,9 @@
-import Zcash.Transaction.Digest.V5.StagedSpec
-import Zcash.Primitives.Blake2b256.Batch.Exec
+module
+
+public import Zcash.Transaction.Digest.V5.StagedSpec
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5.Staged
 

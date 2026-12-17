@@ -1,8 +1,12 @@
-import Zcash.Transaction.AuthorizationCommitment.V6.Exec
-import Zcash.Transaction.Digest.V6.Proofs
-import Zcash.Transaction.V6.Proofs
-import Zcash.Transaction.V5.ValueReadbackProofs
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+module
+
+public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+public import Zcash.Transaction.Digest.V6.Proofs
+public import Zcash.Transaction.V6.Proofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.AuthorizationCommitment.V6
 

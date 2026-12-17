@@ -1,6 +1,11 @@
+module
+
 import Zcash.Block.V1.Exec
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Validation.Historical.V1BlockProjectionExec
+meta import Zcash.Block.V1.Exec
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Validation.Historical.V1BlockProjectionExec
 
 namespace Tests.WireV1BlockNative
 
@@ -155,4 +160,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.WireV1BlockNative
 
-def main := Tests.WireV1BlockNative.run
+public def main := Tests.WireV1BlockNative.run

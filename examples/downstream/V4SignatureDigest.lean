@@ -1,4 +1,8 @@
-import Zcash.Proofs
+module
+
+public import Zcash.Proofs
+
+public section
 
 namespace Downstream.V4SignatureDigest
 

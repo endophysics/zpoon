@@ -1,4 +1,7 @@
+module
+
 import Zcash.Validation.Historical.V5SignatureDigestExec
+meta import Zcash.Validation.Historical.V5SignatureDigestExec
 
 namespace Tests.Zip244History
 

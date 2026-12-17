@@ -1,4 +1,8 @@
-import Zcash.Transaction.ContextSpec
+module
+
+public import Zcash.Transaction.ContextSpec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Context
 

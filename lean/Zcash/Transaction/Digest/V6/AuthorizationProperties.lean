@@ -1,5 +1,9 @@
-import Zcash.Transaction.Digest.V6.FieldsReconstruction
-import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
+module
+
+public import Zcash.Transaction.Digest.V6.FieldsReconstruction
+public import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Fields
 

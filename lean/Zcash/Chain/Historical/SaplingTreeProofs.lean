@@ -1,8 +1,12 @@
-import Zcash.Chain.Historical.SaplingTreeSpec
-import Zcash.Chain.Historical.NoteTreeProofs
-import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
-import Zcash.Validation.Historical.SaplingTreeValidationProofs
-import Zcash.Pools.Sapling.NoteTree.CompressionProofs
+module
+
+public import Zcash.Chain.Historical.SaplingTreeSpec
+public import Zcash.Chain.Historical.NoteTreeProofs
+public import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+public import Zcash.Validation.Historical.SaplingTreeValidationProofs
+public import Zcash.Pools.Sapling.NoteTree.CompressionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

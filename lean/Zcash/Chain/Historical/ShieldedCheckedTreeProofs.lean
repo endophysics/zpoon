@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.ShieldedMixedProofs
-import Zcash.Chain.Historical.NoteTreeActionProofs
+module
+
+public import Zcash.Chain.Historical.ShieldedMixedProofs
+public import Zcash.Chain.Historical.NoteTreeActionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

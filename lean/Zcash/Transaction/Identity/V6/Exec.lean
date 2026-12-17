@@ -1,6 +1,11 @@
-import Zcash.Transaction.Digest.V6.Exec
-import Zcash.Transaction.Identity.V6.Spec
-import Zcash.Transaction.V6.Exec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V6.Exec
+public import Zcash.Transaction.Identity.V6.Spec
+public import Zcash.Transaction.V6.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Identity.V6
 

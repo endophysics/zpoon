@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.NoteTree.CodecProofs
+module
+
+public import Zcash.Pools.Sapling.NoteTree.CodecProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.NoteTree.Codec
 

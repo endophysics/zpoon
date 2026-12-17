@@ -1,4 +1,7 @@
+module
+
 import Zcash.Transaction.V1.LocalityProofs
+meta import Zcash.Transaction.V1.LocalityProofs
 
 namespace Tests.WireV1
 

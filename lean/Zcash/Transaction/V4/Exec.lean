@@ -1,10 +1,14 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Pools.Sapling.WireV4.Exec
-import Zcash.Pools.Sprout.Groth16Wire.Exec
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.JoinSplitAuthorization.Exec
-import Zcash.Transaction.Transparent.Wire.Exec
-import Zcash.Transaction.V4.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Pools.Sapling.WireV4.Exec
+public import Zcash.Pools.Sprout.Groth16Wire.Exec
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.JoinSplitAuthorization.Exec
+public import Zcash.Transaction.Transparent.Wire.Exec
+public import Zcash.Transaction.V4.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V4
 
@@ -58,6 +62,7 @@ def readBody (budget : Budget) (origin : Cursor) (version : VersionWord.Word) (g
           balanceStart := afterExpiry.position, saplingBalance, spends, saplingOutputs,
           joinSplits, authorization, bindingSig }, next)
 
+@[no_expose]
 def decodeSelected (budget : Budget) (cursor : Cursor) (version : VersionWord.Word)
     (groupId : UInt32) (afterEnvelope : Cursor) : Except Error (View × Cursor) :=
   if selectsV4 version groupId then (readBody budget cursor version groupId afterEnvelope).mapError fieldError

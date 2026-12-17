@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.SaplingAuthorizationExec
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-import Zcash.Transaction.SignatureDigest.V6.Proofs
-import Zcash.Pools.Sapling.Statement.Proofs
+module
+
+public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+public import Zcash.Transaction.SignatureDigest.V6.Proofs
+public import Zcash.Pools.Sapling.Statement.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

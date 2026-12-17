@@ -1,5 +1,9 @@
-import Zcash.Header.Offline.Exec
-import Zcash.Upgrades.Offline
+module
+
+public import Zcash.Header.Offline.Exec
+public import Zcash.Upgrades.Offline
+
+@[expose] public section
 
 namespace Zcash.Header.Offline
 

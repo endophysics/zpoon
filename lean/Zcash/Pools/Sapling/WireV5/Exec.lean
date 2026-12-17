@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Pools.Sapling.WireV5.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Pools.Sapling.WireV5.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV5
 
@@ -17,6 +21,7 @@ def read (cursor : Cursor) : Except DecodeError (View × Cursor) := do
   let (rk, next) ← readHash32 afterNullifier
   pure ({ span := { start := cursor.position, stop := next.position }, cv, nullifier, rk }, next)
 
+@[no_expose]
 def append (out : ByteArray) (value : Value) : ByteArray :=
   let out := value.cv.appendWireBytes out
   let out := value.nullifier.appendWireBytes out
@@ -37,6 +42,7 @@ def read (cursor : Cursor) : Except DecodeError (View × Cursor) := do
   let next ← consume outCiphertextBytes afterEnc
   pure ({ span := { start := cursor.position, stop := next.position }, cv, cmu, ephemeralKey }, next)
 
+@[no_expose]
 def append (out : ByteArray) (value : Value) : ByteArray :=
   let out := value.cv.appendWireBytes out
   let out := value.cmu.appendWireBytes out
@@ -88,6 +94,7 @@ def read (maxSpends maxOutputs : Nat) (cursor : Cursor) : Except DecodeError (Vi
 
 /-- Append a V5 Sapling region. `encode` below exposes the checked public boundary;
 this primitive is the allocation-conscious writer used once a value is known well formed. -/
+@[no_expose]
 def append (out : ByteArray) (value : Value) : ByteArray :=
   let out := appendCounted out Spend.append value.spends
   let out := appendCounted out Output.append value.outputs

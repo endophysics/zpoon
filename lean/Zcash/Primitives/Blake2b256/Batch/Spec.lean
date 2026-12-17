@@ -1,4 +1,8 @@
-import Zcash.Primitives.Blake2b256.Spec
+module
+
+public import Zcash.Primitives.Blake2b256.Spec
+
+@[expose] public section
 
 namespace Zcash.Primitives.Blake2b256.Batch
 

@@ -1,5 +1,9 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Validation.Historical.V5SignatureDigestSpec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Validation.Historical.V5SignatureDigestSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

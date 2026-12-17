@@ -1,5 +1,9 @@
-import Zcash.Accounting.PoolEffects.Spec
-import Zcash.Validation.Historical.StateInvariantSpec
+module
+
+public import Zcash.Accounting.PoolEffects.Spec
+public import Zcash.Validation.Historical.StateInvariantSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.PoolEffects
 

@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.ActionAuthorizationOwnership
-import Zcash.Encoding.Fields.LocalityProofs
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationOwnership
+public import Zcash.Encoding.Fields.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.IronwoodRecoveryOwnership
 

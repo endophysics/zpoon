@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Compression.Spec
-import Zcash.Primitives.Blake2b256.Compression.Exec
+module
+
+public import Zcash.Primitives.Blake2b256.Compression.Spec
+public import Zcash.Primitives.Blake2b256.Compression.Exec
+
+@[expose] public section
 
 /- Ported from ethereum/EthLib c91b04a0b688c48d4f01601b1bf62c2bc9a9f896 (CC0-1.0).
 EthLib/Cryptography/Proofs/Hash/Blake2b.lean. Only the compression correspondence and its dependencies. -/

@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.ActionAuthorizationSpec
-import Zcash.Transaction.SignatureDigest.V5.Exec
-import Zcash.Transaction.SignatureDigest.V6.Exec
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationSpec
+public import Zcash.Transaction.SignatureDigest.V5.Exec
+public import Zcash.Transaction.SignatureDigest.V6.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ActionAuthorization
 
@@ -89,6 +93,7 @@ abbrev CheckedPlan (group : GroupOps) (hash : Interpretation) (source : Occurren
 
 /-- Point readback precedes the digest. The opaque proof and exact signatures
 remain spans of the selected shared original buffer. -/
+@[no_expose]
 def buildPlan (group : GroupOps) (decoder : PointDecoder) (hash : Interpretation) (source : Occurrence) :
     Except PlanError (CheckedPlan group hash source) := do
   let anchor ← readField .anchor source.tail.anchor

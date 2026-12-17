@@ -1,4 +1,8 @@
-import Zcash.Header.Offline.Spec
+module
+
+public import Zcash.Header.Offline.Spec
+
+@[expose] public section
 
 namespace Zcash.Header.Offline
 

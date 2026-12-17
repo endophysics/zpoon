@@ -1,4 +1,8 @@
-import Zcash.Transaction.Exec
+module
+
+public import Zcash.Transaction.Exec
+
+public section
 
 /-!
 These eleven total alternatives are native-only mutation inputs. They are not
@@ -26,7 +30,7 @@ private def laterWithoutFinalHasNull : List TransactionView → Bool
   | [_] => false
   | transaction :: later => transactionHasNullPrevout transaction || laterWithoutFinalHasNull later
 
-private def inputsWithoutFinalHaveNull : List Prevout → Bool
+private def inputsWithoutFinalHaveNull : List OutPoint → Bool
   | [] => false
   | [_] => false
   | outpoint :: inputs => OutPoint.isNull outpoint || inputsWithoutFinalHaveNull inputs

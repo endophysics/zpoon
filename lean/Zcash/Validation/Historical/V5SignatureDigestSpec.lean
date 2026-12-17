@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V5.Spec
-import Zcash.Validation.Historical.StateInvariantSpec
-import Zcash.Validation.Historical.V5ComputedProjectionSpec
+module
+
+public import Zcash.Transaction.SignatureDigest.V5.Spec
+public import Zcash.Validation.Historical.StateInvariantSpec
+public import Zcash.Validation.Historical.V5ComputedProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

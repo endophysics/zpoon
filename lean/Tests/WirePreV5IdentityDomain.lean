@@ -1,8 +1,13 @@
-import Zcash.Primitives.Sha256.Batch.Exec
+module
 
+import Zcash.Primitives.Sha256.Batch.Exec
 import Zcash.Block.Supported.Identity.Batches
 import Zcash.Transaction.Identity.PreV5.Exec
 import Zcash.Validation.Historical.SupportedIdentityExec
+meta import Zcash.Primitives.Sha256.Batch.Exec
+meta import Zcash.Block.Supported.Identity.Batches
+meta import Zcash.Transaction.Identity.PreV5.Exec
+meta import Zcash.Validation.Historical.SupportedIdentityExec
 
 namespace Tests.WirePreV5IdentityDomain
 

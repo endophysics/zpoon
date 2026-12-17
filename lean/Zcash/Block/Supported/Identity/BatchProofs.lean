@@ -1,5 +1,9 @@
-import Zcash.Block.Supported.Identity.Batches
-import Zcash.Commitments.TransactionMerkle.BatchProofs
+module
+
+public import Zcash.Block.Supported.Identity.Batches
+public import Zcash.Commitments.TransactionMerkle.BatchProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Supported.Identity
 

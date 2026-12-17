@@ -1,7 +1,11 @@
-import Zcash.Header.Historical.Exec
-import Zcash.Header.Historical.Spec
-import Zcash.Header.Historical.ArithmeticProofs
-import Zcash.Header.Historical.ContextProofs
+module
+
+public import Zcash.Header.Historical.Exec
+public import Zcash.Header.Historical.Spec
+public import Zcash.Header.Historical.ArithmeticProofs
+public import Zcash.Header.Historical.ContextProofs
+
+@[expose] public section
 
 namespace Zcash.Header.Historical
 

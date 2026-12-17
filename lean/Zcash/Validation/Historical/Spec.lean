@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.Types
-import Zcash.Accounting.Historical.Spec
+module
+
+public import Zcash.Validation.Historical.Types
+public import Zcash.Accounting.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 
@@ -648,6 +652,7 @@ private def sourceOrderedPeaks : Option Nat → List HistoryPeak → Prop
 
 /-- Representation guards required before a history projection can affect
 consensus state. -/
+@[no_expose]
 def SourceHistoryWellFormed (history : History) : Prop :=
   history.leafCount > 0 ∧ history.nodeCount = 2 * history.leafCount - sourcePopCount history.leafCount ∧
     history.peaks.size = sourcePopCount history.leafCount ∧ history.peaks.size ≤ 64 ∧

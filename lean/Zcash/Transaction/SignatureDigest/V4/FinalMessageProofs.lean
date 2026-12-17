@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V4.Exec
-import Zcash.Transaction.SignatureDigest.V4.SourceBytes
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+module
+
+public import Zcash.Transaction.SignatureDigest.V4.Exec
+public import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4
 

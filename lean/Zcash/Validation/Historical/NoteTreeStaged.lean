@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.TreeRounds
-import Zcash.Validation.Historical.NoteTreeStagedSpec
-import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
+module
+
+public import Zcash.Validation.Historical.TreeRounds
+public import Zcash.Validation.Historical.NoteTreeStagedSpec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeStaged
 
@@ -26,6 +30,7 @@ private def resolve [Monad m] (exchange : Request → m (Except Error (List Repl
   | .error e => return .error e
   | .ok request => return (← exchange request).bind (checkReply request)
 
+@[no_expose]
 def run [Monad m] (exchange : Request → m (Except Error (List Reply)))
     (context : Context) (program : Program α) : m (Except Error α) :=
   TreeRounds.run .roundLimit (resolve exchange context) maxRounds 0 program

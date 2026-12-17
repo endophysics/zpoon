@@ -1,6 +1,10 @@
-import Zcash.Block.Supported.Spec
-import Zcash.Commitments.TransactionMerkle.Spec
-import Zcash.Transaction.Identity.PreV5.Spec
+module
+
+public import Zcash.Block.Supported.Spec
+public import Zcash.Commitments.TransactionMerkle.Spec
+public import Zcash.Transaction.Identity.PreV5.Spec
+
+@[expose] public section
 
 namespace Zcash.Block.Supported.Identity
 
@@ -26,7 +30,7 @@ def IdentityDomain : List Zcash.Transaction.Supported.View → Prop
   | view :: views =>
       Zcash.Transaction.Identity.PreV5.IdentityDomain view ∧ IdentityDomain views
 
-private def identityDomainDecidable :
+def identityDomainDecidable :
     (views : List Zcash.Transaction.Supported.View) → Decidable (IdentityDomain views)
   | [] => .isTrue True.intro
   | view :: views =>

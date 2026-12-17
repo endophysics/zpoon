@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.SigopsProofs
-import Zcash.Validation.Historical.ScriptExecutionProofs
+module
+
+public import Zcash.Chain.Historical.SigopsProofs
+public import Zcash.Validation.Historical.ScriptExecutionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptExecution
 

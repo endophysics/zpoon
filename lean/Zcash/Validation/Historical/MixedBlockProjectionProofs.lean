@@ -1,13 +1,17 @@
-import Zcash.Block.Supported.LocalityProofs
-import Zcash.Transaction.AuthorizationCommitment.V5.Proofs
-import Zcash.Transaction.Identity.PreV5.Proofs
-import Zcash.Transaction.Digest.V6.Properties
-import Zcash.Transaction.Identity.V5.Properties
-import Zcash.Validation.Historical.MixedBlockProjectionExec
-import Zcash.Validation.Historical.MixedBlockProjectionRepresentationProofs
-import Zcash.Validation.Historical.V5ComputedProjectionProofs
-import Zcash.Validation.Historical.V6ComputedProjectionProofs
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+module
+
+public import Zcash.Block.Supported.LocalityProofs
+public import Zcash.Transaction.AuthorizationCommitment.V5.Proofs
+public import Zcash.Transaction.Identity.PreV5.Proofs
+public import Zcash.Transaction.Digest.V6.Properties
+public import Zcash.Transaction.Identity.V5.Properties
+public import Zcash.Validation.Historical.MixedBlockProjectionExec
+public import Zcash.Validation.Historical.MixedBlockProjectionRepresentationProofs
+public import Zcash.Validation.Historical.V5ComputedProjectionProofs
+public import Zcash.Validation.Historical.V6ComputedProjectionProofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 
@@ -687,7 +691,7 @@ theorem v6_role_payload_locality
 
 /-- Reanchoring changes neither V5 DTO-admission guard: the guard observes
 only retained structural fields, not the backing cursor. -/
-private theorem v5_admission_replace_source (view : Zcash.Transaction.V5.View)
+theorem v5_admission_replace_source (view : Zcash.Transaction.V5.View)
     (replacement : Cursor)
     (admission : Zcash.Validation.Historical.V5Projection.DTOAdmission
       (Zcash.Validation.Historical.V5Projection.fields view)) :
@@ -708,7 +712,7 @@ private theorem v5_admission_replace_source (view : Zcash.Transaction.V5.View)
 
 /-- V6 field guards are cursor-independent, including the independent
 Orchard and Ironwood component checks. -/
-private theorem v6_admission_replace_source (view : Zcash.Transaction.V6.View)
+theorem v6_admission_replace_source (view : Zcash.Transaction.V6.View)
     (replacement : Cursor)
     (admission : Zcash.Validation.Historical.V6Projection.DTOAdmission
       (Zcash.Validation.Historical.V6Projection.fields view)) :
@@ -1506,7 +1510,7 @@ theorem Source.authorizationLeaves_length {sha : Zcash.Primitives.Sha256.Interpr
     projection.block.transactions).length = projection.view.transactions.length
   exact Projection.authorizationLeavesOf_length _ _ source.occurrence_lengths
 
-private def authorizationLeafAt (view : Zcash.Transaction.Supported.View)
+def authorizationLeafAt (view : Zcash.Transaction.Supported.View)
     (transaction : Zcash.Validation.Historical.Transaction) : Hash32 :=
   match view with
   | .v5 _ => transaction.authDigest.getD Hash32.zero

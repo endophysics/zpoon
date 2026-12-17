@@ -8,6 +8,7 @@ import os
 from copy import deepcopy
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,12 +21,14 @@ import historical_v6_bytes as gate
 import v6_cases
 import v6_reference
 from integrity import read_contract
+from lean_artifacts import module_files
+from lean_header import read_header
 from observations import identity
 from qualification import QualificationError
 import v6_mutation_evidence as mutation_evidence
 import v6_wire_mutations
 import v6_writer_cases
-from v5_wire_mutations import compilation_order, seed_overlay
+from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 
 
 class V6OriginalRunnerControls(unittest.TestCase):
@@ -91,8 +94,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
             "diagnostics": [],
         }]
         lean = ROOT / "lean"
-        # Use real pristine module bytes for the positive synthetic receipts.
-        # The ordinary qualification also builds and imports the actual mutants.
+        # Synthetic diagnostic receipts still need real outputs of the selected mutants.
         build = lean / ".lake/build/lib/lean"
         for identifier, category, transforms, rebuild, checks in v6_wire_mutations.experiments():
             case = output / identifier
@@ -100,6 +102,8 @@ class V6OriginalRunnerControls(unittest.TestCase):
             overlay = case / "oleans"
             source.mkdir(parents=True)
             overlay.mkdir()
+            rebuild = mutation_closure(lean, rebuild, rebuild | {v6_wire_mutations.WITNESS}) - {
+                v6_wire_mutations.WITNESS}
             order = compilation_order(lean, rebuild)
             seed_overlay(build, overlay, {relative.with_suffix(".olean") for relative in order})
             patch = []
@@ -116,11 +120,15 @@ class V6OriginalRunnerControls(unittest.TestCase):
                 source_path.write_text(candidate, encoding="utf-8")
                 olean_path = (overlay / relative).with_suffix(".olean")
                 olean_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile((build / relative).with_suffix(".olean"), olean_path)
+                subprocess.run([compiler["path"], "--json", "--root=" + str(source), "-o", str(olean_path),
+                                str(source_path)], cwd=lean, env=os.environ | {"LEAN_PATH": str(overlay)},
+                               check=True, capture_output=True, timeout=35)
+                companions = {suffix: identity(path) for suffix, path in module_files(olean_path).items()
+                              if suffix != ".olean"} if read_header(candidate).is_module else {}
                 module = {"module": relative.as_posix(), "source": identity(source_path),
-                          "olean": identity(olean_path)}
+                          "olean": identity(olean_path), "companions": companions}
                 modules.append(module)
-                artifacts.extend((module["source"], module["olean"]))
+                artifacts.extend((module["source"], module["olean"], *companions.values()))
             patch_path = case / "mutation.diff"
             patch_path.write_text("".join(patch), encoding="utf-8")
             patch_identity = identity(patch_path)
@@ -566,6 +574,101 @@ class V6OriginalRunnerControls(unittest.TestCase):
                                                 r"v6-coupled-cross-pool-proof-budget-association: "
                                                 r"compiled overlay: compiled overlay import failed"):
                         gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_baseline_module_substitution(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            module = next(item for item in self._mutant(rows, "v6-missing-ironwood-count")["modules"]
+                          if item["module"] == "Zcash/Transaction/V6/Exec.lean")
+            baseline = module_files((ROOT / "lean/.lake/build/lib/lean" /
+                                     module["module"]).with_suffix(".olean"))
+            for suffix, previous in [(".olean", module["olean"]), *module["companions"].items()]:
+                path = Path(previous["path"])
+                path.write_bytes(baseline[suffix].read_bytes())
+                rebound = identity(path)
+                if suffix == ".olean":
+                    module["olean"] = rebound
+                else:
+                    module["companions"][suffix] = rebound
+                self._replace_artifact(artifacts, previous, rebound)
+            with self.assertRaisesRegex(QualificationError,
+                                        r"compiled artifact provenance differs|compiled overlay import failed"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_baseline_companion_substitution(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            mutant = self._mutant(rows, "v6-missing-ironwood-count")
+            module = next(item for item in mutant["modules"] if item["module"] ==
+                          "Zcash/Transaction/V6/Exec.lean")
+            if not module["companions"]:
+                self.skipTest("explicit module companions are not present in the selected source")
+            suffix = ".ir"
+            path = Path(module["companions"][suffix]["path"])
+            baseline = module_files((ROOT / "lean/.lake/build/lib/lean" /
+                                     module["module"]).with_suffix(".olean"))[suffix]
+            before = module["companions"][suffix]
+            path.write_bytes(baseline.read_bytes())
+            module["companions"][suffix] = identity(path)
+            self._replace_artifact(artifacts, before, module["companions"][suffix])
+            with self.assertRaisesRegex(QualificationError,
+                                        r"compiled artifact provenance differs|compiled overlay import failed"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_mutation_consumer_rejects_wrong_module_companion(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            modules = self._mutant(rows, "v6-coupled-pool-substitution")["modules"]
+            target = next(item for item in modules if item["module"] == "Zcash/Transaction/V6/Exec.lean")
+            other = next(item for item in modules if item["module"] == "Zcash/Transaction/V6/Spec.lean")
+            if not target["companions"] or not other["companions"]:
+                self.skipTest("explicit module companions are not present in the selected source")
+            suffix = ".ir"
+            before = target["companions"][suffix]
+            path = Path(before["path"])
+            path.write_bytes(Path(other["companions"][suffix]["path"]).read_bytes())
+            target["companions"][suffix] = identity(path)
+            self._replace_artifact(artifacts, before, target["companions"][suffix])
+            with self.assertRaisesRegex(QualificationError,
+                                        r"compiled artifact provenance differs|compiled overlay import failed"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
+
+    def test_overlay_closure_and_sibling_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source, base, overlay = root / "source", root / "base", root / "overlay"
+            source.mkdir()
+            base.mkdir()
+            overlay.mkdir()
+            (source / "A.lean").write_text("module\npublic def a := 1\n")
+            (source / "B.lean").write_text("module\n/- import Ignored -/\npublic import A\n")
+            (source / "C.lean").write_text("module\nmeta import B\n")
+            (source / "D.lean").write_text("module\nimport A\n")
+            selected = mutation_closure(source, {Path("A.lean")}, {Path("C.lean")})
+            self.assertEqual(selected, {Path("A.lean"), Path("B.lean"), Path("C.lean")})
+            self.assertEqual(compilation_order(source, selected),
+                             [Path("A.lean"), Path("B.lean"), Path("C.lean")])
+            for name in ("A.olean", "A.olean.private", "A.olean.server", "A.ir", "A.ir.sig", "A.ilean",
+                         "AB.ir"):
+                (base / name).write_text(name)
+            seed_overlay(base, overlay, {Path("A.olean")})
+            self.assertEqual([path.name for path in overlay.iterdir()], ["AB.ir"])
+            self.assertTrue((overlay / "AB.ir").is_symlink())
+
+    def test_mutation_consumer_rejects_missing_companion(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rows, artifacts, lake, compiler = self._healthy_campaign(output)
+            module = next(item for item in self._mutant(rows, "v6-missing-ironwood-count")["modules"]
+                          if item["module"] == "Zcash/Transaction/V6/Exec.lean")
+            if not module["companions"]:
+                self.skipTest("explicit module companions are not present in the selected source")
+            del module["companions"][".olean.private"]
+            with self.assertRaisesRegex(QualificationError, r"companion inventory differs"):
+                gate.consume_mutations(ROOT, output, rows, artifacts, lake=lake, compiler=compiler)
 
     def test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes(self) -> None:
         rows = v6_writer_cases.cases()

@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Pools.Sprout.FieldsProofs
-import Zcash.Pools.Sprout.Wire.Proofs
+module
+
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Pools.Sprout.FieldsProofs
+public import Zcash.Pools.Sprout.Wire.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Wire
 

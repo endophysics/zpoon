@@ -1,4 +1,8 @@
-import Zcash.Transaction.Exec
+module
+
+public import Zcash.Transaction.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction
 

@@ -1,8 +1,12 @@
-import Zcash.Primitives.Sha256.Batch.Spec
-import Zcash.Transaction.AuthorizationCommitment.V6.Spec
-import Zcash.Transaction.Digest.V5.StagedSpec
-import Zcash.Transaction.Identity.V6.Spec
-import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
+module
+
+public import Zcash.Primitives.Sha256.Batch.Spec
+public import Zcash.Transaction.AuthorizationCommitment.V6.Spec
+public import Zcash.Transaction.Digest.V5.StagedSpec
+public import Zcash.Transaction.Identity.V6.Spec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments.Staged
 

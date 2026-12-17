@@ -1,5 +1,9 @@
+module
+
 import Zcash.Pools.Transparent.Script.VM.Exec
 import Zcash.Validation.Historical.ScriptDigestSpec
+meta import Zcash.Pools.Transparent.Script.VM.Exec
+meta import Zcash.Validation.Historical.ScriptDigestSpec
 
 open Zcash.Pools.Transparent.Script.VM
 
@@ -33,7 +37,7 @@ private def cases : List (String × List UInt8 × List UInt8) :=
    ("false-result", push sig ++ push (key 1), [172]),
    ("multisig-order", [0] ++ push sig ++ [81] ++ push (key 1) ++ push (key 2) ++ [82], [174])]
 
-def main : IO Unit := do
+public def main : IO Unit := do
   for (name, unlock, lock) in cases do
     IO.println s!"{name}: {observe (execute ctx (bytes unlock) (bytes lock)) []}"
   let site : Site := ⟨.redeem, bytes [81], 0, 172, 0⟩

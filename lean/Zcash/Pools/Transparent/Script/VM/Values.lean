@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Script.VM.Types
+module
+
+public import Zcash.Pools.Transparent.Script.VM.Types
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 
@@ -30,6 +34,7 @@ private def digits : Nat → Nat → List UInt8
     if n == 0 then [] else UInt8.ofNat (n % 256) :: digits fuel (n / 256)
 
 /-- Minimal sign-magnitude encoding of an integer. -/
+@[no_expose]
 def encodeNumber (n : Int) : ByteArray := Id.run do
   let magnitude := n.natAbs
   if magnitude == 0 then return ByteArray.empty

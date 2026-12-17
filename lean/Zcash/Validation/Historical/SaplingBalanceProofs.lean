@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SaplingBalanceSpec
-import Zcash.Validation.Historical.SaplingAuthorizationProofs
+module
+
+public import Zcash.Validation.Historical.SaplingBalanceSpec
+public import Zcash.Validation.Historical.SaplingAuthorizationProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

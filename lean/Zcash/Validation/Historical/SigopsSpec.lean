@@ -1,6 +1,10 @@
-import Zcash.Pools.Transparent.Script.Spec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Validation.Historical.Integration
+module
+
+public import Zcash.Pools.Transparent.Script.Spec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Validation.Historical.Integration
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

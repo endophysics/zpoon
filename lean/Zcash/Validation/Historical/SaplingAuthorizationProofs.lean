@@ -1,6 +1,10 @@
-import Zcash.Chain.Historical.SaplingCompositionProofs
-import Zcash.Validation.Historical.SaplingConstructionProofs
-import Zcash.Validation.Historical.SaplingCheckProofs
+module
+
+public import Zcash.Chain.Historical.SaplingCompositionProofs
+public import Zcash.Validation.Historical.SaplingConstructionProofs
+public import Zcash.Validation.Historical.SaplingCheckProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

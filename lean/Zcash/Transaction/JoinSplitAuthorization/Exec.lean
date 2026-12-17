@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Transaction.JoinSplitAuthorization.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Transaction.JoinSplitAuthorization.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.JoinSplitAuthorization
 

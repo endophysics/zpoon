@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.Statement.Spec
+module
+
+public import Zcash.Pools.Orchard.Statement.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Statement
 

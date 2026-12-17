@@ -1,6 +1,10 @@
-import Zcash.Transaction.EffectiveV2.SourceBytesProofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
-import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.EffectiveV2.SourceBytesProofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+public import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.EffectiveV2
 

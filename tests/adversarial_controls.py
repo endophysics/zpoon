@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import catalog
+from historical_mutation import apply_edit, Edit, InvalidMutation
 from historical_adversarial import command, settings
 from historical_cases import campaign_requirements, planned_inventory, received, require_inventory, select_cases
 from integrity import read_contract
@@ -51,6 +52,12 @@ def _supervised_mutation_probe(work: Path, name: str) -> dict:
 
 
 class AdversarialControls(unittest.TestCase):
+    def test_edit_cannot_escape_into_an_attributed_or_meta_declaration(self):
+        edit = Edit('Probe.lean', 'def f ', '23', '25')
+        for modifier in ('@[expose] public ', 'private meta ', 'public unsafe ', '@[no_expose] '):
+            with self.subTest(modifier=modifier), self.assertRaises(InvalidMutation):
+                apply_edit(f'module\npublic def f := 10\n{modifier}def g := 23\n', edit)
+
     def test_same_verdict_does_not_hide_changed_decoded_input(self):
         name = "transparent-output-index-over-unspendable"
         cases = select_cases(seed=17717, generated=0, case_id=name)

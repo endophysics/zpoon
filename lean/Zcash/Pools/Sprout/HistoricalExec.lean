@@ -1,4 +1,8 @@
-import Zcash.Pools.Sprout
+module
+
+public import Zcash.Pools.Sprout
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

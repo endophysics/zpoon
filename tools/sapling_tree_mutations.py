@@ -17,6 +17,9 @@ import subprocess
 from historical_mutation import Edit, apply_edit, isolated_lean
 from sapling_tree_reference import PerfectTree, compression_message, decode_frontier, toy_compression
 from note_tree_semantic_mutations import prepare_overlay
+from lean_artifacts import module_files
+from lean_header import read_header
+from v5_wire_mutations import compilation_order, mutation_closure
 from observations import identity
 from qualification import require, run_process as _run_process
 
@@ -209,21 +212,53 @@ def _check_patch(base, record, edits, originals):
     require(_read(base, record).read_text() == ''.join(parts), 'retained patch differs from declared edits')
 
 
+def _label(path):
+    return 'compile-' + Path(path).with_suffix('').as_posix().replace('/', '-')
+
+
+def _group(source, module, destination, base):
+    """Retain the complete consumed module group, without linking mutable outputs."""
+    suffixes = module_files(module)
+    required = suffixes if read_header(source.read_text()).is_module else {'.olean': module}
+    records = {}
+    for suffix, path in required.items():
+        require(path.is_file() and not path.is_symlink(), f'missing or symlinked module artifact: {path}')
+        target = Path(str(destination) + suffix)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        records[suffix] = _file(base, target)
+    return records
+
+
+def _plan(root, name):
+    paths, witness = _case_paths(name)
+    changed = {Path(path) for path in paths}
+    consumer = Path(witness)
+    affected = mutation_closure(root / 'lean', changed, changed | {consumer})
+    return [p.as_posix() for p in compilation_order(root / 'lean', affected - {consumer})], witness
+
+
 def _compile(sandbox, overlay, out, path, lean, launches, env, run_process):
     compiled = overlay / Path(path).with_suffix('.olean')
     compiled.parent.mkdir(parents=True, exist_ok=True)
-    run_process(sandbox, out, 'compile-' + compiled.stem,
+    run_process(sandbox, out, _label(path),
                 [str(lean), f'--root={sandbox}', '-o', str(compiled), str(sandbox / path)],
                 launches, timeout=60, env=env)
-    retained = out / compiled.name
-    shutil.copyfile(compiled, retained)
-    launches[-1]['launch']['produced'] = _file(out.parent, retained)
-    return retained
+    retained = out / 'rebuilt' / Path(path).with_suffix('')
+    group = _group(sandbox / path, compiled, retained, out.parent)
+    launches[-1]['launch']['produced'] = group
+    return out.parent / group['.olean']['relative']
 
 
 def _build(root, sandbox, out, edit, lean, launches, run_process):
-    overlay, env = prepare_overlay(root, sandbox, edit.path)
-    retained = _compile(sandbox, overlay, out, edit.path, lean, launches, env, run_process)
+    paths, witness = _plan(root, out.name)
+    overlay, env = prepare_overlay(root, sandbox, *paths, witness)
+    retained = None
+    for path in paths:
+        result = _compile(sandbox, overlay, out, path, lean, launches, env, run_process)
+        if path == edit.path:
+            retained = result
+    require(retained is not None, f'{out.name}: edited module omitted from closure')
     return env, identity(retained)
 
 
@@ -261,15 +296,17 @@ def _capture_command(base, command):
 def _check_launches(output, row, compiler, root):
     """Check launch-time observations against the prescribed sequence and retained bytes."""
     name = row['id']
-    paths, witness = _case_paths(name)
+    paths, witness = _plan(root, name)
+    changed_paths, _ = _case_paths(name)
     commands = row['commands']
-    modules = row['modules'] if name in PARAMETERS else [row['module']]
     classification = _classification(name)
     require(row.get('classification') == classification, f'{name}: wrong mutation classification')
     guard = classification == 'integrity'
     labels = (['original-guard'] if guard else ['original']) + [
-        'compile-' + Path(path).stem for path in paths] + (['mutant-guard'] if guard else ['execute'])
+        _label(path) for path in paths] + (['mutant-guard'] if guard else ['execute'])
     require([c.get('label') for c in commands] == labels, f'{name}: wrong command sequence')
+    modules = [command.get('launch', {}).get('produced') for command in commands[1:1 + len(paths)]]
+    require(all(isinstance(group, dict) for group in modules), f'{name}: missing compiled module')
     executable = {k: compiler[k] for k in ('bytes', 'sha256')}
     for index, command in enumerate(commands):
         launch = command.get('launch')
@@ -283,9 +320,14 @@ def _check_launches(output, row, compiler, root):
                     f'{name}: foreign command transcript')
         if compiling:
             produced = launch.get('produced')
-            require(isinstance(produced, dict) and produced == modules[compile_index]
-                    and produced['relative'] == f'{name}/{Path(paths[compile_index]).stem}.olean',
-                    f'{name}: wrong compiled module')
+            suffixes = module_files(Path('x.olean')) if read_header(
+                (root / 'lean' / paths[compile_index]).read_text()).is_module else {'.olean': None}
+            require(isinstance(produced, dict) and set(produced) == set(suffixes),
+                    f'{name}: wrong compiled module roles')
+            for suffix, record in produced.items():
+                require(record['relative'] == f"{name}/rebuilt/{Path(paths[compile_index]).with_suffix('').as_posix()}{suffix}",
+                        f'{name}: wrong compiled module')
+                _read(output, record)
         cwd = 'source/lean' if baseline else 'sandbox/lean'
         target = paths[compile_index] if compiling else witness
         argv = (['compiler', '--root=sandbox/lean', '-o',
@@ -303,12 +345,17 @@ def _check_launches(output, row, compiler, root):
         require(isinstance(observed_source, dict) and observed_source.get('relative') == f'{name}/{label}.source.lean',
                 f'{name}: wrong command source role')
         actual_source = _read(output, observed_source).read_bytes()
-        if compiling and name in PARAMETERS:
-            item = next((item for item in row['sources'] if item['path'] == target), None)
-            expected_source = (_read(output, item['mutant']).read_bytes() if item
-                               else (root / 'lean' / target).read_bytes())
+        if compiling:
+            if name in PARAMETERS:
+                item = next((item for item in row['sources'] if item['path'] == target), None)
+                expected_source = (_read(output, item['mutant']).read_bytes() if item
+                                   else (root / 'lean' / target).read_bytes())
+            elif target in changed_paths:
+                expected_source = _read(output, row['mutant']).read_bytes()
+            else:
+                expected_source = (root / 'lean' / target).read_bytes()
         else:
-            expected_source = _read(output, row['mutant'] if compiling else row['guard' if guard else 'witness']).read_bytes()
+            expected_source = _read(output, row['guard' if guard else 'witness']).read_bytes()
         require(actual_source == expected_source, f'{name}: wrong command source')
         selected_paths = paths if baseline or not compiling else paths[:compile_index]
         selected = launch.get('selected')
@@ -318,18 +365,27 @@ def _check_launches(output, row, compiler, root):
             require(isinstance(entry, dict) and entry.get('module') == str(Path(path).with_suffix('.olean'))
                     and entry.get('role') == ('original-build' if baseline else 'overlay'),
                     f'{name}: wrong selected module or role')
-            record = entry.get('artifact')
-            require(isinstance(record, dict) and
-                    record.get('relative') == f'{name}/{label}-{Path(path).stem}.selected.olean',
+            group = entry.get('artifacts')
+            suffixes = module_files(Path('x.olean')) if read_header((root / 'lean' / path).read_text()).is_module else {'.olean': None}
+            require(isinstance(group, dict) and set(group) == set(suffixes),
                     f'{name}: wrong selected module identity')
-            _read(output, record)
-            if not baseline:
-                require(record['sha256'] == modules[module_index]['sha256']
-                        and record['bytes'] == modules[module_index]['bytes'],
-                        f'{name}: selected changed module differs from retained output')
+            for suffix, record in group.items():
+                require(record.get('relative') == f"{name}/selected/{label}/{Path(path).with_suffix('').as_posix()}{suffix}",
+                        f'{name}: wrong selected module identity')
+                _read(output, record)
+                if not baseline:
+                    produced = modules[module_index][suffix]
+                    require((record['sha256'], record['bytes']) == (produced['sha256'], produced['bytes']),
+                            f'{name}: selected changed module differs from retained output')
+        if not baseline and not compiling:
+            for path, record in zip(changed_paths, row['modules'] if name in PARAMETERS else [row['module']]):
+                index = paths.index(path)
+                require(record == modules[index]['.olean'], f'{name}: wrong edited module role')
                 if name not in PARAMETERS or any(edit.path == path for edit in PARAMETERS[name]):
-                    baseline_record = commands[0]['launch']['selected'][module_index]['artifact']
-                    require(baseline_record['sha256'] != record['sha256'], f'{name}: stale original module')
+                    baseline_group = commands[0]['launch']['selected'][index]['artifacts']
+                    require(any((baseline_group[s]['sha256'], baseline_group[s]['bytes']) !=
+                                (modules[index][s]['sha256'], modules[index][s]['bytes'])
+                                for s in modules[index]), f'{name}: stale original module group')
 
 
 def run(root: Path, output: Path, *, original_block: Path, lake: str | None = None):
@@ -346,7 +402,7 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
     def run_process(cwd, case, label, argv, launches, *, env, stdin=None, **kwargs):
         # Observe the actual arguments, environment and selected files immediately
         # before the process starts, while the temporary overlay still exists.
-        paths, _ = _case_paths(case.name)
+        paths, _ = _plan(root, case.name)
         baseline = cwd == root / 'lean'
         overlay = cwd / '.lake/build/lib/lean'
         roots = [(str(lean), 'compiler'),
@@ -367,19 +423,27 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
         command = [logical(arg) for arg in argv]
         search = [logical(p) for p in env['LEAN_PATH'].split(os.pathsep)]
         compiling = label.startswith('compile-')
-        available = paths if baseline or not compiling else paths[:[Path(p).stem for p in paths].index(label[8:])]
+        available = paths if baseline or not compiling else paths[ : [_label(p) for p in paths].index(label)]
         selected = []
         for path in available:
             module = Path(path).with_suffix('.olean')
             chosen = next((Path(p) / module for p in env['LEAN_PATH'].split(os.pathsep)
                            if (Path(p) / module).is_file()), None)
             require(chosen is not None, f'{case.name}: selected module missing: {module}')
-            if not baseline:
-                require(not chosen.is_symlink(), f'{case.name}: changed module is a stale symlink')
-            snapshot = case / (label + '-' + module.stem + '.selected.olean')
-            shutil.copyfile(chosen, snapshot)
-            selected.append({'module': module.as_posix(), 'role': search[0],
-                             'artifact': _file(output, snapshot)})
+            # Baseline inputs may be immutable links; copy the resolved bytes.
+            snapshot = case / 'selected' / label / module.with_suffix('')
+            source = (root / 'lean' if baseline else cwd) / path
+            suffixes = module_files(chosen)
+            required = suffixes if read_header(source.read_text()).is_module else {'.olean': chosen}
+            artifacts = {}
+            for suffix, artifact in required.items():
+                require(artifact.is_file() and (baseline or not artifact.is_symlink()),
+                        f'{case.name}: missing or stale selected artifact: {artifact}')
+                dest = Path(str(snapshot) + suffix)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(artifact, dest)
+                artifacts[suffix] = _file(output, dest)
+            selected.append({'module': module.as_posix(), 'role': search[0], 'artifacts': artifacts})
         source_path = Path(argv[-1])
         source_snapshot = case / (label + '.source.lean')
         shutil.copyfile(source_path, source_snapshot)
@@ -453,10 +517,12 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
         binding = {}
         modules = []
         with isolated_lean(root, case, edits, binding) as sandbox:
-            overlay, mutated_env = prepare_overlay(root, sandbox, SPEC, COMPRESSION)
-            for path in (SPEC, COMPRESSION):
-                retained = _compile(sandbox, overlay, case, path, lean, launches, mutated_env, run_process)
-                modules.append(_file(output, retained))
+            paths, witness_path = _plan(root, name)
+            overlay, mutated_env = prepare_overlay(root, sandbox, *paths, witness_path)
+            built = {}
+            for path in paths:
+                built[path] = _compile(sandbox, overlay, case, path, lean, launches, mutated_env, run_process)
+            modules.extend(_file(output, built[path]) for path in (SPEC, COMPRESSION))
             _, actual, _ = run_process(sandbox, case, 'execute',
                                        [str(lean), '--run', str(sandbox / PARAMETER_WITNESS)],
                                        launches, timeout=30, env=mutated_env)
@@ -608,7 +674,7 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
                  'commands': [_capture_command(output, c) for c in launches]})
     for row in rows:
         row['classification'] = _classification(row['id'])
-    report = {'schema': 2, 'compiler': compiler, 'cases': rows}
+    report = {'schema': 3, 'compiler': compiler, 'cases': rows}
     (output / 'report.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     check_evidence(output, root=root, compiler=compiler)
     return list(IDS)
@@ -626,7 +692,7 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
 
     from historical_v5_bytes import _strict_load
     report = _strict_load((output / 'report.json').read_text(), 'mutation report')
-    require(report['schema'] == 2 and [r['id'] for r in report['cases']] == list(IDS),
+    require(report['schema'] == 3 and [r['id'] for r in report['cases']] == list(IDS),
             'mutation inventory changed')
     require(report['compiler'] == compiler, 'compiler identity changed')
     for row in report['cases']:
@@ -642,11 +708,8 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
             for key in ('guard', 'patch', 'module'):
                 _read(output, row[key])
             commands = row['commands']
-            require([c['label'] for c in commands] ==
-                    ['original-guard', 'compile-CodecSpec', 'mutant-guard'],
-                    'codec weakening: wrong command inventory')
             for index, command in enumerate(commands):
-                require(command['exitCode'] == (1 if index == 2 else 0) and not command['timedOut'],
+                require(command['exitCode'] == (1 if index == len(commands) - 1 else 0) and not command['timedOut'],
                         'codec weakening: unrelated command failure')
                 _read(output, command['stdout'])
                 _read(output, command['stderr'])
@@ -664,11 +727,8 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
             for key in ('guard', 'patch', 'module'):
                 _read(output, row[key])
             commands = row['commands']
-            require([c['label'] for c in commands] ==
-                    ['original-guard', 'compile-SaplingTreeProofs', 'mutant-guard'],
-                    'opaque premise: wrong command inventory')
             for index, command in enumerate(commands):
-                require(command['exitCode'] == (1 if index == 2 else 0) and not command['timedOut'],
+                require(command['exitCode'] == (1 if index == len(commands) - 1 else 0) and not command['timedOut'],
                         'opaque premise: unrelated command failure')
                 _read(output, command['stdout'])
                 _read(output, command['stderr'])
@@ -692,11 +752,8 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
                       'omits Zcash.Validation.Historical.SaplingTreeValidation.plan')
             require(row['marker'] == marker, f'{name}: wrong diagnostic')
             commands = row['commands']
-            require([c['label'] for c in commands] ==
-                    ['original-guard', 'compile-MixedBlockValidationExec', 'mutant-guard'],
-                    f'{name}: wrong command inventory')
             for index, command in enumerate(commands):
-                require(command['exitCode'] == (1 if index == 2 else 0) and not command['timedOut'],
+                require(command['exitCode'] == (1 if index == len(commands) - 1 else 0) and not command['timedOut'],
                         f'{name}: unrelated command failure')
                 _read(output, command['stdout'])
                 _read(output, command['stderr'])
@@ -726,8 +783,6 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
             require(row['expected'] == expected and row['actual'] == actual and expected != actual,
                     f'{name}: wrong observation')
             commands = row['commands']
-            require([c['label'] for c in commands] == ['original', 'compile-' + Path(edit.path).stem, 'execute'],
-                    f'{name}: wrong command inventory')
             for command in commands:
                 require(command['exitCode'] == 0 and not command['timedOut'], f'{name}: failed command')
                 _read(output, command['stdout'])
@@ -759,9 +814,6 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
             require(row['expected'] == expected and row['actual'] == actual and expected != actual,
                     f'{name}: wrong parameter distinction')
             commands = row['commands']
-            require([c['label'] for c in commands] ==
-                    ['original', 'compile-Spec', 'compile-Compression', 'execute'],
-                    f'{name}: wrong command inventory')
             for command in commands:
                 require(command['exitCode'] == 0 and not command['timedOut'], f'{name}: failed command')
                 _read(output, command['stdout'])
@@ -784,8 +836,6 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
         require(row['expected'] == expected and row['actual'] == mutant_expected and expected != mutant_expected,
                 f'{name}: wrong expectations or outcome')
         commands = row['commands']
-        require([c['label'] for c in commands] == ['original', 'compile-Exec', 'execute'],
-                f'{name}: wrong command inventory')
         for command in commands:
             require(command['exitCode'] == 0 and not command['timedOut'], f'{name}: failed command')
             _read(output, command['stdout'])

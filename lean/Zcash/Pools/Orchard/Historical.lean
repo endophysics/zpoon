@@ -1,4 +1,8 @@
-import Zcash.Types
+module
+
+public import Zcash.Types
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Historical
 

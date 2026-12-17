@@ -1,5 +1,9 @@
+module
+
 import Tests.WireSproutNative
 import Zcash.Validation.Historical.LegacyBlockProjectionExec
+meta import Tests.WireSproutNative
+meta import Zcash.Validation.Historical.LegacyBlockProjectionExec
 
 namespace Tests.WireEffectiveV2Native
 
@@ -30,4 +34,4 @@ def run := WireSproutNative.run legacyFormat "historical_effective_v2_probe"
 
 end Tests.WireEffectiveV2Native
 
-def main := Tests.WireEffectiveV2Native.run
+public def main := Tests.WireEffectiveV2Native.run

@@ -1,6 +1,30 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.NoteTreeActionProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeActionProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Validation.Historical.ActionAuthorizationExec
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.V5PreparedContextProofs
+-- END generated private audit imports
 
 namespace Tests.NoteTreeDependencies
 
@@ -10,7 +34,7 @@ open Zcash.Validation.Historical
 open Zcash.Validation.Historical.MixedBlockValidation
 open Zcash.Primitives.Historical
 
-private def closure (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def closure (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut remaining := #[root]
   while !remaining.isEmpty do

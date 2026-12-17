@@ -1,4 +1,8 @@
-import Zcash.Encoding.Fields.LocalityProofs
+module
+
+public import Zcash.Encoding.Fields.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

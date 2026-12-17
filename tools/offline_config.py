@@ -233,7 +233,7 @@ def _lean_network(fields, values):
     lines = [f"def {LEAN_NAMES.get(name, _camel(name))} : {_lean_type(fields[name])} := "
              f"{formulas[name] if name in formulas else json.dumps(values[name])}" for name in order]
     # Fixed schedule: intermediate rows share one height, not a second list of upgrades.
-    return (f"-- {NOTICE}\nimport Zcash.Network.Public\n\nnamespace Zcash.Network.Offline\n\n"
+    return (f"-- {NOTICE}\nmodule\n\npublic import Zcash.Network.Public\n\n@[expose] public section\n\nnamespace Zcash.Network.Offline\n\n"
             + "\n".join(lines) + "\n\n"
             "def activationHeight : Zcash.Network.Upgrade → Nat\n"
             "  | .genesis => 0\n  | .nu7 => nu7ActivationHeight\n  | _ => predecessorActivationHeight\n\n"
@@ -256,7 +256,7 @@ def _lean_exchange(deployment, request, observations):
         return ",\n    ".join(f'("{field}", toJson {prefix}{_camel(field)})' for field in fields)
 
     body = json.dumps(json.dumps(request, separators=(",", ":")))
-    return (f"-- {NOTICE}\nimport Lean.Data.Json\n\nopen Lean\n\nnamespace Zcash.Runtime.Offline.Configuration\n\n"
+    return (f"-- {NOTICE}\nmodule\n\npublic import Lean.Data.Json\n\npublic section\n\nopen Lean\n\nnamespace Zcash.Runtime.Offline.Configuration\n\n"
             + f'def request : String := {body}\n\n'
             + structure("Deployment", deployment) + "\n"
             + structure("Observed", observations) + "  deployment : Deployment\n\n"

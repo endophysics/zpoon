@@ -1,8 +1,12 @@
-import Zcash.Chain.Historical
-import Zcash.Chain.Historical.Spec
-import Zcash.Validation.Historical.AdmissionProofs
-import Zcash.Validation.Historical.CompletionProofs
-import Zcash.Validation.Historical.Contracts
+module
+
+public import Zcash.Chain.Historical
+public import Zcash.Chain.Historical.Spec
+public import Zcash.Validation.Historical.AdmissionProofs
+public import Zcash.Validation.Historical.CompletionProofs
+public import Zcash.Validation.Historical.Contracts
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical
 

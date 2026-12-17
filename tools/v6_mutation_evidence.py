@@ -19,7 +19,9 @@ from typing import Any
 
 from observations import identity
 from qualification import QualificationError, require, run_process
-from v5_wire_mutations import compilation_order
+from lean_artifacts import module_files
+from lean_header import read_header
+from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 
 
 # This consumer-owned registry prevents the campaign producer from selecting
@@ -279,6 +281,34 @@ def _load_overlay(case: Path, output: Path, compiler: dict, modules: list[Path],
             "compiler": compiler, "cwd": str(case), "leanPath": overlay, "imports": imports, "launch": launch}
 
 
+def _recompile_overlay(root: Path, case: Path, output: Path, compiler: dict,
+                       modules: list[Path], artifacts: list[dict]) -> None:
+    """Bind every output part to a fresh compilation of the prescribed source graph."""
+    with tempfile.TemporaryDirectory(prefix="v6-recompile-") as directory:
+        overlay = Path(directory) / "oleans"
+        overlay.mkdir()
+        seed_overlay(root / "lean/.lake/build/lib/lean", overlay,
+                     {path.with_suffix(".olean") for path in modules})
+        for relative in modules:
+            dest = (overlay / relative).with_suffix(".olean")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            label = f"{case.name}-recompile-" + relative.with_suffix("").as_posix().replace("/", "-")
+            launches: list[dict] = []
+            run_process(root / "lean", output, label,
+                        [compiler["path"], "--json", "--root=" + str(case / "source"),
+                         "-o", str(dest), str(case / "source" / relative)],
+                        launches, timeout=35, env=os.environ | {"LEAN_PATH": str(overlay)})
+            artifacts.extend(launches[0][stream] for stream in ("stdout", "stderr"))
+            _successful_lean_build(output, label, f"{case.name}: {label}")
+            actual = (case / "oleans" / relative).with_suffix(".olean")
+            expected_files = module_files(dest) if read_header((case / "source" / relative).read_text()).is_module \
+                else {".olean": dest}
+            actual_files = module_files(actual)
+            for suffix, expected in expected_files.items():
+                _require(identity(expected)["sha256"] == identity(actual_files[suffix])["sha256"],
+                         f"{case.name}: compiled artifact provenance differs for {relative.as_posix()} {suffix}")
+
+
 def _diagnostic(witness: str) -> str:
     return f"Expression\n  {witness}\ndid not evaluate to `true`"
 
@@ -368,6 +398,7 @@ def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, wit
     _require(_string_list(row.get("independentWitnesses"), f"{identifier}.independent witnesses")
              == list(witnesses) == list(expected_witnesses), f"{identifier}: independent witnesses differ")
     _bound_identity(root / "lean" / witness, row.get("witness"), f"{identifier}: witness")
+    rebuild = mutation_closure(root / "lean", rebuild, rebuild | {witness}) - {witness}
     ordered = compilation_order(root / "lean", rebuild)
     recorded_rebuild = _string_list(row.get("rebuildModules"), f"{identifier}.rebuild modules")
     roots = set(REQUIRED_PROOF_ROOTS.get(identifier, ()))
@@ -389,13 +420,24 @@ def _validate_mutant(row: dict, *, root: Path, output: Path, compiler: dict, wit
     modules = row.get("modules")
     _require(type(modules) is list and len(modules) == len(ordered), f"{identifier}: module evidence count differs")
     for relative, module in zip(ordered, modules, strict=True):
-        _require(type(module) is dict and set(module) == {"module", "source", "olean"}
+        _require(type(module) is dict and set(module) == {"module", "source", "olean", "companions"}
                  and module["module"] == relative.as_posix(), f"{identifier}: module evidence order differs")
         source = case / "source" / relative
         olean = (case / "oleans" / relative).with_suffix(".olean")
         _bound_file(source, module["source"], artifacts, f"{identifier}: {relative.as_posix()} source")
+        _require(not olean.is_symlink(), f"{identifier}: symlinked overlay for {relative.as_posix()}")
         _bound_file(olean, module["olean"], artifacts, f"{identifier}: {relative.as_posix()} overlay")
         _require(module["olean"]["bytes"] > 0, f"{identifier}: empty compiled overlay for {relative.as_posix()}")
+        companions = module["companions"]
+        expected_companions = {suffix: path for suffix, path in module_files(olean).items() if suffix != ".olean"}
+        if not read_header(expected_sources[relative]).is_module:
+            expected_companions = {}
+        _require(type(companions) is dict and companions.keys() == expected_companions.keys(),
+                 f"{identifier}: companion inventory differs for {relative.as_posix()}")
+        for suffix, path in expected_companions.items():
+            _require(not path.is_symlink(), f"{identifier}: symlinked companion for {relative.as_posix()}")
+            _bound_file(path, companions[suffix], artifacts, f"{identifier}: {relative.as_posix()} {suffix}")
+            _require(companions[suffix]["bytes"] > 0, f"{identifier}: empty companion for {relative.as_posix()}")
         try:
             actual_source = source.read_text(encoding="utf-8")
         except OSError as error:
@@ -444,4 +486,8 @@ def consume_mutations(root: Path, output: Path, rows: list[dict], artifacts: lis
         row, root=root, output=output, compiler=compiler, witness=witness,
         plan=plans[row["id"]], artifacts=artifacts)) for row in rows[1:]]
     validation = Path(tempfile.mkdtemp(prefix="overlay-imports.", dir=output))
-    return [_load_overlay(case, validation, compiler, modules, artifacts) for case, modules in overlays]
+    results = []
+    for case, modules in overlays:
+        results.append(_load_overlay(case, validation, compiler, modules, artifacts))
+        _recompile_overlay(root, case, validation, compiler, modules, artifacts)
+    return results

@@ -1,4 +1,8 @@
-import Zcash.Validation.Seeded.Spec
+module
+
+public import Zcash.Validation.Seeded.Spec
+
+@[expose] public section
 
 namespace Zcash.Chain.Seeded
 

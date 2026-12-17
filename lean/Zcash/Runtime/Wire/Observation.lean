@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Zcash.Runtime.LegacyIdentity.Sha256
-import Zcash.Transaction.Supported.Spec
+module
+
+public import Lean.Data.Json
+public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Transaction.Supported.Spec
+
+public section
 
 namespace Zcash.Runtime.Wire.Observation
 

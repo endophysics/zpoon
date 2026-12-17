@@ -1,6 +1,11 @@
-import Zcash.Encoding.Words.Exec
-import Zcash.Transaction.Digest.V5.EffectsExec
-import Zcash.Transaction.Digest.V6.Spec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Transaction.Digest.V5.EffectsExec
+public import Zcash.Transaction.Digest.V6.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6
 

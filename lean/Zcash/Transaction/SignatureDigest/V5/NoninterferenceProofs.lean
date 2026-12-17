@@ -1,5 +1,9 @@
-import Zcash.Transaction.Identity.V5.Properties
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+module
+
+public import Zcash.Transaction.Identity.V5.Properties
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V5
 

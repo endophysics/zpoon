@@ -1,4 +1,8 @@
-import Zcash.Runtime.ContextProtocol
+module
+
+public import Zcash.Runtime.ContextProtocol
+
+public section
 
 namespace Tests.Controls.Context
 

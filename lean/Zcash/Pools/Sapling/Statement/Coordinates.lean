@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.Statement.Spec
+module
+
+public import Zcash.Pools.Sapling.Statement.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.Statement.Coordinates
 
@@ -23,6 +27,7 @@ private def d : Nat := (jubjubQ - 10240) * power 10241 (jubjubQ - 2) % jubjubQ
 
 /-- Complete twisted Edwards addition for a = -1. Invert (1+t)(1-t)
 once. The two decoded inputs must first pass the full-curve equation. -/
+@[no_expose]
 def add (p q : Point) : Point :=
   let uu := p.u.val * q.u.val
   let vv := p.v.val * q.v.val
@@ -38,6 +43,7 @@ private def multiple (n : Nat) (p : Point) : Point :=
     if n % 2 = 0 then a else add p a
 termination_by n
 
+@[no_expose]
 def scale (k : Int) (p : Point) : Point :=
   let a := multiple k.natAbs p
   if k < 0 then neg a else a

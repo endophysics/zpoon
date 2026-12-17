@@ -1,8 +1,12 @@
-import Zcash.Encoding.Fields.Exec
-import Zcash.Runtime.Historical.Frames
-import Zcash.Runtime.LegacyIdentity.Sha256
-import Zcash.Pools.Orchard.NoteTree.Compression
-import Zcash.Validation.Historical.NoteTreeStaged
+module
+
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Pools.Orchard.NoteTree.Compression
+public import Zcash.Validation.Historical.NoteTreeStaged
+
+public section
 
 namespace Zcash.Runtime.Historical.NoteTree
 
@@ -12,12 +16,12 @@ open Zcash.Validation.Historical.NoteTreeStaged (Error Request Reply)
 open Zcash.Pools.Orchard.NoteTree (Node nodeBytes packedMessage domain)
 open Zcash.Pools.Orchard.Statement (pallasQ)
 
-private def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
+def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
 private def maxFrameBytes : Nat := 16 * 1024
 private def jobBound : Nat := 2 ^ 64
 private def wordBound : Nat := 2 ^ 32
 
-private structure Session where
+structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
 

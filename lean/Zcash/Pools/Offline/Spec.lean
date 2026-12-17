@@ -1,10 +1,14 @@
-import Zcash.Pools.Transparent.Offline.Spec
-import Zcash.Header.Offline.Spec
-import Zcash.Accounting.Spec
-import Zcash.Accounting.Offline
-import Zcash.Pools.Sapling
-import Zcash.Pools.Orchard.Spec
-import Zcash.Pools.Ironwood
+module
+
+public import Zcash.Pools.Transparent.Offline.Spec
+public import Zcash.Header.Offline.Spec
+public import Zcash.Accounting.Spec
+public import Zcash.Accounting.Offline
+public import Zcash.Pools.Sapling
+public import Zcash.Pools.Orchard.Spec
+public import Zcash.Pools.Ironwood
+
+@[expose] public section
 
 namespace Zcash.Pools.Offline
 

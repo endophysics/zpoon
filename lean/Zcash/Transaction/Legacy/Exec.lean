@@ -1,6 +1,10 @@
-import Zcash.Transaction.Legacy.Spec
-import Zcash.Transaction.V1.Exec
-import Zcash.Transaction.EffectiveV2.Exec
+module
+
+public import Zcash.Transaction.Legacy.Spec
+public import Zcash.Transaction.V1.Exec
+public import Zcash.Transaction.EffectiveV2.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Legacy
 

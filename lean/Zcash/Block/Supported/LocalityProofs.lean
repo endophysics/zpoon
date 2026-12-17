@@ -1,6 +1,10 @@
-import Zcash.Block.Framing.LocalityProofs
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.Supported.LocalityProofs
+module
+
+public import Zcash.Block.Framing.LocalityProofs
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.Supported.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Supported
 

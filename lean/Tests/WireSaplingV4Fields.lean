@@ -1,4 +1,7 @@
+module
+
 import Zcash.Pools.Sapling.WireV4.Proofs
+meta import Zcash.Pools.Sapling.WireV4.Proofs
 
 namespace Tests.WireSaplingV4Fields
 

@@ -1,5 +1,9 @@
-import Zcash.Transaction.V6.ValueReadbackProofs
-import Zcash.Validation.Historical.V6ProjectionProofs
+module
+
+public import Zcash.Transaction.V6.ValueReadbackProofs
+public import Zcash.Validation.Historical.V6ProjectionProofs
+
+public section
 
 namespace Downstream.V6OriginalBytes
 

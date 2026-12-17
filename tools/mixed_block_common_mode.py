@@ -222,6 +222,7 @@ def run(root: Path, output: Path, sha_backend: Path, blake_backend: Path) -> tup
 
     signatures = mutant_project / "CommonModeTheoremSignatures.lean"
     signatures.write_text("\n".join((
+        "module", "",
         "import Zcash.Validation.Historical.MixedBlockValidationProofs",
         "#check Zcash.Validation.Historical.MixedBlockProjection.Source.v6_leaves_at",
         "#check Zcash.Validation.Historical.MixedBlockCommitments.decodeExact_sound",

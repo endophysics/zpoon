@@ -1,7 +1,38 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.ScriptExecutionProofs
 import Zcash.Pools.Transparent.Script.VM.Witness
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.ScriptExecutionProofs
+import all Zcash.Chain.Historical.SigopsProofs
+import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Pools.Transparent.Script.Proofs
+import all Zcash.Pools.Transparent.Script.VM.CoreProofs
+import all Zcash.Pools.Transparent.Script.VM.CryptoProofs
+import all Zcash.Pools.Transparent.Script.VM.EndProofs
+import all Zcash.Pools.Transparent.Script.VM.IfProofs
+import all Zcash.Pools.Transparent.Script.VM.LocalProofs
+import all Zcash.Pools.Transparent.Script.VM.PlainProofs
+import all Zcash.Pools.Transparent.Script.VM.Proofs
+import all Zcash.Pools.Transparent.Script.VM.PushProofs
+import all Zcash.Pools.Transparent.Script.VM.SigningProofs
+import all Zcash.Pools.Transparent.Script.VM.SkipProofs
+import all Zcash.Pools.Transparent.Script.VM.TimeProofs
+import all Zcash.Pools.Transparent.Script.VM.Witness
+import all Zcash.Transaction.EffectiveV2.LayoutProofs
+import all Zcash.Transaction.V3.LayoutProofs
+import all Zcash.Transaction.V4.LayoutProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.ScriptExecutionProofs
+import all Zcash.Validation.Historical.SigopsProofs
+import all Zcash.Validation.Historical.SigopsWireProofs
+-- END generated private audit imports
 
 namespace Tests.ScriptVMDependencies
 open Lean Elab Command Zcash.Validation.Historical Zcash.Primitives.Historical

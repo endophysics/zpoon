@@ -1,6 +1,10 @@
-import Zcash.Transaction.V1.Exec
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Transaction.Transparent.Wire.Spec
+module
+
+public import Zcash.Transaction.V1.Exec
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Transaction.Transparent.Wire.Spec
+
+public section
 
 namespace Tests.WireV1Cases
 

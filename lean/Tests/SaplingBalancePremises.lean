@@ -1,3 +1,5 @@
+module
+
 import Tests.SaplingBalance
 import Zcash.Chain.Historical.SaplingBalanceProofs
 

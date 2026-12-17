@@ -1,8 +1,12 @@
-import Zcash.Transaction.Digest.V5.StagedProofs
-import Zcash.Transaction.Digest.V6.Staged
-import Zcash.Transaction.Identity.V6.Exec
-import Zcash.Transaction.AuthorizationCommitment.V6.Exec
-import Zcash.Transaction.SignatureDigest.V6.Exec
+module
+
+public import Zcash.Transaction.Digest.V5.StagedProofs
+public import Zcash.Transaction.Digest.V6.Staged
+public import Zcash.Transaction.Identity.V6.Exec
+public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+public import Zcash.Transaction.SignatureDigest.V6.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Staged
 

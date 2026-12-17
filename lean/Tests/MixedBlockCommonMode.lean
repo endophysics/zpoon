@@ -1,4 +1,7 @@
+module
+
 import Zcash.Validation.Historical.MixedBlockValidationProofs
+meta import Zcash.Validation.Historical.MixedBlockValidationProofs
 
 namespace Tests.MixedBlockCommonMode
 

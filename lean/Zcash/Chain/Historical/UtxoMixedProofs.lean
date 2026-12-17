@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.UtxoBytesProofs
-import Zcash.Validation.Historical.MixedBlockValidationProofs
+module
+
+public import Zcash.Chain.Historical.UtxoBytesProofs
+public import Zcash.Validation.Historical.MixedBlockValidationProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

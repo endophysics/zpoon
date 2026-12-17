@@ -13,7 +13,10 @@ import subprocess
 import tempfile
 
 from historical_mutation import Edit, apply_edit
+from lean_artifacts import module_files
+from lean_header import read_header
 from observations import identity
+from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 
 VM = 'Zcash/Pools/Transparent/Script/VM/'
 EXEC = VM + 'Exec.lean'
@@ -69,84 +72,74 @@ def _command(cwd: Path, env: dict, args: list[str], out: Path, label: str, *, ex
     stderr.write_text(result.stderr)
     if result.returncode != expected_exit:
         raise RuntimeError(f'{label} failed ({result.returncode}): {result.stdout}\n{result.stderr}')
-    return {'argv': args, 'exit': result.returncode, 'stdout': identity(stdout), 'stderr': identity(stderr)}
+    return {'argv': args, 'exit': result.returncode, 'stdout': identity(stdout), 'stderr': identity(stderr),
+            'cwd': str(cwd), 'leanPath': env['LEAN_PATH']}
 
 
 def _parse(text: str) -> dict:
     return dict(line.split(': ', 1) for line in text.splitlines())
 
 
-def _caller_control(lean_dir: Path, out: Path, lean: str, env: dict) -> dict:
-    case = out / CALLER_ID
-    case.mkdir()
-    baseline = _command(lean_dir, env, [lean, str(lean_dir / CALLER_PROOF)], case, 'baseline-proof')
-    original = lean_dir / CALLER
-    proof = lean_dir / CALLER_PROOF
-    with tempfile.TemporaryDirectory(prefix='script-caller-mutant-') as temp:
-        sandbox = Path(temp)
-        overlay = sandbox / 'lib'
-        cache = lean_dir / '.lake/build/lib/lean'
-        module = Path(CALLER).with_suffix('.olean')
-        def exclude(directory, names):
-            relative = Path(directory).relative_to(cache)
-            return {name for name in names if relative == module.parent and name.startswith(module.name)}
-        shutil.copytree(cache, overlay, copy_function=os.symlink, ignore=exclude)
-        menv = {**env, 'LEAN_PATH': str(overlay)}
-        source = sandbox / CALLER
-        source.parent.mkdir(parents=True, exist_ok=True)
-        text = apply_edit(original.read_text(), CALLER_EDIT)
-        source.write_text(text)
-        retained = case / 'mutant.lean'
-        retained.write_text(text)
-        compiled = overlay / module
-        compiled.parent.mkdir(parents=True, exist_ok=True)
-        compile_command = _command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(compiled), str(source)], case, 'compile-caller')
-        saved = case / 'mutant.olean'
-        shutil.copyfile(compiled, saved)
-        failed = _command(lean_dir, menv, [lean, str(proof)], case, 'mutant-proof', expected_exit=1)
-        diagnostic = Path(failed['stdout']['path']).read_text() + Path(failed['stderr']['path']).read_text()
-        if ('error: unsolved goals' not in diagnostic or 'gate : ScriptExecution.check' not in diagnostic
-                or '⊢ Except.error e = Except.ok ()' not in diagnostic):
-            raise RuntimeError('caller proof did not fail at the script gate: ' + diagnostic)
-        return {'id': CALLER_ID, 'original': identity(original), 'proof': identity(proof),
-                'source': identity(retained), 'module': identity(saved),
-                'commands': [baseline, compile_command, failed]}
+def _spec(name):
+    if name == CALLER_ID:
+        return (CALLER_EDIT,), CALLER_PROOF, None, None
+    if name == PREMISE_ID:
+        return (PREMISE_EDIT,), DEPENDENCIES, None, None
+    edits, target, changed = MUTANTS[name]
+    return edits, WITNESS, target, changed
 
 
-def _premise_control(lean_dir: Path, out: Path, lean: str, env: dict) -> dict:
-    case = out / PREMISE_ID
-    case.mkdir()
-    original = lean_dir / PRINCIPAL
-    guard = lean_dir / DEPENDENCIES
-    baseline = _command(lean_dir, env, [lean, str(guard)], case, 'baseline-guard')
-    with tempfile.TemporaryDirectory(prefix='script-premise-mutant-') as temp:
-        sandbox = Path(temp)
-        overlay = sandbox / 'lib'
-        cache = lean_dir / '.lake/build/lib/lean'
-        module = Path(PRINCIPAL).with_suffix('.olean')
-        def exclude(directory, names):
-            relative = Path(directory).relative_to(cache)
-            return {name for name in names if relative == module.parent and name.startswith(module.name)}
-        shutil.copytree(cache, overlay, copy_function=os.symlink, ignore=exclude)
-        menv = {**env, 'LEAN_PATH': str(overlay)}
-        source = sandbox / PRINCIPAL
-        source.parent.mkdir(parents=True, exist_ok=True)
-        text = apply_edit(original.read_text(), PREMISE_EDIT)
-        source.write_text(text)
-        retained = case / 'mutant.lean'
-        retained.write_text(text)
-        compiled = overlay / module
-        compiled.parent.mkdir(parents=True, exist_ok=True)
-        build = _command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(compiled), str(source)], case, 'compile-principal')
-        saved = case / 'mutant.olean'
-        shutil.copyfile(compiled, saved)
-        failed = _command(lean_dir, menv, [lean, str(guard)], case, 'mutant-guard', expected_exit=1)
-        diagnostic = Path(failed['stdout']['path']).read_text() + Path(failed['stderr']['path']).read_text()
-        if 'error:' not in diagnostic or 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' not in diagnostic:
-            raise RuntimeError('whole-Script premise was not diagnosed by the principal guard: ' + diagnostic)
-        return {'id': PREMISE_ID, 'original': identity(original), 'guard': identity(guard),
-                'source': identity(retained), 'module': identity(saved),
-                'commands': [baseline, build, failed]}
+def _plan(lean_dir, edits, witness):
+    changed = {Path(edit.path) for edit in edits}
+    consumer = Path(witness)
+    affected = mutation_closure(lean_dir, changed, changed | {consumer})
+    return compilation_order(lean_dir, affected - {consumer})
+
+
+def _label(path):
+    return 'compile-' + path.with_suffix('').as_posix().replace('/', '-')
+
+
+def _group(source, module, destination):
+    paths = module_files(module)
+    required = paths if read_header(source.read_text()).is_module else {'.olean': module}
+    records = {}
+    for suffix, path in required.items():
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f'missing or stale module artifact: {path}')
+        target = Path(str(destination) + suffix)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        records[suffix] = identity(target)
+    return records
+
+
+def _snapshots(lean_dir, root, paths, case, label, *, original=False):
+    selected = []
+    for path in paths:
+        module = (root / path).with_suffix('.olean')
+        suffixes = module_files(module)
+        required = suffixes if read_header((lean_dir / path).read_text()).is_module else {'.olean': module}
+        artifacts = {}
+        for suffix, candidate in required.items():
+            if not candidate.is_file() or (not original and candidate.is_symlink()):
+                raise ValueError(f'missing or stale selected module artifact: {candidate}')
+            destination = case / 'selected' / label / path.with_suffix('')
+            dest = Path(str(destination) + suffix)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(candidate, dest)
+            artifacts[suffix] = identity(dest)
+        selected.append({'module': path.as_posix(), 'role': 'original-build' if original else 'overlay',
+                         'artifacts': artifacts})
+    return selected
+
+
+def _diagnosis(name, command):
+    text = ''.join(Path(command[key]['path']).read_text() for key in ('stdout', 'stderr'))
+    if name == CALLER_ID:
+        return ('error: unsolved goals' in text and 'gate : ScriptExecution.check' in text
+                and '⊢ Except.error e = Except.ok ()' in text)
+    return 'error:' in text and 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' in text
 
 
 def run(root: Path, output: Path) -> list[str]:
@@ -155,140 +148,201 @@ def run(root: Path, output: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=False)
     lean_dir = root / 'lean'
     cache = lean_dir / '.lake/build/lib/lean'
-    lean = shutil.which('lean')
-    if not lean:
-        raise RuntimeError('Lean executable not found')
-    prefix = subprocess.check_output([lean, '--print-prefix'], cwd=lean_dir, text=True).strip()
+    lake = os.environ.get('ZPOON_LAKE', 'lake')
+    prefix = subprocess.check_output([lake, 'env', 'lean', '--print-prefix'], cwd=lean_dir, text=True).strip()
     lean = str(Path(prefix) / 'bin/lean')
     env = {**os.environ, 'LEAN_PATH': str(cache)}
     baseline = _command(lean_dir, env, [lean, '--run', str(lean_dir / WITNESS)], out, 'baseline')
     if _parse(Path(baseline['stdout']['path']).read_text()) != EXPECTED:
         raise RuntimeError('baseline disagrees with hand-derived expectations')
     rows = []
-    for name, (edits, target, changed) in MUTANTS.items():
+    for name in IDS:
+        edits, witness, target, changed = _spec(name)
         case = out / name
         case.mkdir()
-        commands = []
+        paths = _plan(lean_dir, edits, witness)
+        guard = target is None
+        baseline_selected = _snapshots(lean_dir, cache, paths, case, 'baseline', original=True)
+        baseline_command = _command(lean_dir, env, [lean, *([] if guard else ['--run']),
+                                                    str(lean_dir / witness)], case, 'baseline')
         with tempfile.TemporaryDirectory(prefix='script-vm-mutant-') as temp:
             sandbox = Path(temp)
             overlay = sandbox / 'lib'
-            paths = {e.path for e in edits}
-            if SIGN in paths:
-                paths.add(EXEC)
-            # Lean selects a module root as a whole; expose the unchanged cache
-            # through links, excluding every rebuilt module and its sidecars.
-            omitted = [Path(p).with_suffix('.olean') for p in paths]
-            def exclude(directory, names):
-                relative = Path(directory).relative_to(cache)
-                return {name for name in names if any(
-                    relative == module.parent and name.startswith(module.name) for module in omitted)}
-            shutil.copytree(cache, overlay, copy_function=os.symlink, ignore=exclude)
+            overlay.mkdir()
+            seed_overlay(cache, overlay, {p.with_suffix('.olean') for p in paths} |
+                         {Path(witness).with_suffix('.olean')})
             menv = {**env, 'LEAN_PATH': str(overlay)}
-            # The imported executable must be rebuilt before the altered specification.
-            ordered = [p for p in (SIGN, EXEC, SPEC, DIGEST) if p in paths]
-            originals, retained = [], []
-            for path in ordered:
+            modules, commands = [], [baseline_command]
+            for path in paths:
                 original = lean_dir / path
-                originals.append(identity(original))
                 text = original.read_text()
                 for edit in edits:
-                    if edit.path == path:
+                    if edit.path == path.as_posix():
                         text = apply_edit(text, edit)
                 source = sandbox / path
                 source.parent.mkdir(parents=True, exist_ok=True)
                 source.write_text(text)
-                retained_source = case / path
-                retained_source.parent.mkdir(parents=True, exist_ok=True)
-                retained_source.write_text(text)
-                retained.append(identity(retained_source))
-                module = overlay / Path(path).with_suffix('.olean')
+                retained = case / 'source' / path
+                retained.parent.mkdir(parents=True, exist_ok=True)
+                retained.write_text(text)
+                module = (overlay / path).with_suffix('.olean')
                 module.parent.mkdir(parents=True, exist_ok=True)
-                commands.append(_command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(module), str(source)], case, 'compile-' + Path(path).stem))
-                saved_module = case / (Path(path).stem + '.olean')
-                shutil.copyfile(module, saved_module)
-                retained.append(identity(saved_module))
-            commands.append(_command(sandbox, menv, [lean, '--run', str(lean_dir / WITNESS)], case, 'execute'))
-            actual = _parse(Path(commands[-1]['stdout']['path']).read_text())
-            if set(actual) != set(EXPECTED) or actual[target] != changed or actual[target] == EXPECTED[target]:
-                raise RuntimeError(f'{name}: wrong behavioral result: {actual}')
-            rows.append({'id': name, 'target': target, 'changed': changed, 'actual': actual,
-                         'paths': ordered, 'originals': originals, 'retained': retained, 'commands': commands})
-    caller = _caller_control(lean_dir, out, lean, env)
-    premise = _premise_control(lean_dir, out, lean, env)
-    report = {'schema': 1, 'compiler': identity(Path(lean)), 'witness': identity(lean_dir / WITNESS), 'baseline': baseline,
-              'expected': EXPECTED, 'cases': rows, 'caller': caller, 'premise': premise}
+                label = _label(path)
+                selected = _snapshots(lean_dir, overlay, paths[:len(modules)], case, label)
+                command = _command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(module), str(source)],
+                                   case, label)
+                command['selected'] = selected
+                commands.append(command)
+                group = _group(source, module, case / 'rebuilt' / path.with_suffix(''))
+                modules.append({'path': path.as_posix(), 'original': identity(original),
+                                'source': identity(retained), 'artifacts': group})
+            selected = _snapshots(lean_dir, overlay, paths, case, 'consumer')
+            command = _command(sandbox, menv, [lean, *([] if guard else ['--run']), str(lean_dir / witness)],
+                               case, 'consumer', expected_exit=1 if guard else 0)
+            command['selected'] = selected
+            commands.append(command)
+            if guard:
+                if not _diagnosis(name, command):
+                    raise RuntimeError(f'{name}: intended proof guard was not diagnosed')
+                actual = None
+            else:
+                actual = _parse(Path(command['stdout']['path']).read_text())
+                if set(actual) != set(EXPECTED) or actual[target] != changed or actual[target] == EXPECTED[target]:
+                    raise RuntimeError(f'{name}: wrong behavioral result: {actual}')
+        rows.append({'id': name, 'target': target, 'changed': changed, 'actual': actual,
+                     'witness': identity(lean_dir / witness), 'modules': modules,
+                     'baselineSelected': baseline_selected, 'commands': commands})
+    report = {'schema': 2, 'compiler': identity(Path(lean)), 'witness': identity(lean_dir / WITNESS),
+              'baseline': baseline, 'expected': EXPECTED, 'cases': rows}
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     check(output)
     return list(IDS)
 
 
-def check(output: Path, resolve=lambda path: Path(path)) -> list[str]:
+def _check_selected(entries, paths, case, label, modules, lean_dir, verify, *, original=False):
+    if not isinstance(entries, list) or len(entries) != len(paths):
+        raise ValueError('missing selected modules')
+    for index, (entry, path) in enumerate(zip(entries, paths, strict=True)):
+        if entry.get('module') != path.as_posix() or entry.get('role') != ('original-build' if original else 'overlay'):
+            raise ValueError('wrong selected module role')
+        required = module_files(Path('x.olean')) if read_header((lean_dir / path).read_text()).is_module else {'.olean': None}
+        group = entry.get('artifacts')
+        if not isinstance(group, dict) or set(group) != set(required):
+            raise ValueError('missing selected module artifact roles')
+        for suffix, record in group.items():
+            verify(record, Path(str(case / 'selected' / label / path.with_suffix('')) + suffix))
+            if not original:
+                produced = modules[index]['artifacts'][suffix]
+                if (record['sha256'], record['bytes']) != (produced['sha256'], produced['bytes']):
+                    raise ValueError('selected artifact differs from rebuilt module')
+
+
+def check(output: Path, resolve=lambda path: Path(path), *, compiler=None) -> list[str]:
     out = Path(output) / 'mutations'
     report = json.loads((out / 'report.json').read_text())
-    if report['schema'] != 1 or report['expected'] != EXPECTED or [r['id'] for r in report['cases']] != list(MUTANTS):
+    if report['schema'] != 2 or report['expected'] != EXPECTED or [r['id'] for r in report['cases']] != list(IDS):
         raise ValueError('mutation inventory or fixed expectations changed')
-    def verify(record):
+
+    def verify(record, at=None):
         path = Path(resolve(record['path']))
         current = identity(path)
         if current['sha256'] != record['sha256'] or current['bytes'] != record['bytes']:
             raise ValueError(f'mutation evidence changed: {path}')
-    verify(report['compiler'])
-    verify(report['witness'])
-    for command in ([report['baseline']] + [c for row in report['cases'] for c in row['commands']]
-                    + report['caller']['commands'][:2] + report['premise']['commands'][:2]):
-        if command['exit'] != 0:
-            raise ValueError('unsuccessful mutation command')
-        verify(command['stdout']); verify(command['stderr'])
-    if _parse(Path(resolve(report['baseline']['stdout']['path'])).read_text()) != EXPECTED:
+        if at is not None and path != at:
+            raise ValueError('substituted mutation evidence role')
+        return path
+
+    if compiler is not None and report['compiler'] != compiler:
+        raise ValueError('mutation compiler identity changed')
+    compiler = report['compiler']
+    verify(compiler)
+    witness = verify(report['witness'])
+    lean_dir = witness.parent.parent
+    if not report['witness']['path'].endswith('/lean/' + WITNESS):
+        raise ValueError('wrong baseline witness role')
+    baseline = report['baseline']
+    for stream in ('stdout', 'stderr'):
+        verify(baseline[stream], out / ('baseline.' + stream))
+    original_lean = str(Path(report['witness']['path']).parent.parent)
+    cache = str(Path(original_lean) / '.lake/build/lib/lean')
+    if (baseline['argv'] != [compiler['path'], '--run', report['witness']['path']]
+            or baseline['cwd'] != original_lean or baseline['leanPath'] != cache
+            or baseline['exit'] != 0 or _parse(Path(resolve(baseline['stdout']['path'])).read_text()) != EXPECTED):
         raise ValueError('baseline result changed')
+
     for row in report['cases']:
-        edits, target, changed = MUTANTS[row['id']]
-        paths = {edit.path for edit in edits}
-        if SIGN in paths:
-            paths.add(EXEC)
-        ordered = [p for p in (SIGN, EXEC, SPEC, DIGEST) if p in paths]
-        if row['paths'] != ordered or len(row['originals']) != len(ordered) or len(row['retained']) != 2 * len(ordered) or len(row['commands']) != len(ordered) + 1:
+        name = row['id']
+        edits, witness_path, target, changed = _spec(name)
+        case = out / name
+        paths = _plan(lean_dir, edits, witness_path)
+        modules, commands = row['modules'], row['commands']
+        if (row['target'], row['changed']) != (target, changed) or len(modules) != len(paths) or len(commands) != len(paths) + 2:
             raise ValueError('mutation source or command inventory changed')
-        if row['target'] != target or row['changed'] != changed or row['actual'].get(target) != changed:
-            raise ValueError('incorrect mutant result')
-        if _parse(Path(resolve(row['commands'][-1]['stdout']['path'])).read_text()) != row['actual']:
-            raise ValueError('mutant result does not match retained output')
-        for record in row['originals'] + row['retained']:
-            verify(record)
-        for i, path in enumerate(ordered):
-            original = Path(resolve(row['originals'][i]['path']))
-            if not row['originals'][i]['path'].endswith('/lean/' + path):
-                raise ValueError('incorrect original module')
-            source = original.read_text()
+        original_witness = verify(row['witness'])
+        if original_witness != lean_dir / witness_path:
+            raise ValueError('wrong mutation witness')
+        _check_selected(row['baselineSelected'], paths, case, 'baseline', modules, lean_dir, verify, original=True)
+        for index, (path, module) in enumerate(zip(paths, modules, strict=True)):
+            if module['path'] != path.as_posix():
+                raise ValueError('wrong rebuilt closure')
+            original = verify(module['original'])
+            if original != lean_dir / path:
+                raise ValueError('wrong original module')
+            text = original.read_text()
             for edit in edits:
-                if edit.path == path:
-                    source = apply_edit(source, edit)
-            retained = Path(resolve(row['retained'][2 * i]['path']))
-            if retained.read_text() != source:
+                if edit.path == path.as_posix():
+                    text = apply_edit(text, edit)
+            if verify(module['source'], case / 'source' / path).read_text() != text:
                 raise ValueError('retained mutant does not implement specified edit')
-        if set(row['actual']) != set(EXPECTED):
-            raise ValueError('mutant witness inventory changed')
-    caller = report['caller']
-    if caller['id'] != CALLER_ID or len(caller['commands']) != 3 or caller['commands'][2]['exit'] != 1:
-        raise ValueError('caller proof control missing')
-    for record in (caller['original'], caller['proof'], caller['source'], caller['module'],
-                   caller['commands'][2]['stdout'], caller['commands'][2]['stderr']):
-        verify(record)
-    if Path(resolve(caller['source']['path'])).read_text() != apply_edit(Path(resolve(caller['original']['path'])).read_text(), CALLER_EDIT):
-        raise ValueError('caller mutant differs from specified edit')
-    diagnosis = ''.join(Path(resolve(caller['commands'][2][key]['path'])).read_text() for key in ('stdout', 'stderr'))
-    if ('error: unsolved goals' not in diagnosis or 'gate : ScriptExecution.check' not in diagnosis
-            or '⊢ Except.error e = Except.ok ()' not in diagnosis):
-        raise ValueError('caller proof failure is not diagnosed')
-    premise = report['premise']
-    if premise['id'] != PREMISE_ID or len(premise['commands']) != 3 or premise['commands'][2]['exit'] != 1:
-        raise ValueError('whole-Script premise control missing')
-    for record in (premise['original'], premise['guard'], premise['source'], premise['module'],
-                   premise['commands'][2]['stdout'], premise['commands'][2]['stderr']):
-        verify(record)
-    if Path(resolve(premise['source']['path'])).read_text() != apply_edit(Path(resolve(premise['original']['path'])).read_text(), PREMISE_EDIT):
-        raise ValueError('premise mutant differs from specified edit')
-    diagnosis = ''.join(Path(resolve(premise['commands'][2][key]['path'])).read_text() for key in ('stdout', 'stderr'))
-    if 'error:' not in diagnosis or 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' not in diagnosis:
-        raise ValueError('whole-Script premise was not diagnosed')
+            required = module_files(Path('x.olean')) if read_header(text).is_module else {'.olean': None}
+            group = module['artifacts']
+            if not isinstance(group, dict) or set(group) != set(required):
+                raise ValueError('missing rebuilt module artifact roles')
+            for suffix, record in group.items():
+                verify(record, Path(str(case / 'rebuilt' / path.with_suffix('')) + suffix))
+            if any(edit.path == path.as_posix() for edit in edits):
+                baseline_group = row['baselineSelected'][index]['artifacts']
+                if not any((baseline_group[s]['sha256'], baseline_group[s]['bytes']) !=
+                           (group[s]['sha256'], group[s]['bytes']) for s in group):
+                    raise ValueError('stale original module group')
+            _check_selected(commands[index + 1].get('selected'), paths[:index], case, _label(path), modules, lean_dir, verify)
+        _check_selected(commands[-1].get('selected'), paths, case, 'consumer', modules, lean_dir, verify)
+        sandbox = commands[1]['cwd']
+        if not Path(sandbox).is_absolute() or sandbox == original_lean:
+            raise ValueError('invalid mutation sandbox')
+        for index, command in enumerate(commands):
+            label = 'baseline' if index == 0 else ('consumer' if index == len(commands) - 1 else _label(paths[index - 1]))
+            expected_exit = 1 if target is None and index == len(commands) - 1 else 0
+            if index == 0:
+                argv = [compiler['path'], *([] if target is None else ['--run']), row['witness']['path']]
+            elif index == len(commands) - 1:
+                argv = [compiler['path'], *([] if target is None else ['--run']), row['witness']['path']]
+            else:
+                path = paths[index - 1]
+                argv = [compiler['path'], '--root=' + sandbox, '-o',
+                        str((Path(sandbox) / 'lib' / path).with_suffix('.olean')), str(Path(sandbox) / path)]
+            if (command['exit'] != expected_exit or command['argv'] != argv
+                    or command['cwd'] != (original_lean if index == 0 else sandbox)
+                    or command['leanPath'] != (cache if index == 0 else str(Path(sandbox) / 'lib'))):
+                raise ValueError('wrong mutation command or isolation')
+            for stream in ('stdout', 'stderr'):
+                verify(command[stream], case / (label + '.' + stream))
+        if target is not None and _parse(verify(commands[0]['stdout']).read_text()) != EXPECTED:
+            raise ValueError('case baseline result changed')
+        if target is None:
+            diagnosis = ''.join(verify(commands[-1][key]).read_text() for key in ('stdout', 'stderr'))
+            if name == CALLER_ID:
+                valid = ('error: unsolved goals' in diagnosis and 'gate : ScriptExecution.check' in diagnosis
+                         and '⊢ Except.error e = Except.ok ()' in diagnosis)
+            else:
+                valid = 'error:' in diagnosis and 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' in diagnosis
+            if not valid:
+                raise ValueError('targeted proof diagnosis missing')
+        else:
+            actual = _parse(verify(commands[-1]['stdout']).read_text())
+            if (actual != row['actual'] or set(actual) != set(EXPECTED) or actual[target] != changed
+                    or actual[target] == EXPECTED[target]):
+                raise ValueError('incorrect mutant result')
     return list(IDS)
+
+

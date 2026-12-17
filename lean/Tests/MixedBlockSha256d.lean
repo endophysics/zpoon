@@ -1,5 +1,9 @@
+module
+
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Runtime.SignatureDigest.Blake2b
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
 
 open Lean Zcash.Encoding.Fields Zcash.Validation.Historical.MixedBlockProjection
 
@@ -40,7 +44,7 @@ private def observe (input : Json) : Except String Json := do
     ("version", toJson transaction.version), ("txid", toJson transaction.hash.displayHex),
     ("authDigest", toJson (transaction.authDigest.map (·.displayHex)))])
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let stdin ← IO.getStdin
   match Json.parse (← stdin.getLine) >>= observe with
   | .error reason => throw (IO.userError reason)

@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Header.Wire.Spec
-import Zcash.Encoding.Words.Exec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Header.Wire.Spec
+public import Zcash.Encoding.Words.Exec
+
+@[expose] public section
 
 namespace Zcash.Header.Wire
 

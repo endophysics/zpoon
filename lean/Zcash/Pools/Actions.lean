@@ -1,5 +1,9 @@
-import Zcash.Types
-import Zcash.Accounting.Amount
+module
+
+public import Zcash.Types
+public import Zcash.Accounting.Amount
+
+@[expose] public section
 
 namespace Zcash.Pools.Actions
 

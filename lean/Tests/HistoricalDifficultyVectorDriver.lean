@@ -1,5 +1,8 @@
+module
+
 import Lean.Data.Json
 import Zcash.Header.Historical.Exec
+meta import Zcash.Header.Historical.Exec
 
 namespace Tests.HistoricalDifficultyVectorDriver
 
@@ -194,4 +197,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.HistoricalDifficultyVectorDriver
 
-def main (args : List String) : IO UInt32 := Tests.HistoricalDifficultyVectorDriver.run args
+public def main (args : List String) : IO UInt32 := Tests.HistoricalDifficultyVectorDriver.run args

@@ -1,7 +1,14 @@
-import Lean.Data.Json
-import Tests.HistoricalGenesisFixtures
-import Zcash.Pools.Orchard.Recovery.Exec
-import Zcash.Validation.Historical.Exec
+module
+
+public import Lean.Data.Json
+public import Tests.HistoricalGenesisFixtures
+public import Zcash.Pools.Orchard.Recovery.Exec
+public import Zcash.Validation.Historical.Exec
+meta import Tests.HistoricalGenesisFixtures
+meta import Zcash.Pools.Orchard.Recovery.Exec
+meta import Zcash.Validation.Historical.Exec
+
+public section
 
 namespace Tests.IronwoodRecoveryWitness
 

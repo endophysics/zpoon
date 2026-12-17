@@ -1,5 +1,9 @@
-import Zcash.Types
-import Zcash.Pools.Transparent.Spec
+module
+
+public import Zcash.Types
+public import Zcash.Pools.Transparent.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Offline
 open Zcash.Types

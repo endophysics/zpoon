@@ -1,5 +1,9 @@
+module
+
 import Tests.WireV1Cases
 import Zcash.Validation.Historical.V1ProjectionExec
+meta import Tests.WireV1Cases
+meta import Zcash.Validation.Historical.V1ProjectionExec
 
 namespace Tests.WireV1Native
 
@@ -63,4 +67,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.WireV1Native
 
-def main := Tests.WireV1Native.run
+public def main := Tests.WireV1Native.run

@@ -1,11 +1,15 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Pools.Sprout.Wire.Exec
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.JoinSplitAuthorization.Exec
-import Zcash.Transaction.Transparent.Wire.Exec
-import Zcash.Transaction.V3.Spec
-import Zcash.Transaction.VersionWord.Exec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Pools.Sprout.Wire.Exec
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.JoinSplitAuthorization.Exec
+public import Zcash.Transaction.Transparent.Wire.Exec
+public import Zcash.Transaction.V3.Spec
+public import Zcash.Transaction.VersionWord.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V3
 

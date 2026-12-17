@@ -1,4 +1,8 @@
-import Zcash.Runtime.Binary
+module
+
+public import Zcash.Runtime.Binary
+
+public section
 
 namespace Zcash.Runtime.FileWorker
 

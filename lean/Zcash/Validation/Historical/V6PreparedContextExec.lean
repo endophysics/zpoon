@@ -1,8 +1,12 @@
-import Zcash.Block.Supported.Exec
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.V6ComputedProjectionExec
-import Zcash.Validation.Historical.V6PrefixExec
-import Zcash.Validation.Historical.V6PreparedContextSpec
+module
+
+public import Zcash.Block.Supported.Exec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.V6ComputedProjectionExec
+public import Zcash.Validation.Historical.V6PrefixExec
+public import Zcash.Validation.Historical.V6PreparedContextSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest
 

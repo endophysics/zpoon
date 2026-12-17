@@ -1,4 +1,8 @@
-import Zcash.Transaction.Exec
+module
+
+public import Zcash.Transaction.Exec
+
+@[expose] public section
 
 /- The isolated mutation build replaces this file. Its only public definition
    keeps mutation sources out of the accepted proof closure. -/

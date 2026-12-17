@@ -1,4 +1,7 @@
+module
+
 import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Runtime.Historical.Protocol
 
 open Lean
 open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical
@@ -395,7 +398,7 @@ private def probe (consensus : Consensus) : Except String Json := do
 end Tests.HistoricalPoolFold
 
 open Tests.HistoricalPoolFold in
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [profile] := args | throw (IO.userError "expected the bound Mainnet profile path")
   let document ← IO.FS.readFile profile
   let result := do

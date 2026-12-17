@@ -1,5 +1,10 @@
-import Zcash.Transaction.Digest.V6.Spec
-import Zcash.Transaction.SignatureDigest.V3.Spec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V6.Spec
+public import Zcash.Transaction.SignatureDigest.V3.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.AuthorizationCommitment.V6
 
@@ -22,7 +27,7 @@ def orchardPersonalization : Personalization :=
 def ironwoodPersonalization : Personalization :=
   Zcash.Transaction.Digest.V5.domain "ZTxAuthIrnwdH_v6"
 
-private abbrev InputView := Zcash.Transaction.Transparent.Wire.InputView
+abbrev InputView := Zcash.Transaction.Transparent.Wire.InputView
 
 /-- A transparent script is framed by its own canonical CompactSize, with no
 input-count or sequence contribution. -/

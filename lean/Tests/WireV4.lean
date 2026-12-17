@@ -1,7 +1,13 @@
+module
+
 import Tests.WireV1BlockFixtures
 import Zcash.Block.Supported.Exec
 import Zcash.Transaction.V3.Exec
 import Zcash.Transaction.V4.Exec
+meta import Tests.WireV1BlockFixtures
+meta import Zcash.Block.Supported.Exec
+meta import Zcash.Transaction.V3.Exec
+meta import Zcash.Transaction.V4.Exec
 
 namespace Tests.WireV4
 

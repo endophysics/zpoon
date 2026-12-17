@@ -1,5 +1,9 @@
-import Zcash.Commitments.History.Plan
-import Zcash.Primitives.Blake2b256.Batch.Exec
+module
+
+public import Zcash.Commitments.History.Plan
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.HistoryStaged
 
@@ -45,6 +49,7 @@ private def withinLimits (job : Nat) (phase : Phase) (call : HashCall) : Bool :=
     minBytes ≤ call.message.size && call.message.size ≤ maxBytes &&
     !(phase = .parent && call.role = .carry)
 
+@[no_expose]
 def checkedRequest (job : Nat) (phase : Phase) (call : HashCall) : Except Error Request :=
   if withinLimits job phase call then .ok {
     job

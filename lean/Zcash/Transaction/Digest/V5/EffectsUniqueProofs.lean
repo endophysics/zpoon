@@ -1,4 +1,8 @@
-import Zcash.Transaction.Digest.V5.EffectsProofs
+module
+
+public import Zcash.Transaction.Digest.V5.EffectsProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

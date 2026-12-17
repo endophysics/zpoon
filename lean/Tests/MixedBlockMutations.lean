@@ -1,6 +1,11 @@
+module
+
 import Zcash.Runtime.Historical.Protocol
 import Tests.HistoricalGenesisFixtures
 import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Runtime.Historical.Protocol
+meta import Tests.HistoricalGenesisFixtures
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
 
 namespace Tests.MixedBlockMutations
 

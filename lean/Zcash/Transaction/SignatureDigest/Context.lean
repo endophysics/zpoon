@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 namespace Zcash.Transaction.SignatureDigest
 
 /-- The no-input target is not an alias for an invalid transparent input

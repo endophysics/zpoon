@@ -1,6 +1,16 @@
-import Zcash.Chain.Historical.Spec
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Validation.Historical.MixedBlockValidationExec
+module
+import all Zcash.Network.Historical
+import all Zcash.Transaction.Historical
+
+public import Zcash.Chain.Historical.Spec
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Chain.Historical.Spec
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
+
+public section
+
 namespace Tests.HistoricalSourceDomain
 
 open Zcash.Types Zcash.Network.Historical Zcash.Upgrades.Historical
@@ -8,7 +18,7 @@ open Zcash.Validation.Historical
 
 -- Only the configured NU6.3/NU7 schedule and post-funding monetary coordinates
 -- matter here. The full H419 parent and original bytes are checked by replay.
-private def configured : Consensus :=
+def configured : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 2, some 4, some 6, some 8, some 106, some 108,
     some 280, some 296, some 412, some 420, some 480, none⟩,
@@ -374,7 +384,7 @@ example : SourceOrchardBundleAnchor commonAnchorState (some sharedOrchardBundle)
 
 /- These projections distinguish checked amount and cache geometry rules.
    They do not supply proof validity or an accepted history. -/
-private def exactIronwoodClaim : Transaction :=
+def exactIronwoodClaim : Transaction :=
   { ironwoodCoinbase with
     outputs := [⟨312_499_983, ⟨#[0x51]⟩⟩]
     outputsBounded := by decide

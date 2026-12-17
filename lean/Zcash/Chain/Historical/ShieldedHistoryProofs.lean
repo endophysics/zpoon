@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.ShieldedEvents
-import Zcash.Validation.Historical.ShieldedInventory
-import Zcash.Validation.Historical.PoolStateEffectsProofs
-import Zcash.Validation.Historical.HistoryChainSpec
+module
+
+public import Zcash.Validation.Historical.ShieldedEvents
+public import Zcash.Validation.Historical.ShieldedInventory
+public import Zcash.Validation.Historical.PoolStateEffectsProofs
+public import Zcash.Validation.Historical.HistoryChainSpec
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical.ShieldedHistory
 

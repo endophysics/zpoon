@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.NoteTree
 import Zcash.Runtime.Historical.SaplingTree
@@ -7,6 +9,15 @@ import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Validation.Historical.V5SignatureDigestExec
 import Zcash.Validation.Historical.V6SignatureDigestExec
+meta import Zcash.Runtime.Historical.Frames
+meta import Zcash.Runtime.Historical.NoteTree
+meta import Zcash.Runtime.Historical.SaplingTree
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Runtime.Historical.ScriptTrace
+meta import Zcash.Runtime.SignatureDigest.Blake2b
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Validation.Historical.V5SignatureDigestExec
+meta import Zcash.Validation.Historical.V6SignatureDigestExec
 
 namespace Tests.UtxoMixedExecution
 
@@ -463,7 +474,7 @@ private def serve (provider : Provider) (notes : Option TreeBackends) : IO Unit 
 end Tests.UtxoMixedExecution
 
 open Tests.UtxoMixedExecution Zcash.Runtime.Historical in
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   let serveWith (python script : String) (notes : Option TreeBackends) : IO UInt32 := do
     let child ← IO.Process.spawn { toStdioConfig := childConfig, cmd := python, args := #[script] }
     try

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Transaction.EffectiveV2.Exec
 
 namespace Tests.WireEffectiveV2Coupled

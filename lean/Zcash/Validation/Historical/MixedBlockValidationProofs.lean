@@ -1,13 +1,18 @@
-import Zcash.Validation.Historical.AdmissionProofs
-import Zcash.Validation.Historical.CompletionProofs
-import Zcash.Validation.Historical.HistoryChainProofs
-import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
-import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Validation.Historical.NoteTreeValidationProofs
-import Zcash.Validation.Historical.SaplingCheckProofs
-import Zcash.Validation.Historical.ScriptStagedProofs
-import Zcash.Commitments.HistoryAuthorization.Proofs
+module
+import all Zcash.Validation.Historical.MixedBlockValidationExec
+
+public import Zcash.Validation.Historical.AdmissionProofs
+public import Zcash.Validation.Historical.CompletionProofs
+public import Zcash.Validation.Historical.HistoryChainProofs
+public import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Validation.Historical.NoteTreeValidationProofs
+public import Zcash.Validation.Historical.SaplingCheckProofs
+public import Zcash.Validation.Historical.ScriptStagedProofs
+public import Zcash.Commitments.HistoryAuthorization.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

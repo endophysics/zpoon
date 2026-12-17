@@ -1,6 +1,10 @@
-import Zcash.Transaction.Digest.V5.Staged
-import Zcash.Transaction.SignatureDigest.V5.Spec
-import Zcash.Runtime.SignatureDigest.Blake2b
+module
+
+public import Zcash.Transaction.Digest.V5.Staged
+public import Zcash.Transaction.SignatureDigest.V5.Spec
+public import Zcash.Runtime.SignatureDigest.Blake2b
+
+public section
 
 namespace Zcash.Runtime.SignatureDigest.StagedProbe
 

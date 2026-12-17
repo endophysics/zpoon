@@ -1,8 +1,15 @@
+module
+
 import Tests.HistoricalMonetaryCases
 import Tests.HistoricalTransitionCases
 import Tests.HistoricalNullifierCases
 import Tests.WireV1Cases
 import Zcash.Runtime.Historical.Protocol
+meta import Tests.HistoricalMonetaryCases
+meta import Tests.HistoricalTransitionCases
+meta import Tests.HistoricalNullifierCases
+meta import Tests.WireV1Cases
+meta import Zcash.Runtime.Historical.Protocol
 
 namespace Tests.HistoricalAdversarial
 
@@ -46,4 +53,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.HistoricalAdversarial
 
-def main := Tests.HistoricalAdversarial.run
+public def main := Tests.HistoricalAdversarial.run

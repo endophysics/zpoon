@@ -1,12 +1,16 @@
-import Zcash.Block.Legacy.Exec
-import Zcash.Block.Framing.Proofs
-import Zcash.Block.V1.Proofs
-import Zcash.Transaction.Legacy.Proofs
+module
+
+public import Zcash.Block.Legacy.Exec
+public import Zcash.Block.Framing.Proofs
+public import Zcash.Block.V1.Proofs
+public import Zcash.Transaction.Legacy.Proofs
+
+@[expose] public section
 
 namespace Zcash.Block.Legacy
 
 open Zcash.Encoding.Fields
-private abbrev Tx := Transaction.Legacy.View
+abbrev Tx := Transaction.Legacy.View
 
 private theorem positive : 0 < minimumTransactionBytes := by decide
 

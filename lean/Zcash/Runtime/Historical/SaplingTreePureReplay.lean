@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Validation.Historical.ConcreteBlakeExec
-import Zcash.Validation.Historical.SaplingTreeStagedSpec
+module
+
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.SaplingTreeStagedSpec
+
+public section
 
 /-! Qualification-only replay of the actual pure finisher. The tables contain
 primitive observations made by the checked staged execution, not an independent
@@ -12,10 +16,10 @@ open Zcash.Validation.Historical
 open Zcash.Primitives.Historical (Receipt)
 open Zcash.Primitives.Blake2b256 (Digest Interpretation)
 
-private abbrev BlakeKey := ByteArray × ByteArray
-private abbrev TreeKey := String × List Bool
-private abbrev OrchardNode := Zcash.Pools.Orchard.NoteTree.Node
-private abbrev SaplingNode := Zcash.Pools.Sapling.NoteTree.Node
+abbrev BlakeKey := ByteArray × ByteArray
+abbrev TreeKey := String × List Bool
+abbrev OrchardNode := Zcash.Pools.Orchard.NoteTree.Node
+abbrev SaplingNode := Zcash.Pools.Sapling.NoteTree.Node
 
 structure Recorder where
   private blake : IO.Ref (List (BlakeKey × Digest))

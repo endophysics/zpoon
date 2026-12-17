@@ -5,6 +5,8 @@ The pure Lean library does not require native binaries, proving parameters,
 databases, or downloaded block corpora.
 
 ```lean
+module
+
 import Zcash.Spec    -- predicates, data, and primitive contracts
 import Zcash.Exec    -- pure executable checks
 import Zcash.Proofs  -- kernel-checked claims
@@ -17,6 +19,31 @@ and tip properties of historical transitions using only `import Zcash.Spec`.
 `lake env lean --run Tests/PureExample.lean` from `lean/` checks one accepted and one rejected
 projected block. The [native offline example](examples/native) exercises genuine
 providers and a distinct Zebra full-Commit path.
+
+## Lean module boundaries
+
+Use the pinned Lean 4.35.0 toolchain. `Zcash`, `Zcash.Spec`, `Zcash.Exec` and
+`Zcash.Proofs` re-export their respective public interfaces. Ordinary clients
+need neither `import all` nor a Lake access exception. Use `public import`
+when your own module re-exports an interface. Mathematical owners expose
+definitions for reduction; a definition built on private implementation
+details can instead expose its signature and public correctness theorems.
+Runtime modules keep their implementation bodies internal. The pure facades
+do not import actors or audit commands.
+
+`#guard` and interpreted `lean --run` programs may need `meta import` in
+addition to a normal import of executable code. Compiled programs still
+use the ordinary runtime definitions. `import all` is for proofs that need
+a specific hidden body and for privileged dependency checks, not a way to
+export those bodies. After changing the imports of a checked proof, run
+`python3 -B tools/module_audits.py --write` to update the private audit
+imports. `python3 -B tools/zpoon.py check` checks them, the actual dependency
+paths (including private and meta edges), and the public API separately.
+
+Keep `.olean`, `.olean.server`, `.olean.private`, `.ir` and `.ir.sig` from the
+same build together. A public interface alone cannot substantiate a proof
+or implementation audit. Rebuild from source on a new platform; detached
+verification of a receipt is not a new execution.
 
 ## Architecture
 

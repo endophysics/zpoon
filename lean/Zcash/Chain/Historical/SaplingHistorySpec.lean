@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.HistoryChainSpec
-import Zcash.Validation.Historical.SaplingTreeValidationSpec
-import Zcash.Validation.Historical.ShieldedInventory
+module
+
+public import Zcash.Validation.Historical.HistoryChainSpec
+public import Zcash.Validation.Historical.SaplingTreeValidationSpec
+public import Zcash.Validation.Historical.ShieldedInventory
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical.SaplingHistory
 

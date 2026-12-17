@@ -1,7 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Pools.Sprout.Wire.Exec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Pools.Sprout.Wire.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Wire
 

@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Zcash.Primitives.Blake2b256.Batch.Exec
-import Zcash.Runtime.LegacyIdentity.Sha256
+module
+
+public import Lean.Data.Json
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+public import Zcash.Runtime.LegacyIdentity.Sha256
+
+public section
 
 namespace Zcash.Runtime.SignatureDigest
 

@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.ActionAuthorizationSpec
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

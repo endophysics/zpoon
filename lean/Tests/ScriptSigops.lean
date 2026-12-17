@@ -1,8 +1,15 @@
+module
+
 import Zcash.Pools.Transparent.Script.Exec
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Validation.Historical.SigopsExec
 import Zcash.Transaction.V1.Exec
+meta import Zcash.Pools.Transparent.Script.Exec
+meta import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Validation.Historical.SigopsExec
+meta import Zcash.Transaction.V1.Exec
 
 open Lean Zcash.Pools.Transparent.Script
 
@@ -59,7 +66,7 @@ private def legacyRole (input : Json) : Except String Json := do
   let agrees := Zcash.Validation.Historical.Sigops.checkRows [row] [receipt]
   pure <| Json.mkObj [("additional", toJson row.additional), ("agrees", toJson agrees)]
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let stdin ← IO.getStdin
   if args == ["--receipt-wire"] then
     repeat

@@ -29,6 +29,7 @@ SOURCES = ('requirements/current-contract.json', PROFILE, MONITOR, DOWNSTREAM, '
            'tools/sapling_provenance_qualification.py', 'tools/sapling_provenance_reference.py',
            'tools/sapling_provenance_controls.py', 'tools/sapling_tree_genuine.py', 'tools/sapling_reference.py',
            'tools/sapling_tree_reference.py', 'tools/concrete_blake_build.py', 'tools/script_vm_capsule.py',
+           'tools/lean_header.py', 'tools/lean_artifacts.py',
            'tools/concrete_blake_sessions.py', 'tools/cross_pool_mixed_evidence.py',
            'tools/shielded_history_evidence.py', 'tests/' + READER_TEST,
            'atlas/source/source.lock.json', 'atlas/source/zcash-zips-source/protocol/protocol.tex',

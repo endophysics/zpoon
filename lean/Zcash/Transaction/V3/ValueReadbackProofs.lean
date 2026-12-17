@@ -1,8 +1,12 @@
-import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
-import Zcash.Transaction.Envelope.Proofs
-import Zcash.Transaction.JoinSplitAuthorization.Proofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
-import Zcash.Transaction.V3.SourceBytesProofs
+module
+
+public import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+public import Zcash.Transaction.Envelope.Proofs
+public import Zcash.Transaction.JoinSplitAuthorization.Proofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+public import Zcash.Transaction.V3.SourceBytesProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V3
 

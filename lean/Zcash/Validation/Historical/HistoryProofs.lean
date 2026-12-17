@@ -1,7 +1,12 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Chain.Historical.AcceptanceProofs
-import Zcash.Commitments.History.NodeProofs
-import Zcash.Validation.Historical.HistoryExec
+module
+import all Zcash.Validation.Historical.HistoryExec
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Chain.Historical.AcceptanceProofs
+public import Zcash.Commitments.History.NodeProofs
+public import Zcash.Validation.Historical.HistoryExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.CheckedHistory
 

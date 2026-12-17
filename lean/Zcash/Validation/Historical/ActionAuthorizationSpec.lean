@@ -1,8 +1,12 @@
-import Zcash.Pools.Orchard.Statement.Balance
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Validation.Historical.NativeSpec
-import Zcash.Validation.Historical.V5SignatureDigestSpec
-import Zcash.Validation.Historical.V6SignatureDigestSpec
+module
+
+public import Zcash.Pools.Orchard.Statement.Balance
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Validation.Historical.NativeSpec
+public import Zcash.Validation.Historical.V5SignatureDigestSpec
+public import Zcash.Validation.Historical.V6SignatureDigestSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ActionAuthorization
 

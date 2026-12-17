@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import Zcash.Primitives.Sha256.Batch.Exec
+module
+
+public import Lean.Data.Json
+public import Zcash.Primitives.Sha256.Batch.Exec
+
+public section
 
 namespace Zcash.Runtime.LegacyIdentity
 

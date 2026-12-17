@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.V1BlockProjectionProofs
+module
+
+public import Zcash.Validation.Historical.V1BlockProjectionProofs
+
+public section
 
 namespace Downstream.LegacyV1Block
 

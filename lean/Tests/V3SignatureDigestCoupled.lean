@@ -1,3 +1,5 @@
+module
+
 import Zcash.Transaction.SignatureDigest.V3.Exec
 
 namespace Tests.V3SignatureDigestCoupled

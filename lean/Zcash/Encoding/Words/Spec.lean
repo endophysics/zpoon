@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.Spec
-import Zcash.Types
+module
+
+public import Zcash.Encoding.Fields.Spec
+public import Zcash.Types
+
+@[expose] public section
 
 namespace Zcash.Encoding.Words
 

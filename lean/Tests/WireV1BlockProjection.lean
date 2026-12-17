@@ -1,5 +1,9 @@
+module
+
 import Zcash.Validation.Historical.V1BlockProjectionExec
 import Tests.WireV1BlockFixtures
+meta import Zcash.Validation.Historical.V1BlockProjectionExec
+meta import Tests.WireV1BlockFixtures
 
 namespace Tests.WireV1BlockProjection
 

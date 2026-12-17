@@ -1,4 +1,8 @@
-import Zcash.Spec
+module
+
+public import Zcash.Spec
+
+public section
 
 namespace Consumer
 

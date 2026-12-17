@@ -1,4 +1,8 @@
-import Zcash.Transaction.Transparent.Wire.Proofs
+module
+
+public import Zcash.Transaction.Transparent.Wire.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Transparent.Wire
 

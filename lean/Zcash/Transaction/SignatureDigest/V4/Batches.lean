@@ -1,5 +1,9 @@
-import Zcash.Transaction.SignatureDigest.Staged
-import Zcash.Transaction.SignatureDigest.V4.Exec
+module
+
+public import Zcash.Transaction.SignatureDigest.Staged
+public import Zcash.Transaction.SignatureDigest.V4.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4.Batches
 

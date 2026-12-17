@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.NoteTreeValidationSpec
+module
+
+public import Zcash.Validation.Historical.NoteTreeValidationSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

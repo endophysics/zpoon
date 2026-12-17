@@ -1,8 +1,12 @@
-import Zcash.Transaction.Digest.V6.FieldsReconstruction
-import Zcash.Transaction.V6.LocalityProofs
-import Zcash.Transaction.Digest.V6.EffectProperties
-import Zcash.Transaction.Digest.V6.AuthorizationProperties
-import Zcash.Transaction.SignatureDigest.V6.NoninterferenceProofs
+module
+
+public import Zcash.Transaction.Digest.V6.FieldsReconstruction
+public import Zcash.Transaction.V6.LocalityProofs
+public import Zcash.Transaction.Digest.V6.EffectProperties
+public import Zcash.Transaction.Digest.V6.AuthorizationProperties
+public import Zcash.Transaction.SignatureDigest.V6.NoninterferenceProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Fields
 

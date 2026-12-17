@@ -1,8 +1,12 @@
-import Zcash.Transaction.Supported.Proofs
-import Zcash.Transaction.V3.LocalityProofs
-import Zcash.Transaction.V4.LocalityProofs
-import Zcash.Transaction.V5.LocalityProofs
-import Zcash.Transaction.V6.LocalityProofs
+module
+
+public import Zcash.Transaction.Supported.Proofs
+public import Zcash.Transaction.V3.LocalityProofs
+public import Zcash.Transaction.V4.LocalityProofs
+public import Zcash.Transaction.V5.LocalityProofs
+public import Zcash.Transaction.V6.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Supported
 

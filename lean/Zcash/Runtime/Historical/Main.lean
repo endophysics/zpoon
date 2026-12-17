@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.Historical.History
@@ -62,4 +64,4 @@ def run (args : List String) : IO Unit := do
 
 end Zcash.Runtime.Historical.Main
 
-def main (args : List String) : IO Unit := Zcash.Runtime.Historical.Main.run args
+public def main (args : List String) : IO Unit := Zcash.Runtime.Historical.Main.run args

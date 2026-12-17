@@ -1,6 +1,10 @@
-import Zcash.Accounting.Historical.Exec
-import Zcash.Accounting.Historical.Spec
-import Zcash.Upgrades.Historical
+module
+
+public import Zcash.Accounting.Historical.Exec
+public import Zcash.Accounting.Historical.Spec
+public import Zcash.Upgrades.Historical
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

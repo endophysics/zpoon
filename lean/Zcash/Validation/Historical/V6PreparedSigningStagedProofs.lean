@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V6.StagedProofs
-import Zcash.Validation.Historical.V6PreparedSigningStaged
-import Zcash.Validation.Historical.V6PreparedContextProofs
-import Zcash.Validation.Historical.V6SignatureDigestProofs
+module
+
+public import Zcash.Transaction.Digest.V6.StagedProofs
+public import Zcash.Validation.Historical.V6PreparedSigningStaged
+public import Zcash.Validation.Historical.V6PreparedContextProofs
+public import Zcash.Validation.Historical.V6SignatureDigestProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest.Staged
 open Zcash.Encoding.Fields

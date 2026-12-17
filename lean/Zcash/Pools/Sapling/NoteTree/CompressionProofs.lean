@@ -1,6 +1,10 @@
-import Zcash.Pools.Sapling.NoteTree.Compression
-import Zcash.Pools.Sapling.Statement.Proofs
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Zcash.Pools.Sapling.NoteTree.Compression
+public import Zcash.Pools.Sapling.Statement.Proofs
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.NoteTree
 

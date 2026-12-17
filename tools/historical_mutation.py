@@ -26,7 +26,11 @@ class Edit:
     after: str
 
 
-DECLARATION = re.compile(r"^(?:(?:private|protected|partial|noncomputable) )*(?:def|theorem|abbrev|structure|inductive|instance) ", re.MULTILINE)
+DECLARATION = re.compile(
+    r"^(?:@\[[^\n]*?\] *)*(?:(?:public|private|protected|partial|unsafe|noncomputable|meta) +)*"
+    r"(?:def|theorem|abbrev|structure|inductive|instance|opaque|axiom|example|class|macro|syntax|elab|section|namespace|end)\b",
+    re.MULTILINE,
+)
 
 RUST_DECLARATION = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))? )?(?:async )?fn ", re.MULTILINE)
 

@@ -1,5 +1,9 @@
-import Zcash.Commitments.TransactionMerkle.Exec
-import Zcash.Primitives.Sha256.Batch.Exec
+module
+
+public import Zcash.Commitments.TransactionMerkle.Exec
+public import Zcash.Primitives.Sha256.Batch.Exec
+
+@[expose] public section
 
 namespace Zcash.Commitments.TransactionMerkle
 

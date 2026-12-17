@@ -1,7 +1,11 @@
+module
+
 import Lean.Data.Json
 import Std.Data.HashMap
 import Zcash.Pools.Orchard.Statement.Balance
 import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Pools.Orchard.Statement.Balance
+meta import Zcash.Runtime.LegacyIdentity.Sha256
 
 namespace Tests.OrchardActionReplay
 
@@ -262,4 +266,4 @@ def run : IO Unit := do
 
 end Tests.OrchardActionReplay
 
-def main : IO Unit := Tests.OrchardActionReplay.run
+public def main : IO Unit := Tests.OrchardActionReplay.run

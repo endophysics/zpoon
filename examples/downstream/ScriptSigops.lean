@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.SigopsProofs
+module
+
+public import Zcash.Chain.Historical.SigopsProofs
+
+public section
 
 namespace Downstream.ScriptSigops
 

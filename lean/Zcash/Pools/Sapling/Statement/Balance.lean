@@ -1,5 +1,9 @@
-import Zcash.Pools.Sapling.Statement.Spec
-import Zcash.Pools.Orchard.Statement.Balance
+module
+
+public import Zcash.Pools.Sapling.Statement.Spec
+public import Zcash.Pools.Orchard.Statement.Balance
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.Statement
 

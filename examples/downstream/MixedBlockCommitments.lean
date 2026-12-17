@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.MixedBlockValidationProofs
+module
+
+public import Zcash.Validation.Historical.MixedBlockValidationProofs
+
+public section
 
 namespace Downstream.MixedBlockCommitments
 

@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SaplingOwnership
-import Zcash.Validation.Historical.SaplingAuthorizationExec
+module
+
+public import Zcash.Validation.Historical.SaplingOwnership
+public import Zcash.Validation.Historical.SaplingAuthorizationExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

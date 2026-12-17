@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.CompletionSpec
-import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
-import Zcash.Commitments.HistoryAuthorization.Spec
+module
+
+public import Zcash.Validation.Historical.CompletionSpec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
+public import Zcash.Commitments.HistoryAuthorization.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

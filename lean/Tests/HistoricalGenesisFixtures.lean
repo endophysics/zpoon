@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.Spec
+module
+
+public import Zcash.Validation.Historical.Spec
+
+@[expose] public section
 
 namespace Tests.HistoricalGenesisFixtures
 

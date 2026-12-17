@@ -1,5 +1,9 @@
-import Zcash.Commitments.History.CacheSpec
-import Zcash.Commitments.History.FrontierExec
+module
+
+public import Zcash.Commitments.History.CacheSpec
+public import Zcash.Commitments.History.FrontierExec
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

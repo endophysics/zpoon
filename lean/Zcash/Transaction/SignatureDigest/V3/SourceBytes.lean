@@ -1,7 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.V3.SourceBytesProofs
-import Zcash.Transaction.V3.LayoutProofs
-import Zcash.Transaction.SignatureDigest.V3.Spec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.V3.SourceBytesProofs
+public import Zcash.Transaction.V3.LayoutProofs
+public import Zcash.Transaction.SignatureDigest.V3.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V3
 

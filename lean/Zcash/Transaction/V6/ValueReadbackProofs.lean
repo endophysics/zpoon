@@ -1,6 +1,10 @@
-import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
-import Zcash.Transaction.V6.Proofs
+module
+
+public import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+public import Zcash.Transaction.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V6
 

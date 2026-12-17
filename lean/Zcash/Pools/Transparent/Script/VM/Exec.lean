@@ -1,7 +1,11 @@
-import Zcash.Pools.Transparent.Script.Exec
-import Zcash.Pools.Transparent.Script.VM.Local
-import Zcash.Pools.Transparent.Script.VM.Plan
-import Zcash.Pools.Transparent.Script.VM.SigningExec
+module
+
+public import Zcash.Pools.Transparent.Script.Exec
+public import Zcash.Pools.Transparent.Script.VM.Local
+public import Zcash.Pools.Transparent.Script.VM.Plan
+public import Zcash.Pools.Transparent.Script.VM.SigningExec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

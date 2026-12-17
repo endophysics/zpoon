@@ -1,7 +1,11 @@
-import Std.Data.TreeMap.Lemmas
-import Zcash.Accounting.Amount
-import Zcash.Accounting.Seeded
-import Zcash.Pools.Transparent.Types
+module
+
+public import Std.Data.TreeMap.Lemmas
+public import Zcash.Accounting.Amount
+public import Zcash.Accounting.Seeded
+public import Zcash.Pools.Transparent.Types
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent
 

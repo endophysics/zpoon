@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SupportedBlockProjectionSpec
-import Zcash.Validation.Historical.V5SignatureDigestSpec
+module
+
+public import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+public import Zcash.Validation.Historical.V5SignatureDigestSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

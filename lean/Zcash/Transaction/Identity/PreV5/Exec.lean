@@ -1,5 +1,9 @@
-import Zcash.Transaction.Identity.PreV5.Spec
-import Zcash.Transaction.Supported.Exec
+module
+
+public import Zcash.Transaction.Identity.PreV5.Spec
+public import Zcash.Transaction.Supported.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Identity.PreV5
 

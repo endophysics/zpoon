@@ -1,5 +1,9 @@
-import Zcash.Commitments.TransactionMerkle.Proofs
-import Zcash.Validation.Historical.SupportedIdentityProofs
+module
+
+public import Zcash.Commitments.TransactionMerkle.Proofs
+public import Zcash.Validation.Historical.SupportedIdentityProofs
+
+public section
 
 namespace Downstream.SaplingBlock
 

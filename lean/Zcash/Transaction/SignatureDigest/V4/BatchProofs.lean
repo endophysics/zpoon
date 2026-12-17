@@ -1,7 +1,11 @@
-import Zcash.Transaction.SignatureDigest.StagedProofs
-import Zcash.Transaction.SignatureDigest.V4.Batches
-import Zcash.Transaction.SignatureDigest.V4.Proofs
-import Zcash.Transaction.V4.Proofs
+module
+
+public import Zcash.Transaction.SignatureDigest.StagedProofs
+public import Zcash.Transaction.SignatureDigest.V4.Batches
+public import Zcash.Transaction.SignatureDigest.V4.Proofs
+public import Zcash.Transaction.V4.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4.Batches
 

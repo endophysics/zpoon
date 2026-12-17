@@ -1,4 +1,8 @@
-import Zcash.Header.Wire.LocalityProofs
+module
+
+public import Zcash.Header.Wire.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Header.Wire
 

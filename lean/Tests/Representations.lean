@@ -1,7 +1,13 @@
+module
+
 import Zcash.Types
 import Zcash.Encoding.Fields.Exec
 import Zcash.Transaction.Proofs
 import Zcash.Validation.Historical.Exec
+meta import Zcash.Types
+meta import Zcash.Encoding.Fields.Exec
+meta import Zcash.Transaction.Proofs
+meta import Zcash.Validation.Historical.Exec
 
 namespace Tests.Representations
 

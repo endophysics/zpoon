@@ -237,11 +237,14 @@ class EvidenceControls(unittest.TestCase):
                             launch[key] = replacement
                     reject(change, reason)
         guard = 'opaque-append-premise'
+        sample = json.loads(path.read_bytes())
+        artifacts = next(case for case in sample['cases'] if case['id'] == guard)['commands'][-1]['launch']['selected'][0]['artifacts']
+        suffix = '.olean.private' if '.olean.private' in artifacts else '.olean'
         def substitute_module(commands):
-            commands[guard][-1]['launch']['selected'][0]['artifact'] = (
-                commands[guard][0]['launch']['selected'][0]['artifact'])
+            commands[guard][-1]['launch']['selected'][0]['artifacts'][suffix] = (
+                commands[guard][0]['launch']['selected'][0]['artifacts'][suffix])
         reject(substitute_module, 'selected module identity')
-        reject(lambda c: c[guard][-1]['launch']['selected'][0].pop('artifact'), 'selected module identity')
+        reject(lambda c: c[guard][-1]['launch']['selected'][0]['artifacts'].pop(suffix), 'selected module identity')
         reject(lambda c: c[guard][-1]['launch']['selected'][0].update(role='original-build'), 'module or role')
         reject(lambda c: c[guard][1]['launch'].pop('produced'), 'compiled module')
         reject(lambda c: c[guard][-1].update(stdout=c[first][-1]['stdout']), 'foreign command transcript')

@@ -1,7 +1,11 @@
-import Zcash.Runtime.Binary
-import Zcash.Encoding.Fields.Exec
-import Zcash.Transaction.ContextExec
-import Zcash.Accounting.Exec
+module
+
+public import Zcash.Runtime.Binary
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Transaction.ContextExec
+public import Zcash.Accounting.Exec
+
+public section
 
 namespace Zcash.Runtime.ContextProtocol
 

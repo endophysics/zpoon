@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.NoteTree.Spec
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.NoteTree
 

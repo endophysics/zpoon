@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.SaplingHistorySpec
-import Zcash.Chain.Historical.ShieldedHistoryProofs
+module
+
+public import Zcash.Chain.Historical.SaplingHistorySpec
+public import Zcash.Chain.Historical.ShieldedHistoryProofs
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical.SaplingHistory
 

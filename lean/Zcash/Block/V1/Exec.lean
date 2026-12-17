@@ -1,6 +1,10 @@
-import Zcash.Block.Framing.Exec
-import Zcash.Block.V1.Spec
-import Zcash.Transaction.V1.Exec
+module
+
+public import Zcash.Block.Framing.Exec
+public import Zcash.Block.V1.Spec
+public import Zcash.Transaction.V1.Exec
+
+@[expose] public section
 
 namespace Zcash.Block.V1
 

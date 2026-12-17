@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.LittleEndian
-import Zcash.Encoding.Fields.Spec
+module
+
+public import Zcash.Encoding.Fields.LittleEndian
+public import Zcash.Encoding.Fields.Spec
+
+@[expose] public section
 
 namespace Zcash.Types
 
@@ -36,6 +40,7 @@ private def nibble (byte : UInt8) : Option Nat :=
   else none
 
 /-- Conventional fixed-width lowercase hexadecimal; not a wire decoder. -/
+@[no_expose]
 def ofDisplayHex (text : String) : Option Hash32 := do
   if text.utf8ByteSize != 64 then none else
     let mut value := 0

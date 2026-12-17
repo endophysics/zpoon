@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Spec
+module
+
+public import Zcash.Pools.Transparent.Spec
+
+@[expose] public section
 
 namespace Zcash.Upgrades.Seeded
 

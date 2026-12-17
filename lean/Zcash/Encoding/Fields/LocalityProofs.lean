@@ -1,4 +1,8 @@
-import Zcash.Encoding.Fields.CompositionProofs
+module
+
+public import Zcash.Encoding.Fields.CompositionProofs
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

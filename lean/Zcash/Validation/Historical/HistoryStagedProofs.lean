@@ -1,5 +1,10 @@
-import Zcash.Validation.Historical.HistoryStaged
-import Zcash.Primitives.Blake2b256.Batch.Proofs
+module
+import all Zcash.Validation.Historical.HistoryStaged
+
+public import Zcash.Validation.Historical.HistoryStaged
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.HistoryStaged
 

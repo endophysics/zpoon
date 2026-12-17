@@ -1,5 +1,10 @@
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.Spec
+module
+import all Zcash.Transaction.Historical
+
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 
@@ -566,7 +571,7 @@ private theorem engine_accept_expected_commitment (prepared : Prepared) (complet
   rcases accepted with ⟨_, _, _, _, _, _, _, commitment, _⟩
   exact (require_success _ _).mp commitment
 
-private def engineReceiptSuccess (prepared : Prepared) (job : Job) (receipt : Receipt) : Bool :=
+def engineReceiptSuccess (prepared : Prepared) (job : Job) (receipt : Receipt) : Bool :=
   successfulReceiptFor prepared job receipt
 
 private theorem finalize_success_decomposes (prepared : Prepared) (receipts : List Receipt)

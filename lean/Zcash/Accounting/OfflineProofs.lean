@@ -1,4 +1,8 @@
-import Zcash.Accounting.OfflineExec
+module
+
+public import Zcash.Accounting.OfflineExec
+
+@[expose] public section
 
 namespace Zcash.Accounting.Offline
 

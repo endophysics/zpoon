@@ -850,11 +850,22 @@ def run(root: Path, output: Path, arguments) -> tuple[dict, list, list]:
             "V5 wire mutation campaign omitted a mandatory named semantic experiment")
     for row in mutation_rows:
         require(isinstance(row, dict) and set(row) == {"id", "class", "outcome", "diagnostics", "witness",
-                                                       "patch", "compiler", "compiledModules", "commands"}
+                                                       "patch", "compiler", "compiledModules", "commands",
+                                                       "rebuildModules", "modules"}
                 and row["id"] in coupled_ids | implementation_ids and row["outcome"] == "semantic-mismatch"
                 and isinstance(row["diagnostics"], list) and row["diagnostics"]
                 and row["class"] == ("coupled-source-execution" if row["id"] in coupled_ids else "implementation-only"),
                 "V5 wire mutation result shape or semantic outcome differs")
+        modules = row["modules"]
+        require(type(modules) is list and type(row["rebuildModules"]) is list and
+                all(type(module) is dict and set(module) == {"module", "source", "olean", "companions"} and
+                    type(module["module"]) is str and type(module["companions"]) is dict for module in modules) and
+                type(row["compiledModules"]) is int and
+                row["compiledModules"] == len(modules) == len(row["rebuildModules"]) and
+                sorted(module["module"] for module in modules) == row["rebuildModules"] and
+                all(artifact in mutation_artifacts for module in modules
+                    for artifact in (module["source"], module["olean"], *module["companions"].values())),
+                "V5 wire mutation compiled source or companion inventory differs")
     families["v5-coupled-mutations"] += len(coupled_ids)
     families["v5-implementation-mutations"] += len(implementation_ids)
     artifacts.extend(mutation_artifacts)

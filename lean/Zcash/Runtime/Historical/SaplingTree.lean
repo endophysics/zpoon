@@ -1,6 +1,10 @@
-import Zcash.Runtime.Historical.NoteTree
-import Zcash.Pools.Sapling.NoteTree.Compression
-import Zcash.Validation.Historical.SaplingTreeStagedSpec
+module
+
+public import Zcash.Runtime.Historical.NoteTree
+public import Zcash.Pools.Sapling.NoteTree.Compression
+public import Zcash.Validation.Historical.SaplingTreeStagedSpec
+
+public section
 
 namespace Zcash.Runtime.Historical.SaplingTree
 

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Header.Compact
 
 namespace Tests.HistoricalCompactCoupledCap

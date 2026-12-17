@@ -1,3 +1,5 @@
+module
+
 import Lean.Data.Json
 import Zcash.Block.Supported.Exec
 import Zcash.Runtime.SignatureDigest.Blake2b
@@ -239,7 +241,7 @@ def run (backend : String) : IO Unit := do
 
 end Zcash.Runtime.SignatureDigest
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   match args with
   | [backend] => do
     Zcash.Runtime.SignatureDigest.run backend

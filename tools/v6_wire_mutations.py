@@ -7,7 +7,7 @@ from pathlib import Path
 
 from observations import identity
 from qualification import require, run_process
-from v5_wire_mutations import check_experiment, compilation_order, substitute
+from v5_wire_mutations import check_experiment, substitute
 
 WITNESS = Path("Tests/WireV6Mutations.lean")
 REQUIRED_PROOF_ROOTS = ("Zcash.Validation.Historical.V6ProjectionProofs",)
@@ -257,17 +257,6 @@ def _substitute_assembled_pool_payload(text: str) -> str:
         "    ironwood := body.orchardBundle }")
 
 
-def _module_rows(lean: Path, case: Path, rebuild: set[Path]) -> list[dict]:
-    return [
-        {
-            "module": relative.as_posix(),
-            "source": identity(case / "source" / relative),
-            "olean": identity((case / "oleans" / relative).with_suffix(".olean")),
-        }
-        for relative in compilation_order(lean, rebuild)
-    ]
-
-
 def experiments() -> tuple[Experiment, ...]:
     """Production perturbations and their frozen independent rejecting literals."""
     return (
@@ -345,12 +334,8 @@ def run(root: Path, output: Path, *, lake: str, compiler: dict) -> tuple[list[di
                                          mutations, rebuild, checks, category, json_build_diagnostics=True)
         row["executions"] = 1
         row["independentWitnesses"] = list(checks)
-        row["rebuildModules"] = [path.as_posix() for path in sorted(rebuild)]
-        row["modules"] = _module_rows(lean, output / identifier, rebuild)
         rows.append(row)
         artifacts.extend(evidence)
-        artifacts.extend(artifact for module in row["modules"]
-                         for artifact in (module["source"], module["olean"]))
 
     require(tuple(row["id"] for row in rows) == MUTATION_IDS,
             "V6 mutation campaign omitted a required positive or semantic control")

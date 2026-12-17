@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.NativeSpec
+module
+
+public import Zcash.Validation.Historical.NativeSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeValidation
 

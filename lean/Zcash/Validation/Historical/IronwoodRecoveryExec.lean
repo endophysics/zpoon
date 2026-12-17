@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.IronwoodRecoverySpec
-import Zcash.Validation.Historical.Exec
-import Zcash.Pools.Orchard.Recovery.Replay
+module
+
+public import Zcash.Validation.Historical.IronwoodRecoverySpec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Pools.Orchard.Recovery.Replay
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.IronwoodRecovery
 

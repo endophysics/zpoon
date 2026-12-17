@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.ScriptExecutionProofs
+module
+
+public import Zcash.Chain.Historical.ScriptExecutionProofs
+
+public section
 
 namespace Downstream.ScriptExecution
 open Zcash.Validation.Historical Zcash.Primitives Zcash.Pools.Transparent.Script

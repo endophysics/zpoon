@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.SaplingTreeValidation
-import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
-import Zcash.Pools.Sapling.Statement.Proofs
-import Zcash.Pools.Orchard.NoteTree.Proofs
+module
+
+public import Zcash.Validation.Historical.SaplingTreeValidation
+public import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+public import Zcash.Pools.Sapling.Statement.Proofs
+public import Zcash.Pools.Orchard.NoteTree.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeValidation
 

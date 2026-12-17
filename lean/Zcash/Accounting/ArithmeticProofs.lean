@@ -1,5 +1,9 @@
-import Init.Data.SInt.Lemmas
-import Zcash.Accounting.Arithmetic
+module
+
+public import Init.Data.SInt.Lemmas
+public import Zcash.Accounting.Arithmetic
+
+@[expose] public section
 
 namespace Zcash.Accounting
 

@@ -1,3 +1,7 @@
+module
+
+public section
+
 namespace Zcash.Runtime.Historical.Frames
 
 structure Reader where

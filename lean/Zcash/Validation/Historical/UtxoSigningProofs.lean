@@ -1,6 +1,10 @@
-import Zcash.Chain.Historical.UtxoBytesProofs
-import Zcash.Validation.Historical.V5PreparedEndpointProofs
-import Zcash.Validation.Historical.V6SignatureDigestProofs
+module
+
+public import Zcash.Chain.Historical.UtxoBytesProofs
+public import Zcash.Validation.Historical.V5PreparedEndpointProofs
+public import Zcash.Validation.Historical.V6SignatureDigestProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

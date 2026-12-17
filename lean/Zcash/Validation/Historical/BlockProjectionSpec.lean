@@ -1,5 +1,9 @@
-import Zcash.Block.Framing.Spec
-import Zcash.Primitives.Historical
+module
+
+public import Zcash.Block.Framing.Spec
+public import Zcash.Primitives.Historical
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.BlockProjection
 

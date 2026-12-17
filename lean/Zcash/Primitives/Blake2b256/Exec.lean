@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Spec
-import Zcash.Primitives.Blake2b256.Compression.Exec
+module
+
+public import Zcash.Primitives.Blake2b256.Spec
+public import Zcash.Primitives.Blake2b256.Compression.Exec
+
+@[expose] public section
 
 namespace Zcash.Primitives.Blake2b256
 

@@ -1,8 +1,12 @@
-import Zcash.Validation.Historical.StateInvariantSpec
-import Zcash.Validation.Historical.OrchardEffects
-import Zcash.Validation.Historical.Proofs
-import Zcash.Accounting.Historical.Proofs
-import Zcash.Header.Historical.Proofs
+module
+
+public import Zcash.Validation.Historical.StateInvariantSpec
+public import Zcash.Validation.Historical.OrchardEffects
+public import Zcash.Validation.Historical.Proofs
+public import Zcash.Accounting.Historical.Proofs
+public import Zcash.Header.Historical.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

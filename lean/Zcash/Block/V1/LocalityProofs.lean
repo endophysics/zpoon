@@ -1,5 +1,9 @@
-import Zcash.Block.V1.Proofs
-import Zcash.Block.Framing.LocalityProofs
+module
+
+public import Zcash.Block.V1.Proofs
+public import Zcash.Block.Framing.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Block.V1
 
@@ -11,6 +15,7 @@ private def rebaseTransaction (bytes : ByteArray) (limit : Nat) (tx : Transactio
 
 /-- Keep every absolute field and span coordinate, but transfer them to the
 replacement buffer and enclosing limit. -/
+@[no_expose]
 def View.replaceSource (view : View) (replacement : Cursor) : View :=
   Framing.View.replaceSource rebaseTransaction replacement view
 

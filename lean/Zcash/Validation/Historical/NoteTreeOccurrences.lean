@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.NoteTreeOccurrenceSpec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
+module
+
+public import Zcash.Validation.Historical.NoteTreeOccurrenceSpec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeOccurrences
 

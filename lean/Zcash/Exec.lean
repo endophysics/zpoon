@@ -1,101 +1,103 @@
-import Zcash.Spec
-import Zcash.Encoding.Fields.Exec
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Header.Historical.Exec
-import Zcash.Header.Offline.Exec
-import Zcash.Header.Wire.Exec
-import Zcash.Block.Framing.Exec
-import Zcash.Block.V1.Exec
-import Zcash.Block.Legacy.Exec
-import Zcash.Block.Supported.Exec
-import Zcash.Transaction.Exec
-import Zcash.Transaction.VersionWord.Exec
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.JoinSplitAuthorization.Exec
-import Zcash.Transaction.Transparent.Wire.Exec
-import Zcash.Transaction.V1.Exec
-import Zcash.Transaction.EffectiveV2.Exec
-import Zcash.Transaction.V3.Exec
-import Zcash.Transaction.SignatureDigest.V3.Exec
-import Zcash.Transaction.SignatureDigest.V3.Batches
-import Zcash.Transaction.SignatureDigest.V4.Exec
-import Zcash.Transaction.SignatureDigest.V4.Batches
-import Zcash.Transaction.V4.Exec
-import Zcash.Transaction.V5.Exec
-import Zcash.Transaction.V6.Exec
-import Zcash.Transaction.Legacy.Exec
-import Zcash.Transaction.Supported.Exec
-import Zcash.Transaction.Identity.PreV5.Exec
-import Zcash.Transaction.Identity.V5.Exec
-import Zcash.Transaction.AuthorizationCommitment.V5.Exec
-import Zcash.Transaction.SignatureDigest.V5.Exec
-import Zcash.Transaction.Digest.V5.Staged
-import Zcash.Transaction.Digest.V6.Staged
-import Zcash.Transaction.Identity.V6.Exec
-import Zcash.Transaction.AuthorizationCommitment.V6.Exec
-import Zcash.Transaction.SignatureDigest.V6.Exec
-import Zcash.Primitives.Sha256.Batch.Exec
-import Zcash.Primitives.Blake2b256.Exec
-import Zcash.Primitives.Blake2b256.Batch.Exec
-import Zcash.Commitments.TransactionMerkle.Exec
-import Zcash.Commitments.TransactionMerkle.Batches
-import Zcash.Commitments.AuthorizationMerkle.Exec
-import Zcash.Commitments.AuthorizationMerkle.Batches
-import Zcash.Commitments.HistoryAuthorization.Exec
-import Zcash.Commitments.History.NodeExec
-import Zcash.Commitments.History.FrontierExec
-import Zcash.Commitments.History.CacheExec
-import Zcash.Block.Supported.Identity.Exec
-import Zcash.Block.Supported.Identity.Batches
-import Zcash.Transaction.ContextExec
-import Zcash.Accounting.Exec
-import Zcash.Accounting.OfflineExec
-import Zcash.Pools.Sprout.Wire.Exec
-import Zcash.Pools.Sprout.Groth16Wire.Exec
-import Zcash.Pools.Sapling.WireV4.Exec
-import Zcash.Pools.Sapling.WireV5.Exec
-import Zcash.Pools.Orchard.WireV5.Exec
-import Zcash.Pools.Transparent.Exec
-import Zcash.Pools.Transparent.Script.Exec
-import Zcash.Pools.Transparent.Script.VM.Exec
-import Zcash.Validation.Historical.ScriptExecutionExec
-import Zcash.Validation.Historical.SigopsExec
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.HistoryExec
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Validation.Historical.HistoryStaged
-import Zcash.Validation.Historical.V1ProjectionExec
-import Zcash.Validation.Historical.V1BlockProjectionExec
-import Zcash.Validation.Historical.LegacyProjectionExec
-import Zcash.Validation.Historical.LegacyBlockProjectionExec
-import Zcash.Validation.Historical.SupportedProjectionExec
-import Zcash.Validation.Historical.SupportedBlockProjectionExec
-import Zcash.Validation.Historical.V5ProjectionExec
-import Zcash.Validation.Historical.V5ComputedProjectionExec
-import Zcash.Validation.Historical.V6ProjectionExec
-import Zcash.Validation.Historical.V6ComputedProjectionExec
-import Zcash.Validation.Historical.V6PrefixExec
-import Zcash.Validation.Historical.V6PreparedContextExec
-import Zcash.Validation.Historical.V6SignatureDigestExec
-import Zcash.Validation.Historical.V6PreparedSigningStaged
-import Zcash.Validation.Historical.MixedBlockProjectionExec
-import Zcash.Validation.Historical.ActionAuthorizationExec
-import Zcash.Validation.Historical.SaplingAuthorizationExec
-import Zcash.Validation.Historical.SaplingTreeValidation
-import Zcash.Pools.Sapling.NoteTree.Compression
-import Zcash.Validation.Historical.IronwoodRecoveryExec
-import Zcash.Validation.Historical.MixedBlockCommitmentsExec
-import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Validation.Historical.ConcreteBlakeExec
-import Zcash.Validation.Historical.SupportedIdentityExec
-import Zcash.Validation.Historical.V3SignatureDigestExec
-import Zcash.Validation.Historical.V4SignatureDigestExec
-import Zcash.Validation.Historical.V5SignatureDigestExec
-import Zcash.Validation.Offline.Finalize
-import Zcash.Validation.Seeded.Exec
-import Zcash.Chain.Seeded.Exec
+module
+
+public import Zcash.Spec
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Header.Historical.Exec
+public import Zcash.Header.Offline.Exec
+public import Zcash.Header.Wire.Exec
+public import Zcash.Block.Framing.Exec
+public import Zcash.Block.V1.Exec
+public import Zcash.Block.Legacy.Exec
+public import Zcash.Block.Supported.Exec
+public import Zcash.Transaction.Exec
+public import Zcash.Transaction.VersionWord.Exec
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.JoinSplitAuthorization.Exec
+public import Zcash.Transaction.Transparent.Wire.Exec
+public import Zcash.Transaction.V1.Exec
+public import Zcash.Transaction.EffectiveV2.Exec
+public import Zcash.Transaction.V3.Exec
+public import Zcash.Transaction.SignatureDigest.V3.Exec
+public import Zcash.Transaction.SignatureDigest.V3.Batches
+public import Zcash.Transaction.SignatureDigest.V4.Exec
+public import Zcash.Transaction.SignatureDigest.V4.Batches
+public import Zcash.Transaction.V4.Exec
+public import Zcash.Transaction.V5.Exec
+public import Zcash.Transaction.V6.Exec
+public import Zcash.Transaction.Legacy.Exec
+public import Zcash.Transaction.Supported.Exec
+public import Zcash.Transaction.Identity.PreV5.Exec
+public import Zcash.Transaction.Identity.V5.Exec
+public import Zcash.Transaction.AuthorizationCommitment.V5.Exec
+public import Zcash.Transaction.SignatureDigest.V5.Exec
+public import Zcash.Transaction.Digest.V5.Staged
+public import Zcash.Transaction.Digest.V6.Staged
+public import Zcash.Transaction.Identity.V6.Exec
+public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+public import Zcash.Transaction.SignatureDigest.V6.Exec
+public import Zcash.Primitives.Sha256.Batch.Exec
+public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+public import Zcash.Commitments.TransactionMerkle.Exec
+public import Zcash.Commitments.TransactionMerkle.Batches
+public import Zcash.Commitments.AuthorizationMerkle.Exec
+public import Zcash.Commitments.AuthorizationMerkle.Batches
+public import Zcash.Commitments.HistoryAuthorization.Exec
+public import Zcash.Commitments.History.NodeExec
+public import Zcash.Commitments.History.FrontierExec
+public import Zcash.Commitments.History.CacheExec
+public import Zcash.Block.Supported.Identity.Exec
+public import Zcash.Block.Supported.Identity.Batches
+public import Zcash.Transaction.ContextExec
+public import Zcash.Accounting.Exec
+public import Zcash.Accounting.OfflineExec
+public import Zcash.Pools.Sprout.Wire.Exec
+public import Zcash.Pools.Sprout.Groth16Wire.Exec
+public import Zcash.Pools.Sapling.WireV4.Exec
+public import Zcash.Pools.Sapling.WireV5.Exec
+public import Zcash.Pools.Orchard.WireV5.Exec
+public import Zcash.Pools.Transparent.Exec
+public import Zcash.Pools.Transparent.Script.Exec
+public import Zcash.Pools.Transparent.Script.VM.Exec
+public import Zcash.Validation.Historical.ScriptExecutionExec
+public import Zcash.Validation.Historical.SigopsExec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.HistoryExec
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Validation.Historical.HistoryStaged
+public import Zcash.Validation.Historical.V1ProjectionExec
+public import Zcash.Validation.Historical.V1BlockProjectionExec
+public import Zcash.Validation.Historical.LegacyProjectionExec
+public import Zcash.Validation.Historical.LegacyBlockProjectionExec
+public import Zcash.Validation.Historical.SupportedProjectionExec
+public import Zcash.Validation.Historical.SupportedBlockProjectionExec
+public import Zcash.Validation.Historical.V5ProjectionExec
+public import Zcash.Validation.Historical.V5ComputedProjectionExec
+public import Zcash.Validation.Historical.V6ProjectionExec
+public import Zcash.Validation.Historical.V6ComputedProjectionExec
+public import Zcash.Validation.Historical.V6PrefixExec
+public import Zcash.Validation.Historical.V6PreparedContextExec
+public import Zcash.Validation.Historical.V6SignatureDigestExec
+public import Zcash.Validation.Historical.V6PreparedSigningStaged
+public import Zcash.Validation.Historical.MixedBlockProjectionExec
+public import Zcash.Validation.Historical.ActionAuthorizationExec
+public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Validation.Historical.SaplingTreeValidation
+public import Zcash.Pools.Sapling.NoteTree.Compression
+public import Zcash.Validation.Historical.IronwoodRecoveryExec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.SupportedIdentityExec
+public import Zcash.Validation.Historical.V3SignatureDigestExec
+public import Zcash.Validation.Historical.V4SignatureDigestExec
+public import Zcash.Validation.Historical.V5SignatureDigestExec
+public import Zcash.Validation.Offline.Finalize
+public import Zcash.Validation.Seeded.Exec
+public import Zcash.Chain.Seeded.Exec
 
 /-! Pure executable checks with mode-specific genesis or imported-state
 entry conditions. Native primitive implementations are not included. -/

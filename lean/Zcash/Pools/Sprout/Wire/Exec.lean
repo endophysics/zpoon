@@ -1,7 +1,11 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Pools.Sprout.FieldsExec
-import Zcash.Pools.Sprout.Wire.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Pools.Sprout.FieldsExec
+public import Zcash.Pools.Sprout.Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Wire
 

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Chain.Historical.ActionCompositionProofs
 
 namespace Tests.OrchardActionBalanceCorrections

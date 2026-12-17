@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SaplingAuthorizationExec
-import Zcash.Transaction.Digest.V5.StagedProofs
+module
+
+public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Transaction.Digest.V5.StagedProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingAuthorization
 

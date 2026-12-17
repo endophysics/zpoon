@@ -6,7 +6,8 @@ import re
 import subprocess
 
 from historical_mutation import Edit, isolated_lean
-from note_tree_semantic_mutations import prepare_overlay, compile_module
+from note_tree_semantic_mutations import prepare_overlay, compile_module, retain_overlay
+from v5_wire_mutations import compilation_order, mutation_closure
 from observations import identity
 from qualification import require, run_process
 
@@ -72,7 +73,9 @@ def _proof_failure(directory, overlay, case, lean, launches, env, target):
     substantive = [(n, msg) for n, msg in diagnostics if first <= int(n) < end and
                    not any(x in msg for x in ('timeout', 'stack overflow', 'Unknown identifier'))]
     require(status == 1 and substantive and
-            not any(x in log for x in ('unknown module', 'unexpected token')),
+            not any(x in log for x in ('unknown module', 'unexpected token', 'Unknown identifier',
+                                        'Unknown constant', 'private declaration', 'phase mismatch',
+                                        'invalid `meta`', 'failed to synthesize', 'timeout', 'stack overflow')),
             f'{case.name}: no attributable proof failure in {theorem}: {diagnostics[:2]}')
     return dict(outcome='proof-failure', theorem=theorem, diagnostics=substantive)
 
@@ -93,12 +96,12 @@ def run(root, out, lake):
         case.mkdir()
         row = dict(id=name, compiler=identity(lean), witness=identity(root / 'lean' / WITNESS), launches=[])
         with isolated_lean(root, case, edits, row) as sandbox:
-            modules = list(dict.fromkeys(edit.path for edit in edits))
-            if SPEC in modules and EXEC not in modules:
-                modules.append(EXEC)
-            overlay, env = prepare_overlay(root, sandbox, *modules, *([target[0]] if isinstance(target, tuple) else []))
-            for path in modules:
+            consumer = Path(target[0] if isinstance(target, tuple) else WITNESS)
+            modules = mutation_closure(sandbox, {Path(edit.path) for edit in edits}, {consumer}) - {consumer}
+            overlay, env = prepare_overlay(root, sandbox, *modules, consumer)
+            for path in compilation_order(sandbox, modules):
                 compile_module(sandbox, overlay, case, path, lean, row['launches'], env)
+            retain_overlay(sandbox, overlay, case, modules)
             if isinstance(target, tuple):
                 row.update(_proof_failure(sandbox, overlay, case, lean, row['launches'], env, target))
             else:

@@ -1,5 +1,9 @@
-import Zcash.Header.Offline.Spec
-import Zcash.Pools.Offline.Spec
+module
+
+public import Zcash.Header.Offline.Spec
+public import Zcash.Pools.Offline.Spec
+
+@[expose] public section
 
 namespace Zcash.Primitives.Offline
 
@@ -157,4 +161,3 @@ coordinates. No aggregate validation state is required to construct it. -/
 }
 
 end Zcash.Primitives.Offline
-

@@ -1,5 +1,9 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Accounting.Historical
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Accounting.Historical
+
+@[expose] public section
 
 namespace Zcash.Accounting.Historical
 

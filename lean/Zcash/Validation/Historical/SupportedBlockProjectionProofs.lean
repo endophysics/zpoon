@@ -1,9 +1,13 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.Supported.LocalityProofs
-import Zcash.Validation.Historical.BlockProjectionProofs
-import Zcash.Validation.Historical.LegacyBlockProjectionProofs
-import Zcash.Validation.Historical.SupportedBlockProjectionExec
-import Zcash.Validation.Historical.SupportedProjectionProofs
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.Supported.LocalityProofs
+public import Zcash.Validation.Historical.BlockProjectionProofs
+public import Zcash.Validation.Historical.LegacyBlockProjectionProofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionExec
+public import Zcash.Validation.Historical.SupportedProjectionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedBlockProjection
 

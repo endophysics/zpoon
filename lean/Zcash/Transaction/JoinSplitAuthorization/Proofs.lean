@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Transaction.JoinSplitAuthorization.Exec
+module
+
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Transaction.JoinSplitAuthorization.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.JoinSplitAuthorization
 

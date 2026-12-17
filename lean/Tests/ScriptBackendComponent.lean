@@ -1,4 +1,7 @@
+module
+
 import Zcash.Runtime.Historical.ScriptBackend
+meta import Zcash.Runtime.Historical.ScriptBackend
 
 open Lean
 open Zcash.Pools.Transparent.Script
@@ -16,7 +19,7 @@ private def request : Zcash.Primitives.Blake2b256.Batch.Request := {
 private def require (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw (IO.userError message)
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   let (path, badPath) ← match args with
     | [path] => pure (path, none)
     | [path, badPath] => pure (path, some badPath)

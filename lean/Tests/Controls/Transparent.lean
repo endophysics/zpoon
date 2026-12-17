@@ -1,4 +1,8 @@
-import Zcash.Runtime.Transparent.Protocol
+module
+
+public import Zcash.Runtime.Transparent.Protocol
+
+public section
 
 namespace Tests.Controls.Transparent
 

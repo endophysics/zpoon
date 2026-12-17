@@ -1,5 +1,9 @@
+module
+
 import Zcash.Accounting.Historical.Exec
 import Zcash.Accounting.Historical.Spec
+meta import Zcash.Accounting.Historical.Exec
+meta import Zcash.Accounting.Historical.Spec
 
 namespace Tests.HistoricalNu7Rewards
 

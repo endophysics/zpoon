@@ -1,5 +1,9 @@
-import Zcash.Accounting.Historical.PublicReserve
-import Zcash.Chain.Historical.LedgerProofs
+module
+
+public import Zcash.Accounting.Historical.PublicReserve
+public import Zcash.Chain.Historical.LedgerProofs
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical
 

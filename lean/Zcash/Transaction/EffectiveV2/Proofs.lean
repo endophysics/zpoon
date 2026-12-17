@@ -1,11 +1,15 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Pools.Sprout.Wire.Proofs
-import Zcash.Transaction.EffectiveV2.Exec
-import Zcash.Transaction.JoinSplitAuthorization.Proofs
-import Zcash.Transaction.Transparent.Wire.Proofs
-import Zcash.Transaction.VersionWord.Proofs
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Pools.Sprout.Wire.Proofs
+public import Zcash.Transaction.EffectiveV2.Exec
+public import Zcash.Transaction.JoinSplitAuthorization.Proofs
+public import Zcash.Transaction.Transparent.Wire.Proofs
+public import Zcash.Transaction.VersionWord.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.EffectiveV2
 

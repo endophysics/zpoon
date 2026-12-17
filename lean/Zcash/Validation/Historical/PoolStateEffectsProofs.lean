@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.PoolReceiptOwnership
-import Zcash.Validation.Historical.CompletionProofs
-import Zcash.Chain.Historical.Spec
+module
+
+public import Zcash.Validation.Historical.PoolReceiptOwnership
+public import Zcash.Validation.Historical.CompletionProofs
+public import Zcash.Chain.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.PoolStateEffects
 

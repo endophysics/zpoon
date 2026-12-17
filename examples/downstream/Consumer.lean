@@ -1,6 +1,16 @@
-import Zcash.Proofs
+module
+
+public import Zcash.Proofs
+
+public section
 
 open Zcash.Transaction
+
+-- Use ordinary public reduction, the exported equality instance and the
+-- named specification theorem without privileged implementation access.
+example : checkCoinbaseLayout ⟨[]⟩ = .noTransactions := rfl
+example : (LayoutResult.pass == LayoutResult.pass) = true := by decide
+example : checkCoinbaseLayout ⟨[]⟩ = .noTransactions := checkCoinbaseLayout_empty.1
 
 /-- Acceptance of a projected block entails the existence of a first
 transaction with exactly one null outpoint. -/

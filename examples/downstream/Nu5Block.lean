@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.V5ProjectionProofs
+module
+
+public import Zcash.Validation.Historical.V5ProjectionProofs
+
+public section
 
 namespace Downstream.Nu5Block
 

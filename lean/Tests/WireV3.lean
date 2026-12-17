@@ -1,5 +1,9 @@
+module
+
 import Tests.WireV1BlockFixtures
 import Zcash.Block.Supported.Exec
+meta import Tests.WireV1BlockFixtures
+meta import Zcash.Block.Supported.Exec
 
 namespace Tests.WireV3
 

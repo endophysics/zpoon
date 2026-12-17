@@ -1,5 +1,9 @@
-import Zcash.Types
-import Std.Data.TreeMap
+module
+
+public import Zcash.Types
+public import Std.Data.TreeMap
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout
 

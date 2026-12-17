@@ -1,5 +1,9 @@
-import Zcash.Commitments.Historical
-import Zcash.Commitments.History.FrontierSpec
+module
+
+public import Zcash.Commitments.Historical
+public import Zcash.Commitments.History.FrontierSpec
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

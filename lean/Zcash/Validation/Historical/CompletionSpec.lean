@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.AdmissionSpec
+module
+
+public import Zcash.Validation.Historical.AdmissionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

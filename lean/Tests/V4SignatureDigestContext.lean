@@ -1,3 +1,5 @@
+module
+
 import Zcash.Validation.Historical.V4SignatureDigestProofs
 
 namespace Tests.V4SignatureDigestContext

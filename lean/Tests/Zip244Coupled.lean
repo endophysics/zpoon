@@ -1,9 +1,18 @@
+module
+import all Init.Data.String.Defs
+
 import Tests.HistoricalGenesisFixtures
 import Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import Zcash.Transaction.Digest.V5.EffectsExec
 import Zcash.Transaction.Identity.V5.Exec
 import Zcash.Transaction.SignatureDigest.V5.Exec
 import Zcash.Validation.Historical.V5SignatureDigestExec
+meta import Tests.HistoricalGenesisFixtures
+meta import Zcash.Transaction.AuthorizationCommitment.V5.Exec
+meta import Zcash.Transaction.Digest.V5.EffectsExec
+meta import Zcash.Transaction.Identity.V5.Exec
+meta import Zcash.Transaction.SignatureDigest.V5.Exec
+meta import Zcash.Validation.Historical.V5SignatureDigestExec
 
 namespace Tests.Zip244Coupled
 

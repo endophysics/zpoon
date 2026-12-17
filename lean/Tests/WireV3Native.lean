@@ -1,5 +1,9 @@
+module
+
 import Tests.WireSproutNative
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
+meta import Tests.WireSproutNative
+meta import Zcash.Validation.Historical.SupportedBlockProjectionExec
 
 namespace Tests.WireV3Native
 
@@ -45,4 +49,4 @@ def run := WireSproutNative.run supportedFormat "historical_v3_probe"
 
 end Tests.WireV3Native
 
-def main := Tests.WireV3Native.run
+public def main := Tests.WireV3Native.run

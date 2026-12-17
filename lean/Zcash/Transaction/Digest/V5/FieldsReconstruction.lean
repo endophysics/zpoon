@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V5.Fields
-import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.Digest.V5.Fields
+public import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5.Fields
 
@@ -75,6 +79,7 @@ private def rebuildOrchard (effect : OrchardEffectPayload)
 /-- Reconstruct the materialized transaction solely from the selected effect and
 authorization fields.  The canonical V5 writer derives every list count, the
 Orchard proof length, and conditional tail framing from this value. -/
+@[no_expose]
 def reconstruct (effect : EffectPayload) (authorization : AuthorizationPayload) :
     Option Zcash.Transaction.V5.Value := do
   let inputs ← rebuildInputs effect.inputs authorization.transparent.scriptSigs

@@ -1,8 +1,12 @@
-import Zcash.Chain.Historical.SaplingHistorySpec
-import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
-import Zcash.Validation.Historical.SaplingOwnership
-import Zcash.Validation.Historical.MixedBlockProjectionProofs
-import Zcash.Chain.Historical.ShieldedHistoryProofs
+module
+
+public import Zcash.Chain.Historical.SaplingHistorySpec
+public import Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+public import Zcash.Validation.Historical.SaplingOwnership
+public import Zcash.Validation.Historical.MixedBlockProjectionProofs
+public import Zcash.Chain.Historical.ShieldedHistoryProofs
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical.SaplingHistory
 

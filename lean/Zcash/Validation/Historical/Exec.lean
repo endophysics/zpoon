@@ -1,9 +1,13 @@
-import Zcash.Validation.Historical.Types
-import Zcash.Header.Historical.Exec
-import Zcash.Accounting.Historical.Exec
-import Zcash.Pools.Sapling.HistoricalExec
-import Zcash.Pools.Transparent.Historical.Exec
-import Zcash.Upgrades.HistoricalShieldedLimits
+module
+
+public import Zcash.Validation.Historical.Types
+public import Zcash.Header.Historical.Exec
+public import Zcash.Accounting.Historical.Exec
+public import Zcash.Pools.Sapling.HistoricalExec
+public import Zcash.Pools.Transparent.Historical.Exec
+public import Zcash.Upgrades.HistoricalShieldedLimits
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

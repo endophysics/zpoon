@@ -1,4 +1,7 @@
+module
+
 import Zcash.Pools.Sprout.Wire.Proofs
+meta import Zcash.Pools.Sprout.Wire.Proofs
 
 namespace Tests.WireSproutAmountAndProofPrefix
 

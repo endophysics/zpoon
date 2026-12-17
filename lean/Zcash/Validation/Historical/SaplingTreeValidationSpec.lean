@@ -1,7 +1,11 @@
-import Zcash.Pools.Sapling.NoteTree.CodecSpec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
-import Zcash.Validation.Historical.Types
+module
+
+public import Zcash.Pools.Sapling.NoteTree.CodecSpec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
+public import Zcash.Validation.Historical.Types
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeValidation
 

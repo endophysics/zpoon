@@ -1,7 +1,11 @@
-import Zcash.Runtime.Binary
-import Zcash.Encoding.Fields.Exec
-import Zcash.Validation.Seeded.Exec
-import Zcash.Chain.Seeded.Exec
+module
+
+public import Zcash.Runtime.Binary
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Validation.Seeded.Exec
+public import Zcash.Chain.Seeded.Exec
+
+public section
 
 namespace Zcash.Runtime.Transparent.Protocol
 

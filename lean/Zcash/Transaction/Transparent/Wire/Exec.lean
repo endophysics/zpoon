@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Transaction.Transparent.Wire.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Transaction.Transparent.Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Transparent.Wire
 

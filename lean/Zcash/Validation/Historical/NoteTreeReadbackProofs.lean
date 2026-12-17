@@ -1,7 +1,11 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Validation.Historical.NoteTreeOccurrences
-import Zcash.Validation.Historical.PoolStateEffectsSpec
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Validation.Historical.NoteTreeOccurrences
+public import Zcash.Validation.Historical.PoolStateEffectsSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeOccurrences
 
@@ -100,17 +104,17 @@ theorem fromOriginal_complete {pool : Pool} (parentCount : Nat)
   refine ⟨localIndex, make (parentCount + localIndex), ?_, rfl, rfl, rfl, rfl, rfl⟩
   simp [fromOriginal_ordered, orderedSource, place, List.getElem?_zipIdx, found]
 
-private def wireCommitments (pool : Pool) (view : Zcash.Transaction.Supported.View) : List Hash32 :=
+def wireCommitments (pool : Pool) (view : Zcash.Transaction.Supported.View) : List Hash32 :=
   match selected pool view with
   | none => []
   | some (bundle, _) => bundle.actions.map WireV5.Action.View.cmx
 
-private def transactionBundle (pool : Pool) (tx : Transaction) : Option Historical.Bundle :=
+def transactionBundle (pool : Pool) (tx : Transaction) : Option Historical.Bundle :=
   match pool with
   | .orchard => tx.orchard
   | .ironwood => tx.ironwood
 
-private def bundleCommitments (bundle : Option Historical.Bundle) : List Hash32 :=
+def bundleCommitments (bundle : Option Historical.Bundle) : List Hash32 :=
   match bundle with
   | none => []
   | some bundle => bundle.actions.map Historical.Action.commitment

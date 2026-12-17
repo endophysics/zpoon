@@ -1,7 +1,11 @@
-import Zcash.Block.Legacy.Proofs
-import Zcash.Block.Framing.ValueProofs
-import Zcash.Transaction.Legacy.ValueReadbackProofs
-import Zcash.Block.V1.ValueProofs
+module
+
+public import Zcash.Block.Legacy.Proofs
+public import Zcash.Block.Framing.ValueProofs
+public import Zcash.Transaction.Legacy.ValueReadbackProofs
+public import Zcash.Block.V1.ValueProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Legacy
 

@@ -1,7 +1,12 @@
+module
+
 import Lean.Data.Json
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.Spec
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Validation.Historical.Exec
+meta import Zcash.Validation.Historical.Spec
 
 open Lean
 

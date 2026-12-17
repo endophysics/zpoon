@@ -1,4 +1,8 @@
-import Zcash.Network.Offline
+module
+
+public import Zcash.Network.Offline
+
+@[expose] public section
 
 namespace Zcash.Upgrades.Offline
 

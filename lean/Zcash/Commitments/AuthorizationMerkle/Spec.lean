@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Batch.Spec
-import Zcash.Types
+module
+
+public import Zcash.Primitives.Blake2b256.Batch.Spec
+public import Zcash.Types
+
+@[expose] public section
 
 namespace Zcash.Commitments.AuthorizationMerkle
 

@@ -1,4 +1,7 @@
+module
+
 import Zcash.Validation.Historical.V1ProjectionProofs
+meta import Zcash.Validation.Historical.V1ProjectionProofs
 
 namespace Tests.WireV1Projection
 

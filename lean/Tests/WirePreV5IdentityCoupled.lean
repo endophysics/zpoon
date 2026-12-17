@@ -1,3 +1,5 @@
+module
+
 import Zcash.Transaction.Identity.PreV5.Exec
 
 namespace Tests.WirePreV5IdentityCoupled

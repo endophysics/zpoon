@@ -1,12 +1,16 @@
-import Zcash.Pools.Transparent.Script.VM.CoreProofs
-import Zcash.Pools.Transparent.Script.VM.LocalProofs
-import Zcash.Pools.Transparent.Script.VM.PushProofs
-import Zcash.Pools.Transparent.Script.VM.SkipProofs
-import Zcash.Pools.Transparent.Script.VM.IfProofs
-import Zcash.Pools.Transparent.Script.VM.EndProofs
-import Zcash.Pools.Transparent.Script.VM.PlainProofs
-import Zcash.Pools.Transparent.Script.VM.TimeProofs
-import Zcash.Pools.Transparent.Script.VM.CryptoProofs
+module
+
+public import Zcash.Pools.Transparent.Script.VM.CoreProofs
+public import Zcash.Pools.Transparent.Script.VM.LocalProofs
+public import Zcash.Pools.Transparent.Script.VM.PushProofs
+public import Zcash.Pools.Transparent.Script.VM.SkipProofs
+public import Zcash.Pools.Transparent.Script.VM.IfProofs
+public import Zcash.Pools.Transparent.Script.VM.EndProofs
+public import Zcash.Pools.Transparent.Script.VM.PlainProofs
+public import Zcash.Pools.Transparent.Script.VM.TimeProofs
+public import Zcash.Pools.Transparent.Script.VM.CryptoProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

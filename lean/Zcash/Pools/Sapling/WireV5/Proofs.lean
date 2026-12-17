@@ -1,7 +1,12 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Pools.Sapling.WireV5.Exec
+module
+import all Zcash.Pools.Sapling.WireV5.Exec
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Pools.Sapling.WireV5.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV5
 

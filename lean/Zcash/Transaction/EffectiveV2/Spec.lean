@@ -1,9 +1,13 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Encoding.Words.Spec
-import Zcash.Pools.Sprout.Wire.Spec
-import Zcash.Transaction.JoinSplitAuthorization.Spec
-import Zcash.Transaction.Transparent.Wire.Spec
-import Zcash.Transaction.VersionWord.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Encoding.Words.Spec
+public import Zcash.Pools.Sprout.Wire.Spec
+public import Zcash.Transaction.JoinSplitAuthorization.Spec
+public import Zcash.Transaction.Transparent.Wire.Spec
+public import Zcash.Transaction.VersionWord.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.EffectiveV2
 

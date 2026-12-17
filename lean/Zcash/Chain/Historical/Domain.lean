@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.Spec
+module
+
+public import Zcash.Chain.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

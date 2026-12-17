@@ -1,6 +1,10 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.Proofs
-import Zcash.Transaction.VersionWord.Exec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.Proofs
+public import Zcash.Transaction.VersionWord.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.VersionWord
 

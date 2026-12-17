@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.WireV5.Proofs
+module
+
+public import Zcash.Pools.Sapling.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV5
 

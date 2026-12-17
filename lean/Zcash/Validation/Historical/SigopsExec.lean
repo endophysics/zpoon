@@ -1,5 +1,9 @@
-import Zcash.Pools.Transparent.Script.Exec
-import Zcash.Validation.Historical.SigopsSpec
+module
+
+public import Zcash.Pools.Transparent.Script.Exec
+public import Zcash.Validation.Historical.SigopsSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

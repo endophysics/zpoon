@@ -1,6 +1,10 @@
-import Zcash.Block.Supported.Identity.Spec
-import Zcash.Primitives.Sha256.Spec
-import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+module
+
+public import Zcash.Block.Supported.Identity.Spec
+public import Zcash.Primitives.Sha256.Spec
+public import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedIdentity
 

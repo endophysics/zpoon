@@ -1,6 +1,11 @@
+module
+
 import Tests.HistoricalSourceDomain
 import Tests.NU8Source
 import Zcash.Runtime.Historical.MixedBlockProbe
+meta import Tests.HistoricalSourceDomain
+meta import Tests.NU8Source
+meta import Zcash.Runtime.Historical.MixedBlockProbe
 
 open Lean
 open Tests.HistoricalSourceDomain (nu8Parent)
@@ -28,7 +33,7 @@ private def runCase (id : String) (height : Nat) : IO Unit := do
     ("parentHeight", toJson height), ("candidateHeight", toJson (height + 1)),
     ("cutoffHeight", toJson (600 : Nat)), ("observations", toJson [first, second])]).compress
 
-def main : IO Unit := do
+public def main : IO Unit := do
   runCase "raw-below-malformed" 598
   runCase "raw-at-malformed" 599
   runCase "raw-after-malformed" 600

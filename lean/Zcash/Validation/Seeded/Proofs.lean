@@ -1,7 +1,12 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Validation.Seeded.Exec
-import Zcash.Chain.Seeded.Exec
-import Zcash.Pools.Transparent.Proofs
+module
+import all Zcash.Validation.Seeded.Spec
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Validation.Seeded.Exec
+public import Zcash.Chain.Seeded.Exec
+public import Zcash.Pools.Transparent.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Seeded
 
@@ -43,7 +48,7 @@ theorem rootJob_fixed_fields (binding : Binding) (changes : List Change) :
         (rootJob binding changes).inputIndex = 0xffffffff := by
   simp [rootJob]
 
-private def coordinateWitnessOutput : Output :=
+def coordinateWitnessOutput : Output :=
   { value := 0, script := ByteArray.empty }
 
 /-- A two-input, two-transaction witness fixes the stable transaction/input request order. -/

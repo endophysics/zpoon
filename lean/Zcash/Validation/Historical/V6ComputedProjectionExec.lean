@@ -1,8 +1,12 @@
-import Zcash.Block.Supported.Exec
-import Zcash.Transaction.AuthorizationCommitment.V6.Exec
-import Zcash.Transaction.Identity.V6.Exec
-import Zcash.Transaction.V6.Exec
-import Zcash.Validation.Historical.V6ComputedProjectionSpec
+module
+
+public import Zcash.Block.Supported.Exec
+public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+public import Zcash.Transaction.Identity.V6.Exec
+public import Zcash.Transaction.V6.Exec
+public import Zcash.Validation.Historical.V6ComputedProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6ComputedProjection
 

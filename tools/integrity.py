@@ -10,6 +10,7 @@ from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import subprocess
 from typing import Any, Iterable, Mapping, Sequence
@@ -175,6 +176,21 @@ def _export_declarations(export: Mapping[str, Any]) -> dict[str, dict[str, Any]]
                     f"Lean export declaration {name}.dependencies.{field} must be an array of names"
                 )
         declarations[name] = row
+    module_modes = {
+        row.get("module"): row.get("is_module", False)
+        for row in export.get("modules", []) if isinstance(row, dict)
+    }
+    for name, row in declarations.items():
+        if module_modes.get(row.get("home_module")):
+            for field in ("exported", "exposed_body", "meta"):
+                if not isinstance(row.get(field), bool):
+                    raise IntegrityError(f"Lean export declaration {name} lacks boolean {field}")
+            if row["kind"] == "thm":
+                if not isinstance(row.get("proof_term_hash"), str) or not row["proof_term_hash"].isdecimal():
+                    raise IntegrityError(f"Lean export theorem {name} has no private proof body")
+                dependencies = row.get("proof_dependencies")
+                if not isinstance(dependencies, list) or not all(isinstance(item, str) and item for item in dependencies):
+                    raise IntegrityError(f"Lean export theorem {name} has malformed proof dependencies")
     return declarations
 
 def primitive_interface_ownership_violations(
@@ -357,6 +373,8 @@ def _claim_rows(
                 violations.append(
                     f"claim {claim_id} declaration {declaration_name} is {declaration['kind']}, not thm"
                 )
+            if declaration.get("exported") is False or declaration.get("meta") is True:
+                violations.append(f"claim {claim_id} requires a public runtime-phase theorem: {declaration_name}")
             actual_axioms = sorted(declaration["axioms"])
             allowed = _allowed_for_claim(allowed_axioms, claim_id)
             unexpected = sorted(set(actual_axioms) - allowed)
@@ -468,7 +486,7 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
                                      declarations: Mapping[str, Mapping[str, Any]], export: Mapping[str, Any],
                                      violations: list[str]) -> dict:
     specification = policy["specification"]
-    graph = _module_graph(export)
+    graph = _module_graph(export, public_only=True)
     public = specification["public"]
     reachable = {public}
     pending = [public]
@@ -485,6 +503,11 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
         owners.add(home)
         if home not in reachable:
             violations.append(f"registered specification {name} in {home} is not reachable from {public}")
+        declaration = declarations[name]
+        if declaration.get("exported") is False:
+            violations.append(f"registered specification {name} in {home} is not publicly exported")
+        if declaration.get("meta") is True:
+            violations.append(f"registered specification {name} in {home} is meta-only")
     additional = []
     for owner in sorted(owners):
         for target in specification["forbidden"]:
@@ -495,7 +518,7 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
     return {"forbidden": [*policy["forbidden"], *additional]}
 
 
-def _module_graph(export: Mapping[str, Any]) -> dict[str, list[str]]:
+def _module_graph(export: Mapping[str, Any], *, public_only: bool = False) -> dict[str, list[str]]:
     raw_modules = export.get("modules")
     if not isinstance(raw_modules, list):
         raise IntegrityError("Lean export modules must be an array")
@@ -509,11 +532,21 @@ def _module_graph(export: Mapping[str, Any]) -> dict[str, list[str]]:
         imports = raw_module.get("imports")
         if not isinstance(imports, list):
             raise IntegrityError(f"Lean export module {module}.imports must be an array")
+        module_mode = raw_module.get("is_module", False)
+        if not isinstance(module_mode, bool):
+            raise IntegrityError(f"Lean export module {module}.is_module must be boolean")
         names: list[str] = []
         for imported in imports:
             if not isinstance(imported, dict):
                 raise IntegrityError(f"Lean export module {module} has malformed import")
-            names.append(_required_string(imported.get("module"), f"Lean import of {module}"))
+            target = _required_string(imported.get("module"), f"Lean import of {module}")
+            for field in ("exported", "meta", "import_all"):
+                if field in imported and not isinstance(imported[field], bool):
+                    raise IntegrityError(f"Lean import of {module}.{field} must be boolean")
+                if module_mode and field not in imported:
+                    raise IntegrityError(f"Lean import of {module} lacks {field}")
+            if not public_only or (imported.get("exported", True) and not imported.get("meta", False)):
+                names.append(target)
         graph[module] = sorted(set(names))
     return graph
 
@@ -662,7 +695,8 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     declaration_rows = [
         {"name_text": name, "home_module": row["home_module"], "kind": row["kind"],
          "visibility": row["visibility"], "type_digest": digest(row["type"]), "axioms": row["axioms"],
-         "compiler": row["compiler"]}
+         "compiler": row["compiler"],
+         **{key: row[key] for key in ("exported", "exposed_body", "meta") if key in row}}
         for name, row in sorted(declarations.items())
     ]
 
@@ -789,6 +823,8 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
             result.append(f"declaration {identifier}: elaborated owner changed")
         if left.get("compiler") != right.get("compiler"):
             result.append(f"declaration {identifier}: compiler trust metadata changed")
+        if any(left.get(field) != right.get(field) for field in ("exported", "exposed_body", "meta")):
+            result.append(f"declaration {identifier}: public visibility, body exposure or phase changed")
         if left.get("axioms") != right.get("axioms"):
             result.append(f"declaration {identifier}: actual axioms changed")
 
@@ -878,6 +914,38 @@ def apply(path: Path, candidate: Mapping[str, Any]) -> None:
     temporary.replace(path)
 
 
+def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
+    """Cross-check compiled direct edges against the selected source headers."""
+    from lean_header import read_header
+
+    _module_graph(export)
+    for row in export["modules"]:
+        module = row["module"]
+        parts = module.split(".")
+        if not all(re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in parts):
+            raise IntegrityError(f"unsafe source module name {module!r}")
+        path = package.joinpath(*parts).with_suffix(".lean")
+        try:
+            header = read_header(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as error:
+            raise IntegrityError(f"cannot inventory source header for {module}: {error}") from error
+        if header.is_module != row.get("is_module", False):
+            raise IntegrityError(f"source and compiled module mode differ for {module}")
+        compiled = {
+            (edge["module"], edge.get("exported", True), edge.get("meta", False),
+             edge.get("import_all", False))
+            for edge in row["imports"]
+        }
+        source = {(edge.module, edge.exported, edge.meta, edge.import_all) for edge in header.imports}
+        implicit = set()
+        if not header.prelude:
+            implicit = {("Init", True, False, False), ("Init", True, True, False)}
+        if source - compiled or compiled - source - implicit:
+            raise IntegrityError(f"source and compiled imports differ for {module}: "
+                                 f"source-only {sorted(source - compiled)}, "
+                                 f"compiled-only {sorted(compiled - source - implicit)}")
+
+
 def export_environment(
     root: Path,
     modules: Iterable[str],
@@ -912,4 +980,5 @@ def export_environment(
         raise IntegrityError(f"Lean integrity export did not emit JSON: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError("Lean integrity export must emit one object")
+    _check_source_headers(root / "lean", value)
     return value

@@ -1,5 +1,9 @@
-import Zcash.Pools.Sapling
-import Zcash.Pools.Sprout.HistoricalExec
+module
+
+public import Zcash.Pools.Sapling
+public import Zcash.Pools.Sprout.HistoricalExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

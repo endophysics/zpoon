@@ -1,11 +1,15 @@
-import Std
-import Zcash.Types
-import Zcash.Network.Historical
-import Zcash.Upgrades.Historical
-import Zcash.Commitments.Historical
-import Zcash.Transaction.Historical
-import Zcash.Pools.Orchard.Recovery.Types
-import Zcash.Pools.Transparent.Script.VM.Types
+module
+
+public import Std
+public import Zcash.Types
+public import Zcash.Network.Historical
+public import Zcash.Upgrades.Historical
+public import Zcash.Commitments.Historical
+public import Zcash.Transaction.Historical
+public import Zcash.Pools.Orchard.Recovery.Types
+public import Zcash.Pools.Transparent.Script.VM.Types
+
+@[expose] public section
 
 namespace Zcash.Primitives.Historical
 

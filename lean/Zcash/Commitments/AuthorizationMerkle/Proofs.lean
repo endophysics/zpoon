@@ -1,5 +1,9 @@
-import Zcash.Commitments.AuthorizationMerkle.Exec
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.Exec
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Commitments.AuthorizationMerkle
 

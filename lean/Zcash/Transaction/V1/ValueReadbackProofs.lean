@@ -1,5 +1,9 @@
-import Zcash.Transaction.V1.SourceBytesProofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.V1.SourceBytesProofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V1
 

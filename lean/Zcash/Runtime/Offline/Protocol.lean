@@ -1,6 +1,11 @@
-import Lean.Data.Json
-import Zcash.Types
-import Zcash.Validation.Offline.Finalize
+module
+import all Lean.Data.Json.Basic
+
+public import Lean.Data.Json
+public import Zcash.Types
+public import Zcash.Validation.Offline.Finalize
+
+public section
 
 namespace Zcash.Runtime.Offline.Protocol
 
@@ -37,11 +42,11 @@ theorem frameBody_capPlusOne_exceedsLimit :
   omega
 
 private def maxArrayItems : Nat := maxFrameBytes
-private def maxU8 : Nat := 255
-private def maxU32 : Nat := 4_294_967_295
-private def maxU64 : Nat := 18_446_744_073_709_551_615
-private def minI64 : Int := -9_223_372_036_854_775_808
-private def maxI64 : Int := 9_223_372_036_854_775_807
+def maxU8 : Nat := 255
+def maxU32 : Nat := 4_294_967_295
+def maxU64 : Nat := 18_446_744_073_709_551_615
+def minI64 : Int := -9_223_372_036_854_775_808
+def maxI64 : Int := 9_223_372_036_854_775_807
 
 inductive DecodeFailure where
   | adapter (reason : String)
@@ -152,22 +157,22 @@ private def natural (json : Json) : Decode Nat :=
 private def integer (json : Json) : Decode Int :=
   json.getInt?.mapError (fun _ => .adapter "integer expected")
 
-private def u8 (json : Json) : Decode UInt8 := do
+def u8 (json : Json) : Decode UInt8 := do
   let value ← natural json
   if maxU8 < value then adapter "u8 out of range"
   pure (UInt8.ofNat value)
 
-private def u32 (json : Json) : Decode UInt32 := do
+def u32 (json : Json) : Decode UInt32 := do
   let value ← natural json
   if maxU32 < value then adapter "u32 out of range"
   pure (UInt32.ofNat value)
 
-private def u64Nat (json : Json) : Decode Nat := do
+def u64Nat (json : Json) : Decode Nat := do
   let value ← natural json
   if maxU64 < value then adapter "u64 out of range"
   pure value
 
-private def i64 (json : Json) : Decode Int := do
+def i64 (json : Json) : Decode Int := do
   let value ← integer json
   if value < minI64 || maxI64 < value then adapter "i64 out of range"
   pure value
@@ -225,7 +230,7 @@ private def values (decode : Json → Decode α) (json : Json) : Decode (List α
     pure (value :: reverse)
   pure reverse.reverse
 
-private def bytes (json : Json) : Decode ByteArray := do
+def bytes (json : Json) : Decode ByteArray := do
   let array ← json.getArr?.mapError (fun _ => .adapter "byte array expected")
   if maxArrayItems < array.size then adapter "byte array exceeds operational limit"
   array.foldlM (init := ByteArray.emptyWithCapacity array.size) fun result item => do
@@ -254,7 +259,7 @@ private def digest (json : Json) : Decode Hash32 := do
 
 private def byteList (value : ByteArray) : List Nat := value.toList.map UInt8.toNat
 
-private def bytesJson (value : ByteArray) : Json :=
+def bytesJson (value : ByteArray) : Json :=
   .arr (value.data.map (fun byte => (byte.toNat : Json)))
 
 private theorem canonical_byte_fold (data : Array UInt8) (initial : ByteArray) :

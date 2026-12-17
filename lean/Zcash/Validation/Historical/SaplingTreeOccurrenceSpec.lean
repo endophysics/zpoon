@@ -1,4 +1,8 @@
-import Zcash.Block.Supported.Spec
+module
+
+public import Zcash.Block.Supported.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeOccurrences
 

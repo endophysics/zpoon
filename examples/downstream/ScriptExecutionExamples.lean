@@ -1,8 +1,15 @@
+module
+
 import ScriptExecution
 import Zcash.Runtime.Historical.ScriptBackend
 import Zcash.Transaction.V5.Exec
 import Zcash.Transaction.V6.Exec
 import Zcash.Primitives.Blake2b256.Exec
+meta import ScriptExecution
+meta import Zcash.Runtime.Historical.ScriptBackend
+meta import Zcash.Transaction.V5.Exec
+meta import Zcash.Transaction.V6.Exec
+meta import Zcash.Primitives.Blake2b256.Exec
 
 open Lean Zcash.Validation.Historical Zcash.Pools.Transparent.Script
 open Zcash.Runtime.LegacyIdentity (decodeHex)
@@ -129,7 +136,7 @@ private def consume (history : Array Json) (path : String) (height version : Nat
 
 end Downstream.ScriptExecution.Examples
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   let [historyPath, v5, v6] := args | throw (IO.userError "expected history JSONL and V5/V6 observation files")
   let handle ← IO.FS.Handle.mk historyPath .read
   let mut history := #[]

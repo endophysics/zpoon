@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.BlockProjectionSpec
-import Init.Data.ByteArray.Lemmas
+module
+
+public import Zcash.Validation.Historical.BlockProjectionSpec
+public import Init.Data.ByteArray.Lemmas
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.BlockProjection
 

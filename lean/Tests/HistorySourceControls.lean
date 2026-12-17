@@ -1,6 +1,10 @@
+module
+
 import Lean.Data.Json
 import Tests.WireV1BlockFixtures
 import Zcash.Validation.Historical.HistoryExec
+meta import Tests.WireV1BlockFixtures
+meta import Zcash.Validation.Historical.HistoryExec
 
 namespace Tests.HistorySourceControls
 

@@ -1,4 +1,8 @@
-import Std
+module
+
+public import Std
+
+@[expose] public section
 
 namespace Zcash.Header.Compact
 
@@ -76,4 +80,3 @@ def workFor (bits : Nat) : Option Nat :=
   | some target => some (2 ^ 256 / (target + 1))
 
 end Zcash.Header.Compact
-

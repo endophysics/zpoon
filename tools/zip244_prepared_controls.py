@@ -10,6 +10,8 @@ import subprocess
 
 from observations import identity
 from qualification import require, run_process
+from lean_artifacts import module_files
+from lean_header import read_header
 from v5_wire_mutations import check_experiment, seed_overlay, substitute
 
 
@@ -260,11 +262,17 @@ def _context_omission_experiment(lean: Path, output: Path, compiler: dict, build
         raise ValueError("prepared context omission was credited by the receipt consumer")
     require(identity(lean / WITNESS) == witness,
             "prepared context omission changed the fixed witness")
+    companions = {}
+    if read_header(candidate).is_module:
+        companions = {suffix: identity(path) for suffix, path in module_files(destination).items()
+                      if suffix != ".olean"}
+    compiled = identity(destination)
     row = {"id": CONTEXT_OMISSION_ID, "class": "prepared-context-receipt",
            "outcome": "receipt-rejected", "witness": witness, "patch": identity(patch),
-           "compiler": compiler, "compiledModules": 1, "commands": commands,
-           "diagnostic": diagnostic}
-    return row, [row["patch"], *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
+           "compiler": compiler, "compiledModules": 1, "compiled": compiled, "companions": companions,
+           "commands": commands, "diagnostic": diagnostic}
+    return row, [row["patch"], compiled, *companions.values(),
+                 *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
 
 
 def experiments() -> tuple[tuple[str, Mutation, set[Path], tuple[str, ...]], ...]:

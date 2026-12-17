@@ -1,11 +1,15 @@
-import Zcash.Transaction.Envelope.Spec
-import Zcash.Transaction.EffectiveV2.Spec
-import Zcash.Transaction.Legacy.Spec
-import Zcash.Transaction.V1.Spec
-import Zcash.Transaction.V3.Spec
-import Zcash.Transaction.V4.Spec
-import Zcash.Transaction.V5.Spec
-import Zcash.Transaction.V6.Spec
+module
+
+public import Zcash.Transaction.Envelope.Spec
+public import Zcash.Transaction.EffectiveV2.Spec
+public import Zcash.Transaction.Legacy.Spec
+public import Zcash.Transaction.V1.Spec
+public import Zcash.Transaction.V3.Spec
+public import Zcash.Transaction.V4.Spec
+public import Zcash.Transaction.V5.Spec
+public import Zcash.Transaction.V6.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Supported
 

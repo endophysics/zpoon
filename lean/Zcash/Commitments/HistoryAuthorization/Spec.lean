@@ -1,4 +1,8 @@
-import Zcash.Commitments.AuthorizationMerkle.Spec
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.Spec
+
+@[expose] public section
 
 namespace Zcash.Commitments.HistoryAuthorization
 

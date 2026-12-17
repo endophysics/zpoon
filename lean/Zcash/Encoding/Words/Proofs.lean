@@ -1,5 +1,9 @@
-import Zcash.Encoding.Words.Exec
-import Zcash.Encoding.Fields.LocalityProofs
+module
+
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Encoding.Fields.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Encoding.Words
 

@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.V5ComputedProjectionProofs
-import Zcash.Validation.Historical.V5PreparedEndpointProofs
+module
+
+public import Zcash.Validation.Historical.V5ComputedProjectionProofs
+public import Zcash.Validation.Historical.V5PreparedEndpointProofs
+
+public section
 
 namespace Downstream.Zip244
 

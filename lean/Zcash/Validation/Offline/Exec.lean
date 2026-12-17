@@ -1,5 +1,9 @@
-import Zcash.Validation.Offline.Spec
-import Zcash.Pools.Offline.Exec
+module
+
+public import Zcash.Validation.Offline.Spec
+public import Zcash.Pools.Offline.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Offline
 

@@ -1,6 +1,10 @@
-import Zcash.Transaction.Identity.V6.Spec
-import Zcash.Transaction.AuthorizationCommitment.V6.Spec
-import Zcash.Validation.Historical.V6ProjectionSpec
+module
+
+public import Zcash.Transaction.Identity.V6.Spec
+public import Zcash.Transaction.AuthorizationCommitment.V6.Spec
+public import Zcash.Validation.Historical.V6ProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6ComputedProjection
 

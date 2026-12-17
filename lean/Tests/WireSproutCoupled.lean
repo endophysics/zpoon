@@ -1,3 +1,5 @@
+module
+
 import Zcash.Pools.Sprout.Wire.Exec
 
 namespace Tests.WireSproutCoupled

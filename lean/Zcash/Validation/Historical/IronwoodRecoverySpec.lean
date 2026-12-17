@@ -1,5 +1,9 @@
-import Zcash.Pools.Orchard.Recovery.Spec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
+module
+
+public import Zcash.Pools.Orchard.Recovery.Spec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.IronwoodRecovery
 

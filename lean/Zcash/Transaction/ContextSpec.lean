@@ -1,4 +1,8 @@
-import Zcash.Network.Public
+module
+
+public import Zcash.Network.Public
+
+@[expose] public section
 
 namespace Zcash.Transaction.Context
 

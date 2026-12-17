@@ -1,7 +1,11 @@
-import Zcash.Pools.Orchard.WireV5.Exec
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.V5.Exec
-import Zcash.Transaction.V6.Spec
+module
+
+public import Zcash.Pools.Orchard.WireV5.Exec
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.V5.Exec
+public import Zcash.Transaction.V6.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V6
 

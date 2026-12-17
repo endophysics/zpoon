@@ -1,4 +1,7 @@
+module
+
 import Zcash.Upgrades.HistoricalShieldedLimits
+meta import Zcash.Upgrades.HistoricalShieldedLimits
 
 namespace Tests.HistoricalNu7Budgets
 

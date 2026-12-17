@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V4.Proofs
-import Zcash.Transaction.SignatureDigest.V4.SourceBytes
-import Zcash.Transaction.V4.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.SignatureDigest.V4.Proofs
+public import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+public import Zcash.Transaction.V4.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4
 
@@ -274,27 +278,27 @@ theorem excluded_signatures_irrelevant {hash : Interpretation}
 open Zcash.Encoding.Fields (Cursor I64InRange maxCompactSize64 appendBytes)
 open Zcash.Pools.Sapling.WireV4
 
-private def bindingEditOutput : Output.Value :=
+def bindingEditOutput : Output.Value :=
   ⟨0xb1, 0xb2, 0xb3, ⟨Array.replicate 580 0x11⟩, ⟨Array.replicate 80 0x22⟩,
     ⟨Array.replicate 192 0x33⟩⟩
 
-private def bindingEditSignature (tag : UInt8) : ByteArray :=
+def bindingEditSignature (tag : UInt8) : ByteArray :=
   ⟨Array.replicate 64 tag⟩
 
-private def bindingEditValue (signature : Option ByteArray) : Zcash.Transaction.V4.Value :=
+def bindingEditValue (signature : Option ByteArray) : Zcash.Transaction.V4.Value :=
   ⟨⟨0x80000004⟩, 0x892f2085, [], [], 0x1234, 0x5678, 0, [],
     [bindingEditOutput], [], none, signature⟩
 
-private def bindingEditPrefix : ByteArray :=
+def bindingEditPrefix : ByteArray :=
   Zcash.Transaction.V4.append ByteArray.empty (bindingEditValue none)
 
-private def bindingEditBytes (tag : UInt8) : ByteArray :=
+def bindingEditBytes (tag : UInt8) : ByteArray :=
   bindingEditPrefix ++ bindingEditSignature tag
 
-private def bindingEditCursor (tag : UInt8) : Cursor :=
+def bindingEditCursor (tag : UInt8) : Cursor :=
   ⟨bindingEditBytes tag, 0, (bindingEditBytes tag).size⟩
 
-private def bindingEditContext : Context :=
+def bindingEditContext : Context :=
   ⟨0x76b809bb, 1, .noTransparentInput⟩
 
 private theorem bindingEditEncoding (tag : UInt8) :

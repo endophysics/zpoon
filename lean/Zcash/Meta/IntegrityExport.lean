@@ -1,3 +1,4 @@
+module
 import Lean
 import Lean.Util.CollectAxioms
 
@@ -213,7 +214,8 @@ private def visibility (name : Name) : String :=
   else "public"
 
 private def declarationJson
-    (environment : Environment) (prefixes : Array String) (name : Name) (information : ConstantInfo) : IO Json := do
+    (environment : Environment) (publicEnvironment : Option Environment)
+    (prefixes : Array String) (name : Name) (information : ConstantInfo) : IO Json := do
   wellFormedExpression name "type" information.type
   if let some body := semanticBody? information then
     wellFormedExpression name "definition body" body
@@ -229,7 +231,22 @@ private def declarationJson
   let loweringOf := (compilerLoweringOf? environment name).map (fun n => .str n.toString) |>.getD .null
   let body := (semanticBody? information).map expressionJson |>.getD .null
   let home := (homeModule? environment name).map (fun n => .str n.toString) |>.getD .null
-  pure <| .mkObj [
+  let moduleMode := (environment.getModuleIdxFor? name).bind
+    (fun index => environment.header.moduleData[index]?.map (·.isModule)) |>.getD false
+  let publicInfo := publicEnvironment.bind (·.find? name)
+  let publicFields := if moduleMode then [
+      ("exported", toJson publicInfo.isSome),
+      ("exposed_body", toJson <| (publicInfo.bind (·.value? (allowOpaque := true))).isSome),
+      ("meta", toJson <| Lean.isMarkedMeta environment name)
+    ] ++ (match information with
+      | .thmInfo proof => [
+          -- A diagnostic structural hash, not an authenticator. The audit
+          -- receipt binds the entire private artifact containing this term.
+          ("proof_term_hash", toJson (toString (hash proof.value))),
+          ("proof_dependencies", namesJson <| directDependencies proof.value)
+        ]
+      | _ => []) else []
+  pure <| .mkObj <| [
     ("name", nameJson name),
     ("name_text", .str name.toString),
     ("kind", .str (declarationKind information)),
@@ -255,7 +272,7 @@ private def declarationJson
       ("compiler_lowering_of", loweringOf)
     ]),
     ("integrity_violations", .arr violations)
-  ]
+  ] ++ publicFields
 
 private def importJson (imported : Import) : Json :=
   .mkObj [
@@ -271,25 +288,36 @@ private def modulesJson (environment : Environment) (prefixes : Array String) : 
     let moduleName := environment.header.moduleNames[index]!
     if isOwnedModule prefixes moduleName then
       let imports := environment.header.moduleData[index]?.map (fun data => data.imports) |>.getD #[]
-      entries := entries.push (moduleName.toString, .mkObj [
+      let moduleMode := environment.header.moduleData[index]?.map (·.isModule) |>.getD false
+      let modeFields := if moduleMode then [("is_module", toJson true)] else []
+      entries := entries.push (moduleName.toString, .mkObj <| [
         ("module", .str moduleName.toString),
         ("imports", .arr <| imports.map importJson)
-      ])
+      ] ++ modeFields)
   .arr <| (entries.qsort fun left right => left.1 < right.1).map Prod.snd
 
 private unsafe def loadEnvironment (modules : Array Name) : IO Environment := do
   Lean.enableInitializersExecution
-  Lean.importModules (loadExts := true)
+  Lean.importModules (loadExts := true) (level := .private)
     (modules.map fun module => ({ module, importAll := true } : Import)) {}
 
 private unsafe def exportInventory (arguments : Arguments) : IO Json := do
   let environment ← loadEnvironment arguments.modules
+  -- Import each owned module's public interface independently of the privileged
+  -- closure. A private name's spelling alone does not determine its visibility.
+  let publicModules := (Array.range environment.header.moduleNames.size).filterMap fun index => do
+    let name ← environment.header.moduleNames[index]?
+    let data ← environment.header.moduleData[index]?
+    if data.isModule && isOwnedModule arguments.ownedPrefixes name then some name else none
+  let publicEnvironment ← if publicModules.isEmpty then pure none else
+    some <$> Lean.importModules (level := .exported)
+      (publicModules.map fun module => ({ module, isExported := true } : Import)) {}
   let constants :=
     (environment.toKernelEnv.constants.toList.toArray
       |>.filter fun (name, _) => isOwnedDeclaration environment arguments.ownedPrefixes name)
       |>.qsort fun (left, _) (right, _) => Name.lt left right
   let declarations ← constants.mapM fun (name, information) =>
-    declarationJson environment arguments.ownedPrefixes name information
+    declarationJson environment publicEnvironment arguments.ownedPrefixes name information
   let mut violations := #[]
   for declaration in declarations do
     let name := Json.getObjValD declaration "name_text"
@@ -317,4 +345,4 @@ unsafe def main (arguments : List String) : IO Unit := do
 
 end Zcash.Meta.IntegrityExport
 
-unsafe def main (args : List String) : IO Unit := Zcash.Meta.IntegrityExport.main args
+public unsafe def main (args : List String) : IO Unit := Zcash.Meta.IntegrityExport.main args

@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Transaction.SignatureDigest.V3.Exec
+module
+
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Transaction.SignatureDigest.V3.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V3
 

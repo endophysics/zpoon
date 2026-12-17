@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V6.Exec
-import Zcash.Validation.Historical.V6PreparedContextExec
-import Zcash.Validation.Historical.V6SignatureDigestSpec
+module
+
+public import Zcash.Transaction.SignatureDigest.V6.Exec
+public import Zcash.Validation.Historical.V6PreparedContextExec
+public import Zcash.Validation.Historical.V6SignatureDigestSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest
 

@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Exec
-import Zcash.Validation.Historical.MixedBlockValidationExec
+module
+
+public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ConcreteBlake
 

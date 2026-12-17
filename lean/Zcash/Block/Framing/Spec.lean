@@ -1,4 +1,8 @@
-import Zcash.Header.Wire.Spec
+module
+
+public import Zcash.Header.Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Block.Framing
 

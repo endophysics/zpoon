@@ -1,5 +1,9 @@
-import Zcash.Primitives.Sha256.Spec
-import Zcash.Transaction.Supported.Spec
+module
+
+public import Zcash.Primitives.Sha256.Spec
+public import Zcash.Transaction.Supported.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Identity.PreV5
 

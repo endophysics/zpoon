@@ -1,5 +1,9 @@
+module
+
 import Tests.WireSproutNative
 import Zcash.Validation.Historical.SupportedBlockProjectionExec
+meta import Tests.WireSproutNative
+meta import Zcash.Validation.Historical.SupportedBlockProjectionExec
 
 namespace Tests.WireV4Native
 
@@ -452,4 +456,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.WireV4Native
 
-def main := Tests.WireV4Native.run
+public def main := Tests.WireV4Native.run

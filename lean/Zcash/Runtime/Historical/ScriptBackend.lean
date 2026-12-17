@@ -1,8 +1,12 @@
-import Zcash.Runtime.Historical.Frames
-import Zcash.Runtime.LegacyIdentity.Sha256
-import Zcash.Runtime.SignatureDigest.Blake2b
-import Zcash.Pools.Transparent.Script.VM.Types
-import Zcash.Validation.Historical.ConcreteBlakeExec
+module
+
+public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Runtime.SignatureDigest.Blake2b
+public import Zcash.Pools.Transparent.Script.VM.Types
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+
+public section
 
 namespace Zcash.Runtime.Historical.ScriptBackend
 
@@ -11,10 +15,10 @@ open Zcash.Runtime.LegacyIdentity (encodeHex decodeHex)
 open Zcash.Pools.Transparent.Script
 open Zcash.Primitives.Blake2b256
 
-private def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
+def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
 private def maxFrame : Nat := 40 * 1024 * 1024
 private def maxBatch : Nat := 1024
-private structure Session where
+structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
 

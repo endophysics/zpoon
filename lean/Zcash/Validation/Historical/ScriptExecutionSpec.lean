@@ -1,7 +1,11 @@
-import Zcash.Pools.Transparent.Script.VM.Spec
-import Zcash.Pools.Transparent.Script.VM.Meaning
-import Zcash.Validation.Historical.ScriptDigestSpec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
+module
+
+public import Zcash.Pools.Transparent.Script.VM.Spec
+public import Zcash.Pools.Transparent.Script.VM.Meaning
+public import Zcash.Validation.Historical.ScriptDigestSpec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptExecution
 

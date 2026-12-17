@@ -1,4 +1,9 @@
-import Zcash.Transaction.Digest.V5.EffectsSpec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V5.EffectsSpec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Identity.V5
 

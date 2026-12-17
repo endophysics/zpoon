@@ -1,8 +1,12 @@
-import Zcash.Block.Framing.ValueProofs
-import Zcash.Block.Legacy.ValueProofs
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.Supported.ValueReadbackProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
+module
+
+public import Zcash.Block.Framing.ValueProofs
+public import Zcash.Block.Legacy.ValueProofs
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.Supported.ValueReadbackProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Supported
 

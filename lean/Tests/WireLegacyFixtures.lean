@@ -1,4 +1,8 @@
-import Tests.WireV1BlockFixtures
+module
+
+public import Tests.WireV1BlockFixtures
+
+@[expose] public section
 
 namespace Tests.WireLegacyFixtures
 

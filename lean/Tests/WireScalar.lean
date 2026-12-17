@@ -1,4 +1,7 @@
+module
+
 import Zcash.Encoding.Fields.Proofs
+meta import Zcash.Encoding.Fields.Proofs
 
 namespace Tests.WireScalar
 

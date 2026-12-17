@@ -1,5 +1,9 @@
-import Zcash.Accounting.Amount
-import Zcash.Transaction.ContextSpec
+module
+
+public import Zcash.Accounting.Amount
+public import Zcash.Transaction.ContextSpec
+
+@[expose] public section
 
 namespace Zcash.Accounting
 

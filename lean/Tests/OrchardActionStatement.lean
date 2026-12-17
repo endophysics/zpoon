@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.Statement.Balance
+module
+
+public import Zcash.Pools.Orchard.Statement.Balance
+
+public section
 
 namespace Tests.OrchardActionStatement
 
@@ -6,18 +10,18 @@ open Zcash.Types
 open Zcash.Pools.Orchard.Historical (CircuitRevision)
 open Zcash.Pools.Orchard.Statement
 
-private def planeX : BaseField := ⟨pallasQ - 1, by decide⟩
-private def pointA : Point := .affine planeX 2 (by decide) (by decide) (by decide)
-private def pointB : Point := .affine planeX (baseOfNat (pallasQ - 2)) (by decide) (by decide) (by decide)
-private def pointC : Point := .affine
+def planeX : BaseField := ⟨pallasQ - 1, by decide⟩
+def pointA : Point := .affine planeX 2 (by decide) (by decide) (by decide)
+def pointB : Point := .affine planeX (baseOfNat (pallasQ - 2)) (by decide) (by decide) (by decide)
+def pointC : Point := .affine
   (baseOfNat 0x1c0000000000000000000000000000000efee2ee4411acfc1303c567b0000003)
   (baseOfNat 0x2b00000000000000000000000000000017076ec9563fb75e8aea5cdf3bfffffc)
   (by decide) (by decide) (by decide)
-private def unitA : NonidentityPoint := ⟨pointA, by decide⟩
-private def unitB : NonidentityPoint := ⟨pointB, by decide⟩
-private def unitC : NonidentityPoint := ⟨pointC, by decide⟩
+def unitA : NonidentityPoint := ⟨pointA, by decide⟩
+def unitB : NonidentityPoint := ⟨pointB, by decide⟩
+def unitC : NonidentityPoint := ⟨pointC, by decide⟩
 
-private def bits (b : BaseField) : ScalarBits :=
+def bits (b : BaseField) : ScalarBits :=
   ⟨b.val, Nat.lt_trans b.isLt (by decide : pallasQ < 2^255)⟩
 
 private theorem bits_mod (b : BaseField) : baseOfNat (bits b).val = b :=
@@ -26,14 +30,14 @@ private theorem bits_mod (b : BaseField) : baseOfNat (bits b).val = b :=
 /-- Model-only clause probes. These operations are deliberately simple and
 are not claims of native verification, soundness, or even `GroupLaws`. The
 points and the input ranges themselves are the protocol's actual domains. -/
-private def tag (p : Point) : Nat := if p = pointA then 1 else if p = pointB then 2 else 0
-private def tagged (n : Nat) : Point :=
+def tag (p : Point) : Nat := if p = pointA then 1 else if p = pointB then 2 else 0
+def tagged (n : Nat) : Point :=
   match n % 3 with
   | 1 => pointA
   | 2 => pointB
   | _ => .identity
 
-private def modelGroup : GroupOps where
+def modelGroup : GroupOps where
   add a b := tagged (tag a + tag b)
   neg a := tagged (3 - tag a)
   scale s a := tagged ((if s.val = pointC.extract.val then 2 else s.val) * tag a)
@@ -41,7 +45,7 @@ private def modelGroup : GroupOps where
   randomnessBase := pointB
   spendBase := pointA
 
-private def modelPrimitives (oldNote : Option Point := some pointB)
+def modelPrimitives (oldNote : Option Point := some pointB)
     (newNote : Option Point := some pointC) (ivk : Option Point := some pointC)
     (merkle : Option NonidentityPoint := some unitA) : Primitives where
   groupHash _ message := if message = "r" then pointB else pointA
@@ -52,8 +56,8 @@ private def modelPrimitives (oldNote : Option Point := some pointB)
   sinsemillaHashToPoint _ _ := merkle
   poseidon nk rho := if nk = 3 ∧ rho = 5 then planeX else 0
 
-private def modelPath : MerklePath := ⟨List.replicate 32 19, by decide, 5⟩
-private def modelWitness : AuxiliaryInputs where
+def modelPath : MerklePath := ⟨List.replicate 32 19, by decide, 5⟩
+def modelWitness : AuxiliaryInputs where
   path := modelPath
   oldBase := unitA
   oldTransmission := unitB
@@ -73,7 +77,7 @@ private def modelWitness : AuxiliaryInputs where
   rcmNew := ⟨pallasR + 2, by decide⟩
   rcv := ⟨pallasR + 1, by decide⟩
 
-private def modelInputs (cross : Option Bool := some true) : PublicInputs where
+def modelInputs (cross : Option Bool := some true) : PublicInputs where
   anchor := planeX
   cv := .identity
   nullifier := 0
@@ -266,8 +270,8 @@ theorem exceptionalMerkleHash :
   { modelPostNu63 with merklePathValidity := Or.inr <|
       ⟨bits planeX, bits 19, bits_mod _, bits_mod _, Or.inl ⟨rfl, rfl⟩⟩ }
 
-private def dummyWitness : AuxiliaryInputs := { modelWitness with oldValue := 0, newValue := 0 }
-private def dummyInputs : PublicInputs := { modelInputs with anchor := 9, cv := pointB }
+def dummyWitness : AuxiliaryInputs := { modelWitness with oldValue := 0, newValue := 0 }
+def dummyInputs : PublicInputs := { modelInputs with anchor := 9, cv := pointB }
 
 /-- Spend is explicitly enabled, membership would fail, but old value is 0. -/
 theorem dummyEnabledSpend : ActionRelation modelGroup (modelPrimitives) .postNu63 dummyInputs dummyWitness :=
@@ -351,7 +355,7 @@ theorem noteCommitMessageOrder :
 
 /-- Two ordered Merkle layers recognize an alias for the first sibling, not
 its reduced LE encoding. The first direction bit is one; the next is zero. -/
-private def orderedMerkle : Primitives := { modelPrimitives with
+def orderedMerkle : Primitives := { modelPrimitives with
   sinsemillaHashToPoint := fun domain input =>
     if domain = "z.cash:Orchard-MerkleCRH" ∧
         input.toNat = (pallasQ + 4) * 2^10 + (9 <<< 265) then some unitA

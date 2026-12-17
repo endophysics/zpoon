@@ -42,6 +42,8 @@ class ProcessResourceLimit(QualificationError):
 
 
 CATALOG_TESTS = (
+    "test_lean_header.py",
+    "test_concrete_blake_build_artifacts.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -65,6 +67,9 @@ CATALOG_TESTS = (
     "sapling_tree_genuine.py",
 )
 MUTATION_CONTROLS = {
+    "changed private implementation", "private unapproved axiom", "private compiler substitution",
+    "forbidden private meta path", "missing facade re-export", "missing private companion",
+    "omitted public equivalence",
     "coupled checker and predicate change",
     "extra acceptance premise",
     "admitted proof",
@@ -78,6 +83,32 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_lean_header.py": {
+        "test_compiler_modifiers_and_command_boundary", "test_keep_declaration_modifiers",
+        "test_invalid_or_unsupported_header_blocks_experiment", "test_legacy_fixture_cannot_be_mistaken_for_module",
+    },
+    "test_concrete_blake_build_artifacts.py": {
+        "test_role_coverage_and_no_raw_trace_in_group", "test_missing_and_substituted_companions",
+        "test_detached_receipt_binds_roles_source_and_toolchain",
+        "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
+    },
+    "contract_integrity_regressions.py": {
+        "test_definition_body_change_changes_transitive_semantic_digest",
+        "test_extra_implicit_premise_changes_claim_statement",
+        "test_rule_and_its_scenario_cannot_disappear_from_selected_contract",
+        "test_real_forbidden_import_path_is_rejected",
+        "test_registered_owner_is_checked_even_without_a_spec_suffix",
+        "test_module_public_reachability_does_not_hide_private_meta_dependencies",
+        "test_module_labels_and_public_metadata_cannot_be_omitted",
+        "test_missing_private_theorem_body_is_incomplete",
+        "test_source_header_disagrees_with_compiled_imports",
+        "test_public_body_exposure_and_phase_are_contract_evidence",
+        "test_scope_rejects_nonexistent_lean_operation_owner",
+        "test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim",
+        "test_wrong_claim_premise_is_not_a_catalog_label_change",
+        "test_role_cannot_relabel_an_endpoint_absent_from_the_elaborated_statement",
+        "test_optional_configuration_inputs_are_bound_and_reported",
+    },
     "sapling_provenance_evidence_controls.py": {
         "test_original_observations", "test_compact_correspondence", "test_page_protocol", "test_empty_and_carry",
         "test_failed_publication", "test_retry_and_successor", "test_installed_inventory", "test_parent_balance",
@@ -457,6 +488,7 @@ MANDATORY_CASES = {
         "test_representation_domains_reject_omission_and_substitution",
     },
     "adversarial_controls.py": {
+        "test_edit_cannot_escape_into_an_attributed_or_meta_declaration",
         "test_same_verdict_does_not_hide_changed_decoded_input",
         "test_changed_operator_commitment_refuses_to_run",
         "test_omitted_required_positive_blocks_fast_command_before_build",
@@ -636,6 +668,9 @@ def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[d
         require(script.is_file(), f"lean-integrity: required control script is missing: {script}")
         transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script)], cases)
         cases_seen = re.findall(r"^rejected: (.+?) \(", transcript, re.MULTILINE)
+        if filename == "lean_integrity_mutations.py":
+            require("passed: alternate private proof (unchanged logical contract)" in transcript,
+                    "lean-integrity: alternate private proof did not pass")
         require(len(cases_seen) == len(set(cases_seen)) and not observed.intersection(cases_seen),
                 f"lean-integrity: duplicate mutation receipt in {filename}")
         cases[-1].update(script=identity(script), mutations=sorted(cases_seen), executions=len(cases_seen))

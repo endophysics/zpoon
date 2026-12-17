@@ -1,5 +1,9 @@
-import Zcash.Pools.Orchard.NoteTree.Spec
-import Zcash.Validation.Historical.NoteTreeOccurrenceSpec
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Spec
+public import Zcash.Validation.Historical.NoteTreeOccurrenceSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeStaged
 

@@ -1,7 +1,11 @@
-import Zcash.Block.Supported.Identity.Spec
-import Zcash.Block.Supported.Exec
-import Zcash.Commitments.TransactionMerkle.Exec
-import Zcash.Transaction.Identity.PreV5.Exec
+module
+
+public import Zcash.Block.Supported.Identity.Spec
+public import Zcash.Block.Supported.Exec
+public import Zcash.Commitments.TransactionMerkle.Exec
+public import Zcash.Transaction.Identity.PreV5.Exec
+
+@[expose] public section
 
 namespace Zcash.Block.Supported.Identity
 

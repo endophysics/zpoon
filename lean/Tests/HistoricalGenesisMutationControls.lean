@@ -1,4 +1,9 @@
-import Tests.HistoricalGenesisFixtures
+module
+import all Zcash.Network.Historical
+
+public import Tests.HistoricalGenesisFixtures
+
+@[expose] public section
 
 namespace Tests.HistoricalGenesisMutationControls
 

@@ -1,7 +1,11 @@
-import Zcash.Commitments.History.CacheExec
-import Zcash.Commitments.History.NodeProofs
-import Zcash.Commitments.History.FrontierProofs
-import Zcash.Encoding.Fields.CompositionProofs
+module
+
+public import Zcash.Commitments.History.CacheExec
+public import Zcash.Commitments.History.NodeProofs
+public import Zcash.Commitments.History.FrontierProofs
+public import Zcash.Encoding.Fields.CompositionProofs
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

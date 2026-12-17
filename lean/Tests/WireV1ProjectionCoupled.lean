@@ -1,3 +1,5 @@
+module
+
 import Zcash.Validation.Historical.V1ProjectionExec
 
 namespace Tests.WireV1ProjectionCoupled
