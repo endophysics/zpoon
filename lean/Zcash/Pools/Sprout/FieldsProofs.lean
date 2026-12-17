@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Pools.Sprout.FieldsExec
+module
+
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Pools.Sprout.FieldsExec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Fields
 

@@ -1,9 +1,13 @@
-import Zcash.Block.Supported.Identity.Exec
-import Zcash.Block.Supported.Proofs
-import Zcash.Commitments.TransactionMerkle.Proofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Transaction.Identity.PreV5.Proofs
-import Zcash.Transaction.Supported.LocalityProofs
+module
+
+public import Zcash.Block.Supported.Identity.Exec
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Commitments.TransactionMerkle.Proofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Transaction.Identity.PreV5.Proofs
+public import Zcash.Transaction.Supported.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Supported.Identity
 

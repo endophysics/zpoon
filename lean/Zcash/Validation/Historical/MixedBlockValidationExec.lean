@@ -1,16 +1,20 @@
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.HistoryExec
-import Zcash.Validation.Historical.HistoryStaged
-import Zcash.Validation.Historical.MixedBlockCommitmentsExec
-import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
-import Zcash.Validation.Historical.MixedBlockValidationSpec
-import Zcash.Validation.Historical.NoteTreeValidation
-import Zcash.Validation.Historical.SaplingTreeValidation
-import Zcash.Validation.Historical.SigopsExec
-import Zcash.Validation.Historical.ScriptExecutionExec
-import Zcash.Validation.Historical.SaplingAuthorizationExec
-import Zcash.Validation.Historical.IronwoodRecoveryExec
-import Zcash.Commitments.HistoryAuthorization.Exec
+module
+
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.HistoryExec
+public import Zcash.Validation.Historical.HistoryStaged
+public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
+public import Zcash.Validation.Historical.MixedBlockValidationSpec
+public import Zcash.Validation.Historical.NoteTreeValidation
+public import Zcash.Validation.Historical.SaplingTreeValidation
+public import Zcash.Validation.Historical.SigopsExec
+public import Zcash.Validation.Historical.ScriptExecutionExec
+public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Validation.Historical.IronwoodRecoveryExec
+public import Zcash.Commitments.HistoryAuthorization.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 
@@ -136,6 +140,7 @@ structure NoteFinalization where
 /-- Reject corrupt supplied caches before scheduling any note-tree work or
 interpreting a native append refusal as candidate invalidity. The exact
 receipt fold is reused for both redundant comparisons and MMR finalization. -/
+@[no_expose]
 def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFinalization := do
   let selected ← (CheckedHistory.selectWindows scope.prepared).mapError historyFailure
   let inputs ← (NoteTreeValidation.prepare scope.prepared scope.commitments.projection).mapError .noteTree
@@ -150,6 +155,7 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
     native.ironwoodRecovered).mapError .ironwoodRecovery
   pure ⟨selected, inputs, native⟩
 
+@[no_expose]
 def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed : Completion) :
     Except Error (Plan (Plan (Except CheckedHistory.Error State))) :=
   (CheckedHistory.planCompleted checked.scope.prepared notes.selected completed checked.combined)
@@ -157,6 +163,7 @@ def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed 
 
 /-- Checked construction precedes both MMR phases. Neither the old opaque
 append provider nor a caller chooses the installed tree values. -/
+@[no_expose]
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
     (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
   let checked ← checkHeader blake scope
@@ -201,6 +208,7 @@ def saplingContext (noteJob : Nat) (scope : Prepared) : SaplingTreeStaged.Contex
 
 /-- The real dependency-ordered exchanges use the very same note-tree and
 history plans as pure construction. A refused round cannot feed the MMR. -/
+@[no_expose]
 def finishM [Monad m] (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))

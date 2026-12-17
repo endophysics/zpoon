@@ -1,4 +1,7 @@
+module
+
 import Tests.Blake2b256Vectors
+meta import Tests.Blake2b256Vectors
 
 open Tests.Blake2b256
 open Zcash.Primitives
@@ -7,7 +10,7 @@ open Zcash.Runtime.LegacyIdentity (encodeHex)
 
 -- The runner supplies the exact original bytes of Zebra ZIP-244 vector 0.
 -- No provider path or digest is accepted from the caller.
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   let [source] := args | throw (IO.userError "expected ZIP-244 vector 0 binary")
   let shielded ← IO.FS.readBinFile source
   let requests := planPrimitive 7 3 [(personal, ByteArray.empty), (personal, offsetWitness)]

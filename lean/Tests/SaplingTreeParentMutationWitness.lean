@@ -1,5 +1,8 @@
+module
+
 import Lean
 import Zcash.Validation.Historical.SaplingTreeValidation
+meta import Zcash.Validation.Historical.SaplingTreeValidation
 
 open Lean Zcash.Network.Historical Zcash.Validation.Historical
 open Zcash.Validation.Historical.SaplingTreeValidation
@@ -38,6 +41,6 @@ private def observed (count : Nat) : String :=
   | .error .parentCount => "parentCount"
   | .error _ => "other"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   IO.println (Json.mkObj [("valid", toJson (observed 0)),
                          ("wrongCount", toJson (observed 1))]).compress

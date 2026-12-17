@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Script.VM.CoreProofs
+module
+
+public import Zcash.Pools.Transparent.Script.VM.CoreProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

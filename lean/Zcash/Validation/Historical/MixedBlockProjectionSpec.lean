@@ -1,11 +1,15 @@
-import Zcash.Block.Supported.Spec
-import Zcash.Commitments.AuthorizationMerkle.Spec
-import Zcash.Primitives.Sha256.Spec
-import Zcash.Transaction.Identity.PreV5.Spec
-import Zcash.Validation.Historical.BlockProjectionSpec
-import Zcash.Validation.Historical.SupportedBlockProjectionSpec
-import Zcash.Validation.Historical.V5ComputedProjectionSpec
-import Zcash.Validation.Historical.V6ComputedProjectionSpec
+module
+
+public import Zcash.Block.Supported.Spec
+public import Zcash.Commitments.AuthorizationMerkle.Spec
+public import Zcash.Primitives.Sha256.Spec
+public import Zcash.Transaction.Identity.PreV5.Spec
+public import Zcash.Validation.Historical.BlockProjectionSpec
+public import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+public import Zcash.Validation.Historical.V5ComputedProjectionSpec
+public import Zcash.Validation.Historical.V6ComputedProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 

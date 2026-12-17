@@ -1,3 +1,5 @@
+module
+
 import Tests.Representations
 import Tests.WireScalar
 import Tests.WireComposition
@@ -31,6 +33,7 @@ import Tests.Blake2b256
 import Tests.Zip244Coupled
 import Tests.Zip244History
 import Tests.Zip229Mutations
+import Tests.Zip229ModeApplications
 import Tests.MixedAuthorizationTrees
 import Tests.OrchardActionConsumers
 import Tests.WirePreV5IdentityCoupled
@@ -60,3 +63,5 @@ import Tests.ScriptSigopsDependencies
 import Tests.ScriptVMDependencies
 import Tests.SaplingBalancePremises
 import Tests.IronwoodRecovery
+
+

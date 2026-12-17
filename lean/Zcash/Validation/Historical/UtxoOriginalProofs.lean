@@ -1,9 +1,13 @@
-import Zcash.Validation.Historical.UtxoOriginalSpec
-import Zcash.Validation.Historical.MixedBlockProjectionProofs
-import Zcash.Validation.Historical.V5PrefixSpec
-import Zcash.Validation.Historical.BlockProjectionProofs
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.Digest.V6.Properties
+module
+
+public import Zcash.Validation.Historical.UtxoOriginalSpec
+public import Zcash.Validation.Historical.MixedBlockProjectionProofs
+public import Zcash.Validation.Historical.V5PrefixSpec
+public import Zcash.Validation.Historical.BlockProjectionProofs
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.Digest.V6.Properties
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

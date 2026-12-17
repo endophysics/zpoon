@@ -1,4 +1,8 @@
-import Zcash.Accounting.Historical.Spec
+module
+
+public import Zcash.Accounting.Historical.Spec
+
+public section
 
 namespace Tests.HistoricalFundingPhaseFixtures
 

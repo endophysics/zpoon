@@ -1,5 +1,9 @@
-import Zcash.Header.Compact
-import Zcash.Network.Historical
+module
+
+public import Zcash.Header.Compact
+public import Zcash.Network.Historical
+
+@[expose] public section
 
 namespace Zcash.Header.Historical
 
@@ -61,11 +65,11 @@ structure HeaderRecord where
   work : Nat
   deriving DecidableEq, BEq
 
-private def insertNat (value : Nat) : List Nat → List Nat
+def insertNat (value : Nat) : List Nat → List Nat
   | [] => [value]
   | entry :: entries => if value ≤ entry then value :: entry :: entries else entry :: insertNat value entries
 
-private def sortNat : List Nat → List Nat
+def sortNat : List Nat → List Nat
   | [] => []
   | value :: values => insertNat value (sortNat values)
 

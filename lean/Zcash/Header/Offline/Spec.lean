@@ -1,9 +1,14 @@
-import Std
-import Zcash.Types
-import Zcash.Header.Compact
-import Zcash.Network.Offline
-import Zcash.Upgrades.Offline
-import Zcash.Accounting.Offline
+module
+
+public import Std
+public import Zcash.Types
+public import Zcash.Header.Compact
+public import Zcash.Network.Offline
+public import Zcash.Upgrades.Offline
+public import Zcash.Accounting.Offline
+
+@[expose] public section
+
 namespace Zcash.Header.Offline
 open Zcash.Types Zcash.Network.Offline Zcash.Upgrades.Offline Zcash.Accounting.Offline
 

@@ -1,4 +1,8 @@
-import Std
+module
+
+public import Std
+
+@[expose] public section
 
 /- Ported from ethereum/EthLib c91b04a0b688c48d4f01601b1bf62c2bc9a9f896 (CC0-1.0).
 EthLib/Cryptography/Hash/{Sha512,Blake2b}.lean. The two sides share these RFC 7693 §§2.6–2.7 constants. -/

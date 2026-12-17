@@ -1,11 +1,16 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.Digest.V6.Exec
-import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
-import Zcash.Transaction.Digest.V5.EffectsProofs
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
-import Zcash.Transaction.V6.Proofs
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+module
+import all Init.Data.String.Defs
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.Digest.V6.Exec
+public import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
+public import Zcash.Transaction.Digest.V5.EffectsProofs
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+public import Zcash.Transaction.V6.Proofs
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6
 

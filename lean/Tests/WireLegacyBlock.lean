@@ -1,6 +1,11 @@
+module
+
 import Tests.WireLegacyFixtures
 import Zcash.Block.Legacy.Exec
 import Zcash.Block.V1.Exec
+meta import Tests.WireLegacyFixtures
+meta import Zcash.Block.Legacy.Exec
+meta import Zcash.Block.V1.Exec
 
 namespace Tests.WireLegacyBlock
 

@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.NoteTreeProofs
-import Zcash.Validation.Historical.ActionAuthorizationProofs
+module
+
+public import Zcash.Chain.Historical.NoteTreeProofs
+public import Zcash.Validation.Historical.ActionAuthorizationProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

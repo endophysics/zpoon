@@ -1,10 +1,14 @@
-import Zcash.Validation.Historical.SaplingTreeOccurrences
-import Zcash.Validation.Historical.PoolStateEffectsSpec
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Transaction.V6.LayoutProofs
-import Zcash.Transaction.V4.Proofs
-import Zcash.Pools.Sapling.WireV5.ReaderProofs
+module
+
+public import Zcash.Validation.Historical.SaplingTreeOccurrences
+public import Zcash.Validation.Historical.PoolStateEffectsSpec
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Transaction.V6.LayoutProofs
+public import Zcash.Transaction.V4.Proofs
+public import Zcash.Pools.Sapling.WireV5.ReaderProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeOccurrences
 

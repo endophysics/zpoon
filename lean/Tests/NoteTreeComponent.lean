@@ -1,6 +1,11 @@
+module
+
 import Zcash.Runtime.Historical.NoteTree
 import Zcash.Validation.Historical.NoteTreeValidation
 import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Runtime.Historical.NoteTree
+meta import Zcash.Validation.Historical.NoteTreeValidation
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
 
 namespace Tests.NoteTreeComponent
 
@@ -125,4 +130,4 @@ def run : List String → IO UInt32
 
 end Tests.NoteTreeComponent
 
-def main : List String → IO UInt32 := Tests.NoteTreeComponent.run
+public def main : List String → IO UInt32 := Tests.NoteTreeComponent.run

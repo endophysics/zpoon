@@ -1,8 +1,12 @@
-import Zcash.Types
-import Zcash.Pools.Sprout
-import Zcash.Pools.Sapling
+module
 
-import Zcash.Pools.Orchard.Historical
+public import Zcash.Types
+public import Zcash.Pools.Sprout
+public import Zcash.Pools.Sapling
+public import Zcash.Pools.Orchard.Historical
+
+@[expose] public section
+
 namespace Zcash.Transaction.Historical
 
 /-- The nonnegative lower 31 bits of the encoded header, before consensus admission. -/
@@ -189,6 +193,7 @@ def validTransactionFormat (format : Zcash.Transaction.Historical.Format) (sapli
   format.acceptsVersion transaction.version transaction.overwintered transaction.versionGroupId transaction.expiryHeight &&
     (sapling || (transaction.saplingBalance = 0 && transaction.saplingSpends.isEmpty && transaction.saplingCommitments.isEmpty))
 
+@[no_expose]
 def lockTimeFinal (height time : Nat) (transaction : Transaction) : Bool :=
   transaction.lockTime = 0 || transaction.inputs.all (fun input => input.sequence = finalSequence) ||
     if transaction.lockTime < lockTimeThreshold then transaction.lockTime < height
@@ -207,6 +212,7 @@ private def scriptNumber (height : Nat) : List UInt8 :=
   | [] => [0]
   | high :: _ => if high.toNat ≥ 0x80 then bytes ++ [0] else bytes
 
+@[no_expose]
 def bip34Prefix (height : Nat) : ByteArray :=
   if height ≤ 16 then ByteArray.empty.push (UInt8.ofNat (0x50 + height))
   else

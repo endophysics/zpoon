@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.Statement.Spec
+module
+
+public import Zcash.Pools.Sapling.Statement.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.Statement
 

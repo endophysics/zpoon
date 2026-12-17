@@ -1,8 +1,12 @@
-import Zcash.Transaction.AuthorizationCommitment.V5.Exec
-import Zcash.Transaction.V5.ValueReadbackProofs
-import Zcash.Transaction.Digest.V5.FieldsReconstruction
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+module
+
+public import Zcash.Transaction.AuthorizationCommitment.V5.Exec
+public import Zcash.Transaction.V5.ValueReadbackProofs
+public import Zcash.Transaction.Digest.V5.FieldsReconstruction
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.AuthorizationCommitment.V5
 
@@ -10,8 +14,6 @@ open Zcash.Encoding Zcash.Encoding.Fields Zcash.Pools
 open Zcash.Primitives.Blake2b256
 open Zcash.Transaction.Digest.V5
 open Zcash.Transaction.SignatureDigest.V3
-
-private abbrev InputView := Zcash.Transaction.Transparent.Wire.InputView
 
 private theorem foldJoin (fields : List ByteArray) (acc : ByteArray) :
     fields.foldl ByteArray.fastAppend acc =

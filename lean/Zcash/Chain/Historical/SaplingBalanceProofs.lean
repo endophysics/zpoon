@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.SaplingBalanceProofs
+module
+
+public import Zcash.Validation.Historical.SaplingBalanceProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

@@ -1,5 +1,9 @@
-import Zcash.Transaction.SignatureDigest.V4.Context
-import Zcash.Transaction.SignatureDigest.V3.Spec
+module
+
+public import Zcash.Transaction.SignatureDigest.V4.Context
+public import Zcash.Transaction.SignatureDigest.V3.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V4
 
@@ -10,10 +14,12 @@ open Zcash.Transaction.SignatureDigest.V3
 private def person (values : List Nat) (width : values.length = 16) : Personalization :=
   ⟨ascii values, by simpa [ascii] using width⟩
 
+@[no_expose]
 def saplingSpendsPersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 83, 83, 112, 101, 110, 100, 115, 72, 97, 115, 104] rfl
 
 /-- ZIP 243 personalizes complete Sapling Output descriptions separately. -/
+@[no_expose]
 def saplingOutputsPersonalization : Personalization :=
   person [90, 99, 97, 115, 104, 83, 79, 117, 116, 112, 117, 116, 72, 97, 115, 104] rfl
 

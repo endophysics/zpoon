@@ -1,5 +1,9 @@
-import Zcash.Pools.Transparent.Script.Exec
-import Zcash.Encoding.Fields.LocalityProofs
+module
+
+public import Zcash.Pools.Transparent.Script.Exec
+public import Zcash.Encoding.Fields.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script
 

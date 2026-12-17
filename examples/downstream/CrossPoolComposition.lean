@@ -1,4 +1,8 @@
-import Zcash.Proofs
+module
+
+public import Zcash.Proofs
+
+public section
 
 namespace Downstream.CrossPoolComposition
 
@@ -17,7 +21,7 @@ private def bundle (value : Int) (nullifier commitment : Hash32) : Zcash.Pools.O
 /-! This is an arithmetic domain witness only. It fixes the same checked
 money range used below; it does not assert byte, authorization, or admission
 validity for `transfer`. -/
-private def suppliedConsensus : Consensus :=
+def suppliedConsensus : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 1, some 2, some 3, some 4, some 5, some 6,
     some 7, some 8, some 9, some 10, none, none⟩,
@@ -27,7 +31,7 @@ private def suppliedConsensus : Consensus :=
 
 /-- Supplied public fields only: no authorized bytes, proof, or validation
 premise is needed to read the separate transaction-pool flows. -/
-private def transfer : Transaction :=
+def transfer : Transaction :=
   { hash := Hash32.zero, version := 6, overwintered := true, versionGroupId := 0xd884b698,
     expiryHeight := 17, rawSize := 0, lockTime := 0, inputs := [], outputs := [],
     outputsBounded := by decide, joinSplits := [], saplingBalance := 0, saplingSpends := [],
@@ -68,7 +72,7 @@ theorem orchard_to_ironwood_checked_composition :
 Orchard and Ironwood commitment lists, and the occurrence number, are distinct. -/
 theorem transfer_events :
     PoolStateEffects.sourcePoolOccurrences 1 [transfer] =
-      [⟨1, [], [], [], [], [11], [12], [21], [22]⟩] := rfl
+      [⟨1, [], [], [], [], [11], [12], [21], [22]⟩] := by unfold transfer bundle; rfl
 
 /-- An accepted original block supplies its two actual installed pool effects,
 not caller-supplied append summaries. This theorem checks ownership and value

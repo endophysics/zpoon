@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.V5PrefixProofs
-import Zcash.Validation.Historical.V6ComputedProjectionProofs
-import Zcash.Validation.Historical.V6PrefixExec
+module
+
+public import Zcash.Validation.Historical.V5PrefixProofs
+public import Zcash.Validation.Historical.V6ComputedProjectionProofs
+public import Zcash.Validation.Historical.V6PrefixExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest
 

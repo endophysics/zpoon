@@ -1,7 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Pools.Sprout.FieldsProofs
-import Zcash.Pools.Sprout.Groth16Wire.Exec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Pools.Sprout.FieldsProofs
+public import Zcash.Pools.Sprout.Groth16Wire.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Groth16Wire
 

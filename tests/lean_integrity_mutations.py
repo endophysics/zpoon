@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import integrity
 
+# Deliberately legacy tiny fixture: verifies the pre-module integrity contract.
 BASE = """namespace Guarded
 
 def Guard (amount : Nat) : Prop := 0 < amount
@@ -139,6 +140,143 @@ def check_isolated() -> None:
               "(elaborated module path and declaration owner)", flush=True)
 
 
+def check_module_private_closure() -> None:
+    """Exercise the real --run exporter on a module graph and its private companions."""
+    with tempfile.TemporaryDirectory(prefix="zpoon-module-integrity-") as temporary:
+        root = Path(temporary)
+        package = root / "lean"
+        (package / "Zcash/Meta").mkdir(parents=True)
+        shutil.copyfile(ROOT / "lean/lean-toolchain", package / "lean-toolchain")
+        shutil.copyfile(ROOT / "lean/Zcash/Meta/IntegrityExport.lean", package / "Zcash/Meta/IntegrityExport.lean")
+        (package / "lakefile.toml").write_text('name = "moduleControl"\n[[lean_lib]]\nname = "Zcash"\n')
+        core = package / "Zcash/Core.lean"
+        facade = package / "Zcash/Spec.lean"
+        core_text = """module
+
+private def Guarded.helper (amount : Nat) : Bool := decide (0 < amount)
+private def Guarded.aux (_ : Nat) : Bool := true
+public def Guarded.auxiliary (amount : Nat) : Bool := Guarded.aux amount
+public def Guarded.Guard (amount : Nat) : Prop := 0 < amount
+public def Guarded.allowed (amount : Nat) : Bool := Guarded.helper amount
+public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = true) :
+    Guarded.Guard amount := by
+  change decide (0 < amount) = true at accept
+  change 0 < amount
+  exact of_decide_eq_true accept
+"""
+        facade.write_text("module\npublic import Zcash.Core\n")
+        core.write_text(core_text)
+
+        def run(*command: str, ok: bool = True) -> subprocess.CompletedProcess:
+            result = subprocess.run(command, cwd=package, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, check=False)
+            if (result.returncode == 0) != ok:
+                raise AssertionError(f"{command} unexpectedly {'failed' if ok else 'succeeded'}:\n{result.stdout}")
+            return result
+
+        def build(text: str):
+            core.write_text(text)
+            run("lake", "build", "Zcash.Spec")
+            return integrity.export_environment(root, ["Zcash.Spec"])
+
+        policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Core"], [])
+        document = {**CATALOG, "import_policy": policy}
+        baseline_export = build(core_text)
+        baseline = integrity.propose(root, document, baseline_export)
+        if baseline["integrity"]["violations"]:
+            raise AssertionError(f"module baseline failed: {baseline['integrity']['violations']}")
+        helper = next(row for row in baseline_export["declarations"] if ".Guarded.helper" in row["name_text"])
+        if helper["exported"] or helper["body"] is None:
+            raise AssertionError(f"private body unavailable or publicly exported: {helper}")
+        public = next(row for row in baseline_export["declarations"] if row["name_text"] == "Guarded.allowed")
+        if not public["exported"] or public["exposed_body"]:
+            raise AssertionError(f"public name/body distinction lost: {public}")
+        consumer = package / "Consumer.lean"
+        consumer.write_text("module\nimport Zcash.Spec\n#check Guarded.Guard\n"
+                            "public def client (n : Nat) : Bool := Guarded.allowed n\n")
+        run("lake", "env", "lean", "Consumer.lean")
+        private_consumer = package / "PrivateConsumer.lean"
+        private_consumer.write_text("module\nimport Zcash.Core\n#check Guarded.helper\n")
+        run("lake", "env", "lean", "PrivateConsumer.lean", ok=False)
+
+        changed = build(core_text.replace("private def Guarded.aux (_ : Nat) : Bool := true",
+                                          "private def Guarded.aux (_ : Nat) : Bool := false"))
+        differences = integrity.differences(baseline, integrity.propose(root, document, changed))
+        if not any("definition Guarded.auxiliary: semantic body or owned dependency changed" in d for d in differences):
+            raise AssertionError(f"private implementation change was missed: {differences}")
+
+        injected = core_text.replace(
+            "private def Guarded.aux (_ : Nat) : Bool := true",
+            "noncomputable section\nprivate axiom Guarded.unapproved : Nat → Bool\n"
+            "private def Guarded.aux (amount : Nat) : Bool := Guarded.unapproved amount",
+        )
+        violations = integrity.propose(root, document, build(injected))["integrity"]["violations"]
+        if not any("unallowed axiom" in v and "Guarded.unapproved" in v for v in violations):
+            raise AssertionError(f"private axiom was missed: {violations}")
+
+        substituted = core_text.replace(
+            "private def Guarded.aux",
+            "private def Guarded.replacement (_ : Nat) : Bool := true\n"
+            "@[implemented_by Guarded.replacement] private def Guarded.aux",
+        )
+        violations = integrity.propose(root, document, build(substituted))["integrity"]["violations"]
+        if not any("implemented_by" in v and "Guarded.aux" in v for v in violations):
+            raise AssertionError(f"private runtime substitution was missed: {violations}")
+
+        alternate = core_text.replace("exact of_decide_eq_true accept",
+                                      "exact (fun h => of_decide_eq_true h) accept")
+        alternative_export = build(alternate)
+        alternative = integrity.propose(root, document, alternative_export)
+        if integrity.differences(baseline, alternative) or alternative["integrity"]["violations"]:
+            raise AssertionError("a legitimate alternate proof changed its logical contract")
+        def proof_hash(data):
+            return next(row["proof_term_hash"] for row in data["declarations"]
+                        if row["name_text"] == "Guarded.sound")
+        baseline_proof_digest = proof_hash(baseline_export)
+        alternate_proof_digest = proof_hash(alternative_export)
+        if baseline_proof_digest == alternate_proof_digest:
+            raise AssertionError("alternate proof evidence identity did not change")
+        print(f"alternate proof identities: {baseline_proof_digest} -> {alternate_proof_digest}", flush=True)
+
+        omitted = core_text[:core_text.index("public theorem Guarded.sound")]
+        violations = integrity.propose(root, document, build(omitted))["integrity"]["violations"]
+        if not any("claim:guarded references missing declaration Guarded.sound" in v for v in violations):
+            raise AssertionError(f"omitted theorem was accepted: {violations}")
+
+        build(core_text)
+        facade.write_text("module\nimport Zcash.Core\n")
+        run("lake", "build", "Zcash.Spec")
+        run("lake", "env", "lean", "Consumer.lean", ok=False)
+        private_facade = integrity.export_environment(root, ["Zcash.Spec"])
+        violations = integrity.propose(root, document, private_facade)["integrity"]["violations"]
+        if not any("Guarded.Guard" in v and "not reachable" in v for v in violations):
+            raise AssertionError(f"private facade import was accepted: {violations}")
+
+        runtime = package / "Zcash/Runtime"
+        runtime.mkdir()
+        (runtime / "Bad.lean").write_text("module\npublic def Zcash.Runtime.bad : Nat := 1\n")
+        (package / "Zcash/Middle.lean").write_text("module\nmeta import Zcash.Runtime.Bad\n")
+        facade.write_text("module\nimport Zcash.Middle\npublic import Zcash.Core\n")
+        run("lake", "build", "Zcash.Spec")
+        exported = integrity.export_environment(root, ["Zcash.Spec"])
+        violations = integrity.propose(root, document, exported)["integrity"]["violations"]
+        if not any("Zcash.Spec -> Zcash.Middle -> Zcash.Runtime.Bad" in v for v in violations):
+            raise AssertionError(f"private/meta runtime path was missed: {violations}")
+
+        (package / ".lake/build/lib/lean/Zcash/Core.olean.private").unlink()
+        try:
+            integrity.export_environment(root, ["Zcash.Spec"])
+        except integrity.IntegrityError:
+            pass
+        else:
+            raise AssertionError("missing private module companion was accepted")
+        for label in ("changed private implementation", "private unapproved axiom", "private compiler substitution",
+                      "forbidden private meta path", "missing facade re-export", "missing private companion",
+                      "omitted public equivalence"):
+            print(f"rejected: {label} (explicit module)", flush=True)
+        print("passed: alternate private proof (unchanged logical contract)", flush=True)
+
+
 def check_actual_production_alias() -> None:
     """Exercise the registered-source policy against an actual production entry."""
     source_predicate = "Zcash.Chain.Historical.SourceAcceptedHistory"
@@ -160,11 +298,10 @@ def check_actual_production_alias() -> None:
         package = workspace / "lean"
         shutil.copytree(ROOT / "lean", package, ignore=shutil.ignore_patterns(".lake"))
         source = package / "Zcash/IntegrityControlAlias.lean"
+        imports = ("Zcash.Chain.Historical.Spec", "Zcash.Validation.Historical.Exec")
         source.write_text(
-            """import Zcash.Chain.Historical.Spec
-import Zcash.Validation.Historical.Exec
-
-namespace Zcash.Chain.Historical
+            "module\n\n" + "".join(f"public import {name}\n" for name in imports) + "\npublic section\n\n" +
+            """namespace Zcash.Chain.Historical
 
 open Zcash.Types Zcash.Network.Historical
 open Zcash.Validation.Historical
@@ -235,4 +372,5 @@ end Zcash.Chain.Historical
 
 if __name__ == "__main__":
     check_isolated()
+    check_module_private_closure()
     check_actual_production_alias()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,7 @@ def export(*, definition_body: dict | None = None, theorem_type: dict | None = N
         "thm",
         theorem_type or constant("Prop"),
     )
+    theorem["home_module"] = "Zcash.Proofs"
     return {
         "schema": integrity.LEAN_EXPORT_SCHEMA,
         "toolchain": {"lean": "4.35.0"},
@@ -199,12 +201,101 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertIn("specification owner Zcash.Historical.Exec is in executable/transport layer "
                       "Zcash.Historical.Exec", candidate["integrity"]["violations"])
 
+    def test_module_public_reachability_does_not_hide_private_meta_dependencies(self):
+        environment = export()
+        spec = environment["modules"][0]
+        spec["is_module"] = True
+        spec["imports"] = [
+            {"module": "Zcash.Relation", "exported": False, "meta": False, "import_all": False},
+            {"module": "Zcash.Intermediate", "exported": False, "meta": True, "import_all": False},
+        ]
+        environment["modules"] += [
+            {"module": "Zcash.Relation", "is_module": True, "imports": []},
+            {"module": "Zcash.Intermediate", "is_module": True, "imports": [
+                {"module": "Zcash.Runtime.Actor", "exported": False, "meta": False, "import_all": False},
+            ]},
+        ]
+        relation = environment["declarations"][0]
+        relation.update(home_module="Zcash.Relation", exported=True, exposed_body=True, meta=False)
+        policy = integrity.selected_import_policy([row["module"] for row in environment["modules"]], [])
+        candidate = self.proposed(catalog(import_policy=policy), environment)
+        self.assertIn("registered specification Zcash.Spec.semanticGuard in Zcash.Relation "
+                      "is not reachable from Zcash.Spec", candidate["integrity"]["violations"])
+        self.assertIn("import policy layer:Zcash.Spec->Zcash.Runtime forbids "
+                      "Zcash.Spec -> Zcash.Intermediate -> Zcash.Runtime.Actor",
+                      candidate["integrity"]["violations"])
+        spec["imports"][0]["exported"] = True
+        relation["exported"] = False
+        candidate = self.proposed(catalog(import_policy=policy), environment)
+        self.assertIn("registered specification Zcash.Spec.semanticGuard in Zcash.Relation "
+                      "is not publicly exported", candidate["integrity"]["violations"])
+        relation["exported"] = True
+        relation["meta"] = True
+        candidate = self.proposed(catalog(import_policy=policy), environment)
+        self.assertIn("registered specification Zcash.Spec.semanticGuard in Zcash.Relation "
+                      "is meta-only", candidate["integrity"]["violations"])
+
+    def test_module_labels_and_public_metadata_cannot_be_omitted(self):
+        environment = export()
+        environment["modules"][0]["is_module"] = True
+        with self.assertRaisesRegex(integrity.IntegrityError, "lacks boolean exported"):
+            self.proposed(catalog(), environment)
+        environment["declarations"][0].update(exported=True, exposed_body=False, meta=False)
+        environment["modules"][0]["imports"] = [{"module": "Zcash.Relation"}]
+        with self.assertRaisesRegex(integrity.IntegrityError, "lacks exported"):
+            self.proposed(catalog(), environment)
+
+    def test_missing_private_theorem_body_is_incomplete(self):
+        environment = export()
+        environment["modules"][1]["is_module"] = True
+        environment["declarations"][1].update(exported=True, exposed_body=False, meta=False)
+        with self.assertRaisesRegex(integrity.IntegrityError, "has no private proof body"):
+            self.proposed(catalog(), environment)
+
+    def test_source_header_disagrees_with_compiled_imports(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-header-control-") as directory:
+            package = Path(directory)
+            (package / "Zcash").mkdir()
+            source = package / "Zcash/Spec.lean"
+            source.write_text("module\npublic import Zcash.Relation\n")
+            environment = {"modules": [{
+                "module": "Zcash.Spec", "is_module": True,
+                "imports": [
+                    {"module": "Init", "exported": True, "meta": False, "import_all": False},
+                    {"module": "Init", "exported": True, "meta": True, "import_all": False},
+                    {"module": "Zcash.Relation", "exported": False, "meta": False, "import_all": False},
+                ],
+            }]}
+            with self.assertRaisesRegex(integrity.IntegrityError, "source and compiled imports differ"):
+                integrity._check_source_headers(package, environment)
+            source.write_text("module\n")
+            with self.assertRaisesRegex(integrity.IntegrityError, "compiled-only"):
+                integrity._check_source_headers(package, environment)
+
+    def test_public_body_exposure_and_phase_are_contract_evidence(self):
+        environment = export()
+        environment["modules"][0]["is_module"] = True
+        environment["declarations"][0].update(exported=True, exposed_body=True, meta=False)
+        baseline = self.proposed(catalog(), environment)
+        environment["declarations"][0]["exposed_body"] = False
+        changed = self.proposed(catalog(), environment)
+        self.assertIn("declaration Zcash.Spec.semanticGuard: public visibility, body exposure or phase changed",
+                      integrity.differences(baseline, changed))
+
     def test_scope_rejects_nonexistent_lean_operation_owner(self):
         document = catalog()
         document["operations"][0]["executors"][0]["declaration"] = "Zcash.NoSuchOwner"
         result = self.proposed(document, export())
         self.assertIn("operation operation.coinbase references missing Lean owner Zcash.NoSuchOwner",
                       result["integrity"]["violations"])
+
+    def test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim(self):
+        for exported, meta in ((False, False), (True, True)):
+            environment = export()
+            environment["declarations"][1].update(exported=exported, exposed_body=False, meta=meta)
+            proposed = self.proposed(catalog(), environment)
+            self.assertIn("claim claim.acceptance requires a public runtime-phase theorem: "
+                          "Zcash.Proofs.acceptance", proposed["integrity"]["violations"])
 
     def test_wrong_claim_premise_is_not_a_catalog_label_change(self):
         baseline = self.proposed(catalog(), export(theorem_type=constant("Prop")))

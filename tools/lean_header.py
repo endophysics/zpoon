@@ -1,0 +1,110 @@
+"""Read the maintained subset of Lean 4.35's Module.header, never the command body.
+
+Project module paths use ordinary identifier components. Reject escaping or
+partial paths rather than silently dropping an edge. Positions index Python text.
+"""
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+
+@dataclass(frozen=True)
+class Import:
+    module: str
+    exported: bool
+    meta: bool
+    import_all: bool
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class Header:
+    is_module: bool
+    imports: tuple[Import, ...]
+    end: int
+    prelude: bool
+
+
+_WORD = re.compile(r"[A-Za-z_][\w'!?]*(?:\.[A-Za-z_][\w'!?]*)*")
+
+
+def _space(text, pos):
+    while pos < len(text):
+        if text[pos] in ' \n\r':
+            pos += 1
+        elif text.startswith('--', pos):
+            end = text.find('\n', pos)
+            pos = len(text) if end < 0 else end + 1
+        elif text.startswith('/-', pos) and not text.startswith(('/--', '/-!'), pos):
+            depth = 1
+            pos += 2
+            while depth:
+                if pos >= len(text):
+                    raise ValueError('unterminated Lean header comment')
+                if text.startswith('/-', pos):
+                    depth += 1
+                    pos += 2
+                elif text.startswith('-/', pos):
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+        else:
+            break
+    return pos
+
+
+def read_header(text: str) -> Header:
+    pos = 0
+
+    def take(keyword):
+        nonlocal pos
+        start = _space(text, pos)
+        word = _WORD.match(text, start)
+        if not word or word[0] != keyword:
+            return False
+        pos = word.end()
+        return True
+
+    module = take('module')
+    prelude = take('prelude')
+    imports = []
+    while True:
+        end = pos
+        start = _space(text, pos)
+        public = take('public')
+        meta = take('meta')
+        if not take('import'):
+            return Header(module, tuple(imports), end, prelude)
+        all_ = take('all')
+        if (public or meta or all_) and not module:
+            raise ValueError('modified Lean import without module')
+        if all_ and public:
+            raise ValueError('public import all is not supported by Lean')
+        name = _WORD.match(text, _space(text, pos))
+        if not name or (name.end() < len(text) and text[name.end()] not in ' \r\n' and
+                        not text.startswith(('--', '/-'), name.end())):
+            raise ValueError('unsupported Lean module name in header')
+        pos = name.end()
+        imports.append(Import(name[0], public or not module, meta, all_, start, pos))
+
+
+def private_imports(package: Path, roots) -> list[str]:
+    """Only for kernel audits. Lean 'import all A' does not follow A's public
+    imports with private access. Declare every project edge the audit needs so
+    Lake also tracks changes to private proofs and implementations.
+    """
+    seen = set()
+
+    def visit(module):
+        if module in seen or module.partition('.')[0] not in ('Tests', 'Zcash'):
+            return
+        seen.add(module)
+        path = package.joinpath(*module.split('.')).with_suffix('.lean')
+        for edge in read_header(path.read_text(encoding="utf-8")).imports:
+            visit(edge.module)
+
+    for root in roots:
+        visit(root)
+    return [f'import all {module}' for module in sorted(seen)]

@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.LegacyBlockProjectionProofs
+module
+
+public import Zcash.Validation.Historical.LegacyBlockProjectionProofs
+
+public section
 
 namespace Downstream.LegacySproutBlock
 

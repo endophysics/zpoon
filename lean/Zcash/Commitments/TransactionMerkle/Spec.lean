@@ -1,4 +1,8 @@
-import Zcash.Transaction.Identity.PreV5.Spec
+module
+
+public import Zcash.Transaction.Identity.PreV5.Spec
+
+@[expose] public section
 
 namespace Zcash.Commitments.TransactionMerkle
 

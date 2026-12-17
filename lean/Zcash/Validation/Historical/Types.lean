@@ -1,11 +1,15 @@
-import Std
-import Zcash.Types
-import Zcash.Network.Historical
-import Zcash.Upgrades.Historical
-import Zcash.Commitments.Historical
-import Zcash.Pools.Transparent.Historical
-import Zcash.Primitives.Historical.Types
-import Zcash.Accounting.Historical.Nsm
+module
+
+public import Std
+public import Zcash.Types
+public import Zcash.Network.Historical
+public import Zcash.Upgrades.Historical
+public import Zcash.Commitments.Historical
+public import Zcash.Pools.Transparent.Historical
+public import Zcash.Primitives.Historical.Types
+public import Zcash.Accounting.Historical.Nsm
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

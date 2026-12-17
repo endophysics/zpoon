@@ -1,7 +1,11 @@
-import Zcash.Chain.Historical.LedgerProofs
-import Zcash.Chain.Historical.UtxoMixedProofs
-import Zcash.Validation.Historical.PoolStateEffectsProofs
-import Zcash.Validation.Historical.HistoryChainProofs
+module
+
+public import Zcash.Chain.Historical.LedgerProofs
+public import Zcash.Chain.Historical.UtxoMixedProofs
+public import Zcash.Validation.Historical.PoolStateEffectsProofs
+public import Zcash.Validation.Historical.HistoryChainProofs
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical
 

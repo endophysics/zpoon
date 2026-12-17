@@ -1,8 +1,12 @@
-import Zcash.Transaction.SignatureDigest.V3.Proofs
-import Zcash.Transaction.V3.SourceBytesProofs
-import Zcash.Validation.Historical.Proofs
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
-import Zcash.Validation.Historical.V3SignatureDigestExec
+module
+
+public import Zcash.Transaction.SignatureDigest.V3.Proofs
+public import Zcash.Transaction.V3.SourceBytesProofs
+public import Zcash.Validation.Historical.Proofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+public import Zcash.Validation.Historical.V3SignatureDigestExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V3SignatureDigest
 

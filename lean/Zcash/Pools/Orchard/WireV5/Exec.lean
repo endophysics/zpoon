@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Pools.Orchard.WireV5.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Pools.Orchard.WireV5.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.WireV5
 

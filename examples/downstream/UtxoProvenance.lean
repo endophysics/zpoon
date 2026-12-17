@@ -1,5 +1,9 @@
-import Zcash.Spec
-import Zcash.Proofs
+module
+
+public import Zcash.Spec
+public import Zcash.Proofs
+
+public section
 
 /-! A source-derived table has two-sided equality with its live inventory.
 The mixed execution itself supplies the original creator bytes needed for

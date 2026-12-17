@@ -1,3 +1,5 @@
+module
+
 import Zcash.Encoding.Fields.Exec
 
 namespace Tests.WireEndianCoupled

@@ -1,4 +1,7 @@
+module
+
 import Zcash.Commitments.TransactionMerkle.Exec
+meta import Zcash.Commitments.TransactionMerkle.Exec
 
 namespace Tests.WireTransactionMerkleCoupled
 

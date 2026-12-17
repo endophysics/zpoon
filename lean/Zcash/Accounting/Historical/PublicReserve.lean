@@ -1,5 +1,9 @@
-import Zcash.Accounting.Historical.Spec
-import Zcash.Network.Public
+module
+
+public import Zcash.Accounting.Historical.Spec
+public import Zcash.Network.Public
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 
@@ -25,7 +29,7 @@ def publicNu61Revision2End : Zcash.Network.Network → Nat
 def publicNu7Activation (network : Zcash.Network.Network) : Nat :=
   (Zcash.Network.activationHeight network .nu7).toNat
 
-private def publicNu7FundingEnd : Zcash.Network.Network → Nat
+def publicNu7FundingEnd : Zcash.Network.Network → Nat
   | .mainnet => 6_132_390
   | .testnet => 4_497_948
 
@@ -33,10 +37,10 @@ theorem publicNu61Activation_beforeNu7 (network : Zcash.Network.Network) :
     publicNu61Activation network < publicNu7Activation network := by
   cases network <;> decide
 
-private def deferredStream (start stop : Nat) : FundingStream :=
+def deferredStream (start stop : Nat) : FundingStream :=
   ⟨3, start, stop, 12, 100, #[.deferred]⟩
 
-private def mayDefer (stream : FundingStream) : Bool :=
+def mayDefer (stream : FundingStream) : Bool :=
   stream.recipients.any FundingRecipient.isDeferred
 
 private theorem mayDefer_eq (stream : FundingStream) :

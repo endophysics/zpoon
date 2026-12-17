@@ -1,8 +1,12 @@
-import Zcash.Pools.Orchard.NoteTree.Proofs
-import Zcash.Pools.Orchard.NoteTree.CodecProofs
-import Zcash.Pools.Orchard.NoteTree.CompressionProofs
-import Zcash.Validation.Historical.NoteTreeReadbackProofs
-import Zcash.Validation.Historical.NoteTreeValidation
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Proofs
+public import Zcash.Pools.Orchard.NoteTree.CodecProofs
+public import Zcash.Pools.Orchard.NoteTree.CompressionProofs
+public import Zcash.Validation.Historical.NoteTreeReadbackProofs
+public import Zcash.Validation.Historical.NoteTreeValidation
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeValidation
 
@@ -268,7 +272,7 @@ theorem buildPool_cost (sinsemilla : Sinsemilla) (empty : EmptyRoots Node depth)
         simp only [Plan.cost_bind, Plan.cost_pure, Nat.add_zero]
         omega
 
-private def leavesOf (input : Option Input) : Nat := input.elim 0 (·.leaves.length)
+def leavesOf (input : Option Input) : Nat := input.elim 0 (·.leaves.length)
 
 private theorem usePool_cost (sinsemilla : Sinsemilla) (empty : EmptyRoots Node depth)
     (native : TreeState) (input : Option Input) :

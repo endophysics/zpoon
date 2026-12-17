@@ -1,5 +1,9 @@
-import Std
-import Zcash.Types
+module
+
+public import Std
+public import Zcash.Types
+
+@[expose] public section
 
 namespace Zcash.Network.Historical
 
@@ -319,14 +323,17 @@ private def recipientCoverage (consensus : Consensus) (stream : FundingStream) :
 
 /-- These are separate deployment conditions so transition proofs can cite
 range, rate, and recipient-coverage facts independently. -/
+@[no_expose]
 def fundingRangeConditions (consensus : Consensus) : Bool :=
   let streams := consensus.subsidy.fundingStreams.toList
   rangeGroups streams.length 0 consensus.activations streams
 
+@[no_expose]
 def fundingRateConditions (consensus : Consensus) : Bool :=
   let streams := consensus.subsidy.fundingStreams.toList
   rateGroups streams.length consensus.activations streams
 
+@[no_expose]
 def fundingCoverageConditions (consensus : Consensus) : Bool :=
   consensus.subsidy.fundingStreams.toList.all (recipientCoverage consensus)
 
@@ -341,6 +348,7 @@ private def strictlyBefore (left right : Option Nat) : Bool :=
 
 /-- Later configured upgrades may be unscheduled. A scheduled upgrade must
 follow its predecessor; an omitted height does not enable unknown upgrades. -/
+@[no_expose]
 def validActivations (a : Activations) : Bool :=
   (a.nu6_3.isNone || strictlyBefore a.nu6_2 a.nu6_3) &&
     (a.nu7.isNone || strictlyBefore a.nu6_3 a.nu7) &&

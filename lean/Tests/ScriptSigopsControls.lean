@@ -1,7 +1,11 @@
-import Tests.HistoricalGenesisFixtures
-import Zcash.Validation.Historical.SigopsExec
-import Zcash.Validation.Historical.Exec
-import Zcash.Block.Supported.Exec
+module
+
+public import Tests.HistoricalGenesisFixtures
+public import Zcash.Validation.Historical.SigopsExec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Block.Supported.Exec
+
+public section
 
 namespace Tests.ScriptSigopsControls
 

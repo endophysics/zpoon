@@ -1,6 +1,10 @@
-import Zcash.Block.Framing.Exec
-import Zcash.Header.Wire.RefinementProofs
-import Zcash.Encoding.Fields.LocalityProofs
+module
+
+public import Zcash.Block.Framing.Exec
+public import Zcash.Header.Wire.RefinementProofs
+public import Zcash.Encoding.Fields.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Framing
 

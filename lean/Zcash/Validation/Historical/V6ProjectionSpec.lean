@@ -1,6 +1,10 @@
-import Zcash.Block.Supported.Spec
-import Zcash.Transaction.Historical
-import Zcash.Transaction.V6.Spec
+module
+
+public import Zcash.Block.Supported.Spec
+public import Zcash.Transaction.Historical
+public import Zcash.Transaction.V6.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6Projection
 

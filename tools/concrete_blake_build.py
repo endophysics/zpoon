@@ -11,6 +11,7 @@ import subprocess
 import tomllib
 
 import integrity
+from lean_artifacts import module_files
 from historical_mutation import lean_inventory
 from historical_v5_bytes import _strict_equal as equal
 from observations import canonical_hash, identity, sha256
@@ -21,7 +22,7 @@ ACTORS = {'mixed_probe': 'mixed_block_commitments_probe', 'nu8_probe': 'historic
 MAIN = 'Zcash.Runtime.Historical.MixedBlockMain'
 PROOFS = 'Zcash.Validation.Historical.ConcreteBlakeProofs'
 TESTS = ('Tests.ConcreteBlakeDependencies', 'Tests.ConcreteBlakeRuntime', 'Tests.HistoricalNu8RawProbe',
-         'Tests.HistoricalSourceDomain', 'Tests.NU8Source')
+         'Tests.HistoricalSourceDomain', 'Tests.NU8Source', 'Tests.PrivateHistory')
 TARGETS = (*ACTORS.values(), '+Tests.ConcreteBlakeDependencies', '+Tests.ConcreteBlakeRuntime')
 # The full NU8 library includes FeesProfile, which embeds this literal at elaboration.
 EXTRA_INPUTS = ('examples/downstream/Blake2b256.lean', 'examples/downstream/SaplingProvenance.lean',
@@ -63,15 +64,41 @@ def _import_set(work):
     expected = {module.replace('.', '/') + '.olean' for module in (*_modules(work), *TESTS)}
     actual = {p.relative_to(lib).as_posix() for p in lib.rglob('*.olean')}
     require(actual == expected, 'fresh import module set differs: ' + str(sorted(actual ^ expected)))
-    files = {}
+    # Lake's v4.35 trace records whether Lean produced a split module.  Require
+    # the complete group even when a particular consumer would not open every
+    # part: an import-all audit and --run can consume private bodies and IR.
+    files = {role: {} for role in ('compilation', 'audit', 'interpreted', 'editor', 'linked')}
+    allowed = set()
+    hashes = {}
+    def add(role, path):
+        require(path.is_file() and not path.is_symlink(), 'missing or unsafe artifact: ' + str(path))
+        if path not in hashes:
+            hashes[path] = sha256(path)
+        files[role][path.relative_to(work).as_posix()] = hashes[path]
+
     for name in sorted(expected):
         module = lib / name
-        for path in (module, module.with_suffix('.trace')):
-            files[path.relative_to(work).as_posix()] = sha256(path)
+        group = module_files(module)
+        trace = module.with_suffix('.trace')
+        require(trace.is_file() and not trace.is_symlink(), 'missing or unsafe artifact: ' + str(trace))
+        metadata = json.loads(trace.read_text())
+        require(metadata['outputs']['m'] is True and metadata['synthetic'] is False,
+                'not a fresh module build: ' + str(trace))
+        for path in group.values():
+            allowed.add(path)
+            # Both ordinary compilation and --run can request import-all;
+            # conservatively bind the whole group to each import role.
+            for role in ('compilation', 'audit', 'interpreted'):
+                add(role, path)
+        for role in ('compilation', 'audit', 'interpreted'):
+            add(role, trace)
+        add('editor', module.with_suffix('.ilean'))
+    actual_group = {p for p in lib.rglob('*') if p.is_file() and
+                    (p.name.endswith(('.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig')))}
+    require(actual_group == allowed, 'foreign or missing module artifact: ' + str(sorted(map(str, actual_group ^ allowed))))
     for name in ACTORS.values():
-        for suffix in ('.trace', '.rsp'):
-            path = work / BIN / (name + suffix)
-            files[path.relative_to(work).as_posix()] = sha256(path)
+        for suffix in ('', '.trace', '.rsp'):
+            add('linked', work / BIN / (name + suffix))
     return files
 
 
@@ -138,7 +165,8 @@ def _semantic(path, contract):
     selected = {r['name_text']: r for r in contract['declarations'] if r['home_module'] in modules}
     require(selected.keys() == declarations.keys(), 'fresh declaration inventory differs')
     for name, row in declarations.items():
-        actual = {key: row[key] for key in ('name_text', 'home_module', 'kind', 'visibility', 'compiler', 'axioms')}
+        actual = {key: row[key] for key in ('name_text', 'home_module', 'kind', 'visibility', 'compiler', 'axioms',
+                                            'exported', 'exposed_body', 'meta')}
         actual['type_digest'] = integrity.digest(row['type'])
         equal(actual, selected[name], 'fresh type, compiler and axioms: ' + name)
     definitions = integrity._semantic_definition_rows(declarations)
@@ -160,7 +188,7 @@ def _programs(work, original, record, programs):
 
 
 def _prerequisite(record, export, deps, contract):
-    require(record and record.get('schema') == 'zpoon.concrete-blake.build.v1', 'missing or foreign build receipt')
+    require(record and record.get('schema') == 'zpoon.concrete-blake.build.v2', 'missing or foreign build receipt')
     require(export and export.get('schema') == 'zpoon.concrete-blake.integrity.v1', 'missing or foreign integrity receipt')
     require(record['sourceSha256'] == deps['sourceSha256'], 'stale build source closure')
     require(record['contractDigest'] == deps['contractDigest'] == contract['digest'], 'wrong selected build contract')
@@ -218,12 +246,12 @@ def issue(root, output, deps, contract):
     *steps, export_step = _steps(tools, work)
     commands = [_execute(output, tools, step) for step in steps]
     equal(inputs(work), selected, 'source changed during build')
-    # Retain the actual imports and Lake compilation/link traces. Intermediate
-    # C and object files in this new workspace are not used by the audits.
+    # Retain imports, interpreter artifacts, editor metadata and Lake traces.
+    # Intermediate C and object files are not used by the selected consumers.
     shutil.rmtree(lean / '.lake/build/ir')
     programs = {key: identity(work / BIN / name, executable=True) for key, name in ACTORS.items()}
     deps['programs'].update(programs, lean=tools['lean'])
-    record = dict(schema='zpoon.concrete-blake.build.v1', sourceSha256=deps['sourceSha256'],
+    record = dict(schema='zpoon.concrete-blake.build.v2', sourceSha256=deps['sourceSha256'],
                   contractDigest=contract['digest'], inputs=selected, tools=tools, toolchains=deps['toolchains'],
                   commands=commands, artifacts=_import_set(work), executables=programs)
     _save(output / RECORDS[0], record)

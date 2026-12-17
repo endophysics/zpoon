@@ -1,3 +1,5 @@
+module
+
 import Zcash.Block.Supported.Exec
 import Zcash.Runtime.Wire.Observation
 import Zcash.Validation.Historical.Exec
@@ -369,4 +371,4 @@ def run : IO Unit := do
 
 end Zcash.Runtime.WireV6
 
-def main : IO Unit := Zcash.Runtime.WireV6.run
+public def main : IO Unit := Zcash.Runtime.WireV6.run

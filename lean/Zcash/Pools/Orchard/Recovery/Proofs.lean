@@ -1,5 +1,10 @@
-import Zcash.Pools.Orchard.Recovery.Exec
-import Zcash.Encoding.Fields.Proofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Pools.Orchard.Recovery.Exec
+public import Zcash.Encoding.Fields.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Recovery
 
@@ -7,6 +12,8 @@ namespace Zcash.Pools.Orchard.Recovery
 injectivity assumption on any hash or group operation is needed. -/
 theorem related_deterministic {p : Primitives} {input : Input} {a b : Note}
     (ha : Related p input a) (hb : Related p input b) : a = b := by
+  change ∃ w, OutgoingClause p input a w ∧ _ at ha
+  change ∃ w, OutgoingClause p input b w ∧ _ at hb
   obtain ⟨wa, oa, pa, _, _, _⟩ := ha
   obtain ⟨wb, ob, pb, _, _, _⟩ := hb
   obtain ⟨_, oaKey, _, _, oaDecrypt, oaPkd, oaEsk, _, _, _, _, _⟩ := oa
@@ -53,11 +60,12 @@ theorem run_sound {p : Primitives} {input : Input} {note : Note}
   let rcm := le 32 (number (p.blake512 "Zcash_ExpandSeed".toUTF8
     (part plain 20 32 ++ ByteArray.empty.push 11 ++ gd ++ part out 0 32 ++
       part plain 12 8 ++ wire input.nullifier ++ psi)) % scalarModulus)
+  change ∃ w, OutgoingClause p input _ w ∧ _
   refine ⟨⟨out, ock, part out 32 32, affine, shared, kdf, gd, psi, rcm⟩, ?_⟩
   simp_all [OutgoingClause, PlaintextClause, SeedClause, CommitmentClause,
     EphemeralClause, Note.diversifier, Note.seed, Note.valueBytes, Note.version,
     ock, kdf, gd, psi, rcm]
-  exact ⟨byteEq eskEq, byteEq commitEq, byteEq epkEq⟩
+  simp [byteEq eskEq, byteEq commitEq, byteEq epkEq]
 
 private instance : LawfulBEq ByteArray where
   eq_of_beq := byteEq
@@ -65,6 +73,7 @@ private instance : LawfulBEq ByteArray where
 
 theorem related_complete {p : Primitives} {input : Input} {note : Note}
     (h : Related p input note) : run p input = .ok note := by
+  change ∃ w, OutgoingClause p input note w ∧ _ at h
   obtain ⟨w, ho, hp, hs, hc, he⟩ := h
   rcases ho with ⟨outWidth, ockEq, ockWidth, outgoingWidth, outgoingEq,
     pkdEq, eskEq, eskPositive, eskBound, pointEq, pointWidth, pointValid⟩
@@ -99,6 +108,7 @@ completion projection, rather than a provider-supplied version. -/
 theorem related_project_version {p : Primitives} {input : Input} {note : Note}
     (h : Related p input note) (index : Nat) :
     (note.project index).plaintextVersion = 3 := by
+  change ∃ w, OutgoingClause p input note w ∧ _ at h
   obtain ⟨_, _, plain, _, _, _⟩ := h
   exact plain.2.2.2.2.2.2.1
 
@@ -122,6 +132,7 @@ theorem related_encoding {p : Primitives} {input : Input} {note : Note}
     (note.project index).outputIndex = index ∧ (note.project index).value = Int.ofNat note.value ∧
     (note.project index).plaintextVersion = 3 := by
   have version := related_project_version h index
+  change ∃ w, OutgoingClause p input note w ∧ _ at h
   obtain ⟨w, out, plain, _, _, _⟩ := h
   have size := plain.2.2.2.2.2.1
   have outgoing := out.2.2.2.1

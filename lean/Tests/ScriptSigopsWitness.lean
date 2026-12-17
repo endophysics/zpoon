@@ -1,9 +1,12 @@
+module
+
 import Tests.ScriptSigopsControls
 import Lean.Data.Json
+meta import Tests.ScriptSigopsControls
 
 open Tests.ScriptSigopsControls Zcash.Pools.Transparent.Script Lean
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let lock := ByteArray.mk #[169,20] ++ ByteArray.mk (Array.replicate 20 0) ++ ByteArray.mk #[135]
   let extended := lock.push 0
   let selected := p2sh ⟨#[81]⟩ lock

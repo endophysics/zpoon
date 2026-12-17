@@ -1,8 +1,12 @@
-import Zcash.Primitives.Blake2b256.Exec
-import Zcash.Primitives.Blake2b256.Batch.Proofs
-import Zcash.Transaction.Identity.V5.Exec
-import Zcash.Transaction.Digest.V5.Staged
-import Zcash.Runtime.LegacyIdentity.Sha256
+module
+
+public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+public import Zcash.Transaction.Identity.V5.Exec
+public import Zcash.Transaction.Digest.V5.Staged
+public import Zcash.Runtime.LegacyIdentity.Sha256
+
+public section
 
 /-! Fixed inputs shared by `#guard` and the compiled downstream probe. Import only the
 executable hash here: a correspondence failure must not prevent observing a faulty digest. -/

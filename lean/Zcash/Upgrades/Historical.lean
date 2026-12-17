@@ -1,8 +1,12 @@
-import Zcash.Header.Historical
-import Zcash.Accounting.Historical
-import Zcash.Commitments.Historical
-import Zcash.Network.Public
-import Zcash.Pools.Orchard.Historical
+module
+
+public import Zcash.Header.Historical
+public import Zcash.Accounting.Historical
+public import Zcash.Commitments.Historical
+public import Zcash.Network.Public
+public import Zcash.Pools.Orchard.Historical
+
+@[expose] public section
 
 namespace Zcash.Upgrades.Historical
 
@@ -107,7 +111,7 @@ Only supported transitions reach the accounting checks. -/
 @[inline] def plaintextVersionAt (consensus : Consensus) (height : Nat) : Nat :=
   if activeAt consensus.activations.canopy height then 2 else 1
 
-@[simp] private def formatFor : Era → Zcash.Transaction.Historical.Format
+@[simp] def formatFor : Era → Zcash.Transaction.Historical.Format
   | .sprout => .legacy
   | .overwinter => .overwinteredV3
   | .sapling | .blossom | .heartwood | .canopy => .overwinteredV4
@@ -115,7 +119,7 @@ Only supported transitions reach the accounting checks. -/
   | .nu6_3 | .unsupportedNu7 => .nu6_3
   | .nu7 => .nu7
 
-@[simp] private def rootFor (heartwoodStart : Bool) : Era → HeaderRoot
+@[simp] def rootFor (heartwoodStart : Bool) : Era → HeaderRoot
   | .sprout | .overwinter => .unchecked
   | .sapling | .blossom => .sapling
   | .heartwood => if heartwoodStart then .activationZero else .parentHistory
@@ -153,7 +157,7 @@ inductive PolicySelection where
   | unsupportedNu8
   deriving DecidableEq, BEq
 
-private def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
+def eraAtUnchecked (activations : Activations) (height : Nat) : Era :=
   if activeAt activations.nu6_2 height then .nu6_2
   else if activeAt activations.nu6_1 height then .nu6_1
   else if activeAt activations.nu6 height then .nu6

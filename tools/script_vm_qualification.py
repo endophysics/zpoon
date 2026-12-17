@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -236,7 +237,10 @@ def _check_examples(output, programs, original, checked):
 
 def _programs(root, args):
     lean = root / 'lean/.lake/build/bin'
-    return dict(python=Path(sys.executable), worker=lean/'historical_worker', probe=lean/'mixed_block_commitments_probe',
+    lake = os.environ.get('ZPOON_LAKE', 'lake')
+    prefix = subprocess.check_output([lake, 'env', 'lean', '--print-prefix'], cwd=root / 'lean', text=True).strip()
+    return dict(python=Path(sys.executable), lean=Path(prefix) / 'bin/lean',
+                worker=lean/'historical_worker', probe=lean/'mixed_block_commitments_probe',
                 script=lean/TARGET, native=args.native_dir/'historical-canopy-reference',
                 observer=args.native_dir/NATIVE, instrumented=args.instrumented, sha=args.sha_backend,
                 blake=args.blake_backend, examples=args.examples)
@@ -314,7 +318,7 @@ def check_evidence(output, cases, families, resolve=lambda path: Path(path)):
         checked(group[0], output/suffix)
     deps, = records((output/'dependencies.json').read_bytes())
     programs, build = deps['programs'], deps['build']
-    require(list(programs) == ['python','worker','probe','script','native','observer','instrumented','sha','blake','examples'],
+    require(list(programs) == ['python','lean','worker','probe','script','native','observer','instrumented','sha','blake','examples'],
             'wrong Script program inventory')
     sources = deps['files'][:len(SOURCES)+1]
     require(deps['files'] == [*sources,*programs.values()], 'missing executable dependency')
@@ -350,14 +354,14 @@ def check_evidence(output, cases, families, resolve=lambda path: Path(path)):
     _check_native(component, fixtures, refusals, programs, build)
     report, = records((output/'history/report.json').read_bytes())
     _strict_equal(report['buildIdentity'], build, 'checked history native build')
-    _strict_equal(report['executables'], {k:v for k,v in programs.items() if k not in ('python','script','examples')},
+    _strict_equal(report['executables'], {k:v for k,v in programs.items() if k not in ('python','lean','script','examples')},
                   'history binaries')
     _strict_equal(report['inputs']['solutions'], next(
         item for item in sources if item['path'] == str(root/history.composed.POW)), 'sibling solution source')
     history.check(output/'history', resolve)
     checked(programs['examples'], output/EXE)
     _check_examples(output, programs, Path(cases[0]['evidence']['path']).parent, checked)
-    _strict_equal(mutations.check(output, resolve), list(mutations.IDS), 'Script mutation controls')
+    _strict_equal(mutations.check(output, resolve, compiler=programs['lean']), list(mutations.IDS), 'Script mutation controls')
     retained, = records((output/'controls.json').read_bytes())
     _strict_equal(retained, dict(controls=_control_results(inventory, cases, families, fixtures,
                                                            *component['transactions'], build)), 'evidence controls')

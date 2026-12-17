@@ -1,9 +1,13 @@
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Pools.Sapling.WireV4.Proofs
-import Zcash.Pools.Sprout.Groth16Wire.Proofs
-import Zcash.Transaction.JoinSplitAuthorization.Proofs
-import Zcash.Transaction.Transparent.Wire.LocalityProofs
-import Zcash.Transaction.V4.Proofs
+module
+
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Pools.Sapling.WireV4.Proofs
+public import Zcash.Pools.Sprout.Groth16Wire.Proofs
+public import Zcash.Transaction.JoinSplitAuthorization.Proofs
+public import Zcash.Transaction.Transparent.Wire.LocalityProofs
+public import Zcash.Transaction.V4.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V4
 

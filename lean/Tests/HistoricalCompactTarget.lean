@@ -1,3 +1,5 @@
+module
+
 import Zcash.Header.CompactProofs
 
 namespace Tests.HistoricalCompactTarget

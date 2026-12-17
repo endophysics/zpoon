@@ -14,6 +14,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import script_vm_capsule as capsule
+import script_vm_mutations as mutations
+from historical_mutation import Edit
+from lean_artifacts import module_files
+from observations import identity
+from v5_wire_mutations import seed_overlay
 
 
 def encoded(value):
@@ -22,6 +27,76 @@ def encoded(value):
 
 def seal(data):
     return {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+class ScriptMutationArtifacts(unittest.TestCase):
+    def test_reverse_closure_and_companion_isolation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lean = root / 'lean'
+            lean.mkdir()
+            for name, text in {
+                'A.lean': 'module\npublic def value := 1\n',
+                'B.lean': 'module\npublic import A\n',
+                'Witness.lean': 'module\nimport B\n',
+            }.items():
+                (lean / name).write_text(text)
+            edit = Edit('A.lean', 'def value ', '1', '2')
+            paths = mutations._plan(lean, (edit,), 'Witness.lean')
+            self.assertEqual(paths, [Path('A.lean'), Path('B.lean')])
+            base, overlay = root / 'base', root / 'overlay'
+            base.mkdir()
+            overlay.mkdir()
+            for path in paths:
+                for suffix, artifact in module_files((base / path).with_suffix('.olean')).items():
+                    artifact.write_bytes(('old' + suffix).encode())
+            seed_overlay(base, overlay, {p.with_suffix('.olean') for p in paths})
+            self.assertFalse(any(overlay.iterdir()))
+
+    def test_missing_and_stale_artifact_groups_are_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'M.lean'
+            source.write_text('module\n')
+            olean = root / 'M.olean'
+            group = module_files(olean)
+            for suffix, path in group.items():
+                path.write_bytes(suffix.encode())
+            saved = mutations._group(source, olean, root / 'retained' / 'M')
+            self.assertEqual(set(saved), set(group))
+            group['.olean.private'].unlink()
+            with self.assertRaisesRegex(ValueError, 'missing or stale'):
+                mutations._group(source, olean, root / 'other' / 'M')
+            group['.olean.private'].symlink_to(group['.olean'])
+            with self.assertRaisesRegex(ValueError, 'missing or stale'):
+                mutations._group(source, olean, root / 'other' / 'M')
+
+
+    def test_selected_private_substitution_refused_after_resealing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            lean = root / 'lean'
+            lean.mkdir()
+            (lean / 'M.lean').write_text('module\n')
+            overlay = root / 'overlay'
+            overlay.mkdir()
+            for suffix, path in module_files(overlay / 'M.olean').items():
+                path.write_bytes(('mutant' + suffix).encode())
+            case = root / 'case'
+            case.mkdir()
+            artifacts = mutations._group(lean / 'M.lean', overlay / 'M.olean', case / 'rebuilt' / 'M')
+            selected = mutations._snapshots(lean, overlay, [Path('M.lean')], case, 'consumer')
+            def verify(record, at):
+                path = Path(record['path'])
+                self.assertEqual(path, at)
+                self.assertEqual(identity(path), record)
+            args = (selected, [Path('M.lean')], case, 'consumer', [{'artifacts': artifacts}], lean, verify)
+            mutations._check_selected(*args)
+            private = Path(selected[0]['artifacts']['.olean.private']['path'])
+            private.write_bytes(b'baseline private body')
+            selected[0]['artifacts']['.olean.private'] = identity(private)
+            with self.assertRaisesRegex(ValueError, 'differs from rebuilt'):
+                mutations._check_selected(*args)
 
 
 class CapsuleControls(unittest.TestCase):

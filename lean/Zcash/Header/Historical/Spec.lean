@@ -1,5 +1,9 @@
-import Zcash.Header.Historical.Arithmetic
-import Zcash.Header.Historical.Context
+module
+
+public import Zcash.Header.Historical.Arithmetic
+public import Zcash.Header.Historical.Context
+
+@[expose] public section
 
 namespace Zcash.Header.Historical
 

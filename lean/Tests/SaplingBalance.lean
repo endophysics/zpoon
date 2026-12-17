@@ -1,5 +1,9 @@
-import Zcash.Pools.Sapling.Statement.Balance
-import Tests.SaplingStatement
+module
+
+public import Zcash.Pools.Sapling.Statement.Balance
+public import Tests.SaplingStatement
+
+@[expose] public section
 
 namespace Tests.SaplingBalance
 open Zcash.Pools.Sapling.Statement

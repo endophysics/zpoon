@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.Recovery.Spec
+module
+
+public import Zcash.Pools.Orchard.Recovery.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Recovery
 

@@ -1,5 +1,9 @@
-import Zcash.Network.Historical
-import Zcash.Transaction.Historical
+module
+
+public import Zcash.Network.Historical
+public import Zcash.Transaction.Historical
+
+@[expose] public section
 
 namespace Zcash.Accounting.Historical
 

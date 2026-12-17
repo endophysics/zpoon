@@ -1,6 +1,10 @@
-import Zcash.Commitments.History.FrontierSpec
-import Zcash.Commitments.History.NodeExec
-import Zcash.Commitments.History.Plan
+module
+
+public import Zcash.Commitments.History.FrontierSpec
+public import Zcash.Commitments.History.NodeExec
+public import Zcash.Commitments.History.Plan
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

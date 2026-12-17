@@ -1,6 +1,10 @@
-import Zcash.Header.Offline.Spec
-import Zcash.Pools.Offline.Spec
-import Zcash.Primitives.Offline.Types
+module
+
+public import Zcash.Header.Offline.Spec
+public import Zcash.Pools.Offline.Spec
+public import Zcash.Primitives.Offline.Types
+
+@[expose] public section
 
 namespace Zcash.Validation.Offline
 

@@ -1,4 +1,11 @@
-import Zcash.Chain.Historical.LedgerProofs
+module
+import all Init.Data.Array.Basic
+import all Zcash.Network.Historical
+import all Zcash.Transaction.Historical
+import all Zcash.Validation.Historical.CompletionProofs
+import all Zcash.Validation.Historical.Spec
+
+public import Zcash.Chain.Historical.LedgerProofs
 
 namespace Tests.HistoricalNu7SourceHistory
 
@@ -17,7 +24,7 @@ private def unspendable : ByteArray := ⟨#[0x6a]⟩
 
 /-- A deliberately tiny configured deployment: fixed difficulty, 100-block
 maturity, NU7 at height 102, and reissuance at that activation. -/
-private def tinyConsensus : Consensus :=
+public def tinyConsensus : Consensus :=
   ⟨⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩,
    ⟨some 2, some 3, some 4, some 93, some 94, some 95, some 96, some 97,
     some 98, some 99, some 102, none⟩,
@@ -95,9 +102,9 @@ private def matureFeeSpend : Transaction :=
     ironwood := none }
 
 
-private def heightOnePoint : OutPoint := ⟨1, 0⟩
+public def heightOnePoint : OutPoint := ⟨1, 0⟩
 
-private def heightOneUtxo : Utxo :=
+public def heightOneUtxo : Utxo :=
   ⟨heightOnePoint, ⟨2, script⟩, 1, true, 2⟩
 private def blockAt (height : Nat) : Block :=
   { rawSha256 := height
@@ -166,7 +173,7 @@ private def initialState : State :=
 receipt to the projected byte and parent context, but its `True` proof and
 authorization predicates are supplied assumptions of this witness, not calls
 to or a proof about genuine native cryptography. -/
-private def syntheticPrimitives : HistoricalPrimitives :=
+public def syntheticPrimitives : HistoricalPrimitives :=
   { parseBlock := fun raw => if raw.size = 1 then some (blockAt (rawHeight raw)) else none
     sha256 := fun raw => rawHeight raw
     headerHash := fun _ => 0
@@ -358,7 +365,7 @@ private theorem genesis_source : SourceAcceptedHistory syntheticPrimitives initi
   · refine ⟨True.intro, ⟨1, by decide +kernel, by decide, by decide, by decide +kernel⟩,
       rfl, rfl, rfl, rfl⟩
 
-private structure TraceStep where
+public structure TraceStep where
   state : State
   era : Era
   fees : Int
@@ -378,11 +385,11 @@ private def checkStep (before : State) (height : Nat) : Option TraceStep :=
             some ⟨after, prepared.era, prepared.feeTotal⟩
           else none
 
-private def trace : Nat → Option TraceStep
+public def trace : Nat → Option TraceStep
   | 0 => some ⟨initialState, .sprout, 0⟩
   | parent + 1 => (trace parent).bind fun prior => checkStep prior.state (parent + 1)
 
-private def stateAt (height : Nat) : State :=
+public def stateAt (height : Nat) : State :=
   ((trace height).map TraceStep.state).getD initialState
 
 private theorem advance (before : State) (height : Nat) (step : TraceStep)
@@ -438,7 +445,7 @@ private theorem nu7_history_pair :
 
 /-- The same finite trace has actual preparation/finalization successes; its
 native receipt meanings remain explicitly supplied by `syntheticPrimitives`. -/
-theorem nu7_executable_history_witness : AcceptedHistory (stateAt 102) :=
+public theorem nu7_executable_history_witness : AcceptedHistory (stateAt 102) :=
   nu7_history_pair.1
 
 set_option maxRecDepth 10000 in
@@ -447,7 +454,7 @@ set_option maxHeartbeats 1000000 in
 height 102, spends the retained height-one output only after 100 blocks, has a
 positive aggregate fee, and stores a positive reserve.  The primitive domain
 above is supplied and finite; it is not labelled a genuine-native execution. -/
-theorem nu7_source_history_witness :
+public theorem nu7_source_history_witness :
     SourceAcceptedHistory syntheticPrimitives (stateAt 102) ∧
     (trace 102).map (fun step => (step.era, step.fees)) = some (.nu7, 2) ∧
     0 < (stateAt 102).nsmValueBalance := by
@@ -456,7 +463,7 @@ theorem nu7_source_history_witness :
 set_option maxRecDepth 10000 in
 /-- The input consumed at NU7 is the retained height-one coinbase output, and
 its configured 100-block maturity is discharged by the real spend relation. -/
-theorem height_one_predecessor_mature_at_nu7 :
+public theorem height_one_predecessor_mature_at_nu7 :
     (stateAt 101).utxos[heightOnePoint]? = some heightOneUtxo ∧
       SourceMature tinyConsensus 102 heightOneUtxo := by
   unfold SourceMature
@@ -465,7 +472,7 @@ theorem height_one_predecessor_mature_at_nu7 :
 /-- The principal monetary result is source-history induction, with no
 prepared-success or executable-initialization premise.  The reserve remains
 separate from the issued ledger, and the seed credit is explicit. -/
-theorem nu7_source_history_monetary :
+public theorem nu7_source_history_monetary :
     ∃ losses : List Int, losses.length = (stateAt 102).height ∧
       (∀ loss ∈ losses, 0 ≤ loss) ∧
       trackedLedgerValue (stateAt 102) + (stateAt 102).nsmValueBalance =
@@ -476,7 +483,7 @@ theorem nu7_source_history_monetary :
 set_option maxRecDepth 10000 in
 /-- This concrete source-admitted NU7 step has no Sprout JoinSplits and retains
 the Sprout coordinate.  It is not a claim about genuine-native cryptography. -/
-theorem sprout_frozen_through_nu7 :
+public theorem sprout_frozen_through_nu7 :
     SourceAcceptedHistory syntheticPrimitives (stateAt 102) ∧
       (stateAt 102).sprout.valueBalance = (stateAt 101).sprout.valueBalance :=
   ⟨nu7_source_history_witness.1, by decide +kernel⟩

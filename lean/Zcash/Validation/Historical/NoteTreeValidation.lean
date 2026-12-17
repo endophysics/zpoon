@@ -1,8 +1,12 @@
-import Zcash.Pools.Orchard.NoteTree.Codec
-import Zcash.Validation.Historical.HistoryExec
-import Zcash.Validation.Historical.NoteTreeOccurrences
-import Zcash.Validation.Historical.NoteTreeStaged
-import Zcash.Validation.Historical.NoteTreeValidationSpec
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Codec
+public import Zcash.Validation.Historical.HistoryExec
+public import Zcash.Validation.Historical.NoteTreeOccurrences
+public import Zcash.Validation.Historical.NoteTreeStaged
+public import Zcash.Validation.Historical.NoteTreeValidationSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.NoteTreeValidation
 

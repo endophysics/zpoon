@@ -1,5 +1,9 @@
-import Zcash.Validation.Seeded.Spec
-import Zcash.Pools.Transparent.Exec
+module
+
+public import Zcash.Validation.Seeded.Spec
+public import Zcash.Pools.Transparent.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Seeded
 

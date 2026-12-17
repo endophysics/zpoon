@@ -1,5 +1,9 @@
-import Zcash.Types
-import Zcash.Pools.Sprout
+module
+
+public import Zcash.Types
+public import Zcash.Pools.Sprout
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling
 

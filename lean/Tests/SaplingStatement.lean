@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.Statement.Proofs
+module
+
+public import Zcash.Pools.Sapling.Statement.Proofs
+
+@[expose] public section
 
 namespace Tests.SaplingStatement
 open Zcash.Types Zcash.Pools.Sapling.Statement

@@ -1,5 +1,9 @@
-import Zcash.Transaction.V5.LocalityProofs
-import Zcash.Transaction.V6.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.V5.LocalityProofs
+public import Zcash.Transaction.V6.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V6
 

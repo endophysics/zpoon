@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Encoding.Fields.Exec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Encoding.Fields.Exec
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

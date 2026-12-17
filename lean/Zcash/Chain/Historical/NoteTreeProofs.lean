@@ -1,7 +1,11 @@
-import Zcash.Chain.Historical.PoolCompositionProofs
-import Zcash.Chain.Historical.NoteTreeSpec
-import Zcash.Validation.Historical.NoteTreeOccurrenceProofs
-import Zcash.Validation.Historical.NoteTreeNativeSpec
+module
+
+public import Zcash.Chain.Historical.PoolCompositionProofs
+public import Zcash.Chain.Historical.NoteTreeSpec
+public import Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+public import Zcash.Validation.Historical.NoteTreeNativeSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

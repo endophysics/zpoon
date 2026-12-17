@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.NoteTreeActionProofs
+module
+
+public import Zcash.Chain.Historical.NoteTreeActionProofs
+
+public section
 
 namespace Downstream.NoteTrees
 

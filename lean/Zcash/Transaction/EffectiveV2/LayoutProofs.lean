@@ -1,4 +1,8 @@
-import Zcash.Transaction.EffectiveV2.Proofs
+module
+
+public import Zcash.Transaction.EffectiveV2.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.EffectiveV2
 

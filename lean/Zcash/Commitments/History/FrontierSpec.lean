@@ -1,4 +1,8 @@
-import Zcash.Commitments.History.NodeSpec
+module
+
+public import Zcash.Commitments.History.NodeSpec
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

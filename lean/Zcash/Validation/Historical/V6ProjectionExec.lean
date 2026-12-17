@@ -1,5 +1,9 @@
-import Zcash.Transaction.V6.Exec
-import Zcash.Validation.Historical.V6ProjectionSpec
+module
+
+public import Zcash.Transaction.V6.Exec
+public import Zcash.Validation.Historical.V6ProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6Projection
 

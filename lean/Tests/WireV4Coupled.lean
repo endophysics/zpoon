@@ -1,3 +1,6 @@
+module
+import all Zcash.Transaction.V4.Exec
+
 import Zcash.Pools.Sapling
 import Zcash.Transaction.V4.Exec
 

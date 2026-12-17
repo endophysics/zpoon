@@ -1,4 +1,8 @@
-import Zcash.Transaction.Historical
+module
+
+public import Zcash.Transaction.Historical
+
+@[expose] public section
 
 namespace Zcash.Upgrades.Historical
 

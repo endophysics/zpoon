@@ -1,7 +1,12 @@
-import Zcash.Transaction.Digest.V5.EffectsExec
-import Zcash.Transaction.Digest.V5.Fields
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
+module
+import all Zcash.Transaction.Digest.V5.EffectsExec
+
+public import Zcash.Transaction.Digest.V5.EffectsExec
+public import Zcash.Transaction.Digest.V5.Fields
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

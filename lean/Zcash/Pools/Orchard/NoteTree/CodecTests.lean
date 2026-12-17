@@ -1,4 +1,9 @@
-import Zcash.Pools.Orchard.NoteTree.Codec
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Codec
+meta import Zcash.Pools.Orchard.NoteTree.Codec
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.NoteTree.Codec.Tests
 

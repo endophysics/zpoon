@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.TreeRounds
-import Zcash.Pools.Orchard.NoteTree.Proofs
+module
+
+public import Zcash.Validation.Historical.TreeRounds
+public import Zcash.Pools.Orchard.NoteTree.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.TreeRoundBounds
 

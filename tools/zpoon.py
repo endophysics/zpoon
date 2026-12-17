@@ -17,6 +17,7 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
+import module_audits
 import native_semantics
 import offline_config
 import semantic_inventory
@@ -50,6 +51,7 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
 
 
 def current_model(plain: dict) -> tuple[dict, dict]:
+    module_audits.check(ROOT)
     modules, applications = selected_modules()
     lock = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())
     lean = lock["lean"]
@@ -135,7 +137,26 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         (consumer / "lakefile.toml").write_text(config)
         for source in (original / "lean-toolchain", *sorted(original.glob("*.lean"))):
             (consumer / source.name).write_bytes(source.read_bytes())
-        run_checked([LAKE, "build"], consumer)
+        targets = tomllib.loads(config)
+        run_checked([LAKE, "build", *targets["defaultTargets"],
+                     *(exe["name"] for exe in targets.get("lean_exe", []))], consumer)
+        # Ordinary external modules must not see an implementation helper,
+        # transport or any opt-in V7 declaration via the stable umbrella.
+        forbidden = ["Zcash.Types.Hash32.nibble", "Zcash.Runtime.Binary.maxFileBytes"]
+        if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
+            forbidden.append("Zcash.Transaction.V7.Envelope.Header")
+        probe = consumer / "Boundary.lean"
+        probe.write_text("module\nimport Zcash\n\n" + "".join(f"#check {name}\n" for name in forbidden))
+        check = subprocess.run([LAKE, "env", "lean", "--json", probe.name], cwd=consumer,
+                               text=True, stdout=subprocess.PIPE, check=False)
+        errors = [row["data"] for line in check.stdout.splitlines()
+                  if (row := json.loads(line)).get("severity") == "error"]
+        # The namespace of a hidden member is visible; absent namespaces
+        # instead fail at identifier resolution. Match the complete diagnostic.
+        expected = [f"Unknown constant `{forbidden[0]}`",
+                    *(f"Unknown identifier `{name}`" for name in forbidden[1:])]
+        if check.returncode != 1 or sorted(errors) != sorted(expected):
+            raise ValueError(f"external visibility boundary failed: {errors}")
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
     if scripted_controls:
         for test in CATALOG_TESTS:

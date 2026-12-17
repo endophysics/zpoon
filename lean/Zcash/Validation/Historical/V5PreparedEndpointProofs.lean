@@ -1,8 +1,12 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-import Zcash.Validation.Historical.V5PrefixProofs
-import Zcash.Validation.Historical.V5PreparedOriginProofs
-import Zcash.Validation.Historical.V5SignatureDigestProofs
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+public import Zcash.Validation.Historical.V5PrefixProofs
+public import Zcash.Validation.Historical.V5PreparedOriginProofs
+public import Zcash.Validation.Historical.V5SignatureDigestProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

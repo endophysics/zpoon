@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Script.VM.SigningExec
+module
+
+public import Zcash.Pools.Transparent.Script.VM.SigningExec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

@@ -1,5 +1,9 @@
-import Zcash.Transaction.Digest.V6.Staged
-import Zcash.Validation.Historical.V6SignatureDigestExec
+module
+
+public import Zcash.Transaction.Digest.V6.Staged
+public import Zcash.Validation.Historical.V6SignatureDigestExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest.Staged
 

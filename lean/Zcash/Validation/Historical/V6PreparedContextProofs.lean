@@ -1,9 +1,13 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Validation.Historical.StateInvariant
-import Zcash.Validation.Historical.V5PreparedContextProofs
-import Zcash.Validation.Historical.V5PreparedOriginProofs
-import Zcash.Validation.Historical.V6PrefixProofs
-import Zcash.Validation.Historical.V6PreparedContextExec
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Validation.Historical.StateInvariant
+public import Zcash.Validation.Historical.V5PreparedContextProofs
+public import Zcash.Validation.Historical.V5PreparedOriginProofs
+public import Zcash.Validation.Historical.V6PrefixProofs
+public import Zcash.Validation.Historical.V6PreparedContextExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V6SignatureDigest
 

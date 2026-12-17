@@ -1,5 +1,9 @@
+module
+
 import Zcash.Validation.Historical.HistoryStaged
 import Zcash.Runtime.SignatureDigest.Blake2b
+meta import Zcash.Validation.Historical.HistoryStaged
+meta import Zcash.Runtime.SignatureDigest.Blake2b
 
 namespace Tests.HistoryStagedRuntime
 

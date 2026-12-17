@@ -1,6 +1,10 @@
-import Zcash.Pools.Sapling.NoteTree.Spec
-import Zcash.Encoding.Fields.LittleEndian
-import Zcash.Encoding.Fields.Spec
+module
+
+public import Zcash.Pools.Sapling.NoteTree.Spec
+public import Zcash.Encoding.Fields.LittleEndian
+public import Zcash.Encoding.Fields.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.NoteTree
 

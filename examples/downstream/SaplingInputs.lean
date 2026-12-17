@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.SaplingAuthorizationProofs
+module
+
+public import Zcash.Validation.Historical.SaplingAuthorizationProofs
+
+public section
 
 namespace SaplingInputs
 

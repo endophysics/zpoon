@@ -1,6 +1,27 @@
+module
+
 import Tests.HistoricalDifficultyMutationFixtures
 import Tests.HistoricalDifficultyMutationWitnessAudit
 import Zcash.Header.Historical.Proofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.HistoricalDifficultyMutationFixtures
+import all Tests.HistoricalDifficultyMutationWitnessAudit
+import all Zcash.Accounting.Amount
+import all Zcash.Encoding.Fields.LittleEndian
+import all Zcash.Encoding.Fields.Spec
+import all Zcash.Header.Compact
+import all Zcash.Header.Historical
+import all Zcash.Header.Historical.Arithmetic
+import all Zcash.Header.Historical.ArithmeticProofs
+import all Zcash.Header.Historical.Context
+import all Zcash.Header.Historical.ContextProofs
+import all Zcash.Header.Historical.Exec
+import all Zcash.Header.Historical.Proofs
+import all Zcash.Header.Historical.Spec
+import all Zcash.Network.Historical
+import all Zcash.Types
+-- END generated private audit imports
 
 namespace Tests.HistoricalDifficultyWitnessAuditControls
 

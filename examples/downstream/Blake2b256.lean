@@ -1,8 +1,12 @@
-import Zcash.Primitives.Blake2b256.Proofs
-import Zcash.Transaction.Identity.V5.Proofs
-import Zcash.Transaction.Digest.V6.StagedProofs
-import Zcash.Validation.Historical.HistoryStagedProofs
-import Zcash.Validation.Historical.ConcreteBlakeProofs
+module
+
+public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Transaction.Identity.V5.Proofs
+public import Zcash.Transaction.Digest.V6.StagedProofs
+public import Zcash.Validation.Historical.HistoryStagedProofs
+public import Zcash.Validation.Historical.ConcreteBlakeProofs
+
+public section
 
 namespace Downstream.Blake2b256
 

@@ -1,6 +1,10 @@
-import Zcash.Block.Framing.Spec
-import Zcash.Block.V1.Spec
-import Zcash.Transaction.Legacy.Spec
+module
+
+public import Zcash.Block.Framing.Spec
+public import Zcash.Block.V1.Spec
+public import Zcash.Transaction.Legacy.Spec
+
+@[expose] public section
 
 namespace Zcash.Block.Legacy
 

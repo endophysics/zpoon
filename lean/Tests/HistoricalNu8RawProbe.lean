@@ -1,6 +1,11 @@
+module
+
 import Tests.HistoricalSourceDomain
 import Tests.NU8Source
 import Zcash.Runtime.Historical.MixedBlockProbe
+meta import Tests.HistoricalSourceDomain
+meta import Tests.NU8Source
+meta import Zcash.Runtime.Historical.MixedBlockProbe
 
 open Lean
 open Zcash.Validation.Historical

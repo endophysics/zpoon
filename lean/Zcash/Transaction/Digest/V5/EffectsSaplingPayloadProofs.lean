@@ -1,4 +1,9 @@
-import Zcash.Transaction.Digest.V5.EffectsOrchardProofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V5.EffectsOrchardProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

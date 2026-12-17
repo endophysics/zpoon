@@ -1,7 +1,28 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Tests.ScriptSigopsControls
 import Zcash.Chain.Historical.SigopsProofs
+meta import Tests.ScriptSigopsControls
+meta import Zcash.Chain.Historical.SigopsProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.HistoricalGenesisFixtures
+import all Tests.PrivateHistory
+import all Tests.ScriptSigopsControls
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.SigopsProofs
+import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Pools.Transparent.Script.Proofs
+import all Zcash.Transaction.EffectiveV2.LayoutProofs
+import all Zcash.Transaction.V3.LayoutProofs
+import all Zcash.Transaction.V4.LayoutProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.SigopsProofs
+import all Zcash.Validation.Historical.SigopsWireProofs
+-- END generated private audit imports
 
 namespace Tests.ScriptSigopsDependencies
 open Lean Elab Command Zcash.Validation.Historical Zcash.Primitives.Historical

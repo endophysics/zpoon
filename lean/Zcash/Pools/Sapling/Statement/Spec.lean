@@ -1,5 +1,9 @@
-import Zcash.Types
-import Zcash.Primitives.Blake2b256.Spec
+module
+
+public import Zcash.Types
+public import Zcash.Primitives.Blake2b256.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.Statement
 

@@ -1,4 +1,8 @@
-import Zcash.Header.Historical.Spec
+module
+
+public import Zcash.Header.Historical.Spec
+
+@[expose] public section
 
 namespace Tests.HistoricalDifficultyMutationFixtures
 

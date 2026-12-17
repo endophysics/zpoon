@@ -1,4 +1,8 @@
-import Zcash.Exec
+module
+
+public import Zcash.Exec
+
+public section
 
 namespace Consumer
 

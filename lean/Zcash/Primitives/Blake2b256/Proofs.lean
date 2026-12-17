@@ -1,7 +1,12 @@
-import Zcash.Primitives.Blake2b256.Exec
-import Zcash.Primitives.Blake2b256.Model
-import Zcash.Primitives.Blake2b256.Compression.Proofs
-import Zcash.Primitives.Blake2b256.Batch.Proofs
+module
+import all Init.Data.Nat.Fold
+
+public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Primitives.Blake2b256.Model
+public import Zcash.Primitives.Blake2b256.Compression.Proofs
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+
+@[expose] public section
 
 namespace Zcash.Primitives.Blake2b256
 

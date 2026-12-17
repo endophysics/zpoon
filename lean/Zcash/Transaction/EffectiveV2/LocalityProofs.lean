@@ -1,7 +1,11 @@
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Pools.Sprout.Wire.Proofs
-import Zcash.Transaction.EffectiveV2.Proofs
-import Zcash.Transaction.Transparent.Wire.LocalityProofs
+module
+
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Pools.Sprout.Wire.Proofs
+public import Zcash.Transaction.EffectiveV2.Proofs
+public import Zcash.Transaction.Transparent.Wire.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.EffectiveV2
 

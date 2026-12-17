@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Encoding.Words.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Encoding.Words.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV5
 

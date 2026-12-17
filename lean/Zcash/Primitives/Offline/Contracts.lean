@@ -1,4 +1,8 @@
-import Zcash.Primitives.Offline.Types
+module
+
+public import Zcash.Primitives.Offline.Types
+
+@[expose] public section
 
 namespace Zcash.Primitives.Offline
 

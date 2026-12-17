@@ -1,4 +1,7 @@
+module
+
 import Zcash.Pools.Sprout.Groth16Wire.Proofs
+meta import Zcash.Pools.Sprout.Groth16Wire.Proofs
 
 namespace Tests.WireGroth16Sprout
 

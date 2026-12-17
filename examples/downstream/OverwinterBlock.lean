@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+module
+
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+
+public section
 
 namespace Downstream.OverwinterBlock
 

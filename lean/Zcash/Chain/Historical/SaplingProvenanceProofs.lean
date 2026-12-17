@@ -1,6 +1,10 @@
-import Zcash.Chain.Historical.SaplingFixedProofs
-import Zcash.Chain.Historical.SaplingReadbackProofs
-import Zcash.Chain.Historical.SaplingBalanceProofs
+module
+
+public import Zcash.Chain.Historical.SaplingFixedProofs
+public import Zcash.Chain.Historical.SaplingReadbackProofs
+public import Zcash.Chain.Historical.SaplingBalanceProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

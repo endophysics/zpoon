@@ -1,3 +1,5 @@
+module
+
 import Zcash.Block.Supported.Identity.Batches
 import Zcash.Runtime.LegacyIdentity.Sha256
 
@@ -125,7 +127,7 @@ def run (backend : String) : IO Unit := do
 
 end Zcash.Runtime.LegacyIdentity
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   match args with
   | [backend] => Zcash.Runtime.LegacyIdentity.run backend; pure 0
   | _ => (← IO.getStderr).putStrLn "usage: historical_legacy_identity_probe SHA256_BATCH"; pure 2

@@ -1,9 +1,13 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Pools.Orchard.WireV5.Exec
-import Zcash.Pools.Sapling.WireV5.Exec
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.Transparent.Wire.Exec
-import Zcash.Transaction.V5.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Pools.Orchard.WireV5.Exec
+public import Zcash.Pools.Sapling.WireV5.Exec
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.Transparent.Wire.Exec
+public import Zcash.Transaction.V5.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V5
 

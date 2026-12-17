@@ -1,9 +1,16 @@
+module
+
 import Lean.Data.Json
 import Zcash.Header.Offline.Spec
 import Zcash.Network.Offline
 import Zcash.Upgrades.Offline
 import Zcash.Accounting.Offline
 import Zcash.Runtime.Offline.Configuration
+meta import Zcash.Header.Offline.Spec
+meta import Zcash.Network.Offline
+meta import Zcash.Upgrades.Offline
+meta import Zcash.Accounting.Offline
+meta import Zcash.Runtime.Offline.Configuration
 
 open Lean
 open Zcash.Header.Offline
@@ -154,7 +161,7 @@ private def evaluateRequest (body : String) : Except String Json := do
     if schema != 1 then throw "unsupported arithmetic probe schema"
     evaluateArithmeticRequest request command
 
-def main (arguments : List String) : IO UInt32 := do
+public def main (arguments : List String) : IO UInt32 := do
   let [path] := arguments | do
     IO.eprintln "usage: offline_context_probe REQUEST.json"
     return 2

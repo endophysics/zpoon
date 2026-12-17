@@ -1,6 +1,11 @@
+module
+
 import Zcash.Block.V1.LocalityProofs
 import Zcash.Block.V1.ValueProofs
 import Tests.WireV1BlockFixtures
+meta import Zcash.Block.V1.LocalityProofs
+meta import Zcash.Block.V1.ValueProofs
+meta import Tests.WireV1BlockFixtures
 
 namespace Tests.WireV1Block
 

@@ -1,5 +1,9 @@
-import Zcash.Runtime.Historical.History
-import Zcash.Chain.Historical.UtxoProvenanceProofs
+module
+
+public import Zcash.Runtime.Historical.History
+public import Zcash.Chain.Historical.UtxoProvenanceProofs
+
+public section
 
 namespace Zcash.Runtime.Historical.History
 

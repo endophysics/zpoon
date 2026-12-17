@@ -1,6 +1,11 @@
-import Zcash.Transaction.Digest.V5.EffectsSpec
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V5.EffectsSpec
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 
@@ -31,6 +36,7 @@ def sequenceMessage (inputs : List Zcash.Transaction.Transparent.Wire.InputView)
 private def appendOutput (bytes out : ByteArray) (output : Zcash.Transaction.Transparent.Wire.OutputView) : ByteArray :=
   appendVarBytes (appendI64 out output.value) (output.scriptPubKey.extract bytes)
 
+@[no_expose]
 def outputsMessage (bytes : ByteArray) (outputs : List Zcash.Transaction.Transparent.Wire.OutputView) : ByteArray :=
   outputs.foldl (appendOutput bytes) ByteArray.empty
 

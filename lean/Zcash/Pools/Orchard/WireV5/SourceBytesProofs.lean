@@ -1,5 +1,9 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Pools.Orchard.WireV5.Proofs
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Pools.Orchard.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.WireV5
 

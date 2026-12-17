@@ -1,5 +1,9 @@
-import Zcash.Header.Compact
-import Zcash.Primitives.Historical.Types
+module
+
+public import Zcash.Header.Compact
+public import Zcash.Primitives.Historical.Types
+
+@[expose] public section
 
 namespace Zcash.Primitives.Historical
 

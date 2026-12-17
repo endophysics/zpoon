@@ -1,5 +1,9 @@
+module
+
 import Zcash.Commitments.AuthorizationMerkle.BatchProofs
 import Zcash.Commitments.HistoryAuthorization.Proofs
+meta import Zcash.Commitments.AuthorizationMerkle.BatchProofs
+meta import Zcash.Commitments.HistoryAuthorization.Proofs
 
 namespace Tests.MixedAuthorizationTrees
 

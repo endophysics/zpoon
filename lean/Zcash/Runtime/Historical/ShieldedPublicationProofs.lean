@@ -1,5 +1,9 @@
-import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
-import Zcash.Runtime.Historical.History
+module
+
+public import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+public import Zcash.Runtime.Historical.History
+
+public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

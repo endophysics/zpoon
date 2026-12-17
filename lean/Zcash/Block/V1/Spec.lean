@@ -1,5 +1,9 @@
-import Zcash.Block.Framing.Spec
-import Zcash.Transaction.V1.Spec
+module
+
+public import Zcash.Block.Framing.Spec
+public import Zcash.Transaction.V1.Spec
+
+@[expose] public section
 
 namespace Zcash.Block.V1
 

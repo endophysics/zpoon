@@ -1,9 +1,13 @@
-import Zcash.Block.Supported.Exec
-import Zcash.Transaction.SignatureDigest.V5.Exec
-import Zcash.Validation.Historical.V5ComputedProjectionExec
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.V5PrefixExec
-import Zcash.Validation.Historical.V5SignatureDigestSpec
+module
+
+public import Zcash.Block.Supported.Exec
+public import Zcash.Transaction.SignatureDigest.V5.Exec
+public import Zcash.Validation.Historical.V5ComputedProjectionExec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.V5PrefixExec
+public import Zcash.Validation.Historical.V5SignatureDigestSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

@@ -1,5 +1,9 @@
-import Zcash.Header.Historical
-import Zcash.Header.Historical.Context
+module
+
+public import Zcash.Header.Historical
+public import Zcash.Header.Historical.Context
+
+@[expose] public section
 
 namespace Zcash.Header.Historical
 

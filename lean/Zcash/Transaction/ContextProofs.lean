@@ -1,8 +1,12 @@
-import Lean.Elab.Tactic.Omega
-import Lean.Elab.Tactic.Repeat
-import Lean.Elab.Tactic.Split
-import Init.Data.SInt.Lemmas
-import Zcash.Transaction.ContextExec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Lean.Elab.Tactic.Repeat
+public import Lean.Elab.Tactic.Split
+public import Init.Data.SInt.Lemmas
+public import Zcash.Transaction.ContextExec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Context
 

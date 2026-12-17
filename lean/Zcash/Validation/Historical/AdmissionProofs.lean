@@ -1,8 +1,12 @@
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.AdmissionSpec
-import Zcash.Header.Historical.Proofs
-import Zcash.Accounting.Historical.Proofs
-import Zcash.Validation.Historical.Proofs
+module
+
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.AdmissionSpec
+public import Zcash.Header.Historical.Proofs
+public import Zcash.Accounting.Historical.Proofs
+public import Zcash.Validation.Historical.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

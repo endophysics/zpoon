@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 namespace Zcash.Accounting.Seeded
 
 /-- Fixed subsidy schedule for the seeded configured-Regtest deployment;

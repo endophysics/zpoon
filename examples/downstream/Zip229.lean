@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.V6SignatureDigestProofs
-import Zcash.Validation.Historical.V6PreparedSigningStagedProofs
+module
+
+public import Zcash.Validation.Historical.V6SignatureDigestProofs
+public import Zcash.Validation.Historical.V6PreparedSigningStagedProofs
+
+public section
 
 namespace Downstream.Zip229
 

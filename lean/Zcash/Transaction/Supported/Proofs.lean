@@ -1,11 +1,15 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.Envelope.Proofs
-import Zcash.Transaction.Legacy.Proofs
-import Zcash.Transaction.Supported.Exec
-import Zcash.Transaction.V3.Proofs
-import Zcash.Transaction.V4.Proofs
-import Zcash.Transaction.V5.Proofs
-import Zcash.Transaction.V6.Proofs
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.Envelope.Proofs
+public import Zcash.Transaction.Legacy.Proofs
+public import Zcash.Transaction.Supported.Exec
+public import Zcash.Transaction.V3.Proofs
+public import Zcash.Transaction.V4.Proofs
+public import Zcash.Transaction.V5.Proofs
+public import Zcash.Transaction.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Supported
 

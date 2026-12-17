@@ -1,4 +1,8 @@
-import Zcash.Transaction.V5.Spec
+module
+
+public import Zcash.Transaction.V5.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5.Fields
 

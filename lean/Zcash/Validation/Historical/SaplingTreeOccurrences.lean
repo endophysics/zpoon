@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
+module
+
+public import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeOccurrences
 

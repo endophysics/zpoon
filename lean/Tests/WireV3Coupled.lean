@@ -1,3 +1,5 @@
+module
+
 import Zcash.Transaction.V3.Exec
 
 namespace Tests.WireV3Coupled

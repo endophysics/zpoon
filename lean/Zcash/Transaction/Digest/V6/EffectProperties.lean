@@ -1,5 +1,10 @@
-import Zcash.Transaction.Digest.V6.FieldsReconstruction
-import Zcash.Transaction.Identity.V6.Proofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V6.FieldsReconstruction
+public import Zcash.Transaction.Identity.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Fields
 

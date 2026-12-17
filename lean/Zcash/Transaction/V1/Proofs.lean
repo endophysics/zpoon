@@ -1,8 +1,12 @@
-import Init.Data.ByteArray.Lemmas
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.Transparent.Wire.Proofs
-import Zcash.Transaction.V1.Exec
-import Zcash.Transaction.VersionWord.Proofs
+module
+
+public import Init.Data.ByteArray.Lemmas
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.Transparent.Wire.Proofs
+public import Zcash.Transaction.V1.Exec
+public import Zcash.Transaction.VersionWord.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V1
 

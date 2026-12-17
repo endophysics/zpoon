@@ -1,7 +1,11 @@
-import Init.Data.ByteArray.Lemmas
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Fields.Proofs
+module
+
+public import Init.Data.ByteArray.Lemmas
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Fields.Proofs
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

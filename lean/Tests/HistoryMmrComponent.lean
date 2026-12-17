@@ -1,6 +1,11 @@
+module
+
 import Zcash.Commitments.History.CacheExec
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Validation.Historical.HistoryStaged
+meta import Zcash.Commitments.History.CacheExec
+meta import Zcash.Runtime.SignatureDigest.Blake2b
+meta import Zcash.Validation.Historical.HistoryStaged
 
 namespace Tests.HistoryMmrComponent
 
@@ -175,7 +180,7 @@ end Tests.HistoryMmrComponent
 open Tests.HistoryMmrComponent
 open Zcash.Commitments.History (Format)
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [backend] := args | throw (IO.userError "usage: historical_history_component BLAKE2B_BACKEND")
   let epochs : List (Format × UInt32) := [(.v1, 0xf5b9230b), (.v2, 0xc2d6d0b4), (.v3, 0x37a5165b)]
   let mut observations := #[]

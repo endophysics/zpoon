@@ -1,6 +1,34 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.SaplingTreeProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.SaplingTreeProofs
+import all Zcash.Chain.Historical.SaplingTreeSpec
+import all Zcash.Pools.Sapling.NoteTree.CodecProofs
+import all Zcash.Pools.Sapling.NoteTree.Compression
+import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Statement.Proofs
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+import all Zcash.Validation.Historical.SaplingTreePreparationProofs
+import all Zcash.Validation.Historical.SaplingTreeValidationProofs
+-- END generated private audit imports
 
 namespace Tests.SaplingTreeDependencies
 
@@ -9,7 +37,7 @@ open Zcash.Validation.Historical Zcash.Validation.Historical.MixedBlockValidatio
 open Zcash.Primitives.Historical
 open Zcash.Pools.Sapling.NoteTree
 
-private def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut pending := #[root]
   while !pending.isEmpty do

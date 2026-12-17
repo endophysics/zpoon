@@ -1,7 +1,11 @@
-import Zcash.Pools.Orchard.WireV5.Spec
-import Zcash.Pools.Sapling.WireV5.Spec
-import Zcash.Transaction.Envelope.Spec
-import Zcash.Transaction.Transparent.Wire.Spec
+module
+
+public import Zcash.Pools.Orchard.WireV5.Spec
+public import Zcash.Pools.Sapling.WireV5.Spec
+public import Zcash.Transaction.Envelope.Spec
+public import Zcash.Transaction.Transparent.Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V5
 

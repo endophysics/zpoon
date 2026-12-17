@@ -9,8 +9,11 @@ from pathlib import Path
 
 from historical_mutation import Edit, isolated_lean
 from historical_note_tree_reference import EMPTY_ROOT, observe_native, raw_node, small_cases
+from lean_artifacts import module_files
+from lean_header import read_header
 from observations import identity
 from qualification import require, run_process
+from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 
 EXEC = "Zcash/Pools/Orchard/NoteTree/Exec.lean"
 MUTATIONS = (
@@ -42,41 +45,66 @@ DROPPED_OUTPUTS = Edit(
 def prepare_overlay(root, sandbox, *paths):
     baseline_cache = root / "lean/.lake/build/lib/lean"
     overlay = sandbox / ".lake/build/lib/lean"
-    omitted = [Path(path).with_suffix(".olean") for path in paths]
-
-    def exclude(directory, names):
-        relative = Path(directory).relative_to(baseline_cache)
-        return {name for name in names
-                if any(relative == module.parent and name.startswith(module.name) for module in omitted)}
-
-    # Imports are read-only; the altered module and its output never share a file.
-    shutil.copytree(baseline_cache, overlay, copy_function=os.symlink, ignore=exclude)
+    overlay.mkdir(parents=True)
+    seed_overlay(baseline_cache, overlay, {Path(path).with_suffix(".olean") for path in paths})
     return overlay, {**os.environ, "LEAN_PATH": str(overlay)}
 
 
 def compile_module(sandbox, overlay, out, path, lean, launches, env, *, check=True):
     compiled = overlay / Path(path).with_suffix(".olean")
-    report, _, status = run_process(sandbox, out, "compile-" + compiled.stem,
+    compiled.parent.mkdir(parents=True, exist_ok=True)
+    # A rejected recovery proof elaborates the full private closure and renders
+    # large unsolved goals. A timeout is never a successful proof rejection.
+    report, _, status = run_process(sandbox, out, "compile-" + Path(path).with_suffix("").as_posix().replace("/", "-"),
                                     [str(lean), f"--root={sandbox}", "-o", str(compiled), str(sandbox / path)],
-                                    launches, timeout=10, env=env, check=check)
+                                    launches, timeout=10 if check else 60, env=env, check=check)
     return compiled, report, status
 
 
-def build_overlay(root, sandbox, out, edit, lean, launches, *rebuild):
-    overlay, env = prepare_overlay(root, sandbox, edit.path, *rebuild)
-    compiled, _, _ = compile_module(sandbox, overlay, out, edit.path, lean, launches, env)
-    for path in rebuild:
+def retain_overlay(sandbox, overlay, out, paths):
+    retained = out / "compiled"
+    for relative in paths:
+        olean = (overlay / relative).with_suffix(".olean")
+        files = module_files(olean) if read_header((sandbox / relative).read_text()).is_module else {".olean": olean}
+        for path in files.values():
+            require(not path.is_symlink() and path.is_file(), f"missing or symlinked compiled artifact: {path}")
+            target = retained / path.relative_to(overlay)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+
+
+def build_overlay(root, sandbox, out, edit, lean, launches, *rebuild, consumer=None):
+    selected = {Path(edit.path), *(Path(path) for path in rebuild)}
+    roots = selected | ({Path(consumer)} if consumer else set())
+    affected = mutation_closure(sandbox, selected, roots)
+    if consumer:
+        affected.discard(Path(consumer))
+    overlay, env = prepare_overlay(root, sandbox, *affected, *([consumer] if consumer else []))
+    for path in compilation_order(sandbox, affected):
         compile_module(sandbox, overlay, out, path, lean, launches, env)
+    retain_overlay(sandbox, overlay, out, affected)
+    compiled = (overlay / edit.path).with_suffix(".olean")
     retained = out / compiled.name
     shutil.copyfile(compiled, retained)
+    if read_header((sandbox / edit.path).read_text()).is_module:
+        for suffix, path in module_files(compiled).items():
+            if suffix != ".olean":
+                shutil.copyfile(path, out / path.name)
     return env, identity(retained)
 
 
 def store(out, binding, files, launches, outcome):
     record = out / "mutation.json"
     binding.update(executions=1, outcome=outcome, launches=launches)
+    compiled = Path(binding["mutantModule"]["path"])
+    companions = [identity(path) for suffix, path in module_files(compiled).items()
+                  if suffix != ".olean" and path.is_file()]
+    binding["mutantCompanions"] = companions
+    binding["compiledArtifacts"] = [identity(path) for path in sorted((out / "compiled").rglob("*"))
+                                    if path.is_file()]
     record.write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
-    return [identity(record), *files, binding["patch"], binding["mutantModule"],
+    return [identity(record), *files, binding["patch"], binding["mutantModule"], *companions,
+            *binding["compiledArtifacts"],
             *(entry[key] for entry in launches for key in ("stdout", "stderr"))]
 
 
@@ -89,7 +117,8 @@ def check_opaque_meaning(root, out, lean, compiler):
     run_process(package, out, "original-consumer", [str(lean), str(source)], launches, timeout=10, env=baseline)
     binding = {"id": out.name, "compiler": compiler, "consumer": identity(source)}
     with isolated_lean(root, out, (OPAQUE_MEANING,), binding) as sandbox:
-        env, binding["mutantModule"] = build_overlay(root, sandbox, out, OPAQUE_MEANING, lean, launches)
+        env, binding["mutantModule"] = build_overlay(root, sandbox, out, OPAQUE_MEANING, lean, launches,
+                                                     consumer=PROOF_CONSUMER)
         report, _, status = run_process(sandbox, out, "mutant-consumer", [str(lean), str(sandbox / PROOF_CONSUMER)],
                                        launches, timeout=10, env=env, check=False)
         require(status == 1 and
@@ -114,7 +143,8 @@ def check_coupled_empty(root, out, worker, executable, lean, compiler):
     binding = {"id": out.name, "compiler": compiler, "input": identity(query), "expected": identity(expected)}
     with isolated_lean(root, out, (COUPLED_EMPTY,), binding) as sandbox:
         env, binding["mutantModule"] = build_overlay(root, sandbox, out, COUPLED_EMPTY, lean, launches,
-                                                    "Zcash/Validation/Historical/NoteTreeValidation.lean")
+                                                    "Zcash/Validation/Historical/NoteTreeValidation.lean",
+                                                    consumer="Tests/NoteTreeComponent.lean")
         report, _, _ = run_process(sandbox, out, "execute-mutant",
                                     [str(lean), "--run", str(sandbox / "Tests/NoteTreeComponent.lean"), str(executable)],
                                     launches, timeout=10, env=env, stdin=query)
@@ -137,10 +167,19 @@ def check_dropped_outputs(root, out, lean, compiler):
     binding = {"id": out.name, "compiler": compiler, "witness": identity(witness)}
     with isolated_lean(root, out, (DROPPED_OUTPUTS,), binding) as sandbox:
         consumer = "Zcash/Validation/Historical/NoteTreeReadbackProofs.lean"
-        overlay, env = prepare_overlay(root, sandbox, DROPPED_OUTPUTS.path, consumer)
-        compiled, _, _ = compile_module(sandbox, overlay, out, DROPPED_OUTPUTS.path, lean, launches, env)
+        affected = mutation_closure(sandbox, {Path(DROPPED_OUTPUTS.path)}, {Path(consumer)})
+        overlay, env = prepare_overlay(root, sandbox, *affected)
+        compiled_paths = affected - {Path(consumer)}
+        for path in compilation_order(sandbox, compiled_paths):
+            compile_module(sandbox, overlay, out, path, lean, launches, env)
+        retain_overlay(sandbox, overlay, out, compiled_paths)
+        compiled = (overlay / DROPPED_OUTPUTS.path).with_suffix(".olean")
         retained = out / compiled.name
         shutil.copyfile(compiled, retained)
+        if read_header((sandbox / DROPPED_OUTPUTS.path).read_text()).is_module:
+            for suffix, path in module_files(compiled).items():
+                if suffix != ".olean":
+                    shutil.copyfile(path, out / path.name)
         binding["mutantModule"] = identity(retained)
         _, report, status = compile_module(sandbox, overlay, out, consumer, lean, launches, env, check=False)
         require(status == 1 and "fromViews_order" in report and "Type mismatch" in report and
@@ -170,7 +209,8 @@ def run(root, output, worker, executable, expectation, *, lake=None):
         require(json.loads(baseline) == wanted, f"{name}: unchanged independent positive did not pass")
         binding = {"id": name, "compiler": compiler, "input": identity(query), "expected": identity(expected)}
         with isolated_lean(root, out, (edit,), binding) as sandbox:
-            env, binding["mutantModule"] = build_overlay(root, sandbox, out, edit, lean, launches)
+            env, binding["mutantModule"] = build_overlay(root, sandbox, out, edit, lean, launches,
+                                                         consumer="Tests/NoteTreeComponent.lean")
             transcript, _, _ = run_process(sandbox, out, "execute-mutant",
                                             [str(lean), "--run", str(sandbox / "Tests/NoteTreeComponent.lean")],
                                             launches, timeout=10, env=env, stdin=query)

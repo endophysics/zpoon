@@ -1,4 +1,8 @@
-import Zcash.Transaction.Digest.V5.Staged
+module
+
+public import Zcash.Transaction.Digest.V5.Staged
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Staged
 

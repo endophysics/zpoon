@@ -16,6 +16,7 @@ TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL_ROOT / "tools"))
 
 import integrity
+from lean_header import private_imports
 from observations import source_closure
 import zpoon
 
@@ -191,8 +192,8 @@ def kernel_reports(root: Path, target_rows: dict[str, dict[str, Any]]) -> dict[s
         check=True,
     )
     source = "\n".join([
-        "import Zcash.Meta.Nu7ReviewAudit",
-        *(f"import {module}" for module in modules),
+        "module", "", "import Zcash.Meta.Nu7ReviewAudit",
+        *private_imports(package, modules),
         "",
         *(f"#nu7_review_audit {name}" for name in names),
         "",

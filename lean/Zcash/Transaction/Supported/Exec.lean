@@ -1,12 +1,16 @@
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.EffectiveV2.Exec
-import Zcash.Transaction.Legacy.Exec
-import Zcash.Transaction.Supported.Spec
-import Zcash.Transaction.V1.Exec
-import Zcash.Transaction.V3.Exec
-import Zcash.Transaction.V4.Exec
-import Zcash.Transaction.V5.Exec
-import Zcash.Transaction.V6.Exec
+module
+
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.EffectiveV2.Exec
+public import Zcash.Transaction.Legacy.Exec
+public import Zcash.Transaction.Supported.Spec
+public import Zcash.Transaction.V1.Exec
+public import Zcash.Transaction.V3.Exec
+public import Zcash.Transaction.V4.Exec
+public import Zcash.Transaction.V5.Exec
+public import Zcash.Transaction.V6.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Supported
 

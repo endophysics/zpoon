@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V3.Context
-import Zcash.Validation.Historical.Spec
-import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+module
+
+public import Zcash.Transaction.SignatureDigest.V3.Context
+public import Zcash.Validation.Historical.Spec
+public import Zcash.Validation.Historical.SupportedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V3SignatureDigest
 

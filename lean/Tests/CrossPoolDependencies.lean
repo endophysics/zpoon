@@ -1,6 +1,21 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.PoolCompositionProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+-- END generated private audit imports
 
 namespace Tests.CrossPoolDependencies
 
@@ -12,7 +27,7 @@ open Zcash.Validation.Historical.UtxoProvenance
 /-- The selected consumers must actually use the checked local law and both
 original-byte and checked-installation bridges. These dependencies are on
 checked declarations rather than on source tokens or file names. -/
-private def direct : List (Name × List Name) := [
+private meta def direct : List (Name × List Name) := [
   (``SourcePreparedStep.ledgerDelta, [``PoolEffects.ordinary_cancel, ``SourcePreparedStep.installedBalances]),
   (``SourcePreparedStep.poolComposition, [``PoolEffects.prepared_composition,
     ``SourcePreparedStep.coinbaseAccounting, ``SourcePreparedStep.poolStateEffects, ``SourcePreparedStep.ledgerDelta]),
@@ -31,7 +46,7 @@ private def direct : List (Name × List Name) := [
     ``PoolLedger.SourceMixedPoolComposition.eventsAt, ``PoolEffects.SourcePreparedComposition.ordinaryAt,
     ``PoolEffects.SourceOrdinaryEffect.negative_fee])]
 
-private def closure (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def closure (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut pending := #[root]
   while !pending.isEmpty do

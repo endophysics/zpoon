@@ -1,9 +1,13 @@
-import Zcash.Validation.Historical.ActionAuthorizationExec
-import Zcash.Validation.Historical.ActionAuthorizationOwnership
-import Zcash.Validation.Historical.Contracts
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-import Zcash.Transaction.SignatureDigest.V6.Proofs
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationExec
+public import Zcash.Validation.Historical.ActionAuthorizationOwnership
+public import Zcash.Validation.Historical.Contracts
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+public import Zcash.Transaction.SignatureDigest.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ActionAuthorization
 

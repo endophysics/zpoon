@@ -1,3 +1,5 @@
+module
+
 import Zcash.Validation.Historical.MixedBlockProjectionExec
 import Zcash.Validation.Historical.SaplingTreeOccurrences
 import Zcash.Pools.Orchard.NoteTree.Exec
@@ -7,6 +9,15 @@ import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.Historical.SaplingTree
 import Zcash.Runtime.Historical.SaplingTreePureReplay
 import Zcash.Validation.Historical.SaplingTreeValidation
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Validation.Historical.SaplingTreeOccurrences
+meta import Zcash.Pools.Orchard.NoteTree.Exec
+meta import Zcash.Pools.Sapling.Statement.Spec
+meta import Zcash.Runtime.Historical.Frames
+meta import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Runtime.Historical.SaplingTree
+meta import Zcash.Runtime.Historical.SaplingTreePureReplay
+meta import Zcash.Validation.Historical.SaplingTreeValidation
 
 namespace Tests.SaplingTreeComponent
 
@@ -161,4 +172,4 @@ def main : List String → IO UInt32
 
 end Tests.SaplingTreeComponent
 
-def main : List String → IO UInt32 := Tests.SaplingTreeComponent.main
+public def main : List String → IO UInt32 := Tests.SaplingTreeComponent.main

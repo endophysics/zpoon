@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.SaplingProvenanceProofs
+module
+
+public import Zcash.Chain.Historical.SaplingProvenanceProofs
+
+public section
 
 namespace Downstream.SaplingProvenance
 

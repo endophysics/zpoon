@@ -1,12 +1,16 @@
-import Zcash.Commitments.AuthorizationMerkle.BatchProofs
-import Zcash.Commitments.TransactionMerkle.BatchProofs
-import Zcash.Primitives.Sha256.Batch.Proofs
-import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
-import Zcash.Transaction.Digest.V5.StagedProofs
-import Zcash.Transaction.Digest.V6.StagedProofs
-import Zcash.Transaction.Identity.V6.Proofs
-import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
-import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.BatchProofs
+public import Zcash.Commitments.TransactionMerkle.BatchProofs
+public import Zcash.Primitives.Sha256.Batch.Proofs
+public import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
+public import Zcash.Transaction.Digest.V5.StagedProofs
+public import Zcash.Transaction.Digest.V6.StagedProofs
+public import Zcash.Transaction.Identity.V6.Proofs
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
+public import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments.Staged
 

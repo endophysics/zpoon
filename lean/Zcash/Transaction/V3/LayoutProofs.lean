@@ -1,4 +1,8 @@
-import Zcash.Transaction.V3.Proofs
+module
+
+public import Zcash.Transaction.V3.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V3
 

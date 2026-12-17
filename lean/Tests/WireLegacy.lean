@@ -1,5 +1,9 @@
+module
+
 import Tests.WireLegacyFixtures
 import Zcash.Transaction.Legacy.Exec
+meta import Tests.WireLegacyFixtures
+meta import Zcash.Transaction.Legacy.Exec
 
 namespace Tests.WireLegacy
 

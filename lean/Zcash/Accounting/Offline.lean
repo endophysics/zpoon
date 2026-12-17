@@ -1,4 +1,8 @@
-import Zcash.Upgrades.Offline
+module
+
+public import Zcash.Upgrades.Offline
+
+@[expose] public section
 
 namespace Zcash.Accounting.Offline
 
@@ -32,7 +36,7 @@ def nsmReissuanceHeight : Nat := Zcash.Network.Offline.nsmReissuanceHeight
 def ln2Scaled : Nat := 6_931_680_000
 def blockSubsidyFractionDenominator : Nat := 10_000_000_000
 
-private def blossomActivationHeight : Nat := Zcash.Network.Offline.activationHeight .blossom
+def blossomActivationHeight : Nat := Zcash.Network.Offline.activationHeight .blossom
 
 /-- `Halving(height)` after Zebra's Blossom and ZIP-218 scaling. -/
 def halving (height : Nat) : Nat :=

@@ -1,6 +1,10 @@
-import Zcash.Transaction.SignatureDigest.V3.BatchProofs
-import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
-import Zcash.Transaction.SignatureDigest.V3.Noninterference
+module
+
+public import Zcash.Transaction.SignatureDigest.V3.BatchProofs
+public import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
+public import Zcash.Transaction.SignatureDigest.V3.Noninterference
+
+public section
 
 namespace Downstream.V3SignatureDigest
 

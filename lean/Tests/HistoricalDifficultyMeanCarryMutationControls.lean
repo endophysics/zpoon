@@ -1,5 +1,9 @@
-import Tests.HistoricalDifficultyMutationFixtures
-import Zcash.Header.Historical.Exec
+module
+
+public import Tests.HistoricalDifficultyMutationFixtures
+public import Zcash.Header.Historical.Exec
+
+@[expose] public section
 
 namespace Tests.HistoricalDifficultyMeanCarryMutationControls
 

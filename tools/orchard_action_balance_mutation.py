@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 
+from lean_artifacts import module_files
 from mixed_block_common_mode import _command_artifacts, _prepare_project
 from observations import identity
 from qualification import QualificationError, require, run_process
@@ -134,7 +135,7 @@ def _probe(source: str, mutation: Mutation) -> str:
     pattern = rf"^-- BEGIN {mutation.section}\n(.*?)^-- END {mutation.section}$"
     sections = re.findall(pattern, source, re.MULTILINE | re.DOTALL)
     require(len(sections) == 1, f"{mutation.id}: fixed separator section absent or ambiguous")
-    return (f"import {mutation.module}\n\nnamespace Tests.OrchardActionBalanceCorrections\n\n"
+    return (f"module\n\nimport {mutation.module}\nmeta import {mutation.module}\n\nnamespace Tests.OrchardActionBalanceCorrections\n\n"
             f"{sections[0]}\nend Tests.OrchardActionBalanceCorrections\n")
 
 
@@ -225,6 +226,10 @@ def _validate_mutations(families: dict, cases: list[dict]) -> Path:
                 steps[0]["command"] == module_command and (mutation.tier == KERNEL or
                 (steps[0]["exitCode"] == 0 and steps[1]["command"] == [compiler, "--json", fixed.name])),
                 f"{mutation.id}: wrong elaboration sequence")
+        required = {} if mutation.tier == KERNEL else module_files(output / "oleans" / mutation.path.with_suffix(".olean"))
+        require(row["compiled"] == {suffix: identity(path) for suffix, path in required.items()}
+                and all(not path.is_symlink() for path in required.values()),
+                f"{mutation.id}: wrong module artifacts")
         subject = mutant if mutation.tier == KERNEL else fixed
         require(row["observed"] == _observe(mutation, subject, steps[-1]), f"{mutation.id}: wrong diagnostic receipt")
     return baseline.parent
@@ -338,9 +343,11 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
             run_process(project, directory, "fixed-separator", [*argv, fixed.name], steps,
                         check=False, timeout=25, env=mutant_env)
         subject = fixed if interface_compiles else candidate
+        compiled = {suffix: identity(path) for suffix, path in module_files(overlay / olean).items()} if interface_compiles else {}
+        artifacts.extend(compiled.values())
         row = {"id": mutation.id, "expectation": mutation.expectation(), "observed": _observe(mutation, subject, steps[-1]),
                "fixedProbe": identity(fixed), "originalSource": identity(original), "mutantSource": identity(candidate),
-               "patch": identity(patch), "commands": steps, "executions": len(steps)}
+               "patch": identity(patch), "commands": steps, "executions": len(steps), "compiled": compiled}
         pending.append((directory, row))
         artifacts.extend((row["fixedProbe"], row["mutantSource"], row["patch"], *_command_artifacts(steps)))
     run_process(pristine, baseline, "fixed-postflight", positive, commands, timeout=30, env=env)

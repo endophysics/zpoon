@@ -1,13 +1,17 @@
-import Zcash.Runtime.Historical.Frames
-import Zcash.Runtime.Historical.History
-import Zcash.Runtime.Historical.NoteTree
-import Zcash.Runtime.Historical.SaplingTree
-import Zcash.Runtime.Historical.SaplingTreePureReplay
-import Zcash.Runtime.Historical.ScriptProbe
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Runtime.LegacyIdentity.Sha256
-import Zcash.Runtime.SignatureDigest.Blake2b
-import Zcash.Validation.Historical.MixedBlockValidationExec
+module
+
+public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.Historical.History
+public import Zcash.Runtime.Historical.NoteTree
+public import Zcash.Runtime.Historical.SaplingTree
+public import Zcash.Runtime.Historical.SaplingTreePureReplay
+public import Zcash.Runtime.Historical.ScriptProbe
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Runtime.SignatureDigest.Blake2b
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+
+public section
 
 namespace Zcash.Runtime.Historical.MixedBlockProbe
 

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Header.Historical.Proofs
 
 namespace Tests.HistoricalDifficultyCache

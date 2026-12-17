@@ -1,9 +1,13 @@
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Validation.Historical.BlockProjectionSpec
-import Zcash.Pools.Sprout.Wire.Spec
-import Zcash.Transaction.JoinSplitAuthorization.Spec
-import Zcash.Transaction.Transparent.Wire.Spec
-import Zcash.Transaction.VersionWord.Spec
+module
+
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Validation.Historical.BlockProjectionSpec
+public import Zcash.Pools.Sprout.Wire.Spec
+public import Zcash.Transaction.JoinSplitAuthorization.Spec
+public import Zcash.Transaction.Transparent.Wire.Spec
+public import Zcash.Transaction.VersionWord.Spec
+
+public section
 
 namespace Tests.WireSproutNative
 

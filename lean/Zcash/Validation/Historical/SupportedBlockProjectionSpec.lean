@@ -1,7 +1,11 @@
-import Zcash.Block.Supported.Spec
-import Zcash.Validation.Historical.BlockProjectionSpec
-import Zcash.Validation.Historical.SupportedProjectionSpec
-import Zcash.Transaction.Identity.PreV5.Spec
+module
+
+public import Zcash.Block.Supported.Spec
+public import Zcash.Validation.Historical.BlockProjectionSpec
+public import Zcash.Validation.Historical.SupportedProjectionSpec
+public import Zcash.Transaction.Identity.PreV5.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedBlockProjection
 

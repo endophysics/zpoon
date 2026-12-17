@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.ScriptStagedProofs
-import Zcash.Pools.Transparent.Script.VM.Proofs
+module
+
+public import Zcash.Validation.Historical.ScriptStagedProofs
+public import Zcash.Pools.Transparent.Script.VM.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptExecution
 

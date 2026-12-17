@@ -1,5 +1,9 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Pools.Sprout.Wire.SourceBytesProofs
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Pools.Sprout.Wire.SourceBytesProofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Sprout.Wire
 

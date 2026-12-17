@@ -1,7 +1,11 @@
-import Init.Data.ByteArray.Lemmas
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.Exec
-import Zcash.Accounting.ArithmeticProofs
+module
+
+public import Init.Data.ByteArray.Lemmas
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Accounting.ArithmeticProofs
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 
@@ -1682,4 +1686,3 @@ theorem readI64_appendI64 (out : ByteArray) (value : Int) (bounded : I64InRange 
   exact (readI64_iff _ _ _).2 (appendI64_spec out value bounded)
 
 end Zcash.Encoding.Fields
-

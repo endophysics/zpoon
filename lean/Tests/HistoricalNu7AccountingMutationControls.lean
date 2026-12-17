@@ -1,4 +1,8 @@
-import Tests.HistoricalNu7AccountingMutationFixtures
+module
+
+public import Tests.HistoricalNu7AccountingMutationFixtures
+
+@[expose] public section
 
 namespace Tests.HistoricalNu7AccountingMutationControls
 

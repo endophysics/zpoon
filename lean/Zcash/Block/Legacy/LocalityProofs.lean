@@ -1,5 +1,9 @@
-import Zcash.Block.Legacy.Proofs
-import Zcash.Block.Framing.LocalityProofs
+module
+
+public import Zcash.Block.Legacy.Proofs
+public import Zcash.Block.Framing.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Block.Legacy
 

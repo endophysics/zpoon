@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.Exec
-import Zcash.Transaction.VersionWord.Spec
+module
+
+public import Zcash.Encoding.Fields.Exec
+public import Zcash.Transaction.VersionWord.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.VersionWord
 

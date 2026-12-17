@@ -1,4 +1,9 @@
-import Zcash.Network.NU8
+module
+
+public import Zcash.Network.NU8
+meta import Zcash.Network.NU8
+
+@[expose] public section
 
 namespace Tests.NU8Source
 

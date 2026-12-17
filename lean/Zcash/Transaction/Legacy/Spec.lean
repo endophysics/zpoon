@@ -1,5 +1,9 @@
-import Zcash.Transaction.EffectiveV2.Spec
-import Zcash.Transaction.V1.Spec
+module
+
+public import Zcash.Transaction.EffectiveV2.Spec
+public import Zcash.Transaction.V1.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Legacy
 

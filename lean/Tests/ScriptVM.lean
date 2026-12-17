@@ -1,5 +1,9 @@
+module
+
 import Zcash.Runtime.Historical.ScriptTrace
 import Zcash.Transaction.Supported.Exec
+meta import Zcash.Runtime.Historical.ScriptTrace
+meta import Zcash.Transaction.Supported.Exec
 
 open Lean Zcash.Pools.Transparent.Script Zcash.Runtime.Historical Zcash.Validation.Historical
 open Zcash.Upgrades.Historical
@@ -103,7 +107,7 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
     return Json.mkObj [("original", response), ("replay", ← challenge plan events)]
   return response
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected historical-canopy-reference")
   let backend ← ScriptBackend.Backend.create path
   try

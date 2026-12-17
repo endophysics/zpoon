@@ -1,12 +1,17 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Pools.Transparent.Exec
+module
+import all Zcash.Pools.Transparent.Exec
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Pools.Transparent.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent
 
 open Zcash.Types
 open Zcash.Accounting.Seeded (RegtestSubsidy)
 
-private def maturity100 : MaturityPolicy :=
+def maturity100 : MaturityPolicy :=
   { coinbaseMaturity := fun _ => 100 }
 
 /-- The executable fixed subsidy is the declared configured-regtest schedule. -/
@@ -21,10 +26,10 @@ theorem blockSubsidy_configured_regtest_boundaries :
         blockSubsidy 287 = 312500000 := by
   decide
 
-private def singleCoinbaseOutputPoint : OutPoint :=
+def singleCoinbaseOutputPoint : OutPoint :=
   { hash := 1, index := 0 }
 
-private def singleCoinbaseTransaction : Transaction :=
+def singleCoinbaseTransaction : Transaction :=
   { id := 1, raw := ByteArray.empty, version := 4, branch := 0,
     lockTime := 0, expiry := 1,
     sproutCount := 0, saplingSpendCount := 0, saplingOutputCount := 0,
@@ -36,7 +41,7 @@ private def singleCoinbaseTransaction : Transaction :=
     }],
     outputs := [{ value := 0, script := ByteArray.empty }] }
 
-private def singleCoinbasePreparation : PreparationInput :=
+def singleCoinbasePreparation : PreparationInput :=
   { snapshot := {
       identity := { network := 2, blockHash := 0, height := 0, commitment := 0, generation := 0 },
       entries := [{ point := singleCoinbaseOutputPoint, value := none }]
@@ -58,9 +63,9 @@ theorem prepareState_single_coinbase_witness :
     } := by
   rfl
 
-private def fiveZatOutput : Output := { value := 5, script := ByteArray.empty }
+def fiveZatOutput : Output := { value := 5, script := ByteArray.empty }
 
-private def transparentSpendTransaction (id : Hash32) (point : OutPoint) : Transaction :=
+def transparentSpendTransaction (id : Hash32) (point : OutPoint) : Transaction :=
   { id := id, raw := ByteArray.empty, version := 4, branch := 0,
     lockTime := 0, expiry := 0,
     sproutCount := 0, saplingSpendCount := 0, saplingOutputCount := 0,
@@ -69,7 +74,7 @@ private def transparentSpendTransaction (id : Hash32) (point : OutPoint) : Trans
     inputs := [{ point := point, script := ByteArray.empty, sequence := 0xffffffff, coinbaseHeight := none }],
     outputs := [fiveZatOutput] }
 
-private def orderedSpendPreparation : PreparationInput :=
+def orderedSpendPreparation : PreparationInput :=
   let parentPoint : OutPoint := { hash := 9, index := 0 }
   let firstCreated : OutPoint := { hash := 10, index := 0 }
   let secondCreated : OutPoint := { hash := 11, index := 0 }

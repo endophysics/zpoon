@@ -1,6 +1,10 @@
-import Zcash.Accounting.Arithmetic
-import Zcash.Transaction.ContextExec
-import Zcash.Accounting.Spec
+module
+
+public import Zcash.Accounting.Arithmetic
+public import Zcash.Transaction.ContextExec
+public import Zcash.Accounting.Spec
+
+@[expose] public section
 
 namespace Zcash.Accounting
 

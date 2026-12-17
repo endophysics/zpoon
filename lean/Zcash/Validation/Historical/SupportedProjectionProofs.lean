@@ -1,8 +1,12 @@
-import Zcash.Pools.Sprout.Wire.Proofs
-import Zcash.Pools.Sprout.Groth16Wire.Proofs
-import Zcash.Transaction.Supported.Proofs
-import Zcash.Validation.Historical.SupportedProjectionExec
-import Zcash.Validation.Historical.LegacyProjectionProofs
+module
+
+public import Zcash.Pools.Sprout.Wire.Proofs
+public import Zcash.Pools.Sprout.Groth16Wire.Proofs
+public import Zcash.Transaction.Supported.Proofs
+public import Zcash.Validation.Historical.SupportedProjectionExec
+public import Zcash.Validation.Historical.LegacyProjectionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedProjection
 

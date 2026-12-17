@@ -1,7 +1,13 @@
+module
+
 import Tests.HistoricalLegacyDifficulty
 import Zcash.Validation.Historical.Exec
 import Zcash.Accounting.Historical.Spec
 import Zcash.Validation.Historical.V4SignatureDigestExec
+meta import Tests.HistoricalLegacyDifficulty
+meta import Zcash.Validation.Historical.Exec
+meta import Zcash.Accounting.Historical.Spec
+meta import Zcash.Validation.Historical.V4SignatureDigestExec
 
 namespace Tests.HistoricalPolicy
 

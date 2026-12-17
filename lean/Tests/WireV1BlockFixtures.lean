@@ -1,4 +1,8 @@
-import Zcash.Encoding.Fields.CompositionSpec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+
+@[expose] public section
 
 namespace Tests.WireV1BlockFixtures
 

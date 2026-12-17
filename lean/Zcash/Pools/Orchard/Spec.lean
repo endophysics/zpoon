@@ -1,4 +1,8 @@
-import Zcash.Pools.Actions
+module
+
+public import Zcash.Pools.Actions
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard
 

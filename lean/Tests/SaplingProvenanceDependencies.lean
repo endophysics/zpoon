@@ -1,6 +1,65 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.SaplingProvenanceProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.ActionCompositionProofs
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.SaplingBalanceProofs
+import all Zcash.Chain.Historical.SaplingCompositionProofs
+import all Zcash.Chain.Historical.SaplingFixedProofs
+import all Zcash.Chain.Historical.SaplingHistoryProofs
+import all Zcash.Chain.Historical.SaplingHistorySpec
+import all Zcash.Chain.Historical.SaplingProvenanceProofs
+import all Zcash.Chain.Historical.SaplingReadbackProofs
+import all Zcash.Chain.Historical.SaplingTreeProofs
+import all Zcash.Chain.Historical.SaplingTreeSpec
+import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Pools.Sapling.NoteTree.CodecProofs
+import all Zcash.Pools.Sapling.NoteTree.Compression
+import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Statement.Balance
+import all Zcash.Pools.Sapling.Statement.Proofs
+import all Zcash.Primitives.Blake2b256.Compression.Constants
+import all Zcash.Primitives.Blake2b256.Compression.Exec
+import all Zcash.Primitives.Blake2b256.Compression.Proofs
+import all Zcash.Primitives.Blake2b256.Compression.Spec
+import all Zcash.Primitives.Blake2b256.Exec
+import all Zcash.Primitives.Blake2b256.Model
+import all Zcash.Primitives.Blake2b256.Proofs
+import all Zcash.Validation.Historical.ActionAuthorizationExec
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.ConcreteBlakeProofs
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.SaplingAuthorizationProofs
+import all Zcash.Validation.Historical.SaplingBalanceProofs
+import all Zcash.Validation.Historical.SaplingBalanceSpec
+import all Zcash.Validation.Historical.SaplingConstructionProofs
+import all Zcash.Validation.Historical.SaplingOwnership
+import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+import all Zcash.Validation.Historical.SaplingTreePreparationProofs
+import all Zcash.Validation.Historical.SaplingTreeValidationProofs
+import all Zcash.Validation.Historical.ShieldedEvents
+import all Zcash.Validation.Historical.ShieldedInventory
+import all Zcash.Validation.Historical.V5PreparedContextProofs
+-- END generated private audit imports
 
 namespace Tests.SaplingProvenanceDependencies
 
@@ -10,7 +69,7 @@ open Zcash.Chain.Historical SaplingHistory UtxoProvenance
 open Zcash.Pools.Sapling.NoteTree (Pedersen)
 open SaplingTreeValidation (TreeRepresents InitialRootAgreement)
 
-private def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut pending := #[root]
   while !pending.isEmpty do
@@ -37,13 +96,15 @@ private def appendOracle : Prop := ∀ primitives raw before block prepared rece
 /-- Check the interpreter *argument*, not just occurrence of a constant name.
 The constructor telescope has been opened, so a different free variable of
 exactly the same type (or a step-local function) cannot pass this check. -/
-private def fixed (domains : Array Expr) (conclusion : Expr) (target : Name) (argument : Nat) : Bool := Id.run do
+private meta def fixed (domains : Array Expr) (conclusion : Expr) (target : Name) (argument : Nat) : Bool := Id.run do
   let p := conclusion.getAppArgs[2]!
   for domain in domains do
     if let some use := domain.find? (fun e => e.isAppOf target && e.getAppNumArgs > argument) then
       return use.getAppArgs[argument]! == p
   return false
 
+-- Traverse the full private proof closure, including all generated auxiliaries.
+set_option maxHeartbeats 1000000 in
 run_cmd do
   let env ← getEnv
   let forbidden := [``HistoricalPrimitives.saplingAppend, ``HistoricalPrimitives.orchardAppend,

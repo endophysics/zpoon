@@ -1,5 +1,10 @@
-import Lean.Data.Json
-import Zcash.Validation.Historical.Exec
+module
+import all Lean.Data.Json.Basic
+
+public import Lean.Data.Json
+public import Zcash.Validation.Historical.Exec
+
+public section
 
 namespace Zcash.Runtime.Historical.Protocol
 

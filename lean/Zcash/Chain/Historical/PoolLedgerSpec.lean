@@ -1,7 +1,11 @@
-import Zcash.Chain.Historical.Spec
-import Zcash.Validation.Historical.PoolEffectsSpec
-import Zcash.Validation.Historical.PoolStateEffectsSpec
-import Zcash.Validation.Historical.MixedBlockValidationSpec
+module
+
+public import Zcash.Chain.Historical.Spec
+public import Zcash.Validation.Historical.PoolEffectsSpec
+public import Zcash.Validation.Historical.PoolStateEffectsSpec
+public import Zcash.Validation.Historical.MixedBlockValidationSpec
+
+@[expose] public section
 
 namespace Zcash.Chain.Historical.PoolLedger
 

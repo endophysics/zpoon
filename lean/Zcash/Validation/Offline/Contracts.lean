@@ -1,4 +1,8 @@
-import Zcash.Primitives.Offline.Contracts
+module
+
+public import Zcash.Primitives.Offline.Contracts
+
+@[expose] public section
 
 namespace Zcash.Validation.Offline
 

@@ -1,4 +1,8 @@
-import Zcash.Primitives.Sha256.Spec
+module
+
+public import Zcash.Primitives.Sha256.Spec
+
+@[expose] public section
 
 namespace Zcash.Primitives.Sha256.Batch
 

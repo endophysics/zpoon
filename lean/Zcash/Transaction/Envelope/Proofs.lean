@@ -1,7 +1,11 @@
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Transaction.Envelope.Exec
-import Zcash.Transaction.VersionWord.Proofs
+module
+
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Transaction.Envelope.Exec
+public import Zcash.Transaction.VersionWord.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Envelope
 

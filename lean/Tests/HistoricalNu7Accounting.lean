@@ -1,3 +1,5 @@
+module
+
 import Zcash.Accounting.Historical.Nsm
 
 namespace Tests.HistoricalNu7Accounting

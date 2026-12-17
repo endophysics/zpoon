@@ -1,5 +1,9 @@
-import Zcash.Pools.Transparent.Offline.Exec
-import Zcash.Pools.Transparent.Proofs
+module
+
+public import Zcash.Pools.Transparent.Offline.Exec
+public import Zcash.Pools.Transparent.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Offline
 

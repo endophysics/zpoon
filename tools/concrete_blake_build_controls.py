@@ -3,6 +3,7 @@
 These are stale-artifact experiments, not claims about compiled mutants. The
 positive build is never edited; no archived executable is run by a reader.
 """
+from copy import deepcopy
 from pathlib import Path
 import shutil
 import tempfile
@@ -20,7 +21,8 @@ EDITS = {
                            'if concrete then History.concreteExchange else backend.exchange', 'backend.exchange'),
 }
 CASES = (*EDITS, 'foreign-mixed_probe', 'foreign-nu8_probe', 'omit-build', 'omit-integrity', 'replace-build',
-         'replace-integrity', 'stale-closure', 'foreign-audit-module', 'foreign-export', 'foreign-import-path')
+         'replace-integrity', 'stale-closure', 'foreign-audit-module', 'foreign-interpreter', 'foreign-linked',
+         'foreign-toolchain', 'foreign-export', 'foreign-import-path')
 
 
 def exercise(root, output, deps, contract, record, export):
@@ -71,11 +73,16 @@ def exercise(root, output, deps, contract, record, export):
            lambda: require_pair(record, dict(export, buildSha256=canonical_hash(export))))
     reject('stale-closure', 'stale build source closure',
            lambda: build._prerequisite(record, export, dict(deps, sourceSha256=canonical_hash(staged)), contract))
-    artifacts = dict(record['artifacts'])
-    audit = str(build.LIB / 'Tests/ConcreteBlakeRuntime.olean')
-    artifacts[audit] = artifacts[str(build.LIB / 'Tests/ConcreteBlakeDependencies.olean')]
-    reject('foreign-audit-module', 'foreign audit imports',
-           lambda: require_pair(record, dict(export, importsSha256=canonical_hash(artifacts))))
+    for case, role in (('foreign-audit-module', 'audit'), ('foreign-interpreter', 'interpreted'),
+                       ('foreign-linked', 'linked')):
+        artifacts = deepcopy(record['artifacts'])
+        entries = artifacts[role]
+        first, second = list(entries)[:2]
+        entries[first] = entries[second]
+        reject(case, 'foreign audit imports',
+               lambda: require_pair(record, dict(export, importsSha256=canonical_hash(artifacts))))
+    reject('foreign-toolchain', 'different build toolchain',
+           lambda: build._prerequisite(record, export, dict(deps, toolchains={}), contract))
     for name, reason, change in (
         ('foreign-export', 'stdout', dict(stdout=record['commands'][0]['stdout'])),
         ('foreign-import-path', 'env.LEAN_PATH',

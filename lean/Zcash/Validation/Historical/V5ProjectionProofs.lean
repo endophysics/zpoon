@@ -1,10 +1,14 @@
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.V5.Proofs
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Transaction.V5.ValueReadbackProofs
-import Zcash.Pools.Sapling.WireV5.ReaderProofs
-import Zcash.Validation.Historical.Spec
-import Zcash.Validation.Historical.V5ProjectionExec
+module
+
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.V5.Proofs
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Transaction.V5.ValueReadbackProofs
+public import Zcash.Pools.Sapling.WireV5.ReaderProofs
+public import Zcash.Validation.Historical.Spec
+public import Zcash.Validation.Historical.V5ProjectionExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5Projection
 open Zcash.Encoding.Fields (Cursor Span BytesSpec CompactSize64Spec littleEndianValue)

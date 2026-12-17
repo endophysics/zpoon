@@ -1,5 +1,8 @@
+module
+
 import Lean.Data.Json
 import Zcash.Transaction.Supported.Exec
+meta import Zcash.Transaction.Supported.Exec
 
 namespace Tests.WireEnvelopeDispatch
 
@@ -41,4 +44,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.WireEnvelopeDispatch
 
-def main := Tests.WireEnvelopeDispatch.run
+public def main := Tests.WireEnvelopeDispatch.run

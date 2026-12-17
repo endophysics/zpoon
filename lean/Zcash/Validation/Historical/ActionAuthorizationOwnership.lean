@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.ActionAuthorizationSpec
-import Zcash.Validation.Historical.V5PreparedContextProofs
-import Zcash.Chain.Historical.PoolCompositionProofs
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationSpec
+public import Zcash.Validation.Historical.V5PreparedContextProofs
+public import Zcash.Chain.Historical.PoolCompositionProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ActionAuthorization
 

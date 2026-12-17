@@ -1,4 +1,9 @@
-import Tests.HistoricalFundingPhaseFixtures
+module
+import all Tests.HistoricalFundingPhaseFixtures
+
+public import Tests.HistoricalFundingPhaseFixtures
+
+@[expose] public section
 
 namespace Tests.HistoricalFundingQueryPhase
 

@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Tests.HistoricalLegacyDifficulty
-import Zcash.Validation.Historical.Exec
+module
+
+public import Lean.Data.Json
+public import Tests.HistoricalLegacyDifficulty
+public import Zcash.Validation.Historical.Exec
+
+public section
 
 namespace Tests.HistoricalNullifierCases
 

@@ -1,11 +1,14 @@
+module
+
 import Lean
 import Zcash.Pools.Sapling.NoteTree.Compression
+meta import Zcash.Pools.Sapling.NoteTree.Compression
 
 open Lean (Json toJson)
 open Zcash.Pools.Sapling.NoteTree
 
 /-- Fixed literal inputs; the independent expectation is not derived from this witness. -/
-def main : IO Unit := do
+public def main : IO Unit := do
   let left : Node := ⟨2, by decide⟩
   let right : Node := ⟨3, by decide⟩
   let level : Level := ⟨1, by decide⟩

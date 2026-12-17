@@ -1,7 +1,13 @@
+module
+import all Init.Data.String.Defs
+
 import Lean
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.SaplingBalanceSpec
 import Zcash.Block.Supported.Exec
+meta import Zcash.Validation.Historical.SaplingAuthorizationExec
+meta import Zcash.Validation.Historical.SaplingBalanceSpec
+meta import Zcash.Block.Supported.Exec
 
 namespace Tests.SaplingBoundary
 open Lean Zcash.Types Zcash.Pools.Sapling.Statement
@@ -197,4 +203,4 @@ private def mainCore : IO Unit := do
 
 end Tests.SaplingBoundary
 
-def main : IO Unit := Tests.SaplingBoundary.mainCore
+public def main : IO Unit := Tests.SaplingBoundary.mainCore

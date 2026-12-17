@@ -1,5 +1,10 @@
-import Zcash.Validation.Historical.IronwoodRecoveryOwnership
-import Zcash.Validation.Historical.IronwoodRecoveryProofs
+module
+import all Zcash.Validation.Historical.MixedBlockValidationExec
+
+public import Zcash.Validation.Historical.IronwoodRecoveryOwnership
+public import Zcash.Validation.Historical.IronwoodRecoveryProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.IronwoodRecovery
 

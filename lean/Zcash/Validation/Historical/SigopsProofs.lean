@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.SigopsExec
-import Zcash.Validation.Historical.SigopsWireProofs
-import Zcash.Validation.Historical.MixedBlockValidationProofs
-import Zcash.Pools.Transparent.Script.Proofs
+module
+
+public import Zcash.Validation.Historical.SigopsExec
+public import Zcash.Validation.Historical.SigopsWireProofs
+public import Zcash.Validation.Historical.MixedBlockValidationProofs
+public import Zcash.Pools.Transparent.Script.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

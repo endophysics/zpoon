@@ -1,10 +1,14 @@
-import Zcash.Transaction.Transparent.Wire.Proofs
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Transaction.EffectiveV2.LayoutProofs
-import Zcash.Transaction.V3.LayoutProofs
-import Zcash.Transaction.V4.LayoutProofs
-import Zcash.Transaction.V6.Proofs
-import Zcash.Block.Supported.Proofs
+module
+
+public import Zcash.Transaction.Transparent.Wire.Proofs
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Transaction.EffectiveV2.LayoutProofs
+public import Zcash.Transaction.V3.LayoutProofs
+public import Zcash.Transaction.V4.LayoutProofs
+public import Zcash.Transaction.V6.Proofs
+public import Zcash.Block.Supported.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.NoteTree.Exec
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Exec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.TreeRounds
 

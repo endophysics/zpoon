@@ -1,4 +1,8 @@
-import Zcash.Accounting.Historical.Nsm
+module
+
+public import Zcash.Accounting.Historical.Nsm
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

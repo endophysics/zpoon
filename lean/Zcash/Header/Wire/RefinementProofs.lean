@@ -1,8 +1,12 @@
-import Init.Data.ByteArray.Lemmas
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Header.Wire.Exec
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Init.Data.ByteArray.Lemmas
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Header.Wire.Exec
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Header.Wire
 

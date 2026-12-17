@@ -1,6 +1,10 @@
-import Zcash.Accounting.Arithmetic
-import Zcash.Encoding.Fields.LittleEndian
-import Zcash.Encoding.Fields.Spec
+module
+
+public import Zcash.Accounting.Arithmetic
+public import Zcash.Encoding.Fields.LittleEndian
+public import Zcash.Encoding.Fields.Spec
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

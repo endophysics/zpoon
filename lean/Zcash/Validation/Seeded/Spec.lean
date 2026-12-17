@@ -1,6 +1,10 @@
-import Zcash.Pools.Transparent.Spec
-import Zcash.Upgrades.Seeded
-import Zcash.Primitives.Transparent
+module
+
+public import Zcash.Pools.Transparent.Spec
+public import Zcash.Upgrades.Seeded
+public import Zcash.Primitives.Transparent
+
+@[expose] public section
 
 namespace Zcash.Validation.Seeded
 
@@ -79,6 +83,7 @@ declaration-order `Change`. The prefix width preserves the available payload
 space for commit and undo. Integers are little endian; `Int` is its low
 64 two's-complement bits; scripts carry a u32 length.
 -/
+@[no_expose]
 def stateCommitmentPreimage (binding : Binding) (changes : List Change) : ByteArray :=
   changes.foldl appendChange (appendUInt32LE (appendBinding stateCommitmentDomain binding)
     (UInt32.ofNat changes.length))
@@ -110,6 +115,7 @@ private def scriptCoordinatesAux : List SpendContext → List (UInt32 × Nat) �
         (appendContextCoordinatesRev context.txIndex context.previousOutputs.length acc)
 
 /-- The transaction/input ordering induced by state preparation, independent of job construction. -/
+@[no_expose]
 def scriptCoordinates (contexts : List SpendContext) : List (UInt32 × Nat) :=
   scriptCoordinatesAux contexts []
 

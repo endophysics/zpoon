@@ -8,6 +8,7 @@ from pathlib import Path
 
 from historical_mutation import Edit, InvalidMutation, run_bounded, unchanged
 from historical_mutants import Operator, ProofRejection
+from lean_header import private_imports
 from observations import identity, sha256
 from qualification import require
 
@@ -20,7 +21,9 @@ CONTROLS = "Tests.HistoricalDifficultyMutationControls"
 MEDIAN_CONTROLS = "Tests.HistoricalDifficultyMedianMutationControls"
 CARRY_CONTROLS = "Tests.HistoricalDifficultyMeanCarryMutationControls"
 KERNEL = "Tests.HistoricalDifficultyMutationWitnessAudit"
-INDEPENDENCE_CONTROLS = "Tests.HistoricalDifficultyWitnessAuditControls"
+# The retained negative script is compiled outside the package root. Lean 4.35
+# assigns its two deliberately private counterexamples to the `_stdin` module.
+INDEPENDENCE_CONTROLS = "_private._stdin.0.Tests.HistoricalDifficultyWitnessAuditControls"
 INDEPENDENCE_CONTROL_SOURCE = "Tests/HistoricalDifficultyWitnessAuditControls.lean"
 INDEPENDENCE_REJECTIONS = (
     {"declaration": f"{INDEPENDENCE_CONTROLS}.median_source_routed_witness",
@@ -287,7 +290,7 @@ DIFFICULTY_OMISSIONS = {
             0x02270800,
             (EXEC,),
             (_EXEC_DIVISION,),
-            _rejection("the executable exact division-order anchor", CONTROLS, 46),
+            _rejection("the executable exact division-order anchor", CONTROLS, 50),
         ),
         _entry(
             "difficulty-source-final-division-order",
@@ -299,7 +302,7 @@ DIFFICULTY_OMISSIONS = {
             0x0222D600,
             (SOURCE,),
             (_SOURCE_DIVISION,),
-            _rejection("the independently constructed source retarget anchor", CONTROLS, 42),
+            _rejection("the independently constructed source retarget anchor", CONTROLS, 46),
         ),
         _entry(
             "difficulty-coupled-final-division-order",
@@ -323,7 +326,7 @@ DIFFICULTY_OMISSIONS = {
             0x0301CA34,
             (ARITHMETIC,),
             (_SOURCE_EVEN_MEDIAN,),
-            _rejection("the independently constructed upper median for a shortened even endpoint", MEDIAN_CONTROLS, 24),
+            _rejection("the independently constructed upper median for a shortened even endpoint", MEDIAN_CONTROLS, 28),
             even_lower=True,
             proof=MEDIAN_CONTROLS,
         ),
@@ -337,7 +340,7 @@ DIFFICULTY_OMISSIONS = {
             0x0301FC02,
             (HISTORICAL,),
             _EXEC_EVEN_MEDIAN,
-            _rejection("the executable upper median for a shortened even endpoint", MEDIAN_CONTROLS, 38),
+            _rejection("the executable upper median for a shortened even endpoint", MEDIAN_CONTROLS, 42),
             proof=MEDIAN_CONTROLS,
         ),
         _entry(
@@ -363,7 +366,7 @@ DIFFICULTY_OMISSIONS = {
             0x0303DA22,
             (EXEC,),
             (_EXEC_MEAN_CARRY,),
-            _rejection("the executable target mean preserves all remainder carry", CARRY_CONTROLS, 13),
+            _rejection("the executable target mean preserves all remainder carry", CARRY_CONTROLS, 17),
             proof=CARRY_CONTROLS,
         ),
         _entry(
@@ -407,7 +410,7 @@ def _source_witness(plan: WitnessPlan, bits: int, *, mutated: bool) -> str:
     case = plan.case
     older_median = 1_000 if mutated and plan.source_uses_even_lower_median else case.older_median
     quotient = 0 if mutated and plan.source_uses_even_lower_median else case.quotient
-    return f"""theorem source_difficulty_witness :
+    return f"""public theorem source_difficulty_witness :
     SourceDifficulty {case.consensus} {case.context} (some {bits:#x}) := by
   apply source_difficulty_from_components
     (older := {case.older}) (sample := {case.sample})
@@ -448,12 +451,12 @@ def compile_witnesses(lean: Path, directory: Path, operator: Operator, commands:
     case = plan.case
     script = directory / f"{_label(mutated)}.lean"
     with script.open("x", encoding="utf-8") as stream:
-        stream.write(f"import {KERNEL}\n")
-        stream.write("import Zcash.Header.Historical.Exec\n\n")
+        imports = private_imports(lean, [KERNEL, "Zcash.Header.Historical.Exec"])
+        stream.write(f"module\n\npublic import {KERNEL}\n" + "\n".join(imports) + "\n\n")
         stream.write(f"namespace {FIXTURES}\n\nopen Zcash.Header.Historical\n\n")
         stream.write(_source_witness(plan, source_bits, mutated=mutated))
         stream.write(
-            f"\ntheorem execution_target_witness :\n"
+            f"\npublic theorem execution_target_witness :\n"
             f"    expectedBitsAt {case.consensus} {case.parent_height} {case.headers} {case.candidate_time} = "
             f"some {execution_bits:#x} := by\n"
             "  decide +kernel\n\n"

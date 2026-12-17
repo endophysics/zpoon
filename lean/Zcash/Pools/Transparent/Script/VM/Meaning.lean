@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Script.VM.Types
+module
+
+public import Zcash.Pools.Transparent.Script.VM.Types
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

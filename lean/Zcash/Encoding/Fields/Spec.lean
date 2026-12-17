@@ -1,4 +1,8 @@
-import Zcash.Accounting.Amount
+module
+
+public import Zcash.Accounting.Amount
+
+@[expose] public section
 
 namespace Zcash.Encoding.Fields
 

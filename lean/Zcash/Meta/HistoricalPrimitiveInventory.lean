@@ -1,3 +1,5 @@
+module
+
 import Lean
 
 /-!
@@ -65,5 +67,5 @@ unsafe def main (_ : List String) : IO Unit := do
 
 end Zcash.Meta.HistoricalPrimitiveInventory
 
-unsafe def main (args : List String) : IO Unit :=
+public unsafe def main (args : List String) : IO Unit :=
   Zcash.Meta.HistoricalPrimitiveInventory.main args

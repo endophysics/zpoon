@@ -1,8 +1,12 @@
-import Zcash.Block.Supported.Exec
-import Zcash.Transaction.Identity.PreV5.Exec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Validation.Historical.V5ComputedProjectionExec
-import Zcash.Validation.Historical.V6ComputedProjectionExec
+module
+
+public import Zcash.Block.Supported.Exec
+public import Zcash.Transaction.Identity.PreV5.Exec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Validation.Historical.V5ComputedProjectionExec
+public import Zcash.Validation.Historical.V6ComputedProjectionExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 

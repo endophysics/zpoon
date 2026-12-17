@@ -1,5 +1,9 @@
+module
+
 import Tests.HistoricalLegacyDifficulty
 import Zcash.Header.Historical.Proofs
+meta import Tests.HistoricalLegacyDifficulty
+meta import Zcash.Header.Historical.Proofs
 
 namespace Tests.HistoricalNu7Difficulty
 

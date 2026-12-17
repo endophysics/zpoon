@@ -1,5 +1,9 @@
-import Zcash.Pools.Orchard.Recovery.Replay
-import Zcash.Pools.Orchard.Recovery.Proofs
+module
+
+public import Zcash.Pools.Orchard.Recovery.Replay
+public import Zcash.Pools.Orchard.Recovery.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Recovery
 

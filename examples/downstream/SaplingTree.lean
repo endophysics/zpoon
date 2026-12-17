@@ -1,4 +1,8 @@
-import Zcash.Chain.Historical.SaplingTreeProofs
+module
+
+public import Zcash.Chain.Historical.SaplingTreeProofs
+
+public section
 
 namespace Downstream.SaplingTree
 

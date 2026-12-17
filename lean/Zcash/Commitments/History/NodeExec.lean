@@ -1,5 +1,9 @@
-import Zcash.Commitments.History.NodeSpec
-import Zcash.Encoding.Words.Exec
+module
+
+public import Zcash.Commitments.History.NodeSpec
+public import Zcash.Encoding.Words.Exec
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 

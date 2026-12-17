@@ -1,7 +1,11 @@
-import Zcash.Block.Supported.Exec
-import Zcash.Commitments.History.CacheExec
-import Zcash.Validation.Historical.Exec
-import Zcash.Validation.Historical.HistorySpec
+module
+
+public import Zcash.Block.Supported.Exec
+public import Zcash.Commitments.History.CacheExec
+public import Zcash.Validation.Historical.Exec
+public import Zcash.Validation.Historical.HistorySpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.CheckedHistory
 
@@ -68,6 +72,7 @@ private def retainedHeaderMismatch (prepared : Prepared) : Bool :=
 retained V1 parent root during its history job. Preserve the existing
 rejection for that mismatch against a retained accepted parent, not for other
 native MMR refusals. A supplied root does not establish parent ancestry. -/
+@[no_expose]
 def readCompletion (prepared : Prepared) (receipts : List Receipt) : Except Error Completion :=
   if exactFailedPrefix prepared prepared.jobs receipts then
     if receipts.getLast?.any (fun receipt => receipt.job.kind == .historyAppend) &&

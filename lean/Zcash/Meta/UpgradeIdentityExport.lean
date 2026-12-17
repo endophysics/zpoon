@@ -1,5 +1,8 @@
+module
+
 import Lean
 import Zcash.Network.Public
+meta import Zcash.Network.Public
 
 /-!
 This exporter discovers the constructors in the compiled `Zcash.Network.Upgrade`
@@ -108,5 +111,5 @@ unsafe def main (_ : List String) : IO Unit := do
 
 end Zcash.Meta.UpgradeIdentityExport
 
-unsafe def main (arguments : List String) : IO Unit :=
+public unsafe def main (arguments : List String) : IO Unit :=
   Zcash.Meta.UpgradeIdentityExport.main arguments

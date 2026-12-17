@@ -1,8 +1,15 @@
+module
+
 import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 import Zcash.Transaction.Identity.V6.Exec
 import Zcash.Transaction.SignatureDigest.V6.Exec
-import Zcash.Transaction.Digest.V6.Properties
+import Zcash.Transaction.Digest.V6.Fields
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
+meta import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+meta import Zcash.Transaction.Identity.V6.Exec
+meta import Zcash.Transaction.SignatureDigest.V6.Exec
+meta import Zcash.Transaction.Digest.V6.Fields
+meta import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 
 namespace Tests.Zip229Mutations
 
@@ -139,59 +146,28 @@ private def contextAccepted (view : V6.View) (context : SignatureDigest.V6.Conte
   | .ok () => true
   | .error _ => false
 
+-- These readbacks must run even against a deliberately false implementation.
+-- Zip229ModeApplications proves their equality to the production projections.
+private def inputEffects (view : V6.View) :=
+  view.inputs.map fun input => (input.previousOutput, input.sequence)
+
+private def outputEffects (view : V6.View) :=
+  view.outputs.map (Transparent.Wire.OutputView.materialize view.bytes)
+
 /-- The directly executable fields of `RawModeAgreement.ordinal.selected`. -/
 private def transportedSelected (left right : V6.View)
     (leftContext rightContext : SignatureDigest.V6.Context)
     (leftIndex rightIndex : Nat) : Bool :=
-  decide ((SignatureDigest.V6.inputEffects left)[leftIndex]? =
-    (SignatureDigest.V6.inputEffects right)[rightIndex]?) &&
+  decide ((inputEffects left)[leftIndex]? =
+    (inputEffects right)[rightIndex]?) &&
     decide (leftContext.previousOutputs[leftIndex]? = rightContext.previousOutputs[rightIndex]?)
 
 /-- NONE and SINGLE retain both aggregate input effects and the complete
 resolved-output vector. -/
 private def sameNonAnyoneCanPayAggregates (left right : V6.View)
     (leftContext rightContext : SignatureDigest.V6.Context) : Bool :=
-  decide (SignatureDigest.V6.inputEffects left = SignatureDigest.V6.inputEffects right) &&
+  decide (inputEffects left = inputEffects right) &&
     decide (leftContext.previousOutputs = rightContext.previousOutputs)
-
-private theorem noneModeSourceApplication (hash : Zcash.Primitives.Blake2b256.Interpretation)
-    {lc ln rc rn : Cursor} {left right : V6.View}
-    {leftContext rightContext : SignatureDigest.V6.Context}
-    (leftWire : V6.ViewWireSpec lc left ln) (rightWire : V6.ViewWireSpec rc right rn)
-    (leftValid : SignatureDigest.V6.ContextValid left leftContext)
-    (rightValid : SignatureDigest.V6.ContextValid right rightContext)
-    (same : Digest.V6.Fields.OriginalHeaderShieldedEffectAgreement left right)
-    (agreement : SignatureDigest.V6.RawModeAgreement left right leftContext rightContext 1 1 0x02) :
-    SignatureDigest.V6.digest hash left leftContext =
-      SignatureDigest.V6.digest hash right rightContext :=
-  Digest.V6.Fields.signature_eq_of_originalHeaderShieldedEffectAgreement_mode hash
-    leftWire rightWire leftValid rightValid same (Or.inl (by decide)) agreement
-
-private theorem singleModeSourceApplication (hash : Zcash.Primitives.Blake2b256.Interpretation)
-    {lc ln rc rn : Cursor} {left right : V6.View}
-    {leftContext rightContext : SignatureDigest.V6.Context}
-    (leftWire : V6.ViewWireSpec lc left ln) (rightWire : V6.ViewWireSpec rc right rn)
-    (leftValid : SignatureDigest.V6.ContextValid left leftContext)
-    (rightValid : SignatureDigest.V6.ContextValid right rightContext)
-    (same : Digest.V6.Fields.OriginalHeaderShieldedEffectAgreement left right)
-    (agreement : SignatureDigest.V6.RawModeAgreement left right leftContext rightContext 1 1 0x03) :
-    SignatureDigest.V6.digest hash left leftContext =
-      SignatureDigest.V6.digest hash right rightContext :=
-  Digest.V6.Fields.signature_eq_of_originalHeaderShieldedEffectAgreement_mode hash
-    leftWire rightWire leftValid rightValid same (Or.inr (Or.inl (by decide))) agreement
-
-private theorem anyoneCanPayModeSourceApplication (hash : Zcash.Primitives.Blake2b256.Interpretation)
-    {lc ln rc rn : Cursor} {left right : V6.View}
-    {leftContext rightContext : SignatureDigest.V6.Context}
-    (leftWire : V6.ViewWireSpec lc left ln) (rightWire : V6.ViewWireSpec rc right rn)
-    (leftValid : SignatureDigest.V6.ContextValid left leftContext)
-    (rightValid : SignatureDigest.V6.ContextValid right rightContext)
-    (same : Digest.V6.Fields.OriginalHeaderShieldedEffectAgreement left right)
-    (agreement : SignatureDigest.V6.RawModeAgreement left right leftContext rightContext 1 2 0x81) :
-    SignatureDigest.V6.digest hash left leftContext =
-      SignatureDigest.V6.digest hash right rightContext :=
-  Digest.V6.Fields.signature_eq_of_originalHeaderShieldedEffectAgreement_mode hash
-    leftWire rightWire leftValid rightValid same (Or.inr (Or.inr (by decide))) agreement
 
 /-- NONE ignores a changed transparent output while all original header and
 shielded source effects remain fixed. -/
@@ -228,8 +204,8 @@ private def zip229SingleNonselectedEditedOutputMode : Bool :=
                       singleNonselectedEditedContext singleNonselectedEditedContext &&
                       transportedSelected left right
                         singleNonselectedEditedContext singleNonselectedEditedContext 1 1 &&
-                        decide ((SignatureDigest.V6.outputEffects left)[1]? =
-                          (SignatureDigest.V6.outputEffects right)[1]?) &&
+                        decide ((outputEffects left)[1]? =
+                          (outputEffects right)[1]?) &&
                           equalCheckedModeTrees left right
                             singleNonselectedEditedContext singleNonselectedEditedContext
   | _, _ => false
@@ -252,8 +228,8 @@ private def zip229AnyoneCanPayInsertedInputMode : Bool :=
                       anyoneCanPayRightContext.previousOutputs.length == 3 &&
                         transportedSelected left right
                           anyoneCanPayLeftContext anyoneCanPayRightContext 1 2 &&
-                          decide (SignatureDigest.V6.outputEffects left =
-                            SignatureDigest.V6.outputEffects right) &&
+                          decide (outputEffects left =
+                            outputEffects right) &&
                             equalCheckedModeTrees left right
                               anyoneCanPayLeftContext anyoneCanPayRightContext
   | _, _ => false

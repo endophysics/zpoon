@@ -1,7 +1,15 @@
-import Zcash.Spec
-import Zcash.Transaction.V1.SourceBytesProofs
-import Zcash.Transaction.V1.LocalityProofs
-import Zcash.Validation.Historical.V1ProjectionProofs
+module
+
+public import Zcash.Spec
+public import Zcash.Transaction.V1.SourceBytesProofs
+public import Zcash.Transaction.V1.LocalityProofs
+public import Zcash.Validation.Historical.V1ProjectionProofs
+meta import Zcash.Spec
+meta import Zcash.Transaction.V1.SourceBytesProofs
+meta import Zcash.Transaction.V1.LocalityProofs
+meta import Zcash.Validation.Historical.V1ProjectionProofs
+
+public section
 
 namespace Downstream.LegacyV1
 

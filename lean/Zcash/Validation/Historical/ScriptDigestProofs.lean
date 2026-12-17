@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.ScriptDigestExec
-import Zcash.Transaction.Digest.V5.StagedProofs
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-import Zcash.Transaction.SignatureDigest.V6.Proofs
+module
+
+public import Zcash.Validation.Historical.ScriptDigestExec
+public import Zcash.Transaction.Digest.V5.StagedProofs
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+public import Zcash.Transaction.SignatureDigest.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptDigest
 

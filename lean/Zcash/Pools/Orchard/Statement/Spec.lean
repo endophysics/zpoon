@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.Historical
+module
+
+public import Zcash.Pools.Orchard.Historical
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Statement
 

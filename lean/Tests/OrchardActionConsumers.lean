@@ -1,9 +1,49 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.ActionCompositionProofs
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import Zcash.Runtime.Historical.ShieldedPublicationProofs
 import Tests.OrchardActionStatement
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.OrchardActionStatement
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.ActionCompositionProofs
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeActionProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Primitives.Blake2b256.Compression.Constants
+import all Zcash.Primitives.Blake2b256.Compression.Exec
+import all Zcash.Primitives.Blake2b256.Exec
+import all Zcash.Runtime.Historical.Frames
+import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.ShieldedPublicationProofs
+import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.SignatureDigest.Blake2b
+import all Zcash.Validation.Historical.ActionAuthorizationExec
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.ShieldedEvents
+import all Zcash.Validation.Historical.ShieldedInventory
+import all Zcash.Validation.Historical.V5PreparedContextProofs
+-- END generated private audit imports
 
 namespace Tests.OrchardActionConsumers
 
@@ -140,7 +180,7 @@ example {group decoder algorithms native sha hash sinsemilla blocks before raw r
 
 open Lean Elab Command
 
-private def exactDependencies : List (Name × List Name) := [
+private meta def exactDependencies : List (Name × List Name) := [
   (``original_action, [``AcceptedUse.verifiedActionAt, ``ordered_action_at]),
   (``ordinary_both, [``MixedStepObservation.actionComposition, ``MixedStepObservation.poolContext,
     ``ordinary_action_composition]),
@@ -170,7 +210,7 @@ private def exactDependencies : List (Name × List Name) := [
   (``buildPlan_complete, [``buildPlan_sound]),
   (``canonical_verify_jobs, [])]
 
-private def separatingModels : List Name := [
+private meta def separatingModels : List Name := [
   ``Tests.OrchardActionStatement.modelPreNu62, ``Tests.OrchardActionStatement.modelFixedPreNu63,
   ``Tests.OrchardActionStatement.modelPostNu63, ``Tests.OrchardActionStatement.instanceOrderAndArity,
   ``Tests.OrchardActionStatement.oldNoteSeparates, ``Tests.OrchardActionStatement.newNoteSeparates,

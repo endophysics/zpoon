@@ -1,8 +1,12 @@
-import Zcash.Validation.Historical.Proofs
-import Zcash.Validation.Historical.StateInvariant
-import Zcash.Validation.Historical.V5ComputedProjectionProofs
-import Zcash.Validation.Historical.V5PreparedContextProofs
-import Zcash.Validation.Historical.V5SignatureDigestExec
+module
+
+public import Zcash.Validation.Historical.Proofs
+public import Zcash.Validation.Historical.StateInvariant
+public import Zcash.Validation.Historical.V5ComputedProjectionProofs
+public import Zcash.Validation.Historical.V5PreparedContextProofs
+public import Zcash.Validation.Historical.V5SignatureDigestExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

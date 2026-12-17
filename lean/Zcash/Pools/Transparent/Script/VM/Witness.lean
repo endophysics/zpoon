@@ -1,4 +1,11 @@
-import Zcash.Pools.Transparent.Script.VM.Exec
+module
+import all Init.Data.Range.Basic
+import all Zcash.Pools.Transparent.Script.VM.Local
+import all Zcash.Pools.Transparent.Script.VM.Values
+
+public import Zcash.Pools.Transparent.Script.VM.Exec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

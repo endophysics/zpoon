@@ -1,6 +1,21 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Validation.Historical.ConcreteBlakeProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Primitives.Blake2b256.Compression.Constants
+import all Zcash.Primitives.Blake2b256.Compression.Exec
+import all Zcash.Primitives.Blake2b256.Compression.Proofs
+import all Zcash.Primitives.Blake2b256.Compression.Spec
+import all Zcash.Primitives.Blake2b256.Exec
+import all Zcash.Primitives.Blake2b256.Model
+import all Zcash.Primitives.Blake2b256.Proofs
+import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.ConcreteBlakeProofs
+-- END generated private audit imports
 
 namespace Tests.ConcreteBlakeDependencies
 
@@ -10,7 +25,7 @@ open Zcash.Validation.Historical.ConcreteBlake
 open Zcash.Primitives
 open Zcash.Primitives.Historical
 
-private def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def dependencies (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen := ({} : NameSet).insert root
   let mut pending := #[root]
   while !pending.isEmpty do
@@ -23,7 +38,7 @@ private def dependencies (env : Environment) (root : Name) : NameSet := Id.run d
           pending := pending.push dependency
   return seen
 
-private partial def containsAny (names : List Name) (e : Expr) : Bool :=
+private meta partial def containsAny (names : List Name) (e : Expr) : Bool :=
   match e with
   | .const name _ => names.contains name
   | .app f a => containsAny names f || containsAny names a
@@ -33,7 +48,7 @@ private partial def containsAny (names : List Name) (e : Expr) : Bool :=
   | _ => false
 
 /-- Inspect every explicit or implicit premise, not the conclusion. -/
-private partial def forbiddenPremise (names : List Name) (type : Expr) : Bool :=
+private meta partial def forbiddenPremise (names : List Name) (type : Expr) : Bool :=
   match type with
   | .forallE _ domain body _ => containsAny names domain || forbiddenPremise names body
   | .mdata _ body => forbiddenPremise names body

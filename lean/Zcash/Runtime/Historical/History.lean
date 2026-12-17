@@ -1,8 +1,12 @@
-import Zcash.Runtime.Historical.Frames
-import Zcash.Runtime.SignatureDigest.Blake2b
-import Zcash.Validation.Historical.HistoryExec
-import Zcash.Validation.Historical.ConcreteBlakeExec
-import Zcash.Validation.Historical.HistoryStaged
+module
+
+public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.SignatureDigest.Blake2b
+public import Zcash.Validation.Historical.HistoryExec
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.HistoryStaged
+
+public section
 
 namespace Zcash.Runtime.Historical.History
 
@@ -11,10 +15,10 @@ open Zcash.Commitments.History (HashCall)
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
 open Zcash.Primitives.Historical (Receipt)
 
-private def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
+def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
 private def maxFrameBytes : Nat := 2048
 
-private structure Session where
+structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
 

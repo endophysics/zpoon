@@ -1,7 +1,11 @@
-import Zcash.Chain.Historical.SigopsSpec
-import Zcash.Chain.Historical.UtxoMixedProofs
-import Zcash.Validation.Historical.PoolEffectsProofs
-import Zcash.Validation.Historical.SigopsProofs
+module
+
+public import Zcash.Chain.Historical.SigopsSpec
+public import Zcash.Chain.Historical.UtxoMixedProofs
+public import Zcash.Validation.Historical.PoolEffectsProofs
+public import Zcash.Validation.Historical.SigopsProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.Sigops
 

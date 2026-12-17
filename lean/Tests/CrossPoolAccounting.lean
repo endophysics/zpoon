@@ -1,5 +1,8 @@
+module
+
 import Lean.Data.Json
 import Zcash.Validation.Historical.PoolEffectsSpec
+meta import Zcash.Validation.Historical.PoolEffectsSpec
 
 namespace Tests.CrossPoolAccounting
 
@@ -106,7 +109,7 @@ example : exactProjection = true := by decide
 end Tests.CrossPoolAccounting
 
 open Tests.CrossPoolAccounting in
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.println report.compress; return 0
   | _ => IO.eprintln "cross_pool_accounting_probe"; return 2

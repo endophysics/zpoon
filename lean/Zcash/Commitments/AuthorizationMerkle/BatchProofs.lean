@@ -1,6 +1,10 @@
-import Zcash.Commitments.AuthorizationMerkle.Batches
-import Zcash.Commitments.AuthorizationMerkle.Proofs
-import Zcash.Primitives.Blake2b256.Batch.Proofs
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.Batches
+public import Zcash.Commitments.AuthorizationMerkle.Proofs
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+
+@[expose] public section
 
 namespace Zcash.Commitments.AuthorizationMerkle
 

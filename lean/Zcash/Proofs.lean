@@ -1,142 +1,144 @@
-import Zcash.Exec
-import Zcash.Transaction.Proofs
-import Zcash.Transaction.VersionWord.Proofs
-import Zcash.Transaction.Envelope.Proofs
-import Zcash.Transaction.JoinSplitAuthorization.Proofs
-import Zcash.Transaction.V1.SourceBytesProofs
-import Zcash.Transaction.V1.ValueReadbackProofs
-import Zcash.Transaction.V1.LocalityProofs
-import Zcash.Transaction.EffectiveV2.SourceBytesProofs
-import Zcash.Transaction.EffectiveV2.ValueReadbackProofs
-import Zcash.Transaction.EffectiveV2.LocalityProofs
-import Zcash.Transaction.EffectiveV2.LayoutProofs
-import Zcash.Transaction.V3.LayoutProofs
-import Zcash.Transaction.V3.ValueReadbackProofs
-import Zcash.Transaction.V3.LocalityProofs
-import Zcash.Transaction.V4.LayoutProofs
-import Zcash.Transaction.V4.ValueReadbackProofs
-import Zcash.Transaction.V4.LocalityProofs
-import Zcash.Transaction.V5.LayoutProofs
-import Zcash.Transaction.V5.LocalityProofs
-import Zcash.Transaction.V6.LayoutProofs
-import Zcash.Transaction.V6.ValueReadbackProofs
-import Zcash.Transaction.V6.LocalityProofs
-import Zcash.Transaction.Legacy.ValueReadbackProofs
-import Zcash.Transaction.Supported.ValueReadbackProofs
-import Zcash.Transaction.Supported.LocalityProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Transaction.Identity.PreV5.Proofs
-import Zcash.Primitives.Sha256.Batch.Proofs
-import Zcash.Primitives.Blake2b256.Batch.Proofs
-import Zcash.Primitives.Blake2b256.Proofs
-import Zcash.Transaction.SignatureDigest.V3.Proofs
-import Zcash.Transaction.SignatureDigest.V3.ContextProofs
-import Zcash.Transaction.SignatureDigest.V3.Sizes
-import Zcash.Transaction.SignatureDigest.V3.SourceBytes
-import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
-import Zcash.Transaction.SignatureDigest.V3.Noninterference
-import Zcash.Transaction.SignatureDigest.V3.BatchProofs
-import Zcash.Transaction.SignatureDigest.V4.BatchProofs
-import Zcash.Transaction.SignatureDigest.V4.Sizes
-import Zcash.Transaction.SignatureDigest.V4.SourceBytes
-import Zcash.Transaction.SignatureDigest.V4.NoninterferenceProofs
-import Zcash.Transaction.Digest.V5.EffectsProofs
-import Zcash.Transaction.Digest.V5.StagedProofs
-import Zcash.Transaction.Identity.V5.Proofs
-import Zcash.Transaction.Identity.V5.Properties
-import Zcash.Transaction.AuthorizationCommitment.V5.Proofs
-import Zcash.Transaction.SignatureDigest.V5.Proofs
-import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-import Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs
-import Zcash.Transaction.Digest.V6.Proofs
-import Zcash.Transaction.Digest.V6.FieldsReconstruction
-import Zcash.Transaction.Digest.V6.Properties
-import Zcash.Transaction.Digest.V6.StagedProofs
-import Zcash.Transaction.Identity.V6.Proofs
-import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
-import Zcash.Transaction.SignatureDigest.V6.Proofs
-import Zcash.Transaction.SignatureDigest.V6.NoninterferenceProofs
-import Zcash.Commitments.TransactionMerkle.Proofs
-import Zcash.Commitments.TransactionMerkle.BatchProofs
-import Zcash.Commitments.AuthorizationMerkle.Proofs
-import Zcash.Commitments.AuthorizationMerkle.BatchProofs
-import Zcash.Commitments.HistoryAuthorization.Proofs
-import Zcash.Commitments.History.NodeProofs
-import Zcash.Commitments.History.FrontierProofs
-import Zcash.Commitments.History.CacheProofs
-import Zcash.Block.Supported.Identity.Proofs
-import Zcash.Block.Supported.Identity.BatchProofs
-import Zcash.Validation.Historical.V1ProjectionProofs
-import Zcash.Validation.Historical.V1BlockProjectionProofs
-import Zcash.Block.V1.LocalityProofs
-import Zcash.Block.V1.ValueProofs
-import Zcash.Block.Legacy.LocalityProofs
-import Zcash.Block.Legacy.ValueProofs
-import Zcash.Block.Supported.LocalityProofs
-import Zcash.Block.Supported.ValueProofs
-import Zcash.Validation.Historical.LegacyBlockProjectionProofs
-import Zcash.Validation.Historical.SupportedProjectionProofs
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
-import Zcash.Validation.Historical.V5ProjectionProofs
-import Zcash.Validation.Historical.V5ComputedProjectionProofs
-import Zcash.Validation.Historical.V6ProjectionProofs
-import Zcash.Validation.Historical.V6ComputedProjectionProofs
-import Zcash.Validation.Historical.V6PrefixProofs
-import Zcash.Validation.Historical.V6PreparedContextProofs
-import Zcash.Validation.Historical.V6SignatureDigestProofs
-import Zcash.Validation.Historical.V6PreparedSigningStagedProofs
-import Zcash.Validation.Historical.MixedBlockProjectionProofs
-import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
-import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
-import Zcash.Validation.Historical.MixedBlockValidationProofs
-import Zcash.Validation.Historical.HistoryProofs
-import Zcash.Validation.Historical.HistoryChainProofs
-import Zcash.Validation.Historical.HistoryStagedProofs
-import Zcash.Validation.Historical.SupportedIdentityProofs
-import Zcash.Validation.Historical.V3SignatureDigestProofs
-import Zcash.Validation.Historical.V4SignatureDigestProofs
-import Zcash.Validation.Historical.V5SignatureDigestProofs
-import Zcash.Validation.Historical.V5PreparedEndpointProofs
-import Zcash.Chain.Historical.UtxoMixedProofs
-import Zcash.Validation.Historical.ConcreteBlakeProofs
-import Zcash.Validation.Historical.UtxoSigningProofs
-import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
-import Zcash.Pools.Sprout.Groth16Wire.Proofs
-import Zcash.Pools.Sapling.WireV4.Proofs
-import Zcash.Pools.Sapling.WireV5.Proofs
-import Zcash.Pools.Orchard.WireV5.Proofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
-import Zcash.Transaction.ContextProofs
-import Zcash.Encoding.Fields.Proofs
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Encoding.Words.Proofs
-import Zcash.Accounting.Proofs
-import Zcash.Accounting.OfflineProofs
-import Zcash.Header.CompactProofs
-import Zcash.Header.Historical.Proofs
-import Zcash.Header.Offline.Proofs
-import Zcash.Header.Wire.Proofs
-import Zcash.Pools.Transparent.Proofs
-import Zcash.Pools.Transparent.Script.Proofs
-import Zcash.Validation.Historical.SigopsProofs
-import Zcash.Chain.Historical.SigopsProofs
-import Zcash.Chain.Historical.ScriptExecutionProofs
-import Zcash.Validation.Offline.Proofs
-import Zcash.Chain.Historical.LedgerProofs
-import Zcash.Chain.Historical.PoolCompositionProofs
-import Zcash.Chain.Historical.ActionCompositionProofs
-import Zcash.Chain.Historical.SaplingBalanceProofs
-import Zcash.Chain.Historical.IronwoodRecoveryProofs
-import Zcash.Chain.Historical.NoteTreeProofs
-import Zcash.Chain.Historical.NoteTreeActionProofs
-import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
-import Zcash.Validation.Historical.NoteTreeCompleteness
-import Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
-import Zcash.Validation.Historical.SaplingTreeCompleteness
-import Zcash.Chain.Historical.SaplingTreeProofs
-import Zcash.Chain.Historical.SaplingProvenanceProofs
-import Zcash.Chain.Historical.PublicReserve
-import Zcash.Validation.Seeded.Proofs
+module
+
+public import Zcash.Exec
+public import Zcash.Transaction.Proofs
+public import Zcash.Transaction.VersionWord.Proofs
+public import Zcash.Transaction.Envelope.Proofs
+public import Zcash.Transaction.JoinSplitAuthorization.Proofs
+public import Zcash.Transaction.V1.SourceBytesProofs
+public import Zcash.Transaction.V1.ValueReadbackProofs
+public import Zcash.Transaction.V1.LocalityProofs
+public import Zcash.Transaction.EffectiveV2.SourceBytesProofs
+public import Zcash.Transaction.EffectiveV2.ValueReadbackProofs
+public import Zcash.Transaction.EffectiveV2.LocalityProofs
+public import Zcash.Transaction.EffectiveV2.LayoutProofs
+public import Zcash.Transaction.V3.LayoutProofs
+public import Zcash.Transaction.V3.ValueReadbackProofs
+public import Zcash.Transaction.V3.LocalityProofs
+public import Zcash.Transaction.V4.LayoutProofs
+public import Zcash.Transaction.V4.ValueReadbackProofs
+public import Zcash.Transaction.V4.LocalityProofs
+public import Zcash.Transaction.V5.LayoutProofs
+public import Zcash.Transaction.V5.LocalityProofs
+public import Zcash.Transaction.V6.LayoutProofs
+public import Zcash.Transaction.V6.ValueReadbackProofs
+public import Zcash.Transaction.V6.LocalityProofs
+public import Zcash.Transaction.Legacy.ValueReadbackProofs
+public import Zcash.Transaction.Supported.ValueReadbackProofs
+public import Zcash.Transaction.Supported.LocalityProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Transaction.Identity.PreV5.Proofs
+public import Zcash.Primitives.Sha256.Batch.Proofs
+public import Zcash.Primitives.Blake2b256.Batch.Proofs
+public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Transaction.SignatureDigest.V3.Proofs
+public import Zcash.Transaction.SignatureDigest.V3.ContextProofs
+public import Zcash.Transaction.SignatureDigest.V3.Sizes
+public import Zcash.Transaction.SignatureDigest.V3.SourceBytes
+public import Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
+public import Zcash.Transaction.SignatureDigest.V3.Noninterference
+public import Zcash.Transaction.SignatureDigest.V3.BatchProofs
+public import Zcash.Transaction.SignatureDigest.V4.BatchProofs
+public import Zcash.Transaction.SignatureDigest.V4.Sizes
+public import Zcash.Transaction.SignatureDigest.V4.SourceBytes
+public import Zcash.Transaction.SignatureDigest.V4.NoninterferenceProofs
+public import Zcash.Transaction.Digest.V5.EffectsProofs
+public import Zcash.Transaction.Digest.V5.StagedProofs
+public import Zcash.Transaction.Identity.V5.Proofs
+public import Zcash.Transaction.Identity.V5.Properties
+public import Zcash.Transaction.AuthorizationCommitment.V5.Proofs
+public import Zcash.Transaction.SignatureDigest.V5.Proofs
+public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
+public import Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs
+public import Zcash.Transaction.Digest.V6.Proofs
+public import Zcash.Transaction.Digest.V6.FieldsReconstruction
+public import Zcash.Transaction.Digest.V6.Properties
+public import Zcash.Transaction.Digest.V6.StagedProofs
+public import Zcash.Transaction.Identity.V6.Proofs
+public import Zcash.Transaction.AuthorizationCommitment.V6.Proofs
+public import Zcash.Transaction.SignatureDigest.V6.Proofs
+public import Zcash.Transaction.SignatureDigest.V6.NoninterferenceProofs
+public import Zcash.Commitments.TransactionMerkle.Proofs
+public import Zcash.Commitments.TransactionMerkle.BatchProofs
+public import Zcash.Commitments.AuthorizationMerkle.Proofs
+public import Zcash.Commitments.AuthorizationMerkle.BatchProofs
+public import Zcash.Commitments.HistoryAuthorization.Proofs
+public import Zcash.Commitments.History.NodeProofs
+public import Zcash.Commitments.History.FrontierProofs
+public import Zcash.Commitments.History.CacheProofs
+public import Zcash.Block.Supported.Identity.Proofs
+public import Zcash.Block.Supported.Identity.BatchProofs
+public import Zcash.Validation.Historical.V1ProjectionProofs
+public import Zcash.Validation.Historical.V1BlockProjectionProofs
+public import Zcash.Block.V1.LocalityProofs
+public import Zcash.Block.V1.ValueProofs
+public import Zcash.Block.Legacy.LocalityProofs
+public import Zcash.Block.Legacy.ValueProofs
+public import Zcash.Block.Supported.LocalityProofs
+public import Zcash.Block.Supported.ValueProofs
+public import Zcash.Validation.Historical.LegacyBlockProjectionProofs
+public import Zcash.Validation.Historical.SupportedProjectionProofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+public import Zcash.Validation.Historical.V5ProjectionProofs
+public import Zcash.Validation.Historical.V5ComputedProjectionProofs
+public import Zcash.Validation.Historical.V6ProjectionProofs
+public import Zcash.Validation.Historical.V6ComputedProjectionProofs
+public import Zcash.Validation.Historical.V6PrefixProofs
+public import Zcash.Validation.Historical.V6PreparedContextProofs
+public import Zcash.Validation.Historical.V6SignatureDigestProofs
+public import Zcash.Validation.Historical.V6PreparedSigningStagedProofs
+public import Zcash.Validation.Historical.MixedBlockProjectionProofs
+public import Zcash.Validation.Historical.MixedBlockCommitmentsProofs
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
+public import Zcash.Validation.Historical.MixedBlockValidationProofs
+public import Zcash.Validation.Historical.HistoryProofs
+public import Zcash.Validation.Historical.HistoryChainProofs
+public import Zcash.Validation.Historical.HistoryStagedProofs
+public import Zcash.Validation.Historical.SupportedIdentityProofs
+public import Zcash.Validation.Historical.V3SignatureDigestProofs
+public import Zcash.Validation.Historical.V4SignatureDigestProofs
+public import Zcash.Validation.Historical.V5SignatureDigestProofs
+public import Zcash.Validation.Historical.V5PreparedEndpointProofs
+public import Zcash.Chain.Historical.UtxoMixedProofs
+public import Zcash.Validation.Historical.ConcreteBlakeProofs
+public import Zcash.Validation.Historical.UtxoSigningProofs
+public import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
+public import Zcash.Pools.Sprout.Groth16Wire.Proofs
+public import Zcash.Pools.Sapling.WireV4.Proofs
+public import Zcash.Pools.Sapling.WireV5.Proofs
+public import Zcash.Pools.Orchard.WireV5.Proofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+public import Zcash.Transaction.ContextProofs
+public import Zcash.Encoding.Fields.Proofs
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Accounting.Proofs
+public import Zcash.Accounting.OfflineProofs
+public import Zcash.Header.CompactProofs
+public import Zcash.Header.Historical.Proofs
+public import Zcash.Header.Offline.Proofs
+public import Zcash.Header.Wire.Proofs
+public import Zcash.Pools.Transparent.Proofs
+public import Zcash.Pools.Transparent.Script.Proofs
+public import Zcash.Validation.Historical.SigopsProofs
+public import Zcash.Chain.Historical.SigopsProofs
+public import Zcash.Chain.Historical.ScriptExecutionProofs
+public import Zcash.Validation.Offline.Proofs
+public import Zcash.Chain.Historical.LedgerProofs
+public import Zcash.Chain.Historical.PoolCompositionProofs
+public import Zcash.Chain.Historical.ActionCompositionProofs
+public import Zcash.Chain.Historical.SaplingBalanceProofs
+public import Zcash.Chain.Historical.IronwoodRecoveryProofs
+public import Zcash.Chain.Historical.NoteTreeProofs
+public import Zcash.Chain.Historical.NoteTreeActionProofs
+public import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+public import Zcash.Validation.Historical.NoteTreeCompleteness
+public import Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
+public import Zcash.Validation.Historical.SaplingTreeCompleteness
+public import Zcash.Chain.Historical.SaplingTreeProofs
+public import Zcash.Chain.Historical.SaplingProvenanceProofs
+public import Zcash.Chain.Historical.PublicReserve
+public import Zcash.Validation.Seeded.Proofs
 
 /-! Kernel-checked domain and composed claims. The native assumptions are
 explicit in the statements; ordinary imports print no diagnostics. -/

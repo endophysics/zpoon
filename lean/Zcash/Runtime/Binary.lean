@@ -1,4 +1,8 @@
-import Zcash.Transaction.Spec
+module
+
+public import Zcash.Transaction.Spec
+
+public section
 
 namespace Zcash.Runtime.Binary
 

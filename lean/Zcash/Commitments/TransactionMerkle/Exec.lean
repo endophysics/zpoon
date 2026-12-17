@@ -1,6 +1,10 @@
-import Zcash.Commitments.TransactionMerkle.Spec
-import Std.Data.TreeMap
-import Zcash.Transaction.Identity.PreV5.Exec
+module
+
+public import Zcash.Commitments.TransactionMerkle.Spec
+public import Std.Data.TreeMap
+public import Zcash.Transaction.Identity.PreV5.Exec
+
+@[expose] public section
 
 namespace Zcash.Commitments.TransactionMerkle
 

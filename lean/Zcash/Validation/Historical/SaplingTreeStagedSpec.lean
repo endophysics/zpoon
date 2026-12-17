@@ -1,4 +1,8 @@
-import Zcash.Pools.Sapling.NoteTree.Spec
+module
+
+public import Zcash.Pools.Sapling.NoteTree.Spec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SaplingTreeStaged
 

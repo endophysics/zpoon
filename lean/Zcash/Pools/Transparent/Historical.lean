@@ -1,5 +1,9 @@
-import Zcash.Transaction.Historical
-import Std.Data.TreeMap
+module
+
+public import Zcash.Transaction.Historical
+public import Std.Data.TreeMap
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

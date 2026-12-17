@@ -1,6 +1,10 @@
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
-import Zcash.Pools.Sapling.WireV4.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Pools.Sapling.WireV4.Spec
+
+@[expose] public section
 
 namespace Zcash.Pools.Sapling.WireV4
 

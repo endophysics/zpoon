@@ -1,5 +1,9 @@
+module
+
 import Tests.WireLegacyFixtures
 import Zcash.Validation.Historical.LegacyBlockProjectionExec
+meta import Tests.WireLegacyFixtures
+meta import Zcash.Validation.Historical.LegacyBlockProjectionExec
 
 namespace Tests.WireLegacyProjection
 

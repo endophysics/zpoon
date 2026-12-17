@@ -1,9 +1,13 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Pools.Sapling.WireV4.Spec
-import Zcash.Pools.Sprout.Groth16Wire.Spec
-import Zcash.Transaction.Envelope.Spec
-import Zcash.Transaction.JoinSplitAuthorization.Spec
-import Zcash.Transaction.Transparent.Wire.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Pools.Sapling.WireV4.Spec
+public import Zcash.Pools.Sprout.Groth16Wire.Spec
+public import Zcash.Transaction.Envelope.Spec
+public import Zcash.Transaction.JoinSplitAuthorization.Spec
+public import Zcash.Transaction.Transparent.Wire.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V4
 

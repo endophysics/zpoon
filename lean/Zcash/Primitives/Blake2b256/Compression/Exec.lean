@@ -1,4 +1,8 @@
-import Zcash.Primitives.Blake2b256.Compression.Constants
+module
+
+public import Zcash.Primitives.Blake2b256.Compression.Constants
+
+@[expose] public section
 
 /- Ported from ethereum/EthLib c91b04a0b688c48d4f01601b1bf62c2bc9a9f896 (CC0-1.0).
 EthLib/Cryptography/Hash/Blake2b.lean. UInt64 arithmetic wraps modulo 2^64. -/

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.Wire.Observation
 import Zcash.Block.Supported.Exec
 import Zcash.Runtime.LegacyIdentity.Sha256
@@ -111,7 +113,7 @@ private def evaluate (req : Request) : Json :=
 end Zcash.Runtime.WireV5
 
 /-- A batch of bounded original intervals; no expected result or native digest is input. -/
-def main : IO Unit := do
+public def main : IO Unit := do
   let raw ← (← IO.getStdin).readToEnd
   match Lean.Json.parse raw >>= Lean.Json.getArr? >>= fun rows => rows.mapM Zcash.Runtime.WireV5.parse with
   | .error error => throw (IO.userError error)

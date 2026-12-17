@@ -1,4 +1,8 @@
-import Zcash.Transaction.SignatureDigest.V3.Exec
+module
+
+public import Zcash.Transaction.SignatureDigest.V3.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V3
 

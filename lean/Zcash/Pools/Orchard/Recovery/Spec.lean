@@ -1,7 +1,11 @@
-import Zcash.Pools.Orchard.Recovery.Types
-import Zcash.Pools.Orchard.WireV5.Spec
-import Zcash.Pools.Sapling
-import Zcash.Encoding.Fields.LittleEndian
+module
+
+public import Zcash.Pools.Orchard.Recovery.Types
+public import Zcash.Pools.Orchard.WireV5.Spec
+public import Zcash.Pools.Sapling
+public import Zcash.Encoding.Fields.LittleEndian
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.Recovery
 

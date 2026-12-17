@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.UtxoOperationsSpec
+module
+
+public import Zcash.Validation.Historical.UtxoOperationsSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

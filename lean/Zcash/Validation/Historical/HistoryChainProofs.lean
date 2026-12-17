@@ -1,8 +1,12 @@
-import Zcash.Commitments.History.CacheProofs
-import Zcash.Commitments.History.FrontierProofs
-import Zcash.Validation.Historical.HistoryChainSpec
-import Zcash.Validation.Historical.HistoryProofs
-import Zcash.Validation.Historical.HistoryStagedProofs
+module
+
+public import Zcash.Commitments.History.CacheProofs
+public import Zcash.Commitments.History.FrontierProofs
+public import Zcash.Validation.Historical.HistoryChainSpec
+public import Zcash.Validation.Historical.HistoryProofs
+public import Zcash.Validation.Historical.HistoryStagedProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.CheckedHistory
 

@@ -1,4 +1,9 @@
-import Zcash.Primitives.Blake2b256.Batch.Spec
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Primitives.Blake2b256.Batch.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

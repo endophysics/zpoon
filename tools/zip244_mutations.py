@@ -95,7 +95,8 @@ def substitutions(*edits: tuple[Path, str, str]) -> Mutation:
 def record_rebuild(row: dict, rebuild: set[Path], checks: tuple[str, ...],
                    proof_targets: tuple[Path, ...] = ()) -> None:
     """Record the selected proof closure separately from its independent kill."""
-    row["rebuildModules"] = [path.as_posix() for path in sorted(rebuild)]
+    require({path.as_posix() for path in rebuild} <= set(row["rebuildModules"]),
+            "ZIP 244 experiment omitted a selected rebuild")
     row["proofTargets"] = [path.as_posix() for path in proof_targets]
     row["independentWitnesses"] = list(checks)
 

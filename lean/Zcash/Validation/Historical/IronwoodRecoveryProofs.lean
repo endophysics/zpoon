@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.IronwoodRecoveryExec
-import Zcash.Pools.Orchard.Recovery.ReplayProofs
+module
+
+public import Zcash.Validation.Historical.IronwoodRecoveryExec
+public import Zcash.Pools.Orchard.Recovery.ReplayProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.IronwoodRecovery
 

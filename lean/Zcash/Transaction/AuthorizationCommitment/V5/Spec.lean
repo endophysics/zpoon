@@ -1,7 +1,12 @@
-import Zcash.Transaction.SignatureDigest.V3.Spec
-import Zcash.Transaction.V5.Spec
-import Zcash.Transaction.Digest.V5.Tree
-import Zcash.Transaction.Digest.V5.Fields
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.SignatureDigest.V3.Spec
+public import Zcash.Transaction.V5.Spec
+public import Zcash.Transaction.Digest.V5.Tree
+public import Zcash.Transaction.Digest.V5.Fields
+
+@[expose] public section
 
 namespace Zcash.Transaction.AuthorizationCommitment.V5
 
@@ -25,7 +30,7 @@ def saplingPersonalization : Personalization := domain "ZTxAuthSapliHash"
 /-- ZIP 244 A.3 personalization. -/
 def orchardPersonalization : Personalization := domain "ZTxAuthOrchaHash"
 
-private abbrev InputView := Zcash.Transaction.Transparent.Wire.InputView
+abbrev InputView := Zcash.Transaction.Transparent.Wire.InputView
 
 /-- ScriptSig's original opaque bytes, framed by the canonical CompactSize
 of that script alone. Neither input count nor sequence enters A.1. -/

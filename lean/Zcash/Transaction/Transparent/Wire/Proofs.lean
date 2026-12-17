@@ -1,5 +1,9 @@
-import Zcash.Encoding.Words.Proofs
-import Zcash.Transaction.Transparent.Wire.Exec
+module
+
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Transaction.Transparent.Wire.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Transparent.Wire
 

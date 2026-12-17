@@ -1,5 +1,12 @@
+module
+import all Init.Data.Nat.Bitwise.Basic
+import all Init.Data.Nat.Fold
+import all Tests.Blake2b256Vectors
+
 import Tests.Blake2b256Vectors
 import Zcash.Primitives.Blake2b256.Proofs
+meta import Tests.Blake2b256Vectors
+meta import Zcash.Primitives.Blake2b256.Proofs
 
 namespace Tests.Blake2b256
 

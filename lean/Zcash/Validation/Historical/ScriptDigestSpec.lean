@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.ActionAuthorizationSpec
-import Zcash.Pools.Transparent.Script.VM.Types
+module
+
+public import Zcash.Validation.Historical.ActionAuthorizationSpec
+public import Zcash.Pools.Transparent.Script.VM.Types
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptDigest
 

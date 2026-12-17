@@ -1,7 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Accounting.ArithmeticProofs
-import Zcash.Transaction.ContextProofs
-import Zcash.Accounting.Exec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Accounting.ArithmeticProofs
+public import Zcash.Transaction.ContextProofs
+public import Zcash.Accounting.Exec
+
+@[expose] public section
 
 namespace Zcash.Accounting
 

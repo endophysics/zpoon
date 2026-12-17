@@ -1,5 +1,9 @@
-import Zcash.Block.Legacy.Exec
-import Zcash.Validation.Historical.LegacyBlockProjectionSpec
+module
+
+public import Zcash.Block.Legacy.Exec
+public import Zcash.Validation.Historical.LegacyBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.LegacyBlockProjection
 

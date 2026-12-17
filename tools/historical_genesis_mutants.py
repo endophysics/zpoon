@@ -7,6 +7,7 @@ from pathlib import Path
 
 from historical_mutation import Edit, InvalidMutation, run_bounded, unchanged
 from historical_mutants import Operator, ProofRejection
+from lean_header import private_imports
 from observations import identity, sha256
 from qualification import require
 
@@ -47,28 +48,28 @@ GENESIS_OMISSIONS = {operator.name: (operator, state) for operator, state in (
         "transparent_balance_is_rejected",
         "transparentNonzero",
         "state.transparentValueBalance = 0 ∧",
-        12,
+        17,
     ),
     _omit(
         "source-genesis-omit-sprout-balance",
         "sprout_balance_is_rejected",
         "sproutNonzero",
         "state.sprout.valueBalance = 0 ∧",
-        17,
+        22,
     ),
     _omit(
         "source-genesis-omit-sapling-balance",
         "sapling_balance_is_rejected",
         "saplingNonzero",
         "state.sapling.valueBalance = 0 ∧",
-        22,
+        27,
     ),
     _omit(
         "source-genesis-omit-sprout-anchor",
         "sprout_anchor_is_rejected",
         "sproutAnchorExtra",
         "state.sprout.anchors = (∅ : Std.TreeMap Hash32 TreeState).insert sprout.root sprout ∧",
-        30,
+        35,
         "Tactic `introN` failed",
     ),
     _omit(
@@ -76,7 +77,7 @@ GENESIS_OMISSIONS = {operator.name: (operator, state) for operator, state in (
         "sapling_anchor_is_rejected",
         "saplingAnchorExtra",
         "state.sapling.anchors = (∅ : HashSet).insert sapling.root sapling.root ∧",
-        38,
+        43,
         "Tactic `introN` failed",
     ),
 )}
@@ -104,12 +105,11 @@ def compile_witnesses(lean: Path, directory: Path, operator: Operator, commands:
     positive, target = _declarations(operator, mutated)
     script = directory / f"{_label(mutated)}.lean"
     with script.open("x", encoding="utf-8") as stream:
-        stream.write(f"import {KERNEL}\n")
-        if not mutated:
-            stream.write(f"import {CONTROLS}\n")
+        imports = private_imports(lean, [KERNEL] if mutated else [KERNEL, CONTROLS])
+        stream.write(f"module\n\npublic import {KERNEL}\n" + "\n".join(imports) + "\n")
         stream.write(f"\nnamespace {FIXTURES}\nopen Zcash.Validation.Historical\n\n")
         if mutated:
-            stream.write(f"theorem {COUNTERMODEL} : {proposition} := by\n  unfold {state}\n  prove_source_genesis\n\n")
+            stream.write(f"public theorem {COUNTERMODEL} : {proposition} := by\n  unfold {state}\n  prove_source_genesis\n\n")
         stream.write(f"#audit_genesis_witness {positive} : {legitimate}\n")
         stream.write(f"#audit_genesis_witness {target} : {proposition if mutated else '¬ ' + proposition}\n")
         stream.write(f"\nend {FIXTURES}\n")

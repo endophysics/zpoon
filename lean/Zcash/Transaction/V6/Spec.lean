@@ -1,5 +1,9 @@
-import Zcash.Pools.Orchard.WireV5.Spec
-import Zcash.Transaction.V5.Spec
+module
+
+public import Zcash.Pools.Orchard.WireV5.Spec
+public import Zcash.Transaction.V5.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V6
 

@@ -1,3 +1,5 @@
+module
+
 import Zcash.Validation.Historical.Exec
 
 namespace Tests.HistoricalLegacyVersionExecCap

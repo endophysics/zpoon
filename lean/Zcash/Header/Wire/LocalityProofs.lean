@@ -1,4 +1,8 @@
-import Zcash.Header.Wire.RefinementProofs
+module
+
+public import Zcash.Header.Wire.RefinementProofs
+
+@[expose] public section
 
 namespace Zcash.Header.Wire
 

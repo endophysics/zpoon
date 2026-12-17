@@ -1,6 +1,11 @@
+module
+
 import Zcash.Transaction.V6.Exec
 import Zcash.Validation.Historical.MixedBlockProjectionExec
 import Zcash.Validation.Historical.V6ProjectionSpec
+meta import Zcash.Transaction.V6.Exec
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Validation.Historical.V6ProjectionSpec
 
 namespace Tests.WireV6Mutations
 

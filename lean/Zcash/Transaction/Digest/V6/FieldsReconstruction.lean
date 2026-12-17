@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V6.Fields
-import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Transaction.V6.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.Digest.V6.Fields
+public import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Transaction.V6.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V6.Fields
 
@@ -75,6 +79,7 @@ private def rebuildAction (effect : ActionEffectPayload)
 /-- Reconstruct the materialized V6 transaction solely from selected effect and
 authorization fields. The canonical V6 writer derives every count, CompactSize
 proof length, and conditional tail framing from this value. -/
+@[no_expose]
 def reconstruct (effect : EffectPayload) (authorization : AuthorizationPayload) :
     Option Zcash.Transaction.V6.Value := do
   let inputs ← rebuildInputs effect.inputs authorization.transparent.scriptSigs

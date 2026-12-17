@@ -1,12 +1,16 @@
-import Zcash.Commitments.AuthorizationMerkle.Batches
-import Zcash.Commitments.TransactionMerkle.Batches
-import Zcash.Transaction.AuthorizationCommitment.V6.Exec
-import Zcash.Transaction.Digest.V5.Staged
-import Zcash.Transaction.Digest.V6.Staged
-import Zcash.Transaction.Identity.V6.Exec
-import Zcash.Validation.Historical.MixedBlockCommitmentsExec
-import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
-import Zcash.Validation.Historical.V6ComputedProjectionSpec
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.Batches
+public import Zcash.Commitments.TransactionMerkle.Batches
+public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
+public import Zcash.Transaction.Digest.V5.Staged
+public import Zcash.Transaction.Digest.V6.Staged
+public import Zcash.Transaction.Identity.V6.Exec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
+public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
+public import Zcash.Validation.Historical.V6ComputedProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments.Staged
 

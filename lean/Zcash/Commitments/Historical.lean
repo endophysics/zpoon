@@ -1,6 +1,10 @@
-import Std
-import Zcash.Types
-import Zcash.Network.Public
+module
+
+public import Std
+public import Zcash.Types
+public import Zcash.Network.Public
+
+@[expose] public section
 
 namespace Zcash.Commitments.Historical
 

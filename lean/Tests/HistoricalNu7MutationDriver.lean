@@ -1,3 +1,5 @@
+module
+
 import Lean.Data.Json
 import Tests.HistoricalLegacyDifficulty
 import Tests.HistoricalNu7AccountingMutationFixtures
@@ -5,6 +7,12 @@ import Zcash.Chain.Historical.Spec
 import Zcash.Header.Historical.Exec
 import Zcash.Upgrades.HistoricalShieldedLimits
 import Zcash.Validation.Historical.Exec
+meta import Tests.HistoricalLegacyDifficulty
+meta import Tests.HistoricalNu7AccountingMutationFixtures
+meta import Zcash.Chain.Historical.Spec
+meta import Zcash.Header.Historical.Exec
+meta import Zcash.Upgrades.HistoricalShieldedLimits
+meta import Zcash.Validation.Historical.Exec
 
 namespace Tests.HistoricalNu7MutationDriver
 
@@ -182,4 +190,4 @@ def run (args : List String) : IO UInt32 := do
 
 end Tests.HistoricalNu7MutationDriver
 
-def main (args : List String) : IO UInt32 := Tests.HistoricalNu7MutationDriver.run args
+public def main (args : List String) : IO UInt32 := Tests.HistoricalNu7MutationDriver.run args

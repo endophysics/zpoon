@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.Spec
-import Zcash.Header.Historical.Spec
-import Zcash.Upgrades.HistoricalShieldedLimits
+module
+
+public import Zcash.Validation.Historical.Spec
+public import Zcash.Header.Historical.Spec
+public import Zcash.Upgrades.HistoricalShieldedLimits
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical
 

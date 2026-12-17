@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.ScriptExecutionExec
-import Zcash.Validation.Historical.ScriptDigestProofs
+module
+
+public import Zcash.Validation.Historical.ScriptExecutionExec
+public import Zcash.Validation.Historical.ScriptDigestProofs
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptExecution
 

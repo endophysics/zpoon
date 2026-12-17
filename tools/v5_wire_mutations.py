@@ -9,6 +9,8 @@ import re
 import subprocess
 from collections.abc import Callable
 
+from lean_artifacts import module_files
+from lean_header import read_header
 from observations import identity
 from qualification import require, run_process
 
@@ -88,8 +90,8 @@ def compilation_order(lean: Path, modules: set[Path]) -> list[Path]:
             return
         require(path not in visiting, f"cyclic V5 mutation closure at {path}")
         visiting.add(path)
-        for imported in re.findall(r"^import ([\w.]+)$", (lean / path).read_text(), re.MULTILINE):
-            dependency = Path(imported.replace(".", "/") + ".lean")
+        for imported in read_header((lean / path).read_text()).imports:
+            dependency = Path(imported.module.replace(".", "/") + ".lean")
             if dependency in modules:
                 visit(dependency)
         visiting.remove(path)
@@ -101,6 +103,30 @@ def compilation_order(lean: Path, modules: set[Path]) -> list[Path]:
     return order
 
 
+def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Path]:
+    """Rebuild affected dependencies of the selected experiment roots, not unrelated modules."""
+    graph: dict[Path, set[Path]] = {}
+
+    def visit(path: Path) -> None:
+        if path in graph:
+            return
+        graph[path] = set()
+        for imported in read_header((lean / path).read_text()).imports:
+            dependency = Path(imported.module.replace(".", "/") + ".lean")
+            if (lean / dependency).is_file():
+                graph[path].add(dependency)
+                visit(dependency)
+
+    for path in roots | changed:
+        visit(path)
+    affected = set(changed)
+    while True:
+        expanded = affected | {path for path, imports in graph.items() if imports & affected}
+        if expanded == affected:
+            return affected
+        affected = expanded
+
+
 def seed_overlay(base: Path, overlay: Path, replaced: set[Path]) -> None:
     """Keep immutable dependencies visible without hard-linking a mutable output."""
     for path in base.iterdir():
@@ -109,7 +135,9 @@ def seed_overlay(base: Path, overlay: Path, replaced: set[Path]) -> None:
         if below:
             target.mkdir()
             seed_overlay(path, target, below)
-        elif not any(len(item.parts) == 1 and (path.name == item.name or path.name.startswith(item.name + "."))
+        elif not any(len(item.parts) == 1 and (
+                path.name == item.name or path.name.startswith(item.name + ".") or
+                (item.suffix == ".olean" and path.name.startswith(item.stem + ".")))
                      for item in replaced):
             target.symlink_to(path)
 
@@ -122,7 +150,9 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
     overlay = case / "oleans"
     source.mkdir(parents=True)
     overlay.mkdir()
-    seed_overlay(build, overlay, {path.with_suffix(".olean") for path in rebuild})
+    require(set(mutated) <= rebuild, f"{case.name}: mutated source omitted from rebuild")
+    rebuild = mutation_closure(lean, rebuild, rebuild | {witness_path}) - {witness_path}
+    seed_overlay(build, overlay, {path.with_suffix(".olean") for path in rebuild | {witness_path}})
     witness = identity(lean / witness_path)
     order = compilation_order(lean, rebuild)
     frozen = {path: identity(lean / path) for path in order}
@@ -157,10 +187,26 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
             f"{case.name}: expected only semantic failure of {checks}; got exit {code}, {diagnostics}")
     require(identity(lean / witness_path) == witness and all(identity(lean / p) == before for p, before in frozen.items()),
             f"{case.name}: frozen source or fixed literal changed")
+    modules = []
+    for relative in order:
+        olean = (overlay / relative).with_suffix(".olean")
+        require(not olean.is_symlink(), f"{case.name}: compiled output is symlinked: {relative}")
+        companions = {}
+        if read_header((source / relative).read_text()).is_module:
+            for suffix, path in module_files(olean).items():
+                if suffix != ".olean":
+                    require(not path.is_symlink() and path.is_file(),
+                            f"{case.name}: missing or symlinked {suffix}: {relative}")
+                    companions[suffix] = identity(path)
+        modules.append({"module": relative.as_posix(), "source": identity(source / relative),
+                        "olean": identity(olean), "companions": companions})
     row = {"id": case.name, "class": group, "outcome": "semantic-mismatch", "witness": witness,
            "patch": identity(patch), "compiler": compiler, "compiledModules": len(rebuild),
+           "rebuildModules": [path.as_posix() for path in sorted(rebuild)], "modules": modules,
            "commands": commands, "diagnostics": diagnostics}
-    return row, [row["patch"], *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
+    return row, [row["patch"], *(step[stream] for step in commands for stream in ("stdout", "stderr")),
+                 *(artifact for module in modules
+                   for artifact in (module["source"], module["olean"], *module["companions"].values()))]
 
 
 def substitute(text: str, old: str, new: str) -> str:

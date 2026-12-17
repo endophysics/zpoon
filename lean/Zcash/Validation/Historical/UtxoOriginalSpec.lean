@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Validation.Historical.V6ComputedProjectionSpec
+module
+
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Validation.Historical.V6ComputedProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.UtxoProvenance
 

@@ -1,4 +1,8 @@
-import Zcash.Pools.Orchard.WireV5.Proofs
+module
+
+public import Zcash.Pools.Orchard.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.WireV5
 

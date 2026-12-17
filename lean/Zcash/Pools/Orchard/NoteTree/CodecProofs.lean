@@ -1,6 +1,10 @@
-import Zcash.Pools.Orchard.NoteTree.Codec
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Zcash.Pools.Orchard.NoteTree.Codec
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Pools.Orchard.NoteTree.Codec
 

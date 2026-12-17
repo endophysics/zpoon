@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.StateInvariantSpec
+module
+
+public import Zcash.Validation.Historical.StateInvariantSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ShieldedInventory
 

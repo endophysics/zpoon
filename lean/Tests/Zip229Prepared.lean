@@ -1,6 +1,11 @@
+module
+
 import Zcash.Primitives.Blake2b256.Batch.Proofs
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Validation.Historical.V6PreparedSigningStaged
+meta import Zcash.Primitives.Blake2b256.Batch.Proofs
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Validation.Historical.V6PreparedSigningStaged
 
 namespace Tests.Zip229Prepared
 

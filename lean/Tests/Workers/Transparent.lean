@@ -1,8 +1,12 @@
+module
+
 import Zcash.Runtime.FileWorker
 import Tests.Controls.Transparent
+meta import Zcash.Runtime.FileWorker
+meta import Tests.Controls.Transparent
 
 /-- Mutation selectors exist only in this seeded test executable, never in production. -/
-def main (args : List String) : IO Unit :=
+public def main (args : List String) : IO Unit :=
   match args with
   | mutant :: paths =>
       Zcash.Runtime.FileWorker.mainBytesWith Zcash.Runtime.Transparent.Protocol.maxFrameBytes

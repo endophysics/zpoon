@@ -1,6 +1,10 @@
-import Zcash.Encoding.Words.Exec
-import Zcash.Transaction.Envelope.Spec
-import Zcash.Transaction.VersionWord.Exec
+module
+
+public import Zcash.Encoding.Words.Exec
+public import Zcash.Transaction.Envelope.Spec
+public import Zcash.Transaction.VersionWord.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Envelope
 

@@ -1,7 +1,11 @@
-import Zcash.Commitments.AuthorizationMerkle.Spec
-import Zcash.Commitments.TransactionMerkle.Spec
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
-import Zcash.Transaction.Digest.V6.Fields
+module
+
+public import Zcash.Commitments.AuthorizationMerkle.Spec
+public import Zcash.Commitments.TransactionMerkle.Spec
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+public import Zcash.Transaction.Digest.V6.Fields
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockCommitments
 

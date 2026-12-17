@@ -1,6 +1,36 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Chain.Historical.ActionCompositionProofs
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeActionProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Validation.Historical.ActionAuthorizationExec
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.ShieldedEvents
+import all Zcash.Validation.Historical.ShieldedInventory
+import all Zcash.Validation.Historical.V5PreparedContextProofs
+-- END generated private audit imports
 
 namespace Tests.ShieldedHistoryAdequacy
 
@@ -98,7 +128,7 @@ theorem earlierAndForeign :
 
 open Lean Elab Command
 
-private partial def mentions (name : Name) : Expr → Bool
+private meta partial def mentions (name : Name) : Expr → Bool
   | .const n _ => n == name
   | .app f x => mentions name f || mentions name x
   | .lam _ t b _ | .forallE _ t b _ => mentions name t || mentions name b
@@ -106,7 +136,7 @@ private partial def mentions (name : Name) : Expr → Bool
   | .mdata _ e | .proj _ _ e => mentions name e
   | _ => false
 
-private partial def forbiddenPremise : Expr → Bool
+private meta partial def forbiddenPremise : Expr → Bool
   | .forallE _ domain body _ =>
       mentions ``CheckedTree domain || mentions ``NoteTreeValidation.TreeRepresents domain ||
         mentions ``SourceNativeJob domain || forbiddenPremise body

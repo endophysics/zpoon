@@ -1,4 +1,8 @@
-import Zcash.Pools.Transparent.Types
+module
+
+public import Zcash.Pools.Transparent.Types
+
+@[expose] public section
 
 namespace Zcash.Primitives.Transparent
 

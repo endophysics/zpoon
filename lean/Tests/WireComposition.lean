@@ -1,4 +1,7 @@
+module
+
 import Zcash.Encoding.Fields.CompositionProofs
+meta import Zcash.Encoding.Fields.CompositionProofs
 
 namespace Tests.WireComposition
 

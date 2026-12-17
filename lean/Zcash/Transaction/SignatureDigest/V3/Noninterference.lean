@@ -1,5 +1,9 @@
-import Zcash.Transaction.SignatureDigest.V3.SourceBytes
-import Zcash.Transaction.SignatureDigest.V3.Spec
+module
+
+public import Zcash.Transaction.SignatureDigest.V3.SourceBytes
+public import Zcash.Transaction.SignatureDigest.V3.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V3
 

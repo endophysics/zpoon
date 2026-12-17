@@ -1,4 +1,7 @@
+module
+
 import Zcash.Validation.Seeded.Exec
+meta import Zcash.Validation.Seeded.Exec
 
 namespace Tests.UpgradeSelection
 

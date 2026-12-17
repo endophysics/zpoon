@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 namespace Zcash.Accounting.PoolEffects
 
 /-- The closed inventory of transaction-flow coordinates.  Its order is the

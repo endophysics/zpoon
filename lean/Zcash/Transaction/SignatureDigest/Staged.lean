@@ -1,5 +1,9 @@
-import Zcash.Primitives.Blake2b256.Batch.Exec
-import Zcash.Transaction.SignatureDigest.Context
+module
+
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+public import Zcash.Transaction.SignatureDigest.Context
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest
 

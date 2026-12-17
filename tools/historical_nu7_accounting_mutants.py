@@ -7,6 +7,7 @@ from pathlib import Path
 
 from historical_mutation import Edit, InvalidMutation, run_bounded, unchanged
 from historical_mutants import Operator, ProofRejection
+from lean_header import private_imports
 from observations import identity, sha256
 from qualification import require
 
@@ -64,7 +65,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "  nsmFeeContribution (fees / 2) + nsmFeeContribution (fees - fees / 2)\n"
             "else 0",
         ),
-        13,
+        17,
         "rule:accounting:nu7-aggregate-fee-contribution",
     ),
     _source_operator(
@@ -82,7 +83,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "          nsmFractionNumerator consensus + 1 else nsmFractionNumerator consensus)\n"
             "          (sourceNsmReissuanceActive consensus height)",
         ),
-        22,
+        26,
         "rule:accounting:nu7-parent-reserve-reissuance",
     ),
     _source_operator(
@@ -100,7 +101,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "(if consensus.subsidy.postBlossomHalvingInterval = 288 then 1_375 "
             "else nsmFractionNumerator consensus) (sourceNsmReissuanceActive consensus height)",
         ),
-        27,
+        31,
         "rule:accounting:nu7-parent-reserve-reissuance",
     ),
     _source_operator(
@@ -120,7 +121,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "        sourceAdditionalBlockSubsidy consensus height\n"
             "          (storedParentReserve + sourceNsmFeeContribution consensus height fees) +",
         ),
-        18,
+        22,
         "rule:accounting:nu7-parent-reserve-reissuance",
     ),
     _source_operator(
@@ -136,7 +137,7 @@ NU7_ACCOUNTING_OMISSIONS = {operator.name: (operator, countermodel) for operator
             "sourceNsmReserveDebit consensus height storedParentReserve +",
             "storedParentReserve +",
         ),
-        31,
+        35,
         "rule:accounting:nu7-reserve-conservation",
     ),
 )}
@@ -163,13 +164,12 @@ def compile_witnesses(lean: Path, directory: Path, operator: Operator, commands:
     target_type = countermodel.proposition if mutated else "¬ " + countermodel.proposition
     script = directory / f"{_label(mutated)}.lean"
     with script.open("x", encoding="utf-8") as stream:
-        stream.write(f"import {KERNEL}\n")
-        if not mutated:
-            stream.write(f"import {CONTROLS}\n")
+        imports = private_imports(lean, [KERNEL] if mutated else [KERNEL, CONTROLS])
+        stream.write(f"module\n\npublic import {KERNEL}\n" + "\n".join(imports) + "\n")
         stream.write(f"\nnamespace {FIXTURES}\n")
         stream.write("open Zcash.Validation.Historical\n\n")
         if mutated:
-            stream.write(f"theorem {COUNTERMODEL} : {countermodel.proposition} := by\n  decide\n\n")
+            stream.write(f"public theorem {COUNTERMODEL} : {countermodel.proposition} := by\n  decide\n\n")
         stream.write(
             f"#audit_nu7_accounting_witness {POSITIVE} : "
             "sourceNsmFeeContribution countermodelConsensus 11 0 = 0 using sourceNsmFeeContribution\n"

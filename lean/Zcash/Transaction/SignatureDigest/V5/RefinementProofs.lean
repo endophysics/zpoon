@@ -1,4 +1,8 @@
-import Zcash.Transaction.SignatureDigest.V5.Proofs
+module
+
+public import Zcash.Transaction.SignatureDigest.V5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.SignatureDigest.V5
 

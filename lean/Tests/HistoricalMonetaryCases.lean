@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Accounting.Historical.Exec
+module
+
+public import Lean.Data.Json
+public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Accounting.Historical.Exec
+
+public section
 
 namespace Tests.HistoricalMonetaryCases
 

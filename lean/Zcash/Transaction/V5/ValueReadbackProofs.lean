@@ -1,9 +1,13 @@
-import Zcash.Encoding.Fields.ReconstructionProofs
-import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
-import Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
-import Zcash.Transaction.V5.Proofs
+module
+
+public import Zcash.Encoding.Fields.ReconstructionProofs
+public import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+public import Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+public import Zcash.Transaction.V5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V5
 

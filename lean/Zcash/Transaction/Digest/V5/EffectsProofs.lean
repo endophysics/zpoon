@@ -1,10 +1,15 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Pools.Orchard.WireV5.Proofs
-import Zcash.Pools.Sapling.WireV5.Proofs
-import Zcash.Transaction.Digest.V5.EffectsTransparentProofs
-import Zcash.Transaction.Digest.V5.EffectsOrchardProofs
-import Zcash.Transaction.V5.Proofs
-import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+module
+import all Init.Data.String.Defs
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Pools.Orchard.WireV5.Proofs
+public import Zcash.Pools.Sapling.WireV5.Proofs
+public import Zcash.Transaction.Digest.V5.EffectsTransparentProofs
+public import Zcash.Transaction.Digest.V5.EffectsOrchardProofs
+public import Zcash.Transaction.V5.Proofs
+public import Zcash.Transaction.SignatureDigest.V3.FinalProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

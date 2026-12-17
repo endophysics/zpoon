@@ -1,6 +1,10 @@
-import Zcash.Transaction.Supported.Spec
-import Zcash.Transaction.Identity.PreV5.Spec
-import Zcash.Validation.Historical.LegacyProjectionSpec
+module
+
+public import Zcash.Transaction.Supported.Spec
+public import Zcash.Transaction.Identity.PreV5.Spec
+public import Zcash.Validation.Historical.LegacyProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedProjection
 

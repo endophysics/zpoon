@@ -1,9 +1,13 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.SignatureDigest.V4.Proofs
-import Zcash.Validation.Historical.Proofs
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
-import Zcash.Validation.Historical.V3SignatureDigestProofs
-import Zcash.Validation.Historical.V4SignatureDigestExec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.SignatureDigest.V4.Proofs
+public import Zcash.Validation.Historical.Proofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+public import Zcash.Validation.Historical.V3SignatureDigestProofs
+public import Zcash.Validation.Historical.V4SignatureDigestExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V4SignatureDigest
 

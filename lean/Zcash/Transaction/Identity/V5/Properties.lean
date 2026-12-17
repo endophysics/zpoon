@@ -1,6 +1,10 @@
-import Zcash.Transaction.Digest.V5.EffectsSaplingPayloadProofs
-import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
-import Zcash.Transaction.Identity.V5.Proofs
+module
+
+public import Zcash.Transaction.Digest.V5.EffectsSaplingPayloadProofs
+public import Zcash.Transaction.Digest.V5.EffectsUniqueProofs
+public import Zcash.Transaction.Identity.V5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 

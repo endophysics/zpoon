@@ -1,7 +1,11 @@
-import Zcash.Transaction.Identity.PreV5.Exec
-import Zcash.Transaction.Supported.LocalityProofs
-import Zcash.Transaction.Supported.ValueReadbackProofs
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Zcash.Transaction.Identity.PreV5.Exec
+public import Zcash.Transaction.Supported.LocalityProofs
+public import Zcash.Transaction.Supported.ValueReadbackProofs
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Identity.PreV5
 

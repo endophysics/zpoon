@@ -1,6 +1,11 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Transaction.Digest.V5.EffectsTransparentProofs
-import Zcash.Pools.Orchard.WireV5.Proofs
+module
+import all Init.Data.String.Defs
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Transaction.Digest.V5.EffectsTransparentProofs
+public import Zcash.Pools.Orchard.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V5
 
@@ -8,7 +13,7 @@ open Zcash.Encoding.Fields Zcash.Encoding.Words Zcash.Pools
 open Zcash.Transaction.SignatureDigest.V3 (OrderedJoin orderedJoin_foldr orderedJoin_eq_foldr
   leBytes_appendLE i64Bytes_appendI64)
 
-private abbrev Action := Orchard.WireV5.Action.View
+abbrev Action := Orchard.WireV5.Action.View
 
 private def compact (bytes out : ByteArray) (action : Action) : ByteArray :=
   let out := appendHash (appendHash (appendHash out action.nullifier) action.cmx) action.ephemeralKey

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
+from lean_artifacts import module_files
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, seed_overlay, substitute
@@ -421,7 +422,8 @@ def _observe_sha_identity(lean: Path, directory: Path, compiler: dict, oleans: P
             "the original-byte SHA identity witness changed during execution")
     return {"scope": "pure mixed original-byte projection", "role": role, "fixture": inputs[0],
             "expectations": inputs[1], "witness": inputs[2], "expected": frozen, "observed": observation,
-            "stdout": commands[-1]["stdout"], "compiledTarget": identity((oleans / PROJECTION_EXEC).with_suffix(".olean"))}
+            "stdout": commands[-1]["stdout"], "compiledTarget": {
+                role: identity(path) for role, path in module_files((oleans / PROJECTION_EXEC).with_suffix(".olean")).items()}}
 
 
 def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
@@ -447,14 +449,13 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     positive = _observe_sha_identity(lean, baseline, compiler, build, sha_query, sha_expectations,
                                      sha_frozen, "zip229", commands)
     rows = [{**_positive_row(witness, compiler, commands), "shaIdentityWitness": positive}]
-    artifacts = [identity(sha_query), identity(sha_expectations),
+    artifacts = [identity(sha_query), identity(sha_expectations), *positive["compiledTarget"].values(),
                  *(step[stream] for step in commands for stream in ("stdout", "stderr"))]
     for identifier, group, mutations, rebuild, checks in experiments():
         row, evidence = check_experiment(lean, output / identifier, compiler, build, WITNESS,
                                          mutations, rebuild, checks, group)
         row["group"] = group
         row["executions"] = 1
-        row["rebuildModules"] = [path.as_posix() for path in sorted(rebuild)]
         row["independentWitnesses"] = list(checks)
         if identifier == CONTEXTUAL_HEADER_ID:
             probe, probe_commands, probe_artifacts = _build_contextual_probe(
@@ -468,7 +469,7 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
                                              sha_frozen, "sha256d" if identifier == SHA_DOUBLE_ID else "singleSha",
                                              row["commands"])
             row["shaIdentityWitness"] = observed
-            evidence.extend((observed["compiledTarget"], row["commands"][-1]["stdout"], row["commands"][-1]["stderr"]))
+            evidence.extend((*observed["compiledTarget"].values(), row["commands"][-1]["stdout"], row["commands"][-1]["stderr"]))
         rows.append(row)
         artifacts.extend(evidence)
 

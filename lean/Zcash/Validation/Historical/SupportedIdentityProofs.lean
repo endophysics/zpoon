@@ -1,6 +1,10 @@
-import Zcash.Block.Supported.Identity.Proofs
-import Zcash.Validation.Historical.SupportedBlockProjectionProofs
-import Zcash.Validation.Historical.SupportedIdentityExec
+module
+
+public import Zcash.Block.Supported.Identity.Proofs
+public import Zcash.Validation.Historical.SupportedBlockProjectionProofs
+public import Zcash.Validation.Historical.SupportedIdentityExec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.SupportedIdentity
 

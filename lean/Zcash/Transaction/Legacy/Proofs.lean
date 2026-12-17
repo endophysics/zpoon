@@ -1,6 +1,10 @@
-import Zcash.Transaction.Legacy.Exec
-import Zcash.Transaction.EffectiveV2.LocalityProofs
-import Zcash.Transaction.V1.LocalityProofs
+module
+
+public import Zcash.Transaction.Legacy.Exec
+public import Zcash.Transaction.EffectiveV2.LocalityProofs
+public import Zcash.Transaction.V1.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Legacy
 

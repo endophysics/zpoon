@@ -1,8 +1,14 @@
+module
+
 import Lean.Data.Json
 import Zcash.Chain.Historical.Spec
 import Zcash.Validation.Historical.Exec
 import Zcash.Validation.Historical.PoolStateEffectsSpec
 import Zcash.Validation.Historical.CompletionSpec
+meta import Zcash.Chain.Historical.Spec
+meta import Zcash.Validation.Historical.Exec
+meta import Zcash.Validation.Historical.PoolStateEffectsSpec
+meta import Zcash.Validation.Historical.CompletionSpec
 
 namespace Tests.CrossPoolAccountingSource
 
@@ -429,7 +435,7 @@ example : sourceValueOut configured ironwoodDeposit = some 6 ∧
 end Tests.CrossPoolAccountingSource
 
 open Tests.CrossPoolAccountingSource in
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.println report.compress; return 0
   | _ => IO.eprintln "cross_pool_accounting_source_probe"; return 2

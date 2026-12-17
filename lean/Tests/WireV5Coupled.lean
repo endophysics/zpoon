@@ -1,5 +1,9 @@
+module
+
 import Zcash.Transaction.V5.Exec
 import Zcash.Validation.Historical.V5ProjectionSpec
+meta import Zcash.Transaction.V5.Exec
+meta import Zcash.Validation.Historical.V5ProjectionSpec
 
 namespace Tests.WireV5Coupled
 

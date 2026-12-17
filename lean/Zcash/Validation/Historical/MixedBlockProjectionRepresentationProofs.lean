@@ -1,5 +1,9 @@
-import Zcash.Encoding.Words.Proofs
-import Zcash.Validation.Historical.MixedBlockProjectionSpec
+module
+
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Validation.Historical.MixedBlockProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockProjection
 

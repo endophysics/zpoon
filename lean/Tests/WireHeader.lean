@@ -1,4 +1,7 @@
+module
+
 import Zcash.Header.Wire.Proofs
+meta import Zcash.Header.Wire.Proofs
 
 namespace Tests.WireHeader
 

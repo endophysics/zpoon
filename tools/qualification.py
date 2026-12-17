@@ -42,6 +42,8 @@ class ProcessResourceLimit(QualificationError):
 
 
 CATALOG_TESTS = (
+    "test_lean_header.py",
+    "test_concrete_blake_build_artifacts.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -65,6 +67,9 @@ CATALOG_TESTS = (
     "sapling_tree_genuine.py",
 )
 MUTATION_CONTROLS = {
+    "changed private implementation", "private unapproved axiom", "private compiler substitution",
+    "forbidden private meta path", "missing facade re-export", "missing private companion",
+    "omitted public equivalence",
     "coupled checker and predicate change",
     "extra acceptance premise",
     "admitted proof",
@@ -509,6 +514,7 @@ MANDATORY_CASES = {
         "test_representation_domains_reject_omission_and_substitution",
     },
     "adversarial_controls.py": {
+        "test_edit_cannot_escape_into_an_attributed_or_meta_declaration",
         "test_same_verdict_does_not_hide_changed_decoded_input",
         "test_changed_operator_commitment_refuses_to_run",
         "test_omitted_required_positive_blocks_fast_command_before_build",
@@ -688,6 +694,9 @@ def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[d
         require(script.is_file(), f"lean-integrity: required control script is missing: {script}")
         transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script)], cases)
         cases_seen = re.findall(r"^rejected: (.+?) \(", transcript, re.MULTILINE)
+        if filename == "lean_integrity_mutations.py":
+            require("passed: alternate private proof (unchanged logical contract)" in transcript,
+                    "lean-integrity: alternate private proof did not pass")
         require(len(cases_seen) == len(set(cases_seen)) and not observed.intersection(cases_seen),
                 f"lean-integrity: duplicate mutation receipt in {filename}")
         cases[-1].update(script=identity(script), mutations=sorted(cases_seen), executions=len(cases_seen))

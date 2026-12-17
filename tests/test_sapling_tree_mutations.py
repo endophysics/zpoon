@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import sapling_tree_mutations as mutations
@@ -17,59 +18,78 @@ class SaplingTreeMutationEvidence(unittest.TestCase):
             root = Path(temp)
             case = root / 'full-tree-off-by-one'
             case.mkdir()
+            source = root / 'lean' / mutations.EXEC
+            source.parent.mkdir(parents=True)
+            source.write_text('module\n')
             def artifact(name, content):
                 path = case / name
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
                 return mutations._file(root, path)
 
             witness = artifact('witness', b'witness')
             mutant = artifact('mutant', b'mutant source')
-            original_module = artifact('original-Exec.selected.olean', b'original module')
-            module = artifact('Exec.olean', b'mutant module')
             input_record = artifact('input', b'input')
             compiler = {'bytes': 5, 'sha256': 'a' * 64}
+            stem = Path(mutations.EXEC).with_suffix('').as_posix()
+            label = mutations._label(mutations.EXEC)
+            suffixes = ('.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig')
+            def group(prefix, content):
+                return {suffix: artifact(prefix + stem + suffix, content + suffix.encode())
+                        for suffix in suffixes}
+            produced = group('rebuilt/', b'mutant')
+            original = group('selected/original/', b'baseline')
+            selected = group('selected/execute/', b'mutant')
             module_name = str(Path(mutations.EXEC).with_suffix('.olean'))
             def launch(argv, cwd, lean_path, source, selected, stdin=None):
                 return {'argv': argv, 'cwd': cwd, 'executable': compiler.copy(),
                         'leanPath': [lean_path], 'source': source, 'selected': selected, 'stdin': stdin}
-            def selected(role, record):
-                return [{'module': module_name, 'role': role, 'artifact': record}]
+            def selection(role, group):
+                return [{'module': module_name, 'role': role, 'artifacts': group}]
             row = {'id': 'full-tree-off-by-one', 'classification': 'behavioral',
-                   'witness': witness, 'mutant': mutant, 'module': module, 'input': input_record,
+                   'witness': witness, 'mutant': mutant, 'module': produced['.olean'], 'input': input_record,
                    'commands': [
                        {'label': 'original', 'launch': launch(
                            ['compiler', '--run', 'source/lean/' + mutations.WITNESS], 'source/lean',
-                           'original-build', witness, selected('original-build', original_module), input_record)},
-                       {'label': 'compile-Exec', 'launch': launch(
+                           'original-build', witness, selection('original-build', original), input_record)},
+                       {'label': label, 'launch': launch(
                            ['compiler', '--root=sandbox/lean', '-o', 'overlay/' + module_name,
                             'sandbox/lean/' + mutations.EXEC], 'sandbox/lean', 'overlay', mutant, [])},
                        {'label': 'execute', 'launch': launch(
                            ['compiler', '--run', 'sandbox/lean/' + mutations.WITNESS], 'sandbox/lean',
-                           'overlay', witness, selected('overlay', module), input_record)}]}
+                           'overlay', witness, selection('overlay', selected), input_record)}]}
             for record in row['commands']:
-                stem = record['label']
-                record['launch']['source'] = artifact(stem + '.source.lean',
-                    b'mutant source' if stem == 'compile-Exec' else b'witness')
+                name = record['label']
+                record['launch']['source'] = artifact(name + '.source.lean',
+                    b'mutant source' if name == label else b'witness')
                 for stream in ('stdout', 'stderr'):
-                    record[stream] = artifact(f'{stem}.{stream}.log', b'')
-            row['commands'][1]['launch']['produced'] = module
-            row['commands'][2]['launch']['selected'][0]['artifact'] = artifact('execute-Exec.selected.olean', b'mutant module')
-            mutations._check_launches(root, row, compiler, root)
-            corruptions = [
-                lambda x: x.pop('argv'),
-                lambda x: x.__setitem__('cwd', 'source/lean'),
-                lambda x: x.__setitem__('leanPath', ['original-build', 'overlay']),
-                lambda x: x['executable'].__setitem__('sha256', 'b' * 64),
-                lambda x: x.__setitem__('stdin', None),
-                lambda x: x.__setitem__('source', mutant),
-                lambda x: x['selected'][0].__setitem__('artifact', original_module),
-                lambda x: x['selected'][0].__setitem__('role', 'original-build'),
-                lambda x: x.pop('selected'),
-            ]
-            for corrupt in corruptions:
+                    record[stream] = artifact(f'{name}.{stream}.log', b'')
+            row['commands'][1]['launch']['produced'] = produced
+            with patch.object(mutations, '_plan', return_value=([mutations.EXEC], mutations.WITNESS)):
+                mutations._check_launches(root, row, compiler, root)
+                corruptions = [
+                    lambda x: x.pop('argv'),
+                    lambda x: x.__setitem__('cwd', 'source/lean'),
+                    lambda x: x.__setitem__('leanPath', ['original-build', 'overlay']),
+                    lambda x: x['executable'].__setitem__('sha256', 'b' * 64),
+                    lambda x: x.__setitem__('stdin', None),
+                    lambda x: x.__setitem__('source', mutant),
+                    lambda x: x['selected'][0]['artifacts'].pop('.olean.private'),
+                    lambda x: x['selected'][0]['artifacts'].__setitem__('.ir', original['.ir']),
+                    lambda x: x['selected'][0].__setitem__('role', 'original-build'),
+                    lambda x: x.pop('selected'),
+                ]
+                for corrupt in corruptions:
+                    changed = copy.deepcopy(row)
+                    corrupt(changed['commands'][-1]['launch'])
+                    with self.subTest(corrupt=corrupt), self.assertRaises(QualificationError):
+                        mutations._check_launches(root, changed, compiler, root)
                 changed = copy.deepcopy(row)
-                corrupt(changed['commands'][-1]['launch'])
-                with self.subTest(corrupt=corrupt), self.assertRaises(QualificationError):
+                record = changed['commands'][-1]['launch']['selected'][0]['artifacts']['.olean.private']
+                path = root / record['relative']
+                path.write_bytes(b'resealed baseline private body')
+                record.update(mutations._file(root, path))
+                with self.assertRaisesRegex(QualificationError, 'differs from retained'):
                     mutations._check_launches(root, changed, compiler, root)
 
     def test_exact_inventory_rejects_missing_and_equal_count_substitution(self):
@@ -79,7 +99,7 @@ class SaplingTreeMutationEvidence(unittest.TestCase):
             out = Path(temp)
             for names in variants:
                 (out / 'report.json').write_text(json.dumps({
-                    'schema': 2, 'cases': [{'id': name} for name in names]}))
+                    'schema': 3, 'cases': [{'id': name} for name in names]}))
                 with self.assertRaises(QualificationError):
                     mutations.check_evidence(out, compiler={'bytes': 5, 'sha256': 'a' * 64})
 

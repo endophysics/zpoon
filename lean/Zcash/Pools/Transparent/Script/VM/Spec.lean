@@ -1,5 +1,9 @@
-import Zcash.Pools.Transparent.Script.VM.Local
-import Zcash.Pools.Transparent.Script.VM.SigningSpec
+module
+
+public import Zcash.Pools.Transparent.Script.VM.Local
+public import Zcash.Pools.Transparent.Script.VM.SigningSpec
+
+@[expose] public section
 
 namespace Zcash.Pools.Transparent.Script.VM
 

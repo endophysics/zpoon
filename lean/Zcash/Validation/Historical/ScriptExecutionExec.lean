@@ -1,7 +1,11 @@
-import Zcash.Validation.Historical.ScriptExecutionSpec
-import Zcash.Validation.Historical.ScriptDigestExec
-import Zcash.Pools.Transparent.Script.VM.Exec
-import Zcash.Pools.Transparent.Script.VM.Replay
+module
+
+public import Zcash.Validation.Historical.ScriptExecutionSpec
+public import Zcash.Validation.Historical.ScriptDigestExec
+public import Zcash.Pools.Transparent.Script.VM.Exec
+public import Zcash.Pools.Transparent.Script.VM.Replay
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.ScriptExecution
 

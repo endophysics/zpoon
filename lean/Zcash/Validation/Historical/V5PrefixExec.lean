@@ -1,6 +1,10 @@
-import Zcash.Transaction.Identity.PreV5.Exec
-import Zcash.Validation.Historical.V5ComputedProjectionExec
-import Zcash.Validation.Historical.V5PrefixSpec
+module
+
+public import Zcash.Transaction.Identity.PreV5.Exec
+public import Zcash.Validation.Historical.V5ComputedProjectionExec
+public import Zcash.Validation.Historical.V5PrefixSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.V5SignatureDigest
 

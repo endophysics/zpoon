@@ -1,5 +1,9 @@
-import Zcash.Validation.Historical.SaplingTreeValidationSpec
-import Zcash.Validation.Historical.MixedBlockValidationSpec
+module
+
+public import Zcash.Validation.Historical.SaplingTreeValidationSpec
+public import Zcash.Validation.Historical.MixedBlockValidationSpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.MixedBlockValidation
 

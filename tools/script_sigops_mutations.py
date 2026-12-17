@@ -80,7 +80,8 @@ def run(root, out, lake):
         row = dict(id=name, expected=WANTED, compiler=identity(lean), witness=identity(source), launches=[])
         with isolated_lean(root, case, (edit,), row) as sandbox:
             rebuild = {SPEC: [EXEC, BLOCK, CONTROL], EXEC: [BLOCK, CONTROL], BLOCK: [CONTROL], FINAL: [CONTROL]}
-            env, row['module'] = build_overlay(root, sandbox, case, edit, lean, row['launches'], *rebuild[edit.path])
+            env, row['module'] = build_overlay(root, sandbox, case, edit, lean, row['launches'],
+                                               *rebuild[edit.path], consumer=WITNESS)
             _, stdout, _ = run_process(sandbox, case, 'execute', [str(lean), '--run', str(sandbox / WITNESS)],
                                        row['launches'], timeout=30, env=env)
             row['actual'] = json.loads(Path(stdout).read_text())

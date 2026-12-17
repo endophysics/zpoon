@@ -7,6 +7,9 @@ from pathlib import Path
 
 from historical_mutation import Edit, build_lean, isolated_lean, run_bounded
 from qualification import require
+from lean_artifacts import module_files
+from observations import identity
+from v5_wire_mutations import seed_overlay
 
 FAMILY = "mixed-block-shielded-history-adequacy"
 SOURCE = "shielded-history-source-countermodels"
@@ -54,17 +57,27 @@ def run(root: Path, output: Path) -> tuple[dict, list, list]:
         edits = (Edit(FILE, "theorem FixedNoteHistory.acceptedCut ", HEADER, replacement),)
         with isolated_lean(root, work, edits, receipt) as mutant:
             compiled = mutant / ".lake/build/lib/lean"
-            shutil.copytree(root / "lean/.lake/build/lib/lean", compiled)
-            target = compiled / FILE.replace(".lean", ".olean")
+            compiled.mkdir(parents=True)
+            relative = Path(FILE).with_suffix(".olean")
+            seed_overlay(root / "lean/.lake/build/lib/lean", compiled, {relative})
+            target = compiled / relative
             lean_path = str(compiled)
             lean = os.environ.get("ZPOON_LEAN", "lean")
             command = ["env", f"LEAN_PATH={lean_path}", lean]
             run_bounded(mutant, work, "mutant-endpoint",
                         [*command, FILE, "-o", str(target)], commands, seconds=30, memory_mib=4096)
+            receipt["compiled"] = {}
+            for suffix, path in module_files(target).items():
+                saved = work / path.name
+                shutil.copyfile(path, saved)
+                receipt["compiled"][suffix] = identity(saved)
+                artifacts.append(receipt["compiled"][suffix])
             transcript, _, status = run_bounded(mutant, work, "unchanged-consumer",
                 [*command, "Tests/ShieldedHistoryAdequacy.lean"], commands, seconds=30,
                 memory_mib=4096, check=False)
-            require(status != 0 and DIAGNOSTIC in transcript,
+            require(status == 1 and DIAGNOSTIC in transcript and
+                    not any(token in transcript for token in ("unexpected token", "Unknown identifier",
+                                                              "unknown module", "phase mismatch")),
                     f"{identifier}: missing specific expanded-premise rejection")
         cases.append(dict(receipt, id=identifier, status="passed", executions=1,
                           outcome="consumer-contract-weakening-detected", commands=commands,

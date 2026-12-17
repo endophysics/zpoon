@@ -1,5 +1,9 @@
-import Zcash.Commitments.History.CacheSpec
-import Zcash.Validation.Historical.HistorySpec
+module
+
+public import Zcash.Commitments.History.CacheSpec
+public import Zcash.Validation.Historical.HistorySpec
+
+@[expose] public section
 
 namespace Zcash.Validation.Historical.CheckedHistory
 

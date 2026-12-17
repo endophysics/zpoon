@@ -1,6 +1,11 @@
-import Zcash.Commitments.History.NodeExec
-import Zcash.Encoding.Words.Proofs
-import Zcash.Header.CompactProofs
+module
+import all Zcash.Commitments.History.NodeSpec
+
+public import Zcash.Commitments.History.NodeExec
+public import Zcash.Encoding.Words.Proofs
+public import Zcash.Header.CompactProofs
+
+@[expose] public section
 
 namespace Zcash.Commitments.History
 
@@ -36,7 +41,9 @@ theorem SourceLeaf.work_quotient {format : Format} {input : LeafInput} {node : N
       node.work = 2 ^ 256 / (target + 1) := leaf.work
 
 theorem sourceParent_work_mod (left right : Node) (digest : Hash32) :
-    (sourceParent left right digest).work = (left.work + right.work) % (2 ^ 256) := rfl
+    (sourceParent left right digest).work = (left.work + right.work) % (2 ^ 256) := by
+  unfold sourceParent
+  rfl
 
 theorem sourceParent_work_exact (left right : Node) (digest : Hash32)
     (noWrap : left.work + right.work < 2 ^ 256) :
