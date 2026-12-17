@@ -44,6 +44,8 @@ class ProcessResourceLimit(QualificationError):
 CATALOG_TESTS = (
     "test_lean_header.py",
     "test_concrete_blake_build_artifacts.py",
+    "mutation_module_closure_controls.py",
+    "v7_module_units_controls.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -91,6 +93,24 @@ MANDATORY_CASES = {
         "test_role_coverage_and_no_raw_trace_in_group", "test_missing_and_substituted_companions",
         "test_detached_receipt_binds_roles_source_and_toolchain",
         "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
+    },
+    "mutation_module_closure_controls.py": {
+        "test_companion_identity_and_foreign_link",
+        "test_private_and_meta_edges_rebuild_consumers", "test_foreign_root_rejected",
+        "test_embedded_profile_is_bound_to_compiled_closure",
+        "test_substituted_or_missing_companions", "test_retained_role_substitution",
+        "test_missing_retained_companion", "test_stale_invalidated_and_live_substitution",
+        "test_unselected_live_sources_and_companions", "test_indirect_and_multiple_live_roots",
+        "test_changed_source_cannot_add_foreign_import",
+        "test_pristine_extra_rejected_before_copy",
+        "test_retention_rejects_live_extras_and_partial_selections",
+        "test_rebuilt_selection_and_source_only_terminal",
+        "test_retention_rechecks_unrebuilt_roles_and_sources",
+    },
+    "v7_module_units_controls.py": {
+        "test_header_and_sections_are_preserved", "test_missing_or_late_owner_is_not_imported_from_cache",
+        "test_legacy_owner_is_not_a_module_experiment", "test_phase_only_local_dependency_is_rejected",
+        "test_unclosed_namespace_rejected", "test_imported_or_omitted_equivalence_is_rejected",
     },
     "contract_integrity_regressions.py": {
         "test_definition_body_change_changes_transitive_semantic_digest",
