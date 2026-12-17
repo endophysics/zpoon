@@ -50,8 +50,8 @@ FAULTS = (
     Fault('invented-transparent','bound-transparent-balanced-bypass',A,(('ModernExec',
         'if Transparent7 v then','if True then'),)),
     Fault('decode-as-accounting', 'bound-transparent-pq-output', 'bound-witness-a', (
-        ('ModernExec', 'import Zcash.Transaction.V7.Shielded.Projection',
-         'import Zcash.Transaction.V7.Shielded.Projection\nimport Zcash.Transaction.V7.Transparent.Projection'),
+        ('ModernExec', 'public import Zcash.Transaction.V7.Shielded.Projection',
+         'public import Zcash.Transaction.V7.Shielded.Projection\npublic import Zcash.Transaction.V7.Transparent.Projection'),
         ('ModernExec', 'if Transparent7 v then',
          'let projected := match Transparent.select c.remaining v with\n'
          '    | .ok (.projected _) => true\n'
