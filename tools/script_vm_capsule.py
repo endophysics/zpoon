@@ -17,11 +17,14 @@ MANIFEST = 'script-vm-capsule.json'
 SCHEMA = 'zpoon.script-vm.capsule.v1'
 FORMATS = {'script-vm': (MANIFEST, SCHEMA),
            'concrete-blake': ('concrete-blake-capsule.json', 'zpoon.concrete-blake.capsule.v2'),
+           'sapling-state-provenance': ('sapling-state-provenance-capsule.json', 'zpoon.sapling-state-provenance.capsule.v1'),
            'sapling-tree-component': ('sapling-tree-capsule.json', 'zpoon.sapling-tree.capsule.v1')}
 
 
 def reader(name):
-    if name == 'concrete-blake':
+    if name == 'sapling-state-provenance':
+        import sapling_provenance_qualification as gate
+    elif name == 'concrete-blake':
         import concrete_blake_qualification as gate
     elif name == 'sapling-tree-component':
         import sapling_tree_qualification as gate
@@ -113,6 +116,7 @@ def trusted_reader(roles, gate):
     """Only independently installed Python modules identical to the sealed source may check it."""
     trusted = Path(__file__).resolve().parent
     module = {'script-vm': 'script_vm_qualification.py', 'sapling-tree-component': 'sapling_tree_qualification.py',
+              'sapling-state-provenance': 'sapling_provenance_qualification.py',
               'concrete-blake': 'concrete_blake_qualification.py'}
     require(Path(gate.__file__).resolve() == trusted / module[gate.GATE], 'untrusted gate reader')
     scripts = {path.name: path for path in trusted.glob('*.py')}

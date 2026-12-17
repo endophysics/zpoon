@@ -134,6 +134,7 @@ import Zcash.Validation.Historical.NoteTreeCompleteness
 import Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
 import Zcash.Validation.Historical.SaplingTreeCompleteness
 import Zcash.Chain.Historical.SaplingTreeProofs
+import Zcash.Chain.Historical.SaplingProvenanceProofs
 import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs
 

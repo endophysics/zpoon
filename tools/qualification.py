@@ -78,6 +78,10 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "sapling_provenance_evidence_controls.py": {
+        "test_original_observations", "test_compact_correspondence", "test_page_protocol", "test_empty_and_carry",
+        "test_failed_publication", "test_retry_and_successor", "test_installed_inventory", "test_parent_balance",
+    },
     "sapling_tree_evidence_controls.py": {
         "test_unmodified_detached_inputs", "test_refusal_retries", "test_late_root_prefixes",
         "test_retry_after_preflight_does_not_skip_a_job", "test_wire_retry_job",
@@ -817,6 +821,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     script_vm.arguments(subcommands.add_parser(script_vm.GATE))
     import sapling_tree_qualification as sapling_tree
     sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
+    import sapling_provenance_qualification as provenance
+    provenance.arguments(subcommands.add_parser(provenance.GATE))
     import concrete_blake_qualification as concrete_blake
     concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification

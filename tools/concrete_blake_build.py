@@ -23,7 +23,7 @@ PROOFS = 'Zcash.Validation.Historical.ConcreteBlakeProofs'
 TESTS = ('Tests.ConcreteBlakeDependencies', 'Tests.ConcreteBlakeRuntime', 'Tests.HistoricalNu8RawProbe',
          'Tests.HistoricalSourceDomain', 'Tests.NU8Source')
 TARGETS = (*ACTORS.values(), '+Tests.ConcreteBlakeDependencies', '+Tests.ConcreteBlakeRuntime')
-DOWNSTREAM = 'examples/downstream/Blake2b256.lean'
+DOWNSTREAM = ('examples/downstream/Blake2b256.lean', 'examples/downstream/SaplingProvenance.lean')
 RECORDS = ('build.json', 'fresh-integrity.json')
 TOOLS = ('lean', 'lake', 'leanc', 'clang')
 LIB = Path('lean/.lake/build/lib/lean')
@@ -38,7 +38,7 @@ def _save(path, value):
 
 def inputs(root):
     return {'lean/' + name: digest for name, digest in lean_inventory(root / 'lean').items()} | {
-        DOWNSTREAM: sha256(root / DOWNSTREAM)}
+        name: sha256(root / name) for name in DOWNSTREAM}
 
 
 def _sources(record, selected, staged):

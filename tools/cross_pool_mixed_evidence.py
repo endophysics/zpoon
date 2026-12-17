@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import groupby
 import json
 from pathlib import Path
 import shutil
@@ -314,13 +315,14 @@ def _source_flows(raw: bytes, trace, height: int, maximum: int, label: str) -> t
     return reference, flows
 
 
-_SNAPSHOT_CORE_COMPONENTS = frozenset({
+# Protocol.nextSnapshotFrame visits nonempty components in this order.
+_SNAPSHOT_CORE_COMPONENTS = (
     "headers", "utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors", "saplingNullifiers",
     "historyPeaks", "prefix",
-})
+)
 _SNAPSHOT_MODERN_COMPONENTS = {
-    "orchard": frozenset({"orchardAnchors", "orchardNullifiers"}),
-    "ironwood": frozenset({"ironwoodAnchors", "ironwoodNullifiers"}),
+    "orchard": ("orchardAnchors", "orchardNullifiers"),
+    "ironwood": ("ironwoodAnchors", "ironwoodNullifiers"),
 }
 _ISSUED_COORDINATES = (
     "transparentValueBalance", "sproutValueBalance", "saplingValueBalance", "orchardValueBalance",
@@ -385,37 +387,44 @@ def _challenge_script_occurrence(receipts: tuple[Json, ...], reference: Json, fl
     raise QualificationError(f"{identifier}: comparator accepted the wrong original occurrence")
 
 
-def _snapshot(frames: object, label: str, *, pool_effects: bool = False) -> tuple[Json, dict[str, list[Any]]]:
+def _snapshot(frames: object, label: str, *, pool_effects: bool = False,
+              canonical_pages: bool = False) -> tuple[Json, dict[str, list[Any]]]:
     require(isinstance(frames, list) and len(frames) >= 2 and isinstance(frames[0], dict)
             and isinstance(frames[-1], dict), f"{label}: incomplete full snapshot")
     begin, end = frames[0], frames[-1]
     require(set(begin) == {"schemaVersion", "outcome", "state", "storedNsmValueBalance"}
-            and begin.get("schemaVersion") == 2 and begin.get("outcome") == "snapshot_begin"
+            and type(begin["schemaVersion"]) is int and begin["schemaVersion"] == 2 and begin["outcome"] == "snapshot_begin"
             and isinstance(begin.get("state"), dict) and type(begin.get("storedNsmValueBalance")) is int
-            and set(end) == {"schemaVersion", "outcome", "counts"} and end.get("schemaVersion") == 2
+            and set(end) == {"schemaVersion", "outcome", "counts"}
+            and type(end["schemaVersion"]) is int and end["schemaVersion"] == 2
             and end.get("outcome") == "snapshot_end" and isinstance(end.get("counts"), dict),
             f"{label}: snapshot envelope differs")
     state, counts = begin["state"], end["counts"]
     require(all(isinstance(name, str) and type(value) is int and value >= 0 for name, value in counts.items()),
             f"{label}: untyped component count")
-    require(not pool_effects or "inactiveComponents" in state,
+    require(not (pool_effects or canonical_pages) or "inactiveComponents" in state,
             f"{label}: snapshot inactive-component contract is absent")
     inactive = state.get("inactiveComponents", [])
-    require(isinstance(inactive, list) and len(inactive) == len(set(inactive))
-            and set(inactive) <= set(_SNAPSHOT_MODERN_COMPONENTS),
+    require(isinstance(inactive, list) and all(isinstance(pool, str) and pool in _SNAPSHOT_MODERN_COMPONENTS
+                                              for pool in inactive) and len(inactive) == len(set(inactive)),
             f"{label}: inactive component domain differs")
-    if pool_effects:
-        expected = set(_SNAPSHOT_CORE_COMPONENTS)
-        expected.update(component for pool, components in _SNAPSHOT_MODERN_COMPONENTS.items()
+    expected = None
+    if pool_effects or canonical_pages:
+        expected = list(_SNAPSHOT_CORE_COMPONENTS)
+        expected.extend(component for pool, components in _SNAPSHOT_MODERN_COMPONENTS.items()
                         if pool not in inactive for component in components)
-        require(set(counts) == expected, f"{label}: snapshot component inventory differs")
-    return {**state, "storedNsmValueBalance": begin["storedNsmValueBalance"]}, _snapshot_pages(
-        counts, frames[1:-1], label)
+        if not canonical_pages:
+            require(counts.keys() == set(expected), f"{label}: snapshot component inventory differs")
+    entries = _snapshot_pages(counts, frames[1:-1], label, page_size=256 if canonical_pages else None,
+                              component_order=expected if canonical_pages else None)
+    return {**state, "storedNsmValueBalance": begin["storedNsmValueBalance"]}, entries
 
 
-def _snapshot_pages(counts: dict[str, int], frames: list[Json], label: str, *, page_size: int | None = None
-                    ) -> dict[str, list[Any]]:
-    pages: dict[str, list[Any]] = {}
+def _snapshot_pages(counts: dict[str, int], frames: list[Json], label: str, *, page_size: int | None = None,
+                    component_order: list[str] | None = None) -> dict[str, list[Any]]:
+    if component_order is not None:
+        require(counts.keys() == set(component_order), f"{label}: snapshot component inventory differs")
+    entries: dict[str, list[Any]] = {name: [] for name in counts}
     ordinals: dict[str, int] = {}
     for page in frames:
         require(isinstance(page, dict) and set(page) == {"schemaVersion", "outcome", "component", "ordinal", "entries"}
@@ -430,11 +439,14 @@ def _snapshot_pages(counts: dict[str, int], frames: list[Json], label: str, *, p
             require(len(values) == min(page_size, counts[name] - ordinal * page_size),
                     f"{label}: {name} has a missing or surplus page entry")
         ordinals[name] = ordinal + 1
-        pages.setdefault(name, []).extend(values)
-    require(set(pages) <= set(counts), f"{label}: uncounted snapshot component")
-    entries = {name: pages.get(name, []) for name in counts}
+        entries[name].extend(values)
     for name, count in counts.items():
         require(len(entries[name]) == count, f"{label}: {name} snapshot count differs")
+    if component_order is not None:
+        # Distinguish an omitted component from reordered but complete pages.
+        groups = [name for name, _ in groupby(frames, key=lambda frame: frame["component"])]
+        require(groups == [name for name in component_order if counts[name]],
+                f"{label}: snapshot component order differs")
     return entries
 
 

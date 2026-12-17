@@ -156,7 +156,7 @@ def _one_receipt(frame: dict) -> dict:
     return selected[0]
 
 
-def _check_actor(output: Path, selected, profile_bytes: bytes) -> list[dict]:
+def _check_actor(output: Path, selected, profile_bytes: bytes, *, transcript=LABEL) -> list[dict]:
     """Only consume the prescribed initialization and original receipt stream."""
     output = Path(output)
     index_path = output / 'prefix.index.jsonl'
@@ -173,7 +173,7 @@ def _check_actor(output: Path, selected, profile_bytes: bytes) -> list[dict]:
             [*(f'sapling-tree-h{h}' for h in range(1, 425)), POISON,
              *(f'sapling-tree-h{h}' for h in range(425, 430))], 'genuine attempt identity inventory differs')
     def streamed():
-        with (output / (LABEL + '.stdout.log')).open('rb') as stream:
+        with (output / (transcript + '.stdout.log')).open('rb') as stream:
             for line in stream:
                 value, = records(line)
                 yield value

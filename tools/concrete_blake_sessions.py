@@ -2,6 +2,7 @@
 from collections import Counter
 from copy import deepcopy
 from hashlib import blake2b
+from itertools import pairwise
 import json
 
 from concrete_blake_reference import check_frame
@@ -207,24 +208,79 @@ def _replay_control(row, healthy):
         require(not row['historyTrace'] and not row['noteTreeTrace'], name + ' reached post-Script work')
 
 
-def _snapshot(row, field):
-    full = row['full' + field.capitalize()]
-    first, *pages, end = full['snapshot']
-    meta = first['state']
-    counts = Counter()
-    for page in pages:
-        counts[page['component']] += len(page['entries'])
-    equal(dict(+counts), dict(+Counter(end['counts'])), 'full state page inventory')
-    state = row[field]
-    require(first['outcome'] == 'snapshot_begin' and end['outcome'] == 'snapshot_end' and
-            first['storedNsmValueBalance'] == full['nsmRaw'] and
-            meta['height'] == state['height'] and meta['tip'] == state['tip'] and
-            meta['profileSha256'] == state['profileSha256'] and full['modern']['tip'] == state['tip'] and
-            full['saplingActive'] is state['saplingTree']['active'] and
-            meta['saplingFrontier'] == state['saplingTree']['frontier'] and type(full['nsmRaw']) is int,
-            'missing full installed-state witness')
+def _snapshot_components(meta, entries, modern, label):
+    """The worker omits dormant modern components; the probe reports both pools."""
+    from cross_pool_mixed_evidence import _SNAPSHOT_MODERN_COMPONENTS, _snapshot_pages
+    from shielded_history_evidence import _pool_metadata
+
+    require(isinstance(modern, dict) and modern.keys() ==
+            {'schemaVersion', 'height', 'tip', 'profileSha256', 'pools', 'counts', 'pages'} and
+            type(modern['schemaVersion']) is int and modern['schemaVersion'] == 2 and
+            isinstance(modern['pools'], dict) and modern['pools'].keys() == _SNAPSHOT_MODERN_COMPONENTS.keys() and
+            isinstance(modern['counts'], dict) and all(type(n) is int and n >= 0 for n in modern['counts'].values())
+            and isinstance(modern['pages'], list), label + ': malformed modern observation')
+    order = [name for names in _SNAPSHOT_MODERN_COMPONENTS.values() for name in names]
+    tables = _snapshot_pages(modern['counts'], modern['pages'], label + '.modern', page_size=256, component_order=order)
+    inactive = []
+    fields = {'profileId', 'profileSha256', 'height', 'tip', 'era', 'chainWork', 'history', 'inactiveComponents',
+              'transparentValueBalance', 'deferredValueBalance', 'nsmValueBalance', 'storedNsmValueBalance',
+              'sproutRoot', 'sproutFrontier', 'sproutLeafCount', 'sproutValueBalance',
+              'saplingRoot', 'saplingFrontier', 'saplingLeafCount', 'saplingValueBalance'}
+    for pool, names in _SNAPSHOT_MODERN_COMPONENTS.items():
+        current = modern['pools'][pool]
+        _pool_metadata(current, label + '.' + pool)
+        if not current['active']:
+            inactive.append(pool)
+            continue
+        for key in ('root', 'frontier', 'leafCount', 'valueBalance'):
+            field = pool + key[0].upper() + key[1:]
+            fields.add(field)
+            equal(meta.get(field), current[key], label + '.' + field)
+        for name in names:
+            equal(entries.get(name), tables[name], label + '.' + name)
+    equal(meta['inactiveComponents'], inactive, label + '.inactiveComponents')
+    require(meta.keys() == fields, label + ': snapshot metadata fields')
+
+
+def _snapshot(row, field, *, paired_keys=None):
+    """Bind the full worker observation to this cut before computing its publication digest."""
+    from cross_pool_mixed_evidence import _snapshot as worker_snapshot
+
+    label = 'full' + field.capitalize()
+    full = row.get(label)
+    require(isinstance(full, dict) and full.keys() == {'snapshot', 'modern', 'nsmRaw', 'saplingActive'},
+            label + ': missing or malformed full-state witness')
+    meta, entries = worker_snapshot(full['snapshot'], label, canonical_pages=True)
+    state, modern = row[field], full['modern']
+    tree = state['saplingTree']
+    _snapshot_components(meta, entries, modern, label)
+    for key in ('height', 'tip', 'profileSha256'):
+        equal(meta.get(key), state[key], label + '.' + key)
+        equal(modern.get(key), state[key], label + '.modern.' + key)
+    equal(meta.get('profileId'), state['profile'], label + '.profileId')
+    equal(full['nsmRaw'], meta['storedNsmValueBalance'], label + '.nsmRaw')
+    require(type(tree['active']) is bool and type(tree['leafCount']) is int and
+            type(state['saplingValueBalance']) is int, label + ': compact Sapling fields')
+    equal(full['saplingActive'], tree['active'], label + '.saplingActive')
+    for name, expected in (('saplingRoot', tree['root']), ('saplingFrontier', tree['frontier']),
+                           ('saplingLeafCount', tree['leafCount']), ('saplingValueBalance', state['saplingValueBalance'])):
+        equal(meta.get(name), expected, label + '.' + name)
+
+    # The worker emits ordered keys, never stored values. Provenance separately
+    # audits every compact (key, value) pair against the original source history.
+    for name in ('saplingAnchors', 'saplingNullifiers'):
+        keys = entries[name]
+        path = label + '.' + name
+        if paired_keys is None:
+            pairs = state.get(name)
+            require(isinstance(pairs, list) and len(pairs) == len(keys), path + ': compact cardinality')
+            require(all(isinstance(key, str) and pair == [key, key] for key, pair in zip(keys, pairs, strict=True))
+                    and all(a < b for a, b in pairwise(keys)), path + ': compact key inventory')
+        else:
+            require(name not in state, path + ': unexpected paired inventory')
+            equal(keys, sorted(paired_keys[name]), path)
     if field == 'installed':
-        equal(full['modern'], row['modern'], 'installed modern state')
+        equal(modern, row['modern'], 'installed modern state')
     return canonical_hash(full)
 
 
@@ -242,11 +298,15 @@ def session(output, mode, frames, profile):
     genesis = next(actor, None)
     require(genesis is not None, 'missing initialization')
     _selection(genesis, mode)
+    require('fullBefore' not in genesis and 'fullInstalled' not in genesis, 'unexpected genesis snapshot')
     state = genesis['installed']
     require(state['height'] == 0 and state['tip'] == init['block']['hash'] and
             state['profileSha256'] == init['profileSha256'] and genesis['initialization']['outcome'] == 'initialized',
             'wrong checked genesis')
     previous_modern = genesis['modern']
+    # The paired modes do not emit compact maps. Collect their key inventory
+    # from accepted roots and source-checked transactions, never from page counts.
+    paired_keys = {'saplingAnchors': {state['saplingTree']['root']}, 'saplingNullifiers': set()}
     snapshots, pending, selected = {}, [], {}
     counts, totals, elapsed = Counter(), Counter(), 0
     accepted = 0
@@ -262,19 +322,6 @@ def session(output, mode, frames, profile):
                 name + ' missing live step')
         height = state['height'] + 1
         ok = row['status'] == 'ok'
-        if height in HEIGHTS:
-            before, after = _snapshot(row, 'before'), _snapshot(row, 'installed')
-            if last_full is not None:
-                equal(before, last_full, name + ' did not consume full publication')
-            if not ok:
-                equal(after, before, name + ' partially installed state')
-            last_full = after
-            snapshots[name] = dict(before=before, after=after)
-            if mode == 'local':
-                pure = dict(status='ok', completionEqual=True, headerEqual=True, stateEqual=True) if ok else dict(status='staged-refused')
-                equal(row['pureFinish'], pure, name + ' pure exact-byte replay')
-        else:
-            last_full = None
         if not ok:
             require(row['status'] == 'refused' and row['retained'] is True, name + ' refusal not retained')
             equal(row['installed'], state, name + ' failed publication')
@@ -316,6 +363,26 @@ def session(output, mode, frames, profile):
                 selected[name] = dict(stats=stats, status=row['status'], tip=row['installed']['tip'],
                                       root=row['installed']['historyRoot'], bytes=frame['request']['limit'],
                                       combined=row.get('combined'), nanos=row['stepNanos'])
+        if height in HEIGHTS:
+            before = _snapshot(row, 'before', paired_keys=paired_keys)
+            if last_full is not None:
+                equal(before, last_full, name + ' did not consume full publication')
+        if ok:
+            paired_keys['saplingAnchors'].add(row['installed']['saplingTree']['root'])
+            paired_keys['saplingNullifiers'].update(spend['nullifier'] for tx in row['block']['transactions']
+                                                    for spend in tx['saplingSpends'])
+        if height in HEIGHTS:
+            after = _snapshot(row, 'installed', paired_keys=paired_keys)
+            if not ok:
+                equal(after, before, name + ' partially installed state')
+            last_full = after
+            snapshots[name] = dict(before=before, after=after)
+            if mode == 'local':
+                pure = dict(status='ok', completionEqual=True, headerEqual=True, stateEqual=True) if ok else dict(status='staged-refused')
+                equal(row['pureFinish'], pure, name + ' pure exact-byte replay')
+        else:
+            require('fullBefore' not in row and 'fullInstalled' not in row, name + ' unexpected snapshot')
+            last_full = None
         _wire(row, mode, wire, counts)
         state, previous_modern = row['installed'], row['modern']
     require(next(wire, None) is None and not pending, 'surplus wire events or unconsumed controls')

@@ -618,6 +618,34 @@ digest reference, not the SDK field, point or key constructors. The
 `historical-nu5-fixture --sapling-context PROFILE CORPUS NEW_DIR` factory
 is test-only and requires the pinned configured NU6.3 prefix.
 
+### Sapling state from accepted history
+
+Use a fresh output directory and the issued Script root pinned below.
+The native providers are the locked SHA and note-tree binaries built
+[for the Sapling tree component](#sapling-note-tree-component). The gate
+builds the mixed actor and proof imports in an isolated Lake project,
+compares the semantic export to the selected contract, and checks the
+downstream example. No previously built Lean actor is accepted.
+`--sapling-inventory` on the audited local BLAKE actor emits both the keys
+and values of the actual Sapling tables. It does not import any new state.
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/provenance" sapling-state-provenance \
+  --sha-backend target/release/sha256-batch \
+  --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
+  --script-capsule "$ISSUED_SCRIPT_ROOT"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance export "$RUN/provenance" "$ARCHIVE"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance unpack "$ARCHIVE" "$ISSUED" \
+  --manifest-sha256 "$DIGEST"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance verify --issued-root "$ISSUED" \
+  --manifest-sha256 "$DIGEST" --vendor "$PWD/vendor/zebra"
+```
+
+Keep the archive outside the checkout; `DIGEST` is the separately retained
+manifest SHA-256 printed by export. Verification uses a trusted matching
+reader and the checked external vendor tree, never the archived binaries.
+See [claim and execution scope](qualification.md#sapling-state-from-accepted-history).
+
 ### Sapling note-tree component
 
 The `sapling-tree-component` control needs the mixed actor, the bounded

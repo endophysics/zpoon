@@ -1279,6 +1279,63 @@ fail before candidate MMR construction, leave the same accepted state in
 the actor, and be followed by a healthy retry whose state is used by the
 next genuine block.
 
+### Sapling state from accepted history
+
+[Run `sapling-state-provenance`](native-checks.md#sapling-state-from-accepted-history)
+separately from the bounded suite. The lane starts at checked genesis,
+not a restored cache. It uses configured-regtest-nu7 through H429 (before
+NU7 activation). The authenticated Script campaign supplies original
+requests and receipts only. Current Lean checks the plan again; the Python
+reader independently recomputes modern Sapling jobs, public inputs, signing
+messages, proof/signature association, binding keys and public deltas. It
+does not rerun or prove the original cryptographic batch verdict.
+
+The protocol chains transaction treestates and final block treestates
+(`protocol.tex:4186–4212`). Spend anchors refer to earlier final trees
+(4321–4325), while nullifier uniqueness includes earlier uses in the same
+transaction (4440–4451). The V4 anchor belongs to each Spend; V5/V6 have
+one shared field only with Spends (14440–14467; ZIP 225 and ZIP 229).
+Coinbase has no Sapling Spends and can contribute Outputs from Heartwood.
+The installed validator index contains the prescribed genesis root and
+**every** completed root, not just roots from active blocks. Dormant cuts
+register the same empty root repeatedly. This operational index is not
+a proof of the existence of a spendable note or a unique historical path.
+
+- `SaplingHistory.inventory` uses independent source genesis, projection
+  and transition certificates. Both lookup directions include the stored
+  value. `sourceStreams`, `historicalSpendReadback` and
+  `historicalOutputReadback` preserve original fields and ordinals.
+- `FixedSaplingHistory.acceptedCut` derives the tree, including cache
+  format and frontier geometry, from one Pedersen interpretation,
+  `InitialRootAgreement` and actual mixed successes. `recordedTree`
+  covers each registration index, even with repeated root values.
+  `anchorTree` gives a prefix witness, not a root inverse.
+- `FixedSaplingStep.verifiedSpend` and `verifiedOutput` join actual
+  V5/V6 batch uses and public accounting to those occurrences. The former
+  uses the retained parent anchors but the latest insertion cut. The
+  latter identifies the canonical field element at the full Output
+  prefix offset, independent of Spend count and MMR epochs. Neither
+  theorem imports verifier meaning, extraction or hidden-balance premises.
+  V4 coverage is state and source readback, not a new verification plan.
+
+The reader evaluates complete interval trees using one consistent finite
+table of observed node answers. It checks every staged state and selected
+pure exact-byte replays. Each full parent and installed snapshot must match
+the audited Sapling root, frontier, leaf count, public balance and ordered
+key inventories. The compact maps separately establish stored values.
+Pages follow worker component order, starting at ordinal zero per component,
+with 256 entries except the last. Empty Sapling components require a zero
+count and **no** page. The multi-transaction, multi-Spend insertion cut is
+a synthetic model check, not an additional authorized transaction.
+H420 changes the MMR epoch with a populated
+Sapling tree. At H425 a changed redundant frontier must fail at the receipt
+comparison, preserve the complete publication, then permit replacement
+and H426. H429 includes a genuine V6 Spend and two Outputs. A source
+mutation or changed snapshot rejected by this reader is an audit failure,
+not an actor consensus decision. No public ancestry, imported-state
+authentication, circuit path binding, hidden-note security, durability
+or general reorganization handling follows.
+
 ### Sapling note tree
 
 The mixed validator checks the retained Sapling cache and constructs its

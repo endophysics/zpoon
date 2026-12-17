@@ -375,8 +375,11 @@ private def resultFields (result : MixedBlockCommitments.Result) (combined : Opt
    ("duplicateTxids", toJson (Zcash.Commitments.TransactionMerkle.duplicateIds ids)),
    ("combined", optionalHash combined)]
 
+private def inventoryJson (table : Std.TreeMap Hash32 Hash32) : Json :=
+  .arr (table.foldl (fun rows key value => rows.push (.arr #[hashJson key, hashJson value])) #[])
+
 private def stateJson (state : State) (saplingBalance : Bool := false) (ironwoodBalance : Bool := false)
-    (saplingTree : Bool := false) : Json := Json.mkObj <| [
+    (saplingTree : Bool := false) (inventory : Bool := false) : Json := Json.mkObj <| [
   ("height", toJson state.height), ("tip", hashJson state.tip),
   ("profile", toJson state.profile.profileId), ("profileSha256", toJson state.profile.profileSha256),
   ("historyRoot", optionalHash (state.history.map (·.root))),
@@ -387,6 +390,8 @@ private def stateJson (state : State) (saplingBalance : Bool := false) (ironwood
       ("root", hashJson state.sapling.current.root),
       ("frontier", toJson (Zcash.Runtime.LegacyIdentity.encodeHex state.sapling.current.frontier)),
       ("leafCount", toJson state.sapling.current.leafCount)])] else []) ++
+  (if inventory then [("saplingAnchors", inventoryJson state.sapling.anchors),
+    ("saplingNullifiers", inventoryJson state.sapling.nullifiers)] else []) ++
   (if ironwoodBalance then [("ironwoodValueBalance", toJson state.ironwood.valueBalance)] else [])
 
 private def snapshotJson (state : State) : IO Json := do
@@ -1057,13 +1062,13 @@ private def observedSha (trace : List Json) : Except String Zcash.Primitives.Sha
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
-    (genesis : System.FilePath) (mode : String) (audit : List Nat) : IO Unit := do
+    (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool) : IO Unit := do
   let concrete := mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
   let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let tree := mode == "--sapling-tree-history" || concrete || paired
-  let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree
+  let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let selection := if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)]
@@ -1173,7 +1178,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--ironwood-history|--concrete-blake-history) INITIALIZE --note-tree NATIVE [--blake-audit HEIGHTS]]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--ironwood-history|--concrete-blake-history) INITIALIZE --note-tree NATIVE [--blake-audit HEIGHTS [--sapling-inventory]]]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -1187,16 +1192,18 @@ def run (args : List String) : IO UInt32 := do
           unless mode == "--checked-history" || mode == "--sigops-history" || mode == "--sapling-history" ||
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
               mode == "--concrete-blake-history" do return ← usage
-          let audit ← match extra with
-            | [] => pure []
-            | ["--blake-audit", heights] =>
+          let (audit, inventory) ← match extra with
+            | [] => pure ([], false)
+            | "--blake-audit" :: heights :: tail =>
               unless mode == "--script-history" || mode == "--concrete-blake-history" do return ← usage
+              unless tail.isEmpty || (mode == "--concrete-blake-history" && tail == ["--sapling-inventory"]) do
+                return ← usage
               let some picked := (heights.splitOn ",").mapM String.toNat? | return ← usage
-              pure picked
+              pure (picked, !tail.isEmpty)
             | _ => return ← usage
           let notes ← TreeBackends.create notePath
           try
-            serveCheckedHistory sha blake history notes genesis mode audit
+            serveCheckedHistory sha blake history notes genesis mode audit inventory
             return 0
           finally
             notes.stop
