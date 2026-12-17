@@ -29,7 +29,7 @@ def controls(gate):
     accepted.append('strict-scalars')
 
     with tempfile.TemporaryDirectory() as temp:
-        copy = Path(temp) / 'mutations'
+        copy = Path(temp).resolve() / 'mutations'
         shutil.copytree(original, copy)
 
         def reject(label, name, filename, change, reason):
@@ -61,6 +61,11 @@ def controls(gate):
         def float_version(row):
             row['version'] = float(row['version'])
 
+        reject('live-pristine-omission', 'metadata', 'module-artifacts/inventory.json',
+               lambda x: x['live']['pristine'].popitem(), 'retained module role inventory mismatch')
+        reject('live-terminal-substitution', 'source-only-domain', 'module-artifacts/inventory.json',
+               lambda x: x['live'].__setitem__('sourceOnly', mutations.Closure.name(mutations.PROBE)),
+               'retained module role inventory mismatch')
         reject('witness-false-index', 'metadata', 'results.json', false_index, 'unrelated response field changed')
         for name in ('metadata', 'coupled-domain'):
             baseline = strict.load(original / name / 'baseline.json')

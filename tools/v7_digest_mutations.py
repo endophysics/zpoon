@@ -222,7 +222,6 @@ def _compile(root, closure, overlay, changes, roots):
         result = _record_process(cmd, root / 'lean', env)
         commands.append((relative, result))
         if result['code'] != 0:
-            closure.discard(overlay, Closure.name(relative))
             closure.check(overlay, expected, source_changes)
             break
         closure.produced(overlay, expected, Closure.name(relative))
@@ -233,6 +232,7 @@ def _compile(root, closure, overlay, changes, roots):
 
 def _baseline_probe(root, requests, closure):
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
+    closure.check(closure.directory, closure.inventory)
     result = _record_process([str(root / 'lean/.lake/build/bin/v7_digest_probe')], root, closure.env, payload)
     _require(result['code'] == 0 and not result['stderr'], 'baseline probe failure')
     closure.check(closure.directory, closure.inventory)
@@ -274,8 +274,6 @@ def _commands(modules, probe, baseline=False):
 
 def _run_probe(root, overlay, env, requests, closure, artifacts, changes):
     probe = overlay / PROBE
-    probe.parent.mkdir(parents=True, exist_ok=True)
-    probe.write_bytes((root / 'lean' / PROBE).read_bytes())
     cmd = [str(closure.lean), '-R', str(overlay), '--run', str(probe)]
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
     source_changes = {Closure.name(p): text for p, text in changes.items()}
@@ -327,8 +325,6 @@ def _refinement(root, directory, temp, closure):
             changes[D + 'Build.lean'] = build
         roots = ROOTS if coupled else [Closure.name(PROOF)]
         logs, env, artifacts = _compile(root, closure, overlay, changes, roots)
-        closure.retain(overlay, dst / 'module-artifacts',
-                       [Closure.name(p) for p, log in logs if log['code'] == 0], artifacts)
         if coupled:
             _require(len(logs) == len(_modules(closure, changes, roots)) and
                      all(log['code'] == 0 for _, log in logs),
@@ -355,6 +351,10 @@ def _refinement(root, directory, temp, closure):
             text = logs[-1][1]['stdout'] + logs[-1][1]['stderr']
             _require(_refinement_failure(text), 'wrong refinement failure: ' + text)
             outcomes[name] = 'expected-refinement-failure'
+        closure.retain(overlay, dst / 'module-artifacts',
+                       [Closure.name(p) for p, log in logs if log['code'] == 0], artifacts,
+                       {Closure.name(p): text for p, text in changes.items()},
+                       source_only=Closure.name(PROBE if coupled else PROOF))
         normalized = [{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]
         (dst / 'compile-results.json').write_bytes(_json(normalized))
         (dst / 'commands.json').write_bytes(_json(_commands([p for p, _ in logs], coupled, coupled)))
@@ -382,7 +382,8 @@ def _verify_refinement(root, directory, closure, compiler, sysroot):
         source_changes = {Closure.name(D + 'Spec.lean'): _mutate(_source(root, 'Spec.lean'), old, new)}
         if coupled:
             source_changes[Closure.name(D + 'Build.lean')] = _mutate(_source(root, 'Build.lean'), old, new)
-        closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in retained], source_changes, compiler, sysroot)
+        closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in retained],
+                                source_changes, compiler, sysroot, source_only=Closure.name(PROBE if coupled else PROOF))
         _require(equal(read('commands.json'), _commands(modules, coupled, coupled))
                  and _valid_logs(logs, modules, [0] * len(modules) if coupled else [0] * (len(modules) - 1) + [1])
                  and (coupled or modules[-1] == PROOF),
@@ -411,8 +412,8 @@ def run(root: Path, directory: Path) -> dict:
     rows = _rows()
     result = {}
     with tempfile.TemporaryDirectory(prefix='v7-digest-mutations-') as tmp:
-        closure = Closure(root, ROOTS, Path(tmp) / 'pristine')
-        closure.retain(closure.directory, directory / 'module-artifacts', closure.order, closure.inventory)
+        temp = Path(tmp).resolve()
+        closure = Closure(root, ROOTS, temp / 'pristine')
         for name, (module, old, new, witness, _, _, _) in FAULTS.items():
             dst = directory / name; dst.mkdir()
             source = _fault_source(root, name, module, old, new)
@@ -424,16 +425,17 @@ def run(root: Path, directory: Path) -> dict:
             expected = [reference.expected(x) for x in requests]
             baseline, native, fresh = _baseline_probe(root, requests, closure)
             _require(equal(baseline, expected), name + ': baseline disagrees with reference')
-            overlay = Path(tmp) / name
+            overlay = temp / name
             changes = {D + module: source}
             roots = [Closure.name(PROBE)]
             logs, env, artifacts = _compile(root, closure, overlay, changes, roots)
             _require(len(logs) == len(_modules(closure, changes, roots)) and
                      all(x[1]['code'] == 0 for x in logs), name + ': compilation failed ' + str(logs))
-            closure.retain(overlay, dst / 'module-artifacts',
-                           [Closure.name(p) for p, _ in logs], artifacts)
             observed, mutant_process = _run_probe(root, overlay, env, requests, closure, artifacts, changes)
             _validate_observations(name, requests, expected, observed)
+            closure.retain(overlay, dst / 'module-artifacts',
+                           [Closure.name(p) for p, _ in logs], artifacts,
+                           {Closure.name(D + module): source}, source_only=Closure.name(PROBE))
             (dst / 'requests.json').write_bytes(_json(requests))
             (dst / 'baseline.json').write_bytes(_json(baseline))
             (dst / 'baseline-process.json').write_bytes(_json(native))
@@ -443,7 +445,8 @@ def run(root: Path, directory: Path) -> dict:
             (dst / 'compile-results.json').write_bytes(_json([{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]))
             (dst / 'commands.json').write_bytes(_json(_commands([x[0] for x in logs], True, True)))
             result[name] = 'behavioral-kill'
-        result.update(_refinement(root, directory, Path(tmp), closure))
+        result.update(_refinement(root, directory, temp, closure))
+        closure.retain(closure.directory, directory / 'module-artifacts', closure.order, closure.inventory)
     return result
 
 
@@ -471,7 +474,8 @@ def verify(root: Path, directory: Path, compiler=None, sysroot=None) -> dict:
         _validate_baseline_processes(expected, read('baseline-process.json'), read('fresh-baseline-process.json'))
         modules = _modules(closure, [D + module], [Closure.name(PROBE)])
         closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in modules],
-                                {Closure.name(D + module): _fault_source(root, name, module, old, new)}, compiler, sysroot)
+                                {Closure.name(D + module): _fault_source(root, name, module, old, new)},
+                                compiler, sysroot, source_only=Closure.name(PROBE))
         _require(equal(read('commands.json'), _commands(modules, True, True)), name + ': command mismatch')
         logs = read('compile-results.json')
         _require(_valid_logs(logs, modules, [0] * len(modules)) and all('error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')

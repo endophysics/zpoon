@@ -376,8 +376,8 @@ def run(root, output):
     output.mkdir(parents=True, exist_ok=False)
     rows = _rows()
     with tempfile.TemporaryDirectory(prefix='typed-coin-mutants-') as tmp:
-        closure = Closure(root, ROOTS, Path(tmp) / 'pristine')
-        closure.retain(closure.directory, output / 'module-artifacts', closure.order, closure.inventory)
+        temp = Path(tmp).resolve()
+        closure = Closure(root, ROOTS, temp / 'pristine')
         for spec in _EXPERIMENTS:
             name, module, old, new, _, _ = spec
             dst = output / name
@@ -385,7 +385,7 @@ def run(root, output):
             source = _source(root, module, old, new, name)
             (dst / module).write_text(source)
             _write(dst / 'commands.json', _commands(spec, closure))
-            overlay = Path(tmp) / name
+            overlay = temp / name
             affected = closure.affected([Closure.name(C + module)], _roots(spec))
             env, expected = closure.overlay(overlay, affected)
             env['LEAN_NUM_THREADS'] = '3'
@@ -399,7 +399,6 @@ def run(root, output):
                 p = _process([str(closure.lean),'-R',str(overlay),'-o',str(target),str(path)], root / 'lean', env)
                 logs.append({'module':relative, **_normalize(p, root, overlay)})
                 if p['code'] != 0:
-                    closure.discard(overlay, Closure.name(relative))
                     closure.check(overlay, expected, source_changes)
                     break
                 closure.produced(overlay, expected, Closure.name(relative))
@@ -407,10 +406,9 @@ def run(root, output):
                 closure.check(overlay, expected, source_changes)
             _write(dst / 'compile-results.json', logs)
             _validate_logs(spec, logs, closure)
-            closure.retain(overlay, dst / 'module-artifacts',
-                           [Closure.name(row['module']) for row in logs if row['code'] == 0], expected)
             requests = _requests(spec, rows)
             payload = _payload(requests)
+            closure.check(closure.directory, closure.inventory)
             baseproc = _process([str(root / 'lean/.lake/build/bin/typed_coin_probe')], root / 'lean', closure.env, payload)
             baseline = _decode(baseproc, name+' baseline')
             closure.check(closure.directory, closure.inventory)
@@ -425,22 +423,20 @@ def run(root, output):
             _write(dst / 'fresh-baseline-process.json', freshproc)
             if name == 'source-only-policy':
                 _validate_execution(spec, requests, baseline, baseproc)
-                shutil.rmtree(overlay)
-                continue
-            probe = overlay / PROBE
-            probe.parent.mkdir(parents=True, exist_ok=True)
-            for sibling in probe.parent.glob(probe.stem + '.*'):
-                if sibling.is_file() or sibling.is_symlink():
-                    sibling.unlink()
-            probe.write_bytes((root / 'lean' / PROBE).read_bytes())
-            closure.check(overlay, expected, source_changes)
-            mutproc = _process([str(closure.lean),'-R',str(overlay),'--run',str(probe)], root / 'lean', env, payload)
-            closure.check(overlay, expected, source_changes)
-            mutant = _decode(mutproc, name+' mutant')
-            _write(dst / 'results.json', mutant)
-            _write(dst / 'mutant-process.json', mutproc)
-            _validate_execution(spec, requests, baseline, baseproc, mutant, mutproc)
+            else:
+                closure.check(overlay, expected, source_changes)
+                mutproc = _process([str(closure.lean),'-R',str(overlay),'--run',str(overlay / PROBE)],
+                                   root / 'lean', env, payload)
+                closure.check(overlay, expected, source_changes)
+                mutant = _decode(mutproc, name+' mutant')
+                _write(dst / 'results.json', mutant)
+                _write(dst / 'mutant-process.json', mutproc)
+                _validate_execution(spec, requests, baseline, baseproc, mutant, mutproc)
+            closure.retain(overlay, dst / 'module-artifacts',
+                           [Closure.name(row['module']) for row in logs if row['code'] == 0], expected,
+                           source_changes, source_only=Closure.name(PROOF if name == 'source-only-policy' else PROBE))
             shutil.rmtree(overlay)
+        closure.retain(closure.directory, output / 'module-artifacts', closure.order, closure.inventory)
     return verify(root, output)
 
 
@@ -467,7 +463,8 @@ def verify(root, output, compiler=None, sysroot=None):
         modules = _modules(spec, closure)
         retained = modules[:-1] if name == 'source-only-policy' else modules
         closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in retained],
-                                {Closure.name(C + module): _source(root, module, old, new, name)}, compiler, sysroot)
+                                {Closure.name(C + module): _source(root, module, old, new, name)},
+                                compiler, sysroot, source_only=Closure.name(PROOF if name == 'source-only-policy' else PROBE))
         requests = load(dst / 'requests.json')
         _require(equal(requests, _requests(spec, rows)), name + ': request substitution')
         _require(equal(_decode(load(dst / 'fresh-baseline-process.json'), name + ' fresh baseline'),

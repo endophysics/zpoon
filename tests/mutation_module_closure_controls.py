@@ -1,5 +1,6 @@
 """Controls for source-selected mutation artifact roles; no Lean build required."""
 from hashlib import sha256
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -55,12 +56,13 @@ class ArtifactControls(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.base = self.root / 'base'
         self.base.mkdir()
         self.closure = Closure.__new__(Closure)
         self.closure.directory = self.base
         self.closure.order = ['Zcash.A', 'Zcash.B']
+        self.closure.graph = {'Zcash.A': [], 'Zcash.B': ['Zcash.A']}
         self.closure.env = {}
         self.closure.compiler = 'a' * 64
         self.closure.sysroot = 'c' * 64
@@ -108,6 +110,114 @@ class ArtifactControls(unittest.TestCase):
                     self.closure.overlay(self.root / ('missing-' + role), ['Zcash.B'])
                 path.write_bytes(original)
 
+    def test_unselected_live_sources_and_companions(self):
+        self.closure.check(self.base, self.closure.inventory)
+        for name in ('Foreign/Unused.olean', 'Zcash/Extra.lean', 'Zcash/A.ilean',
+                     'Std.olean', 'Std.olean.private', 'Std.olean.server', 'Std.ir', 'Std.ir.sig',
+                     'Lean/Meta.olean', 'Init/Prelude.olean', 'Std.lean'):
+            with self.subTest(name=name):
+                path = self.base / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(b'not selected')
+                with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+                    self.closure.check(self.base, self.closure.inventory)
+                path.unlink()
+                if path.parent != self.base and path.parent.name != 'Zcash':
+                    path.parent.rmdir()
+
+    def test_changed_source_cannot_add_foreign_import(self):
+        overlay = self.root / 'overlay'
+        _, expected = self.closure.overlay(overlay, ['Zcash.B'])
+        for dep in ('Foreign.Code', 'Zcash.Unselected'):
+            with self.subTest(dep=dep):
+                text = 'module\nmeta import ' + dep + '\n'
+                (overlay / 'Zcash/B.lean').write_text(text)
+                with self.assertRaisesRegex(ValueError, 'unapproved import root|unselected project import'):
+                    self.closure.check(overlay, expected, {'Zcash.B': text})
+
+    def test_indirect_and_multiple_live_roots(self):
+        link = self.root / 'redirect'
+        link.symlink_to(self.base)
+        with self.assertRaisesRegex(ValueError, 'indirect'):
+            self.closure.check(link, self.closure.inventory)
+        with self.assertRaisesRegex(ValueError, 'multiple'):
+            self.closure.overlay(self.root / 'first:second', [])
+        link = self.base / 'Std'
+        link.symlink_to(self.root / 'source')
+        with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+            self.closure.check(self.base, self.closure.inventory)
+        link.unlink()
+        source = self.base / 'Zcash/A.lean'
+        source.unlink()
+        source.hardlink_to(self.root / 'source/Zcash/A.lean')
+        with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+            self.closure.check(self.base, self.closure.inventory)
+
+    def test_pristine_extra_rejected_before_copy(self):
+        extra = self.base / 'Std.olean'
+        extra.write_bytes(b'unselected')
+        overlay = self.root / 'overlay'
+        with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+            self.closure.overlay(overlay, ['Zcash.B'])
+        self.assertFalse(overlay.exists())
+        self.assertTrue(extra.exists())
+
+    def test_retention_rejects_live_extras_and_partial_selections(self):
+        directory = self.root / 'evidence'
+        extra = self.base / 'Std.ir'
+        extra.write_bytes(b'unselected')
+        with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+            self.closure.retain(self.base, directory, self.closure.order, self.closure.inventory)
+        self.assertFalse(directory.exists())
+        extra.unlink()
+        with self.assertRaisesRegex(ValueError, 'incomplete pristine'):
+            self.closure.retain(self.base, directory, ['Zcash.A'], self.closure.inventory)
+        self.closure.retain(self.base, directory, self.closure.order, self.closure.inventory)
+        (directory / 'Std.ir').write_bytes(b'unselected')
+        with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+            self.closure.verify_retained(directory, self.closure.order)
+
+    def test_rebuilt_selection_and_source_only_terminal(self):
+        overlay = self.root / 'overlay'
+        _, expected = self.closure.overlay(overlay, self.closure.order)
+        changes = {'Zcash.A': 'module\npublic def a := 435\n'}
+        (overlay / 'Zcash/A.lean').write_text(changes['Zcash.A'])
+        roles = module_files(overlay / 'Zcash/A.olean')
+        for role, path in roles.items():
+            path.write_bytes(('rebuilt' + role).encode())
+        roles['.ir.sig'].unlink()
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            self.closure.produced(overlay, expected, 'Zcash.A')
+        roles['.ir.sig'].write_bytes(b'rebuilt.ir.sig')
+        self.closure.produced(overlay, expected, 'Zcash.A')
+        self.closure.check(overlay, expected, changes)
+        evidence = self.root / 'evidence'
+        with self.assertRaisesRegex(ValueError, 'incomplete rebuilt'):
+            self.closure.retain(overlay, evidence, [], expected, changes, 'Zcash.B')
+        self.closure.retain(overlay, evidence, ['Zcash.A'], expected, changes, 'Zcash.B')
+        self.closure.verify_retained(evidence, ['Zcash.A'], changes, source_only='Zcash.B')
+        manifest = evidence / 'inventory.json'
+        data = json.loads(manifest.read_bytes())
+        data['live']['sourceOnly'] = 'Zcash.A'
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'role inventory mismatch'):
+            self.closure.verify_retained(evidence, ['Zcash.A'], changes, source_only='Zcash.B')
+
+    def test_retention_rechecks_unrebuilt_roles_and_sources(self):
+        overlay = self.root / 'overlay'
+        _, expected = self.closure.overlay(overlay, ['Zcash.B'])
+        changes = {'Zcash.B': 'module\nimport Zcash.A\n'}
+        (overlay / 'Zcash/B.lean').write_text(changes['Zcash.B'])
+        self.closure.check(overlay, expected, changes)
+        for name in ('Zcash/A.olean.private', 'Zcash/A.lean', 'Zcash/B.lean'):
+            with self.subTest(name=name):
+                path = overlay / name
+                before = path.read_bytes()
+                path.write_bytes(b'changed after execution')
+                with self.assertRaisesRegex(ValueError, 'substitution'):
+                    self.closure.retain(overlay, self.root / 'evidence', [], expected, changes, 'Zcash.B')
+                path.write_bytes(before)
+
     def test_retained_role_substitution(self):
         evidence = self.root / 'evidence'
         self.closure.retain(self.base, evidence, self.closure.order, self.closure.inventory)
@@ -131,11 +241,12 @@ class ArtifactControls(unittest.TestCase):
     def test_stale_invalidated_and_live_substitution(self):
         overlay = self.root / 'overlay'
         _, expected = self.closure.overlay(overlay, ['Zcash.B'])
-        stale = module_files(overlay / 'Zcash/B.olean')['.olean.private']
-        stale.write_bytes(b'baseline private body')
-        with self.assertRaises(ValueError):
-            self.closure.check(overlay, expected)
-        stale.unlink()
+        for stale in module_files(overlay / 'Zcash/B.olean').values():
+            with self.subTest(stale=stale):
+                stale.write_bytes(b'baseline companion')
+                with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
+                    self.closure.check(overlay, expected)
+                stale.unlink()
         live = module_files(overlay / 'Zcash/A.olean')['.ir']
         live.write_bytes(b'foreign runtime')
         with self.assertRaises(ValueError):

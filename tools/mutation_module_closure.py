@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tomllib
 
@@ -63,10 +64,57 @@ def sysroot_digest(prefix):
     return digest.hexdigest()
 
 
+def _direct_root(directory):
+    path = Path(directory).absolute()
+    if path != path.resolve() or os.pathsep in str(path):
+        raise ValueError('indirect or multiple module roots: ' + str(path))
+    return path
+
+
+def _members(directory, pending):
+    """Consume the exact allowed paths, including directory components, without following links."""
+    parents = {parent for name in pending for parent in name.parents}
+    todo = [Path('.')]
+    while todo:
+        parent = todo.pop()
+        with os.scandir(directory / parent) as entries:
+            for entry in entries:
+                name = parent / entry.name
+                meta = entry.stat(follow_symlinks=False)
+                if name in parents and stat.S_ISDIR(meta.st_mode):
+                    todo.append(name)
+                elif name in pending and stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1:
+                    pending.remove(name)
+                else:
+                    raise ValueError('unexpected module inventory member: ' + str(name))
+    if pending:
+        raise ValueError('missing module inventory member: ' + str(min(pending)))
+
+
+def _paths(module):
+    return module_files(Path(module.replace('.', '/') + '.olean'))
+
+
+def _roles(directory, module):
+    return {role: _file_hash(directory / path) for role, path in _paths(module).items()}
+
+
+def _imports(text, module):
+    header = read_header(text)
+    if not header.is_module:
+        raise ValueError('module header required: ' + module)
+    for imp in header.imports:
+        root = imp.module.split('.')[0]
+        if root in ('Zcash', 'Tests'):
+            yield imp.module
+        elif root not in ('Init', 'Lean', 'Std'):
+            raise ValueError('unapproved import root: ' + imp.module)
+
+
 class Closure:
     def __init__(self, root, roots, directory):
         self.root = (Path(root) / 'lean').resolve()
-        self.directory = None if directory is None else Path(directory).resolve()
+        self.directory = None if directory is None else _direct_root(directory)
         self.graph = {}
         self.order = []
         self.sources = {}
@@ -83,17 +131,9 @@ class Closure:
                 raise ValueError('missing project module source: ' + module)
             content = source.read_bytes()
             self.sources[module] = sha256(content).hexdigest()
-            header = read_header(content.decode())
-            if not header.is_module:
-                raise ValueError('module header required: ' + str(source))
-            deps = []
-            for imp in header.imports:
-                if imp.module.startswith(('Zcash.', 'Tests.')) or imp.module in ('Zcash', 'Tests'):
-                    if imp.module not in deps:
-                        deps.append(imp.module)
-                        visit(imp.module)
-                elif imp.module.split('.')[0] not in ('Init', 'Lean', 'Std'):
-                    raise ValueError('unapproved import root: ' + imp.module)
+            deps = list(dict.fromkeys(_imports(content.decode(), module)))
+            for dep in deps:
+                visit(dep)
             active.remove(module)
             self.graph[module] = deps
             self.order.append(module)
@@ -132,8 +172,9 @@ class Closure:
             target = self.directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(self.root / relative, target)
-            self.compile(target, self.directory, self.env)
-        self.inventory = self.capture(self.directory, self.order)
+        self.inventory = {}
+        for module in self.order:
+            self.compile(module)
         self.check(self.directory, self.inventory)
 
     @staticmethod
@@ -144,29 +185,28 @@ class Closure:
     def name(relative):
         return str(relative).removesuffix('.lean').replace('/', '.')
 
-    def compile(self, source, directory, env):
+    def compile(self, module):
+        source = self.directory / self.relative(module)
         out = source.with_suffix('.olean')
-        command = [str(self.lean), '-R', str(directory), '-o', str(out), str(source)]
-        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, timeout=180)
+        command = [str(self.lean), '-R', str(self.directory), '-o', str(out), str(source)]
+        self.check(self.directory, self.inventory)
+        result = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True, timeout=180)
         if result.returncode:
             raise ValueError('pristine closure compilation failed: ' + str(source) + '\n' +
                              result.stdout.decode() + result.stderr.decode())
-        self.capture(directory, [self.name(source.relative_to(directory))])
+        self.produced(self.directory, self.inventory, module)
 
-    @staticmethod
-    def capture(directory, modules):
-        directory = Path(directory).resolve()
-        result = {}
+    def capture(self, directory, modules):
+        directory = _direct_root(directory)
+        if any(module not in self.sources for module in modules):
+            raise ValueError('foreign module selection')
+        # Raw lean -o selects no editor files. Diagnostics and receipts live
+        # outside LEAN_PATH, never alongside the source and its five roles.
+        paths = {Path(self.relative(module)) for module in self.order}
         for module in modules:
-            base = Path(directory) / (module.replace('.', '/') + '.olean')
-            roles = {}
-            for role, path in module_files(base).items():
-                if (path.is_symlink() or not path.is_file() or path.absolute() != path.resolve()
-                        or path.stat().st_nlink != 1):
-                    raise ValueError('missing module artifact ' + str(path))
-                roles[role] = _file_hash(path)
-            result[module] = roles
-        return result
+            paths.update(_paths(module).values())
+        _members(directory, paths)
+        return {module: _roles(directory, module) for module in modules}
 
     def affected(self, changed, roots):
         changed = set(changed)
@@ -188,63 +228,84 @@ class Closure:
         return [module for module in self.order if module in needed and module in affected]
 
     def overlay(self, directory, modules):
-        directory = Path(directory)
-        shutil.copytree(self.directory, directory)
-        if self.capture(directory, self.order) != self.inventory:
-            raise ValueError('pristine module artifact substitution')
+        directory = _direct_root(directory)
+        if any(module not in self.sources for module in modules):
+            raise ValueError('foreign module invalidation')
+        self.check(self.directory, self.inventory)
+        shutil.copytree(self.directory, directory, symlinks=True)
+        self.check(directory, self.inventory)
         for module in modules:
-            for path in module_files(directory / (module.replace('.', '/') + '.olean')).values():
-                path.unlink()
+            for path in _paths(module).values():
+                (directory / path).unlink()
         expected = {module: roles for module, roles in self.inventory.items() if module not in modules}
         return {**self.env, 'LEAN_PATH': str(directory)}, expected
 
+    def _sources(self, changes):
+        if not changes:
+            return self.sources
+        if not self.sources.keys() >= changes.keys():
+            raise ValueError('foreign source selection')
+        selected = self.sources.copy()
+        for module, text in changes.items():
+            for dep in _imports(text, module):
+                if dep not in self.sources:
+                    raise ValueError('unselected project import: ' + dep)
+            selected[module] = sha256(text.encode()).hexdigest()
+        return selected
+
     def check(self, directory, expected, changes=None):
-        directory = Path(directory).resolve()
+        directory = _direct_root(directory)
+        if self.capture(directory, expected) != expected:
+            raise ValueError('module artifact substitution')
         for name, digest in self.inputs.items():
             profile = directory.parent / name
             if (not profile.is_file() or profile.resolve() != profile or profile.stat().st_nlink != 1
                     or _file_hash(profile) != digest):
                 raise ValueError('missing or substituted embedded profile')
-        changes = changes or {}
-        for module in self.order:
-            source = Path(directory) / self.relative(module)
-            wanted = sha256(changes[module].encode()).hexdigest() if module in changes else self.sources[module]
-            if (source.is_symlink() or not source.is_file() or source.absolute() != source.resolve()
-                    or _file_hash(source) != wanted):
+        for module, wanted in self._sources(changes).items():
+            if _file_hash(directory / self.relative(module)) != wanted:
                 raise ValueError('module source substitution: ' + module)
-        if self.capture(directory, expected) != expected:
-            raise ValueError('module artifact substitution')
-        for module in set(self.order) - expected.keys():
-            for path in module_files(Path(directory) / (module.replace('.', '/') + '.olean')).values():
-                if path.exists() or path.is_symlink():
-                    raise ValueError('stale module artifact: ' + str(path))
-
-    def discard(self, directory, module):
-        for path in module_files(Path(directory) / (module.replace('.', '/') + '.olean')).values():
-            path.unlink(missing_ok=True)
 
     def produced(self, directory, expected, module):
-        if module in expected:
+        if module in expected or module not in self.sources:
             raise ValueError('module was not invalidated: ' + module)
-        expected.update(self.capture(directory, [module]))
+        for path in _paths(module).values():
+            artifact = directory / path
+            if (not artifact.is_file() or artifact.resolve() != artifact or artifact.stat().st_nlink != 1):
+                raise ValueError('missing or indirect module artifact: ' + str(path))
+        expected[module] = _roles(directory, module)
 
-    def retain(self, directory, destination, modules, expected):
-        directory = Path(directory).resolve()
+    def _live(self, modules, changes, source_only):
+        # The interpreted probe (or the final rejected proof) has no compiled
+        # output. All other roles are either rebuilt or bound to the pristine group.
+        if not changes:
+            if modules != self.order or source_only is not None:
+                raise ValueError('incomplete pristine module selection')
+            return {'pristine': {}, 'sourceOnly': None}
+        if source_only not in self.sources:
+            raise ValueError('missing source-only terminal')
+        affected = self.affected(changes, [*modules, source_only])
+        if source_only not in affected or modules != [m for m in affected if m != source_only]:
+            raise ValueError('incomplete rebuilt module selection')
+        return {'pristine': {m: roles for m, roles in self.inventory.items() if m not in affected},
+                'sourceOnly': source_only}
+
+    def retain(self, directory, destination, modules, expected, changes=None, source_only=None):
+        directory = _direct_root(directory)
+        self.check(directory, expected, changes)
+        live = self._live(modules, changes, source_only)
+        selected = {module: expected[module] for module in modules}
+        if expected != {**live['pristine'], **selected}:
+            raise ValueError('incomplete live module selection')
         destination = Path(destination)
         destination.mkdir()
-        selected = {module: expected[module] for module in modules}
-        if self.capture(directory, modules) != selected:
-            raise ValueError('artifact substitution before retention')
         for module in modules:
-            source = module_files(Path(directory) / (module.replace('.', '/') + '.olean'))
-            target = module_files(destination / (module.replace('.', '/') + '.olean'))
-            for role in source:
-                target[role].parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source[role], target[role])
+            for path in _paths(module).values():
+                (destination / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(directory / path, destination / path)
         manifest = {'compiler': self.compiler, 'sysroot': self.sysroot,
-                    'inputs': self.inputs, 'build': self.build_record(modules), 'roles': selected, 'sources': {
-            module: _file_hash(Path(directory) / self.relative(module))
-            for module in modules}}
+                    'inputs': self.inputs, 'build': self.build_record(modules), 'roles': selected,
+                    'sources': self._sources(changes), 'live': live}
         (destination / 'inventory.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
 
     @staticmethod
@@ -253,13 +314,18 @@ class Closure:
                 'argv': ['<selected-lean>', '-R', '<artifact-root>', '-o',
                          '<artifact-root>/<module>.olean', '<artifact-root>/<module>.lean']}
 
-    def verify_retained(self, destination, modules, changes=None, compiler=None, sysroot=None):
-        destination = Path(destination)
-        if destination.is_symlink() or not destination.is_dir():
+    def verify_retained(self, destination, modules, changes=None, compiler=None, sysroot=None, source_only=None):
+        destination = _direct_root(destination)
+        if not destination.is_dir():
             raise ValueError('missing retained module artifacts')
-        destination = destination.resolve()
+        live = self._live(modules, changes, source_only)
+        paths = {Path('inventory.json')}
+        for module in modules:
+            paths.update(_paths(module).values())
+        _members(destination, paths)
         manifest = load(destination / 'inventory.json')
-        if (set(manifest) != {'compiler', 'sysroot', 'inputs', 'build', 'roles', 'sources'} or
+        if (set(manifest) != {'compiler', 'sysroot', 'inputs', 'build', 'roles', 'sources', 'live'} or
+                manifest['live'] != live or
                 manifest['inputs'] != self.inputs or
                 manifest['build'] != self.build_record(modules) or set(manifest['roles']) != set(modules)
                 or any(not isinstance(manifest[key], str) or len(manifest[key]) != 64
@@ -268,16 +334,9 @@ class Closure:
                 or (compiler is not None and manifest['compiler'] != compiler)
                 or (sysroot is not None and manifest['sysroot'] != sysroot)):
             raise ValueError('retained module role inventory mismatch')
-        changes = changes or {}
-        sources = {module: (sha256(changes[module].encode()).hexdigest() if module in changes else
-                            _file_hash(self.root / self.relative(module))) for module in modules}
-        if manifest['sources'] != sources or self.capture(destination, modules) != manifest['roles']:
+        if (manifest['sources'] != self._sources(changes) or
+                {m: _roles(destination, m) for m in modules} != manifest['roles']):
             raise ValueError('retained module artifact or source substitution')
-        paths = {'inventory.json'}
-        for module in modules:
-            for path in module_files(Path(module.replace('.', '/') + '.olean')).values():
-                paths.add(path.as_posix())
-        actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}
-        if actual != paths or any(p.is_symlink() for p in destination.rglob('*')):
-            raise ValueError('retained module artifact inventory mismatch')
+        if not changes:
+            self.inventory = manifest['roles']
         return manifest['compiler'], manifest['sysroot']
