@@ -1025,7 +1025,8 @@ def _exercise_v6_header_bypass(root: Path, output: Path, command: list[str], mut
     kept = {field: genuine[field] for field in ("request", "provider", "scope", "before", "effective",
             "restored", "beforeSnapshot", "headerRule", "historyReset", "branch")}
     _strict_equal(refused, {**kept, "status": "refused", "kind": "header", "code": "combined-commitment",
-                            "trace": expected_trace, "historyTrace": [], "noteTreeTrace": []}, f"{identifier}.intact")
+                            "trace": expected_trace, "historyTrace": [], "noteTreeTrace": [],
+                            "saplingTreeTrace": []}, f"{identifier}.intact")
     _strict_equal(accepted, {**genuine, "trace": expected_trace, "combined": None}, f"{identifier}.full-state-bypass")
     require(identity(binary, executable=True) == probe, f"{identifier}: mutant changed during execution")
     mutation["genuineAfterPath"] = {
