@@ -1121,6 +1121,22 @@ The configured overlay activates PQ with NU8, not at a public height. It
 inherits maturity 100 and permits unshielded older-format coinbase spends;
 a V7 spend of any coinbase coin must have no transparent outputs.
 
+`version` preserves the raw lower 31 bits. Before the selected Overwinter
+height an unflagged legacy raw 7 uses the effective V2 format, **not** V7.
+See the [historical rule](../atlas/source/zcash-zips-source/protocol/protocol.tex#L14240-L14253).
+Only legacy coins can use that exception. A raw 7 from Overwinter up to
+NU8 is refused, including when untouched. At NU8 either supported payload
+is possible. Plausible metadata is not evidence that a creator was mined.
+
+`load_legacy` constructs the exact import from a consistent historical map,
+money and representation bounds, non-null prior keys and selected source
+formats and creation slots. `load_certified` derives those creator facts
+from the genesis-derived byte-certified prefix at the same profile, tip
+and height. It requires the canonical `legacyEntries`, representability
+and non-null keys. Neither theorem assumes successful loading or submission.
+The raw-7 executable witness checks an original interval, SHA256d, projection,
+historical insertion, embedding and load; it does not certify a chain.
+
 Signing extends the original V7 roots with the resolved amounts and
 conditions. Even a shielded signer commits to this vector. A `demand`
 signature operand is supplied, not a VM execution trace. A V7 transparent
@@ -1142,12 +1158,20 @@ to 2,000,000 and a 16 MiB proposal. Transport and resource failures are
 operational, not consensus verdicts.
 
 Run from the checkout with a fresh external `RUN` directory, a reviewed
-contract digest and an external copy of the pinned Zebra tree at `ZEBRA`:
+contract digest and the Lean version in `lean/lean-toolchain`. Use Python
+3.11+ and `python3 -B tools/zpoon.py vendor zebra` to provision the producer.
+For export and verification `ZEBRA` must be a **separate** checkout of
+`https://github.com/ZcashFoundation/zebra.git` at
+`534549fe6b4c851b4785515fd03380cbea9e1a23`, or a copy of that provisioned
+tree outside the producer checkout. The verifier hashes names, file bytes
+and symlink targets against the [pin](../requirements/vendor-zebra.json)
+(`54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`).
 
 ```sh
 PROBE=lean/.lake/build/bin/typed_coin_probe
 (cd lean && lake build typed_coin_probe +Zcash.Experimental.NU8)
 (cd examples/downstream && lake build +TypedCoins)
+python3 -B tests/typed_coin_reference_controls.py
 python3 -B tools/qualification.py --root . --output "$RUN/gate" typed-coins \
   --probe "$PROBE" --expected-contract-digest "$REVIEWED_CONTRACT"
 python3 -B tools/typed_coin_review.py export --root . --output "$RUN/gate" \
@@ -1156,7 +1180,10 @@ python3 -B tools/typed_coin_review.py export --root . --output "$RUN/gate" \
 ```
 
 Retain the printed descriptor digest separately as `DESCRIPTOR_SHA256`.
-From a trusted matching reader checkout, not from the untrusted archive:
+Send **both** files and authenticate the digest independently. Run the
+following with Python 3.11+ from a trusted checkout of the exact producing
+revision, not from the archive. This consumes evidence as data; it neither
+requires Lean nor executes the archived platform-specific probe:
 
 ```sh
 python3 -B tools/typed_coin_review.py verify --vendor "$ZEBRA" \
@@ -1176,6 +1203,19 @@ depend on the replacement prefix. The V4 outputs are imported as supplied
 coins. This is not a new native run, V7 oracle, authorization result or
 evidence of ancestry at the experimental cut. `submit_certified` instead
 requires an actual certified historical state and exact table agreement.
+
+The `policy` lane runs the resolver before settlement, selecting both
+legacy shielding flags in Lean only. It tests V5–V7 at and just below
+maturity, with and without transparent outputs. The probe profile is fixed.
+The compiled probe supplies mutation baselines; executable mutants run
+via Lean `--run` in isolated overlays. The source-only policy experiment
+expects a refinement failure, not a mutant execution. Restoring the raw-7
+mistake jointly in the predicate and loader still passes local inventory
+refinement but loses valid spent and retained proposals. A reference-only
+regression is checked separately. For null and kind omissions only the
+rejection stage changes on the diagnostic inputs. Repeated consumption and
+duplicate identity also have separate balanced witnesses where a forbidden
+proposal escapes. These distinctions imply no general diagnostic ordering.
 External funding, authentic balances, block framing, remaining policy,
 global budgets and cryptographic verification remain separate obligations.
 

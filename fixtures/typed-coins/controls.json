@@ -1,5 +1,5 @@
 {
-  "canonical_case_json_sha256": "995d09a55f466910dcce59103db497b51c4cf8dabca285ac98b2063747cae2fb",
+  "canonical_case_json_sha256": "62e594cfb40ac70b6d45c8f160eaee1a6b95d2fed49ea124d463a3d5de4860a2",
   "legacy_sha256": "617cbf21e83211c187e2e95c2bfdb5d98217284784e8e53a5e79544803070b71",
   "cases": [
     {
@@ -431,28 +431,224 @@
       "id": "v6-configured-unshielded-spend"
     },
     {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-2-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-spent-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-2-coinbase-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-coinbase-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-coinbase-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2-coinbase-spent-v7"
+    },
+    {
+      "family": "historical-alias-policy",
+      "id": "sprout-raw-2-coinbase-outputs-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-3-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-spent-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-3-coinbase-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-coinbase-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-coinbase-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-3-coinbase-spent-v7"
+    },
+    {
+      "family": "historical-alias-policy",
+      "id": "sprout-raw-3-coinbase-outputs-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-7-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-spent-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-7-coinbase-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-coinbase-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-coinbase-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-7-coinbase-spent-v7"
+    },
+    {
+      "family": "historical-alias-policy",
+      "id": "sprout-raw-7-coinbase-outputs-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-2147483646-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-spent-v7"
+    },
+    {
+      "family": "historical-alias-retained",
+      "id": "sprout-raw-2147483646-coinbase-retained"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-coinbase-spent-v5"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-coinbase-spent-v6"
+    },
+    {
+      "family": "historical-alias-spent",
+      "id": "sprout-raw-2147483646-coinbase-spent-v7"
+    },
+    {
+      "family": "historical-alias-policy",
+      "id": "sprout-raw-2147483646-coinbase-outputs-v7"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-overwinter-retained"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-overwinter-spent"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-before-nu8-retained"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-before-nu8-spent"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-at-nu8-retained"
+    },
+    {
+      "family": "origin-boundary",
+      "id": "raw-7-at-nu8-spent"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-sprout-retained"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-sprout-spent"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-before-nu8-retained"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-before-nu8-spent"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-at-nu8-retained"
+    },
+    {
+      "family": "origin-pq",
+      "id": "pq-origin-at-nu8-spent"
+    },
+    {
       "family": "native-overlap",
       "id": "legacy-native-overlap"
     }
   ],
   "reference": [
-    "test_transport_refusal",
     "test_adjacent_failure_replacement",
-    "test_selected_branch_and_budget",
-    "test_pq_coinbase_maturity",
-    "test_legacy_script_filter_and_pq_commitment",
-    "test_fees_and_legacy_overflow",
-    "test_changed_amount_reaches_shielded_signer",
-    "test_inventory_and_flow",
-    "test_derived_signing_changes",
-    "test_rejections_preserve_parent",
-    "test_index_retention",
-    "test_continuation_and_boundary",
-    "test_equal_output_ordinals",
-    "test_three_version_chain",
     "test_aggregate_rounding",
+    "test_changed_amount_reaches_shielded_signer",
+    "test_continuation_and_boundary",
+    "test_derived_signing_changes",
+    "test_equal_output_ordinals",
+    "test_fees_and_legacy_overflow",
+    "test_historical_alias_matrix",
+    "test_index_retention",
+    "test_inventory_and_flow",
+    "test_legacy_script_filter_and_pq_commitment",
     "test_mixed_kind_coupling_and_unrelated_preservation",
-    "test_shielded_signer_commits_to_spent_transparent_coin"
+    "test_origin_upgrade_boundaries",
+    "test_pq_coinbase_maturity",
+    "test_reference_only_restored_raw_version_rule",
+    "test_rejections_preserve_parent",
+    "test_selected_branch_and_budget",
+    "test_shielded_signer_commits_to_spent_transparent_coin",
+    "test_sprout_creator_source_and_metadata",
+    "test_three_version_chain",
+    "test_transport_refusal"
   ],
   "audited": [
     "Zcash.Experimental.NU8.Coins.readFrame_iff",
@@ -490,12 +686,28 @@
     "Zcash.Experimental.NU8.Coins.compose",
     "Zcash.Experimental.NU8.Coins.failure_preserves",
     "Zcash.Experimental.NU8.Coins.embedLegacy_injective",
+    "Zcash.Experimental.NU8.Coins.load_legacy",
+    "Zcash.Experimental.NU8.Coins.load_certified",
     "Zcash.Experimental.NU8.Coins.CertifiedImport.original_entries",
     "Zcash.Experimental.NU8.Coins.submit_certified",
     "Zcash.Experimental.NU8.Coins.SourceResolvedInputs.toTyped",
     "Zcash.Runtime.TypedCoinProbe.run"
   ],
   "dependencies": {
+    "Zcash.Experimental.NU8.Coins.load_legacy": [
+      "Zcash.Experimental.NU8.Coins.load_iff",
+      "Zcash.Experimental.NU8.Coins.Imported.lookup",
+      "Zcash.Experimental.NU8.Coins.legacyEntries",
+      "Zcash.Experimental.NU8.Coins.embedLegacy",
+      "Zcash.Validation.Historical.SourceTransactionFormat",
+      "Zcash.Upgrades.Historical.sourceEraAt",
+      "Zcash.Validation.Historical.UtxoProvenance.CreatedBy"
+    ],
+    "Zcash.Experimental.NU8.Coins.load_certified": [
+      "Zcash.Experimental.NU8.Coins.load_legacy",
+      "Zcash.Validation.Historical.UtxoProvenance.CertifiedParent.original_inventory",
+      "Zcash.Experimental.NU8.Coins.CertifiedImport"
+    ],
     "Zcash.Experimental.NU8.Coins.submit_iff": [
       "Zcash.Experimental.NU8.Coins.walk_iff",
       "Zcash.Experimental.NU8.Coins.readFrame_iff",
@@ -539,6 +751,8 @@
     ],
     "Zcash.Runtime.TypedCoinProbe.run": [
       "Zcash.Experimental.NU8.Coins.submit",
+      "Zcash.Experimental.NU8.Coins.load",
+      "Zcash.Experimental.NU8.Coins.LocalEntry",
       "Zcash.Experimental.NU8.Coins.walk",
       "Zcash.Experimental.NU8.Coins.consume",
       "Zcash.Experimental.NU8.Coins.install",
@@ -558,5 +772,132 @@
     "Zcash.Experimental.NU8.Coins.FrameSpec",
     "Zcash.Experimental.NU8.Coins.InventorySpec",
     "Zcash.Experimental.NU8.Coins.EconomicsSpec"
+  ],
+  "lean_cases": [
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-false-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-false-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-false-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-false-outputs-true-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-true-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-true-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-true-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v5-shield-true-outputs-true-mature-true",
+      "outcome": "coinbaseSpend"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-false-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-false-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-false-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-false-outputs-true-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-true-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-true-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-true-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v6-shield-true-outputs-true-mature-true",
+      "outcome": "coinbaseSpend"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-false-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-false-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-false-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-false-outputs-true-mature-true",
+      "outcome": "coinbaseSpend"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-true-outputs-false-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-true-outputs-false-mature-true",
+      "outcome": "resolved"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-true-outputs-true-mature-false",
+      "outcome": "immature"
+    },
+    {
+      "family": "typed-spend-policy",
+      "id": "policy-v7-shield-true-outputs-true-mature-true",
+      "outcome": "coinbaseSpend"
+    },
+    {
+      "family": "typed-historical-import",
+      "id": "historical-raw-7-creator-load",
+      "outcome": "loaded"
+    }
   ]
 }

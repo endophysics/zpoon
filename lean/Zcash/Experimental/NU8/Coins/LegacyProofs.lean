@@ -126,6 +126,145 @@ theorem LegacyRepresentable.erase {old : UtxoTable} (valid : LegacyRepresentable
   · contradiction
   · exact valid key u found
 
+open Zcash.Upgrades.Historical
+
+/-- Raw fields above two need not be modern. The selected historical source
+format, not the number alone, determines whether Overwinter was active. -/
+private theorem historical_version {co : Consensus} {height : Nat} {era : Era} {tx : Transaction}
+    (selected : sourceEraAt co height = some era) (format : SourceTransactionFormat era tx) :
+    0 < tx.version ∧ tx.version < 2^31 ∧
+      (tx.version = 7 → activeAt co.activations.overwinter height = false) := by
+  cases era <;> simp only [SourceTransactionFormat] at format <;> try omega
+  refine ⟨format.2.1.1,format.2.1.2,fun _ => ?_⟩
+  have same : activeAt co.activations.overwinter height =
+      sourceActiveAt co.activations.overwinter height := by
+    cases co.activations.overwinter <;> rfl
+  rw [same]
+  cases active : sourceActiveAt co.activations.overwinter height with
+  | false => rfl
+  | true =>
+    have choice {α : Type} {p : Prop} [Decidable p] {x y z : α} :
+        ((if p then x else y) = z) ↔ (p ∧ x = z) ∨ (¬p ∧ y = z) := by
+      by_cases h : p <;> simp [h]
+    cases params : co.nu7 <;> simp [sourceEraAt, active, params, choice] at selected
+
+/-- Preserve the actual keys and all the stored fields, in canonical map order. -/
+def legacyEntries (old : UtxoTable) : List (OutPoint × Coin) :=
+  old.toList.map fun (k,u) => (k,embedLegacy u)
+
+private theorem import_entries {co cut} {entries : List (OutPoint × Coin)}
+    (distinct : (entries.map Prod.fst).Nodup)
+    (valid : ∀ k c, (k,c) ∈ entries → LocalEntry co cut k c) :
+    ∃ t, Imported co cut entries t := by
+  induction entries with
+  | nil => exact ⟨_, .nil⟩
+  | cons pair rest ih =>
+    rcases pair with ⟨key,coin⟩
+    obtain ⟨absent,tail⟩ := List.nodup_cons.mp distinct
+    obtain ⟨t,loaded⟩ := ih tail (fun k c mem => valid k c (List.mem_cons_of_mem _ mem))
+    refine ⟨_, .cons (valid key coin (by simp)) loaded ?_⟩
+    cases found : t[key]? with
+    | none => rfl
+    | some c =>
+      exact (absent (List.mem_map.mpr ⟨(key,c),(loaded.lookup key c).mp found,rfl⟩)).elim
+
+/-- Construct the import from independently selected formats and historical
+output slots. This does not require successful component execution, or claim
+that the given creators are members of an authenticated history. -/
+theorem load_legacy {co : Consensus} {cut : Fees.Cut} {old : UtxoTable}
+    (indexed : SourceUtxoIndex old) (money : SourceStoredMoney co old)
+    (bounds : LegacyRepresentable old)
+    (sources : ∀ (k : OutPoint) u, old[k]? = some u → k.isNull = false ∧ u.originHeight < cut.height ∧
+      ∃ (era : Era) (tx : Transaction) (origin : Creation),
+        sourceEraAt co u.originHeight = some era ∧ SourceTransactionFormat era tx ∧
+        CreatedBy u.originHeight origin.location.transaction (origin.location.transaction == 0) tx origin ∧
+        origin.coin = u) :
+    ∃ t, load co cut (legacyEntries old) = .ok t ∧ LegacyTableAgree old t := by
+  have distinct : ((legacyEntries old).map Prod.fst).Nodup := by
+    unfold legacyEntries
+    rw [List.map_map]
+    change (old.toList.map Prod.fst).Nodup
+    rw [Std.TreeMap.map_fst_toList_eq_keys]
+    exact Std.TreeMap.nodup_keys
+  have entries (k : OutPoint) (c : Coin) :
+      (k,c) ∈ legacyEntries old ↔ ∃ u, old[k]? = some u ∧ embedLegacy u = c := by
+    simp [legacyEntries, Std.TreeMap.mem_toList_iff_getElem?_eq_some]
+    exact ⟨fun ⟨_,u,h,rfl,e⟩ => ⟨u,h,e⟩,fun ⟨u,h,e⟩ => ⟨k,u,h,rfl,e⟩⟩
+  have valid : ∀ k c, (k,c) ∈ legacyEntries old → LocalEntry co cut k c := by
+    intro k c mem
+    obtain ⟨u,found,rfl⟩ := (entries k c).mp mem
+    obtain ⟨nonnull,prior,era,tx,origin,selected,format,made,coin⟩ := sources k u found
+    obtain ⟨index,output,room,_,keep,built⟩ := made
+    have raw : u.originVersion = tx.version := by rw [← coin,built]; rfl
+    have script : SourceSpendable u.output := by rw [← coin,built]; exact keep
+    obtain ⟨pos,upper,alias⟩ := historical_version selected format
+    refine ⟨(indexed k u found).symm,nonnull,?_,?_,prior,rfl,?_,?_,?_,?_⟩
+    · exact (show 0 < u.originVersion by rwa [raw])
+    · exact (show u.originVersion < 2^31 by rwa [raw])
+    · exact script
+    · exact ⟨money k u found,(bounds k u found).1,(bounds k u found).2⟩
+    · intro pq; contradiction
+    · intro seven
+      exact Or.inr ⟨rfl,alias (raw.symm.trans seven)⟩
+  obtain ⟨t,imported⟩ := import_entries distinct valid
+  exact ⟨t,(load_iff ..).mpr imported,fun k c => (imported.lookup k c).trans (entries k c)⟩
+
+/-- Recover format admission at the creator's own height using the profile
+preserved by every later source transition. -/
+private theorem creator_format {blocks state} (history : ProjectedHistory blocks state)
+    {occ : RecordedBlock} (recorded : occ ∈ blocks) {tx : Transaction}
+    (member : tx ∈ occ.block.transactions) :
+    ∃ era, sourceEraAt state.profile.consensus occ.height = some era ∧
+      SourceTransactionFormat era tx := by
+  induction history with
+  | genesis => contradiction
+  | @step blocks before block receivedAt prepared receipts after raw _ step ih =>
+    obtain ⟨_,_,rules⟩ := step.completion
+    obtain ⟨_,_,_,_,_,_,_,_,_,effects,_⟩ := rules
+    have profile : after.profile = before.profile :=
+      effects.1.trans (congrArg State.profile step.binding.1)
+    rw [profile]
+    rcases List.mem_append.mp recorded with earlier | last
+    · exact ih earlier
+    · obtain rfl := List.mem_singleton.mp last
+      exact ⟨prepared.era,step.admission.eraSelected,(step.transactions tx member).2.1⟩
+
+/-- At a certified parent the byte-bound history itself supplies the slot,
+era, raw version, spendability, prior height, key and monetary domain.
+Only representation, non-null keys and the matching import cut remain. -/
+theorem load_certified {sha hash blocks state} {parent : Parent}
+    (history : CertifiedParent sha hash blocks state)
+    (selected : Fees.Selected state.profile parent.economics.cut)
+    (height : parent.economics.cut.parent = state.height)
+    (next : parent.economics.cut.height = state.height + 1)
+    (tip : parent.economics.cut.parentId = state.tip.toWireBytes)
+    (entries : parent.entries = legacyEntries state.utxos)
+    (bounds : LegacyRepresentable state.utxos)
+    (nonnull : ∀ (k : OutPoint) u, state.utxos[k]? = some u → k.isNull = false) :
+    ∃ t, load state.profile.consensus parent.economics.cut parent.entries = .ok t ∧
+      CertifiedImport sha hash blocks state parent t := by
+  obtain ⟨_,_,_,original⟩ := history.original_inventory
+  have usable := load_legacy (cut := parent.economics.cut) history.invariant.indexed
+    history.invariant.storedMoney bounds
+  have loaded : ∃ t, load state.profile.consensus parent.economics.cut (legacyEntries state.utxos) =
+      .ok t ∧ LegacyTableAgree state.utxos t := by
+    apply usable
+    intro k u found
+    obtain ⟨origin,_,_,coin,_,occ,tx,_,recorded,_,loc,prior,_,atTx,_,_,made,_⟩ :=
+      (original k u).mp found
+    obtain ⟨era,selectedEra,format⟩ := creator_format history.projected
+      (List.mem_of_getElem? recorded) (List.mem_of_getElem? atTx)
+    have created : u.originHeight = origin.location.height := by
+      obtain ⟨_,_,_,_,_,built⟩ := made
+      exact (congrArg Utxo.originHeight coin.symm).trans
+        (congrArg (fun x : Creation => x.coin.originHeight) built)
+    refine ⟨nonnull k u found,by omega,era,tx,origin,?_,format,?_,coin⟩
+    · rwa [created,loc]
+    · rwa [created]
+  rw [← entries] at loaded
+  obtain ⟨t,ok,agree⟩ := loaded
+  exact ⟨t,ok,history,selected,selected.1,height,next,tip,((load_iff ..).mp ok).lookup,agree⟩
+
 /-- The historical source trace with the full ordered UTXOs made explicit.
 The checked total and coinbase aggregate are the historical ones. -/
 inductive LegacySourceCoins (co : Consensus) (height : Nat) :

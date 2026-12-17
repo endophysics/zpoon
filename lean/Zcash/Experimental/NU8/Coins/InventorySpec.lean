@@ -58,11 +58,14 @@ abbrev Ids := Std.TreeSet Hash32
 
 def retainedIds (p : Parent) : Ids := .ofList (p.entries.map (·.1.hash))
 
+/-- Before Overwinter a legacy output can carry an unflagged raw version 7
+with the effective V2 layout. PQ outputs have no such historical origin. -/
 def LocalEntry (co : Consensus) (cut : Fees.Cut) (k : OutPoint) (c : Coin) : Prop :=
   k = c.point ∧ k.isNull = false ∧ 0 < c.version ∧ c.version < 2^31 ∧
   c.created < cut.height ∧ c.creator = none ∧ Eligible c.payload ∧ ValidPayload co c.payload ∧
   (c.payload.kind = .pq → c.version = 7) ∧
-  (c.version = 7 → cut.activation.any (· ≤ c.created) = true)
+  (c.version = 7 → cut.activation.any (· ≤ c.created) = true ∨
+    (c.payload.kind = .legacy ∧ activeAt co.activations.overwinter c.created = false))
 
 instance (co cut k c) : Decidable (LocalEntry co cut k c) := by
   unfold LocalEntry; infer_instance

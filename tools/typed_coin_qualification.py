@@ -25,7 +25,9 @@ PROFILE = 'profiles/configured-regtest-nu7.json'
 COMMANDS = {
     'build': ('lean', ['lake', 'build', 'typed_coin_probe', '+Zcash.Experimental.NU8',
                        '+Tests.HistoricalSourceDomain', '+Zcash.Runtime.Historical.Protocol',
-                       '+Zcash.Validation.Historical.V6PreparedSigningStaged']),
+                       '+Zcash.Validation.Historical.V6PreparedSigningStaged',
+                       '+Zcash.Runtime.LegacyIdentity.Sha256', '+Zcash.Validation.Historical.SupportedProjectionExec']),
+    'policy': ('lean', ['lake', 'env', 'lean', '--run', 'Tests/TypedCoinPolicy.lean']),
     'example': ('examples/downstream', ['lake', 'env', 'lean', 'TypedCoins.lean']),
     'audit': ('lean', ['lake', 'env', 'lean', 'Tests/TypedCoinDependencies.lean']),
     'reference': ('.', ['python3', '-B', 'tests/typed_coin_reference_controls.py']),
@@ -44,8 +46,7 @@ def selection(root):
     require(len({q['id'] for _, q in rows}) == len(rows) and
             equal(controls['cases'], [{'family': f, 'id': q['id']} for f, q in rows]) and
             canonical_hash(rows) == controls['canonical_case_json_sha256'], 'different original request inventory')
-    plan = [dict(row, kind='behavioral-kill') for row in mutations.inventory()]
-    require(equal(scenario['coin_mutations'], plan), 'wrong typed mutation selection')
+    require(equal(scenario['coin_mutations'], mutations.inventory()), 'wrong typed mutation selection')
     return scenario, controls, rows
 
 
@@ -122,7 +123,7 @@ def original_observations(root, output):
             'changed original requests')
     expected = [reference.expected(q) for _, q in rows]
     require((output / 'expected.jsonl').read_bytes() == b''.join(map(encoded, expected)), 'wrong expectations')
-    for key in ('audit', 'probe', 'example', 'reference'):
+    for key in ('audit', 'probe', 'example', 'reference', 'policy'):
         require(not (output / (key + '.stderr')).read_bytes(), key + ': unexpected stderr')
     require((output / 'audit.stdout').read_text().splitlines() == audit_lines(controls), 'different kernel audit')
     require(not (output / 'example.stdout').read_bytes(), 'unexpected downstream diagnostics')
@@ -133,6 +134,10 @@ def original_observations(root, output):
     observed = [loads(line) for line in (output / 'probe.stdout').read_bytes().splitlines()]
     cases = compare(rows, expected, observed)
     legacy.compare(root, observed[-1])
+    require((output / 'policy.stdout').read_text().splitlines() ==
+            [case['id'] + ' ' + case['outcome'] for case in controls['lean_cases']],
+            'wrong creator or coinbase-policy observations')
+    cases.extend(controls['lean_cases'])
     require(equal(load(output / 'controls.json'), challenge(rows, expected, observed)),
             'different omission or substitution controls')
     return scenario, cases
@@ -144,8 +149,6 @@ def observations(root, output):
     cases.extend({'family': 'typed-preservation', 'id': name, 'outcome': outcome} for name, outcome in guards.items())
     experiments = mutations.verify(root, output / 'mutations')
     expected = {r['fault']: r['kind'] for r in scenario['coin_mutations']}
-    expected.update({'source-only-policy': 'expected-refinement-failure',
-                     'coupled-policy': 'passing-refinement-reference-kill'})
     require(len(experiments) == len(expected) and equal({r['id']: r['outcome'] for r in experiments}, expected),
             'different mutation outcomes')
     cases.extend(experiments)

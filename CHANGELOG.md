@@ -6,6 +6,9 @@
   V5–V7 transactions. Use those coins for V7 signing and checked gross transfers.
 - Inspect the conditional proposal with `typed_coin_probe` and qualify it with
   `typed-coins`. This does not install state or authorize a spend.
+- Keep pre-Overwinter legacy outputs with raw creator version 7 usable,
+  even when left unspent. Modern V7 and PQ origins still require activation.
+  Report changed rejection stages separately from changed proposals.
 
 ## Experimental V7 transaction digests
 

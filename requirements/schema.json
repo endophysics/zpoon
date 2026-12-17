@@ -399,7 +399,21 @@
         "fees_requests_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "fees_mutations": {"$ref": "#/$defs/scenario/properties/v7_mutations"},
         "coin_controls_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "coin_mutations": {"$ref": "#/$defs/scenario/properties/v7_mutations"},
+        "coin_mutations": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["fault", "kind", "witness", "preserved"],
+            "properties": {
+              "fault": {"$ref": "#/$defs/case_slug"},
+              "kind": {"enum": ["diagnostic-stage-separation", "diagnostic-and-forbidden-acceptance",
+                "forbidden-acceptance", "valid-success-loss", "successful-observation-change",
+                "expected-proof-failure", "coupled-reference-regression"]},
+              "witness": {"$ref": "#/$defs/case_slug"},
+              "preserved": {"$ref": "#/$defs/case_slug"}
+            }
+          }
+        },
         "v7_mutations": {
           "type": "array", "minItems": 1, "uniqueItems": true,
           "items": {

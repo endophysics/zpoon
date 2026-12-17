@@ -122,6 +122,16 @@ def _valid(c):
     return 0 <= int(c['value']) <= MAX and (c['kind'] == 'legacy' or (c['format'] == '0' and c['scheme'] == '1'))
 
 
+def _origin_supported(c, activation):
+    # The pinned research profile activates Overwinter at height 2. Unflagged
+    # Sprout versions greater than 2 use the effective V2 layout, so their raw
+    # numeric version is not a modern format discriminator.
+    if c['version'] != '7':
+        return True
+    return (int(c['created']) >= activation or
+            (c['kind'] == 'legacy' and int(c['created']) < 2))
+
+
 def expected(q):
     try: _transport(q)
     except (fees.Invalid, KeyError, TypeError, ValueError): return {'error':'transport'}
@@ -137,7 +147,7 @@ def expected(q):
     table = {}; retained = set()
     for entry in q['entries']:
         c = entry['coin']; key = _point(entry['key'])
-        if (key != _point(c) or key == ('00'*32, 0xffffffff) or key in table or not 0 < int(c['version']) < 1 << 31 or int(c['created']) >= h or c['creator'] is not None or not _valid(c) or not _eligible(c) or (c['kind'] == 'pq' and c['version'] != '7') or (c['version'] == '7' and int(c['created']) < int(activation))): return fail('parent')
+        if (key != _point(c) or key == ('00'*32, 0xffffffff) or key in table or not 0 < int(c['version']) < 1 << 31 or int(c['created']) >= h or c['creator'] is not None or not _valid(c) or not _eligible(c) or (c['kind'] == 'pq' and c['version'] != '7') or not _origin_supported(c, int(activation))): return fail('parent')
         table[key] = deepcopy(c); retained.add(key[0])
     if not q['transactions']: return fail('shape')
     frames = []; seen = set()

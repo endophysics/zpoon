@@ -1266,9 +1266,12 @@ def _validate_model_links(
             _require(path.is_file() and scenario.get(identity) == _sha256_bytes(path.read_bytes()),
                      f"{scenario_id} requires the reviewed {inventory.upper()} request inventory", errors)
             faults = scenario.get(f"{inventory}_mutations")
+            kinds = ("diagnostic-stage-separation", "diagnostic-and-forbidden-acceptance",
+                     "forbidden-acceptance", "valid-success-loss", "successful-observation-change",
+                     "expected-proof-failure", "coupled-reference-regression") if inventory == "coin" else ("behavioral-kill",)
             valid = isinstance(faults, list) and faults and all(
                 isinstance(row, dict) and set(row) == {"fault", "kind", "witness", "preserved"}
-                and row["kind"] == "behavioral-kill" and row["witness"] != row["preserved"]
+                and row["kind"] in kinds and row["witness"] != row["preserved"]
                 and all(isinstance(row[k], str) and CASE_SLUG.fullmatch(row[k])
                         for k in ("fault", "witness", "preserved")) for row in faults)
             _require(valid and len({row["fault"] for row in faults}) == len(faults),

@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import typed_coin_cases
@@ -15,6 +16,65 @@ class TypedCoinReferenceControls(unittest.TestCase):
     def setUpClass(cls):
         cls.requests = {q['id']:q for _,q in typed_coin_cases.cases()}
         cls.results = {k:typed_coin_reference.expected(q) for k,q in cls.requests.items()}
+
+    def test_sprout_creator_source_and_metadata(self):
+        raw, coin = typed_coin_cases._sprout_origin(7)
+        self.assertEqual(raw.hex(),
+            '070000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01140000000000000001510000000000')
+        self.assertEqual(coin, {'hash':'25752b67d4f3089c7912fc7da68ed55e8bdb8eac28af0684e7a599b795863d22',
+            'index':'0','kind':'legacy','value':'20','script':'51','created':'1',
+            'coinbase':False,'version':'7','creator':None})
+        q = self.requests['sprout-raw-7-spent-v7']
+        self.assertEqual(q['entries'][0]['coin'],coin)
+        row = self.results[q['id']]['rows'][1]
+        self.assertEqual(row['spent'],[coin])
+        self.assertEqual(row['flows'][0],['20','20'])
+        self.assertTrue(row['signing']['signatures'])
+        retained = self.results['sprout-raw-7-retained']
+        self.assertIn(coin,retained['inventory'])
+
+    def test_historical_alias_matrix(self):
+        for version in (2,3,7,0x7ffffffe):
+            for coinbase in (False,True):
+                tag = 'sprout-raw-'+str(version)+('-coinbase' if coinbase else '')
+                coin = self.requests[tag+'-retained']['entries'][0]['coin']
+                with self.subTest(tag=tag, mode='retained'):
+                    self.assertIn(coin,self.results[tag+'-retained']['inventory'])
+                for consumer in (5,6,7):
+                    with self.subTest(tag=tag, consumer=consumer):
+                        result = self.results[tag+'-spent-v'+str(consumer)]
+                        self.assertEqual(result['scope'],'conditional-coins')
+                        self.assertEqual(result['rows'][1]['spent'],[coin])
+                        self.assertEqual(result['rows'][1]['flows'][0][0],'20')
+                        self.assertNotIn(coin,result['inventory'])
+                if coinbase:
+                    self.assertEqual(self.results[tag+'-outputs-v7']['error'],'coinbaseSpend')
+
+    def test_origin_upgrade_boundaries(self):
+        for kind in ('raw-7-overwinter','raw-7-before-nu8','pq-origin-sprout','pq-origin-before-nu8'):
+            for mode in ('spent','retained'):
+                ident=kind+'-'+mode
+                self.assertEqual(self.results[ident]['error'],'parent')
+                self.assertEqual(self.results[ident]['parent']['entries'],self.requests[ident]['entries'])
+        for kind in ('raw-7-at-nu8','pq-origin-at-nu8'):
+            for mode in ('spent','retained'):
+                self.assertEqual(self.results[kind+'-'+mode]['scope'],'conditional-coins')
+
+    def test_reference_only_restored_raw_version_rule(self):
+        # Independent source expectation: unflagged pre-Overwinter raw 7 uses
+        # effective V2, so both a consumed and an unrelated output are usable.
+        ids=('sprout-raw-7-spent-v7','sprout-raw-7-retained')
+        for ident in ids:
+            self.assertEqual(self.results[ident]['scope'],'conditional-coins')
+        def wrong_rule(coin, activation):
+            return coin['version'] != '7' or int(coin['created']) >= activation
+        with patch.object(typed_coin_reference,'_origin_supported',wrong_rule):
+            for ident in ids:
+                mutant=typed_coin_reference.expected(self.requests[ident])
+                self.assertEqual(mutant['error'],'parent')
+                self.assertNotEqual(mutant.get('scope'),'conditional-coins')
+            self.assertEqual(typed_coin_reference.expected(
+                self.requests['sprout-raw-2-spent-v7'])['scope'],'conditional-coins')
 
     def test_transport_refusal(self):
         for ident in ('noncanonical-amount','malformed-pq-commitment'):

@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import fees_cases
+import sprout_cases
 import v7_digest_reference as digest
 import v7_transparent_cases as tr
 import v6_reference as legacy
@@ -19,6 +20,27 @@ def _coin(seed=9, value=20, *, kind='legacy', created=300, coinbase=False, versi
     if kind == 'legacy': c['script']='51'
     else: c.update(format='0',scheme='1',commitment=tr.data(seed+20,32).hex())
     return c
+
+
+def _sprout_origin(version, coinbase=False):
+    # Source-format witness, not a claim that this transaction was mined.
+    # A raw number >= 2 selects the unflagged effective-V2 JoinSplit layout.
+    previous = bytes(32) + b'\xff'*4 if coinbase else b'\x11'*32 + bytes(4)
+    script = b'\x51\x00' if coinbase else b''  # OP_1 commits to height 1.
+    raw = (version.to_bytes(4, 'little') + b'\x01' + previous +
+           bytes([len(script)]) + script + b'\xff'*4 + b'\x01' +
+           tr.legacy(20, b'\x51') + bytes(4) + b'\x00')
+    parsed = sprout_cases._parse_transaction(raw, 0, overwinter=False)
+    if parsed['stop'] != len(raw):
+        raise ValueError('incomplete historical creator interval')
+    projection = parsed['projection']
+    source_input, = projection['inputs']
+    coinbase = source_input['prevHash'] == '00'*32 and source_input['index'] == 0xffffffff
+    output, = projection['outputs']
+    return raw, {'hash':bytes.fromhex(projection['hash'])[::-1].hex(), 'index':'0',
+                 'kind':'legacy', 'value':str(output['value']), 'script':output['scriptPubKey'],
+                 'created':'1', 'coinbase':coinbase, 'version':str(projection['version']),
+                 'creator':None}
 
 
 def _input(c):
@@ -347,4 +369,42 @@ def cases():
         old=deepcopy(q); old['entries'][0]['coin'].update(coinbase=True,created='400')
         old['transactions'][1]['source']=_old(version,c)
         add('coinbase','v'+str(version)+'-configured-unshielded-spend',old)
+    # Supplied states use source-format Sprout transactions, not authenticated
+    # chain histories. All historical positive creators are unflagged at 1.
+    for raw_version in (2, 3, 7, 0x7ffffffe):
+        for coinbase in (False, True):
+            _, origin = _sprout_origin(raw_version, coinbase)
+            tag = 'sprout-raw-'+str(raw_version) + ('-coinbase' if coinbase else '')
+            retained = deepcopy(base); retained['entries'] = [_entry(origin)]
+            add('historical-alias-retained', tag+'-retained', retained)
+            for consumer in (5, 6, 7):
+                spent = deepcopy(retained)
+                if consumer == 7:
+                    source = (_tx(ins=[_input(origin)], delta=20, removal=20) if coinbase
+                              else _tx(ins=[_input(origin)], outs=[tr.legacy(20,b'\x51')]))
+                else:
+                    source = _old(consumer, origin)
+                _add(spent, source)
+                add('historical-alias-spent', tag+'-spent-v'+str(consumer), spent)
+            if coinbase:
+                restricted = deepcopy(spent)
+                restricted['transactions'][1]['source'] = _tx(
+                    ins=[_input(origin)], outs=[tr.legacy(20,b'\x51')])
+                add('historical-alias-policy', tag+'-outputs-v7', restricted)
+
+    # These are deliberately supplied-state controls, not historical creator
+    # claims. Height 2 is Overwinter, and height 481 is the selected NU8 cut.
+    _, origin = _sprout_origin(7)
+    for height, label in ((2,'overwinter'), (480,'before-nu8'), (481,'at-nu8')):
+        for consume in (False, True):
+            x = deepcopy(base); coin = deepcopy(origin); coin['created'] = str(height)
+            x['entries'] = [_entry(coin)]
+            if consume: _add(x, _tx(ins=[_input(coin)], outs=[tr.legacy(20,b'\x51')]))
+            add('origin-boundary', 'raw-7-'+label+('-spent' if consume else '-retained'), x)
+    for height, label in ((1,'sprout'), (480,'before-nu8'), (481,'at-nu8')):
+        coin = _coin(77,20,kind='pq',created=height,version=7)
+        for consume in (False, True):
+            x = deepcopy(base); x['entries'] = [_entry(coin)]
+            if consume: _add(x,_tx(pins=[_input(coin)],pouts=[tr.pq(20)]))
+            add('origin-pq', 'pq-origin-'+label+('-spent' if consume else '-retained'), x)
     return rows

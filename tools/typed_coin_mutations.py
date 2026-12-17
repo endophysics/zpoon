@@ -33,8 +33,12 @@ _EXPERIMENTS = (
     ('direction', 'EconomicsExec.lean', 'Fees.enforce (Direction v ∧ Fees.BundleDirection7', 'Fees.enforce (Fees.Direction7 v.shielded ∧ Fees.BundleDirection7', 'digest-coupled', 'shielded-only'),
     ('signing-vector', 'Signing.lean', '| .legacy o => some ⟨c.point, o⟩', '| .legacy o => some ⟨c.point, { o with scriptPubKey := ByteArray.empty }⟩', 'digest-coupled', 'healthy-continuation'),
     ('signing-consumer', 'Exec.lean', 'let signatures ← rows.mapM (sign q.parameters)', 'let signatures := rows.map fun _ => none', 'digest-coupled', 'legacy-coinbase-v5'),
-    ('source-only-policy', 'InventorySpec.lean', 'Consumption co h t r.frame.inputs mid r.spent → SpendPolicy co r →', 'Consumption co h t r.frame.inputs mid r.spent → (SpendPolicy co r ∨ r.frame.outputs ≠ []) →', None, None),
+    ('source-only-policy', 'InventorySpec.lean', 'Consumption co h t r.frame.inputs mid r.spent → SpendPolicy co r →', 'Consumption co h t r.frame.inputs mid r.spent → (SpendPolicy co r ∨ r.frame.outputs ≠ []) →', 'coinbase-spend-outputs', 'digest-coupled'),
     ('coupled-policy', 'InventorySpec.lean', 'r.spent.any Coin.coinbase = true → r.frame.outputs = []', 'True', 'coinbase-spend-outputs', 'digest-coupled'),
+    ('coupled-raw-version', 'InventorySpec.lean',
+     '(c.version = 7 → cut.activation.any (· ≤ c.created) = true ∨\n    (c.payload.kind = .legacy ∧ activeAt co.activations.overwinter c.created = false))',
+     '(c.version = 7 → cut.activation.any (· ≤ c.created) = true)',
+     'sprout-raw-7-spent-v7', 'sprout-raw-2-spent-v7'),
     ('same-height-parent', 'InventorySpec.lean', 'c.created < cut.height ∧ c.creator = none', 'c.created ≤ cut.height ∧ c.creator = none', 'same-height-parent', 'digest-coupled'),
     ('trust-delta', 'EconomicsExec.lean', 'Fees.enforce (Fees.delta e 0 = r.flow.release - r.flow.deposit) "delta"', 'Fees.enforce True "delta"', 'delta-mismatch', 'digest-coupled'),
     ('omit-pq-output', 'EconomicsExec.lean', 'def modernFlows (r : Resolved)', 'def modernFlows (r : Resolved)', 'skipped-opreturn-before-pq', 'digest-coupled'),
@@ -42,25 +46,34 @@ _EXPERIMENTS = (
 )
 
 
+# Outcome describes what was actually observed, not a generic semantic kill.
+_KINDS = {
+    'guard-null':'diagnostic-stage-separation',
+    'kind':'diagnostic-stage-separation',
+    'duplicate-spend':'diagnostic-and-forbidden-acceptance',
+    'duplicate-txid':'diagnostic-and-forbidden-acceptance',
+    'maturity':'forbidden-acceptance',
+    'ordered-prefix':'valid-success-loss',
+    'physical-index':'valid-success-loss',
+    'parent-overwrite':'forbidden-acceptance',
+    'gross-flow':'successful-observation-change',
+    'direction':'valid-success-loss',
+    'signing-vector':'successful-observation-change',
+    'signing-consumer':'successful-observation-change',
+    'source-only-policy':'expected-proof-failure',
+    'coupled-policy':'forbidden-acceptance',
+    'coupled-raw-version':'coupled-reference-regression',
+    'same-height-parent':'forbidden-acceptance',
+    'trust-delta':'forbidden-acceptance',
+    'omit-pq-output':'valid-success-loss',
+    'omit-opreturn-value':'valid-success-loss',
+}
+
+
 def inventory():
-    return [
-        {'fault':'guard-null', 'kind':'guard', 'witness':'null-input', 'preserved':'digest-coupled'},
-        {'fault':'kind', 'kind':'kind', 'witness':'wrong-kind', 'preserved':'pq-parent-spend'},
-        {'fault':'duplicate-spend', 'kind':'consumption', 'witness':'repeat-in-transaction', 'preserved':'healthy-continuation'},
-        {'fault':'maturity', 'kind':'maturity', 'witness':'maturity-before', 'preserved':'maturity-at'},
-        {'fault':'ordered-prefix', 'kind':'dependency', 'witness':'two-level-chain', 'preserved':'shielded-only'},
-        {'fault':'physical-index', 'kind':'output-index', 'witness':'skipped-opreturn-before-pq', 'preserved':'digest-coupled'},
-        {'fault':'parent-overwrite', 'kind':'no-overwrite', 'witness':'parent-overwrite-after-spend', 'preserved':'digest-coupled'},
-        {'fault':'duplicate-txid', 'kind':'identity', 'witness':'duplicate-txid', 'preserved':'digest-coupled'},
-        {'fault':'gross-flow', 'kind':'accounting', 'witness':'gross-small-net', 'preserved':'healthy-continuation'},
-        {'fault':'direction', 'kind':'direction', 'witness':'direction-transparent', 'preserved':'shielded-only'},
-        {'fault':'signing-vector', 'kind':'signing', 'witness':'digest-coupled', 'preserved':'healthy-continuation'},
-        {'fault':'signing-consumer', 'kind':'consumer', 'witness':'digest-coupled', 'preserved':'legacy-coinbase-v5'},
-        {'fault':'same-height-parent', 'kind':'provenance', 'witness':'same-height-parent', 'preserved':'digest-coupled'},
-        {'fault':'trust-delta', 'kind':'accounting', 'witness':'delta-mismatch', 'preserved':'digest-coupled'},
-        {'fault':'omit-pq-output', 'kind':'accounting', 'witness':'skipped-opreturn-before-pq', 'preserved':'digest-coupled'},
-        {'fault':'omit-opreturn-value', 'kind':'accounting', 'witness':'skipped-opreturn-before-pq', 'preserved':'digest-coupled'},
-    ]
+    return [{'fault':s[0], 'kind':_KINDS[s[0]],
+             'witness':('direction-transparent' if s[0] == 'direction' else s[4]),
+             'preserved':s[5]} for s in _EXPERIMENTS]
 
 
 def _require(ok, message):
@@ -96,6 +109,27 @@ def _source(root, module, old, new, name):
 
 
 def _requests(spec, rows):
+    if spec[0] == 'coupled-raw-version':
+        return [rows[spec[4]], rows[spec[5]], rows['sprout-raw-7-retained']]
+    if spec[0] == 'duplicate-spend':
+        q = deepcopy(rows['repeat-in-transaction'])
+        extra = deepcopy(rows['digest-coupled'])
+        extra['id'] = 'repeat-zero-balanced'
+        coin = extra['entries'][0]['coin']
+        coin['value'] = '0'
+        extra['transactions'][1]['source'] = cases._tx(
+            ins=[cases._input(coin), cases._input(coin)],
+            outs=[cases.tr.legacy(0, b'\x51')])
+        return [q, deepcopy(rows[spec[5]]), extra]
+    if spec[0] == 'duplicate-txid':
+        q = deepcopy(rows['duplicate-txid'])
+        extra = deepcopy(rows['healthy-continuation'])
+        extra['id'] = 'duplicate-shielded-zero'
+        effect, auth = cases.fees_cases.shielded.orchard(1, seed=70, flags=3)
+        source = cases.fees_cases.shielded.envelope(pairs=[(4,0,effect,auth)], deltas=[])
+        cases._add(extra, cases._source(source))
+        cases._add(extra, cases._source(source))
+        return [q, deepcopy(rows[spec[5]]), extra]
     if spec[0] == 'direction':
         # The old-format coinbase passes without exercising Direction7.  The
         # following V7 row is a transparent-only transfer, so rejection reaches
@@ -109,12 +143,13 @@ def _requests(spec, rows):
     return [deepcopy(rows[spec[4]]), deepcopy(rows[spec[5]])]
 
 
-def _after_consumed_collision(q):
-    """Independent exact trace for reuse of a retained creator after its spend.
+def _after_consumed_collision(q, *, erase=True):
+    """Trace the separating request with its targeted guard omitted.
 
-    The targeted witness has no other violations. Parse each original source,
-    consume its exact points, and independently construct its creations, digest
-    messages and economic rows. Only the retained-ID prohibition is omitted.
+    Parse original sources and independently reconstruct creations, signing and
+    economics. With erase=False the mutant repeatedly resolves the same live
+    point and leaves it in the table; otherwise only the identity guard is
+    omitted. The resulting trace must still pass the independent economics.
     """
     table = {reference._point(e['key']): deepcopy(e['coin']) for e in q['entries']}
     frames = []
@@ -124,7 +159,7 @@ def _after_consumed_collision(q):
         version, txid, cb, inputs, outputs, parsed = reference._frame(q, tx)
         spent = []
         for hash_, index, kind in inputs:
-            coin = table.pop((hash_, index))
+            coin = table.pop((hash_, index)) if erase else deepcopy(table[(hash_, index)])
             _require(coin['kind'] == kind and not coin['coinbase'], 'collision witness changed')
             spent.append(coin)
         created = []
@@ -152,7 +187,7 @@ def _after_consumed_collision(q):
 
 
 def _expected_mutant(name, q, baseline):
-    """Construct the exact forbidden result from independent source semantics.
+    """Predict the complete observation, including diagnostic-only changes.
 
     Modified-request controls alter only a parent property irrelevant to the
     desired check, then restore its original evidence. They never use a mutant
@@ -169,6 +204,8 @@ def _expected_mutant(name, q, baseline):
         return r
     if name == 'parent-overwrite':
         return _after_consumed_collision(q)
+    if name == 'coupled-raw-version':
+        return {'id':q['id'], 'parent':deepcopy(baseline['parent']), 'error':'parent'}
     if name == 'trust-delta':
         alt = deepcopy(q)
         alt['entries'][0]['coin']['value'] = '19'
@@ -239,7 +276,7 @@ def _commands(spec):
     return {'compile': _modules(spec),
             'compile_argv': ['lean','-R','<overlay>','-o','<overlay>/<module>.olean','<overlay>/<module>.lean'],
             'probe_argv': None if spec[0] == 'source-only-policy' else ['lean','-R','<overlay>','--run','<overlay>/'+PROBE],
-            'baseline_argv': None if spec[0] == 'source-only-policy' else ['<root>/lean/.lake/build/bin/typed_coin_probe'],
+            'baseline_argv': ['<root>/lean/.lake/build/bin/typed_coin_probe'],
             'lean_cwd': 'lean', 'baseline_cwd': 'lean', 'stdin': 'requests.json as JSONL',
             'reference': 'tools/typed_coin_reference.py', 'generator': 'tools/typed_coin_cases.py'}
 
@@ -260,6 +297,8 @@ def _payload(requests):
 
 
 def _decode(result, label):
+    _require(set(result) == {'code', 'stdout', 'stderr'} and type(result['code']) is int
+             and isinstance(result['stdout'], str), label + ': malformed execution record')
     _require(result['code'] == 0 and result['stderr'] == '', label + ': process failure')
     return [loads(line) for line in result['stdout'].splitlines()]
 
@@ -286,19 +325,44 @@ def _validate_logs(spec, logs):
             _require(row['code'] == 0 and 'error:' not in text, spec[0] + ': compilation failed')
 
 
-def _validate_execution(spec, requests, baseline, mutant, baseline_process, mutant_process):
+def _validate_execution(spec, requests, baseline, baseline_process, mutant=None, mutant_process=None):
     name = spec[0]
     expected = [reference.expected(q) for q in requests]
     _require(equal(baseline, expected), name + ': baseline differs from independent reference')
-    for process in (baseline_process, mutant_process):
-        _require(set(process) == {'code', 'stdout', 'stderr'} and type(process['code']) is int
-                 and isinstance(process['stdout'], str), name + ': malformed execution record')
     _require('rows' in expected[1], name + ': preserved request must succeed')
     _require(equal(_decode(baseline_process, name+' baseline'), baseline), name + ': baseline process mismatch')
+    if name == 'source-only-policy':
+        _require(expected[0].get('error') == 'coinbaseSpend' and mutant is None and mutant_process is None,
+                 name + ': wrong baseline or execution claimed after proof failure')
+        return
     _require(equal(_decode(mutant_process, name+' mutant'), mutant), name + ': mutant process mismatch')
     forbidden = _expected_mutant(name, requests[0], expected[0])
     _require(not equal(forbidden, expected[0]), name + ': witness does not separate')
-    _require(equal(mutant, [forbidden, expected[1]]), name + ': incorrect semantic distinction or positive')
+    diagnostics = {'guard-null':('null','missing'), 'kind':('kind','coins'),
+                   'duplicate-spend':('missing','delta'), 'duplicate-txid':('duplicate','missing')}
+    if name in diagnostics:
+        before, after = diagnostics[name]
+        _require(expected[0].get('error') == before and forbidden.get('error') == after and
+                 equal(expected[0]['parent'], forbidden['parent']),
+                 name + ': diagnostic or rejected-state distinction changed')
+    kind = _KINDS[name]
+    if kind == 'forbidden-acceptance':
+        _require('error' in expected[0] and 'rows' in forbidden, name + ': expected forbidden acceptance')
+    elif kind == 'valid-success-loss':
+        _require('rows' in expected[0] and 'error' in forbidden, name + ': expected lost success')
+    elif kind == 'successful-observation-change':
+        _require('rows' in expected[0] and 'rows' in forbidden, name + ': expected changed success')
+    wanted = [forbidden, expected[1]]
+    if name in ('duplicate-spend', 'duplicate-txid'):
+        _require(expected[2].get('error') == ('missing' if name == 'duplicate-spend' else 'duplicate'),
+                 name + ': separating request does not reach guard')
+        wanted.append(_after_consumed_collision(requests[2], erase=name != 'duplicate-spend'))
+        _require('rows' in wanted[2], name + ': separating mutant must succeed')
+    elif name == 'coupled-raw-version':
+        _require('rows' in expected[0] and 'rows' in expected[2],
+                 name + ': raw-7 spent and retained controls must succeed')
+        wanted.append(_expected_mutant(name, requests[2], expected[2]))
+    _require(equal(mutant, wanted), name + ': incorrect semantic distinction or positive')
 
 
 def run(root, output):
@@ -340,27 +404,28 @@ def run(root, output):
                     break
             _write(dst / 'compile-results.json', logs)
             _validate_logs(spec, logs)
+            requests = _requests(spec, rows)
+            payload = _payload(requests)
+            baseproc = _process([str(root / 'lean/.lake/build/bin/typed_coin_probe')], root / 'lean', os.environ.copy(), payload)
+            baseline = _decode(baseproc, name+' baseline')
+            _write(dst / 'requests.json', requests)
+            _write(dst / 'baseline.json', baseline)
+            _write(dst / 'baseline-process.json', baseproc)
             if name == 'source-only-policy':
+                _validate_execution(spec, requests, baseline, baseproc)
                 shutil.rmtree(overlay)
                 continue
-            requests = _requests(spec, rows)
-            baseproc = _process([str(root / 'lean/.lake/build/bin/typed_coin_probe')], root / 'lean', os.environ.copy(), _payload(requests))
             probe = overlay / PROBE
             probe.parent.mkdir(parents=True, exist_ok=True)
             for sibling in probe.parent.glob(probe.stem + '.*'):
                 if sibling.is_file() or sibling.is_symlink():
                     sibling.unlink()
             probe.write_bytes((root / 'lean' / PROBE).read_bytes())
-            mutproc = _process(['lean','-R',str(overlay),'--run',str(probe)], root / 'lean', env, _payload(requests))
-            baseline = _decode(baseproc, name+' baseline')
+            mutproc = _process(['lean','-R',str(overlay),'--run',str(probe)], root / 'lean', env, payload)
             mutant = _decode(mutproc, name+' mutant')
-            baseproc = _normalize(baseproc, root, overlay)
-            mutproc = _normalize(mutproc, root, overlay)
-            for filename, value in (('requests.json', requests), ('baseline.json', baseline),
-                                    ('results.json', mutant), ('baseline-process.json', baseproc),
-                                    ('mutant-process.json', mutproc)):
-                _write(dst / filename, value)
-            _validate_execution(spec, requests, baseline, mutant, baseproc, mutproc)
+            _write(dst / 'results.json', mutant)
+            _write(dst / 'mutant-process.json', mutproc)
+            _validate_execution(spec, requests, baseline, baseproc, mutant, mutproc)
             shutil.rmtree(overlay)
     return verify(root, output)
 
@@ -374,19 +439,28 @@ def verify(root, output):
     for spec in _EXPERIMENTS:
         name, module, old, new, _, _ = spec
         dst = output / name
-        expected_files = {module, 'commands.json', 'compile-results.json'}
+        expected_files = {module, 'commands.json', 'compile-results.json', 'requests.json',
+                          'baseline.json', 'baseline-process.json'}
         if name != 'source-only-policy':
-            expected_files |= {'requests.json','baseline.json','results.json','baseline-process.json','mutant-process.json'}
+            expected_files |= {'results.json', 'mutant-process.json'}
         _require(dst.is_dir() and {p.name for p in dst.iterdir()} == expected_files, name + ': evidence inventory')
         _require((dst / module).read_text() == _source(root, module, old, new, name), name + ': retained source differs')
         _require(equal(load(dst / 'commands.json'), _commands(spec)), name + ': command identity')
         _validate_logs(spec, load(dst / 'compile-results.json'))
-        if name != 'source-only-policy':
-            requests = load(dst / 'requests.json')
-            _require(equal(requests, _requests(spec, rows)), name + ': request substitution')
-            _validate_execution(spec, requests, load(dst / 'baseline.json'), load(dst / 'results.json'),
-                                load(dst / 'baseline-process.json'), load(dst / 'mutant-process.json'))
-        outcome = {'source-only-policy': 'expected-refinement-failure',
-                   'coupled-policy': 'passing-refinement-reference-kill'}.get(name, 'behavioral-kill')
-        result.append({'id':name, 'family':'typed-mutation', 'outcome':outcome})
+        requests = load(dst / 'requests.json')
+        _require(equal(requests, _requests(spec, rows)), name + ': request substitution')
+        execution = () if name == 'source-only-policy' else (load(dst / 'results.json'), load(dst / 'mutant-process.json'))
+        _validate_execution(spec, requests, load(dst / 'baseline.json'), load(dst / 'baseline-process.json'), *execution)
+        record = {'id':name, 'family':'typed-mutation', 'outcome':_KINDS[name],
+                  'route':('compiled-baseline-overlay-proof-failure' if name == 'source-only-policy'
+                           else 'compiled-baseline-overlay-lean-run-mutant')}
+        if name in ('guard-null', 'kind', 'duplicate-spend', 'duplicate-txid'):
+            record['diagnostic'] = {
+                'guard-null':['null','missing'], 'kind':['kind','coins'],
+                'duplicate-spend':['missing','delta'], 'duplicate-txid':['duplicate','missing'],
+            }[name]
+            record['rejected_state'] = 'parent-preserved'
+        if len(requests) > 2:
+            record['separating_witness'] = requests[2]['id']
+        result.append(record)
     return result

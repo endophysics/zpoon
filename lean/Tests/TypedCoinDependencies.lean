@@ -75,6 +75,8 @@ run_cmd do
     `Zcash.Experimental.NU8.Coins.compose,
     `Zcash.Experimental.NU8.Coins.failure_preserves,
     `Zcash.Experimental.NU8.Coins.embedLegacy_injective,
+    `Zcash.Experimental.NU8.Coins.load_legacy,
+    `Zcash.Experimental.NU8.Coins.load_certified,
     `Zcash.Experimental.NU8.Coins.CertifiedImport.original_entries,
     `Zcash.Experimental.NU8.Coins.submit_certified,
     `Zcash.Experimental.NU8.Coins.SourceResolvedInputs.toTyped,
@@ -83,6 +85,18 @@ run_cmd do
     auditAxioms root
     IO.println s!"typed-coins: audited {root}"
   let edges : List (Name × List Name) := [
+    (`Zcash.Experimental.NU8.Coins.load_legacy, [
+    `Zcash.Experimental.NU8.Coins.load_iff,
+    `Zcash.Experimental.NU8.Coins.Imported.lookup,
+    `Zcash.Experimental.NU8.Coins.legacyEntries,
+    `Zcash.Experimental.NU8.Coins.embedLegacy,
+    `Zcash.Validation.Historical.SourceTransactionFormat,
+    `Zcash.Upgrades.Historical.sourceEraAt,
+    `Zcash.Validation.Historical.UtxoProvenance.CreatedBy]),
+    (`Zcash.Experimental.NU8.Coins.load_certified, [
+    `Zcash.Experimental.NU8.Coins.load_legacy,
+    `Zcash.Validation.Historical.UtxoProvenance.CertifiedParent.original_inventory,
+    `Zcash.Experimental.NU8.Coins.CertifiedImport]),
     (`Zcash.Experimental.NU8.Coins.submit_iff, [
     `Zcash.Experimental.NU8.Coins.walk_iff,
     `Zcash.Experimental.NU8.Coins.readFrame_iff,
@@ -119,6 +133,8 @@ run_cmd do
     `Zcash.Experimental.NU8.Coins.EconomicPoolSteps.sum]),
     (`Zcash.Runtime.TypedCoinProbe.run, [
     `Zcash.Experimental.NU8.Coins.submit,
+    `Zcash.Experimental.NU8.Coins.load,
+    `Zcash.Experimental.NU8.Coins.LocalEntry,
     `Zcash.Experimental.NU8.Coins.walk,
     `Zcash.Experimental.NU8.Coins.consume,
     `Zcash.Experimental.NU8.Coins.install,

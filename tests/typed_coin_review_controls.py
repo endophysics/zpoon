@@ -126,6 +126,36 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         for name in ('requests.jsonl', 'probe.stdout', 'expected.jsonl', 'audit.stdout', 'campaign.json', 'controls.json'):
             reseal('omitted-' + name, omit_gate(name))
         reseal('substituted-case', replace_line('requests.jsonl', substitute))
+
+        def replace_origin(rows):
+            alias = next(r for r in rows if r.get('id') == 'sprout-raw-7-spent-v7')
+            earlier = next(r for r in rows if r.get('id') == 'sprout-raw-2-spent-v7')
+            alias.update(earlier, id=alias['id'])
+
+        def omit_retained(rows):
+            rows.remove(next(r for r in rows if r.get('id') == 'sprout-raw-7-retained'))
+
+        def change_policy(directory, manifest):
+            path = directory / 'gate/policy.stdout'
+            lines = path.read_text().splitlines()
+            creator = next(i for i, line in enumerate(lines) if line.startswith('historical-raw-7-creator-load '))
+            lines[creator] = lines[0]
+            path.write_text('\n'.join(lines) + '\n')
+            repair(directory, manifest, changed=('policy.stdout',))
+
+        def promote_diagnostic(directory, manifest):
+            path = directory / 'gate/receipt.json'
+            receipt = review.load(path)
+            row = next(r for r in receipt['cases'] if r['id'] == 'guard-null')
+            row['outcome'] = 'forbidden-acceptance'
+            path.write_bytes(review.encoded(receipt))
+            repair(directory, manifest)
+
+        reseal('substituted-origin', replace_line('probe.stdout', replace_origin))
+        reseal('omitted-retained-alias', replace_line('probe.stdout', omit_retained))
+        reseal('substituted-creator', change_policy)
+        reseal('promoted-diagnostic', promote_diagnostic)
+        reseal('omitted-raw-version-result', omit_gate('mutations/coupled-raw-version/results.json'))
         reseal('wrong-type', replace_line('requests.jsonl', wrong_type))
         reseal('boolean-number', replace_line('probe.stdout', boolean_number))
         def change_coin(rows):
@@ -165,6 +195,8 @@ def controls(archive, descriptor, descriptor_pin, vendor):
     return {'status': 'passed', 'controls': ['resealed-gate-omissions', 'resealed-mutant-omission',
             'same-count-case-substitution', 'typed-request', 'boolean-number', 'protocol-omission-and-substitution',
             'changed-coin', 'changed-message', 'net-instead-of-gross',
+            'substituted-origin', 'omitted-retained-alias', 'substituted-creator',
+            'promoted-diagnostic', 'omitted-raw-version-result',
             'omitted-reader', 'changed-probe', 'changed-contract', 'wrong-vendor',
             'wrong-revision', 'wrong-source', 'wrong-contract', 'wrong-manifest', 'wrong-archive']}
 
