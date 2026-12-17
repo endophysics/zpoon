@@ -130,6 +130,11 @@ def owned(row):
     return matches("Zcash.Transaction.V7", row.get("home_module") or "")
 
 
+# Probe helpers, including the dispatchers behind each independent main, are
+# private in module mode. Select kernel roots by executable owner, not API.
+_PROBE_KINDS = frozenset({"defn", "opaque", "thm"})
+
+
 def audit_evidence(export, declarations, names):
     """Retain the export fields used by the policy, including non-public closure rows."""
     return {
@@ -306,13 +311,12 @@ def validate_report(report, root):
         rows, violations = evidence(evidence_key)
         reports = report[key]
         expected = {name for name, row in rows.items()
-                    if row["homeModule"] == module and row["visibility"] == "public"
-                    and row["kind"] in {"defn", "opaque", "thm"}}
-        contracted = {("main" if name == module + "#main" else name): row
-                      for name, row in declarations.items() if row["home_module"] == module
-                      and row["visibility"] == "public"
-                      and row["kind"] in {"defn", "opaque", "thm"}}
-        require("main" in expected and isinstance(reports, dict) and set(reports) == expected == contracted.keys(),
+                    if row["homeModule"] == module and row["kind"] in _PROBE_KINDS}
+        contracted = {"main" if name == module + "#main" else name
+                      for name, row in declarations.items()
+                      if row["home_module"] == module and row["kind"] in _PROBE_KINDS}
+        require("main" in expected and len(expected) > 1
+                and isinstance(reports, dict) and set(reports) == expected == contracted,
                 f"{key}: incomplete probe-root reports")
         closure = set()
         for name in expected:
@@ -381,8 +385,7 @@ def audit_probe(module):
     graph = integrity._module_graph(probe)
     declarations = integrity._export_declarations(probe)
     names = sorted(name for name, row in declarations.items()
-                   if row.get("home_module") == module and row.get("visibility") == "public"
-                   and row["kind"] in {"defn", "opaque", "thm"})
+                   if row.get("home_module") == module and row["kind"] in _PROBE_KINDS)
     reports = kernel_reports(names, module)
     closure = {dep for row in reports.values() for dep in row["kernelDependencies"]}
     return reports, graph, audit_evidence(probe, declarations, closure | set(names))
