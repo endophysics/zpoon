@@ -199,10 +199,12 @@ def run(root: Path, output: Path, lake: str, contract: dict, *, mutations: bool)
             for label, (command, timeout) in commands.items():
                 cwd = lean if label == "proofs" else consumer
                 log, stdout, status = run_process(cwd, out, label, command, launches, timeout=timeout,
-                    check=label not in ("execute", "proofs"), read_transcript=label in ("proofs", "toolchain"))
+                    check=label not in ("execute", "proofs"), read_transcript=label == "proofs")
                 if label == "toolchain":
-                    require(pin["source_commit"] in log and pin["release"].lstrip("v") in log, "wrong compiler")
-                    row["lean"] = log.strip()
+                    # Lake may announce manifest creation on stderr. Only stdout is the compiler identity.
+                    version = Path(stdout).read_text().strip()
+                    require(pin["source_commit"] in version and pin["release"].lstrip("v") in version, "wrong compiler")
+                    row["lean"] = version
                 elif label == "build":
                     built = consumer / ".lake/build/bin" / TARGET
                     require(not built.is_symlink(), "expected a freshly linked consumer")
@@ -279,10 +281,9 @@ def check_fresh(root, output, deps, contract, tools, report):
                 equal({k: row[k] for k in result}, result, name + " observed answers")
             elif label == "audit":
                 equal(row["scopedIntegrity"], _audit(stdout, argv, contract, name), name + " primitive audit")
-            elif label in ("toolchain", "proofs"):
-                log = stdout.read_text() + (out / f"{label}.stderr.log").read_text()
-                if label == "toolchain":
-                    equal(row["lean"], deps["toolchains"]["lean"], name + " selected compiler")
-                    equal(log.strip(), row["lean"], name + " observed compiler")
-                else:
-                    equal(row["proof"], _proof(name, status, log), name + " proof outcome")
+            elif label == "toolchain":
+                equal(row["lean"], deps["toolchains"]["lean"], name + " selected compiler")
+                equal(stdout.read_text().strip(), row["lean"], name + " observed compiler")
+            elif label == "proofs":
+                log = stdout.read_text() + (out / "proofs.stderr.log").read_text()
+                equal(row["proof"], _proof(name, status, log), name + " proof outcome")
