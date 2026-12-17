@@ -183,9 +183,11 @@ def check_launches(receipt, report, manifest, ctx):
                                             for name in ('manifest.json', 'prefix.index.jsonl')]) and
             compare(saved['profiles'], {key: evidence(f'profile-{key}.json') for key in ('scheduled', 'omitted', 'null')}),
             'foreign corpus or preservation profile')
+    mutant_files = guards.module_files(Path(guards.MUTANT).with_suffix('.olean'))
     require(compare(saved['mutantSource'], evidence(guards.MUTANT)) and compare(saved['driver'], evidence(guards.DRIVER))
-            and saved['mutantOlean']['path'] == str((origin / guards.MUTANT).with_suffix('.olean'))
-            and saved['mutantOlean'] in artifacts and (output / guards.MUTANT).read_text() == guards._mutant(ROOT)
+            and compare(saved['mutantArtifacts'], {role: evidence(str(path)) for role, path in mutant_files.items()})
+            and all(item in artifacts for item in saved['mutantArtifacts'].values())
+            and (output / guards.MUTANT).read_text() == guards._mutant(ROOT)
             and (output / guards.DRIVER).read_text() == guards.DRIVER_TEXT, 'foreign guard bypass inputs')
 
     def launch(label, command, *, cwd=None, timeout=None, stdin=None):

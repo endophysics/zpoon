@@ -1,9 +1,13 @@
-import Lean.Elab.Command
+module
+
+meta import Lean.Elab.Command
+
+public section
 
 namespace Zcash.Runtime.FeesProfile
 
 /-- The base identity excludes the two request-selected research parameters. -/
-def baseSha256 := "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e"
+@[expose] def baseSha256 := "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e"
 
 private def reviewed : String := include_str "../../../profiles/configured-regtest-nu7.json"
 

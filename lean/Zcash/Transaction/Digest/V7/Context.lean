@@ -1,8 +1,12 @@
-import Zcash.Transaction.Digest.V7.Types
-import Zcash.Transaction.V7.Transparent.Sites
-import Zcash.Transaction.V7.Shielded.Sites
-import Zcash.Encoding.Fields.CompositionExec
-import Zcash.Encoding.Words.Exec
+module
+
+public import Zcash.Transaction.Digest.V7.Types
+public import Zcash.Transaction.V7.Transparent.Sites
+public import Zcash.Transaction.V7.Shielded.Sites
+public import Zcash.Encoding.Fields.CompositionExec
+public import Zcash.Encoding.Words.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Types Zcash.Encoding.Fields Zcash.Encoding.Words

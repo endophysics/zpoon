@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Coinbase.Raw
-import Zcash.Transaction.V7.Coinbase.Proofs
+module
+
+public import Zcash.Transaction.V7.Coinbase.Raw
+public import Zcash.Transaction.V7.Coinbase.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Coinbase
 open Zcash.Encoding.Fields Zcash.Transaction.V7.Shielded.Laws

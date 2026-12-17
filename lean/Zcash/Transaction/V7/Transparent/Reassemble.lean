@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Transparent.ProjectionProofs
-import Zcash.Transaction.V7.Transparent.ReconstructionProofs
-import Zcash.Transaction.V7.Envelope.WriterProofs
+module
+
+public import Zcash.Transaction.V7.Transparent.ProjectionProofs
+public import Zcash.Transaction.V7.Transparent.ReconstructionProofs
+public import Zcash.Transaction.V7.Envelope.WriterProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields

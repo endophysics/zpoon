@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Shielded.Projection
-import Zcash.Transaction.V7.Shielded.ReaderProofs
-import Zcash.Transaction.V7.Envelope.PayloadProofs
-import Zcash.Transaction.V7.Envelope.Proofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Projection
+public import Zcash.Transaction.V7.Shielded.ReaderProofs
+public import Zcash.Transaction.V7.Envelope.PayloadProofs
+public import Zcash.Transaction.V7.Envelope.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields Laws

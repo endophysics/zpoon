@@ -1,6 +1,10 @@
-import Zcash.Experimental.NU8.Coins.Types
-import Zcash.Experimental.NU8.Fees.BatchSpec
-import Zcash.Experimental.NU8.Zip219.LegacySpec
+module
+
+public import Zcash.Experimental.NU8.Coins.Types
+public import Zcash.Experimental.NU8.Fees.BatchSpec
+public import Zcash.Experimental.NU8.Zip219.LegacySpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7

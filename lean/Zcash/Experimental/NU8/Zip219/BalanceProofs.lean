@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Zip219.BalanceExec
+module
+
+public import Zcash.Experimental.NU8.Zip219.BalanceExec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

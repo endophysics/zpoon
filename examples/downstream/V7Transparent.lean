@@ -1,6 +1,13 @@
-import Zcash.Transaction.V7.Transparent.Reassemble
-import Zcash.Transaction.V7.Shielded.Reassemble
-import Zcash.Transaction.V7.Coinbase.Proofs
+module
+
+public import Zcash.Transaction.V7.Transparent.Reassemble
+public import Zcash.Transaction.V7.Shielded.Reassemble
+public import Zcash.Transaction.V7.Coinbase.Proofs
+meta import Zcash.Transaction.V7.Transparent.Reassemble
+meta import Zcash.Transaction.V7.Shielded.Reassemble
+meta import Zcash.Transaction.V7.Coinbase.Proofs
+
+public section
 
 namespace Downstream.V7Transparent
 open Zcash.Encoding.Fields

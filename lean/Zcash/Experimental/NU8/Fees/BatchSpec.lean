@@ -1,8 +1,12 @@
-import Zcash.Experimental.NU8.Fees.LegacySpec
-import Zcash.Experimental.NU8.Fees.ModernSpec
-import Zcash.Experimental.NU8.Fees.ReserveSpec
-import Zcash.Experimental.NU8.Zip219.BatchSpec
-import Zcash.Transaction.V7.Coinbase.Spec
+module
+
+public import Zcash.Experimental.NU8.Fees.LegacySpec
+public import Zcash.Experimental.NU8.Fees.ModernSpec
+public import Zcash.Experimental.NU8.Fees.ReserveSpec
+public import Zcash.Experimental.NU8.Zip219.BatchSpec
+public import Zcash.Transaction.V7.Coinbase.Spec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7

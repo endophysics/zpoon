@@ -1,4 +1,8 @@
-import Zcash.Transaction.V7.Transparent.ProjectionSpec
+module
+
+public import Zcash.Transaction.V7.Transparent.ProjectionSpec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Types

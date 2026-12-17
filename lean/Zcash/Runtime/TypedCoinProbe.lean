@@ -1,7 +1,15 @@
-import Zcash.Experimental.NU8.Coins.Exec
-import Zcash.Runtime.FeesProfile
-import Zcash.Runtime.WireV7.DigestObservation
-import Zcash.Runtime.Historical.Protocol
+module
+
+public import Zcash.Experimental.NU8.Coins.Exec
+public import Zcash.Runtime.FeesProfile
+public import Zcash.Runtime.WireV7.DigestObservation
+public import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Experimental.NU8.Coins.Exec
+meta import Zcash.Runtime.FeesProfile
+meta import Zcash.Runtime.WireV7.DigestObservation
+meta import Zcash.Runtime.Historical.Protocol
+
+public section
 
 namespace Zcash.Runtime.TypedCoinProbe
 open Lean Zcash.Types Zcash.Network.Historical Zcash.Encoding.Fields

@@ -1,7 +1,13 @@
+module
+
 import Zcash.Experimental.NU8.Fees.BatchExec
 import Zcash.Runtime.FeesProfile
 import Zcash.Runtime.WireV7.Transport
 import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Experimental.NU8.Fees.BatchExec
+meta import Zcash.Runtime.FeesProfile
+meta import Zcash.Runtime.WireV7.Transport
+meta import Zcash.Runtime.Historical.Protocol
 
 namespace Zcash.Runtime.FeesProbe
 open Lean Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Experimental.NU8.Fees
@@ -167,4 +173,4 @@ def run : IO Unit := do
 
 end Zcash.Runtime.FeesProbe
 
-def main : IO Unit := Zcash.Runtime.FeesProbe.run
+public def main : IO Unit := Zcash.Runtime.FeesProbe.run

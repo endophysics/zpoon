@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Coins.Types
+module
+
+public import Zcash.Experimental.NU8.Coins.Types
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 

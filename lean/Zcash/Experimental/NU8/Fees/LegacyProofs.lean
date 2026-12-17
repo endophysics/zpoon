@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Fees.LegacyExec
-import Zcash.Validation.Historical.V5ProjectionProofs
-import Zcash.Validation.Historical.V6ProjectionProofs
-import Zcash.Validation.Historical.PoolEffectsProofs
+module
+
+public import Zcash.Experimental.NU8.Fees.LegacyExec
+public import Zcash.Validation.Historical.V5ProjectionProofs
+public import Zcash.Validation.Historical.V6ProjectionProofs
+public import Zcash.Validation.Historical.PoolEffectsProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 

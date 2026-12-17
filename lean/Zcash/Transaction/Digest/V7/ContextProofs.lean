@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V7.Context
-import Zcash.Transaction.Digest.V7.Spec
-import Zcash.Transaction.V7.Transparent.IndexProofs
-import Zcash.Transaction.V7.Shielded.SiteProofs
+module
+
+public import Zcash.Transaction.Digest.V7.Context
+public import Zcash.Transaction.Digest.V7.Spec
+public import Zcash.Transaction.V7.Transparent.IndexProofs
+public import Zcash.Transaction.V7.Shielded.SiteProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Encoding.Fields Zcash.Encoding.Words

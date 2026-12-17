@@ -1,9 +1,13 @@
-import Zcash.Experimental.NU8.Coins.FrameExec
-import Zcash.Transaction.Identity.V5.Properties
-import Zcash.Transaction.Identity.V6.Proofs
-import Zcash.Transaction.Digest.V7.Proofs
-import Zcash.Primitives.Blake2b256.Proofs
-import Zcash.Encoding.Words.Proofs
+module
+
+public import Zcash.Experimental.NU8.Coins.FrameExec
+public import Zcash.Transaction.Identity.V5.Properties
+public import Zcash.Transaction.Identity.V6.Proofs
+public import Zcash.Transaction.Digest.V7.Proofs
+public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Encoding.Words.Proofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Encoding.Fields Zcash.Primitives.Blake2b256

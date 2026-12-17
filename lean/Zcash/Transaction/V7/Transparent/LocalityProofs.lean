@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Transparent.ReaderProofs
-import Zcash.Transaction.Transparent.Wire.LocalityProofs
+module
+
+public import Zcash.Transaction.V7.Transparent.ReaderProofs
+public import Zcash.Transaction.Transparent.Wire.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Encoding.Words

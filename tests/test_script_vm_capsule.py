@@ -53,6 +53,18 @@ class ScriptMutationArtifacts(unittest.TestCase):
             seed_overlay(base, overlay, {p.with_suffix('.olean') for p in paths})
             self.assertFalse(any(overlay.iterdir()))
 
+    def test_caller_witness_rebuilds_indirect_runtime_imports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            consumer = Path(mutations.caller_witness.WITNESS).relative_to('lean')
+            owner = '.'.join(Path(mutations.CALLER).with_suffix('').parts)
+            for path, imports in ((mutations.CALLER, ''), (mutations.CALLER_PROOF, 'import all ' + owner),
+                                  ('Runtime.lean', 'import ' + owner), (consumer, 'meta import Runtime')):
+                source = root / path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('module\n' + imports + '\n')
+            self.assertEqual(mutations._caller_plan(root)[0], [Path(mutations.CALLER), Path('Runtime.lean')])
+
     def test_missing_and_stale_artifact_groups_are_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -1,6 +1,10 @@
-import Lean.Elab.Tactic.Omega
-import Zcash.Encoding.Fields.LocalityProofs
-import Zcash.Transaction.V7.Envelope.Spec
+module
+
+public import Lean.Elab.Tactic.Omega
+public import Zcash.Encoding.Fields.LocalityProofs
+public import Zcash.Transaction.V7.Envelope.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields

@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Fees.BatchProofs
-import Zcash.Transaction.V7.Envelope.PayloadProofs
+module
+
+public import Zcash.Experimental.NU8.Fees.BatchProofs
+public import Zcash.Transaction.V7.Envelope.PayloadProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7

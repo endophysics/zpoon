@@ -1,5 +1,9 @@
+module
+
 import Tests.HistoricalSourceDomain
 import Zcash.Experimental.NU8.Fees.ModernExec
+meta import Tests.HistoricalSourceDomain
+meta import Zcash.Experimental.NU8.Fees.ModernExec
 
 open Zcash.Encoding.Fields Zcash.Transaction.V7
 open Zcash.Experimental.NU8.Fees

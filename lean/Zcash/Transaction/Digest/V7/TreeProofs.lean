@@ -1,6 +1,11 @@
-import Zcash.Transaction.Digest.V7.Spec
-import Zcash.Transaction.Digest.V7.Build
-import Zcash.Transaction.Digest.V7.StagedProofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V7.Spec
+public import Zcash.Transaction.Digest.V7.Build
+public import Zcash.Transaction.Digest.V7.StagedProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Primitives.Blake2b256

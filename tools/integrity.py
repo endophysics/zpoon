@@ -519,6 +519,11 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
         root, reachable = (experimental, opt_in) if research else (public, stable)
         if home not in reachable:
             violations.append(f"registered specification {name} in {home} is not reachable from {root}")
+        declaration = declarations[name]
+        if declaration.get("exported") is False:
+            violations.append(f"registered specification {name} in {home} is not publicly exported")
+        if declaration.get("meta") is True:
+            violations.append(f"registered specification {name} in {home} is meta-only")
     additional = []
     for owner in sorted(owners):
         for target in specification["forbidden"]:

@@ -1,8 +1,15 @@
+module
+
 import Zcash.Runtime.WireV7.Transport
 import Zcash.Transaction.V7.Envelope.Exec
 import Zcash.Transaction.V7.Envelope.Layout
 import Zcash.Transaction.V7.Envelope.Payload
 import Zcash.Transaction.V7.Envelope.Writer
+meta import Zcash.Runtime.WireV7.Transport
+meta import Zcash.Transaction.V7.Envelope.Exec
+meta import Zcash.Transaction.V7.Envelope.Layout
+meta import Zcash.Transaction.V7.Envelope.Payload
+meta import Zcash.Transaction.V7.Envelope.Writer
 
 namespace Zcash.Runtime.WireV7
 
@@ -138,4 +145,4 @@ def run : IO Unit := runBatch evaluate
 
 end Zcash.Runtime.WireV7
 
-def main : IO Unit := Zcash.Runtime.WireV7.run
+public def main : IO Unit := Zcash.Runtime.WireV7.run

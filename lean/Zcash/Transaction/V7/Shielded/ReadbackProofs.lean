@@ -1,8 +1,12 @@
-import Zcash.Transaction.V7.Shielded.Writer
-import Zcash.Transaction.V7.Shielded.ReaderProofs
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Writer
+public import Zcash.Transaction.V7.Shielded.ReaderProofs
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

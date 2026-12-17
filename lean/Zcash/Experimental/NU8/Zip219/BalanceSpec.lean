@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Zip219.Facts
-import Zcash.Accounting.Historical.Spec
+module
+
+public import Zcash.Experimental.NU8.Zip219.Facts
+public import Zcash.Accounting.Historical.Spec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

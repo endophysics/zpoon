@@ -13,6 +13,7 @@ from v7_reference import compare
 import v7_qualification as envelope
 import zip219_qualification as policy
 from zip219_preservation import NATIVE, PROFILE, RAW, SOURCES
+from lean_artifacts import module_files
 import nu8_capability_qualification as cutoff
 
 
@@ -180,7 +181,8 @@ class Run:
             if variant != 'omitted':
                 expected['consensus']['activations']['nu8'] = height
             require(compare(load(self.output / f'profile-{variant}.json'), expected), 'wrong historical overlay')
-        require(saved['mutantOlean'] == self.file(str(Path(policy.preservation.MUTANT).with_suffix('.olean'))),
+        paths = module_files(Path(policy.preservation.MUTANT).with_suffix('.olean'))
+        require(saved['mutantArtifacts'] == {role: self.file(str(path)) for role, path in paths.items()},
                 'foreign guard mutation build')
 
     def roles(self, sources, *, exporting):

@@ -1,5 +1,9 @@
-import Zcash.Accounting.Historical.Spec
-import Zcash.Accounting.Historical.Nsm
+module
+
+public import Zcash.Accounting.Historical.Spec
+public import Zcash.Accounting.Historical.Nsm
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 

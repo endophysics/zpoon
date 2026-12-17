@@ -59,7 +59,7 @@ private def oldFormat : IO Unit := do
     IO.println (Json.mkObj [("id", toJson s!"old-format-{height+1}"), ("below", below),
       ("parentHeight", toJson height), ("pure", toJson "unsupportedNu8"), ("staged", staged)]).compress
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   if args == ["old-format"] then return ← oldFormat
   unless args.isEmpty do throw (IO.userError "unexpected arguments")
   runCase "raw-below-malformed" 598

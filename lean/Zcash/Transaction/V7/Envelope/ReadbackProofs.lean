@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Envelope.Proofs
-import Zcash.Transaction.V7.Envelope.WriterProofs
+module
+
+public import Zcash.Transaction.V7.Envelope.Proofs
+public import Zcash.Transaction.V7.Envelope.WriterProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields

@@ -9,6 +9,7 @@ import json
 import sys
 
 from observations import identity
+from lean_artifacts import module_files
 from qualification import require, run_process
 import nu8_native_controls as native
 from nu8_capability_qualification import RAW_CASES, raw_cases, native_cases, native_observations, fixture_profiles
@@ -56,6 +57,8 @@ def _overlay(root, output):
 
 def _mutant(root):
     text = (root / SOURCE).read_text()
+    require(text.count('def prepareExactM [Monad m]') == 1 and
+            text.count('\n/-- Decode original bytes once') == 1, 'guard boundary changed')
     start = text.index('def prepareExactM [Monad m]')
     end = text.index('\n/-- Decode original bytes once', start)
     original = text[start:end]
@@ -64,13 +67,20 @@ def _mutant(root):
     text = text[:start] + changed + text[end:]
     # This theorem states precisely the property being deliberately falsified.
     # Remove it from the isolated mutant, not from the production source.
+    require(text.count('theorem prepareExactM_nu8 ') == 1 and
+            text.count('\n/-- Full pure source-bound validation.') == 1, 'guard theorem boundary changed')
     start = text.index('theorem prepareExactM_nu8 ')
+    line = text.rfind('\n', 0, start) + 1
+    require(text[line:start] in ('', 'public '), 'guard theorem modifier changed')
     end = text.index('\n/-- Full pure source-bound validation.', start)
-    return text[:start] + text[end:]
+    return text[:line] + text[end:]
 
 
-DRIVER_TEXT = '''import Tests.HistoricalSourceDomain
+DRIVER_TEXT = '''module
+import Tests.HistoricalSourceDomain
+meta import Tests.HistoricalSourceDomain
 import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
 open Zcash.Encoding.Fields Zcash.Validation.Historical
 open Tests.HistoricalSourceDomain (nu8Parent)
 namespace Zcash.Validation.Historical.MixedBlockValidation
@@ -151,7 +161,8 @@ def _check(root, output, report):
     olean = mutant.with_suffix('.olean')
     require(mutant.read_text() == _mutant(root) and report['mutantSource'] == identity(mutant)
             and driver.read_text() == DRIVER_TEXT and report['driver'] == identity(driver)
-            and report['mutantOlean'] == identity(olean), 'guard mutant inputs changed')
+            and report['mutantArtifacts'] == {role: identity(path) for role, path in module_files(olean).items()},
+            'guard mutant inputs changed')
     lean_path = f"{output / 'mutant'}:{root / 'lean/.lake/build/lib/lean'}"
     corpus = Path(report['corpus'])
     require(corpus.is_absolute(), 'corpus path must be absolute')
@@ -295,12 +306,14 @@ def run(root, output, lake, cases, artifacts, corpus):
               'nativeFiles': [identity(path) for path in native_files],
               'nativeCases': list(native_cases(native_files[0], profiles['scheduled'], native_files[1], root / NATIVE, rows)),
               'rawProbe': binary, 'sources': sources, 'mutantSource': mutant_id,
-              'mutantOlean': identity(olean), 'driver': identity(driver), 'commands': records,
+              'mutantArtifacts': {role: identity(path) for role, path in module_files(olean).items()},
+              'driver': identity(driver), 'commands': records,
               'shieldedGuards': _lines(output / 'preservation-shielded.stdout.log'),
               'rawCases': _raw_cases(output, requests),
               'bypass': _lines(output / 'preservation-bypass.stdout.log')}
     _check(root, output, report)
-    artifacts.extend([lake_id, binary, native_binary, python, *sources, mutant_id, identity(driver), identity(olean),
+    artifacts.extend([lake_id, binary, native_binary, python, *sources, mutant_id, identity(driver),
+                      *report['mutantArtifacts'].values(),
                       *report['corpusInputs'], *report['profiles'].values(), *report['nativeFiles']])
     artifacts.extend(record[stream] for record in records for stream in ('stdout', 'stderr'))
     return report

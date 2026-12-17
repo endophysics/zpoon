@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Shielded.Exec
-import Zcash.Transaction.V7.Envelope.Payload
-import Zcash.Pools.Sapling.WireV5.Proofs
-import Zcash.Pools.Orchard.WireV5.Proofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Exec
+public import Zcash.Transaction.V7.Envelope.Payload
+public import Zcash.Pools.Sapling.WireV5.Proofs
+public import Zcash.Pools.Orchard.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

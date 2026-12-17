@@ -8,6 +8,7 @@ from pathlib import Path
 from observations import identity
 import v7_reference as ref
 import v7_mutation_audit as proof
+from v7_module_units import compose
 
 
 @dataclass(frozen=True)
@@ -135,19 +136,10 @@ def assemble(parts, fault=None, *, prove=None):
     modules = ['Spec', 'Maps', 'Exec', 'Writer', 'Layout', 'Payload', 'Probe']
     if prove:
         modules += ['Basics', 'MapProofs', 'Proofs']
-    imports, bodies = set(), []
-    for module in modules:
-        for line in sources[module].splitlines():
-            if line.startswith('import '):
-                if not line.startswith('import Zcash.Transaction.V7.Envelope.'):
-                    imports.add(line)
-            else:
-                bodies.append(line)
+    body = compose(sources, modules, proof.ENVELOPE)
     if prove:
-        bodies += ['open Zcash.Transaction.V7.Envelope',
-                   'example := decodePrefixWithBudget_iff', 'example := decodeExactWithBudget_iff',
-                   'example := decodeCheckedWithBudget_iff']
-    return '\n'.join([*sorted(imports), *bodies, ''])
+        body += '\nopen Zcash.Transaction.V7.Envelope\nexample := decodePrefixWithBudget_iff\nexample := decodeExactWithBudget_iff\nexample := decodeCheckedWithBudget_iff\n'
+    return body
 
 
 def intended(name, row, actual):

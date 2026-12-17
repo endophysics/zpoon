@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Shielded.ProjectionSpec
-import Zcash.Experimental.NU8.Zip219.RuleSpec
+module
+
+public import Zcash.Transaction.V7.Shielded.ProjectionSpec
+public import Zcash.Experimental.NU8.Zip219.RuleSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 open Zcash.Encoding.Fields Zcash.Transaction.V7 Zcash.Accounting.PoolEffects

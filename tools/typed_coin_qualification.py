@@ -143,11 +143,11 @@ def original_observations(root, output):
     return scenario, cases
 
 
-def observations(root, output):
+def observations(root, output, tools):
     scenario, cases = original_observations(root, output)
     guards = preservation.verify(root, output / 'preservation')
     cases.extend({'family': 'typed-preservation', 'id': name, 'outcome': outcome} for name, outcome in guards.items())
-    experiments = mutations.verify(root, output / 'mutations')
+    experiments = mutations.verify(root, output / 'mutations', tools['lean'], tools['sysroot'])
     expected = {r['fault']: r['kind'] for r in scenario['coin_mutations']}
     require(len(experiments) == len(expected) and equal({r['id']: r['outcome'] for r in experiments}, expected),
             'different mutation outcomes')
@@ -169,13 +169,13 @@ def verify(root, output, probe, vendor):
     report = load(output / 'campaign.json')
     tools = report['tools']
     pin = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
-    require(set(tools) == {'version', 'lean', 'lake', 'python', 'pythonVersion'} and
+    require(set(tools) == {'version', 'lean', 'sysroot', 'lake', 'python', 'pythonVersion'} and
             pin['source_commit'] in tools['version'] and pin['release'].lstrip('v') in tools['version'] and
-            all(re.fullmatch('[0-9a-f]{64}', tools[k]) for k in ('lean', 'lake', 'python')) and
+            all(re.fullmatch('[0-9a-f]{64}', tools[k]) for k in ('lean', 'sysroot', 'lake', 'python')) and
             re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong campaign toolchain')
     selected = inputs(root, probe, vendor)
     require(equal(report, dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
-    families, cases = observations(root, output)
+    families, cases = observations(root, output, tools)
     receipt = {'schemaVersion': 1, 'gate': GATE, 'status': 'passed', 'families': families,
                'executions': len(cases), 'cases': cases, 'artifacts': artifacts(output), 'failure': None}
     require(equal(load(output / 'receipt.json'), receipt), 'typed receipt differs')
@@ -210,7 +210,7 @@ def run(root, output, arguments):
     (output / 'controls.json').write_bytes(encoded(challenge(rows, expected, actual)))
     preservation.run(root, output / 'preservation')
     mutations.run(root, output / 'mutations')
-    families, cases = observations(root, output)
+    families, cases = observations(root, output, tools)
     require(equal(selected, inputs(root, probe, vendor)) and equal(tools, toolchain(root)), 'campaign inputs changed')
     (output / 'campaign.json').write_bytes(encoded(dict(selected, tools=tools, commands=commands())))
     return families, cases, artifacts(output)

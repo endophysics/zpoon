@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Transparent.SiteProofs
-import Zcash.Encoding.Fields.CompositionProofs
-import Zcash.Transaction.V7.Transparent.ReaderProofs
+module
+
+public import Zcash.Transaction.V7.Transparent.SiteProofs
+public import Zcash.Encoding.Fields.CompositionProofs
+public import Zcash.Transaction.V7.Transparent.ReaderProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields

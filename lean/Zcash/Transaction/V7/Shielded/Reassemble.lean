@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Shielded.Assembly
-import Zcash.Transaction.V7.Shielded.ProjectionProofs
-import Zcash.Transaction.V7.Shielded.ReconstructionProofs
-import Zcash.Transaction.V7.Envelope.WriterProofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Assembly
+public import Zcash.Transaction.V7.Shielded.ProjectionProofs
+public import Zcash.Transaction.V7.Shielded.ReconstructionProofs
+public import Zcash.Transaction.V7.Envelope.WriterProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

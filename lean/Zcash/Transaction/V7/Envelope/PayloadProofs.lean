@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Envelope.Payload
-import Zcash.Transaction.V7.Envelope.LayoutProofs
+module
+
+public import Zcash.Transaction.V7.Envelope.Payload
+public import Zcash.Transaction.V7.Envelope.LayoutProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields

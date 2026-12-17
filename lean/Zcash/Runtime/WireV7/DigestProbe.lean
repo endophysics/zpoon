@@ -1,6 +1,14 @@
-import Zcash.Runtime.WireV7.DigestObservation
-import Zcash.Transaction.Digest.V7.Exec
-import Zcash.Transaction.Digest.V7.Reconstruction
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Runtime.WireV7.DigestObservation
+public import Zcash.Transaction.Digest.V7.Exec
+public import Zcash.Transaction.Digest.V7.Reconstruction
+meta import Zcash.Runtime.WireV7.DigestObservation
+meta import Zcash.Transaction.Digest.V7.Exec
+meta import Zcash.Transaction.Digest.V7.Reconstruction
+
+public section
 
 /-! Experimental transaction construction only. Supplied output data, epoch
 and actual legacy demands are not authenticated by this transport. -/

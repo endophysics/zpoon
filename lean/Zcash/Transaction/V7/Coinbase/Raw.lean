@@ -1,4 +1,8 @@
-import Zcash.Transaction.V7.Coinbase.Exec
+module
+
+public import Zcash.Transaction.V7.Coinbase.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Coinbase
 open Zcash.Encoding.Fields

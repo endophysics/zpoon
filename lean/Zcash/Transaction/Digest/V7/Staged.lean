@@ -1,6 +1,10 @@
-import Zcash.Transaction.Digest.V7.Plan
-import Zcash.Primitives.Blake2b256.Batch.Exec
-import Zcash.Primitives.Blake2b256.Exec
+module
+
+public import Zcash.Transaction.Digest.V7.Plan
+public import Zcash.Primitives.Blake2b256.Batch.Exec
+public import Zcash.Primitives.Blake2b256.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Primitives.Blake2b256

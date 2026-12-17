@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Envelope.Maps
-import Zcash.Encoding.Fields.CompositionExec
+module
+
+public import Zcash.Transaction.V7.Envelope.Maps
+public import Zcash.Encoding.Fields.CompositionExec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields

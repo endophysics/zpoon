@@ -1,3 +1,5 @@
+module
+
 import Lean
 import Lean.Util.CollectAxioms
 import Zcash
@@ -11,13 +13,271 @@ import Zcash.Transaction.Digest.V7.Proofs
 import Zcash.Transaction.Digest.V7.ReconstructionProofs
 import Zcash.Runtime.WireV7.DigestProbe
 
+-- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.PrivateHistory
+import all Zcash
+import all Zcash.Accounting.Exec
+import all Zcash.Accounting.Historical.PublicReserve
+import all Zcash.Accounting.Offline
+import all Zcash.Accounting.OfflineExec
+import all Zcash.Accounting.OfflineProofs
+import all Zcash.Accounting.PoolEffects.Spec
+import all Zcash.Accounting.Proofs
+import all Zcash.Accounting.Seeded
+import all Zcash.Accounting.Spec
+import all Zcash.Block.Framing.ValueProofs
+import all Zcash.Block.Legacy.LocalityProofs
+import all Zcash.Block.Legacy.ValueProofs
+import all Zcash.Block.Supported.Identity.BatchProofs
+import all Zcash.Block.Supported.Identity.Batches
+import all Zcash.Block.Supported.ValueProofs
+import all Zcash.Block.V1.LocalityProofs
+import all Zcash.Block.V1.ValueProofs
+import all Zcash.Chain.Historical.ActionCompositionProofs
+import all Zcash.Chain.Historical.Domain
+import all Zcash.Chain.Historical.IronwoodRecoveryProofs
+import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.NoteTreeActionProofs
+import all Zcash.Chain.Historical.NoteTreeProofs
+import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.PoolCompositionProofs
+import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.PublicReserve
+import all Zcash.Chain.Historical.SaplingBalanceProofs
+import all Zcash.Chain.Historical.SaplingCompositionProofs
+import all Zcash.Chain.Historical.SaplingFixedProofs
+import all Zcash.Chain.Historical.SaplingHistoryProofs
+import all Zcash.Chain.Historical.SaplingHistorySpec
+import all Zcash.Chain.Historical.SaplingProvenanceProofs
+import all Zcash.Chain.Historical.SaplingReadbackProofs
+import all Zcash.Chain.Historical.SaplingTreeProofs
+import all Zcash.Chain.Historical.SaplingTreeSpec
+import all Zcash.Chain.Historical.ScriptExecutionProofs
+import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
+import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Historical.SigopsProofs
+import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Chain.Seeded.Exec
+import all Zcash.Chain.Seeded.Spec
+import all Zcash.Exec
+import all Zcash.Header.Offline.Exec
+import all Zcash.Header.Offline.Proofs
+import all Zcash.Header.Offline.Spec
+import all Zcash.Header.Wire.Proofs
+import all Zcash.Network.NU8
+import all Zcash.Network.Offline
+import all Zcash.Pools.Actions
+import all Zcash.Pools.Ironwood
+import all Zcash.Pools.Offline.Exec
+import all Zcash.Pools.Offline.Proofs
+import all Zcash.Pools.Offline.Spec
+import all Zcash.Pools.Orchard.Recovery.Proofs
+import all Zcash.Pools.Orchard.Recovery.ReplayProofs
+import all Zcash.Pools.Orchard.Spec
+import all Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
+import all Zcash.Pools.Sapling.NoteTree.CodecProofs
+import all Zcash.Pools.Sapling.NoteTree.Compression
+import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Statement.Balance
+import all Zcash.Pools.Sapling.Statement.Proofs
+import all Zcash.Pools.Transparent.Exec
+import all Zcash.Pools.Transparent.Offline.Exec
+import all Zcash.Pools.Transparent.Offline.Proofs
+import all Zcash.Pools.Transparent.Offline.Spec
+import all Zcash.Pools.Transparent.Proofs
+import all Zcash.Pools.Transparent.Script.Proofs
+import all Zcash.Pools.Transparent.Script.VM.CoreProofs
+import all Zcash.Pools.Transparent.Script.VM.CryptoProofs
+import all Zcash.Pools.Transparent.Script.VM.EndProofs
+import all Zcash.Pools.Transparent.Script.VM.IfProofs
+import all Zcash.Pools.Transparent.Script.VM.LocalProofs
+import all Zcash.Pools.Transparent.Script.VM.PlainProofs
+import all Zcash.Pools.Transparent.Script.VM.Proofs
+import all Zcash.Pools.Transparent.Script.VM.PushProofs
+import all Zcash.Pools.Transparent.Script.VM.SigningProofs
+import all Zcash.Pools.Transparent.Script.VM.SkipProofs
+import all Zcash.Pools.Transparent.Script.VM.TimeProofs
+import all Zcash.Pools.Transparent.Spec
+import all Zcash.Pools.Transparent.Types
+import all Zcash.Primitives.Blake2b256.Compression.Constants
+import all Zcash.Primitives.Blake2b256.Compression.Exec
+import all Zcash.Primitives.Blake2b256.Compression.Proofs
+import all Zcash.Primitives.Blake2b256.Compression.Spec
+import all Zcash.Primitives.Blake2b256.Exec
+import all Zcash.Primitives.Blake2b256.Model
+import all Zcash.Primitives.Blake2b256.Proofs
+import all Zcash.Primitives.Offline.Contracts
+import all Zcash.Primitives.Offline.Types
+import all Zcash.Primitives.Transparent
+import all Zcash.Proofs
+import all Zcash.Runtime.WireV7.DigestObservation
+import all Zcash.Runtime.WireV7.DigestProbe
+import all Zcash.Runtime.WireV7.Transport
+import all Zcash.Spec
+import all Zcash.Transaction.ContextExec
+import all Zcash.Transaction.ContextProofs
+import all Zcash.Transaction.ContextSpec
+import all Zcash.Transaction.Digest.V7.Build
+import all Zcash.Transaction.Digest.V7.Context
+import all Zcash.Transaction.Digest.V7.ContextProofs
+import all Zcash.Transaction.Digest.V7.Exec
+import all Zcash.Transaction.Digest.V7.Plan
+import all Zcash.Transaction.Digest.V7.Proofs
+import all Zcash.Transaction.Digest.V7.Reconstruction
+import all Zcash.Transaction.Digest.V7.ReconstructionProofs
+import all Zcash.Transaction.Digest.V7.Source
+import all Zcash.Transaction.Digest.V7.SourceProofs
+import all Zcash.Transaction.Digest.V7.Spec
+import all Zcash.Transaction.Digest.V7.SpentProofs
+import all Zcash.Transaction.Digest.V7.Staged
+import all Zcash.Transaction.Digest.V7.StagedProofs
+import all Zcash.Transaction.Digest.V7.TreeProofs
+import all Zcash.Transaction.Digest.V7.Types
+import all Zcash.Transaction.EffectiveV2.LayoutProofs
+import all Zcash.Transaction.Exec
+import all Zcash.Transaction.Proofs
+import all Zcash.Transaction.SignatureDigest.StagedProofs
+import all Zcash.Transaction.SignatureDigest.V3.BatchProofs
+import all Zcash.Transaction.SignatureDigest.V3.Batches
+import all Zcash.Transaction.SignatureDigest.V3.ComponentProofs
+import all Zcash.Transaction.SignatureDigest.V3.ContextProofs
+import all Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
+import all Zcash.Transaction.SignatureDigest.V3.Noninterference
+import all Zcash.Transaction.SignatureDigest.V3.Proofs
+import all Zcash.Transaction.SignatureDigest.V3.Sizes
+import all Zcash.Transaction.SignatureDigest.V3.SourceBytes
+import all Zcash.Transaction.SignatureDigest.V4.BatchProofs
+import all Zcash.Transaction.SignatureDigest.V4.Batches
+import all Zcash.Transaction.SignatureDigest.V4.Context
+import all Zcash.Transaction.SignatureDigest.V4.Exec
+import all Zcash.Transaction.SignatureDigest.V4.FinalMessageProofs
+import all Zcash.Transaction.SignatureDigest.V4.NoninterferenceProofs
+import all Zcash.Transaction.SignatureDigest.V4.Proofs
+import all Zcash.Transaction.SignatureDigest.V4.Sizes
+import all Zcash.Transaction.SignatureDigest.V4.SourceBytes
+import all Zcash.Transaction.SignatureDigest.V4.Spec
+import all Zcash.Transaction.SignatureDigest.V5.NoninterferenceProofs
+import all Zcash.Transaction.Spec
+import all Zcash.Transaction.V3.LayoutProofs
+import all Zcash.Transaction.V4.LayoutProofs
+import all Zcash.Transaction.V7.Coinbase.Exec
+import all Zcash.Transaction.V7.Coinbase.Proofs
+import all Zcash.Transaction.V7.Coinbase.Raw
+import all Zcash.Transaction.V7.Coinbase.RawProofs
+import all Zcash.Transaction.V7.Coinbase.Spec
+import all Zcash.Transaction.V7.Envelope.Basics
+import all Zcash.Transaction.V7.Envelope.Exec
+import all Zcash.Transaction.V7.Envelope.Layout
+import all Zcash.Transaction.V7.Envelope.LayoutProofs
+import all Zcash.Transaction.V7.Envelope.MapProofs
+import all Zcash.Transaction.V7.Envelope.Maps
+import all Zcash.Transaction.V7.Envelope.Payload
+import all Zcash.Transaction.V7.Envelope.PayloadProofs
+import all Zcash.Transaction.V7.Envelope.Proofs
+import all Zcash.Transaction.V7.Envelope.Spec
+import all Zcash.Transaction.V7.Envelope.Writer
+import all Zcash.Transaction.V7.Envelope.WriterProofs
+import all Zcash.Transaction.V7.Shielded.Exec
+import all Zcash.Transaction.V7.Shielded.IndexProofs
+import all Zcash.Transaction.V7.Shielded.Projection
+import all Zcash.Transaction.V7.Shielded.ProjectionProofs
+import all Zcash.Transaction.V7.Shielded.ProjectionSpec
+import all Zcash.Transaction.V7.Shielded.ReaderProofs
+import all Zcash.Transaction.V7.Shielded.ReconstructionProofs
+import all Zcash.Transaction.V7.Shielded.SiteProofs
+import all Zcash.Transaction.V7.Shielded.Sites
+import all Zcash.Transaction.V7.Shielded.Spec
+import all Zcash.Transaction.V7.Shielded.Writer
+import all Zcash.Transaction.V7.Transparent.Assembly
+import all Zcash.Transaction.V7.Transparent.Exec
+import all Zcash.Transaction.V7.Transparent.IndexProofs
+import all Zcash.Transaction.V7.Transparent.Projection
+import all Zcash.Transaction.V7.Transparent.ProjectionProofs
+import all Zcash.Transaction.V7.Transparent.ProjectionSpec
+import all Zcash.Transaction.V7.Transparent.ReaderProofs
+import all Zcash.Transaction.V7.Transparent.ReconstructionProofs
+import all Zcash.Transaction.V7.Transparent.SiteProofs
+import all Zcash.Transaction.V7.Transparent.Sites
+import all Zcash.Transaction.V7.Transparent.Spec
+import all Zcash.Transaction.V7.Transparent.Writer
+import all Zcash.Upgrades.Offline
+import all Zcash.Upgrades.Seeded
+import all Zcash.Validation.Historical.ActionAuthorizationExec
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.ConcreteBlakeProofs
+import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
+import all Zcash.Validation.Historical.IronwoodRecoveryProofs
+import all Zcash.Validation.Historical.NoteTreeCompleteness
+import all Zcash.Validation.Historical.NoteTreeNativeSpec
+import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.PoolEffectsProofs
+import all Zcash.Validation.Historical.PoolEffectsSpec
+import all Zcash.Validation.Historical.PoolReceiptOwnership
+import all Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.SaplingAuthorizationProofs
+import all Zcash.Validation.Historical.SaplingBalanceProofs
+import all Zcash.Validation.Historical.SaplingBalanceSpec
+import all Zcash.Validation.Historical.SaplingConstructionProofs
+import all Zcash.Validation.Historical.SaplingOwnership
+import all Zcash.Validation.Historical.SaplingTreeCompleteness
+import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
+import all Zcash.Validation.Historical.SaplingTreePreparationProofs
+import all Zcash.Validation.Historical.SaplingTreeValidationProofs
+import all Zcash.Validation.Historical.ScriptExecutionProofs
+import all Zcash.Validation.Historical.ShieldedEvents
+import all Zcash.Validation.Historical.ShieldedInventory
+import all Zcash.Validation.Historical.SigopsProofs
+import all Zcash.Validation.Historical.SigopsWireProofs
+import all Zcash.Validation.Historical.TreeRoundBounds
+import all Zcash.Validation.Historical.UtxoSigningProofs
+import all Zcash.Validation.Historical.V1BlockProjectionExec
+import all Zcash.Validation.Historical.V1BlockProjectionProofs
+import all Zcash.Validation.Historical.V1BlockProjectionSpec
+import all Zcash.Validation.Historical.V1ProjectionExec
+import all Zcash.Validation.Historical.V1ProjectionProofs
+import all Zcash.Validation.Historical.V1ProjectionSpec
+import all Zcash.Validation.Historical.V3SignatureDigestExec
+import all Zcash.Validation.Historical.V3SignatureDigestProofs
+import all Zcash.Validation.Historical.V3SignatureDigestSpec
+import all Zcash.Validation.Historical.V4SignatureDigestExec
+import all Zcash.Validation.Historical.V4SignatureDigestProofs
+import all Zcash.Validation.Historical.V4SignatureDigestSpec
+import all Zcash.Validation.Historical.V5PrefixExec
+import all Zcash.Validation.Historical.V5PrefixProofs
+import all Zcash.Validation.Historical.V5PreparedContextProofs
+import all Zcash.Validation.Historical.V5PreparedEndpointProofs
+import all Zcash.Validation.Historical.V5PreparedOriginProofs
+import all Zcash.Validation.Historical.V5SignatureDigestExec
+import all Zcash.Validation.Historical.V5SignatureDigestProofs
+import all Zcash.Validation.Historical.V6PrefixExec
+import all Zcash.Validation.Historical.V6PrefixProofs
+import all Zcash.Validation.Historical.V6PreparedContextExec
+import all Zcash.Validation.Historical.V6PreparedContextProofs
+import all Zcash.Validation.Historical.V6PreparedSigningStaged
+import all Zcash.Validation.Historical.V6PreparedSigningStagedProofs
+import all Zcash.Validation.Historical.V6SignatureDigestExec
+import all Zcash.Validation.Historical.V6SignatureDigestProofs
+import all Zcash.Validation.Offline.Contracts
+import all Zcash.Validation.Offline.Exec
+import all Zcash.Validation.Offline.Finalize
+import all Zcash.Validation.Offline.Proofs
+import all Zcash.Validation.Offline.Spec
+import all Zcash.Validation.Offline.Types
+import all Zcash.Validation.Seeded.Exec
+import all Zcash.Validation.Seeded.Proofs
+import all Zcash.Validation.Seeded.Spec
+-- END generated private audit imports
+
 /-! This is an opt-in audit, not part of the stable Tests facade.  The import
 closure and the kernel declaration closure are different checks: importing a
 module is not evidence that a theorem actually uses its results. -/
 namespace Tests.V7DigestDependencies
 open Lean Elab Command
 
-private def closure (env : Environment) (root : Name) : NameSet := Id.run do
+private meta def closure (env : Environment) (root : Name) : NameSet := Id.run do
   let mut seen : NameSet := {}
   let mut pending := #[root]
   while !pending.isEmpty do
@@ -30,20 +290,20 @@ private def closure (env : Environment) (root : Name) : NameSet := Id.run do
         unless seen.contains dep do pending := pending.push dep
   return seen
 
-private def home? (env : Environment) (n : Name) : Option Name := do
+private meta def home? (env : Environment) (n : Name) : Option Name := do
   let idx ← env.getModuleIdxFor? n
   env.header.moduleNames[idx]?
 
-private def stableRoots : List Name := [
+private meta def stableRoots : List Name := [
   `Zcash, `Zcash.Spec, `Zcash.Exec, `Zcash.Proofs,
   `Zcash.Transaction.Supported.Spec, `Zcash.Transaction.Supported.Exec,
   `Zcash.Validation.Historical.MixedBlockProjectionExec]
 
-private def forbiddenStable : List Name := [
+private meta def forbiddenStable : List Name := [
   `Zcash.Transaction.V7, `Zcash.Transaction.Digest.V7,
   `Zcash.Experimental, `Zcash.Runtime]
 
-private def proofRoots : List Name := [
+private meta def proofRoots : List Name := [
   `Zcash.Transaction.Digest.V7.construct_iff,
   `Zcash.Transaction.Digest.V7.concrete_iff,
   `Zcash.Transaction.Digest.V7.Ready.constructs,
@@ -71,7 +331,7 @@ private def proofRoots : List Name := [
   `Zcash.Transaction.Digest.V7.concretePlan_model,
   `Zcash.Primitives.Blake2b256.hash_eq_model]
 
-private def executionRoots : List Name := [
+private meta def executionRoots : List Name := [
   `Zcash.Runtime.WireV7.DigestProbe.run,
   `Zcash.Transaction.Digest.V7.construct,
   `Zcash.Transaction.Digest.V7.concrete,
@@ -81,33 +341,36 @@ private def executionRoots : List Name := [
   `Zcash.Primitives.Blake2b256.Batch.check,
   `Zcash.Primitives.Blake2b256.hash]
 
-private def forbiddenAuthority : List Name := [
+private meta def forbiddenAuthority : List Name := [
   `Zcash.Validation, `Zcash.Chain, `Zcash.Network, `Zcash.Upgrades,
   `Zcash.Experimental.NU8.Fees]
 
-private def forbiddenSpecModules : List Name := [
+private meta def forbiddenSpecModules : List Name := [
   `Zcash.Transaction.Digest.V7.Build, `Zcash.Transaction.Digest.V7.Staged,
   `Zcash.Transaction.Digest.V7.Exec, `Zcash.Primitives.Blake2b256.Exec,
   `Zcash.Primitives.Blake2b256.Batch.Exec]
 
-private def requireClosure (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
+private meta def requireClosure (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
   unless (env.find? root).isSome do throwError "missing audit root {root}"
   let seen := closure env root
   for n in required do
     unless (env.find? n).isSome do throwError "missing required dependency {n}"
     unless seen.contains n do throwError "{root} omits dependency {n}"
 
-private def auditAxioms (root : Name) : CommandElabM Unit := do
+private meta def auditAxioms (root : Name) : CommandElabM Unit := do
   for n in ← collectAxioms root do
     unless [``Classical.choice, ``propext, ``Quot.sound].contains n do
       throwError "{root} has unexpected axiom {n}"
 
 run_cmd do
   let env ← getEnv
-  -- Walk actual imported module edges separately from declaration usage.
+  -- Ordinary imports omit private implementation edges in transitive compiler
+  -- modules. Read the complete graph, without running any extension initializers.
+  let graph ← Lean.importModules (level := .private) (loadExts := false)
+    (stableRoots.toArray.map fun module => ({ module, importAll := true } : Import)) {}
   let mut indices : NameMap Nat := {}
-  for i in [:env.header.moduleNames.size] do
-    indices := indices.insert env.header.moduleNames[i]! i
+  for i in [:graph.header.moduleNames.size] do
+    indices := indices.insert graph.header.moduleNames[i]! i
   for root in stableRoots do
     let mut seen : NameSet := {}
     let mut pending := #[root]
@@ -119,7 +382,7 @@ run_cmd do
       if forbiddenStable.any (fun ns => ns.isPrefixOf n) then
         throwError "stable module {root} imports protected module {n}"
       let some idx := indices.find? n | throwError "missing imported module {n}"
-      let some data := env.header.moduleData[idx]? | throwError "missing import metadata for {n}"
+      let some data := graph.header.moduleData[idx]? | throwError "missing import metadata for {n}"
       for edge in data.imports do pending := pending.push edge.module
     IO.println s!"digest-audit: stable {root}"
 

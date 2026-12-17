@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Zip219.Facts
-import Zcash.Upgrades.Historical
+module
+
+public import Zcash.Experimental.NU8.Zip219.Facts
+public import Zcash.Upgrades.Historical
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 open Zcash.Network.Historical Zcash.Upgrades.Historical

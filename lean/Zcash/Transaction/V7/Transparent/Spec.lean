@@ -1,5 +1,9 @@
-import Zcash.Transaction.Transparent.Wire.Spec
-import Zcash.Transaction.V7.Envelope.Spec
+module
+
+public import Zcash.Transaction.Transparent.Wire.Spec
+public import Zcash.Transaction.V7.Envelope.Spec
+
+@[expose] public section
 
 /-! ZIPs 248 and 273, fe4349d6. Physical structure of transparent (0,0),
 not authorization, funding, spent-coin kind or deployment validity. -/

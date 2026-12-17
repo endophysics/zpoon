@@ -1,8 +1,13 @@
-import Zcash.Experimental.NU8.Coins.Exec
-import Zcash.Experimental.NU8.Coins.ResidualProofs
-import Zcash.Experimental.NU8.Coins.SigningProofs
-import Zcash.Experimental.NU8.Coins.EconomicsProofs
-import Zcash.Experimental.NU8.Fees.CompositionProofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Experimental.NU8.Coins.Exec
+public import Zcash.Experimental.NU8.Coins.ResidualProofs
+public import Zcash.Experimental.NU8.Coins.SigningProofs
+public import Zcash.Experimental.NU8.Coins.EconomicsProofs
+public import Zcash.Experimental.NU8.Fees.CompositionProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical Zcash.Accounting.PoolEffects

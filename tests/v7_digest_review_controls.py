@@ -76,6 +76,19 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             manifest['files']['gate/receipt.json'] = review.content(receipt_path)
             manifest['qualification']['receiptSha256'] = transport.digest(receipt_path)
 
+        def substituted_role(directory, manifest):
+            base = 'gate/mutations/metadata/module-artifacts/'
+            module = 'Zcash.Transaction.Digest.V7.Build'
+            artifact = base + 'Zcash/Transaction/Digest/V7/Build.ir'
+            inventory = base + 'inventory.json'
+            path = directory / artifact
+            path.write_bytes(path.read_bytes() + b'foreign runtime')
+            roles = review.load(directory / inventory)
+            roles['roles'][module]['.ir'] = transport.digest(path)
+            (directory / inventory).write_bytes(review.encoded(roles))
+            for name in (artifact, inventory):
+                manifest['files'][name] = review.content(directory / name)
+
         def false_index(directory, manifest):
             name = 'mutations/metadata/results.json'
             path = directory / 'gate' / name
@@ -106,6 +119,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             case['outcome'] = result['error']
             repair(directory, manifest, receipt, 'probe.stdout')
 
+        reseal('substituted-role-and-manifest', substituted_role, 'digest receipt differs')
         reseal('boolean-index', false_index, 'metadata: unrelated response field changed')
         reseal('fictitious-rejection', false_credit, 'digest receipt differs')
         reseal('coin-error-order', wrong_phase, 'pq-width-budget: different digest observation')
@@ -131,7 +145,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         wrong = copy.deepcopy(selected)
         wrong['archive']['sha256'] = '0' * 64
         rejected('wrong archive', lambda: review.verify(archive, wrong, vendor))
-    return {'status': 'passed', 'controls': ['boolean-index', 'fictitious-rejection', 'coin-error-order',
+    return {'status': 'passed', 'controls': ['substituted-role-and-manifest', 'boolean-index', 'fictitious-rejection', 'coin-error-order',
                                              'omitted-mutation', 'omitted-source', 'changed-source',
             'changed-probe', 'changed-contract', 'omitted-reader', 'wrong-zebra', 'wrong-revision',
             'wrong-source', 'wrong-contract', 'wrong-archive']}

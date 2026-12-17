@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Coins.FrameSpec
-import Zcash.Transaction.Identity.V5.Exec
-import Zcash.Transaction.Identity.V6.Exec
-import Zcash.Transaction.Digest.V7.Exec
+module
+
+public import Zcash.Experimental.NU8.Coins.FrameSpec
+public import Zcash.Transaction.Identity.V5.Exec
+public import Zcash.Transaction.Identity.V6.Exec
+public import Zcash.Transaction.Digest.V7.Exec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Encoding.Fields

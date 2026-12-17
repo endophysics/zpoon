@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Shielded.Spec
-import Zcash.Transaction.V7.Envelope.Payload
+module
+
+public import Zcash.Transaction.V7.Shielded.Spec
+public import Zcash.Transaction.V7.Envelope.Payload
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

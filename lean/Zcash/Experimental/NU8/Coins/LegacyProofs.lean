@@ -1,6 +1,10 @@
-import Zcash.Experimental.NU8.Coins.CompositionProofs
-import Zcash.Chain.Historical.UtxoBytesProofs
-import Zcash.Validation.Historical.PoolEffectsProofs
+module
+
+public import Zcash.Experimental.NU8.Coins.CompositionProofs
+public import Zcash.Chain.Historical.UtxoBytesProofs
+public import Zcash.Validation.Historical.PoolEffectsProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 

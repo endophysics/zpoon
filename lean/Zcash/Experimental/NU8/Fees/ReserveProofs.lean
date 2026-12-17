@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Fees.ReserveExec
-import Zcash.Accounting.Historical.Proofs
+module
+
+public import Zcash.Experimental.NU8.Fees.ReserveExec
+public import Zcash.Accounting.Historical.Proofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 

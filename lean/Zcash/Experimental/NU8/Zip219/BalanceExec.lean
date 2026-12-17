@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Zip219.BalanceSpec
-import Zcash.Accounting.Historical.Exec
+module
+
+public import Zcash.Experimental.NU8.Zip219.BalanceSpec
+public import Zcash.Accounting.Historical.Exec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

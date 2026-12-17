@@ -1,3 +1,5 @@
+module
+
 import Zcash.Runtime.FeesProfile
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.LegacyIdentity.Sha256
@@ -5,6 +7,13 @@ import Zcash.Experimental.NU8.Coins.LegacyProofs
 import Zcash.Experimental.NU8.Coins.FrameExec
 import Zcash.Pools.Transparent.Historical.Exec
 import Zcash.Validation.Historical.SupportedProjectionExec
+meta import Zcash.Runtime.FeesProfile
+meta import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Experimental.NU8.Coins.LegacyProofs
+meta import Zcash.Experimental.NU8.Coins.FrameExec
+meta import Zcash.Pools.Transparent.Historical.Exec
+meta import Zcash.Validation.Historical.SupportedProjectionExec
 
 namespace Tests.TypedCoinPolicy
 
@@ -100,4 +109,4 @@ def run : IO Unit := do
 
 end Tests.TypedCoinPolicy
 
-def main : IO Unit := Tests.TypedCoinPolicy.run
+public def main : IO Unit := Tests.TypedCoinPolicy.run

@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Shielded.Sites
-import Zcash.Transaction.V7.Shielded.IndexProofs
-import Zcash.Transaction.V7.Shielded.ProjectionProofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Sites
+public import Zcash.Transaction.V7.Shielded.IndexProofs
+public import Zcash.Transaction.V7.Shielded.ProjectionProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

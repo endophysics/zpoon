@@ -1,6 +1,10 @@
-import Zcash.Runtime.WireV7.Transport
-import Zcash.Transaction.Digest.V7.Exec
-import Zcash.Transaction.Digest.V7.Reconstruction
+module
+
+public import Zcash.Runtime.WireV7.Transport
+public import Zcash.Transaction.Digest.V7.Exec
+public import Zcash.Transaction.Digest.V7.Reconstruction
+
+public section
 
 namespace Zcash.Runtime.WireV7.DigestObservation
 open Lean Zcash.Types Zcash.Encoding.Fields Zcash.Transaction.Digest.V7

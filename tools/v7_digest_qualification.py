@@ -134,7 +134,7 @@ def commands():
             for key, (cwd, argv) in COMMANDS.items()]
 
 
-def observations(root, output):
+def observations(root, output, tools):
     scenario, rows = selection(root)
     original = b''.join(encoded(q) for _, q in rows)
     require((output / 'requests.jsonl').read_bytes() == original, 'original requests differ')
@@ -150,7 +150,7 @@ def observations(root, output):
     _verify_protocol_controls(output)
     cases.extend(_provider_cases(output, observed))
     guards = preservation.verify(root, output / 'preservation')
-    experiments = mutations.verify(root, output / 'mutations')
+    experiments = mutations.verify(root, output / 'mutations', tools['lean'], tools['sysroot'])
     expected = {r['fault']: r['kind'] for r in scenario['digest_mutations']}
     expected.update({'source-only-domain': 'expected-refinement-failure',
                      'coupled-domain': 'passing-refinement-reference-kill'})
@@ -166,7 +166,8 @@ def toolchain(root):
     def lake(*args):
         return subprocess.check_output(['lake', 'env', 'lean', *args], cwd=root / 'lean', text=True).strip()
     prefix = Path(lake('--print-prefix'))
-    return {'version': lake('--version'), 'lean': sha256(prefix / 'bin/lean'),
+    from mutation_module_closure import sysroot_digest
+    return {'version': lake('--version'), 'lean': sha256(prefix / 'bin/lean'), 'sysroot': sysroot_digest(prefix),
             'lake': sha256(prefix / 'bin/lake'), 'python': sha256(Path(sys.executable)),
             'pythonVersion': sys.version.split()[0]}
 
@@ -180,16 +181,16 @@ def verify(root, output, probe, vendor):
     report = load(output / 'campaign.json')
     tools = report['tools']
     pin = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
-    require(set(tools) == {'version', 'lean', 'lake', 'python', 'pythonVersion'} and
+    require(set(tools) == {'version', 'lean', 'sysroot', 'lake', 'python', 'pythonVersion'} and
             pin['source_commit'] in tools['version'] and pin['release'].lstrip('v') in tools['version'] and
-            all(re.fullmatch('[0-9a-f]{64}', tools[key]) for key in ('lean', 'lake', 'python')) and
+            all(re.fullmatch('[0-9a-f]{64}', tools[key]) for key in ('lean', 'sysroot', 'lake', 'python')) and
             re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong campaign toolchain')
     selected = inputs(root, probe, vendor)
     require(equal(report, dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
     names = {'requests.jsonl', 'protocol-errors.json', 'campaign.json', 'receipt.json'} | {
         f'{key}.{suffix}' for key in COMMANDS if key not in preservation.SOURCES for suffix in ('stdout', 'stderr')}
     require({p.name for p in output.iterdir()} == names | {'preservation', 'mutations'}, 'unexpected campaign inventory')
-    families, cases = observations(root, output)
+    families, cases = observations(root, output, tools)
     receipt = {'schemaVersion': 1, 'gate': GATE, 'status': 'passed', 'families': families,
                'executions': len(cases), 'cases': cases, 'artifacts': artifacts(output), 'failure': None}
     require(equal(load(output / 'receipt.json'), receipt), 'digest receipt differs')
@@ -214,7 +215,7 @@ def run(root, output, arguments):
     _run_protocol_controls(root, output)
     preservation.run(root, output / 'preservation')
     mutations.run(root, output / 'mutations')
-    families, cases = observations(root, output)
+    families, cases = observations(root, output, tools)
     require(selected == inputs(root, probe, vendor) and tools == toolchain(root), 'campaign inputs changed')
     (output / 'campaign.json').write_bytes(encoded(dict(selected, tools=tools, commands=commands())))
     return families, cases, artifacts(output)

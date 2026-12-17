@@ -78,28 +78,28 @@ def assemble(parts, fault=None, *, prove=None):
                 raise ValueError(f'{fault.name}: invalid mutant anchor: {module}')
             sources[module] = sources[module].replace(before, after)
     modules = ('Facts', 'RuleSpec', 'RuleExec', 'LegacySpec', 'LegacyExec', 'ModernSpec', 'ModernExec', 'BalanceSpec', 'BalanceExec', 'BatchSpec', 'BatchExec', 'Probe')
-    imports, bodies = set(), []
-    for module in modules:
-        for line in sources[module].splitlines():
-            if line.startswith('import '):
-                if not line.startswith('import Zcash.Experimental.NU8.Zip219.'):
-                    imports.add(line)
-            else:
-                bodies.append(line)
+    body = mutations.compose(sources, modules, proof.ZIP219)
+    bodies = []
     if prove:
         original = sources['RuleProofs']
+        if original.count('theorem decidePolicy_iff') != 1 or original.count('theorem Permitted.effect') != 1:
+            raise ValueError('invalid ZIP 219 proof boundaries')
         theorem = original[original.index('theorem decidePolicy_iff'):original.index('theorem Permitted.effect')]
         if fault and fault.name == 'coupled-zero-output':
-            theorem = theorem.replace('by_cases count : f.outputs = 0 <;>',
-                                      'by_cases count : f.outputs = 0 <;> by_cases zero : f.balance = 0 <;>')
-            theorem = theorem.replace('cb, neg, count, Decision.passes',
-                                      'cb, neg, count, zero, Decision.passes')
-        bodies.extend(['namespace Zcash.Experimental.NU8.Zip219', theorem, 'end Zcash.Experimental.NU8.Zip219'])
+            for before, after in (
+                    ('by_cases count : f.outputs = 0 <;>',
+                     'by_cases count : f.outputs = 0 <;> by_cases zero : f.balance = 0 <;>'),
+                    ('cb, neg, count, Decision.passes', 'cb, neg, count, zero, Decision.passes')):
+                if theorem.count(before) != 1:
+                    raise ValueError(f'{fault.name}: invalid proof anchor')
+                theorem = theorem.replace(before, after)
+        bodies.extend(['public section', 'namespace Zcash.Experimental.NU8.Zip219', theorem,
+                       'end Zcash.Experimental.NU8.Zip219', 'end'])
     if fault and fault.name == 'coupled-zero-output':
         bodies.extend(['namespace Zcash.Experimental.NU8.Zip219',
                        'example : Permitted true ⟨6, 0x37a5165b, true, some 0, 0, 1, true, some 1⟩ := by simp [Permitted, Facts.balance]',
                        'end Zcash.Experimental.NU8.Zip219'])
-    return '\n'.join([*sorted(imports), *bodies, ''])
+    return body + '\n'.join(bodies) + '\n'
 
 
 def _recompute(result, request):

@@ -10,13 +10,13 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 import tomllib
 
 import integrity
+from lean_header import private_imports, read_header
 import v7_handoff
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +91,8 @@ def checked(command: list[str], cwd: Path) -> str:
 
 
 def kernel_reports(names: list[str], module: str) -> dict[str, dict]:
-    source = "\n".join(["import Zcash.Meta.V7IntegrityAudit", f"import {module}", "",
+    source = "\n".join(["module", "", "import Zcash.Meta.V7IntegrityAudit",
+                       *private_imports(ROOT / "lean", [module]), "",
                        *("#v7_integrity_audit " + json.dumps(name) for name in names), ""])
     with tempfile.TemporaryDirectory(prefix="zpoon-v7-integrity-") as temporary:
         path = Path(temporary) / "Audit.lean"
@@ -205,8 +206,9 @@ def validate_report(report, root):
         if not matches("Zcash", module):
             continue
         path = (root / "lean").joinpath(*module.split(".")).with_suffix(".lean")
-        source_imports = re.findall(r"(?m)^[ \t]*(?:(?:public|meta|private)[ \t]+)*import[ \t]+(Zcash(?:\.\w+)*)\b",
-                                    path.read_text())
+        header = read_header(path.read_text())
+        require(header.is_module, f"legacy source in stable import closure: {module}")
+        source_imports = {edge.module for edge in header.imports if matches("Zcash", edge.module)}
         require(set(source_imports) == {name for name in imports if matches("Zcash", name)},
                 f"stable source imports differ from elaborated dependencies: {module}")
     for key, module in (("probeImportGraph", PROBE), ("shieldedProbeImportGraph", SHIELDED_PROBE),

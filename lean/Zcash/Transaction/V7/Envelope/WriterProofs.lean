@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Envelope.Writer
-import Zcash.Transaction.V7.Envelope.MapProofs
-import Zcash.Transaction.V7.Envelope.Basics
-import Zcash.Encoding.Fields.ReconstructionProofs
+module
+
+public import Zcash.Transaction.V7.Envelope.Writer
+public import Zcash.Transaction.V7.Envelope.MapProofs
+public import Zcash.Transaction.V7.Envelope.Basics
+public import Zcash.Encoding.Fields.ReconstructionProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields

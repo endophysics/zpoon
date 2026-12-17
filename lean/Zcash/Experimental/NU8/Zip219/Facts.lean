@@ -1,5 +1,9 @@
-import Zcash.Encoding.Fields.CompositionSpec
-import Zcash.Accounting.PoolEffects.Spec
+module
+
+public import Zcash.Encoding.Fields.CompositionSpec
+public import Zcash.Accounting.PoolEffects.Spec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

@@ -80,18 +80,10 @@ def assemble(parts, fault=None, *, prove=None):
         prove = fault is None or fault.name in (COUPLED, NARROW)
     if prove:
         modules += ['ReaderProofs', 'ProjectionProofs']
-    imports, body = set(), []
-    for module in modules:
-        for line in sources[module].splitlines():
-            if line.startswith('import '):
-                if not line.startswith('import Zcash.Transaction.V7.Shielded.'):
-                    imports.add(line)
-            else:
-                body.append(line)
+    body = shared.compose(sources, modules, shared.proof.SHIELDED)
     if prove:
-        body.extend(['open Zcash.Transaction.V7.Shielded', 'example := Sapling.decode_iff',
-                     'example := Protocol.decode_iff', 'example := decodeWithBudget_iff'])
-    return '\n'.join([*sorted(imports), *body, ''])
+        body += '\nopen Zcash.Transaction.V7.Shielded\nexample := Sapling.decode_iff\nexample := Protocol.decode_iff\nexample := decodeWithBudget_iff\n'
+    return body
 
 
 def narrow_outcome(row, actual):
@@ -198,7 +190,8 @@ open Zcash.Transaction.V7.Shielded
 #eval IO.println (context (some 0) (some 65536) == none)
 #eval IO.println (context (some 0) (some 65536) == some ⟨#[0,0]⟩)
 '''
-    return {'baseline': sites + driver, 'wrap': mutated + driver}
+    return {name: shared.compose({'Sites': text}, ['Sites'], shared.proof.SHIELDED, external_local=True) + driver
+            for name, text in (('baseline', sites), ('wrap', mutated))}
 
 
 def challenge_context(root, output, cases, artifacts, lake, sites):

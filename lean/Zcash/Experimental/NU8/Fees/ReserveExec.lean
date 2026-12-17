@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Fees.ReserveSpec
+module
+
+public import Zcash.Experimental.NU8.Fees.ReserveSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 

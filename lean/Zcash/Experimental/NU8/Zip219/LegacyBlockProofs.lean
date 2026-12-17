@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Zip219.LegacyProofs
-import Zcash.Block.Supported.Proofs
-import Zcash.Transaction.V5.LocalityProofs
-import Zcash.Transaction.V6.LocalityProofs
+module
+
+public import Zcash.Experimental.NU8.Zip219.LegacyProofs
+public import Zcash.Block.Supported.Proofs
+public import Zcash.Transaction.V5.LocalityProofs
+public import Zcash.Transaction.V6.LocalityProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

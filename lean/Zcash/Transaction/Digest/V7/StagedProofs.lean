@@ -1,5 +1,9 @@
-import Zcash.Transaction.Digest.V7.Staged
-import Zcash.Primitives.Blake2b256.Proofs
+module
+
+public import Zcash.Transaction.Digest.V7.Staged
+public import Zcash.Primitives.Blake2b256.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Primitives.Blake2b256

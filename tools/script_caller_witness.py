@@ -52,7 +52,7 @@ def inputs(output):
 
 def binding(output, source, witness):
     deps = load(output / 'dependencies.json')
-    return {'schema': 'zpoon.script-callers.v1', 'sourceSha256': source,
+    return {'schema': 'zpoon.script-callers.v2', 'sourceSha256': source,
             'historySourceSha256': deps['sourceSha256'], 'contractDigest': deps['contractDigest'],
             'witnessSha256': sha256(witness),
             'inputs': {name: sha256(output / name) for name in (PREFIX, INPUT, OUTPUT, 'dependencies.json')},

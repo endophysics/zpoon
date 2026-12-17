@@ -1,4 +1,9 @@
-import Zcash.Experimental.NU8
+module
+
+public import Zcash.Experimental.NU8
+meta import Zcash.Experimental.NU8
+
+public section
 
 namespace Downstream.V7Shielded
 open Zcash.Encoding.Fields Zcash.Transaction.V7.Shielded

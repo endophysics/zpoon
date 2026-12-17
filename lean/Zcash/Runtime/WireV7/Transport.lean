@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import Zcash.Encoding.Fields.CompositionSpec
+module
+
+public import Lean.Data.Json
+public import Zcash.Encoding.Fields.CompositionSpec
+
+public section
 
 namespace Zcash.Runtime.WireV7.Transport
 open Lean Zcash.Encoding.Fields

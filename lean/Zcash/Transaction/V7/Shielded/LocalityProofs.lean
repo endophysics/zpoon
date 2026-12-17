@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Shielded.Spec
-import Zcash.Pools.Sapling.WireV5.LocalityProofs
-import Zcash.Pools.Orchard.WireV5.Proofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Spec
+public import Zcash.Pools.Sapling.WireV5.LocalityProofs
+public import Zcash.Pools.Orchard.WireV5.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

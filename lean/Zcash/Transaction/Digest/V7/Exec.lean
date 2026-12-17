@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V7.Source
-import Zcash.Transaction.Digest.V7.Context
-import Zcash.Transaction.Digest.V7.Build
-import Zcash.Transaction.Digest.V7.Staged
+module
+
+public import Zcash.Transaction.Digest.V7.Source
+public import Zcash.Transaction.Digest.V7.Context
+public import Zcash.Transaction.Digest.V7.Build
+public import Zcash.Transaction.Digest.V7.Staged
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Encoding.Fields Zcash.Primitives.Blake2b256

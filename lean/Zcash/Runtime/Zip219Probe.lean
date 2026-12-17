@@ -1,6 +1,11 @@
+module
+
 import Zcash.Experimental.NU8.Zip219.BatchExec
 import Zcash.Runtime.WireV7.Transport
 import Zcash.Runtime.Historical.Protocol
+meta import Zcash.Experimental.NU8.Zip219.BatchExec
+meta import Zcash.Runtime.WireV7.Transport
+meta import Zcash.Runtime.Historical.Protocol
 
 namespace Zcash.Runtime.Zip219Probe
 open Lean Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Experimental.NU8.Zip219
@@ -60,7 +65,7 @@ def evaluate (base : Consensus) (j : Json) : Except String Json := do
 
 end Zcash.Runtime.Zip219Probe
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let raw ← IO.FS.readFile "../profiles/configured-regtest-nu7.json"
   let decoded := Lean.Json.parse raw >>= (·.getObjVal? "consensus") >>=
     Zcash.Runtime.Historical.Protocol.decodeConsensus

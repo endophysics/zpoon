@@ -93,6 +93,19 @@ def controls(archive, descriptor, descriptor_pin, vendor):
                 repair(directory, manifest, changed=(name,))
             return mutate
 
+        def substituted_role(directory, manifest):
+            base = 'gate/mutations/guard-null/module-artifacts/'
+            module = 'Zcash.Experimental.NU8.Coins.InventoryExec'
+            artifact = base + 'Zcash/Experimental/NU8/Coins/InventoryExec.olean.private'
+            inventory = base + 'inventory.json'
+            path = directory / artifact
+            path.write_bytes(path.read_bytes() + b'foreign private body')
+            roles = review.load(directory / inventory)
+            roles['roles'][module]['.olean.private'] = transport.digest(path)
+            (directory / inventory).write_bytes(review.encoded(roles))
+            for name in (artifact, inventory):
+                manifest['files'][name] = review.content(directory / name)
+
         def substitute(rows):
             if len(rows) < 2 or rows[0]['id'] == rows[1]['id']:
                 raise AssertionError('case substitution needs distinct cases')
@@ -122,6 +135,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             if not replace(rows):
                 raise AssertionError('no integer response field for type control')
 
+        reseal('substituted-role-and-manifest', substituted_role)
         reseal('omitted-mutant', omit_gate(nested[0][len('gate/'):]))
         for name in ('requests.jsonl', 'probe.stdout', 'expected.jsonl', 'audit.stdout', 'campaign.json', 'controls.json'):
             reseal('omitted-' + name, omit_gate(name))
@@ -192,7 +206,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         wrong = copy.deepcopy(selected)
         wrong['archive']['sha256'] = '0' * 64
         rejected('wrong-archive', lambda: review.verify(archive, wrong, vendor))
-    return {'status': 'passed', 'controls': ['resealed-gate-omissions', 'resealed-mutant-omission',
+    return {'status': 'passed', 'controls': ['substituted-role-and-manifest', 'resealed-gate-omissions', 'resealed-mutant-omission',
             'same-count-case-substitution', 'typed-request', 'boolean-number', 'protocol-omission-and-substitution',
             'changed-coin', 'changed-message', 'net-instead-of-gross',
             'substituted-origin', 'omitted-retained-alias', 'substituted-creator',

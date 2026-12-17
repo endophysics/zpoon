@@ -1,6 +1,10 @@
-import Zcash.Pools.Sapling.WireV5.Spec
-import Zcash.Pools.Orchard.WireV5.Spec
-import Zcash.Transaction.V7.Envelope.Spec
+module
+
+public import Zcash.Pools.Sapling.WireV5.Spec
+public import Zcash.Pools.Orchard.WireV5.Spec
+public import Zcash.Transaction.V7.Envelope.Spec
+
+@[expose] public section
 
 /-! ZIP 248, fe4349d6: two *separate* source intervals per present pair.
 Only the individual ZIP 225 effects are inherited. No V5 tail or common message. -/

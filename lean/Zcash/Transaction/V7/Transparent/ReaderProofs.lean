@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Transparent.Exec
-import Zcash.Transaction.V7.Shielded.ReaderProofs
-import Zcash.Transaction.Transparent.Wire.Proofs
+module
+
+public import Zcash.Transaction.V7.Transparent.Exec
+public import Zcash.Transaction.V7.Shielded.ReaderProofs
+public import Zcash.Transaction.Transparent.Wire.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Encoding.Words Zcash.Types

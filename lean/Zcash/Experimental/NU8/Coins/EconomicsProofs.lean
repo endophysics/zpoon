@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Coins.EconomicsExec
-import Zcash.Experimental.NU8.Fees.BatchProofs
+module
+
+public import Zcash.Experimental.NU8.Coins.EconomicsExec
+public import Zcash.Experimental.NU8.Fees.BatchProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical Zcash.Transaction.V7 Zcash.Accounting.PoolEffects

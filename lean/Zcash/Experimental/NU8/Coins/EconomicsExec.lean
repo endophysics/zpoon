@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Coins.EconomicsSpec
-import Zcash.Experimental.NU8.Fees.BatchExec
+module
+
+public import Zcash.Experimental.NU8.Coins.EconomicsSpec
+public import Zcash.Experimental.NU8.Fees.BatchExec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7

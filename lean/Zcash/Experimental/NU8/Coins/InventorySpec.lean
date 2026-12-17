@@ -1,6 +1,10 @@
-import Zcash.Experimental.NU8.Coins.Types
-import Std.Data.TreeSet
-import Zcash.Validation.Historical.StateInvariantSpec
+module
+
+public import Zcash.Experimental.NU8.Coins.Types
+public import Std.Data.TreeSet
+public import Zcash.Validation.Historical.StateInvariantSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Encoding.Fields Zcash.Network.Historical

@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Transparent.ProjectionSpec
-import Zcash.Transaction.V7.Shielded.ProjectionSpec
-import Zcash.Transaction.V7.Coinbase.Spec
-import Zcash.Primitives.Blake2b256.Spec
+module
+
+public import Zcash.Transaction.V7.Transparent.ProjectionSpec
+public import Zcash.Transaction.V7.Shielded.ProjectionSpec
+public import Zcash.Transaction.V7.Coinbase.Spec
+public import Zcash.Primitives.Blake2b256.Spec
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Types Zcash.Encoding.Fields

@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Zip219.ModernSpec
-import Zcash.Transaction.V7.Shielded.Projection
+module
+
+public import Zcash.Experimental.NU8.Zip219.ModernSpec
+public import Zcash.Transaction.V7.Shielded.Projection
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 open Zcash.Encoding.Fields Zcash.Transaction.V7

@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Transparent.FieldReadbackProofs
-import Zcash.Transaction.V7.Transparent.ReaderProofs
+module
+
+public import Zcash.Transaction.V7.Transparent.FieldReadbackProofs
+public import Zcash.Transaction.V7.Transparent.ReaderProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Encoding.Words Zcash.Types

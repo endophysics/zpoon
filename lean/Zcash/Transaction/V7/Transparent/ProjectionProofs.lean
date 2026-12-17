@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Transparent.Assembly
-import Zcash.Transaction.V7.Transparent.ReaderProofs
-import Zcash.Transaction.V7.Envelope.PayloadProofs
-import Zcash.Transaction.V7.Envelope.Proofs
+module
+
+public import Zcash.Transaction.V7.Transparent.Assembly
+public import Zcash.Transaction.V7.Transparent.ReaderProofs
+public import Zcash.Transaction.V7.Envelope.PayloadProofs
+public import Zcash.Transaction.V7.Envelope.Proofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields

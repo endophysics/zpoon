@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Coins.InventoryExec
-import Zcash.Experimental.NU8.Coins.FrameExec
-import Zcash.Experimental.NU8.Coins.SigningExec
-import Zcash.Experimental.NU8.Coins.EconomicsExec
+module
+
+public import Zcash.Experimental.NU8.Coins.InventoryExec
+public import Zcash.Experimental.NU8.Coins.FrameExec
+public import Zcash.Experimental.NU8.Coins.SigningExec
+public import Zcash.Experimental.NU8.Coins.EconomicsExec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical

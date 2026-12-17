@@ -1,4 +1,7 @@
+module
+
 import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
 
 namespace Tests.WireV7Stable
 

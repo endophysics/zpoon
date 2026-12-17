@@ -6,7 +6,6 @@ commands, process output and complete responses; verification reconstructs all
 of them without importing the qualification driver.
 """
 from copy import deepcopy
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,9 +14,13 @@ import tempfile
 import typed_coin_cases as cases
 import typed_coin_reference as reference
 from v7_digest_json import encoded, equal, load, loads
+from lean_header import read_header
+from mutation_module_closure import Closure
 
 C = 'Zcash/Experimental/NU8/Coins/'
 PROBE = 'Zcash/Runtime/TypedCoinProbe.lean'
+PROOF = C + 'InventoryProofs.lean'
+ROOTS = [Closure.name(PROBE), Closure.name(PROOF)]
 
 # IDs, source, exact replacement, separating request, preserved positive.
 _EXPERIMENTS = (
@@ -93,7 +96,11 @@ def _source(root, module, old, new, name):
     _require(text.count(old) == 1, 'non-unique mutation anchor: ' + module + ': ' + old)
     text = text.replace(old, new, 1)
     if name in ('omit-pq-output', 'omit-opreturn-value'):
-        text = 'import Zcash.Experimental.NU8.Coins.InventorySpec\n' + text
+        header = read_header(text)
+        _require(header.is_module, 'module header required')
+        if name == 'omit-opreturn-value':
+            # mutantFlow is exposed, so its eligibility predicate must be public too.
+            text = text[:header.end] + '\npublic import Zcash.Experimental.NU8.Coins.InventorySpec\n' + text[header.end:]
         predicate = ('| .pq _ => 0\n    | .legacy o => o.value' if name == 'omit-pq-output'
                      else '| .pq o => o.value\n    | .legacy o => if Eligible (.legacy o) then o.value else 0')
         helper = ('def mutantFlow (r : Resolved) : Flow :=\n'
@@ -259,24 +266,23 @@ def _expected_mutant(name, q, baseline):
     return observed
 
 
-def _modules(spec):
-    module = spec[1]
+def _roots(spec):
     if spec[0] == 'source-only-policy':
-        return [C+'InventorySpec.lean', C+'InventoryExec.lean', C+'InventoryProofs.lean']
-    if module == 'InventorySpec.lean':
-        return [C+module, C+'InventoryExec.lean', C+'InventoryProofs.lean', C+'Exec.lean']
-    if module == 'Signing.lean':
-        return [C+module, C+'SigningExec.lean', C+'Exec.lean']
-    if module == 'Exec.lean':
-        return [C+module]
-    return [C+module, C+'Exec.lean']
+        return [Closure.name(PROOF)]
+    return ROOTS if spec[1] == 'InventorySpec.lean' else [Closure.name(PROBE)]
 
 
-def _commands(spec):
-    return {'compile': _modules(spec),
-            'compile_argv': ['lean','-R','<overlay>','-o','<overlay>/<module>.olean','<overlay>/<module>.lean'],
-            'probe_argv': None if spec[0] == 'source-only-policy' else ['lean','-R','<overlay>','--run','<overlay>/'+PROBE],
+def _modules(spec, closure):
+    return [Closure.relative(m) for m in closure.affected(
+        [Closure.name(C + spec[1])], _roots(spec)) if m != Closure.name(PROBE)]
+
+
+def _commands(spec, closure):
+    return {'compile': _modules(spec, closure),
+            'compile_argv': ['<selected-lean>','-R','<overlay>','-o','<overlay>/<module>.olean','<overlay>/<module>.lean'],
+            'probe_argv': None if spec[0] == 'source-only-policy' else ['<selected-lean>','-R','<overlay>','--run','<overlay>/'+PROBE],
             'baseline_argv': ['<root>/lean/.lake/build/bin/typed_coin_probe'],
+            'fresh_baseline_argv': ['<selected-lean>','-R','<pristine>','--run','<pristine>/'+PROBE],
             'lean_cwd': 'lean', 'baseline_cwd': 'lean', 'stdin': 'requests.json as JSONL',
             'reference': 'tools/typed_coin_reference.py', 'generator': 'tools/typed_coin_cases.py'}
 
@@ -307,8 +313,8 @@ def _write(path, value):
     path.write_bytes(encoded(value))
 
 
-def _validate_logs(spec, logs):
-    modules = _modules(spec)
+def _validate_logs(spec, logs, closure):
+    modules = _modules(spec, closure)
     _require(isinstance(logs, list) and len(logs) == len(modules), spec[0] + ': missing compile records')
     for i, (row, module) in enumerate(zip(logs, modules)):
         _require(set(row) == {'module','code','stdout','stderr'} and row['module'] == module and
@@ -370,47 +376,53 @@ def run(root, output):
     output.mkdir(parents=True, exist_ok=False)
     rows = _rows()
     with tempfile.TemporaryDirectory(prefix='typed-coin-mutants-') as tmp:
+        closure = Closure(root, ROOTS, Path(tmp) / 'pristine')
+        closure.retain(closure.directory, output / 'module-artifacts', closure.order, closure.inventory)
         for spec in _EXPERIMENTS:
             name, module, old, new, _, _ = spec
             dst = output / name
             dst.mkdir()
             source = _source(root, module, old, new, name)
             (dst / module).write_text(source)
-            _write(dst / 'commands.json', _commands(spec))
+            _write(dst / 'commands.json', _commands(spec, closure))
             overlay = Path(tmp) / name
-            def link_or_copy(src, target):
-                try: os.link(src, target)
-                except OSError: shutil.copy2(src, target)
-            shutil.copytree(root / 'lean/.lake/build/lib/lean', overlay, copy_function=link_or_copy)
-            env = os.environ.copy()
-            env['LEAN_PATH'] = str(overlay) + os.pathsep + str(root / 'lean/.lake/build/lib/lean')
+            affected = closure.affected([Closure.name(C + module)], _roots(spec))
+            env, expected = closure.overlay(overlay, affected)
             env['LEAN_NUM_THREADS'] = '3'
+            (overlay / C / module).write_text(source)
+            source_changes = {Closure.name(C + module): source}
             logs = []
-            for relative in _modules(spec):
+            for relative in _modules(spec, closure):
+                closure.check(overlay, expected, source_changes)
                 path = overlay / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                content = source.encode() if relative == C+module else (root / 'lean' / relative).read_bytes()
-                # Lean may emit auxiliary files beside the requested olean.
-                # Remove every sibling product before invoking it, so no hard
-                # link can write through into the real build cache.
-                for sibling in path.parent.glob(path.stem + '.*'):
-                    if sibling.is_file() or sibling.is_symlink():
-                        sibling.unlink()
-                path.write_bytes(content)
                 target = path.with_suffix('.olean')
-                p = _process(['lean','-R',str(overlay),'-o',str(target),str(path)], root / 'lean', env)
+                p = _process([str(closure.lean),'-R',str(overlay),'-o',str(target),str(path)], root / 'lean', env)
                 logs.append({'module':relative, **_normalize(p, root, overlay)})
                 if p['code'] != 0:
+                    closure.discard(overlay, Closure.name(relative))
+                    closure.check(overlay, expected, source_changes)
                     break
+                closure.produced(overlay, expected, Closure.name(relative))
+            if logs[-1]['code'] == 0:
+                closure.check(overlay, expected, source_changes)
             _write(dst / 'compile-results.json', logs)
-            _validate_logs(spec, logs)
+            _validate_logs(spec, logs, closure)
+            closure.retain(overlay, dst / 'module-artifacts',
+                           [Closure.name(row['module']) for row in logs if row['code'] == 0], expected)
             requests = _requests(spec, rows)
             payload = _payload(requests)
-            baseproc = _process([str(root / 'lean/.lake/build/bin/typed_coin_probe')], root / 'lean', os.environ.copy(), payload)
+            baseproc = _process([str(root / 'lean/.lake/build/bin/typed_coin_probe')], root / 'lean', closure.env, payload)
             baseline = _decode(baseproc, name+' baseline')
+            closure.check(closure.directory, closure.inventory)
+            freshproc = _process([str(closure.lean), '-R', str(closure.directory), '--run',
+                                  str(closure.directory / PROBE)], root / 'lean', closure.env, payload)
+            _require(equal(_decode(freshproc, name+' fresh baseline'), baseline),
+                     name + ': built baseline differs from fresh module closure')
+            closure.check(closure.directory, closure.inventory)
             _write(dst / 'requests.json', requests)
             _write(dst / 'baseline.json', baseline)
             _write(dst / 'baseline-process.json', baseproc)
+            _write(dst / 'fresh-baseline-process.json', freshproc)
             if name == 'source-only-policy':
                 _validate_execution(spec, requests, baseline, baseproc)
                 shutil.rmtree(overlay)
@@ -421,7 +433,9 @@ def run(root, output):
                 if sibling.is_file() or sibling.is_symlink():
                     sibling.unlink()
             probe.write_bytes((root / 'lean' / PROBE).read_bytes())
-            mutproc = _process(['lean','-R',str(overlay),'--run',str(probe)], root / 'lean', env, payload)
+            closure.check(overlay, expected, source_changes)
+            mutproc = _process([str(closure.lean),'-R',str(overlay),'--run',str(probe)], root / 'lean', env, payload)
+            closure.check(overlay, expected, source_changes)
             mutant = _decode(mutproc, name+' mutant')
             _write(dst / 'results.json', mutant)
             _write(dst / 'mutant-process.json', mutproc)
@@ -430,25 +444,34 @@ def run(root, output):
     return verify(root, output)
 
 
-def verify(root, output):
+def verify(root, output, compiler=None, sysroot=None):
     root, output = Path(root).resolve(), Path(output)
-    _require(output.is_dir() and {p.name for p in output.iterdir()} == {s[0] for s in _EXPERIMENTS},
+    _require(output.is_dir() and {p.name for p in output.iterdir()} == {s[0] for s in _EXPERIMENTS} | {'module-artifacts'},
              'mutation inventory missing or substituted')
     rows = _rows()
+    closure = Closure(root, ROOTS, None)
+    compiler, sysroot = closure.verify_retained(output / 'module-artifacts', closure.order,
+                                                compiler=compiler, sysroot=sysroot)
     result = []
     for spec in _EXPERIMENTS:
         name, module, old, new, _, _ = spec
         dst = output / name
         expected_files = {module, 'commands.json', 'compile-results.json', 'requests.json',
-                          'baseline.json', 'baseline-process.json'}
+                          'baseline.json', 'baseline-process.json', 'fresh-baseline-process.json', 'module-artifacts'}
         if name != 'source-only-policy':
             expected_files |= {'results.json', 'mutant-process.json'}
         _require(dst.is_dir() and {p.name for p in dst.iterdir()} == expected_files, name + ': evidence inventory')
         _require((dst / module).read_text() == _source(root, module, old, new, name), name + ': retained source differs')
-        _require(equal(load(dst / 'commands.json'), _commands(spec)), name + ': command identity')
-        _validate_logs(spec, load(dst / 'compile-results.json'))
+        _require(equal(load(dst / 'commands.json'), _commands(spec, closure)), name + ': command identity')
+        _validate_logs(spec, load(dst / 'compile-results.json'), closure)
+        modules = _modules(spec, closure)
+        retained = modules[:-1] if name == 'source-only-policy' else modules
+        closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in retained],
+                                {Closure.name(C + module): _source(root, module, old, new, name)}, compiler, sysroot)
         requests = load(dst / 'requests.json')
         _require(equal(requests, _requests(spec, rows)), name + ': request substitution')
+        _require(equal(_decode(load(dst / 'fresh-baseline-process.json'), name + ' fresh baseline'),
+                       load(dst / 'baseline.json')), name + ': fresh baseline process mismatch')
         execution = () if name == 'source-only-policy' else (load(dst / 'results.json'), load(dst / 'mutant-process.json'))
         _validate_execution(spec, requests, load(dst / 'baseline.json'), load(dst / 'baseline-process.json'), *execution)
         record = {'id':name, 'family':'typed-mutation', 'outcome':_KINDS[name],

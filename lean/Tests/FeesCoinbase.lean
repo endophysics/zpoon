@@ -1,4 +1,7 @@
+module
+
 import Zcash.Transaction.V7.Coinbase.Proofs
+meta import Zcash.Transaction.V7.Coinbase.Proofs
 
 namespace Zcash.Transaction.V7.Coinbase
 open Zcash.Encoding.Fields

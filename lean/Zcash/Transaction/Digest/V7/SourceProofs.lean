@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V7.Source
-import Zcash.Transaction.V7.Transparent.ProjectionProofs
-import Zcash.Transaction.V7.Shielded.ProjectionProofs
-import Zcash.Transaction.V7.Coinbase.RawProofs
+module
+
+public import Zcash.Transaction.Digest.V7.Source
+public import Zcash.Transaction.V7.Transparent.ProjectionProofs
+public import Zcash.Transaction.V7.Shielded.ProjectionProofs
+public import Zcash.Transaction.V7.Coinbase.RawProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Encoding.Fields Zcash.Transaction.V7.Shielded.Laws

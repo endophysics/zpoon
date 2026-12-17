@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Shielded.Writer
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
-import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+module
+
+public import Zcash.Transaction.V7.Shielded.Writer
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+public import Zcash.Pools.Orchard.WireV5.SourceBytesProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

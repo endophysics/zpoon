@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Zip219.RuleSpec
+module
+
+public import Zcash.Experimental.NU8.Zip219.RuleSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 open Zcash.Network.Historical Zcash.Upgrades.Historical

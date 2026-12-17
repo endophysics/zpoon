@@ -1,8 +1,12 @@
-import Std.Data.HashMap
-import Zcash.Runtime.Historical.ScriptTrace
-import Zcash.Runtime.Historical.SaplingTreePureReplay
-import Zcash.Validation.Historical.MixedBlockValidationExec
-import Zcash.Primitives.Blake2b256.Exec
+module
+
+public import Std.Data.HashMap
+public import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Runtime.Historical.SaplingTreePureReplay
+public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Primitives.Blake2b256.Exec
+
+public section
 
 namespace Zcash.Runtime.Historical.ScriptProbe
 
@@ -12,7 +16,7 @@ open Zcash.Runtime.LegacyIdentity (encodeHex)
 open Zcash.Pools.Orchard.NoteTree
 open Zcash.Validation.Historical.NoteTreeStaged (Request Reply)
 
-private abbrev NoteObservation := Request × Reply
+abbrev NoteObservation := Request × Reply
 
 /-- Derive a finite interpretation from exactly the staged compression calls.
 Reject omitted, additional or inconsistent replies, including a different

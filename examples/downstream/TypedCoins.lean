@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8
+module
+
+public import Zcash.Experimental.NU8
+
+public section
 
 namespace Downstream.TypedCoins
 open Zcash.Experimental.NU8.Coins Zcash.Transaction.Digest.V7 Zcash.Primitives.Blake2b256

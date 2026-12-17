@@ -1,8 +1,12 @@
-import Zcash.Transaction.Digest.V7.Reconstruction
-import Zcash.Transaction.Digest.V7.SourceProofs
-import Zcash.Transaction.V7.Transparent.ReconstructionProofs
-import Zcash.Transaction.V7.Shielded.ReconstructionProofs
-import Zcash.Transaction.V7.Envelope.WriterProofs
+module
+
+public import Zcash.Transaction.Digest.V7.Reconstruction
+public import Zcash.Transaction.Digest.V7.SourceProofs
+public import Zcash.Transaction.V7.Transparent.ReconstructionProofs
+public import Zcash.Transaction.V7.Shielded.ReconstructionProofs
+public import Zcash.Transaction.V7.Envelope.WriterProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Encoding.Fields

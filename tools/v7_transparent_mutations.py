@@ -78,17 +78,10 @@ def assemble(parts, fault=None, *, prove=None):
     if prove:
         modules += ['ReaderProofs']
     modules += ['Probe']
-    imports, body = set(), []
-    for module in modules:
-        for line in texts[module].splitlines():
-            if line.startswith('import '):
-                if not line.startswith('import Zcash.Transaction.V7.Transparent.'):
-                    imports.add(line)
-            else:
-                body.append(line)
+    body = shared.compose(texts, modules, shared.proof.TRANSPARENT)
     if prove:
-        body.extend(['open Zcash.Transaction.V7.Transparent', 'example := decode_iff'])
-    return '\n'.join([*sorted(imports), *body, ''])
+        body += '\nopen Zcash.Transaction.V7.Transparent\nexample := decode_iff\n'
+    return body
 
 
 def intended(name, row, actual):
@@ -156,9 +149,11 @@ def source_unit(mutant):
         if spec.count(_METADATA) != 1:
             raise ValueError('source metadata anchor changed')
         spec = spec.replace(_METADATA, _WEAK_METADATA)
-    return 'import Zcash.Runtime.WireV7.Transport\n' + spec + '''
+    return shared.compose({'Spec': spec}, ['Spec'], shared.proof.TRANSPARENT,
+                          extra_imports=('import Zcash.Runtime.WireV7.Transport',
+                                         'meta import Zcash.Runtime.WireV7.Transport')) + '''
 open Lean Zcash.Transaction.V7.Transparent Zcash.Runtime.WireV7.Transport
-def main : IO Unit := runBatch fun request => do
+public def main : IO Unit := runBatch fun request => do
   let size ← fieldNat request "size"
   let first ← fieldNat request "first"
   if first > 255 then throw "variant out of range"

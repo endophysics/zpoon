@@ -1,8 +1,13 @@
-import Zcash.Experimental.NU8.Coins.SigningExec
-import Zcash.Experimental.NU8.Coins.InventorySpec
-import Zcash.Experimental.NU8.Coins.FrameProofs
-import Zcash.Transaction.Digest.V7.Proofs
-import Zcash.Primitives.Blake2b256.Proofs
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Experimental.NU8.Coins.SigningExec
+public import Zcash.Experimental.NU8.Coins.InventorySpec
+public import Zcash.Experimental.NU8.Coins.FrameProofs
+public import Zcash.Transaction.Digest.V7.Proofs
+public import Zcash.Primitives.Blake2b256.Proofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 

@@ -1,5 +1,9 @@
+module
+
 import Zcash.Transaction.V7.Transparent.Assembly
 import Zcash.Transaction.V7.Transparent.Sites
+meta import Zcash.Transaction.V7.Transparent.Assembly
+meta import Zcash.Transaction.V7.Transparent.Sites
 
 namespace Tests.WireV7Transparent
 open Zcash.Encoding.Fields Zcash.Types Zcash.Transaction.V7 Zcash.Transaction.V7.Transparent

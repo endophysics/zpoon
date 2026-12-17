@@ -1,6 +1,11 @@
-import Zcash.Transaction.Digest.V7.Types
-import Zcash.Transaction.Digest.V7.Plan
-import Zcash.Transaction.Digest.V5.Tree
+module
+import all Init.Data.String.Defs
+
+public import Zcash.Transaction.Digest.V7.Types
+public import Zcash.Transaction.Digest.V7.Plan
+public import Zcash.Transaction.Digest.V5.Tree
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7.Meaning
 open Zcash.Transaction.V7 Zcash.Encoding.Fields Zcash.Pools Zcash.Primitives.Blake2b256

@@ -84,21 +84,17 @@ def assemble(parts, fault=None, *, prove=None):
         for unit, before, after in fault.edits:
             require(original[unit].count(before) == 1, f'{fault.name}: invalid anchor in {unit}')
             original[unit] = original[unit].replace(before,after)
-    imports, body = set(), []
     formal = original.pop('Proofs')
-    for module in original.values():
-        for line in module.splitlines():
-            if line.startswith('import '):
-                if not line.startswith('import '+proof.FEES):
-                    imports.add(line)
-            else:
-                body.append(line)
+    imports = ('import Zcash.Transaction.V7.Shielded.ProjectionProofs',
+               'meta import Zcash.Transaction.V7.Shielded.ProjectionProofs') if prove else ()
+    body = mutations.compose(original, list(original), proof.FEES, extra_imports=imports)
     if prove:
-        imports.add('import Zcash.Transaction.V7.Shielded.ProjectionProofs')
+        require(formal.count('namespace Zcash.Experimental.NU8.Fees') == 1 and
+                formal.count('theorem bind7_directions ') == 1, 'invalid fee proof boundaries')
         start = formal.index('namespace Zcash.Experimental.NU8.Fees')
         end = formal.index('theorem bind7_directions ', start)
-        body.extend([formal[start:end], 'end Zcash.Experimental.NU8.Fees'])
-    return '\n'.join([*sorted(imports), *body, ''])
+        body += '\npublic section\n' + formal[start:end] + '\nend Zcash.Experimental.NU8.Fees\nend\n'
+    return body
 
 
 def source_only(parts):

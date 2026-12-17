@@ -1,7 +1,11 @@
-import Zcash.Transaction.Digest.V7.Source
-import Zcash.Transaction.V7.Transparent.Writer
-import Zcash.Transaction.V7.Shielded.Writer
-import Zcash.Transaction.V7.Envelope.Writer
+module
+
+public import Zcash.Transaction.Digest.V7.Source
+public import Zcash.Transaction.V7.Transparent.Writer
+public import Zcash.Transaction.V7.Shielded.Writer
+public import Zcash.Transaction.V7.Envelope.Writer
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Transaction.V7 Zcash.Encoding.Fields

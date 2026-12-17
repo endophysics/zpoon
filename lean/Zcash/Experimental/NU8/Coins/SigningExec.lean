@@ -1,5 +1,9 @@
-import Zcash.Experimental.NU8.Coins.Signing
-import Zcash.Transaction.Digest.V7.Exec
+module
+
+public import Zcash.Experimental.NU8.Coins.Signing
+public import Zcash.Transaction.Digest.V7.Exec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 

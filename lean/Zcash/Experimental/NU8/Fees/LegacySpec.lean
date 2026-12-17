@@ -1,6 +1,10 @@
-import Zcash.Validation.Historical.V5ProjectionSpec
-import Zcash.Validation.Historical.V6ProjectionSpec
-import Zcash.Validation.Historical.PoolEffectsSpec
+module
+
+public import Zcash.Validation.Historical.V5ProjectionSpec
+public import Zcash.Validation.Historical.V6ProjectionSpec
+public import Zcash.Validation.Historical.PoolEffectsSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 

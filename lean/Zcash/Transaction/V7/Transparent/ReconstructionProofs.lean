@@ -1,7 +1,11 @@
-import Zcash.Transaction.V7.Transparent.Writer
-import Zcash.Transaction.V7.Transparent.ReaderProofs
-import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
-import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+module
+
+public import Zcash.Transaction.V7.Transparent.Writer
+public import Zcash.Transaction.V7.Transparent.ReaderProofs
+public import Zcash.Transaction.Transparent.Wire.ValueReadbackProofs
+public import Zcash.Pools.Sapling.WireV5.ValueReadbackProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Encoding.Words Zcash.Types

@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Shielded.ProjectionSpec
-import Zcash.Encoding.Fields.Exec
+module
+
+public import Zcash.Transaction.V7.Shielded.ProjectionSpec
+public import Zcash.Encoding.Fields.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

@@ -1,9 +1,13 @@
-import Zcash.Experimental.NU8.Fees.BatchSpec
-import Zcash.Experimental.NU8.Fees.LegacyExec
-import Zcash.Experimental.NU8.Fees.ModernExec
-import Zcash.Experimental.NU8.Fees.ReserveExec
-import Zcash.Experimental.NU8.Zip219.BatchExec
-import Zcash.Transaction.V7.Coinbase.Exec
+module
+
+public import Zcash.Experimental.NU8.Fees.BatchSpec
+public import Zcash.Experimental.NU8.Fees.LegacyExec
+public import Zcash.Experimental.NU8.Fees.ModernExec
+public import Zcash.Experimental.NU8.Fees.ReserveExec
+public import Zcash.Experimental.NU8.Zip219.BatchExec
+public import Zcash.Transaction.V7.Coinbase.Exec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Fees
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7

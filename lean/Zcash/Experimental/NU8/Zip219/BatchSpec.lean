@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Zip219.RuleSpec
-import Zcash.Experimental.NU8.Zip219.LegacySpec
-import Zcash.Experimental.NU8.Zip219.ModernSpec
-import Zcash.Experimental.NU8.Zip219.BalanceSpec
+module
+
+public import Zcash.Experimental.NU8.Zip219.RuleSpec
+public import Zcash.Experimental.NU8.Zip219.LegacySpec
+public import Zcash.Experimental.NU8.Zip219.ModernSpec
+public import Zcash.Experimental.NU8.Zip219.BalanceSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 open Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Encoding.Fields

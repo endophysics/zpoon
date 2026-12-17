@@ -1,5 +1,9 @@
-import Lean
-import Lean.Util.CollectAxioms
+module
+
+public import Lean
+public import Lean.Util.CollectAxioms
+
+public meta section
 
 /-! Machine-readable transitive kernel dependencies for the experimental audit. -/
 open Lean Elab Command Meta

@@ -1,6 +1,10 @@
-import Zcash.Experimental.NU8.Zip219.LegacyExec
-import Zcash.Transaction.V5.Proofs
-import Zcash.Transaction.V6.Proofs
+module
+
+public import Zcash.Experimental.NU8.Zip219.LegacyExec
+public import Zcash.Transaction.V5.Proofs
+public import Zcash.Transaction.V6.Proofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

@@ -83,6 +83,32 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_lean_header.py": {
+        "test_compiler_modifiers_and_command_boundary", "test_keep_declaration_modifiers",
+        "test_invalid_or_unsupported_header_blocks_experiment", "test_legacy_fixture_cannot_be_mistaken_for_module",
+    },
+    "test_concrete_blake_build_artifacts.py": {
+        "test_role_coverage_and_no_raw_trace_in_group", "test_missing_and_substituted_companions",
+        "test_detached_receipt_binds_roles_source_and_toolchain",
+        "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
+    },
+    "contract_integrity_regressions.py": {
+        "test_definition_body_change_changes_transitive_semantic_digest",
+        "test_extra_implicit_premise_changes_claim_statement",
+        "test_rule_and_its_scenario_cannot_disappear_from_selected_contract",
+        "test_real_forbidden_import_path_is_rejected",
+        "test_registered_owner_is_checked_even_without_a_spec_suffix",
+        "test_module_public_reachability_does_not_hide_private_meta_dependencies",
+        "test_module_labels_and_public_metadata_cannot_be_omitted",
+        "test_missing_private_theorem_body_is_incomplete",
+        "test_source_header_disagrees_with_compiled_imports",
+        "test_public_body_exposure_and_phase_are_contract_evidence",
+        "test_scope_rejects_nonexistent_lean_operation_owner",
+        "test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim",
+        "test_wrong_claim_premise_is_not_a_catalog_label_change",
+        "test_role_cannot_relabel_an_endpoint_absent_from_the_elaborated_statement",
+        "test_optional_configuration_inputs_are_bound_and_reported",
+    },
     "fees_reference_controls.py": {
         "test_present_zero_bundle", "test_legacy_modes", "test_transport_boundaries", "test_funding_priority",
         "test_dropped_no_spends", "test_relaxed_nested_objects", "test_conflated_funding_stage",

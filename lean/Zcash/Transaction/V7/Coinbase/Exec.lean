@@ -1,5 +1,9 @@
-import Zcash.Transaction.V7.Coinbase.Spec
-import Zcash.Encoding.Fields.CompositionExec
+module
+
+public import Zcash.Transaction.V7.Coinbase.Spec
+public import Zcash.Encoding.Fields.CompositionExec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Coinbase
 open Zcash.Encoding.Fields

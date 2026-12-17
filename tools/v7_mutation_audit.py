@@ -6,6 +6,7 @@ from pathlib import Path
 
 from observations import canonical_hash, identity
 from v7_reference import compare
+from v7_module_units import add_import
 
 ROOT = Path(__file__).resolve().parents[1]
 ENVELOPE = 'Zcash.Transaction.V7.Envelope.'
@@ -57,8 +58,8 @@ def instrument(directory, label, body):
     if label not in REQUIRED:
         return body
     args = [str(directory / f'{label}.audit.json'), label, digest(body), *REQUIRED[label]]
-    return ('import Zcash.Meta.V7IntegrityAudit\n' + body + '\n#v7_mutation_audit ' +
-            ' '.join(map(json.dumps, args)) + '\n')
+    return (add_import(body, 'Zcash.Meta.V7IntegrityAudit', meta=True) +
+            '\n#v7_mutation_audit ' + ' '.join(map(json.dumps, args)) + '\n')
 
 
 @dataclass(frozen=True)

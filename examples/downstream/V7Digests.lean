@@ -1,4 +1,9 @@
-import Zcash.Experimental.NU8
+module
+
+public import Zcash.Experimental.NU8
+meta import Zcash.Experimental.NU8
+
+public section
 
 namespace Downstream.V7Digests
 open Zcash.Encoding.Fields Zcash.Transaction.V7 Zcash.Transaction.Digest.V7
@@ -11,7 +16,8 @@ theorem signing_at {q out coins site} {i : Nat} (done : concrete q = .ok out)
     (fields out.view).reassemble = q.cursor.bytes.extract q.cursor.position q.cursor.limit ∧
     CoinsMatch out.view q.scope.occurrence coins ∧ site.info = ByteArray.mk #[0] ∧
     ∃ bytes, ContextBytes out.view coins site bytes ∧
-      out.result.signatures[i]? = some (Model.hash (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+      out.result.signatures[i]? = some (Model.hash (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_"
+        (by rw [String.toUTF8_eq_toByteArray]; rfl))
         (Meaning.preimage Model.hash out.result.txid coins ⟨site, bytes⟩)) := by
   have computed := (concrete_iff q out).mp done
   obtain ⟨associated, _, messages⟩ := computed.all_sites op
@@ -50,7 +56,8 @@ private def inspect (mixed : Bool) : Bool := Id.run do
   let lengths := if mixed then [52,100,2,0,2,0,2,0] else [2,0]
   unless rows.map (·.context.size) == lengths do return false
   let wrapped := rows.map fun row => Zcash.Primitives.Blake2b256.hash
-    (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+    (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_"
+        (by rw [String.toUTF8_eq_toByteArray]; rfl))
     (Meaning.preimage Zcash.Primitives.Blake2b256.hash out.result.txid coins row)
   return decide (out.result.signatures = wrapped)
 
@@ -65,7 +72,8 @@ theorem fallible_signing_at {exchange q out coins site} {i : Nat}
     (fields out.view).reassemble = q.cursor.bytes.extract q.cursor.position q.cursor.limit ∧
     CoinsMatch out.view q.scope.occurrence coins ∧ site.info = ByteArray.mk #[0] ∧
     ∃ bytes, ContextBytes out.view coins site bytes ∧
-      out.result.signatures[i]? = some (Model.hash (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+      out.result.signatures[i]? = some (Model.hash (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_"
+        (by rw [String.toUTF8_eq_toByteArray]; rfl))
         (Meaning.preimage Model.hash out.result.txid coins ⟨site, bytes⟩)) := by
   have computed := construct_checked_sound Model.hash exchange truth q out done
   obtain ⟨associated, _, messages⟩ := computed.all_sites op
@@ -122,7 +130,8 @@ private def signedFallibleObservation : Bool := Id.run do
   let .ok out := construct (.checked rejectEmpty) q | return false
   let some (_, rows) := out.work | return false
   let expected := rows.map fun row => Zcash.Primitives.Blake2b256.hash
-    (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_")
+    (Zcash.Transaction.Digest.V5.domain "ZcashSigHash_v7_"
+        (by rw [String.toUTF8_eq_toByteArray]; rfl))
     (Meaning.preimage Zcash.Primitives.Blake2b256.hash out.result.txid coins row)
   return (fields out.view).reassemble == raw && decide (rows.length = 2) &&
     decide (out.result.signatures = expected)

@@ -1,4 +1,8 @@
-import Zcash.Transaction.V7.Envelope.Maps
+module
+
+public import Zcash.Transaction.V7.Envelope.Maps
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Envelope
 

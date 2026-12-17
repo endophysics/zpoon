@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8
+module
+
+public import Zcash.Experimental.NU8
+
+public section
 
 open Zcash.Experimental.NU8.Fees Zcash.Experimental.NU8.Zip219
 open Zcash.Upgrades.Historical

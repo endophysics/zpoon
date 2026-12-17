@@ -1,7 +1,11 @@
-import Zcash.Experimental.NU8.Fees.BatchSpec
-import Zcash.Transaction.Digest.V7.Types
-import Zcash.Transaction.Digest.V7.Plan
-import Zcash.Pools.Transparent.Historical
+module
+
+public import Zcash.Experimental.NU8.Fees.BatchSpec
+public import Zcash.Transaction.Digest.V7.Types
+public import Zcash.Transaction.Digest.V7.Plan
+public import Zcash.Pools.Transparent.Historical
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Encoding.Fields Zcash.Transaction.V7

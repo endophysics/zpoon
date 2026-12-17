@@ -6,8 +6,6 @@ by verification. Commands are relative to the project and temporary overlay.
 from copy import deepcopy
 import hashlib
 import json
-import os
-import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,9 +13,12 @@ import tempfile
 import v7_digest_cases as cases
 import v7_digest_reference as reference
 from v7_digest_json import equal, load, loads
+from mutation_module_closure import Closure
 
 D = 'Zcash/Transaction/Digest/V7/'
 PROBE = 'Zcash/Runtime/WireV7/DigestProbe.lean'
+PROOF = D + 'TreeProofs.lean'
+ROOTS = [Closure.name(PROBE), Closure.name(PROOF)]
 # (file, exact old text, replacement, witness, targeted trace role, field, operation)
 FAULTS = {
  'map-tags': ('Build.lean', '(.bytes (key x.key)) (child x.body)', '(.bytes .empty) (child x.body)', 'mixed-pure', 'effects', 'input', 'untag'),
@@ -200,56 +201,70 @@ def _record_process(cmd, cwd, env, input_bytes=None):
     return {'code': p.returncode, 'stdout': p.stdout.decode(), 'stderr': p.stderr.decode()}
 
 
-def _compile(root, overlay, name, changed, *, proof=False):
-    # Lean resolves each module from the first matching package root. Populate
-    # the isolated root with hard-linked prerequisite oleans, never overwriting
-    # a link: mutated outputs are unlinked before compilation.
-    def link_or_copy(src, dst):
-        try:
-            os.link(src, dst)
-        except OSError:
-            shutil.copy2(src, dst)
-    shutil.copytree(root / 'lean/.lake/build/lib/lean', overlay, copy_function=link_or_copy)
-    target = overlay / D / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(changed)
-    base = root / 'lean'
-    env = os.environ.copy()
-    env['LEAN_PATH'] = str(overlay) + os.pathsep + str(base / '.lake/build/lib/lean')
+def _modules(closure, changes, roots):
+    return [Closure.relative(m) for m in closure.affected(
+        [Closure.name(p) for p in changes], roots) if m != Closure.name(PROBE)]
+
+
+def _compile(root, closure, overlay, changes, roots):
+    modules = _modules(closure, changes, roots)
+    affected = closure.affected([Closure.name(p) for p in changes], roots)
+    env, expected = closure.overlay(overlay, affected)
+    for relative, text in changes.items():
+        (overlay / relative).write_text(text)
+    source_changes = {Closure.name(p): text for p, text in changes.items()}
     commands = []
-    def compile_file(relative, source=None):
+    for relative in modules:
+        closure.check(overlay, expected, source_changes)
         src = overlay / relative
-        if source is not None:
-            src.parent.mkdir(parents=True, exist_ok=True)
-            src.write_bytes(source.read_bytes())
-        out = overlay / relative.replace('.lean', '.olean')
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.unlink(missing_ok=True)
-        cmd = ['lean', '-R', str(overlay), '-o', str(out), str(src)]
-        result = _record_process(cmd, base, env)
+        out = src.with_suffix('.olean')
+        cmd = [str(closure.lean), '-R', str(overlay), '-o', str(out), str(src)]
+        result = _record_process(cmd, root / 'lean', env)
         commands.append((relative, result))
-        return result
-    first = compile_file(D + name)
-    if first['code'] != 0: return commands, env
-    if proof:
-        compile_file(D + 'TreeProofs.lean', base / D / 'TreeProofs.lean')
-        return commands, env
-    if name != 'Spec.lean':
-        compile_file(D + 'Exec.lean', base / D / 'Exec.lean')
-    return commands, env
+        if result['code'] != 0:
+            closure.discard(overlay, Closure.name(relative))
+            closure.check(overlay, expected, source_changes)
+            break
+        closure.produced(overlay, expected, Closure.name(relative))
+    if commands[-1][1]['code'] == 0:
+        closure.check(overlay, expected, source_changes)
+    return commands, env, expected
 
 
-def _baseline_probe(root, requests):
+def _baseline_probe(root, requests, closure):
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
-    result = _record_process([str(root / 'lean/.lake/build/bin/v7_digest_probe')], root, os.environ.copy(), payload)
+    result = _record_process([str(root / 'lean/.lake/build/bin/v7_digest_probe')], root, closure.env, payload)
     _require(result['code'] == 0 and not result['stderr'], 'baseline probe failure')
-    return [loads(line) for line in result['stdout'].splitlines()]
+    closure.check(closure.directory, closure.inventory)
+    source = closure.directory / PROBE
+    fresh = _record_process([str(closure.lean), '-R', str(closure.directory), '--run', str(source)],
+                            root / 'lean', closure.env, payload)
+    _require(fresh['code'] == 0 and not fresh['stderr'] and
+             equal([loads(line) for line in fresh['stdout'].splitlines()],
+                   [loads(line) for line in result['stdout'].splitlines()]),
+             'built baseline differs from fresh module closure')
+    closure.check(closure.directory, closure.inventory)
+    return [loads(line) for line in result['stdout'].splitlines()], result, fresh
+
+
+def _validate_process(observations, process):
+    _require(isinstance(process, dict) and set(process) == {'code', 'stdout', 'stderr'} and
+             type(process['code']) is int and process['code'] == 0 and
+             isinstance(process['stdout'], str) and process['stderr'] == '' and
+             equal([loads(line) for line in process['stdout'].splitlines()], observations),
+             'process mismatch')
+
+
+def _validate_baseline_processes(baseline, native, fresh):
+    for process in (native, fresh):
+        _validate_process(baseline, process)
 
 
 def _commands(modules, probe, baseline=False):
-    return {'compile': modules, 'compile_argv': ['lean', '-R', '<overlay>', '-o', '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
+    return {'compile': modules, 'compile_argv': ['<selected-lean>', '-R', '<overlay>', '-o', '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
             'baseline_argv': ['lean/.lake/build/bin/v7_digest_probe'] if baseline else None,
-            'probe_argv': ['lean', '-R', '<overlay>', '--run', '<overlay>/' + PROBE] if probe else None,
+            'fresh_baseline_argv': ['<selected-lean>', '-R', '<pristine>', '--run', '<pristine>/' + PROBE] if baseline else None,
+            'probe_argv': ['<selected-lean>', '-R', '<overlay>', '--run', '<overlay>/' + PROBE] if probe else None,
             'stdin': 'requests.json as JSONL' if probe else None,
             'lean_cwd': 'lean', 'baseline_cwd': '.' if baseline else None,
             'generator': 'tools/v7_digest_cases.py', 'seed': cases.SEED,
@@ -257,15 +272,18 @@ def _commands(modules, probe, baseline=False):
             'zip_revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
 
 
-def _run_probe(root, overlay, env, requests):
+def _run_probe(root, overlay, env, requests, closure, artifacts, changes):
     probe = overlay / PROBE
     probe.parent.mkdir(parents=True, exist_ok=True)
     probe.write_bytes((root / 'lean' / PROBE).read_bytes())
-    cmd = ['lean', '-R', str(overlay), '--run', str(probe)]
+    cmd = [str(closure.lean), '-R', str(overlay), '--run', str(probe)]
     payload = b''.join(_json(r).replace(b'\n', b'') + b'\n' for r in requests)
+    source_changes = {Closure.name(p): text for p, text in changes.items()}
+    closure.check(overlay, artifacts, source_changes)
     result = _record_process(cmd, root / 'lean', env, payload)
-    _require(result['code'] == 0, 'mutant probe failed: ' + result['stderr'] + result['stdout'])
-    return [loads(line) for line in result['stdout'].splitlines()]
+    closure.check(overlay, artifacts, source_changes)
+    _require(result['code'] == 0 and not result['stderr'], 'mutant probe failed: ' + result['stderr'] + result['stdout'])
+    return [loads(line) for line in result['stdout'].splitlines()], result
 
 
 def _refinement_failure(text):
@@ -291,7 +309,7 @@ def _valid_logs(logs, modules, codes):
             for row, module, code in zip(logs, modules, codes)))
 
 
-def _refinement(root, directory, temp):
+def _refinement(root, directory, temp, closure):
     old, new = 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"'
     spec = _mutate(_source(root, 'Spec.lean'), old, new)
     build = _mutate(_source(root, 'Build.lean'), old, new)
@@ -304,33 +322,37 @@ def _refinement(root, directory, temp):
         if coupled:
             (dst / 'Build.lean').write_text(build)
         overlay = temp / name
-        logs, env = _compile(root, overlay, 'Spec.lean', spec, proof=not coupled)
+        changes = {D + 'Spec.lean': spec}
         if coupled:
-            path = overlay / D / 'Build.lean'
-            path.write_text(build)
-            for module in ('Build.lean', 'TreeProofs.lean', 'Exec.lean'):
-                src = overlay / D / module
-                if module != 'Build.lean':
-                    src.write_bytes((root / 'lean' / D / module).read_bytes())
-                out = src.with_suffix('.olean')
-                out.unlink(missing_ok=True)
-                log = _record_process(['lean', '-R', str(overlay), '-o', str(out), str(src)], root / 'lean', env)
-                logs.append((D + module, log))
-                _require(log['code'] == 0, name + ': refinement compilation failed: ' + log['stdout'] + log['stderr'])
+            changes[D + 'Build.lean'] = build
+        roots = ROOTS if coupled else [Closure.name(PROOF)]
+        logs, env, artifacts = _compile(root, closure, overlay, changes, roots)
+        closure.retain(overlay, dst / 'module-artifacts',
+                       [Closure.name(p) for p, log in logs if log['code'] == 0], artifacts)
+        if coupled:
+            _require(len(logs) == len(_modules(closure, changes, roots)) and
+                     all(log['code'] == 0 for _, log in logs),
+                     name + ': refinement compilation failed: ' + str(logs))
             req = deepcopy(_rows()['pool-4-disabled'])
             positive = deepcopy(_rows()['pool-3-disabled'])
             requests = [req, positive]
             expected = [reference.expected(r) for r in requests]
-            _require(equal(_baseline_probe(root, requests), expected), 'coupled baseline differs from reference')
-            observed = _run_probe(root, overlay, env, requests)
+            baseline, native, fresh = _baseline_probe(root, requests, closure)
+            _require(equal(baseline, expected), 'coupled baseline differs from reference')
+            (dst / 'baseline-process.json').write_bytes(_json(native))
+            (dst / 'fresh-baseline-process.json').write_bytes(_json(fresh))
+            observed, mutant_process = _run_probe(root, overlay, env, requests, closure, artifacts, changes)
             _validate_observations('ironwood-domain', requests, expected, observed)
             (dst / 'requests.json').write_bytes(_json(requests))
             (dst / 'baseline.json').write_bytes(_json(expected))
             (dst / 'results.json').write_bytes(_json(observed))
+            (dst / 'mutant-process.json').write_bytes(_json(mutant_process))
             outcomes[name] = 'passing-refinement-reference-kill'
         else:
-            _require(len(logs) == 2 and logs[0][1]['code'] == 0 and logs[1][1]['code'] == 1, 'source-only refinement was not rejected')
-            text = logs[1][1]['stdout'] + logs[1][1]['stderr']
+            _require(len(logs) == len(_modules(closure, changes, roots)) and
+                     logs[-1][0] == PROOF and logs[-1][1]['code'] == 1 and
+                     all(log['code'] == 0 for _, log in logs[:-1]), 'source-only refinement was not rejected')
+            text = logs[-1][1]['stdout'] + logs[-1][1]['stderr']
             _require(_refinement_failure(text), 'wrong refinement failure: ' + text)
             outcomes[name] = 'expected-refinement-failure'
         normalized = [{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]
@@ -339,27 +361,31 @@ def _refinement(root, directory, temp):
     return outcomes
 
 
-def _verify_refinement(root, directory):
+def _verify_refinement(root, directory, closure, compiler, sysroot):
     old, new = 'domain "ZTxIdIrnActCH_v6"', 'domain "ZTxIdOrcActCHash"'
     result = {}
     for coupled in (False, True):
         name = 'coupled-domain' if coupled else 'source-only-domain'
         dst = directory / name
-        expected_files = {'Spec.lean', 'compile-results.json', 'commands.json'}
+        expected_files = {'Spec.lean', 'compile-results.json', 'commands.json', 'module-artifacts'}
         if coupled:
-            expected_files |= {'Build.lean', 'requests.json', 'baseline.json', 'results.json'}
+            expected_files |= {'Build.lean', 'requests.json', 'baseline.json', 'results.json',
+                               'baseline-process.json', 'fresh-baseline-process.json', 'mutant-process.json'}
         _require(dst.is_dir() and not dst.is_symlink() and {p.name for p in dst.iterdir()} == expected_files, name + ': artifact inventory mismatch')
-        _require(all(p.is_file() and not p.is_symlink() for p in dst.iterdir()), name + ': invalid artifact')
+        _require(all(p.is_file() and not p.is_symlink() for p in dst.iterdir() if p.name != 'module-artifacts'), name + ': invalid artifact')
         _require((dst / 'Spec.lean').read_text() == _mutate(_source(root, 'Spec.lean'), old, new), name + ': spec mismatch')
         read = lambda n: load(dst / n)
         logs = read('compile-results.json')
-        modules = [D + 'Spec.lean']
+        changes = [D + 'Spec.lean'] + ([D + 'Build.lean'] if coupled else [])
+        modules = _modules(closure, changes, ROOTS if coupled else [Closure.name(PROOF)])
+        retained = modules if coupled else modules[:-1]
+        source_changes = {Closure.name(D + 'Spec.lean'): _mutate(_source(root, 'Spec.lean'), old, new)}
         if coupled:
-            modules += [D + 'Build.lean', D + 'TreeProofs.lean', D + 'Exec.lean']
-        else:
-            modules.append(D + 'TreeProofs.lean')
+            source_changes[Closure.name(D + 'Build.lean')] = _mutate(_source(root, 'Build.lean'), old, new)
+        closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in retained], source_changes, compiler, sysroot)
         _require(equal(read('commands.json'), _commands(modules, coupled, coupled))
-                 and _valid_logs(logs, modules, [0] * len(modules) if coupled else [0, 1]),
+                 and _valid_logs(logs, modules, [0] * len(modules) if coupled else [0] * (len(modules) - 1) + [1])
+                 and (coupled or modules[-1] == PROOF),
                  name + ': command or compilation evidence mismatch')
         if coupled:
             _require((dst / 'Build.lean').read_text() == _mutate(_source(root, 'Build.lean'), old, new), name + ': build mismatch')
@@ -368,10 +394,12 @@ def _verify_refinement(root, directory):
             expected = [reference.expected(r) for r in requests]
             observed = read('results.json')
             _require(equal(read('requests.json'), requests) and equal(read('baseline.json'), expected), name + ': reference challenge mismatch')
+            _validate_baseline_processes(expected, read('baseline-process.json'), read('fresh-baseline-process.json'))
             _validate_observations('ironwood-domain', requests, expected, observed)
+            _validate_process(observed, read('mutant-process.json'))
             result[name] = 'passing-refinement-reference-kill'
         else:
-            text = logs[1]['stdout'] + logs[1]['stderr']
+            text = logs[-1]['stdout'] + logs[-1]['stderr']
             _require(_refinement_failure(text), name + ': wrong refinement failure')
             result[name] = 'expected-refinement-failure'
     return result
@@ -383,6 +411,8 @@ def run(root: Path, directory: Path) -> dict:
     rows = _rows()
     result = {}
     with tempfile.TemporaryDirectory(prefix='v7-digest-mutations-') as tmp:
+        closure = Closure(root, ROOTS, Path(tmp) / 'pristine')
+        closure.retain(closure.directory, directory / 'module-artifacts', closure.order, closure.inventory)
         for name, (module, old, new, witness, _, _, _) in FAULTS.items():
             dst = directory / name; dst.mkdir()
             source = _fault_source(root, name, module, old, new)
@@ -392,49 +422,67 @@ def run(root: Path, directory: Path) -> dict:
             positive = deepcopy(rows[POSITIVE[name]])
             requests = [req, positive]
             expected = [reference.expected(x) for x in requests]
-            baseline = _baseline_probe(root, requests)
+            baseline, native, fresh = _baseline_probe(root, requests, closure)
             _require(equal(baseline, expected), name + ': baseline disagrees with reference')
             overlay = Path(tmp) / name
-            logs, env = _compile(root, overlay, module, source)
-            _require(all(x[1]['code'] == 0 for x in logs), name + ': compilation failed ' + str(logs))
-            observed = _run_probe(root, overlay, env, requests)
+            changes = {D + module: source}
+            roots = [Closure.name(PROBE)]
+            logs, env, artifacts = _compile(root, closure, overlay, changes, roots)
+            _require(len(logs) == len(_modules(closure, changes, roots)) and
+                     all(x[1]['code'] == 0 for x in logs), name + ': compilation failed ' + str(logs))
+            closure.retain(overlay, dst / 'module-artifacts',
+                           [Closure.name(p) for p, _ in logs], artifacts)
+            observed, mutant_process = _run_probe(root, overlay, env, requests, closure, artifacts, changes)
             _validate_observations(name, requests, expected, observed)
             (dst / 'requests.json').write_bytes(_json(requests))
             (dst / 'baseline.json').write_bytes(_json(baseline))
+            (dst / 'baseline-process.json').write_bytes(_json(native))
+            (dst / 'fresh-baseline-process.json').write_bytes(_json(fresh))
             (dst / 'results.json').write_bytes(_json(observed))
+            (dst / 'mutant-process.json').write_bytes(_json(mutant_process))
             (dst / 'compile-results.json').write_bytes(_json([{'module': path, 'code': log['code'], 'stdout': log['stdout'].replace(str(overlay), '<overlay>').replace(str(root), '<root>'), 'stderr': log['stderr'].replace(str(overlay), '<overlay>').replace(str(root), '<root>')} for path, log in logs]))
             (dst / 'commands.json').write_bytes(_json(_commands([x[0] for x in logs], True, True)))
             result[name] = 'behavioral-kill'
-        result.update(_refinement(root, directory, Path(tmp)))
+        result.update(_refinement(root, directory, Path(tmp), closure))
     return result
 
 
-def verify(root: Path, directory: Path) -> dict:
+def verify(root: Path, directory: Path, compiler=None, sysroot=None) -> dict:
     root, directory = Path(root), Path(directory)
     _require(directory.is_dir(), 'missing mutation directory')
-    _require({p.name for p in directory.iterdir()} == set(FAULTS) | {'source-only-domain', 'coupled-domain'}, 'mutation inventory mismatch')
+    _require({p.name for p in directory.iterdir()} == set(FAULTS) | {'source-only-domain', 'coupled-domain', 'module-artifacts'}, 'mutation inventory mismatch')
     rows = _rows(); result = {}
+    closure = Closure(root, ROOTS, None)
+    compiler, sysroot = closure.verify_retained(directory / 'module-artifacts', closure.order,
+                                                compiler=compiler, sysroot=sysroot)
     for name, (module, old, new, witness, _, _, _) in FAULTS.items():
         dst = directory / name
         _require(dst.is_dir() and not dst.is_symlink(), name + ': invalid directory')
-        _require({p.name for p in dst.iterdir()} == {'mutant.lean', 'requests.json', 'baseline.json', 'results.json', 'compile-results.json', 'commands.json'}, name + ': artifact inventory mismatch')
-        for p in dst.iterdir(): _require(p.is_file() and not p.is_symlink(), 'non-regular artifact')
+        _require({p.name for p in dst.iterdir()} == {'mutant.lean', 'requests.json', 'baseline.json', 'results.json', 'compile-results.json', 'commands.json', 'module-artifacts', 'baseline-process.json', 'fresh-baseline-process.json', 'mutant-process.json'}, name + ': artifact inventory mismatch')
+        for p in dst.iterdir():
+            if p.name != 'module-artifacts':
+                _require(p.is_file() and not p.is_symlink(), 'non-regular artifact')
         _require((dst / 'mutant.lean').read_text() == _fault_source(root, name, module, old, new), name + ': mutant source mismatch')
         read = lambda n: load(dst / n)
         req = deepcopy(rows[witness]); req['route'] = 'pure' if req['op'] != 'index' else req.get('route', 'pure')
         requests = [req, deepcopy(rows[POSITIVE[name]])]
         expected = [reference.expected(x) for x in requests]
         _require(equal(read('requests.json'), requests) and equal(read('baseline.json'), expected), name + ': witness mismatch')
-        _require(equal(read('commands.json'), _commands([D + module, D + 'Exec.lean'], True, True)), name + ': command mismatch')
+        _validate_baseline_processes(expected, read('baseline-process.json'), read('fresh-baseline-process.json'))
+        modules = _modules(closure, [D + module], [Closure.name(PROBE)])
+        closure.verify_retained(dst / 'module-artifacts', [Closure.name(p) for p in modules],
+                                {Closure.name(D + module): _fault_source(root, name, module, old, new)}, compiler, sysroot)
+        _require(equal(read('commands.json'), _commands(modules, True, True)), name + ': command mismatch')
         logs = read('compile-results.json')
-        _require(_valid_logs(logs, [D + module, D + 'Exec.lean'], [0, 0]) and all('error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')
+        _require(_valid_logs(logs, modules, [0] * len(modules)) and all('error:' not in x['stdout'] + x['stderr'] for x in logs), name + ': compilation evidence mismatch')
         observed = read('results.json')
         _validate_observations(name, requests, expected, observed)
+        _validate_process(observed, read('mutant-process.json'))
         # Independently validate every retained primitive, not just the changed row.
         for r in observed:
             if r.get('status') == 'ok' and 'trace' in r:
                 for t in r['trace']:
                     _require(hashlib.blake2b(bytes.fromhex(t['input']), digest_size=32, person=bytes.fromhex(t['person'])).hexdigest() == t['digest'], name + ': invalid digest')
         result[name] = 'behavioral-kill'
-    result.update(_verify_refinement(root, directory))
+    result.update(_verify_refinement(root, directory, closure, compiler, sysroot))
     return result

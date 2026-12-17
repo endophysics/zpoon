@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Transparent.Spec
-import Zcash.Transaction.Transparent.Wire.Exec
-import Zcash.Transaction.V7.Shielded.Exec
+module
+
+public import Zcash.Transaction.V7.Transparent.Spec
+public import Zcash.Transaction.Transparent.Wire.Exec
+public import Zcash.Transaction.V7.Shielded.Exec
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Transparent
 open Zcash.Encoding.Fields Zcash.Encoding.Words

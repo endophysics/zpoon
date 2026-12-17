@@ -1,5 +1,9 @@
+module
+
 import Zcash.Experimental.NU8
 import Tests.HistoricalSourceDomain
+meta import Zcash.Experimental.NU8
+meta import Tests.HistoricalSourceDomain
 
 namespace Tests.WireV7Shielded
 open Zcash.Encoding.Fields Zcash.Transaction.V7.Shielded Zcash.Validation.Historical

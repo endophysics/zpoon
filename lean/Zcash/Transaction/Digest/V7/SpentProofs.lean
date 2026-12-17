@@ -1,5 +1,9 @@
-import Zcash.Transaction.Digest.V7.ContextProofs
-import Zcash.Transaction.Digest.V7.TreeProofs
+module
+
+public import Zcash.Transaction.Digest.V7.ContextProofs
+public import Zcash.Transaction.Digest.V7.TreeProofs
+
+@[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
 open Zcash.Encoding.Fields Zcash.Transaction.V7 Zcash.Types

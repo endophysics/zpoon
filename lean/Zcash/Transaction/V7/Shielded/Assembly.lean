@@ -1,6 +1,10 @@
-import Zcash.Transaction.V7.Shielded.Projection
-import Zcash.Transaction.V7.Shielded.Writer
-import Zcash.Transaction.V7.Envelope.Writer
+module
+
+public import Zcash.Transaction.V7.Shielded.Projection
+public import Zcash.Transaction.V7.Shielded.Writer
+public import Zcash.Transaction.V7.Envelope.Writer
+
+@[expose] public section
 
 namespace Zcash.Transaction.V7.Shielded
 open Zcash.Encoding.Fields

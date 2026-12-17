@@ -1,8 +1,12 @@
-import Zcash.Experimental.NU8.Coins.Types
-import Zcash.Encoding.Fields.LittleEndian
-import Zcash.Transaction.Identity.V5.Spec
-import Zcash.Transaction.Identity.V6.Spec
-import Zcash.Primitives.Blake2b256.Model
+module
+
+public import Zcash.Experimental.NU8.Coins.Types
+public import Zcash.Encoding.Fields.LittleEndian
+public import Zcash.Transaction.Identity.V5.Spec
+public import Zcash.Transaction.Identity.V6.Spec
+public import Zcash.Primitives.Blake2b256.Model
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Encoding.Fields Zcash.Primitives.Blake2b256

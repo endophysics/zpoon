@@ -1,9 +1,13 @@
-import Zcash.Experimental.NU8.Zip219.Facts
-import Zcash.Transaction.V5.Spec
-import Zcash.Transaction.V6.Spec
-import Zcash.Validation.Historical.V5ProjectionSpec
-import Zcash.Validation.Historical.V6ProjectionSpec
-import Zcash.Validation.Historical.PoolEffectsSpec
+module
+
+public import Zcash.Experimental.NU8.Zip219.Facts
+public import Zcash.Transaction.V5.Spec
+public import Zcash.Transaction.V6.Spec
+public import Zcash.Validation.Historical.V5ProjectionSpec
+public import Zcash.Validation.Historical.V6ProjectionSpec
+public import Zcash.Validation.Historical.PoolEffectsSpec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 

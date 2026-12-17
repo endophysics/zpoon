@@ -1,8 +1,12 @@
-import Zcash.Experimental.NU8.Zip219.BatchExec
-import Zcash.Experimental.NU8.Zip219.RuleProofs
-import Zcash.Experimental.NU8.Zip219.ModernProofs
-import Zcash.Experimental.NU8.Zip219.LegacyBlockProofs
-import Zcash.Experimental.NU8.Zip219.BalanceProofs
+module
+
+public import Zcash.Experimental.NU8.Zip219.BatchExec
+public import Zcash.Experimental.NU8.Zip219.RuleProofs
+public import Zcash.Experimental.NU8.Zip219.ModernProofs
+public import Zcash.Experimental.NU8.Zip219.LegacyBlockProofs
+public import Zcash.Experimental.NU8.Zip219.BalanceProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Zip219
 open Zcash.Network.Historical Zcash.Upgrades.Historical Zcash.Encoding.Fields

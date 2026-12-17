@@ -93,7 +93,7 @@ def controls(gate):
             reject(name + '-command-float', name, 'commands.json',
                    lambda x: x.__setitem__('seed', float(x['seed'])), 'command')
         reject('source-only-true-exit', 'source-only-domain', 'compile-results.json',
-               lambda x: x[1].__setitem__('code', True), 'compilation evidence mismatch')
+               lambda x: x[-1].__setitem__('code', True), 'compilation evidence mismatch')
         reject('request-boolean', 'metadata', 'requests.json',
                lambda x: replace_numeric(x, [0, 'start'], 0), 'witness mismatch')
         reject('baseline-boolean', 'metadata', 'baseline.json',

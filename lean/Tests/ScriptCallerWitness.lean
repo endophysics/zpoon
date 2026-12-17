@@ -1,3 +1,5 @@
+module
+
 import Std.Data.HashMap
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.NoteTree
@@ -6,6 +8,13 @@ import Zcash.Runtime.Historical.SaplingTreePureReplay
 import Zcash.Runtime.Historical.ScriptTrace
 import Zcash.Validation.Historical.MixedBlockValidationExec
 import Zcash.Primitives.Blake2b256.Exec
+meta import Zcash.Runtime.Historical.History
+meta import Zcash.Runtime.Historical.NoteTree
+meta import Zcash.Runtime.Historical.SaplingTree
+meta import Zcash.Runtime.Historical.SaplingTreePureReplay
+meta import Zcash.Runtime.Historical.ScriptTrace
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Primitives.Blake2b256.Exec
 
 /- Run unchanged under the baseline and each single-caller overlay. The parent
    comes from compatibility replay, not an assertion of source-bound history.
@@ -124,7 +133,7 @@ private def observe (history : History.Backend) (notes sapling : NoteTree.Backen
   return Json.mkObj [("before", stateRow before), ("preparedJobs", Protocol.encodeJobs scope.prepared.jobs),
     ("cases", .arr rows)]
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [sha, blake, native, prefixPath, framePath] := args | throw (IO.userError "expected providers, prefix and frame")
   let history ← History.Backend.create blake
   let notes ← NoteTree.Backend.create native

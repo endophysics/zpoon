@@ -1,4 +1,9 @@
-import Zcash.Experimental.NU8
+module
+
+public import Zcash.Experimental.NU8
+meta import Zcash.Experimental.NU8
+
+public section
 
 open Zcash.Experimental.NU8.Zip219 Zcash.Network.Historical Zcash.Encoding.Fields
 

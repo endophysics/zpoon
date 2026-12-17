@@ -13,10 +13,13 @@ import subprocess
 import tempfile
 
 from historical_mutation import Edit, apply_edit
+from lean_artifacts import module_files
+from lean_header import read_header
+from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 from historical_v5_bytes import _strict_equal
 from observations import identity, source_closure
 from review_transport import archive_files, load, require
-import script_caller_witness as witness
+import script_caller_witness as caller_witness
 
 VM = 'Zcash/Pools/Transparent/Script/VM/'
 EXEC = VM + 'Exec.lean'
@@ -94,57 +97,70 @@ def _diagnose_caller(diagnostic, edit):
         raise ValueError(f'caller proof did not fail at {gate}: {diagnostic}')
 
 
+def _caller_plan(lean_dir):
+    roots = {Path(CALLER_PROOF), Path(caller_witness.WITNESS).relative_to('lean')}
+    affected = mutation_closure(lean_dir, {Path(CALLER)}, roots)
+    require(roots <= affected, 'caller omitted from proof or execution witness')
+    return compilation_order(lean_dir, affected - roots), roots
+
+
+def _caller_role(path):
+    return 'caller' if path == Path(CALLER) else 'rebuilt/' + path.with_suffix('').as_posix()
+
+
 def _caller_control(lean_dir, out, lean, name, args):
     case = out / name
     case.mkdir()
     edit = CALLERS.get(name)
-    original = lean_dir / CALLER
+    paths, roots = _caller_plan(lean_dir)
     proof = lean_dir / CALLER_PROOF
     with tempfile.TemporaryDirectory(prefix='script-caller-mutant-') as temp:
         sandbox = Path(temp)
         overlay = sandbox / 'lib'
         cache = lean_dir / '.lake/build/lib/lean'
-        module = Path(CALLER).with_suffix('.olean')
-        def exclude(directory, names):
-            relative = Path(directory).relative_to(cache)
-            return {name for name in names if relative == module.parent and name.startswith(module.name)}
-        shutil.copytree(cache, overlay, copy_function=os.symlink, ignore=exclude)
+        overlay.mkdir()
+        seed_overlay(cache, overlay, {path.with_suffix('.olean') for path in roots.union(paths)})
         menv = {**os.environ, 'LEAN_PATH': str(overlay)}
-        source = sandbox / CALLER
-        source.parent.mkdir(parents=True, exist_ok=True)
-        text = original.read_text()
-        source.write_text(apply_edit(text, edit) if edit else text)
-        shutil.copyfile(source, case / 'caller.lean')
-        compiled = overlay / module
-        compiled.parent.mkdir(parents=True, exist_ok=True)
-        build = _command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(compiled), str(source)], case, 'compile')
-        shutil.copyfile(compiled, case / 'caller.olean')
+        builds = []
+        for path in paths:
+            source = sandbox / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            text = (lean_dir / path).read_text()
+            source.write_text(apply_edit(text, edit) if edit and path == Path(CALLER) else text)
+            compiled = (overlay / path).with_suffix('.olean')
+            compiled.parent.mkdir(parents=True, exist_ok=True)
+            builds.append(_command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(compiled), str(source)],
+                                   case, _label(path)))
+            role = case / _caller_role(path)
+            _group(source, compiled, role)
+            shutil.copyfile(source, role.with_suffix('.lean'))
+        _snapshots(lean_dir, overlay, paths, case, 'consumer')
         theorem = _command(lean_dir, menv, [lean, str(proof)], case, 'proof', expected_exit=int(edit is not None))
         if edit:
             _diagnose_caller((case / 'proof.stdout').read_text() + (case / 'proof.stderr').read_text(), edit)
         observation = _command(lean_dir, menv, [lean, '--run', *args], case, 'observe')
-        return {'id': name, 'overlay': str(overlay), 'classification': witness.classification(name),
-                'commands': [build, theorem, observation]}
+        return {'id': name, 'overlay': str(overlay), 'classification': caller_witness.classification(name),
+                'commands': [*builds, theorem, observation]}
 
 
 def run_callers(root, out, output, providers):
     """Run only the composition controls; never launch a path selected by an archive."""
     out.mkdir()
     original = source_closure(root)
-    binding = witness.binding(output, original, root / witness.WITNESS)
-    for role, path in zip(witness.PROVIDERS, providers, strict=True):
+    binding = caller_witness.binding(output, original, root / caller_witness.WITNESS)
+    for role, path in zip(caller_witness.PROVIDERS, providers, strict=True):
         require(identity(path, executable=True) == binding['providers'][role], 'different live provider: ' + role)
-    frame, good, bad = witness.inputs(output)
+    frame, good, bad = caller_witness.inputs(output)
     candidate = out / 'candidate.json'
     candidate.write_text(json.dumps(frame, separators=(',', ':')) + '\n')
     prefix = subprocess.check_output(['lean', '--print-prefix'], cwd=root / 'lean', text=True).strip()
     compiler = identity(Path(prefix) / 'bin/lean', executable=True)
-    args = [str(root / witness.WITNESS), *(binding['providers'][k]['path'] for k in witness.PROVIDERS),
-            str(output / witness.PREFIX), str(candidate)]
+    args = [str(root / caller_witness.WITNESS), *(binding['providers'][k]['path'] for k in caller_witness.PROVIDERS),
+            str(output / caller_witness.PREFIX), str(candidate)]
     cases = []
-    for name in (witness.BASELINE, *CALLERS):
+    for name in (caller_witness.BASELINE, *CALLERS):
         case = _caller_control(root / 'lean', out, compiler['path'], name, args)
-        _strict_equal(load(out / name / 'observe.stdout'), witness.expected(good, bad, name), name)
+        _strict_equal(load(out / name / 'observe.stdout'), caller_witness.expected(good, bad, name), name)
         cases.append(case)
     require(source_closure(root) == original, 'source changed during caller controls')
     report = {**binding, 'compiler': compiler, 'origin': {'root': str(root), 'output': str(output), 'out': str(out)},
@@ -155,53 +171,78 @@ def run_callers(root, out, output, providers):
 def check_callers(out, root, output, source, *, changes=None):
     """Compare the fresh builds to the selected source and the actual retained history."""
     report = load(out / 'report.json')
-    binding = witness.binding(output, source, (changes or root) / witness.WITNESS)
+    binding = caller_witness.binding(output, source, (changes or root) / caller_witness.WITNESS)
     _strict_equal({key: report[key] for key in binding}, binding, 'caller bindings')
     compiler = load(output / 'mutations/report.json')['compiler']
     _strict_equal(report['compiler'], compiler, 'caller compiler')
     origin = report['origin']
     original, campaign, destination = (Path(origin[k]) for k in ('root', 'output', 'out'))
     require(all(p.is_absolute() and '..' not in p.parts for p in (original, campaign, destination)), 'bad caller roots')
-    names = (witness.BASELINE, *witness.TARGETS)
-    files = {'candidate.json'} | {f'{name}/{file}' for name in names for file in (
-        'caller.lean', 'caller.olean', 'compile.stdout', 'compile.stderr', 'proof.stdout', 'proof.stderr',
-        'observe.stdout', 'observe.stderr')}
+    names = (caller_witness.BASELINE, *caller_witness.TARGETS)
+    paths, _ = _caller_plan(root / 'lean')
+    suffixes = module_files(Path('x.olean'))
+    roles = {label + stream for label in ('proof', 'observe', *map(_label, paths))
+             for stream in ('.stdout', '.stderr')}
+    for path in paths:
+        roles.add(_caller_role(path) + '.lean')
+        for suffix in suffixes:
+            roles.add(_caller_role(path) + suffix)
+            roles.add('selected/consumer/' + path.with_suffix('').as_posix() + suffix)
+    files = {'candidate.json'} | {f'{name}/{role}' for name in names for role in roles}
     require(archive_files(out) == files | {'report.json'} and report['files'].keys() == files,
             'incomplete caller evidence')
     for name in files:
         _strict_equal(report['files'][name], {**identity(out / name), 'path': str(destination / name)}, name)
-    frame, good, bad = witness.inputs(output)
+    frame, good, bad = caller_witness.inputs(output)
     _strict_equal(load(out / 'candidate.json'), frame, 'wrong caller candidate')
     require([row['id'] for row in report['cases']] == list(names), 'wrong caller inventory')
     lean = compiler['path']
-    text = (root / 'lean' / CALLER).read_text()
     modules = set()
     for row in report['cases']:
         name = row['id']
         case = out / name
         edit = CALLERS.get(name)
-        require((case / 'caller.lean').read_text() == (apply_edit(text, edit) if edit else text),
-                'different caller edit')
-        module = report['files'][name + '/caller.olean']
-        require(module['bytes'] > 0 and module['sha256'] not in modules, 'missing or substituted caller module')
-        modules.add(module['sha256'])
         overlay = Path(row['overlay'])
         require(overlay.is_absolute() and overlay.name == 'lib', 'wrong caller overlay')
         sandbox = overlay.parent
-        commands = [('compile', 0, [lean, f'--root={sandbox}', '-o', str(overlay / Path(CALLER).with_suffix('.olean')),
-                                    str(sandbox / CALLER)]),
-                    ('proof', int(edit is not None), [lean, str(original / 'lean' / CALLER_PROOF)]),
-                    ('observe', 0, [lean, '--run', str(original / witness.WITNESS),
-                                    *(binding['providers'][k]['path'] for k in witness.PROVIDERS),
-                                    str(campaign / witness.PREFIX), str(destination / 'candidate.json')])]
-        _strict_equal(row['commands'], [dict(argv=argv, exit=code, **{
+        commands = []
+        for path in paths:
+            role = _caller_role(path)
+            text = (root / 'lean' / path).read_text()
+            expected = apply_edit(text, edit) if edit and path == Path(CALLER) else text
+            require((case / (role + '.lean')).read_text() == expected, 'different caller edit')
+            group = []
+            for suffix in suffixes:
+                item = report['files'][f'{name}/{role}{suffix}']
+                selected = report['files'][f'{name}/selected/consumer/{path.with_suffix("")}{suffix}']
+                require(item['bytes'] > 0 and item['sha256'] == selected['sha256'],
+                        'missing or substituted caller artifact')
+                group.append(item['sha256'])
+            if path == Path(CALLER):
+                require(tuple(group) not in modules, 'substituted caller module')
+                modules.add(tuple(group))
+            commands.append((_label(path), 0, [lean, f'--root={sandbox}', '-o',
+                             str((overlay / path).with_suffix('.olean')), str(sandbox / path)]))
+        commands.extend([('proof', int(edit is not None), [lean, str(original / 'lean' / CALLER_PROOF)]),
+                         ('observe', 0, [lean, '--run', str(original / caller_witness.WITNESS),
+                          *(binding['providers'][k]['path'] for k in caller_witness.PROVIDERS),
+                          str(campaign / caller_witness.PREFIX), str(destination / 'candidate.json')])])
+        _strict_equal(row['commands'], [dict(argv=argv, exit=code, leanPath=str(overlay),
+            cwd=str(sandbox if label.startswith('compile-') else original / 'lean'), **{
             stream: report['files'][f'{name}/{label}.{stream}'] for stream in ('stdout', 'stderr')})
             for label, code, argv in commands], 'wrong caller invocation')
         if edit:
             _diagnose_caller((case / 'proof.stdout').read_text() + (case / 'proof.stderr').read_text(), edit)
-        _strict_equal(load(case / 'observe.stdout'), witness.expected(good, bad, name), name + ' behavior')
-        _strict_equal(row['classification'], witness.classification(name), 'wrong caller classification')
+        _strict_equal(load(case / 'observe.stdout'), caller_witness.expected(good, bad, name), name + ' behavior')
+        _strict_equal(row['classification'], caller_witness.classification(name), 'wrong caller classification')
     return {row['id']: row['classification'] for row in report['cases']}
+
+
+def _spec(name):
+    if name == PREMISE_ID:
+        return (PREMISE_EDIT,), DEPENDENCIES, None, None
+    edits, target, changed = MUTANTS[name]
+    return edits, WITNESS, target, changed
 
 
 def _plan(lean_dir, edits, witness):
@@ -251,9 +292,6 @@ def _snapshots(lean_dir, root, paths, case, label, *, original=False):
 
 def _diagnosis(name, command):
     text = ''.join(Path(command[key]['path']).read_text() for key in ('stdout', 'stderr'))
-    if name == CALLER_ID:
-        return ('error: unsolved goals' in text and 'gate : ScriptExecution.check' in text
-                and '⊢ Except.error e = Except.ok ()' in text)
     return 'error:' in text and 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' in text
 
 
@@ -271,7 +309,7 @@ def run(root: Path, output: Path) -> list[str]:
     if _parse(Path(baseline['stdout']['path']).read_text()) != EXPECTED:
         raise RuntimeError('baseline disagrees with hand-derived expectations')
     rows = []
-    for name in IDS:
+    for name in (*MUTANTS, PREMISE_ID):
         edits, witness, target, changed = _spec(name)
         case = out / name
         case.mkdir()
@@ -302,21 +340,36 @@ def run(root: Path, output: Path) -> list[str]:
                 retained.write_text(text)
                 module = (overlay / path).with_suffix('.olean')
                 module.parent.mkdir(parents=True, exist_ok=True)
-                commands.append(_command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(module), str(source)], case, 'compile-' + Path(path).stem))
-                saved_module = case / (Path(path).stem + '.olean')
-                shutil.copyfile(module, saved_module)
-                retained.append(identity(saved_module))
-            commands.append(_command(sandbox, menv, [lean, '--run', str(lean_dir / WITNESS)], case, 'execute'))
-            actual = _parse(Path(commands[-1]['stdout']['path']).read_text())
-            if set(actual) != set(EXPECTED) or actual[target] != changed or actual[target] == EXPECTED[target]:
-                raise RuntimeError(f'{name}: wrong behavioral result: {actual}')
-            rows.append({'id': name, 'target': target, 'changed': changed, 'actual': actual,
-                         'paths': ordered, 'originals': originals, 'retained': retained, 'commands': commands})
+                label = _label(path)
+                selected = _snapshots(lean_dir, overlay, paths[:len(modules)], case, label)
+                command = _command(sandbox, menv, [lean, f'--root={sandbox}', '-o', str(module), str(source)],
+                                   case, label)
+                command['selected'] = selected
+                commands.append(command)
+                group = _group(source, module, case / 'rebuilt' / path.with_suffix(''))
+                modules.append({'path': path.as_posix(), 'original': identity(original),
+                                'source': identity(retained), 'artifacts': group})
+            selected = _snapshots(lean_dir, overlay, paths, case, 'consumer')
+            command = _command(sandbox, menv, [lean, *([] if guard else ['--run']), str(lean_dir / witness)],
+                               case, 'consumer', expected_exit=1 if guard else 0)
+            command['selected'] = selected
+            commands.append(command)
+            if guard:
+                if not _diagnosis(name, command):
+                    raise RuntimeError(f'{name}: intended proof guard was not diagnosed')
+                actual = None
+            else:
+                actual = _parse(Path(command['stdout']['path']).read_text())
+                if set(actual) != set(EXPECTED) or actual[target] != changed or actual[target] == EXPECTED[target]:
+                    raise RuntimeError(f'{name}: wrong behavioral result: {actual}')
+        rows.append({'id': name, 'target': target, 'changed': changed, 'actual': actual,
+                     'witness': identity(lean_dir / witness), 'modules': modules,
+                     'baselineSelected': baseline_selected, 'commands': commands})
     programs = load(output / 'dependencies.json')['programs']
-    run_callers(root, out / 'callers', output, [Path(programs[k]['path']) for k in witness.PROVIDERS])
-    premise = _premise_control(lean_dir, out, lean, env)
-    report = {'schema': 3, 'compiler': identity(Path(lean)), 'witness': identity(lean_dir / WITNESS), 'baseline': baseline,
-              'expected': EXPECTED, 'cases': rows, 'callers': identity(out / 'callers/report.json'), 'premise': premise}
+    run_callers(root, out / 'callers', output, [Path(programs[k]['path']) for k in caller_witness.PROVIDERS])
+    report = {'schema': 4, 'callers': identity(out / 'callers/report.json'),
+              'compiler': identity(Path(lean)), 'witness': identity(lean_dir / WITNESS),
+              'baseline': baseline, 'expected': EXPECTED, 'cases': rows}
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     check(output)
     return list(IDS)
@@ -343,7 +396,7 @@ def _check_selected(entries, paths, case, label, modules, lean_dir, verify, *, o
 def check(output: Path, resolve=lambda path: Path(path), *, compiler=None) -> list[str]:
     out = Path(output) / 'mutations'
     report = json.loads((out / 'report.json').read_text())
-    if report['schema'] != 3 or report['expected'] != EXPECTED or [r['id'] for r in report['cases']] != list(MUTANTS):
+    if report['schema'] != 4 or report['expected'] != EXPECTED or [r['id'] for r in report['cases']] != [*MUTANTS, PREMISE_ID]:
         raise ValueError('mutation inventory or fixed expectations changed')
 
     def verify(record, at=None):
@@ -351,14 +404,26 @@ def check(output: Path, resolve=lambda path: Path(path), *, compiler=None) -> li
         current = identity(path)
         if current['sha256'] != record['sha256'] or current['bytes'] != record['bytes']:
             raise ValueError(f'mutation evidence changed: {path}')
-    verify(report['compiler'])
-    verify(report['witness'])
-    for command in ([report['baseline']] + [c for row in report['cases'] for c in row['commands']]
-                    + report['premise']['commands'][:2]):
-        if command['exit'] != 0:
-            raise ValueError('unsuccessful mutation command')
-        verify(command['stdout']); verify(command['stderr'])
-    if _parse(Path(resolve(report['baseline']['stdout']['path'])).read_text()) != EXPECTED:
+        if at is not None and path != at:
+            raise ValueError('substituted mutation evidence role')
+        return path
+
+    if compiler is not None and report['compiler'] != compiler:
+        raise ValueError('mutation compiler identity changed')
+    compiler = report['compiler']
+    verify(compiler)
+    witness = verify(report['witness'])
+    lean_dir = witness.parent.parent
+    if not report['witness']['path'].endswith('/lean/' + WITNESS):
+        raise ValueError('wrong baseline witness role')
+    baseline = report['baseline']
+    for stream in ('stdout', 'stderr'):
+        verify(baseline[stream], out / ('baseline.' + stream))
+    original_lean = str(Path(report['witness']['path']).parent.parent)
+    cache = str(Path(original_lean) / '.lake/build/lib/lean')
+    if (baseline['argv'] != [compiler['path'], '--run', report['witness']['path']]
+            or baseline['cwd'] != original_lean or baseline['leanPath'] != cache
+            or baseline['exit'] != 0 or _parse(Path(resolve(baseline['stdout']['path'])).read_text()) != EXPECTED):
         raise ValueError('baseline result changed')
 
     for row in report['cases']:
@@ -385,24 +450,56 @@ def check(output: Path, resolve=lambda path: Path(path), *, compiler=None) -> li
                     text = apply_edit(text, edit)
             if verify(module['source'], case / 'source' / path).read_text() != text:
                 raise ValueError('retained mutant does not implement specified edit')
-        if set(row['actual']) != set(EXPECTED):
-            raise ValueError('mutant witness inventory changed')
+            required = module_files(Path('x.olean')) if read_header(text).is_module else {'.olean': None}
+            group = module['artifacts']
+            if not isinstance(group, dict) or set(group) != set(required):
+                raise ValueError('missing rebuilt module artifact roles')
+            for suffix, record in group.items():
+                verify(record, Path(str(case / 'rebuilt' / path.with_suffix('')) + suffix))
+            if any(edit.path == path.as_posix() for edit in edits):
+                baseline_group = row['baselineSelected'][index]['artifacts']
+                if not any((baseline_group[s]['sha256'], baseline_group[s]['bytes']) !=
+                           (group[s]['sha256'], group[s]['bytes']) for s in group):
+                    raise ValueError('stale original module group')
+            _check_selected(commands[index + 1].get('selected'), paths[:index], case, _label(path), modules, lean_dir, verify)
+        _check_selected(commands[-1].get('selected'), paths, case, 'consumer', modules, lean_dir, verify)
+        sandbox = commands[1]['cwd']
+        if not Path(sandbox).is_absolute() or sandbox == original_lean:
+            raise ValueError('invalid mutation sandbox')
+        for index, command in enumerate(commands):
+            label = 'baseline' if index == 0 else ('consumer' if index == len(commands) - 1 else _label(paths[index - 1]))
+            expected_exit = 1 if target is None and index == len(commands) - 1 else 0
+            if index == 0:
+                argv = [compiler['path'], *([] if target is None else ['--run']), row['witness']['path']]
+            elif index == len(commands) - 1:
+                argv = [compiler['path'], *([] if target is None else ['--run']), row['witness']['path']]
+            else:
+                path = paths[index - 1]
+                argv = [compiler['path'], '--root=' + sandbox, '-o',
+                        str((Path(sandbox) / 'lib' / path).with_suffix('.olean')), str(Path(sandbox) / path)]
+            if (command['exit'] != expected_exit or command['argv'] != argv
+                    or command['cwd'] != (original_lean if index == 0 else sandbox)
+                    or command['leanPath'] != (cache if index == 0 else str(Path(sandbox) / 'lib'))):
+                raise ValueError('wrong mutation command or isolation')
+            for stream in ('stdout', 'stderr'):
+                verify(command[stream], case / (label + '.' + stream))
+        if target is not None and _parse(verify(commands[0]['stdout']).read_text()) != EXPECTED:
+            raise ValueError('case baseline result changed')
+        if target is None:
+            diagnosis = ''.join(verify(commands[-1][key]).read_text() for key in ('stdout', 'stderr'))
+            valid = 'error:' in diagnosis and 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' in diagnosis
+            if not valid:
+                raise ValueError('targeted proof diagnosis missing')
+        else:
+            actual = _parse(verify(commands[-1]['stdout']).read_text())
+            if (actual != row['actual'] or set(actual) != set(EXPECTED) or actual[target] != changed
+                    or actual[target] == EXPECTED[target]):
+                raise ValueError('incorrect mutant result')
     verify(report['callers'])
     require(Path(resolve(report['callers']['path'])) == out / 'callers/report.json', 'wrong caller report')
     deps = load(output / 'dependencies.json')
     source = Path(resolve(deps['files'][0]['path'])).parents[1]
     check_callers(out / 'callers', source, output, deps['sourceSha256'])
-    premise = report['premise']
-    if premise['id'] != PREMISE_ID or len(premise['commands']) != 3 or premise['commands'][2]['exit'] != 1:
-        raise ValueError('whole-Script premise control missing')
-    for record in (premise['original'], premise['guard'], premise['source'], premise['module'],
-                   premise['commands'][2]['stdout'], premise['commands'][2]['stderr']):
-        verify(record)
-    if Path(resolve(premise['source']['path'])).read_text() != apply_edit(Path(resolve(premise['original']['path'])).read_text(), PREMISE_EDIT):
-        raise ValueError('premise mutant differs from specified edit')
-    diagnosis = ''.join(Path(resolve(premise['commands'][2][key]['path'])).read_text() for key in ('stdout', 'stderr'))
-    if 'error:' not in diagnosis or 'depends on Zcash.Validation.Historical.Sigops.ValidScriptReplies' not in diagnosis:
-        raise ValueError('whole-Script premise was not diagnosed')
     return list(IDS)
 
 
@@ -411,11 +508,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Supplement a retained Script run with fresh caller controls.')
     parser.add_argument('history_output', type=Path, help='original script-vm gate directory')
     parser.add_argument('destination', type=Path)
-    for provider in witness.PROVIDERS:
+    for provider in caller_witness.PROVIDERS:
         parser.add_argument('--' + provider, type=Path, required=True, help='live, independently selected binary')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     output = args.history_output.resolve(strict=True)
     out = args.destination.resolve()
-    run_callers(root, out, output, [getattr(args, name) for name in witness.PROVIDERS])
+    run_callers(root, out, output, [getattr(args, name) for name in caller_witness.PROVIDERS])
     print(json.dumps(check_callers(out, root, output, source_closure(root))))

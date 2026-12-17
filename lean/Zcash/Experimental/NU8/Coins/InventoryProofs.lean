@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Coins.InventoryExec
+module
+
+public import Zcash.Experimental.NU8.Coins.InventoryExec
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Network.Historical

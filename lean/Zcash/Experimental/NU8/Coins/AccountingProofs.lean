@@ -1,4 +1,8 @@
-import Zcash.Experimental.NU8.Coins.CompositionProofs
+module
+
+public import Zcash.Experimental.NU8.Coins.CompositionProofs
+
+@[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Network.Historical Zcash.Accounting.PoolEffects Zcash.Validation.Historical

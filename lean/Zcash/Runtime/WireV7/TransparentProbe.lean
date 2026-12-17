@@ -1,6 +1,11 @@
+module
+
 import Zcash.Runtime.WireV7.Transport
 import Zcash.Transaction.V7.Transparent.Assembly
 import Zcash.Transaction.V7.Transparent.Sites
+meta import Zcash.Runtime.WireV7.Transport
+meta import Zcash.Transaction.V7.Transparent.Assembly
+meta import Zcash.Transaction.V7.Transparent.Sites
 
 namespace Zcash.Runtime.WireV7.TransparentProbe
 open Lean Transport Zcash.Encoding.Fields Zcash.Transaction.V7 Zcash.Transaction.V7.Transparent
@@ -110,4 +115,4 @@ private def evaluate (j : Json) : Except String Json := do
 def run : IO Unit := runBatch evaluate
 end Zcash.Runtime.WireV7.TransparentProbe
 
-def main : IO Unit := Zcash.Runtime.WireV7.TransparentProbe.run
+public def main : IO Unit := Zcash.Runtime.WireV7.TransparentProbe.run
