@@ -1060,7 +1060,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) : IO Unit := do
   let concrete := mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
-  let script := mode == "--script-history" || concrete
+  let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let tree := mode == "--sapling-tree-history" || concrete || paired
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree
@@ -1074,18 +1074,25 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let mut state := initial
   writeSessionResponse output (Json.mkObj <| selection ++ [
     ("initialization", reply), ("installed", observe state), ("modern", Protocol.modernSnapshot state)])
-  for ordinal in [:1024] do
+  let mut job := 0
+  for _ in [:1024] do
     let some line ← ioResult (← reader.readFrame) | return ()
     let frame ← ioResult (Json.parse line)
     let object ← ioResult (frame.getObj?)
-    let challenge := if mode == "--script-history" || (concrete && paired) then
+    -- Read only the published state. This consumes a frame, not a validation job.
+    if concrete && !paired && object.size == 1 &&
+        (frame.getObjValAs? String "command").toOption == some "snapshot" then
+      writeSessionResponse output (← fullState state)
+      continue
+    job := job + 1
+    let challenge := if script then
         (frame.getObjValAs? String "challenge").toOption else none
     unless object.size == (if challenge.isSome then 4 else 3) do
       throw (IO.userError "invalid raw history frame fields")
     let request ← ioResult (frame.getObjVal? "request")
     let source ← ioResult ((decode request).mapError fun (_, code) => code)
     let received ← ioResult (frame.getObjValAs? Nat "receivedAt")
-    unless source.job == ordinal + 1 && source.parentRoot.isNone && received < 2 ^ 64 &&
+    unless source.job == job && source.parentRoot.isNone && received < 2 ^ 64 &&
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")

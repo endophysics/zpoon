@@ -532,10 +532,16 @@ lean/.lake/build/bin/mixed_block_commitments_probe target/release/sha256-batch \
 ```
 
 The second positional argument is retained for CLI compatibility; no
-covered operation may call it in this mode. `--blake-audit HEIGHTS` accepts
-comma-separated candidate heights for paired qualification only: it adds
-full before/after snapshots, per-step timing and, on local success, a
-second pure validation from the original bytes. The paired gate uses
+covered operation may call it in this mode. Ordinary local validation
+captures signing digests before ECDSA and checks replay and exhaustion,
+without the additional pure Script check or verbose Script report.
+An optional `{"command":"snapshot"}` line reads the full published state
+without changing it. It counts toward the 1,024-frame limit, not the job number.
+
+`--blake-audit HEIGHTS` enables per-step timing and Script diagnostics
+throughout the session. At the comma-separated candidate heights it adds
+full before/after snapshots and, on local success, a second pure validation
+from the original bytes. The paired gate uses
 `--script-history` for its native comparison. It requires the Script
 manifest named below and the reviewed BLAKE fast campaign `campaign.json`
 (SHA-256 `a88a1f906dbd6fdd449bd78eeeaf1da20e752f294d7afb03ff6d9535d6e1b8ef`).

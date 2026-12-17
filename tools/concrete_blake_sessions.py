@@ -1,4 +1,4 @@
-"""Original Script fork → two independent checked actors, with one retained parent per lane."""
+"""Original Script fork → audited native/local and ordinary local actors, each retaining its own state."""
 from collections import Counter
 from copy import deepcopy
 from hashlib import blake2b
@@ -324,6 +324,52 @@ def session(output, mode, frames, profile):
             mode + ' external operation selection')
     return dict(accepted=accepted, attempts=len(planned), snapshots=snapshots, targets=selected,
                 workload=dict(totals), wire=dict(counts), originalAndForkNanos=elapsed)
+
+
+def ordinary_steps(output):
+    """Same checked inputs as native; read published state without enabling Script diagnostics."""
+    rows = lines(output / 'native.stdout.log')
+    initial = next(rows)
+    initial.update(blakeMode='local', auditHeights=[])
+    yield None, initial
+    snapshot = {'command': 'snapshot'}
+    just_read = False
+    for frame, row in zip(lines(output / 'native.input.jsonl'), rows, strict=True):
+        before, after = row.pop('fullBefore', None), row.pop('fullInstalled', None)
+        if before is not None and not just_read:
+            yield snapshot, before
+        for key in ('stepNanos', 'scriptCheck', 'scriptTrace', 'ordinal', 'detail'):
+            row.pop(key, None)
+        row.update(blakeMode='local', auditHeights=[])
+        yield frame, row
+        just_read = after is not None
+        if just_read:
+            yield snapshot, after
+
+
+def ordinary(output):
+    inputs = lines(output / 'ordinary.input.jsonl')
+    rows = lines(output / 'ordinary.stdout.log')
+    attempts = accepted = snapshots = 0
+    for (frame, expected), row in zip(ordinary_steps(output), rows, strict=True):
+        if frame is not None:
+            equal(next(inputs, None), frame, 'ordinary exact input')
+            if 'request' in frame:
+                attempts += 1
+                accepted += row['status'] == 'ok'
+            else:
+                snapshots += 1
+        equal(row, expected, f'ordinary publication after job {attempts}')
+    require(next(inputs, None) is None and snapshots > 0 and accepted == 478, 'incomplete ordinary session')
+    # Non-BLAKE Script operations, including the actual ECDSA messages and
+    # responses, must be the entire ordinary wire in precisely the same order.
+    expected_wire = (r for r in lines(output / 'native.wire.jsonl')
+                     if r['channel'] == 'script' and r['requests'][0]['kind'] == 'event')
+    events = 0
+    for call, expected in zip(lines(output / 'ordinary.wire.jsonl'), expected_wire, strict=True):
+        equal(call, expected, 'ordinary Script wire')
+        events += 1
+    return dict(attempts=attempts, accepted=accepted, fullSnapshots=snapshots, scriptEvents=events)
 
 
 def compare(sessions):

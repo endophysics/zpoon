@@ -50,7 +50,7 @@ GROUPS = {
                                 'sapling-v5', 'sapling-v6', 'header-parent-next', 'nonempty-reset'),
     'concrete-blake-script': ('v5-ecdsa', 'v6-ecdsa', *sessions.FORK),
     'concrete-blake-refusal': (*sessions.LIMITS, 'nu8-at', 'nu8-after', sessions.POISON, 'replacement-and-successor'),
-    'concrete-blake-selection': ('default-native', 'trapped-local', 'fallback-batch', 'fallback-parent',
+    'concrete-blake-selection': ('default-native', 'trapped-local', 'ordinary-local', 'fallback-batch', 'fallback-parent',
                                  'fallback-next', 'fallback-script', *sessions.REPLAYS),
     'concrete-blake-evidence': ('omitted-proof', 'omitted-history', 'omitted-script', 'relabelled-local',
                                 'foreign-state', 'missing-replay', 'substituted-ecdsa', 'wrong-sapling',
@@ -175,13 +175,15 @@ def _launches(deps, original):
     yield 'default', [paths['mixed_probe'], paths['sha_backend'], monitor], original / 'default.input.jsonl', dict(
         ZPOON_MONITOR_WIRE=str(original / 'default.wire.jsonl'), ZPOON_MONITOR_NATIVE=paths['note_tree_backend'],
         ZPOON_MONITOR_BLAKE=paths['blake_backend']), 0, 60
-    for label, flag in sessions.MODES.items():
+    for label, flag in (*sessions.MODES.items(), ('ordinary', sessions.MODES['local'])):
         env = dict(ZPOON_MONITOR_WIRE=str(original / f'{label}.wire.jsonl'),
                    ZPOON_MONITOR_NATIVE=paths['note_tree_backend'])
         if label == 'native':
             env['ZPOON_MONITOR_BLAKE'] = paths['blake_backend']
         command = [paths['mixed_probe'], paths['sha_backend'], monitor, flag, str(original / 'initialize.jsonl'),
-                   '--note-tree', monitor, '--blake-audit', ','.join(map(str, sessions.HEIGHTS))]
+                   '--note-tree', monitor]
+        if label != 'ordinary':
+            command.extend(['--blake-audit', ','.join(map(str, sessions.HEIGHTS))])
         yield label, command, original / f'{label}.input.jsonl', env, 0, 1800
     for channel, args in TRAPS.items():
         label = 'trap-' + channel
@@ -278,7 +280,7 @@ def _observe(output, root, frames):
     _default(output, frames)
     results = {mode: sessions.session(output, mode, frames, root / PROFILE) for mode in sessions.MODES}
     sessions.compare(results)
-    return dict(results=results, controls=_controls(output, results))
+    return dict(results=results, ordinary=sessions.ordinary(output), controls=_controls(output, results))
 
 
 def check_evidence(output, cases, families, *, resolve=None):
@@ -344,9 +346,11 @@ def run(root, output, args):
     _save(output / 'default.input.jsonl', frames[424]['request'])
     commands = []
     for label, argv, stdin, extra, status, timeout in _launches(deps, output):
-        if label in sessions.MODES:
+        if label in sessions.MODES or label == 'ordinary':
+            requests = ((frame for frame, _ in sessions.ordinary_steps(output) if frame is not None)
+                        if label == 'ordinary' else sessions.attempts(frames, label))
             with stdin.open('x') as out:
-                for frame in sessions.attempts(frames, label):
+                for frame in requests:
                     out.write(json.dumps(frame, separators=(',', ':')) + '\n')
         if label == 'trap-batch':
             for name, requests in _traps(output).items():

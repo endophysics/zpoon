@@ -1126,6 +1126,11 @@ providers. `hashlib` is a reference for these observations, not a proof of
 independence from every linked library. Pure replay reuses observed SHA and
 tree interpretations, never a BLAKE table. Full snapshots include the
 stored NSM value and dormant pools as well as the paged maps.
+A third actor runs ordinary local validation without `--blake-audit`.
+It receives the native lane's original jobs, interleaved with read-only
+snapshot requests. The reader compares the complete selected parents and
+publications, every job outcome and the non-BLAKE Script wire. This lane
+does not run the extra pure Script check or emit Script diagnostics.
 
 The interposer counts the one-shot BLAKE path, observes both MMR phases
 and records actual Script requests and results. Its local lane refuses
@@ -1133,9 +1138,12 @@ external BLAKE requests but forwards hash opcodes, ECDSA and tree work.
 Captured native requests challenge those traps separately. Replay faults
 exercise the real checked consumer before publication, not just a JSON
 comparison. The separate NU8 probe uses a supplied boundary state and
-counted refusing exchanges. Timings include tracing, process and interposer
-costs, not pure revalidation or snapshot emission; they are not a throughput
-comparison. The semantic and axiom checks cover the elaborated Lean
+counted refusing exchanges. Audited `stepNanos` includes mandatory replay,
+the additional pure Script check, trace construction, process and interposer
+costs. Whole-block `concreteExact` replay and snapshot emission are outside
+that interval. Workload counts describe semantic request schedules, not
+physical hash evaluations. These timings are not a throughput comparison.
+The semantic and axiom checks cover the elaborated Lean
 definitions, not the compiler, platform or extraction. Earlier vector and
 counter evidence is reused only for matching primitive identities and is
 not counted as a new route witness.
