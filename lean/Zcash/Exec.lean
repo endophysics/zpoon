@@ -88,6 +88,7 @@ import Zcash.Validation.Historical.IronwoodRecoveryExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 import Zcash.Validation.Historical.MixedBlockValidationExec
+import Zcash.Validation.Historical.ConcreteBlakeExec
 import Zcash.Validation.Historical.SupportedIdentityExec
 import Zcash.Validation.Historical.V3SignatureDigestExec
 import Zcash.Validation.Historical.V4SignatureDigestExec

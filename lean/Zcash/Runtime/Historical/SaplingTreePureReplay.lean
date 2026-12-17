@@ -1,4 +1,5 @@
 import Zcash.Validation.Historical.MixedBlockValidationExec
+import Zcash.Validation.Historical.ConcreteBlakeExec
 import Zcash.Validation.Historical.SaplingTreeStagedSpec
 
 /-! Qualification-only replay of the actual pure finisher. The tables contain
@@ -81,6 +82,20 @@ def interpretation (recorder : Recorder) : IO (Except String Zcash.Pools.Sapling
   let some (_, fallback) := table.head? | return .error "missing Pedersen observations"
   unless consistent table fallback do return .error "conflicting Pedersen replies"
   return .ok fun domain message => lookup table (domain, message) fallback
+
+/-- Replay the original cursor, *including* preparation. Only SHA, Sinsemilla
+and Pedersen are observed interpretations; BLAKE is computed again. -/
+def concreteExact (recorder : Recorder) (sha : Zcash.Primitives.Sha256.Interpretation)
+    (before : State) (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) := do
+  let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded Pedersen response"
+  let note ← recorder.note.get
+  unless consistent note none do return .error "conflicting Sinsemilla replies"
+  let sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla := fun domain message =>
+    lookup note (domain, message) none
+  match ConcreteBlake.validateExact sha sinsemilla pedersen before cursor receivedAt (fun _ => receipts) with
+  | .error _ => return .error "pure original-byte validation refused"
+  | .ok accepted => return .ok accepted
 
 /-- Evaluate the real pure finisher on the staged preparation and native
 receipts. Every recorded primitive response is checked against the selected

@@ -31,8 +31,8 @@ DOC = ROOT / "docs/consensus-coverage.md"
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
 
 
-def selected_modules() -> tuple[list[str], list[str]]:
-    package = ROOT / "lean"
+def selected_modules(root: Path = ROOT) -> tuple[list[str], list[str]]:
+    package = root / "lean"
     modules = ["Zcash"]
     applications = []
     config = tomllib.loads((package / "lakefile.toml").read_text())

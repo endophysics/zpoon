@@ -2,6 +2,7 @@ import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.SignatureDigest.Blake2b
 import Zcash.Pools.Transparent.Script.VM.Types
+import Zcash.Validation.Historical.ConcreteBlakeExec
 
 namespace Zcash.Runtime.Historical.ScriptBackend
 
@@ -177,16 +178,27 @@ private def resultBytes (value : Json) (width : Nat) : IO ByteArray := do
   | .ok bytes => return bytes
   | .error _ => failure "protocol" "digest encoding"
 
+private def checkBlake (batch : List Batch.Request) : IO Unit := do
+  if batch.length > maxBatch then failure "resource" "batch limit"
+  if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
+  if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
+      r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (· != 6)) then
+    failure "resource" "BLAKE coordinate limit"
+  if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
+    failure "resource" "BLAKE frame limit"
+
+/-- Local requests retain the same provider and wire resource limits. -/
+def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) := do
+  checkBlake batch
+  unless batch.isEmpty do
+    let line := (Json.arr (batch.map blakeJson).toArray).compress ++ "\n"
+    if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+  return Zcash.Validation.Historical.ConcreteBlake.exchange batch
+
 /-- Ordered typed BLAKE2b requests are sent in one worker frame. -/
 def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
   try
-    if batch.length > maxBatch then failure "resource" "batch limit"
-    if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
-    if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
-        r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (· != 6)) then
-      failure "resource" "BLAKE coordinate limit"
-    if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
-      failure "resource" "BLAKE frame limit"
+    checkBlake batch
     let rows ← exchange backend (batch.map blakeJson).toArray
     let mut replies := []
     for (request, result) in batch.zip rows.toList do

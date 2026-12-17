@@ -492,6 +492,86 @@ compression; the qualification command names that provider through
 `--note-tree-backend`. A structural or prepare-only invocation does not
 perform note-tree installation.
 
+### Local personalized BLAKE2b-256 in the checked actor
+
+`mixed_block_commitments_probe` keeps the native provider by default. The
+opt-in `--concrete-blake-history` session starts at checked initialization,
+not at a supplied projection. It uses the same original cursor, retained
+parent, receipt jobs, `prepareExactM`, `finishM` and `publishState` as native
+history. Selection is fixed before the first frame; neither a frame nor a
+provider failure can change it.
+
+| Checked call | Local selection | What still checks or supplies it |
+| --- | --- | --- |
+| V5/V6 identity and authorization, authorization parents, combined header | `ConcreteBlake.exchange` at the mixed actor's batch boundary | Original-byte schedules, message and frame limits, ordered full echo and width |
+| Sapling authorization input | Same batch boundary, separate signing trace | Checked message and mandatory receipt comparison; not a proof of signatures or proofs |
+| Dynamic Script trial | `ScriptTrace.capture` selects local batches **before** asking for ECDSA | Retain and compare the selected replies during checked replay; check exact consumption, including false trials |
+| Parent and next ZIP 221 rounds | `ConcreteBlake.historyExchange` at the singleton boundary | Same phased plans, request bounds, response checks and round traces |
+
+`ConcreteBlake.validateExact` fixes the pure hash too. The byte model, not
+another provider's output, interprets these calls. Total function equality
+does not remove operational limits or make the RFC counter bound vacuous.
+The comparison lane can run a second, native actor for evidence; it never
+supplies a missing local answer.
+
+Pre-V5 SHA identities, SHA Merkle construction, Script hash opcodes and
+ECDSA, foreign projection, proof and signature verification, Ironwood
+recovery (including its internal hashes), Sinsemilla and Pedersen keep their
+own boundaries. Native observers may hash internally. The local selection
+does not authenticate ancestry, initial roots, deployment or profiles,
+change `discrepancy:script-prohibited-message`, or enable NU8.
+
+For ordinary use build the mixed actor and providers as above.
+Use the same initialization and ordered
+`request`/`receivedAt`/`finalize` JSON lines as `--checked-history`:
+
+```sh
+lean/.lake/build/bin/mixed_block_commitments_probe target/release/sha256-batch \
+  target/release/blake2b256-batch --concrete-blake-history "$INITIALIZE" \
+  --note-tree crates/offline-native/target/release/historical-canopy-reference < "$FRAMES"
+```
+
+The second positional argument is retained for CLI compatibility; no
+covered operation may call it in this mode. Ordinary local validation
+captures signing digests before ECDSA and checks replay and exhaustion,
+without the additional pure Script check or verbose Script report.
+An optional `{"command":"snapshot"}` line reads the full published state
+without changing it. It counts toward the 1,024-frame limit, not the job number.
+
+`--blake-audit HEIGHTS` enables per-step timing and Script diagnostics
+throughout the session. At the comma-separated candidate heights it adds
+full before/after snapshots and, on local success, a second pure validation
+from the original bytes. The paired gate uses
+`--script-history` for its native comparison. It requires the Script
+manifest named below. Choose exactly one primitive prerequisite:
+`--fresh-algorithm` runs the baseline and all three offset/counter mutants
+from the current source, or `--algorithm-evidence "$ALGORITHM_CAMPAIGN"`
+requires the original reviewed BLAKE fast campaign `campaign.json`
+(SHA-256 `a88a1f906dbd6fdd449bd78eeeaf1da20e752f294d7afb03ff6d9535d6e1b8ef`).
+Fresh execution retains the edited sources, binaries, raw observations,
+proof logs and scoped exports for detached comparison. It does not replace
+or relabel the historical campaign.
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/blake" concrete-blake \
+  --sha-backend target/release/sha256-batch --blake-backend target/release/blake2b256-batch \
+  --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
+  --script-capsule "$ISSUED_SCRIPT_ROOT" --fresh-algorithm
+python3 -B tools/script_vm_capsule.py --gate concrete-blake export "$RUN/blake" "$ARCHIVE"
+python3 -B tools/script_vm_capsule.py --gate concrete-blake unpack "$ARCHIVE" "$ISSUED" \
+  --manifest-sha256 "$DIGEST"
+python3 -B tools/script_vm_capsule.py --gate concrete-blake verify --issued-root "$ISSUED" \
+  --manifest-sha256 "$DIGEST" --vendor vendor/zebra
+```
+
+Use a new run directory outside the source inventory. The gate builds both
+Lean executables and their audit imports itself, with no supplied mixed or
+NU8 probe and no reuse of `lean/.lake`. Supply the native providers separately.
+Export outside the checkout; pin the emitted v2 manifest digest as `DIGEST`
+before unpacking. The verifier needs separately installed matching Python
+tools and the matching external Zebra tree, not the original build directory.
+
+
 ### Sapling batch boundary
 
 `historical-canopy-reference` compares the original Sapling interval with
@@ -543,6 +623,34 @@ histories. Its Python expectations share original bytes and the existing
 digest reference, not the SDK field, point or key constructors. The
 `historical-nu5-fixture --sapling-context PROFILE CORPUS NEW_DIR` factory
 is test-only and requires the pinned configured NU6.3 prefix.
+
+### Sapling state from accepted history
+
+Use a fresh output directory and the issued Script root pinned below.
+The native providers are the locked SHA and note-tree binaries built
+[for the Sapling tree component](#sapling-note-tree-component). The gate
+builds the mixed actor and proof imports in an isolated Lake project,
+compares the semantic export to the selected contract, and checks the
+downstream example. No previously built Lean actor is accepted.
+`--sapling-inventory` on the audited local BLAKE actor emits both the keys
+and values of the actual Sapling tables. It does not import any new state.
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/provenance" sapling-state-provenance \
+  --sha-backend target/release/sha256-batch \
+  --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
+  --script-capsule "$ISSUED_SCRIPT_ROOT"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance export "$RUN/provenance" "$ARCHIVE"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance unpack "$ARCHIVE" "$ISSUED" \
+  --manifest-sha256 "$DIGEST"
+python3 -B tools/script_vm_capsule.py --gate sapling-state-provenance verify --issued-root "$ISSUED" \
+  --manifest-sha256 "$DIGEST" --vendor "$PWD/vendor/zebra"
+```
+
+Keep the archive outside the checkout; `DIGEST` is the separately retained
+manifest SHA-256 printed by export. Verification uses a trusted matching
+reader and the checked external vendor tree, never the archived binaries.
+See [claim and execution scope](qualification.md#sapling-state-from-accepted-history).
 
 ### Sapling note-tree component
 

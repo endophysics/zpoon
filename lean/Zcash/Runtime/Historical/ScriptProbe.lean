@@ -84,14 +84,17 @@ def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTra
     | .error _ => return .null
   let pedersen ← IO.ofExcept (← SaplingTreePureReplay.interpretation recorder)
   let direct := ScriptExecution.check Zcash.Primitives.Blake2b256.hash scope.commitments.projection scope.prepared checked
-  let pureFinish ← match result with
-    | .error _ => do
+  let pureFinish ← match result, ← run.replayMismatch with
+    -- An altered signing batch stops staged replay before the modern tree
+    -- exchanges. It is not a VM refusal of the captured Script events.
+    | .error _, true => pure Json.null
+    | .error _, false => do
       -- Sapling precedes Script; only the modern trees and MMR are still unreached.
       unless notes.isEmpty do throw (IO.userError "note work after Script refusal")
       match MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash (fun _ _ => none) pedersen scope checked with
       | .error (.scriptExecution error) => pure (outcome (.error error))
       | _ => throw (IO.userError "pure finish missed Script refusal")
-    | .ok staged => do
+    | .ok staged, _ => do
       let .ok planned := MixedBlockValidation.planNotes scope checked
         | throw (IO.userError "missing checked note plan")
       let some interpretation := replayNotes (NoteTreeValidation.plan planned.inputs planned.native) notes

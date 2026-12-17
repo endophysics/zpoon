@@ -130,6 +130,10 @@ MANDATORY_CASES = {
         "test_changed_shared_dependency_or_contract", "test_inconsistent_tool_selections",
         "test_local_proof_omission", "test_local_proof_binding",
     },
+    "sapling_provenance_evidence_controls.py": {
+        "test_original_observations", "test_compact_correspondence", "test_page_protocol", "test_empty_and_carry",
+        "test_failed_publication", "test_retry_and_successor", "test_installed_inventory", "test_parent_balance",
+    },
     "sapling_tree_evidence_controls.py": {
         "test_unmodified_detached_inputs", "test_refusal_retries", "test_late_root_prefixes",
         "test_retry_after_preflight_does_not_skip_a_job", "test_wire_retry_job",
@@ -580,7 +584,8 @@ def parse_unittest_count(transcript: str, label: str) -> tuple[int, int]:
 
 def run_process(root: Path, output: Path, label: str, argv: list[str], cases: list[dict[str, Any]], *,
                 timeout: float | None = None, check: bool = True, env: dict[str, str] | None = None,
-                resource_limit: tuple[int, int] | None = None, stdin: Path | None = None) -> tuple[str, str, int]:
+                resource_limit: tuple[int, int] | None = None, stdin: Path | None = None,
+                read_transcript: bool = True) -> tuple[str, str, int]:
     stdout = output / f"{label}.stdout.log"
     stderr = output / f"{label}.stderr.log"
     input_identity = identity(stdin) if stdin is not None else None
@@ -629,7 +634,9 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
                             pass
                         process.wait()
                 status = process.returncode
-    transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
+    transcript = ""
+    if read_transcript:
+        transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
     cases.append({"label": label, "command": argv, "exitCode": status,
                   "stdout": identity(stdout), "stderr": identity(stderr)})
     if input_identity is not None:
@@ -866,6 +873,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     script_vm.arguments(subcommands.add_parser(script_vm.GATE))
     import sapling_tree_qualification as sapling_tree
     sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
+    import sapling_provenance_qualification as provenance
+    provenance.arguments(subcommands.add_parser(provenance.GATE))
+    import concrete_blake_qualification as concrete_blake
+    concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)

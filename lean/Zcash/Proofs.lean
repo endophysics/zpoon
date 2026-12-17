@@ -98,6 +98,7 @@ import Zcash.Validation.Historical.V4SignatureDigestProofs
 import Zcash.Validation.Historical.V5SignatureDigestProofs
 import Zcash.Validation.Historical.V5PreparedEndpointProofs
 import Zcash.Chain.Historical.UtxoMixedProofs
+import Zcash.Validation.Historical.ConcreteBlakeProofs
 import Zcash.Validation.Historical.UtxoSigningProofs
 import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
 import Zcash.Pools.Sprout.Groth16Wire.Proofs
@@ -133,6 +134,7 @@ import Zcash.Validation.Historical.NoteTreeCompleteness
 import Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
 import Zcash.Validation.Historical.SaplingTreeCompleteness
 import Zcash.Chain.Historical.SaplingTreeProofs
+import Zcash.Chain.Historical.SaplingProvenanceProofs
 import Zcash.Chain.Historical.PublicReserve
 import Zcash.Validation.Seeded.Proofs
 

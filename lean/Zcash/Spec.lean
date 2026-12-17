@@ -92,6 +92,7 @@ import Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
 import Zcash.Validation.Historical.SaplingTreeStagedSpec
 import Zcash.Validation.Historical.SaplingTreeValidationSpec
 import Zcash.Chain.Historical.SaplingTreeSpec
+import Zcash.Chain.Historical.SaplingHistorySpec
 import Zcash.Validation.Historical.ShieldedEvents
 import Zcash.Validation.Historical.ShieldedInventory
 import Zcash.Validation.Historical.HistoryChainSpec

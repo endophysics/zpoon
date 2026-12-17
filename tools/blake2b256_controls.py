@@ -1,16 +1,16 @@
 """Pure BLAKE2b-256: compile a fresh consumer before testing correspondence separately."""
 from __future__ import annotations
 
-import json
+import difflib
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tomllib
 
 import integrity
-from historical_mutation import Edit, isolated_lean
-from observations import identity
+from historical_mutation import Edit, apply_edit, isolated_lean, lean_inventory
+from historical_v5_bytes import _strict_equal as equal
+from observations import canonical_hash, identity, sha256
 from offline_config import strict_json
 from qualification import require, run_process
 from zip244_cases import ZEBRA_VECTOR, zebra_vectors
@@ -98,14 +98,33 @@ def observations(name: str, rows: list[dict], status: int, expected: dict[str, s
     return dict(executions=len(rows), actual=actual, mismatches=sorted(failed))
 
 
-def scoped_audit(consumer: Path, lake: str, contract: dict, name: str) -> dict:
+def _commands(lake, name, binary, source):
+    build = [lake, "--no-cache", "--rehash", "build"]
+    module = MODULE + (".Model" if name == "offset-exec" else ".Proofs")
+    return {
+        "toolchain": ([lake, "env", "lean", "--version"], None),
+        "build": ([*build, TARGET], 300),
+        "execute": ([str(binary), str(source)], 30),
+        "proofs": ([*build, MODULE + ".Proofs"], 120),
+        "audit": ([lake, "env", "lean", "--run", "../../lean/Zcash/Meta/IntegrityExport.lean", "--",
+                   "--module", "Blake2b256Smoke", "--module", module,
+                   "--owned-prefix", "Zcash", "--owned-prefix", "Tests", "--owned-prefix", "Blake2b256Smoke"], 120),
+    }
+
+
+def _proof(name, code, log):
+    if name == "offset-exec":
+        require(code == 1 and f"{DIR}/Proofs.lean:" in log and "rfl" in log and "i % 256" in log,
+                "implementation-only fault did not fail byte refinement as intended")
+        return "byte_spec rejected"
+    require(code == 0, f"{name}: correspondence build failed")
+    return "passed"
+
+
+def _audit(path: Path, cmd: list[str], contract: dict, name: str) -> dict:
     """Compare the elaborated primitive slice only. Not a substitute for `zpoon.py check`."""
     proof_failed = name == "offset-exec"
-    module = MODULE + (".Model" if proof_failed else ".Proofs")
-    cmd = [lake, "env", "lean", "--run", "../../lean/Zcash/Meta/IntegrityExport.lean", "--",
-           "--module", "Blake2b256Smoke", "--module", module,
-           "--owned-prefix", "Zcash", "--owned-prefix", "Tests", "--owned-prefix", "Blake2b256Smoke"]
-    export = json.loads(subprocess.check_output(cmd, cwd=consumer))
+    export = strict_json(path.read_bytes(), path)
     require(not export["integrity_violations"], f"{name}: unsafe or admitted declarations")
     declarations = {r["name_text"]: r for r in export["declarations"]}
     reached, pending = set(), ["main"]
@@ -169,32 +188,101 @@ def run(root: Path, output: Path, lake: str, contract: dict, *, mutations: bool)
                 shutil.copyfile(original / file, consumer / file)
             require((consumer / "lean-toolchain").read_text().strip() == pin["toolchain"] ==
                     (lean / "lean-toolchain").read_text().strip(), "unexpected Lean pin")
-            version, _, _ = run_process(consumer, out, "toolchain", [lake, "env", "lean", "--version"], launches)
-            require(pin["source_commit"] in version and pin["release"].lstrip("v") in version, "wrong compiler")
-            row["lean"] = version.strip()
-            build = [lake, "--no-cache", "--rehash", "build"]
-            run_process(consumer, out, "build", [*build, TARGET], launches, timeout=300)
-            binary = consumer / ".lake/build/bin" / TARGET
-            require(not binary.is_symlink(), "expected a freshly linked consumer")
-            row["binary"] = identity(binary, executable=True)
-            _, stdout, status = run_process(consumer, out, "execute", [str(binary), str(source)], launches,
-                                            timeout=30, check=False)
-            require(identity(binary, executable=True) == row["binary"] and identity(source) == tx,
-                    f"{name}: binary or input changed")
-            rows = strict_json(Path(stdout).read_bytes(), stdout)
-            row.update(observations(name, rows, status, frozen))
-            log, _, code = run_process(lean, out, "proofs", [*build, MODULE + ".Proofs"], launches,
-                                       timeout=120, check=False)
-            if name == "offset-exec":
-                require(code != 0 and f"{DIR}/Proofs.lean:" in log and "rfl" in log and "i % 256" in log,
-                        "implementation-only fault did not fail byte refinement as intended")
-                row["proof"] = "byte_spec rejected"
-            else:
-                require(code == 0, f"{name}: correspondence build failed; see {out}")
-                row["proof"] = "passed"
-            row["scopedIntegrity"] = scoped_audit(consumer, lake, contract, name)
+            # Keep the actual edited files and execute the retained binary, not a
+            # pathname that disappears with the isolated Lake project.
+            for change in row["changes"]:
+                path = out / change["path"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(lean.parent / change["path"], path)
+            binary = out / TARGET
+            commands = _commands(lake, name, binary, source)
+            for label, (command, timeout) in commands.items():
+                cwd = lean if label == "proofs" else consumer
+                log, stdout, status = run_process(cwd, out, label, command, launches, timeout=timeout,
+                    check=label not in ("execute", "proofs"), read_transcript=label in ("proofs", "toolchain"))
+                if label == "toolchain":
+                    require(pin["source_commit"] in log and pin["release"].lstrip("v") in log, "wrong compiler")
+                    row["lean"] = log.strip()
+                elif label == "build":
+                    built = consumer / ".lake/build/bin" / TARGET
+                    require(not built.is_symlink(), "expected a freshly linked consumer")
+                    shutil.copy2(built, binary)
+                    row["binary"] = identity(binary, executable=True)
+                elif label == "execute":
+                    require(identity(binary, executable=True) == row["binary"] and identity(source) == tx,
+                            f"{name}: binary or input changed")
+                    row.update(observations(name, strict_json(Path(stdout).read_bytes(), stdout), status, frozen))
+                elif label == "proofs":
+                    row["proof"] = _proof(name, status, log)
+                else:
+                    row["scopedIntegrity"] = _audit(Path(stdout), command, contract, name)
         results.append(row)
     require(identity(root / EXPECTATIONS) == fixture, "host expectations changed during campaign")
     return dict(toolchain=pin["toolchain"], driver=identity(original / target), expectedFixture=fixture,
                 vectors=identity(root / "lean/Tests/Blake2b256Vectors.lean"), zebra=identity(root / ZEBRA_VECTOR),
                 shielded=tx, expected=frozen, baseline=results[0], mutants=results[1:])
+
+
+def check_fresh(root, output, deps, contract, tools, report):
+    """Reconsume the exact compiled primitive experiments in a paired capsule."""
+    origin = Path(deps["output"]) / "primitive"
+    live = Path(deps["root"])
+    frozen = load_expected(root / EXPECTATIONS)
+    original = lean_inventory(root / "lean")
+
+    def bound(path, original_path):
+        return identity(path) | {"path": str(original_path)}
+
+    source = output / "zip244-0.bin"
+    equal(source.read_bytes(), zebra_vectors(output)[0]["tx"], "original Zebra transaction")
+    equal(report["shielded"], bound(source, origin / source.name), "primitive tx")
+    for role, name in (("driver", "examples/downstream/Blake2b256Smoke.lean"), ("expectedFixture", EXPECTATIONS),
+                       ("vectors", "lean/Tests/Blake2b256Vectors.lean")):
+        equal(report[role], bound(root / name, live / name), "primitive " + role)
+    equal(report["zebra"], bound(output / ZEBRA_VECTOR, live / ZEBRA_VECTOR), "primitive vector source")
+    equal(report["expected"], frozen, "primitive expectations")
+    equal(report["toolchain"], (root / "lean/lean-toolchain").read_text().strip(), "primitive toolchain")
+    for name, row in zip(["baseline", *MUTANTS], [report["baseline"], *report["mutants"]], strict=True):
+        out = output / name
+        equal(row["id"], name, "primitive case")
+        changed = original.copy()
+        patch = []
+        changes = []
+        for edit in MUTANTS.get(name, ()):
+            filename = "lean/" + edit.path
+            before = (root / filename).read_text()
+            after = apply_edit(before, edit)
+            equal((out / filename).read_bytes(), after.encode(), name + " mutant source")
+            changed[edit.path] = sha256(out / filename)
+            changes.append(dict(path=filename, before=original[edit.path], after=changed[edit.path]))
+            patch.extend(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                              "a/" + filename, "b/" + filename))
+        equal((out / "mutation.diff").read_text(), "".join(patch), name + " patch")
+        equal(row["patch"], bound(out / "mutation.diff", origin / name / "mutation.diff"), name + " patch identity")
+        equal(row["changes"], sorted(changes, key=lambda x: x["path"]), name + " mutation sites")
+        equal(row["baselineLeanSha256"], canonical_hash(original), name + " baseline")
+        equal(row["mutantLeanSha256"], canonical_hash(changed), name + " candidate")
+        equal(row["binary"], bound(out / TARGET, origin / name / TARGET), name + " compiled consumer")
+        commands = _commands(tools["lake"]["path"], name, origin / name / TARGET, origin / source.name)
+        for (label, (argv, timeout)), launch in zip(commands.items(), row["launches"], strict=True):
+            status = int(label == "execute" and name != "baseline" or label == "proofs" and name == "offset-exec")
+            expected = dict(label=label, command=argv, exitCode=status)
+            if timeout is not None:
+                expected.update(timeoutSeconds=timeout, timedOut=False)
+            for stream in ("stdout", "stderr"):
+                filename = f"{label}.{stream}.log"
+                expected[stream] = bound(out / filename, origin / name / filename)
+            equal(launch, expected, name + " " + label + " launch")
+            stdout = out / f"{label}.stdout.log"
+            if label == "execute":
+                result = observations(name, strict_json(stdout.read_bytes(), stdout), status, frozen)
+                equal({k: row[k] for k in result}, result, name + " observed answers")
+            elif label == "audit":
+                equal(row["scopedIntegrity"], _audit(stdout, argv, contract, name), name + " primitive audit")
+            elif label in ("toolchain", "proofs"):
+                log = stdout.read_text() + (out / f"{label}.stderr.log").read_text()
+                if label == "toolchain":
+                    equal(row["lean"], deps["toolchains"]["lean"], name + " selected compiler")
+                    equal(log.strip(), row["lean"], name + " observed compiler")
+                else:
+                    equal(row["proof"], _proof(name, status, log), name + " proof outcome")

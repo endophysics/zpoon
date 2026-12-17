@@ -1960,6 +1960,68 @@ Checked history is conditional on interpreted primitives and
 parent ancestry, not on an opaque history-append result; unrelated Script,
 proof and signature verification retain their native premises.
 
+### Opt-in concrete BLAKE adoption
+
+`concrete-blake` is a separate component gate, not a change to the default
+bounded suite. See [the invocation and call map](native-checks.md#local-personalized-blake2b-256-in-the-checked-actor).
+`ConcreteBlake.validateExact_source` binds pure success to the byte model.
+`validateExactM_step` and `Step.mixed` bridge successful preparation and
+completion on the stated counted, bounded plan to the installed mixed
+observation. `Step.source`, `Step.checked` and `Step.saplingTree` expose
+ordinary preparation, checked history, checked message and tree consequences.
+They do not require a BLAKE interpretation or truth premise from the caller.
+`staged_success_pure` compares successes, not external failure behavior.
+
+Qualification stages the selected Lean inputs in a new directory, builds
+both probes and the audit targets with Lake's download cache disabled,
+and uses only that build's imports for the audits and semantic export.
+`build.json` identifies the inputs, toolchain, commands, module files,
+Lake traces and linked executables. `fresh-integrity.json` ties the raw
+export to this build. The reader recomputes the owned semantic digests,
+types, compiler metadata, axioms and import graph for the selected closure
+against the existing contract. It does not update the contract. The two
+records are prerequisites of the recorded launches, including on relocation.
+The capsule retains the staged inputs and artifacts. A previously issued
+v1 observation is not a build receipt.
+
+The stale-source controls change the adapter input and history dispatch
+while keeping the accepted build fixed. These test freshness rejection,
+not the behavior of compiled mutants. The build record relies on the
+builder and pinned tools. It is not proof of process execution or compiler
+correctness, and it does not attest how the supplied native providers were built.
+
+The historical Script manifest authenticates original blocks, timestamps,
+genesis and native inputs for the selected configured Regtest prefix and
+siblings. No previously recorded acceptance is used. Each actor maintains
+its own state. The independent Python readers reconstruct ordered hash
+layers, signing trials, previous-output use, history and tree handoffs.
+The comparisons share protocol constants, fixtures, and non-BLAKE
+providers. `hashlib` is a reference for these observations, not a proof of
+independence from every linked library. Pure replay reuses observed SHA and
+tree interpretations, never a BLAKE table. Full snapshots include the
+stored NSM value and dormant pools as well as the paged maps.
+A third actor runs ordinary local validation without `--blake-audit`.
+It receives the native lane's original jobs, interleaved with read-only
+snapshot requests. The reader compares the complete selected parents and
+publications, every job outcome and the non-BLAKE Script wire. This lane
+does not run the extra pure Script check or emit Script diagnostics.
+
+The interposer counts the one-shot BLAKE path, observes both MMR phases
+and records actual Script requests and results. Its local lane refuses
+external BLAKE requests but forwards hash opcodes, ECDSA and tree work.
+Captured native requests challenge those traps separately. Replay faults
+exercise the real checked consumer before publication, not just a JSON
+comparison. The separate NU8 probe uses a supplied boundary state and
+counted refusing exchanges. Audited `stepNanos` includes mandatory replay,
+the additional pure Script check, trace construction, process and interposer
+costs. Whole-block `concreteExact` replay and snapshot emission are outside
+that interval. Workload counts describe semantic request schedules, not
+physical hash evaluations. These timings are not a throughput comparison.
+The semantic and axiom checks cover the elaborated Lean
+definitions, not the compiler, platform or extraction. Earlier vector and
+counter evidence is reused only for matching primitive identities and is
+not counted as a new route witness.
+
 ### History-derived transparent coins
 
 The [public example](../examples/downstream/UtxoProvenance.lean) starts at
@@ -2090,6 +2152,63 @@ substitutes a different canonical frontier of the same count. Both must
 fail before candidate MMR construction, leave the same accepted state in
 the actor, and be followed by a healthy retry whose state is used by the
 next genuine block.
+
+### Sapling state from accepted history
+
+[Run `sapling-state-provenance`](native-checks.md#sapling-state-from-accepted-history)
+separately from the bounded suite. The lane starts at checked genesis,
+not a restored cache. It uses configured-regtest-nu7 through H429 (before
+NU7 activation). The authenticated Script campaign supplies original
+requests and receipts only. Current Lean checks the plan again; the Python
+reader independently recomputes modern Sapling jobs, public inputs, signing
+messages, proof/signature association, binding keys and public deltas. It
+does not rerun or prove the original cryptographic batch verdict.
+
+The protocol chains transaction treestates and final block treestates
+(`protocol.tex:4186–4212`). Spend anchors refer to earlier final trees
+(4321–4325), while nullifier uniqueness includes earlier uses in the same
+transaction (4440–4451). The V4 anchor belongs to each Spend; V5/V6 have
+one shared field only with Spends (14440–14467; ZIP 225 and ZIP 229).
+Coinbase has no Sapling Spends and can contribute Outputs from Heartwood.
+The installed validator index contains the prescribed genesis root and
+**every** completed root, not just roots from active blocks. Dormant cuts
+register the same empty root repeatedly. This operational index is not
+a proof of the existence of a spendable note or a unique historical path.
+
+- `SaplingHistory.inventory` uses independent source genesis, projection
+  and transition certificates. Both lookup directions include the stored
+  value. `sourceStreams`, `historicalSpendReadback` and
+  `historicalOutputReadback` preserve original fields and ordinals.
+- `FixedSaplingHistory.acceptedCut` derives the tree, including cache
+  format and frontier geometry, from one Pedersen interpretation,
+  `InitialRootAgreement` and actual mixed successes. `recordedTree`
+  covers each registration index, even with repeated root values.
+  `anchorTree` gives a prefix witness, not a root inverse.
+- `FixedSaplingStep.verifiedSpend` and `verifiedOutput` join actual
+  V5/V6 batch uses and public accounting to those occurrences. The former
+  uses the retained parent anchors but the latest insertion cut. The
+  latter identifies the canonical field element at the full Output
+  prefix offset, independent of Spend count and MMR epochs. Neither
+  theorem imports verifier meaning, extraction or hidden-balance premises.
+  V4 coverage is state and source readback, not a new verification plan.
+
+The reader evaluates complete interval trees using one consistent finite
+table of observed node answers. It checks every staged state and selected
+pure exact-byte replays. Each full parent and installed snapshot must match
+the audited Sapling root, frontier, leaf count, public balance and ordered
+key inventories. The compact maps separately establish stored values.
+Pages follow worker component order, starting at ordinal zero per component,
+with 256 entries except the last. Empty Sapling components require a zero
+count and **no** page. The multi-transaction, multi-Spend insertion cut is
+a synthetic model check, not an additional authorized transaction.
+H420 changes the MMR epoch with a populated
+Sapling tree. At H425 a changed redundant frontier must fail at the receipt
+comparison, preserve the complete publication, then permit replacement
+and H426. H429 includes a genuine V6 Spend and two Outputs. A source
+mutation or changed snapshot rejected by this reader is an audit failure,
+not an actor consensus decision. No public ancestry, imported-state
+authentication, circuit path binding, hidden-note security, durability
+or general reorganization handling follows.
 
 ### Sapling note tree
 
