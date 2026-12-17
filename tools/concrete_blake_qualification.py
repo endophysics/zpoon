@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import sys
 
+import blake2b256_controls as primitive
 import concrete_blake_build as build
 import concrete_blake_build_controls as binding
 import concrete_blake_sessions as sessions
@@ -60,8 +61,11 @@ GROUPS = {
 
 def arguments(parser):
     parser.set_defaults(run_component=run)
-    for key in (*NATIVE, 'script_capsule', 'algorithm_evidence'):
+    for key in (*NATIVE, 'script_capsule'):
         parser.add_argument('--' + key.replace('_', '-'), type=Path, required=True)
+    evidence = parser.add_mutually_exclusive_group(required=True)
+    evidence.add_argument('--algorithm-evidence', type=Path, help='original pinned primitive campaign')
+    evidence.add_argument('--fresh-algorithm', action='store_true', help='build and retain all four primitive variants')
 
 
 def _save(path, value):
@@ -72,10 +76,21 @@ def _inventory():
     return [dict(family=group, id=case, executions=1) for group, cases in GROUPS.items() for case in cases]
 
 
-def _algorithm(output, root, contract):
+def _algorithm(output, root, contract, deps, record):
     path = output / 'algorithm.raw'
-    require(sha256(path) == ALGORITHM, 'unrecognized primitive evidence')
-    report = load(path)
+    folder = output / 'primitive'
+    if 'primitive' in deps:
+        require(not path.exists(), 'ambiguous primitive evidence')
+        campaign = folder / 'campaign.json'
+        equal(identity(campaign) | {'path': str(Path(deps['output']) / 'primitive/campaign.json')},
+              deps['primitive'], 'fresh primitive campaign')
+        report = load(campaign)
+        equal(report['sourceSha256'], deps['sourceSha256'], 'stale primitive source')
+        equal(report['contractSha256'], contract['digest'], 'stale primitive contract')
+        primitive.check_fresh(root, folder, deps, contract, record['tools'], report)
+    else:
+        require(not folder.exists() and sha256(path) == ALGORITHM, 'unrecognized primitive evidence')
+        report = load(path)
     base = report['baseline']
     require(report['status'] == 'passed' and base['executions'] == 34 and not base['mismatches'] and
             base['proof'] == 'passed' and sha256(root / SOURCES[3]) == report['vectors']['sha256'],
@@ -307,7 +322,7 @@ def check_evidence(output, cases, families, *, resolve=None):
     contract = read_contract(root / 'requirements/current-contract.json')
     require(contract['digest'] == deps['contractDigest'], 'unselected concrete route contract')
     record, export = build.verify(root, output, deps, contract, locate, fresh=False)
-    _algorithm(output, root, contract)
+    _algorithm(output, root, contract, deps, record)
     _audit(output)
     report = load(output / 'observations.json')
     equal(report['binding'], binding.exercise(root, output, deps, contract, record, export), 'build controls')
@@ -323,13 +338,24 @@ def run(root, output, args):
     deps = dict(root=str(root), output=str(output), sourceSha256=source_closure(root), contractDigest=contract['digest'],
                 programs=programs, sources=[identity(root / name) for name in SOURCES], toolchains=toolchain_identities(native=True),
                 reference=dict(python=sys.version, blakeModule=hashlib.blake2b.__module__))
-    shutil.copyfile(args.algorithm_evidence, output / 'algorithm.raw')
+    if not args.fresh_algorithm:
+        shutil.copyfile(args.algorithm_evidence, output / 'algorithm.raw')
     issued = args.script_capsule.resolve(strict=True)
     shutil.copyfile(issued / 'script-vm-capsule.json', output / 'script-capsule.raw')
     for name in ('initialize.jsonl', 'script-fork.input.jsonl'):
         shutil.copyfile(issued / 'output/history' / name, output / name)
     frames = sessions.originals(output)
     build.issue(root, output, deps, contract)
+    if args.fresh_algorithm:
+        folder = output / 'primitive'
+        vector = folder / primitive.ZEBRA_VECTOR
+        vector.parent.mkdir(parents=True)
+        shutil.copyfile(root / primitive.ZEBRA_VECTOR, vector)
+        lake = load(output / 'build.json')['tools']['lake']['path']
+        campaign = primitive.run(root, folder, lake, contract, mutations=True)
+        campaign.update(status='passed', sourceSha256=deps['sourceSha256'], contractSha256=contract['digest'])
+        _save(folder / 'campaign.json', campaign)
+        deps['primitive'] = identity(folder / 'campaign.json')
     _save(output / 'dependencies.json', deps)
 
     def locate(item):
@@ -338,7 +364,7 @@ def run(root, output, args):
         return path
 
     record, export = build.verify(root, output, deps, contract, locate, fresh=True)
-    _algorithm(output, root, contract)
+    _algorithm(output, root, contract, deps, record)
     controls = binding.exercise(root, output, deps, contract, record, export)
     monitor = output / 'monitor'
     monitor.write_bytes(_monitor(programs, root))

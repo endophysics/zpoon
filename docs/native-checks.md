@@ -543,14 +543,20 @@ throughout the session. At the comma-separated candidate heights it adds
 full before/after snapshots and, on local success, a second pure validation
 from the original bytes. The paired gate uses
 `--script-history` for its native comparison. It requires the Script
-manifest named below and the reviewed BLAKE fast campaign `campaign.json`
+manifest named below. Choose exactly one primitive prerequisite:
+`--fresh-algorithm` runs the baseline and all three offset/counter mutants
+from the current source, or `--algorithm-evidence "$ALGORITHM_CAMPAIGN"`
+requires the original reviewed BLAKE fast campaign `campaign.json`
 (SHA-256 `a88a1f906dbd6fdd449bd78eeeaf1da20e752f294d7afb03ff6d9535d6e1b8ef`).
+Fresh execution retains the edited sources, binaries, raw observations,
+proof logs and scoped exports for detached comparison. It does not replace
+or relabel the historical campaign.
 
 ```sh
 python3 -B tools/qualification.py --root "$PWD" --output "$RUN/blake" concrete-blake \
   --sha-backend target/release/sha256-batch --blake-backend target/release/blake2b256-batch \
   --note-tree-backend crates/offline-native/target/release/historical-canopy-reference \
-  --script-capsule "$ISSUED_SCRIPT_ROOT" --algorithm-evidence "$ALGORITHM_CAMPAIGN"
+  --script-capsule "$ISSUED_SCRIPT_ROOT" --fresh-algorithm
 python3 -B tools/script_vm_capsule.py --gate concrete-blake export "$RUN/blake" "$ARCHIVE"
 python3 -B tools/script_vm_capsule.py --gate concrete-blake unpack "$ARCHIVE" "$ISSUED" \
   --manifest-sha256 "$DIGEST"
