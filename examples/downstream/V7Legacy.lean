@@ -30,4 +30,18 @@ theorem verified {p q t c} (ok : (Legacy.check p q t).2 = .ok c)
   rw [← same]
   exact truth _ member _ called
 
+/-- No caller-supplied resolution premise is needed to locate a rejection.
+The speculative accounting row is identified but is never installed. -/
+theorem rejected {p q t j i reason} (bad : (Legacy.check p q t).2 = .error (.script j i reason)) :
+    (Legacy.check p q t).1 = q.parent ∧
+    ∃ out before failed x r v roots s bundle input,
+      t.records = before ++ [failed] ∧ before.length = offset out j + i ∧
+      (∀ a ∈ before, Execution a (.ok ())) ∧
+      Bound p q out j x r v roots s ∧ OriginalJob j i x r s v bundle input failed.input ∧
+      Execution failed (.error reason) := by
+  obtain ⟨out, before, failed, _, x, r, v, roots, s, bundle, input, _, _, records,
+    _, position, success, row, _, _, source, execution⟩ := rejected_input bad
+  exact ⟨rfl, out, before, failed, x, r, v, roots, s, bundle, input, records, position,
+    success, row, source, execution⟩
+
 end Downstream.V7Legacy

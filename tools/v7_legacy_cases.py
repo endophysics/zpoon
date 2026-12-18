@@ -185,4 +185,16 @@ def cases():
     created = dict(first,hash=txid,index='0',script='51')
     typed._add(batch,_tx([_input(created)],[tr.legacy(20,b'\x51')],unlocks=[b'']))
     add('legacy-batch-created','inventory',batch)
+    # Sign one valid three-input row, then replace exactly one operand at
+    # a time. Every later input still requires a genuine native trial.
+    triple = _make([checksig] * 3)
+    operands = [push(ref.sign(m)) for m in _messages(triple)]
+    for i, position in enumerate(('first', 'middle', 'last')):
+        changed = operands.copy()
+        changed[i] = operands[(i + 1) % len(operands)]
+        _replace_unlocks(triple, changed)
+        add('legacy-prefix-' + position, 'prefix', triple)
+    _replace_unlocks(triple, operands)
+    add('legacy-prefix-retry', 'prefix', triple)
+    add('legacy-equal-zero', 'prefix', _make([b'\x51', b'\x51']))
     return rows

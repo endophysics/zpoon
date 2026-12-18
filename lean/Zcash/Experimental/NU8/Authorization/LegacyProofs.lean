@@ -87,7 +87,7 @@ def OriginalJob (j i : Nat) (x : Coins.Occurrence) (r : Coins.Resolved) (s : Com
     ContextBytes v (Coins.signingCoins r) (transparentSite site) bytes ∧
     work = job j t site coin (message r s site bytes)
 
-private theorem job_at {p q out j x r v roots s} (h : Bound p q out j x r v roots s)
+theorem job_at {p q out j x r v roots s} (h : Bound p q out j x r v roots s)
     {t} (present : v.transparent = some t) {i : Nat} {input}
     (atInput : t.body.effects.inputs[i]? = some input) :
     ∃ work, (jobsFor r (some s))[i]? = some work ∧ OriginalJob j i x r s v t input work := by
@@ -110,7 +110,7 @@ private theorem job_at {p q out j x r v roots s} (h : Bound p q out j x r v root
   · change record.info.extract t.owner.envelope.cursor.bytes = _ at info
     rwa [cursor] at info
 
-private theorem job_count {p q out j x r v roots s} (h : Bound p q out j x r v roots s)
+theorem job_count {p q out j x r v roots s} (h : Bound p q out j x r v roots s)
     {t} (present : v.transparent = some t) :
     (jobsFor r (some s)).length = t.body.effects.inputs.length := by
   apply Nat.le_antisymm

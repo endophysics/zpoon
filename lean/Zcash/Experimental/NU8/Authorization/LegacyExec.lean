@@ -21,26 +21,49 @@ def replay (record : Record) : Except VM.Mismatch (Except VM.Failure Unit) :=
     VM.replay (program record.input) record.events
   else .error .foreign
 
-def accepted (records : List Record) : Bool :=
-  records.all fun r => match replay r with
-    | .ok (.ok _) => true
-    | _ => false
-
 structure Coverage where
   proposal : Coins.Proposal
   legacy : List Record
 
+inductive Error where
+  | source (reason : String)
+  | association
+  | mismatch (reason : VM.Mismatch)
+  | script (occurrence index : Nat) (reason : VM.Failure)
+  deriving DecidableEq, Repr
+
+/-- Consume the independently prepared inventory in order. A Script failure
+is reportable only at the final supplied record; a successful prefix alone is
+not coverage. No record is replayed more than once. -/
+def scan : List Job → List Record → Except Error Unit
+  | [], [] => .ok ()
+  | job :: jobs, record :: records =>
+    if record.input = job then
+      match replay record with
+      | .error reason => .error (.mismatch reason)
+      | .ok (.error reason) =>
+        if records.isEmpty then
+          .error (.script record.input.occurrence record.input.context.inputIndex reason)
+        else .error .association
+      | .ok (.ok ()) => scan jobs records
+    else .error .association
+  | _, _ => .error .association
+
 /-- Only use with a locally prepared proposal. `check` is the external
 transcript boundary; the native runner uses this same finalizer. -/
 def finish (p : Profile) (q : Coins.Request) (out : Coins.Proposal) (t : Transcript) :
-    Except String Coverage :=
-  if t.scope = binding p q ∧ t.records.map Record.input = jobs out then
-    if accepted t.records then .ok ⟨out, t.records⟩ else .error "execution"
-  else .error "association"
+    Except Error Coverage :=
+  if t.scope = binding p q then
+    match scan (jobs out) t.records with
+    | .ok () => .ok ⟨out, t.records⟩
+    | .error e => .error e
+  else .error .association
 
 /-- No partial output, continuation or mutable cache escapes a failed call.
 A truthful primitive interpretation is a separate premise, not checked by echo. -/
-def check (p : Profile) (q : Coins.Request) (t : Transcript) : Coins.Parent × Except String Coverage :=
-  (q.parent, (Authorization.submit p q).2.bind fun out => finish p q out t)
+def check (p : Profile) (q : Coins.Request) (t : Transcript) : Coins.Parent × Except Error Coverage :=
+  (q.parent, match (Authorization.submit p q).2 with
+    | .error reason => .error (.source reason)
+    | .ok out => finish p q out t)
 
 end Zcash.Experimental.NU8.Authorization.Legacy

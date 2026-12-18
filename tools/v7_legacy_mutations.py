@@ -17,6 +17,9 @@ from v7_digest_json import encoded, equal, load, loads
 import v7_legacy_reference as reference
 
 PROBE = 'Zcash/Runtime/V7LegacyProbe.lean'
+DRIVER = 'Zcash/Runtime/V7LegacyDriver.lean'
+OUTCOMES = 'Tests/V7LegacyOutcomes.lean'
+OUTCOME_BIN = 'lean/.lake/build/bin/v7_legacy_outcomes'
 VM = 'Zcash/Pools/Transparent/Script/VM/'
 AUTH = 'Zcash/Experimental/NU8/Authorization/'
 COINS = 'Zcash/Experimental/NU8/Coins/'
@@ -92,7 +95,16 @@ _EXPERIMENTS = (
                 'def jobs (out : Coins.Proposal) : List Job := (groups out).flatten.dropLast')]},
     {'fault': 'unconditional-coverage', 'kind': 'behavioral-kill',
      'witness': 'legacy-wrong-signature', 'preserved': 'legacy-checksig',
-     'edits': [(AUTH + 'LegacyExec.lean', 'if accepted t.records then', 'if true then')]},
+     'edits': [(AUTH + 'LegacyExec.lean', 'match scan (jobs out) t.records with',
+                'match (Except.ok () : Except Error Unit) with'),
+               (DRIVER, 'if attempt.reported.isSome then return refuse "driver"', '')]},
+    {'fault': 'replay-as-script', 'kind': 'behavioral-kill',
+     'witness': 'legacy-wrong-signature', 'preserved': 'legacy-checksig',
+     'edits': [(DRIVER, '''  | .error (.mismatch e) =>
+    return Json.mkObj (common ++ [("error", .str "replay"),
+      ("reason", .str ((reprStr e).splitOn "." |>.getLast?.getD ""))])''',
+                '''  | .error (.mismatch _) =>
+    return Json.mkObj (common ++ [("error", .str "script"), ("attempts", .arr attempt.observations)])''')]},
 )
 
 
@@ -158,7 +170,13 @@ def _sources(root, spec):
 
 
 def _roots(spec):
-    return [Closure.name(PROBE)] + ([Closure.name(SIGNING_PROOF)] if spec.get('proof') else [])
+    return [Closure.name(PROBE), Closure.name(SIGNING_PROOF if spec.get('proof') else OUTCOMES)]
+
+
+def _entry(spec):
+    if spec['fault'] == 'replay-as-script':
+        return OUTCOMES, OUTCOME_BIN
+    return PROBE, 'lean/.lake/build/bin/v7_legacy_probe'
 
 
 def _group(spec):
@@ -174,14 +192,15 @@ def _modules(spec, closure, changes):
 
 
 def _commands(spec, closure, changes):
+    source, binary = _entry(spec)
     return {'compile': _modules(spec, closure, changes),
             'compile_argv': ['<selected-lean>', '-R', '<overlay>', '-o',
                              '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
             'mutant_argv': ['<selected-lean>', '-R', '<overlay>', '--run',
-                            '<overlay>/' + PROBE, '<native>'],
+                            '<overlay>/' + source, '<native>'],
             'fresh_baseline_argv': ['<selected-lean>', '-R', '<pristine>', '--run',
-                                    '<pristine>/' + PROBE, '<native>'],
-            'baseline_argv': ['<root>/lean/.lake/build/bin/v7_legacy_probe', '<native>'],
+                                    '<pristine>/' + source, '<native>'],
+            'baseline_argv': ['<root>/' + binary, '<native>'],
             'cwd': 'lean', 'stdin': 'requests.json as JSONL',
             'reference': 'tools/v7_legacy_reference.py'}
 
@@ -388,15 +407,52 @@ def _distinction(spec, request, before, after):
     _require(equal(after, wanted), name + ': unexpected mutant execution or transcript')
 
 
+# Expected classifications are fixed independently of the Lean checker.
+# Keep the entire unmodified native observation alongside every damaged run.
+CLASSIFICATIONS = {
+    'legacy-wrong-signature': {
+        'missing': 'missing', 'foreign': 'foreign', 'reordered': 'foreign', 'surplus': 'surplus',
+        'extra-record': 'association', 'wrong-scope': 'association',
+        'wrong-reason': 'driver', 'wrong-position': 'driver', 'driver-success': 'driver'},
+    'legacy-checksig': {'driver-failure': 'driver'},
+    'legacy-hash-op': {'width': 'width'},
+    'legacy-prefix-middle': {'earlier-mismatch': 'missing', 'early-success': 'association',
+                             'wrong-order': 'association'},
+    'legacy-equal-zero': {'omitted': 'association', 'reordered': 'association', 'duplicate': 'association'},
+}
+
+
+def classifications(original):
+    ident = original['id']
+    common = {'id': ident, 'parent': original['parent']}
+    return {'original': original, 'controls': {
+        label: (dict(common, error=kind) if kind in ('association', 'driver')
+                else dict(common, error='replay', reason=kind))
+        for label, kind in CLASSIFICATIONS[ident].items()}}
+
+
 def _validate(spec, requests, baseline, baseproc, freshproc, mutant, mutproc):
     name = spec['fault']
     expected = [reference.expected(q) for q in requests]
+    if name == 'replay-as-script':
+        expected = [classifications(row) for row in expected]
     _require(equal(baseline, expected), name + ': baseline differs from independent reference')
     _require(equal(_decode(baseproc, name + ' baseline'), baseline) and
              equal(_decode(freshproc, name + ' fresh baseline'), baseline),
              name + ': stale executable or substituted baseline')
     _require(equal(_decode(mutproc, name + ' mutant'), mutant) and len(mutant) == 2,
              name + ': mutant execution mismatch')
+    if name == 'replay-as-script':
+        wanted = deepcopy(expected)
+        refusal = expected[0]['original']
+        _require(refusal['error'] == 'script' and refusal['attempts'][-1]['outcome'] == 'falseTop'
+                 and expected[1]['original']['scope'] == 'conditional-legacy', 'missing distinguishing outcomes')
+        for label, row in expected[0]['controls'].items():
+            if row['error'] == 'replay':
+                wanted[0]['controls'][label] = refusal
+        _require(not equal(wanted, expected) and equal(mutant, wanted),
+                 'expected only replay mismatches to become Script refusals')
+        return
     _require(equal(mutant[1], expected[1]) and expected[1].get('scope') == 'conditional-legacy',
              name + ': preserved positive changed')
     _distinction(spec, requests[0], expected[0], mutant[0])
@@ -408,15 +464,17 @@ def _challenge(spec, requests, baseline, baseproc, freshproc, mutant, mutproc):
     # alone cannot detect omission or duplication.
     # Dropping the last job preserves only a zero-input positive. Challenge
     # its original late-failure prefix rather than skipping these controls.
-    selected = 0 if baseline[0].get('coverage') else 1
-    if not baseline[selected].get('coverage'):
-        selected = 0
-    field = 'coverage' if 'coverage' in baseline[selected] else 'attempts'
-    _require(baseline[selected].get(field), spec['fault'] + ': no record to challenge')
+    originals = [row['original'] for row in baseline] if spec['fault'] == 'replay-as-script' else baseline
+    selected = 1 if not originals[0].get('coverage') and originals[1].get('coverage') else 0
+    field = 'coverage' if 'coverage' in originals[selected] else 'attempts'
+    _require(originals[selected].get(field), spec['fault'] + ': no record to challenge')
     controls = []
     for label in ('omitted-input', 'duplicate-input', 'stale-executable'):
         forged = deepcopy(baseline)
-        records = forged[selected][field]
+        if spec['fault'] == 'replay-as-script':
+            records = forged[0]['original']['attempts']
+        else:
+            records = forged[selected][field]
         if label == 'omitted-input':
             records.pop()
         elif label == 'duplicate-input':
@@ -453,8 +511,10 @@ def run(root, output, rows, native):
             spec = next(s for s in _EXPERIMENTS if _group(s) == group)
             closures[group] = Closure(root, _roots(spec), parent / 'pristine')
         executable = root / 'lean/.lake/build/bin/v7_legacy_probe'
-        _write(output / 'executables.json', {'probe': _hash(executable), 'native': _hash(native)})
+        _write(output / 'executables.json', {'probe': _hash(executable), 'native': _hash(native),
+                                             'outcomes': _hash(root / OUTCOME_BIN)})
         for spec in _EXPERIMENTS:
+            source, binary = _entry(spec)
             name = spec['fault']
             closure = closures[_group(spec)]
             changes = _sources(root, spec)
@@ -488,12 +548,12 @@ def run(root, output, rows, native):
             chosen = _requests(spec, requests)
             payload = _payload(chosen)
             closure.check(closure.directory, closure.inventory)
-            baseproc = _process([str(executable), str(native)], root / 'lean', closure.env, payload)
+            baseproc = _process([str(root / binary), str(native)], root / 'lean', closure.env, payload)
             freshproc = _process([str(closure.lean), '-R', str(closure.directory), '--run',
-                                  str(closure.directory / PROBE), str(native)], root / 'lean', closure.env, payload)
+                                  str(closure.directory / source), str(native)], root / 'lean', closure.env, payload)
             closure.check(closure.directory, closure.inventory)
             mutproc = _process([str(closure.lean), '-R', str(overlay), '--run',
-                                str(overlay / PROBE), str(native)], root / 'lean', env, payload)
+                                str(overlay / source), str(native)], root / 'lean', env, payload)
             closure.check(overlay, expected, source_changes)
             baseline = _decode(baseproc, name + ' baseline')
             mutant = _decode(mutproc, name + ' mutant')
@@ -520,7 +580,8 @@ def verify(root, output, rows, native):
              {s['fault'] for s in _EXPERIMENTS} | {'module-artifacts', 'executables.json'},
              'mutation inventory missing or substituted')
     _require(equal(load(output / 'executables.json'),
-                   {'probe': _hash(root / 'lean/.lake/build/bin/v7_legacy_probe'), 'native': _hash(native)}),
+                   {'probe': _hash(root / 'lean/.lake/build/bin/v7_legacy_probe'), 'native': _hash(native),
+                    'outcomes': _hash(root / OUTCOME_BIN)}),
              'stale or substituted executable')
     selected = _index(rows)
     artifacts = output / 'module-artifacts'

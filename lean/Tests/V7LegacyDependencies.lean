@@ -71,6 +71,7 @@ import all Zcash.Experimental.NU8
 import all Zcash.Experimental.NU8.Authorization.Legacy
 import all Zcash.Experimental.NU8.Authorization.LegacyExec
 import all Zcash.Experimental.NU8.Authorization.LegacyProofs
+import all Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
 import all Zcash.Experimental.NU8.Authorization.LegacyReplayProofs
 import all Zcash.Experimental.NU8.Authorization.LegacySpec
 import all Zcash.Experimental.NU8.Authorization.Scope
@@ -242,6 +243,7 @@ import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
+import all Zcash.Runtime.V7LegacyDriver
 import all Zcash.Runtime.V7LegacyProbe
 import all Zcash.Runtime.WireV7.DigestObservation
 import all Zcash.Runtime.WireV7.Transport
@@ -564,8 +566,15 @@ run_cmd do
     `Zcash.Experimental.NU8.Authorization.bound,
     `Zcash.Experimental.NU8.Authorization.Legacy.replay_iff,
     `Zcash.Experimental.NU8.Authorization.Legacy.construct,
-    `Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.scan_success,
     `Zcash.Experimental.NU8.Authorization.Legacy.check_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.scan_script,
+    `Zcash.Experimental.NU8.Authorization.Legacy.finish_script_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.check_script_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.prepared_job,
+    `Zcash.Experimental.NU8.Authorization.Legacy.rejected_input,
+    `Zcash.Experimental.NU8.Authorization.Legacy.rejected_verification,
+    `Zcash.Experimental.NU8.Authorization.Legacy.check_script_ne_ok,
     `Zcash.Experimental.NU8.Authorization.Legacy.failure_preserves,
     `Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial,
     `Zcash.Experimental.NU8.Authorization.Legacy.Authorized.groups_exact,
@@ -596,7 +605,7 @@ run_cmd do
     `Zcash.Experimental.NU8.Authorization.Legacy.replay_iff]),
     (`Zcash.Experimental.NU8.Authorization.Legacy.check_iff, [
     `Zcash.Experimental.NU8.Authorization.submit_iff,
-    `Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.scan_success,
     `Zcash.Experimental.NU8.Authorization.Legacy.check,
     `Zcash.Experimental.NU8.Coins.Component]),
     (`Zcash.Experimental.NU8.Authorization.Legacy.every_input, [
@@ -634,7 +643,27 @@ run_cmd do
     `Zcash.Pools.Transparent.Script.VM.OperandPolicy,
     `Zcash.Pools.Transparent.Script.VM.replay,
     `Zcash.Runtime.Historical.ScriptTrace.drive,
-    `Zcash.Runtime.Historical.ScriptBackend.Backend.call])]
+    `Zcash.Runtime.Historical.ScriptBackend.Backend.call,
+    `Zcash.Experimental.NU8.Authorization.Legacy.scan,
+    `Zcash.Runtime.V7LegacyProbe.collect,
+    `Zcash.Runtime.V7LegacyProbe.response]),
+    (`Zcash.Experimental.NU8.Authorization.Legacy.rejected_input, [
+    `Zcash.Experimental.NU8.Authorization.Legacy.check_script_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.finish_script_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.scan_script,
+    `Zcash.Experimental.NU8.Authorization.Legacy.replay_iff,
+    `Zcash.Experimental.NU8.Authorization.Legacy.prepared_job,
+    `Zcash.Experimental.NU8.Authorization.Legacy.job_at,
+    `Zcash.Experimental.NU8.Authorization.Legacy.job_count,
+    `Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob,
+    `Zcash.Experimental.NU8.Authorization.bound,
+    `Zcash.Experimental.NU8.Coins.Walk.coverage]),
+    (`Zcash.Experimental.NU8.Authorization.Legacy.rejected_verification, [
+    `Zcash.Experimental.NU8.Authorization.Legacy.rejected_input,
+    `Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.verification,
+    `Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial,
+    `Zcash.Experimental.NU8.Authorization.Legacy.Truthful,
+    `Zcash.Pools.Transparent.Script.VM.Meaning])]
   for (root, required) in edges do
     requireClosure env root required
     for dep in required do IO.println s!"v7-legacy: {root} -> {dep}"

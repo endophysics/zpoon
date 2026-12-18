@@ -14,6 +14,8 @@ from observations import canonical_hash, sha256
 from review_transport import archive_files, require
 import v7_legacy_cases as corpus
 import v7_legacy_mutations as mutations
+import v7_legacy_proofs as proofs
+import v7_legacy_provider as provider
 import v7_legacy_reference as reference
 import v7_legacy_review as review
 from v7_digest_json import encoded, equal, load, loads
@@ -24,9 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLS = 'fixtures/v7-legacy/controls.json'
 PROFILE = 'profiles/configured-regtest-nu7.json'
 COMMANDS = {
-    'build': ('lean', ['lake', 'build', 'v7_legacy_probe']),
-    'audit': ('lean', ['lake', 'env', 'lean', 'Tests/V7LegacyDependencies.lean']),
-    'example': ('examples/downstream', ['lake', 'env', 'lean', 'V7Legacy.lean']),
+    'build': ('lean', ['lake', 'build', 'v7_legacy_probe', 'v7_legacy_outcomes']),
+    'proof-controls': ('.', ['python3', '-B', 'tests/v7_legacy_proofs_controls.py', '-v']),
+    'outcomes': ('lean', [mutations.OUTCOME_BIN.removeprefix('lean/'), '<native>']),
     'runner-controls': ('.', ['python3', '-B', 'tests/v7_legacy_runner_controls.py', '-v']),
     'reference': ('.', ['python3', '-B', 'tests/v7_legacy_reference_controls.py', '-v']),
     'probe': ('lean', [review.PROBE.removeprefix('lean/'), '<native>']),
@@ -57,21 +59,21 @@ def inputs(root, probe, vendor, native):
             'missing or nonstandard legacy claims')
     return {'sourceSha256': canonical_hash(rows), 'contractDigest': contract['digest'],
             'probe': review.content(probe), 'native': review.content(native), 'zipRevision': review.base.PIN,
+            'outcomes': review.content(root / mutations.OUTCOME_BIN),
             'inputs': {name: review.content(root / name) for name in (*review.EXTRA, PROFILE, CONTROLS)},
             'generator': 'tools/v7_legacy_cases.py', 'oracle': 'tools/v7_legacy_reference.py',
             'claims': {c['declaration']: canonical_hash(c) for c in claims}}
 
 
 def commands():
-    return [{'cwd': cwd, 'argv': argv, 'stdin': 'requests.jsonl' if key == 'probe' else None,
+    return [{'cwd': cwd, 'argv': argv, 'stdin': {'probe': 'requests.jsonl', 'outcomes': 'outcomes.jsonl'}.get(key),
              'stdout': key + '.stdout', 'stderr': key + '.stderr', 'exit': 0}
             for key, (cwd, argv) in COMMANDS.items()]
 
 
-def audit_lines(controls):
-    return [*('v7-legacy: audited ' + name for name in controls['audited']),
-            *(f'v7-legacy: {name} -> {dep}' for name, deps in controls['dependencies'].items() for dep in deps),
-            *('v7-legacy: independent ' + name for name in controls['specifications'])]
+def outcome_inputs(rows):
+    by_id = {ident: request for ident, _, request in rows}
+    return b''.join(encoded(by_id[ident]) for ident in mutations.CLASSIFICATIONS)
 
 
 def compare(rows, expected, actual):
@@ -87,10 +89,10 @@ def compare(rows, expected, actual):
 def challenge(rows, expected, actual):
     controls = []
     for i, (ident, _, _) in enumerate(rows):
-        others = [dict(reply, id=ident) for j, reply in enumerate(actual) if i != j and
-                  not equal(dict(reply, id=ident), expected[i])]
-        require(others, ident + ': no distinguishing substitution')
-        for label, responses in (('omit', []), ('substitute', [others[0]]), ('duplicate', [actual[i], actual[i]])):
+        other = next((candidate for j, reply in enumerate(actual) if i != j
+                      and not equal(candidate := dict(reply, id=ident), expected[i])), None)
+        require(other is not None, ident + ': no distinguishing substitution')
+        for label, responses in (('omit', []), ('substitute', [other]), ('duplicate', [actual[i], actual[i]])):
             try:
                 compare([rows[i]], [expected[i]], responses)
             except ValueError:
@@ -164,11 +166,14 @@ def original_observations(root, output):
     expected = [reference.expected(q) for _, _, q in rows]
     require((output / 'requests.jsonl').read_bytes() == b''.join(encoded(q) for _, _, q in rows), 'changed requests')
     require((output / 'expected.jsonl').read_bytes() == b''.join(map(encoded, expected)), 'changed expectations')
-    for key in ('audit', 'probe', 'example'):
+    for key in ('outcomes', 'probe'):
         require(not (output / (key + '.stderr')).read_bytes(), key + ': unexpected stderr')
-    require((output / 'audit.stdout').read_text().splitlines() == audit_lines(controls), 'different audit')
-    require(not (output / 'example.stdout').read_bytes(), 'unexpected downstream diagnostics')
-    for key in ('reference', 'runner-controls'):
+    require((output / 'outcomes.jsonl').read_bytes() == outcome_inputs(rows), 'different transcript witnesses')
+    by_id = {response['id']: response for response in expected}
+    classified = [mutations.classifications(by_id[ident]) for ident in mutations.CLASSIFICATIONS]
+    require(equal([loads(line) for line in (output / 'outcomes.stdout').read_bytes().splitlines()], classified),
+            'incorrect replay, association or driver classification')
+    for key in ('reference', 'runner-controls', 'proof-controls'):
         transcript = (output / (key + '.stderr')).read_text()
         passed = re.findall(r'^(test_\w+) \(.+\) \.\.\. ok$', transcript, re.MULTILINE)
         require(not (output / (key + '.stdout')).read_bytes() and
@@ -186,11 +191,17 @@ def original_observations(root, output):
                   {'responses': challenge(rows, expected, actual),
                    'primitives': challenge_primitives(rows, expected, requests, replies)}),
             'different comparator controls')
-    return scenario, rows, cases
+    cases.extend({'id': ident + '-' + label, 'family': 'legacy-classification', 'outcome': kind}
+                 for ident, labels in mutations.CLASSIFICATIONS.items() for label, kind in labels.items())
+    return scenario, rows, expected, cases
 
 
-def observations(root, output, native, tools):
-    scenario, rows, cases = original_observations(root, output)
+def observations(root, output, native, tools, selected):
+    scenario, rows, responses, cases = original_observations(root, output)
+    faults = provider.verify(root, output / 'provider', root / review.PROBE, native, rows, responses)
+    for name in faults['cases']:
+        kind = 'provider' if name == 'outage' else 'protocol' if name in provider.FAULTS else 'recovery'
+        cases.append({'id': 'legacy-provider-' + name, 'family': faults['family'], 'outcome': kind})
     for group in ('runtime', 'refinement'):
         closure = load(output / 'mutations/module-artifacts' / group / 'inventory.json')
         require(closure['compiler'] == tools['lean'] and closure['sysroot'] == tools['sysroot'],
@@ -200,9 +211,17 @@ def observations(root, output, native, tools):
     require(len(experiments) == len(expected) and equal({r['id']: r['outcome'] for r in experiments}, expected) and
             all(r['family'] == 'legacy-mutation' for r in experiments), 'different mutation outcomes')
     cases.extend(experiments)
+    proof = proofs.verify(root, output / 'proofs', tools, selected['contractDigest'])
+    require(equal(proof['claims'], selected['claims']), 'proof and execution claims differ')
+    cases.extend({'id': 'legacy-proof-' + name, 'family': 'legacy-proof', 'outcome': outcome}
+                 for name, outcome in [('fresh', 'qualified'), ('stale-owner', 'source-inventory'),
+                                       ('sentinel', 'elaboration'), ('missing', 'live-inventory'),
+                                       ('substituted', 'live-inventory'), ('extra', 'live-inventory'),
+                                       ('restored', 'qualified')])
     families = dict(Counter(c['family'] for c in cases))
-    require(set(families) == set(scenario['required_families']), 'wrong family inventory')
-    return families, cases
+    require(set(families) == set(scenario['required_families']) and
+            len({c['id'] for c in cases}) == len(cases), 'wrong family or case inventory')
+    return families, cases, proof
 
 
 def artifacts(output):
@@ -212,7 +231,7 @@ def artifacts(output):
 def verify(root, output, probe, vendor, native):
     require(probe == root / review.PROBE, 'wrong probe path')
     names = {'requests.jsonl', 'expected.jsonl', 'controls.json', 'campaign.json', 'receipt.json', 'mutations',
-             'primitive-requests.jsonl', 'primitive-replies.jsonl'} | {
+             'proofs', 'outcomes.jsonl', 'provider', 'primitive-requests.jsonl', 'primitive-replies.jsonl'} | {
                  f'{key}.{suffix}' for key in COMMANDS for suffix in ('stdout', 'stderr')}
     require({p.name for p in output.iterdir()} == names, 'different campaign inventory')
     report = load(output / 'campaign.json')
@@ -223,12 +242,14 @@ def verify(root, output, probe, vendor, native):
             all(re.fullmatch('[0-9a-f]{64}', tools[k]) for k in ('lean', 'sysroot', 'lake', 'python')) and
             re.fullmatch(r'3\.\d+\.\d+', tools['pythonVersion']), 'wrong toolchain')
     selected = inputs(root, probe, vendor, native)
-    require(equal(report, dict(selected, tools=tools, commands=commands())), 'wrong campaign selection')
-    families, cases = observations(root, output, native, tools)
+    require(equal(report, dict(selected, tools=tools, commands=commands(), proof=report['proof'])),
+            'wrong campaign selection')
+    families, cases, proof = observations(root, output, native, tools, selected)
+    require(equal(report['proof'], proof), 'wrong proof prerequisite')
     receipt = {'schemaVersion': 1, 'gate': GATE, 'status': 'passed', 'families': families,
                'executions': len(cases), 'cases': cases, 'artifacts': artifacts(output), 'failure': None}
     require(equal(load(output / 'receipt.json'), receipt), 'legacy receipt differs')
-    return {**selected, 'tools': tools, 'families': families, 'executions': len(cases),
+    return {**selected, 'tools': tools, 'proof': proof, 'families': families, 'executions': len(cases),
             'receiptSha256': sha256(output / 'receipt.json')}
 
 
@@ -239,19 +260,30 @@ PROXY = '''import os, subprocess, sys\np = subprocess.Popen([os.environ["V7_NATI
 
 def run(root, output, arguments):
     require(root == ROOT and not output.is_relative_to(root), 'use this checkout and external output')
-    probe, native = arguments.probe.resolve(strict=True), arguments.native.resolve(strict=True)
+    probe, native = arguments.probe.resolve(), arguments.native.resolve(strict=True)
     require(probe == root / review.PROBE and os.access(native, os.X_OK), 'wrong executables')
     vendor = root / 'vendor/zebra'
-    selected = inputs(root, probe, vendor, native)
-    require(selected['contractDigest'] == arguments.expected_contract_digest, 'unexpected contract')
+    require(integrity.read_contract(root / 'requirements/current-contract.json')['digest'] ==
+            arguments.expected_contract_digest, 'unexpected contract')
     _, _, rows = selection(root)
+    before = canonical_hash(review.sources(root, vendor))
+    tools = toolchain(root)
+    cwd, argv = COMMANDS['build']
+    build = subprocess.run(argv, cwd=root / cwd, capture_output=True, timeout=1200)
+    for stream in ('stdout', 'stderr'):
+        (output / ('build.' + stream)).write_bytes(getattr(build, stream))
+    require(build.returncode == 0, 'legacy build failed')
+    selected = inputs(root, probe, vendor, native)
+    require(selected['sourceSha256'] == before and selected['contractDigest'] == arguments.expected_contract_digest,
+            'build inputs changed')
     payload = b''.join(encoded(q) for _, _, q in rows)
     expected = [reference.expected(q) for _, _, q in rows]
     (output / 'requests.jsonl').write_bytes(payload)
     (output / 'expected.jsonl').write_bytes(b''.join(map(encoded, expected)))
     (output / 'primitive-requests.jsonl').write_bytes(b'')
     (output / 'primitive-replies.jsonl').write_bytes(b'')
-    tools = toolchain(root)
+    witnesses = outcome_inputs(rows)
+    (output / 'outcomes.jsonl').write_bytes(witnesses)
     with tempfile.TemporaryDirectory() as temp:
         proxy = Path(temp) / 'native-proxy'
         proxy.write_text('#!' + sys.executable + '\n' + PROXY)
@@ -259,10 +291,13 @@ def run(root, output, arguments):
         env = dict(os.environ, V7_NATIVE=str(native), V7_REQUESTS=str(output / 'primitive-requests.jsonl'),
                    V7_REPLIES=str(output / 'primitive-replies.jsonl'))
         for key, (cwd, argv) in COMMANDS.items():
-            argv = [str(proxy) if arg == '<native>' else arg for arg in argv]
-            if key in ('reference', 'runner-controls'):
+            if key == 'build':
+                continue
+            backend = proxy if key == 'probe' else native
+            argv = [str(backend) if arg == '<native>' else arg for arg in argv]
+            if argv[0] == 'python3':
                 argv = [sys.executable, *argv[1:]]
-            result = subprocess.run(argv, cwd=root / cwd, input=payload if key == 'probe' else None,
+            result = subprocess.run(argv, cwd=root / cwd, input={'probe': payload, 'outcomes': witnesses}.get(key),
                                     capture_output=True, timeout=300, env=env)
             for stream in ('stdout', 'stderr'):
                 (output / (key + '.' + stream)).write_bytes(getattr(result, stream))
@@ -275,8 +310,11 @@ def run(root, output, arguments):
     (output / 'controls.json').write_bytes(encoded(
         {'responses': challenge(rows, expected, actual),
          'primitives': challenge_primitives(rows, expected, requests, replies)}))
+    original_observations(root, output)
+    provider.run(root, output / 'provider', probe, native, rows, expected)
+    proofs.run(root, output / 'proofs', tools, arguments.expected_contract_digest)
     mutations.run(root, output / 'mutations', rows, native)
-    families, cases = observations(root, output, native, tools)
+    families, cases, proof = observations(root, output, native, tools, selected)
     require(equal(selected, inputs(root, probe, vendor, native)) and equal(tools, toolchain(root)), 'inputs changed')
-    (output / 'campaign.json').write_bytes(encoded(dict(selected, tools=tools, commands=commands())))
+    (output / 'campaign.json').write_bytes(encoded(dict(selected, tools=tools, commands=commands(), proof=proof)))
     return families, cases, artifacts(output)

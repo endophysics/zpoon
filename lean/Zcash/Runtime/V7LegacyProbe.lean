@@ -1,13 +1,7 @@
 module
 
-public import Zcash.Experimental.NU8.Authorization.LegacyExec
-public import Zcash.Runtime.TypedCoinInput
-public import Zcash.Runtime.TypedCoinReport
-public import Zcash.Runtime.Historical.ScriptTrace
-meta import Zcash.Experimental.NU8.Authorization.LegacyExec
-meta import Zcash.Runtime.TypedCoinInput
-meta import Zcash.Runtime.TypedCoinReport
-meta import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Runtime.V7LegacyDriver
+meta import Zcash.Runtime.V7LegacyDriver
 
 public section
 
@@ -15,29 +9,6 @@ namespace Zcash.Runtime.V7LegacyProbe
 open Lean Zcash.Network.Historical Zcash.Pools.Transparent.Script
 open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Authorization.Legacy
 open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
-
-private def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
-    (input : Job) (ordinal : Nat) (pending : VM.Event) : IO VM.Event := do
-  let context := Json.mkObj [("id", toJson id), ("job", dec job),
-    ("occurrence", toJson input.occurrence), ("index", toJson input.context.inputIndex),
-    ("event", toJson ordinal), ("message", .str (encodeHex input.message.val))]
-  match pending with
-  | .attempt _ => throw (IO.userError "local candidate is not a primitive request")
-  | .hash .. => backend.call context pending
-  | .verify trial .. => backend.call context (.verify trial input.message.val false)
-
-private def render (record : Record) (result : Except VM.Failure Unit) : Json :=
-  let input := record.input
-  let outcome := match result with
-    | .ok _ => "ok"
-    | .error e => (reprStr e).splitOn "." |>.getLast?.getD ""
-  Json.mkObj [("occurrence", toJson input.occurrence), ("index", toJson input.context.inputIndex),
-    ("unlock", .str (encodeHex input.unlock)), ("lock", .str (encodeHex input.lock)),
-    ("lockTime", toJson input.context.lockTime), ("sequence", toJson input.context.sequence),
-    ("message", .str (encodeHex input.message.val)), ("outcome", .str outcome),
-    ("events", .arr (record.events.toArray.map ScriptBackend.eventJson))]
-
-private def maxBytes := 16 * 1024 * 1024
 
 /-- `drive` feeds each actual answer back into its suspension. Only a complete
 replay can publish a proposal. A rejected prefix is diagnostic data only. -/
@@ -50,30 +21,9 @@ def evaluate (backend : ScriptBackend.Backend) (base : Consensus) (request : Jso
   let out ← match (Authorization.submit p q).2 with
     | .error e => return refuse e
     | .ok out => pure out
-  let mut records := #[]
-  let mut observations := #[]
-  let mut bytes := 0
-  let mut failed := false
-  for input in jobs out do
-    let (events, result) ← ScriptTrace.drive (answer backend id q.parameters.job input) (program input)
-    let record : Record := ⟨input, events⟩
-    let observation := render record result
-    bytes := bytes + observation.compress.utf8ByteSize
-    if bytes > maxBytes then return refuse "limit"
-    observations := observations.push observation
-    records := records.push record
-    failed := !result.isOk
-    if failed then break
-  let t : Transcript := ⟨binding p q, records.toList⟩
-  match finish p q out t with
-  | .error e =>
-    if failed then return Json.mkObj (common ++ [("error", .str "script"), ("attempts", .arr observations)])
-    throw (IO.userError s!"legacy replay mismatch: {e}")
-  | .ok certificate =>
-    let .ok proposal := TypedCoinReport.report id q.parent certificate.proposal
-      | throw (IO.userError "legacy proposal rendering failed")
-    return Json.mkObj (common ++ [("scope", .str "conditional-legacy"), ("proposal", proposal),
-      ("coverage", .arr observations)])
+  let some attempt ← collect backend id q.parameters.job out | return refuse "limit"
+  let t : Transcript := ⟨binding p q, attempt.records⟩
+  response id q.parent attempt (finish p q out t)
 
 def run (native : String) : IO Unit := do
   let raw ← FeesProfile.load

@@ -1,5 +1,5 @@
 {
-  "canonical_case_json_sha256": "3cbc1d98935b1db417e5d7688192a1c26a16a589e8ee53e45964c9db17452152",
+  "canonical_case_json_sha256": "10dabe84fa33092444d136b00b5d166dc826b0b228961c3b3131f6fb74473c11",
   "cases": [
     {
       "id": "legacy-checksig",
@@ -232,6 +232,26 @@
     {
       "id": "legacy-batch-created",
       "family": "inventory"
+    },
+    {
+      "id": "legacy-prefix-first",
+      "family": "prefix"
+    },
+    {
+      "id": "legacy-prefix-middle",
+      "family": "prefix"
+    },
+    {
+      "id": "legacy-prefix-last",
+      "family": "prefix"
+    },
+    {
+      "id": "legacy-prefix-retry",
+      "family": "prefix"
+    },
+    {
+      "id": "legacy-equal-zero",
+      "family": "prefix"
     }
   ],
   "audited": [
@@ -239,8 +259,15 @@
     "Zcash.Experimental.NU8.Authorization.bound",
     "Zcash.Experimental.NU8.Authorization.Legacy.replay_iff",
     "Zcash.Experimental.NU8.Authorization.Legacy.construct",
-    "Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.scan_success",
     "Zcash.Experimental.NU8.Authorization.Legacy.check_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.scan_script",
+    "Zcash.Experimental.NU8.Authorization.Legacy.finish_script_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.check_script_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.prepared_job",
+    "Zcash.Experimental.NU8.Authorization.Legacy.rejected_input",
+    "Zcash.Experimental.NU8.Authorization.Legacy.rejected_verification",
+    "Zcash.Experimental.NU8.Authorization.Legacy.check_script_ne_ok",
     "Zcash.Experimental.NU8.Authorization.Legacy.failure_preserves",
     "Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial",
     "Zcash.Experimental.NU8.Authorization.Legacy.Authorized.groups_exact",
@@ -272,7 +299,7 @@
     ],
     "Zcash.Experimental.NU8.Authorization.Legacy.check_iff": [
       "Zcash.Experimental.NU8.Authorization.submit_iff",
-      "Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.scan_success",
       "Zcash.Experimental.NU8.Authorization.Legacy.check",
       "Zcash.Experimental.NU8.Coins.Component"
     ],
@@ -314,7 +341,29 @@
       "Zcash.Pools.Transparent.Script.VM.OperandPolicy",
       "Zcash.Pools.Transparent.Script.VM.replay",
       "Zcash.Runtime.Historical.ScriptTrace.drive",
-      "Zcash.Runtime.Historical.ScriptBackend.Backend.call"
+      "Zcash.Runtime.Historical.ScriptBackend.Backend.call",
+      "Zcash.Experimental.NU8.Authorization.Legacy.scan",
+      "Zcash.Runtime.V7LegacyProbe.collect",
+      "Zcash.Runtime.V7LegacyProbe.response"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.rejected_input": [
+      "Zcash.Experimental.NU8.Authorization.Legacy.check_script_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.finish_script_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.scan_script",
+      "Zcash.Experimental.NU8.Authorization.Legacy.replay_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.prepared_job",
+      "Zcash.Experimental.NU8.Authorization.Legacy.job_at",
+      "Zcash.Experimental.NU8.Authorization.Legacy.job_count",
+      "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob",
+      "Zcash.Experimental.NU8.Authorization.bound",
+      "Zcash.Experimental.NU8.Coins.Walk.coverage"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.rejected_verification": [
+      "Zcash.Experimental.NU8.Authorization.Legacy.rejected_input",
+      "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.verification",
+      "Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial",
+      "Zcash.Experimental.NU8.Authorization.Legacy.Truthful",
+      "Zcash.Pools.Transparent.Script.VM.Meaning"
     ]
   },
   "specifications": [
@@ -324,6 +373,7 @@
   ],
   "reference": [
     "test_checksig_exact_trace",
+    "test_first_failure_is_the_last_reached_input",
     "test_hash_instruction_event",
     "test_indices_context_and_real_verification",
     "test_normalizes_caller_selection",
@@ -334,5 +384,10 @@
   "runner-controls": [
     "test_exact_response_inventory",
     "test_primitive_context_and_result"
+  ],
+  "proof-controls": [
+    "test_external_contract_is_not_self_selected",
+    "test_missing_exported_module_is_rejected",
+    "test_sentinel_location_is_bound_to_owner_source"
   ]
 }

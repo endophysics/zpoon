@@ -64,6 +64,7 @@ import all Zcash.Experimental.NU8
 import all Zcash.Experimental.NU8.Authorization.Legacy
 import all Zcash.Experimental.NU8.Authorization.LegacyExec
 import all Zcash.Experimental.NU8.Authorization.LegacyProofs
+import all Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
 import all Zcash.Experimental.NU8.Authorization.LegacyReplayProofs
 import all Zcash.Experimental.NU8.Authorization.LegacySpec
 import all Zcash.Experimental.NU8.Authorization.Scope

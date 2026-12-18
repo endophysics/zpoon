@@ -103,6 +103,25 @@ class LegacyReferenceControls(unittest.TestCase):
         self.assertNotEqual(a['message'],b['message'])
         self.assertTrue(a['events'][-1]['result'] and b['events'][-1]['result'])
 
+    def test_first_failure_is_the_last_reached_input(self):
+        healthy = self.results['legacy-prefix-retry']
+        self.assertEqual([r['index'] for r in healthy['coverage']], [0, 1, 2])
+        for i, position in enumerate(('first', 'middle', 'last')):
+            result = self.results['legacy-prefix-' + position]
+            self.assertEqual(set(result), {'id', 'parent', 'error', 'attempts'})
+            self.assertEqual(result['error'], 'script')
+            self.assertEqual(result['parent'], healthy['parent'])
+            self.assertEqual(result['attempts'][:-1], healthy['coverage'][:i])
+            failed = result['attempts'][-1]
+            self.assertEqual((failed['occurrence'], failed['index'], failed['outcome']), (1, i, 'falseTop'))
+            self.assertEqual(failed['message'], healthy['coverage'][i]['message'])
+            self.assertIs(failed['events'][-1]['result'], False)
+            self.assertIs(healthy['coverage'][i]['events'][-1]['result'], True)
+        a, b = self.results['legacy-equal-zero']['coverage']
+        self.assertEqual((a['index'], b['index']), (0, 1))
+        self.assertEqual((a['lock'], a['unlock'], a['events']), (b['lock'], b['unlock'], []))
+        self.assertEqual(b['events'], [])
+
     def test_rejections_and_recovery(self):
         for name, error in {'legacy-unsupported-metadata':'metadata', 'legacy-wrong-outpoint':'missing',
                             'legacy-wrong-kind':'kind', 'legacy-stale-row':'parent',

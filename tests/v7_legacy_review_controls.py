@@ -44,13 +44,12 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             shutil.copytree(original, directory)
             manifest = copy.deepcopy(initial)
             mutation(directory, manifest)
-            files = {name: directory / name for name in manifest['files']}
-            output = base / (label + '.tar.gz')
-            pin = transport.pack(output, files, review.MANIFEST, review.encoded(manifest))
-            revised = copy.deepcopy(selected)
-            revised['archive'] = review.content(output)
-            revised['manifestSha256'] = pin
-            rejected(label, lambda: review.verify(output, revised, vendor))
+            # Re-seal the extracted manifest. Relocation above exercises the
+            # real archive reader; negative controls exercise its same consumer.
+            (directory / review.MANIFEST).write_bytes(review.encoded(manifest))
+            revised = dict(selected, manifestSha256=transport.digest(directory / review.MANIFEST))
+            rejected(label, lambda: review.verify_issued(directory, revised, vendor))
+            shutil.rmtree(directory)
 
         def repair(directory, manifest, changed=(), removed=()):
             path = directory / 'gate/receipt.json'
@@ -99,15 +98,20 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             ident = rows[0]['id']
             rows[0] = dict(rows[1], id=ident)
 
-        for name in ('requests.jsonl', 'expected.jsonl', 'probe.stdout', 'audit.stdout', 'controls.json',
-                     'campaign.json', 'primitive-requests.jsonl', 'primitive-replies.jsonl'):
-            reseal('omit-' + name, omit('gate/' + name))
+        for name in ('requests.jsonl', 'expected.jsonl', 'probe.stdout', 'proofs/audit.stdout', 'controls.json',
+                     'campaign.json', 'primitive-requests.jsonl', 'primitive-replies.jsonl', 'outcomes.stdout',
+                     'provider/report.json', 'proofs/environment.json',
+                     'proofs/modules/Zcash/Experimental/NU8/Authorization/LegacyProofs.ir.sig'):
+            reseal('omit-' + name.replace('/', '-'), omit('gate/' + name))
+        reseal('omit-preservation', omit('preservation/index.json'))
+        reseal('omit-cutoff', omit('preservation/cutoff/old.stdout'))
         reseal('omit-mutation', omit(nested[0]))
         reseal('substitute-request', transform('requests.jsonl', substitute))
         reseal('duplicate-response', transform('probe.stdout', duplicate))
         reseal('retag-response', transform('probe.stdout', retag))
         reseal('duplicate-primitive', transform('primitive-replies.jsonl', duplicate))
-        for name in ('source/' + review.PROBE, review.NATIVE, 'source/tools/v7_legacy_qualification.py',
+        for name in ('source/' + review.PROBE, 'source/' + review.OUTCOME_BIN, review.NATIVE,
+                     'source/tools/v7_legacy_qualification.py',
                      'source/requirements/current-contract.json'):
             reseal('changed-' + name.replace('/', '-'), alter(name))
         for name in review.PROTOCOL:
@@ -115,7 +119,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         bad = base / 'bad-vendor'
         bad.mkdir()
         rejected('wrong Zebra', lambda: review.verify(archive, selected, bad))
-        for key in ('revision', 'sourceSha256', 'contractDigest', 'manifestSha256'):
+        for key in ('revision', 'sourceSha256', 'contractDigest', 'manifestSha256', 'preservationSha256'):
             wrong = copy.deepcopy(selected)
             wrong[key] = '0' * (40 if key == 'revision' else 64)
             rejected('wrong-' + key, lambda: review.verify(archive, wrong, vendor))
@@ -124,7 +128,8 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         rejected('wrong-archive', lambda: review.verify(archive, wrong, vendor))
     return {'status': 'passed', 'controls': ['relocation', 'omissions', 'same-count-substitution', 'duplicate',
             'primitive-duplicate', 'stale-probe', 'stale-native', 'untrusted-reader', 'changed-contract',
-            'protocol-omissions', 'wrong-vendor', 'independent-descriptor-selection']}
+            'protocol-omissions', 'wrong-vendor', 'independent-descriptor-selection',
+            'proof-companion', 'proof-environment', 'provider-evidence', 'outcome-evidence', 'preservation-evidence']}
 
 
 def main():
