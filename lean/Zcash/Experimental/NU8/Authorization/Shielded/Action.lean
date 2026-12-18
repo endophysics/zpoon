@@ -61,16 +61,20 @@ theorem ActionPlan.calls_length (p : ActionPlan) (adapter : ActionAdapter) :
     (p.calls adapter).length = p.actions.length + 2 := by
   simp [ActionPlan.calls, ActionPlan.callsWith, Nat.add_comm, Nat.add_left_comm]
 
-/-- Native predicates describe the arguments actually consumed, not the
-mathematical statement or knowledge of a signing key. -/
+/-- Native predicates describe the operation and its actual arguments, not
+knowledge of a signing key. RedPallas SpendAuth uses the authorization base;
+Binding uses the value-commitment randomness base, even on identical bytes. -/
 structure ActionAlgorithms where
   proof : Pool → CircuitRevision → List (List Hash32) → ByteArray → Prop
-  signature : Pool → Hash32 → Digest → ByteArray → Prop
+  spendSignature : Pool → Hash32 → Digest → ByteArray → Prop
+  bindingSignature : Pool → Hash32 → Digest → ByteArray → Prop
 
 def ActionAlgorithms.callMeaning (alg : ActionAlgorithms) (pool : Pool) (call : Call) : Prop :=
-  match call.args with
-  | .proof rows bytes => alg.proof pool .postNu63 rows bytes
-  | .signature key message bytes => alg.signature pool key message bytes
+  match call.role, call.args with
+  | .aggregateProof, .proof rows bytes => alg.proof pool .postNu63 rows bytes
+  | .actionSignature _, .signature key message bytes => alg.spendSignature pool key message bytes
+  | .binding, .signature key message bytes => alg.bindingSignature pool key message bytes
+  | _, _ => False
 
 def ActionReceiptMeaning (alg : ActionAlgorithms) (pool : Pool) (receipts : List Receipt) : Prop :=
   ∀ r ∈ receipts, r.accepted = true → alg.callMeaning pool r.call
@@ -155,8 +159,8 @@ structure ActionRawVerified (alg : ActionAlgorithms) (adapter : ActionAdapter) (
     (p.actions.zipIdx.map (fun (a, i) => adapter.row p i a))
     (p.source.body.auth.proof.extract p.source.owner.authCursor.bytes)
   actions : ∀ pair ∈ p.actions.zipIdx,
-    alg.signature p.pool pair.1.effect.rk pair.1.auth.message pair.1.auth.signature
-  binding : alg.signature p.pool (adapter.bindingKey p) p.binding.message p.binding.signature
+    alg.spendSignature p.pool pair.1.effect.rk pair.1.auth.message pair.1.auth.signature
+  binding : alg.bindingSignature p.pool (adapter.bindingKey p) p.binding.message p.binding.signature
 
 private theorem meaning_of_call {alg : ActionAlgorithms} {pool : Pool} {receipts : List Receipt} {call : Call}
     (meaning : ActionReceiptMeaning alg pool receipts)
@@ -202,7 +206,8 @@ theorem actionRawVerified_of_receipts {alg adapter p receipts}
 signature operations. These are not extraction or soundness assumptions. -/
 structure ActionSemanticAlgorithms where
   proof : Pool → CircuitRevision → List PublicInputs → ByteArray → Prop
-  signature : Pool → Point → Digest → ByteArray → Prop
+  spendSignature : Pool → Point → Digest → ByteArray → Prop
+  bindingSignature : Pool → Point → Digest → ByteArray → Prop
 
 structure ActionVerifierMeaning (raw : ActionAlgorithms) (sem : ActionSemanticAlgorithms)
     (adapter : ActionAdapter) (p : ActionPlan) (inputs : Action → PublicInputs) : Prop where
@@ -211,11 +216,11 @@ structure ActionVerifierMeaning (raw : ActionAlgorithms) (sem : ActionSemanticAl
       (p.source.body.auth.proof.extract p.source.owner.authCursor.bytes) →
     sem.proof p.pool .postNu63 (p.actions.map inputs)
       (p.source.body.auth.proof.extract p.source.owner.authCursor.bytes)
-  action : ∀ a ∈ p.actions, raw.signature p.pool a.effect.rk a.auth.message a.auth.signature →
-    sem.signature p.pool (inputs a).rk a.auth.message a.auth.signature
+  action : ∀ a ∈ p.actions, raw.spendSignature p.pool a.effect.rk a.auth.message a.auth.signature →
+    sem.spendSignature p.pool (inputs a).rk a.auth.message a.auth.signature
   binding : ∀ key, adapter.bindingKey p = key.representation →
-    raw.signature p.pool (adapter.bindingKey p) p.binding.message p.binding.signature →
-    sem.signature p.pool key p.binding.message p.binding.signature
+    raw.bindingSignature p.pool (adapter.bindingKey p) p.binding.message p.binding.signature →
+    sem.bindingSignature p.pool key p.binding.message p.binding.signature
 
 structure ActionVerified (group : GroupOps) (adapter : ActionAdapter)
     (sem : ActionSemanticAlgorithms) (p : ActionPlan) (inputs : Action → PublicInputs)
@@ -224,8 +229,8 @@ structure ActionVerified (group : GroupOps) (adapter : ActionAdapter)
   aggregate : sem.proof p.pool .postNu63 (p.actions.map inputs)
     (p.source.body.auth.proof.extract p.source.owner.authCursor.bytes)
   actions : ∀ pair ∈ p.actions.zipIdx,
-    sem.signature p.pool (inputs pair.1).rk pair.1.auth.message pair.1.auth.signature
-  binding : sem.signature p.pool (group.bindingKey (p.actions.map (fun a => (inputs a).cv))
+    sem.spendSignature p.pool (inputs pair.1).rk pair.1.auth.message pair.1.auth.signature
+  binding : sem.bindingSignature p.pool (group.bindingKey (p.actions.map (fun a => (inputs a).cv))
     p.source.owner.balance) p.binding.message p.binding.signature
 
 theorem actionVerified_of_receipts {group adapter raw sem p inputs anchor flags receipts}
@@ -248,7 +253,7 @@ raw signature even when other Actions have equal fields. -/
 theorem ActionVerified.actionAt {group adapter sem p inputs anchor flags}
     (verified : ActionVerified group adapter sem p inputs anchor flags)
     {i : Nat} {a : Action} (selected : p.actions[i]? = some a) :
-    sem.signature p.pool (inputs a).rk a.auth.message a.auth.signature := by
+    sem.spendSignature p.pool (inputs a).rk a.auth.message a.auth.signature := by
   have member : (a, i) ∈ p.actions.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr selected
   exact verified.actions (a, i) member
 
@@ -267,7 +272,7 @@ structure ActionExtraction (group : GroupOps) (primitives : Primitives)
       (p.source.body.auth.proof.extract p.source.owner.authCursor.bytes) →
     ∃ witnesses, actionReturned witnesses ∧ OrderedActions
       (ActionRelation group primitives .postNu63) (p.actions.map inputs) witnesses
-  bindingSignature : sem.signature p.pool
+  bindingSignature : sem.bindingSignature p.pool
       (group.bindingKey (p.actions.map (fun a => (inputs a).cv)) p.source.owner.balance)
       p.binding.message p.binding.signature →
     ∃ zero, bindingReturned zero
