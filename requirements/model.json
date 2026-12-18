@@ -1914,7 +1914,8 @@
         "source:protocol:spendstatement",
         "source:protocol:outputstatement",
         "source:protocol:actionstatement",
-        "source:protocol:concretereddsa"
+        "source:protocol:concretereddsa",
+        "source:protocol:reddsabatchvalidate"
       ],
       "depends_on": [
         {"rule":"rule:transaction:experimental-typed-coins","kind":"composition","status":"resolved"},
@@ -1953,12 +1954,12 @@
         {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling-statements","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.SaplingVerified.statements","kind":"soundness","subject":"Interpret Sapling statements and authorizations","scope":"Requires group laws and Groth16 and cofactored RedJubjub verifier meanings."},
         {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling-balance","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.SaplingVerified.balance","kind":"soundness","subject":"Lift the signed Sapling balance","scope":"Requires bounded lifting, associated proof and binding witnesses, and security for their particular openings."},
         {"id":"claim:transaction:experimental-v7-shielded-authorization-action-readback","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.checkAction_iff","kind":"equivalence","subject":"Check post-NU6.3 aggregate and signature inputs","scope":"Ten fields per Action, exact proof, commitment-derived key output and all original signatures. Acceptance is checked separately."},
-        {"id":"claim:transaction:experimental-v7-shielded-authorization-actions","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.actions","kind":"soundness","subject":"Derive Orchard and Ironwood verified inputs","scope":"Original pool, one aggregate, local signatures and binding under explicit representation and verifier meanings."},
-        {"id":"claim:transaction:experimental-v7-shielded-authorization-action-balance","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.ActionVerified.hiddenBalance","kind":"soundness","subject":"Lift each Orchard-protocol balance separately","scope":"Conditional on post-NU6.3 statements, bounded lifting, transcript-specific extraction and opening security."}
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-actions","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.actions","kind":"soundness","subject":"Derive Orchard and Ironwood verified inputs","scope":"Original pool and ordered post-NU6.3 aggregate, per-site RedPallas SpendAuth, and RedPallas Binding on the signed commitment fold under explicit role-specific receipt, representation and verifier meanings."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-action-balance","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.ActionVerified.hiddenBalance","kind":"soundness","subject":"Lift each Orchard-protocol balance separately","scope":"Conditional on post-NU6.3 statements, Binding-specific extraction on the original binding key, message and signature, transcript-associated openings, commitment security and bounded lifting."}
       ],
       "native_premises": [
         "Pinned Sapling Groth16 Spend and Output keys and RedJubjub per-use verification, not a common bundle message.",
-        "Separate Orchard and Ironwood post-NU6.3 aggregate matrices, Pallas point decoding, signed commitment folds and RedPallas calls.",
+        "Separate Orchard and Ironwood post-NU6.3 aggregate matrices, Pallas point decoding, signed commitment folds, RedPallas SpendAuth for each Action and RedPallas Binding for the derived key.",
         "Faithful worker, scoped transport, selected parameters and per-use verdicts. The SDK and independent reference need not be independent primitive implementations."
       ],
       "scenarios": ["scenario:experimental-v7-shielded-authorization"],
@@ -5102,7 +5103,7 @@
     {
       "id": "obligation:transaction:experimental-v7-shielded-authorization",
       "subject": "Experimental V7 shielded authorization with distinct messages per site",
-      "scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
+      "scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Action signatures require RedPallas SpendAuth; the signed commitment fold requires RedPallas Binding. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
       "support": "partial",
       "unknown_gaps": [
         "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
@@ -5114,7 +5115,10 @@
         {"container":"source:zip:zip-0219-md","path":"atlas/source/zcash-zips-source/zips/zip-0219.md","line_start":135,"line_end":149,"locator":"atlas/source/zcash-zips-source/zips/zip-0219.md:135-149","digest":"7123a38bb2494d02f4a112a2602d4c72ab22dacb2b6117fde92498d3d1b86c46"},
         {"container":"source:zip:zip-0258-md","path":"atlas/source/zcash-zips-source/zips/zip-0258.md","line_start":85,"line_end":105,"locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:85-105","digest":"3f8783ad7f3009ec52c1e01dbe3ccc684667280b1a418ba7ae8f7b77c7c83898"},
         {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":85,"line_end":110,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:85-110","digest":"c4203a33a3395fa179137920ea1c22a5af5f80db752cd9745801812b36088e7b"},
-        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14088,"line_end":14090,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090","digest":"c5d121ed2eb95ad4399a94aca3a1a3d4a39a79a8873516c9e6cb02e6d7b36ce6"}
+        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14088,"line_end":14090,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090","digest":"c5d121ed2eb95ad4399a94aca3a1a3d4a39a79a8873516c9e6cb02e6d7b36ce6"},
+        {"container":"source:protocol:concretereddsa","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11350,"line_end":11356,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11350-11356","digest":"8f2d0b34550f8c847a0661866a88cd73916e49c78d65e0600023192186b85992"},
+        {"container":"source:protocol:concretereddsa","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11381,"line_end":11392,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11381-11392","digest":"1ef9082177e9f3a8e7ddeaf683152f7e7ebed2d2b3a8e23f5b108eea44b69ea9"},
+        {"container":"source:protocol:reddsabatchvalidate","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":20903,"line_end":20907,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:20903-20907","digest":"c626750f70e4113105a601b7195a0b85dfc05d1c0f8cb4dd623b0862bea55bc0"}
       ],
       "rules": ["rule:transaction:experimental-v7-shielded-authorization"]
     },
@@ -7848,7 +7852,7 @@
       "revision": "experimental-nu8-zip248",
       "upgrades": ["experimental"],
       "transaction_formats": [7],
-      "definition_scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
+      "definition_scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Action signatures require RedPallas SpendAuth; the signed commitment fold requires RedPallas Binding. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
       "definition": {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.required"},
       "executors": [
         {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.allocate"},
@@ -7890,7 +7894,10 @@
         {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0219.md:135-149"},
         {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:85-105"},
         {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:85-110"},
-        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090"}
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11350-11356"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11381-11392"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:20903-20907"}
       ],
       "unknown_gaps": [
         "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
@@ -12058,7 +12065,7 @@
       "domains": ["transaction","encoding","runtime"],
       "upgrades": ["experimental"],
       "required_families": ["positive","crypto","metadata","policy","representation","model-only","consumed-matrix","receipts","harness","mutation","operational"],
-      "authorization_controls_sha256": "d4779dd3ef21cc4b2032ab366258985e8332eb7282880f3ebd6da1b9d0e78ed0",
+      "authorization_controls_sha256": "b519c13a83288bf5708eb659e395bd4bebf388dd4200ddb13a41e5121edb6214",
       "authorization_mutations": [
         {"fault":"sapling-common-message","kind":"behavioral-kill","witness":"sapling","preserved":"output-only"},
         {"fault":"sapling-omit-binding","kind":"behavioral-kill","witness":"sapling-binding-index-zero-message","preserved":"sapling"},
@@ -12082,6 +12089,10 @@
         {"fault":"ironwood-flags-ignored","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"ironwood"},
         {"fault":"ironwood-flags-constant","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"ironwood"},
         {"fault":"ironwood-flags-misinterpreted","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"orchard"},
+        {"fault":"orchard-action-as-binding","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
+        {"fault":"orchard-binding-as-spendauth","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
+        {"fault":"ironwood-action-as-binding","kind":"behavioral-kill","witness":"ironwood","preserved":"orchard"},
+        {"fault":"ironwood-binding-as-spendauth","kind":"behavioral-kill","witness":"ironwood","preserved":"orchard"},
         {"fault":"transpose-pool","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
         {"fault":"coupled-source-omission","kind":"behavioral-kill","witness":"three-pool","preserved":"orchard"},
         {"fault":"ignore-false","kind":"behavioral-kill","witness":"late-ironwood-after-valid-pools","preserved":"ironwood"},
@@ -12089,7 +12100,7 @@
         {"fault":"weaken-inventory","kind":"behavioral-kill","witness":"ironwood","preserved":"absent-bundles"},
         {"fault":"plan-only-success","kind":"behavioral-kill","witness":"three-pool","preserved":"absent-bundles"}
       ],
-      "expected": "Independently read the bounded originals, resolve spent coins, derive every field, key and per-site digest, and compare the entire proposal and observed calls. Preserve operational refusals and require live distinguishing mutations.",
+      "expected": "Independently read the bounded originals, resolve spent coins, derive every field, key and per-site digest, and compare the entire proposal and observed calls. Preserve operational refusals and require live distinguishing mutations. Distinguish SpendAuth and Binding on identical inputs, reject a coupled semantic collapse, and isolate both wrong native verifier choices in each pool.",
       "anchors": [
         {"path":"tools/v7_authorization_qualification.py","anchor":"def run("},
         {"path":"tools/v7_authorization_reference.py","anchor":"def inventory("},
@@ -12098,7 +12109,8 @@
         {"path":"tools/v7_native_mutations.py","anchor":"def run("},
         {"path":"tools/v7_action_observer.py","anchor":"def observe("},
         {"path":"lean/Zcash/Runtime/WireV7/AuthorizationProbe.lean","anchor":"def evaluate "},
-        {"path":"lean/Tests/V7AuthorizationDependencies.lean","anchor":"run_cmd do"}
+        {"path":"lean/Tests/V7AuthorizationDependencies.lean","anchor":"run_cmd do"},
+        {"path":"lean/Tests/V7AuthorizationSchemes.lean","anchor":"theorem fromPlan "}
       ]
     },
     {

@@ -97,11 +97,16 @@
     {"fault":"ironwood-flags-ignored","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"ironwood"},
     {"fault":"ironwood-flags-constant","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"ironwood"},
     {"fault":"ironwood-flags-misinterpreted","kind":"behavioral-kill","witness":"ironwood-proof-flags-only","preserved":"orchard"},
+    {"fault":"orchard-action-as-binding","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
+    {"fault":"orchard-binding-as-spendauth","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
+    {"fault":"ironwood-action-as-binding","kind":"behavioral-kill","witness":"ironwood","preserved":"orchard"},
+    {"fault":"ironwood-binding-as-spendauth","kind":"behavioral-kill","witness":"ironwood","preserved":"orchard"},
     {"fault":"transpose-pool","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
     {"fault":"coupled-source-omission","kind":"behavioral-kill","witness":"three-pool","preserved":"orchard"},
     {"fault":"ignore-false","kind":"behavioral-kill","witness":"late-ironwood-after-valid-pools","preserved":"ironwood"},
     {"fault":"trust-observer-row","kind":"behavioral-kill","witness":"ironwood","preserved":"absent-bundles"},
     {"fault":"weaken-inventory","kind":"behavioral-kill","witness":"ironwood","preserved":"absent-bundles"},
     {"fault":"plan-only-success","kind":"behavioral-kill","witness":"three-pool","preserved":"absent-bundles"}
-  ]
+  ],
+  "schemeControl": {"family":"model-only","id":"redpallas-scheme-separation","outcome":"expected-proof-failure","consumer":"Tests/V7AuthorizationSchemes.lean","consumerSha256":"601ac7c8c7da3f392976c751fa2684daa703ef07663b16c0ff1f4e6764ebecd9","preserved":"spendControl","failures":["shared tuple","receipt","represented binding","verifier bridge","plan","binding extraction"],"fault":"interpret Binding as SpendAuth from raw receipt through represented binding extraction"}
 }
