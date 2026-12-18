@@ -197,6 +197,12 @@ when the theorem prints the same. The check detects drift, not which claim is
 stronger. `ZPOON_EXPECTED_CONTRACT_SHA256` lets a caller supply an independent
 expectation. A local editor who controls the verifier and baseline can change both.
 
+`requirements/current-contract.json` stores declaration metadata once and groups
+forbidden imports by source. Use `tools/integrity.py`'s `read_contract` to obtain
+the expanded, verified contract. Its `digest` covers the expanded content, not
+the storage encoding. Repacking changes the file and source inventory hashes,
+so it does not transfer an earlier run's evidence to a new checkout.
+
 An observation binds the selected contract, sources, toolchains, profile,
 actual executable/input identities, and receipts. Failed, blocked, zero,
 stale, or unobserved work is not a pass. `docs --observations REPORT` checks

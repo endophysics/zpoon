@@ -9,14 +9,21 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import pairwise
 import json
 import re
 from pathlib import Path
 import subprocess
 from typing import Any, Iterable, Mapping, Sequence
 
+if __package__:
+    from .offline_config import strict_json
+else:
+    from offline_config import strict_json
+
 
 CONTRACT_SCHEMA = "zpoon.integrity.contract.v1"
+_STORAGE_SCHEMA = "zpoon.integrity.contract.compact.v1"
 LEAN_EXPORT_SCHEMA = "zpoon.integrity.lean-export.v1"
 
 # Primitive operation interfaces must remain below validation composition. These
@@ -850,13 +857,107 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return result
 
 
+def _pack_policy(rules: list[dict]) -> dict:
+    """Factor only reversible rule IDs. Never infer edges from the current module inventory."""
+    groups = {"layer": {}, "spec": {}}
+    explicit = []
+    for rule in rules:
+        source, target = rule["from_prefix"], rule["to_prefix"]
+        kind, _, pair = rule["id"].partition(":")
+        if kind in groups and pair == f"{source}->{target}":
+            groups[kind].setdefault(source, []).append(target)
+        else:
+            explicit.append(rule)
+    return {**groups, "explicit": explicit}
+
+
+def _unpack_policy(packed: dict) -> dict:
+    if not isinstance(packed, dict) or packed.keys() != {"layer", "spec", "explicit"}:
+        raise IntegrityError("malformed compact import policy")
+    rules = _normalise_import_policy({"import_policy": {"forbidden": packed["explicit"]}})["forbidden"]
+    for kind in ("layer", "spec"):
+        if not isinstance(packed[kind], dict):
+            raise IntegrityError(f"malformed compact {kind} groups")
+        for source, targets in packed[kind].items():
+            if not source or not isinstance(targets, list) or not targets:
+                raise IntegrityError(f"malformed compact {kind} targets")
+            for target in targets:
+                _required_string(target, f"compact {kind} target")
+                rules.append({"id": f"{kind}:{source}->{target}", "from_prefix": source, "to_prefix": target})
+    rules.sort(key=lambda row: row["id"])
+    if any(a["id"] == b["id"] for a, b in pairwise(rules)) or _pack_policy(rules) != packed:
+        raise IntegrityError("duplicate or noncanonical compact import policy")
+    return {"forbidden": rules}
+
+
+def _pack_contract(contract: Mapping[str, Any]) -> dict:
+    # The binding already carries each name, in exactly the declaration row order.
+    names = contract["binding"]["declarations"]
+    declarations = contract["declarations"]
+    if len(names) != len(declarations):
+        raise IntegrityError("declaration binding length differs")
+    indices: dict[bytes, int] = {}
+    metadata = []
+    rows = []
+    for name, declaration in zip(names, declarations, strict=True):
+        fields = declaration.copy()
+        if fields.pop("name_text") != name:
+            raise IntegrityError("declaration binding order differs")
+        type_digest = fields.pop("type_digest")
+        index = indices.setdefault(canonical_json(fields), len(metadata))
+        if index == len(metadata):
+            metadata.append(fields)
+        rows.append([index, type_digest])
+    return {**contract, "schema": _STORAGE_SCHEMA, "declarations": {"metadata": metadata, "rows": rows},
+            "import_policy": _pack_policy(contract["import_policy"]["forbidden"])}
+
+
+def _unpack_contract(stored: dict) -> dict:
+    table = stored.get("declarations")
+    binding = stored.get("binding")
+    if not isinstance(table, dict) or table.keys() != {"metadata", "rows"} or not isinstance(binding, dict):
+        raise IntegrityError("malformed compact declaration table")
+    names, metadata, rows = binding.get("declarations"), table["metadata"], table["rows"]
+    if not all(isinstance(part, list) for part in (names, metadata, rows)) or len(names) != len(rows):
+        raise IntegrityError("malformed compact declaration inventory")
+    for fields in metadata:
+        if (not isinstance(fields, dict) or "name_text" in fields or "type_digest" in fields
+                or not isinstance(fields.get("compiler"), dict) or not isinstance(fields.get("axioms"), list)):
+            raise IntegrityError("malformed compact declaration metadata")
+    if len({canonical_json(fields) for fields in metadata}) != len(metadata):
+        raise IntegrityError("duplicate compact declaration metadata")
+
+    declarations = []
+    used = 0
+    for name, row in zip(names, rows, strict=True):
+        if not isinstance(row, list) or len(row) != 2:
+            raise IntegrityError("malformed compact declaration row")
+        index, type_digest = row
+        if type(index) is not int or not 0 <= index < len(metadata) or index > used:
+            raise IntegrityError("invalid compact declaration metadata index")
+        if index == used:
+            used += 1
+        fields = metadata[index]
+        # Sharing is on disk only: a consumer editing one row must not change another.
+        declarations.append({**fields, "name_text": _required_string(name, "declaration name"),
+                             "type_digest": _required_string(type_digest, "declaration type digest"),
+                             "compiler": fields["compiler"].copy(), "axioms": fields["axioms"].copy()})
+    if used != len(metadata):
+        raise IntegrityError("unused compact declaration metadata")
+    return {**stored, "schema": CONTRACT_SCHEMA, "declarations": declarations,
+            "import_policy": _unpack_policy(stored.get("import_policy"))}
+
+
 def read_contract(path: Path) -> dict[str, Any]:
+    """Verify the same logical contract for compact selections and archived expanded contracts."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        value = strict_json(path.read_text(encoding="utf-8"), path)
+    except (OSError, ValueError) as error:
         raise IntegrityError(f"cannot read contract {path}: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError(f"contract {path} must be an object")
+    if value.get("schema") == _STORAGE_SCHEMA:
+        value = _unpack_contract(value)
     if value.get("schema") != CONTRACT_SCHEMA:
         raise IntegrityError(f"contract {path} has unsupported schema {value.get('schema')!r}")
     recorded = _required_string(value.get("digest"), f"contract {path}.digest")
@@ -900,17 +1001,17 @@ def check(
 
 def apply(path: Path, candidate: Mapping[str, Any]) -> None:
     """Explicitly replace a selected contract.  Routine checks never call this."""
-    value = _json_copy(candidate, "contract replacement")
-    if value.get("schema") != CONTRACT_SCHEMA:
+    if candidate.get("schema") != CONTRACT_SCHEMA:
         raise IntegrityError("replacement has an unsupported contract schema")
-    recorded = _required_string(value.get("digest"), "replacement digest")
-    core = dict(value)
+    recorded = _required_string(candidate.get("digest"), "replacement digest")
+    core = dict(candidate)
     del core["digest"]
     if digest(core) != recorded:
         raise IntegrityError("replacement digest does not match its content")
+    packed = _pack_contract(candidate)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(canonical_json(value) + b"\n")
+    temporary.write_bytes(canonical_json(packed) + b"\n")
     temporary.replace(path)
 
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Integrity contract storage
+
+- Reduce the size of `requirements/current-contract.json` without changing
+  the selected semantic digest or requiring Git LFS. The verifier also reads
+  previously issued expanded contracts.
+
 ## Personalized BLAKE2b-256
 
 - Add a pure Lean implementation and prove that its raw digest agrees with
