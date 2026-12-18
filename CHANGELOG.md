@@ -13,6 +13,17 @@
 - Distinguish RedPallas SpendAuth from Binding in verified Orchard and
   Ironwood obligations and in the assumptions for binding extraction.
 
+## Experimental V7 legacy authorization
+
+- Execute original V7 legacy inputs with the resolved signing and accounting
+  coins. Check every nonempty signature operand, even when key search skips it.
+- Inspect ordered Script records with `v7_legacy_probe`. This does not execute
+  PQ inputs, verify shielded authorization, or publish a candidate.
+- Distinguish invalid transcripts from checked Script rejections. Rejection
+  identifies the failing input and preserves the parent for a fresh retry.
+- Require freshly elaborated proofs and include the historical Script, signing,
+  resolution and complete-validator boundary checks in the review delivery.
+
 ## Experimental typed coin resolution
 
 - Resolve legacy and PQ inputs in one inventory, including outputs of earlier

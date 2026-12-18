@@ -11,29 +11,29 @@ namespace Zcash.Pools.Transparent.Script.VM
 
 /-- A non-signature legacy script can succeed without any primitive requests. -/
 theorem true_script :
-    Runs (execute ⟨0, 0, 0, 0⟩ ByteArray.empty (ByteArray.mk #[81])) [] (.ok ()) := by
+    Runs (execute ⟨0, 0, 0, 0, false⟩ ByteArray.empty (ByteArray.mk #[81])) [] (.ok ()) := by
   with_unfolding_all exact .done
 
 /-- A false final stack item is a semantic rejection, not an accepted empty trace. -/
 theorem false_script :
-    Runs (execute ⟨0, 0, 0, 0⟩ ByteArray.empty (ByteArray.mk #[0])) [] (.error .falseTop) := by
+    Runs (execute ⟨0, 0, 0, 0, false⟩ ByteArray.empty (ByteArray.mk #[0])) [] (.error .falseTop) := by
   with_unfolding_all exact .done
 
 /-- An invalid opcode in an inactive branch does not execute. -/
 theorem skipped_invalid :
-    Runs (execute ⟨0, 0, 0, 0⟩ ByteArray.empty
+    Runs (execute ⟨0, 0, 0, 0, false⟩ ByteArray.empty
       (ByteArray.mk #[0, 99, 255, 104, 81])) [] (.ok ()) := by
   with_unfolding_all exact .done
 
 /-- Negative zero is numerically zero and is inverted by OP_NOT. -/
 theorem negative_zero_not :
-    Runs (execute ⟨0, 0, 0, 0⟩ ByteArray.empty
+    Runs (execute ⟨0, 0, 0, 0, false⟩ ByteArray.empty
       (ByteArray.mk #[1, 128, 145])) [] (.ok ()) := by
   with_unfolding_all exact .done
 
 /-- Disabled opcodes fail even inside an inactive branch. -/
 theorem skipped_disabled :
-    Runs (execute ⟨0, 0, 0, 0⟩ ByteArray.empty
+    Runs (execute ⟨0, 0, 0, 0, false⟩ ByteArray.empty
       (ByteArray.mk #[0, 99, 171, 104, 81])) [] (.error .disabled) := by
   with_unfolding_all exact .done
 

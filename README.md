@@ -61,7 +61,9 @@ On the experimental NU8 branch, `import Zcash.Experimental.NU8` also exposes
 The raw digest API takes supplied spent outputs. For
 [typed coin resolution](docs/qualification.md#experimental-typed-coin-resolution),
 start with a retained inventory and ordered original V5–V7 transactions instead.
-Neither operation verifies signatures or enables NU8 consensus.
+Neither operation verifies signatures. The separate
+[V7 legacy authorization component](docs/qualification.md#experimental-v7-legacy-authorization)
+executes each legacy input against its resolved output. It does not enable NU8 consensus.
 
 ## Commands
 

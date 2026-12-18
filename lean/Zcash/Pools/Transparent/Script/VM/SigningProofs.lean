@@ -226,6 +226,12 @@ private theorem layout_iff (site : Site) (ops : Nat) (stack : List ByteArray)
       split <;> try omega
       rfl
 
+theorem layout_unique (a : Layout site ops stack (.ok l))
+    (b : Layout site ops stack (.ok other)) : l = other := by
+  have eq := ((layout_iff site ops stack (.ok l)).2 a).symm.trans
+    ((layout_iff site ops stack (.ok other)).2 b)
+  exact Except.ok.inj eq
+
 private theorem search_runs (ctx : Context) (site : Site) (keys : List ByteArray)
     (si ki : Nat) (sigs : List ByteArray) (k : Except Failure Bool → Plan α)
     (events : List Event) (result : Except Failure α) :
@@ -311,42 +317,132 @@ theorem signing_iff (ctx : Context) (site : Site) (ops : Nat) (stack : List Byte
         rw [h] at eq
         cases eq
         exact ⟨rfl, rfl⟩
-      | failed layout _ | done layout _ =>
+      | policy layout _ _ | failed layout _ _ | done layout _ _ =>
         have eq := (layout_iff ..).2 layout
         rw [h] at eq
         contradiction
   | ok l =>
-    rw [search_runs]
-    constructor
-    · rintro ⟨first, out, rest, search, run, eq⟩
-      cases out with
-      | error e =>
-        simp only [runs_done_iff] at run
-        rcases run with ⟨rfl, rfl⟩
-        simp only [List.append_nil] at eq
-        subst events
-        exact Signing.failed ((layout_iff ..).1 h) search
-      | ok b =>
-        simp only [runs_done_iff] at run
-        rcases run with ⟨rfl, rfl⟩
-        simp only [List.append_nil] at eq
-        subst events
-        exact Signing.done ((layout_iff ..).1 h) search
-    · intro rel
-      cases rel with
-      | bad layout =>
-        have eq := (layout_iff ..).2 layout
-        rw [h] at eq
-        contradiction
-      | failed layout search =>
-        have eq := (layout_iff ..).2 layout
-        rw [h] at eq
-        cases eq
-        exact ⟨_, .error _, [], search, .done, by simp⟩
-      | done layout search =>
-        have eq := (layout_iff ..).2 layout
-        rw [h] at eq
-        cases eq
-        exact ⟨_, .ok _, [], search, .done, by simp⟩
+    by_cases policy : ctx.requireAll = false ∨ OperandPolicy l
+    · have good : ¬ (ctx.requireAll = true ∧ ¬ OperandPolicy l) := by
+        rcases policy with off | valid <;> simp_all
+      simp only [ite_eq_right good]
+      rw [search_runs]
+      constructor
+      · rintro ⟨first, out, rest, search, run, eq⟩
+        cases out with
+        | error e =>
+          simp only [runs_done_iff] at run
+          rcases run with ⟨rfl, rfl⟩
+          simp only [List.append_nil] at eq
+          subst events
+          exact Signing.failed ((layout_iff ..).1 h) policy search
+        | ok b =>
+          simp only [runs_done_iff] at run
+          rcases run with ⟨rfl, rfl⟩
+          simp only [List.append_nil] at eq
+          subst events
+          exact Signing.done ((layout_iff ..).1 h) policy search
+      · intro rel
+        cases rel with
+        | bad layout =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          contradiction
+        | policy layout required bad =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          cases eq
+          exact (good ⟨required, bad⟩).elim
+        | failed layout _ search =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          cases eq
+          exact ⟨_, .error _, [], search, .done, by simp⟩
+        | done layout _ search =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          cases eq
+          exact ⟨_, .ok _, [], search, .done, by simp⟩
+    · have bad : ctx.requireAll = true ∧ ¬ OperandPolicy l := by
+        cases hc : ctx.requireAll <;> simp_all
+      simp only [ite_eq_left bad, runs_done_iff]
+      constructor
+      · rintro ⟨rfl, rfl⟩
+        exact .policy ((layout_iff ..).1 h) bad.1 bad.2
+      · intro rel
+        cases rel with
+        | bad layout =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          contradiction
+        | policy layout _ _ => exact ⟨rfl, rfl⟩
+        | failed layout valid _ | done layout valid _ =>
+          have eq := (layout_iff ..).2 layout
+          rw [h] at eq
+          cases eq
+          exact (policy valid).elim
+
+/-- A successful signature opcode has checked the entire decoded inventory,
+including operands the key search never reaches. -/
+theorem signing_success_operands
+    (run : Signing ctx site ops stack events (.ok result))
+    (required : ctx.requireAll = true) :
+    ∃ l, Layout site ops stack (.ok l) ∧ OperandPolicy l := by
+  generalize eq : (Except.ok result : Except Failure (Nat × List ByteArray)) = out at run
+  cases run with
+  | bad => cases eq
+  | policy => cases eq
+  | failed => cases eq
+  | done layout policy _ =>
+    exact ⟨_, layout, policy.resolve_left (by simp [required])⟩
+
+/-- Every actual verification comes from the admitted key and DER operand. -/
+theorem search_verify_origin
+    (run : Search ctx site si ki sigs keys events result)
+    (member : Event.verify trial digest b ∈ events) :
+    ∃ c, trial = makeTrial c ∧ c.operand ∈ sigs ∧
+      StrictDER c.operand ∧ KeySyntax c.key ∧
+      c.operand = trial.der.push trial.tag := by
+  induction run with
+  | complete => simp at member
+  | short => simp at member
+  | fail enough check =>
+    cases check <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at member <;>
+      cases member
+  | step enough check next ih =>
+    simp only [List.mem_append] at member
+    rcases member with first | rest
+    · cases check <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at first
+      case empty => cases first
+      case key => cases first
+      case verify nonempty der key suffix tag available width =>
+        rcases first with impossible | found
+        · cases impossible
+        · cases found
+          exact ⟨_, rfl, by simp, der, key, suffix⟩
+    · obtain ⟨c, eq, belongs, der, key, suffix⟩ := ih rest
+      refine ⟨c, eq, ?_, der, key, suffix⟩
+      split at belongs
+      · exact List.mem_cons_of_mem _ belongs
+      · exact belongs
+
+theorem signing_verify_origin
+    (run : Signing ctx site ops stack events result)
+    (required : ctx.requireAll = true)
+    (member : Event.verify trial digest b ∈ events) :
+    ∃ c, trial = makeTrial c ∧ StrictDER c.operand ∧ KeySyntax c.key ∧
+      c.operand = trial.der.push trial.tag ∧ trial.tag = 1 := by
+  cases run with
+  | bad => simp at member
+  | policy => simp at member
+  | failed layout policy search | done layout policy search =>
+    have valid := policy.resolve_left (by simp [required])
+    obtain ⟨c, eq, belongs, der, key, suffix⟩ := search_verify_origin search member
+    have nonempty : c.operand.size ≠ 0 := by
+      unfold StrictDER at der
+      omega
+    have tag := (valid c.operand belongs).resolve_left nonempty
+    refine ⟨c, eq, der, key, suffix, ?_⟩
+    simpa [eq, makeTrial] using tag
 
 end Zcash.Pools.Transparent.Script.VM

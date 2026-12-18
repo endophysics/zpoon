@@ -25,7 +25,7 @@ def version : TxView → Nat
   | .v6 _ => 6
 
 def context (tx : TxView) (i : Nat) (wire : InputView) : VM.Context :=
-  ⟨i, tx.supported.outputs.length, tx.supported.lockTime.toNat, wire.sequence.toNat⟩
+  ⟨i, tx.supported.outputs.length, tx.supported.lockTime.toNat, wire.sequence.toNat, false⟩
 
 /-- Only per-hash and per-ECDSA meanings; no native success, digest, count,
 transport or Script predicate. Association and exhaustion are proved separately. -/

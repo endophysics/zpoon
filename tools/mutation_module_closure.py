@@ -282,6 +282,13 @@ class Closure:
             if modules != self.order or source_only is not None:
                 raise ValueError('incomplete pristine module selection')
             return {'pristine': {}, 'sourceOnly': None}
+        if source_only is None:
+            # Compiled entry points must retain the terminal's five roles too.
+            affected = self.affected(changes, self.order)
+            if modules != affected:
+                raise ValueError('incomplete rebuilt module selection')
+            return {'pristine': {m: roles for m, roles in self.inventory.items() if m not in affected},
+                    'sourceOnly': None}
         if source_only not in self.sources:
             raise ValueError('missing source-only terminal')
         affected = self.affected(changes, [*modules, source_only])

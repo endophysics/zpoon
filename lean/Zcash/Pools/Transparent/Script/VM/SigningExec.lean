@@ -68,9 +68,11 @@ def signing (ctx : Context) (site : Site) (ops : Nat)
     (stack : List ByteArray) : Plan (Nat × List ByteArray) :=
   match signingLayout site ops stack with
   | .error e => .done (.error e)
-  | .ok l => searchCandidates ctx site 0 0 l.signatures l.keys fun r =>
-    match r with
-    | .error e => .done (.error e)
-    | .ok b => .done (finish site l.ops l.tail l.multi b)
+  | .ok l =>
+    if ctx.requireAll = true ∧ ¬ OperandPolicy l then .done (.error .hashType)
+    else searchCandidates ctx site 0 0 l.signatures l.keys fun r =>
+      match r with
+      | .error e => .done (.error e)
+      | .ok b => .done (finish site l.ops l.tail l.multi b)
 
 end Zcash.Pools.Transparent.Script.VM

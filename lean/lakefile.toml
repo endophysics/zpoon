@@ -183,6 +183,14 @@ name = "v7_authorization_probe"
 root = "Zcash.Runtime.WireV7.AuthorizationProbe"
 
 [[lean_exe]]
+name = "v7_legacy_probe"
+root = "Zcash.Runtime.V7LegacyProbe"
+
+[[lean_exe]]
+name = "v7_legacy_outcomes"
+root = "Tests.V7LegacyOutcomes"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

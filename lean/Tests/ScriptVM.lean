@@ -30,7 +30,7 @@ private def component (backend : ScriptBackend.Backend) (row : Json) : IO Json :
   let unlock ← get (row.getObjVal? "unlock" >>= decodeHex)
   let lock ← get (row.getObjVal? "lock" >>= decodeHex)
   let ctx : VM.Context := ⟨← get (row.getObjValAs? Nat "inputIndex"), ← get (row.getObjValAs? Nat "outputCount"),
-    ← get (row.getObjValAs? Nat "lockTime"), ← get (row.getObjValAs? Nat "sequence")⟩
+    ← get (row.getObjValAs? Nat "lockTime"), ← get (row.getObjValAs? Nat "sequence"), false⟩
   let results ← IO.mkRef (← get (row.getObjVal? "results" >>= Json.getArr?)).toList
   let call := fun (n : Nat) (event : VM.Event) => do
     match event with

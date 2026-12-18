@@ -1101,6 +1101,116 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental V7 legacy authorization
+
+`v7_legacy_probe` takes the same original JSONL requests as
+[typed coin resolution](#experimental-typed-coin-resolution). Supply the draft
+branch `0x42e13092` (decimal `1122054290`) as the epoch and in each V7 header.
+The cut must select the configured draft. Signing filters are ignored: every
+site must support variant zero and every original V7 legacy input has a record,
+even a zero-event input. The output is a `conditional-legacy` proposal and
+ordered coverage, **not** a transaction verdict.
+
+`Legacy.check` distinguishes source refusal, association, replay mismatch
+and checked Script failure. Success requires exact ordered equality with **all**
+prepared jobs and successful replay. A Script refusal carries only `attempts`:
+the successful prefix and one final failed record. The final record gives the
+original occurrence, local index and VM reason. No later input is run. A wrong
+scope, missing job on success, wrong job or record after failure is an
+association error. A malformed event sequence is `replay` with the mismatch
+reason. The first reached error wins. A driver report inconsistent with a
+completed replay is `driver`, never a Script verdict.
+
+Source and request limits precede collection. Provider or transport failure
+during collection, or exhaustion of the observation or response budget, cannot
+certify a Script refusal. The probe stops on backend protocol faults; start a
+fresh process and backend. A checked rejection allows a fresh request in the
+same process. Retry from the original parent in either case: no failed call
+returns a proposal, coverage or resumable continuation.
+
+Resolution, metadata and digest limits precede execution. After stack layout,
+all nonempty signature operands must end in `01` before key search. This
+includes skipped signatures, not the extra multisig element, unused pushes
+or inactive branches. Encoding checks still apply only to reached candidates.
+A compound suffix/DER violation reports `hashType` first by component choice.
+The byte is not hashed as a mode. P2SH uses the outer spent script in the
+message. CLTV is input-local; global finality is not checked.
+
+[Downstream use](../examples/downstream/V7Legacy.lean) separates exact
+execution from primitive truth. `rejected_input` recovers the resolved row
+and failing input directly from a checked rejection. `rejected_verification`
+uses event-level truth to identify the Boolean and the continuation to that
+failure. `OriginalJob.operands` covers successful layouts within
+`VM.EvaluationSigning`, not arbitrary failing prefixes. The pure parent
+equality does not prove process recovery. The native process supplies individual
+hashes and secp256k1 answers (including high-S normalization). Lean computes
+the messages and replays the responses. There is no full V7 native oracle.
+PQ coins are committed, not executed. Shielded verification, ancestry,
+funding authenticity, complete block contents and resource limits, deployment
+and state installation remain outside the certificate.
+
+From this checkout use a fresh external `$RUN`, a separate matching `$ZEBRA`
+tree and the independently selected contract digest. Use the provisioned
+`$INPUTS` from the historical Script gate. The prebuild below is convenient;
+the authorization gate independently compiles the library, proof and audit
+imports from source with the pinned compiler. It checks the public downstream
+consumer and compares a fresh private environment export against `$CONTRACT`.
+The library loads in contract order before the audit so that Lean assigns
+shared equation lemmas to the same owners. The gate rejects stale proof
+sources and missing, modified or extra live artifacts.
+
+```sh
+(cd lean && lake build v7_legacy_probe v7_legacy_outcomes +Zcash.Experimental.NU8 \
+  typed_coin_probe v7_digest_probe script_vm_probe historical_worker mixed_block_commitments_probe)
+cargo build --locked --offline --release -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
+cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin historical-canopy-reference --bin script-vm-observe
+PROBE="$PWD/lean/.lake/build/bin/v7_legacy_probe"
+NATIVE="$PWD/crates/offline-native/target/release/historical-canopy-reference"
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/gate" v7-legacy \
+  --probe "$PROBE" --native "$NATIVE" --expected-contract-digest "$CONTRACT"
+preserve() {
+  python3 -B tools/v7_legacy_preservation.py "$@" --probe "$PROBE" --native "$NATIVE" \
+    --vendor "$ZEBRA" --contract "$CONTRACT"
+}
+preserve checks --output "$RUN/checks"
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/coins" typed-coins \
+  --probe "$PWD/lean/.lake/build/bin/typed_coin_probe" --expected-contract-digest "$CONTRACT"
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/digests" v7-digests \
+  --probe "$PWD/lean/.lake/build/bin/v7_digest_probe" --expected-contract-digest "$CONTRACT"
+CARGO_TARGET_DIR="$RUN/cargo/target" preserve script --output "$RUN/script-run" \
+  --inputs "$INPUTS" --native-dir "$(dirname "$NATIVE")" \
+  --sha-backend "$PWD/target/release/sha256-batch" --blake-backend "$PWD/target/release/blake2b256-batch"
+preserve create --output "$RUN/preservation" --checks "$RUN/checks" \
+  --coins "$RUN/coins" --digests "$RUN/digests" --script-run "$RUN/script-run"
+python3 -B tools/v7_legacy_review.py export --root "$PWD" --output "$RUN/gate" \
+  --probe "$PROBE" --native "$NATIVE" --vendor "$ZEBRA" --revision "$(git rev-parse HEAD)" \
+  --preservation "$RUN/preservation" --archive "$RUN/legacy.tar.gz" --descriptor "$RUN/descriptor.json"
+```
+
+Keep the original descriptor and communicate its SHA-256 separately. From a
+trusted matching reader checkout, without executing the archived binaries:
+
+```sh
+python3 -B tools/v7_legacy_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/legacy.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+python3 -B tests/v7_legacy_review_controls.py --vendor "$ZEBRA" \
+  --archive "$RUN/legacy.tar.gz" --descriptor "$RUN/descriptor.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+```
+
+The descriptor binds the preservation index, including its impact matrix,
+standard checks, compiled historical Script capsule, typed-coin and digest
+evidence and complete-validator cutoffs. Detached verification checks these
+observations and the five files per proof module; it does not rerun Lean
+or native code. The gate compares complete responses and primitive exchanges
+with the independent reference. Mutation witnesses compare compiled and fresh
+baselines with interpreted mutants after rebuilding the affected modules.
+The coupled experiment deliberately weakens the operand relation and its
+provenance conclusion together; its local refinement is not a proof of the
+original rule.
+
 ### Experimental typed coin resolution
 
 `Zcash.Experimental.NU8.Coins.submit` takes a retained parent and an ordered

@@ -17,6 +17,7 @@ public import Zcash.Experimental.NU8.Fees.CompositionProofs
 public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
+public import Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -50,4 +51,10 @@ conditional proposal. Local inventory validity does not prove ancestry.
 `Authorization.Shielded.prepare` constructs all V7 shielded jobs on that
 resolution. `finish` checks ordered verifier replies; it neither installs
 the proposal nor decides anchor membership, Script or PQ authorization.
+
+`Authorization.Legacy.check` additionally checks a scoped dynamic Script
+transcript for every V7 legacy input. A Script refusal requires an exact
+replayed prefix ending at the reported input; association and replay errors
+are not refusals. Primitive truth is separate from replay. This component
+neither executes PQ inputs nor installs a candidate.
 -/
