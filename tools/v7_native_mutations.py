@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import tempfile
 
+from v7_digest_json import equal, load
+
 
 FAULTS = (
     ('sapling-common-message', 'sapling', 'output-only'),
@@ -24,13 +26,45 @@ FAULTS = (
 )
 
 
+# Association faults take the other balance from the original combined case.
+BALANCE_FAULTS = (
+    ('sapling-balance-sign', 'sapling-positive-balance', 'sapling', 'sapling', 'sign', None),
+    ('orchard-balance-sign-positive', 'orchard-positive-balance', 'orchard', 'orchard', 'sign', None),
+    ('ironwood-balance-sign-negative', 'ironwood-negative-balance', 'ironwood', 'ironwood', 'sign', None),
+    ('ironwood-balance-sign', 'ironwood-positive-balance', 'ironwood', 'ironwood', 'sign', None),
+    ('sapling-balance-zero', 'sapling-positive-balance', 'sapling', 'sapling', 'zero', None),
+    ('orchard-balance-zero-positive', 'orchard-positive-balance', 'orchard', 'orchard', 'zero', None),
+    ('ironwood-balance-zero-negative', 'ironwood-negative-balance', 'ironwood', 'ironwood', 'zero', None),
+    ('ironwood-balance-zero', 'ironwood-positive-balance', 'ironwood', 'ironwood', 'zero', None),
+    ('sapling-balance-from-orchard', 'three-pool-nonzero', 'sapling', 'sapling', 'other', 'orchard'),
+    ('orchard-balance-from-ironwood', 'three-pool-nonzero', 'orchard', 'orchard', 'other', 'ironwood'),
+    ('ironwood-balance-from-sapling', 'three-pool-nonzero', 'ironwood', 'ironwood', 'other', 'sapling'),
+)
+FLAG_FAULTS = (
+    ('orchard-flags-ignored', 'orchard-proof-flags-only', 'orchard', 'orchard', 'ignored'),
+    ('orchard-flags-constant', 'orchard-proof-flags-only', 'orchard', 'orchard', 'constant'),
+    ('orchard-flags-misinterpreted', 'orchard-proof-flags-only', 'ironwood', 'orchard', 'misinterpreted'),
+    ('ironwood-flags-ignored', 'ironwood-proof-flags-only', 'ironwood', 'ironwood', 'ignored'),
+    ('ironwood-flags-constant', 'ironwood-proof-flags-only', 'ironwood', 'ironwood', 'constant'),
+    ('ironwood-flags-misinterpreted', 'ironwood-proof-flags-only', 'orchard', 'ironwood', 'misinterpreted'),
+)
+FAULTS += tuple((ident, witness, preserved) for ident, witness, preserved, *_ in BALANCE_FAULTS + FLAG_FAULTS)
+BALANCE = {row[0]: row for row in BALANCE_FAULTS}
+FLAGS = {row[0]: row for row in FLAG_FAULTS}
+POOL_SELECTION = {
+    'sapling': 'sapling', 'output-only': 'sapling',
+    'sapling-binding-index-zero-message': 'sapling',
+    'coinbase-ironwood': 'ironwood', 'orchard': 'orchard', 'ironwood': 'ironwood',
+}
+
+
 def _replace_once(text, old, new):
     if text.count(old) != 1:
         raise ValueError('mutation anchor is missing or ambiguous: ' + old[:100])
     return text.replace(old, new, 1)
 
 
-def _mutate(ident, src):
+def _mutate(ident, src, context=None):
     if ident == 'sapling-common-message':
         name = 'sapling.rs'
         text = src[name]
@@ -63,14 +97,59 @@ def _mutate(ident, src):
         text = _replace_once(src[name],
             'VerifyingKey::build(OrchardCircuitVersion::PostNu6_3)',
             'VerifyingKey::build(OrchardCircuitVersion::FixedPostNu6_2)')
+    elif ident in BALANCE:
+        _, _, _, pool, kind, _ = BALANCE[ident]
+        name = 'sapling.rs' if pool == 'sapling' else 'protocol.rs'
+        text = src[name]
+        if kind == 'sign':
+            old = ('sum - VALUE_COMMITMENT_VALUE_GENERATOR * balance' if pool == 'sapling'
+                   else 'sum - *VALUE_BASE * value')
+            text = _replace_once(text, old, old.replace('sum -', 'sum +'))
+        else:
+            value = ('0i64' if kind == 'zero' else
+                     'std::env::var("V7_OTHER_BALANCE").unwrap().parse::<i64>().unwrap()')
+            anchor = ('    let magnitude = jubjub::Scalar::from(bundle.balance.unsigned_abs());'
+                      if pool == 'sapling' else
+                      '    let magnitude = pallas::Scalar::from(bundle.balance.unsigned_abs());')
+            scalar = 'jubjub' if pool == 'sapling' else 'pallas'
+            text = _replace_once(text, anchor,
+                '    let mutant_balance = ' + value + ';\n'
+                '    let magnitude = ' + scalar + '::Scalar::from(mutant_balance.unsigned_abs());')
+            old_sign = 'bundle.balance.is_negative()' if pool == 'sapling' else 'bundle.balance < 0'
+            new_sign = 'mutant_balance.is_negative()' if pool == 'sapling' else 'mutant_balance < 0'
+            text = _replace_once(text, old_sign, new_sign)
+    elif ident in FLAGS:
+        if context is None:
+            raise ValueError(ident + ': missing flag context')
+        _, _, _, pool, kind = FLAGS[ident]
+        original, changed = context['originalFlags'], context['witnessFlags']
+        mask = original ^ changed
+        if not mask:
+            raise ValueError(ident + ': flag witness does not differ from healthy control')
+        if kind == 'ignored':
+            bit = mask & -mask
+            expression = f'(bundle.flags & !{bit}u8) | {original & bit}u8'
+        elif kind == 'constant':
+            expression = f'{original}u8'
+        else:
+            expression = f'bundle.flags ^ {mask}u8'
+        applies = 'ironwood' if pool == 'ironwood' else '!ironwood'
+        name = 'protocol.rs'
+        text = _replace_once(src[name],
+            '    let flags = Flags::from_byte(bundle.flags, version).ok_or("invalid protocol flags")?;',
+            f'    let mutant_flags = if {applies} {{ {expression} }} else {{ bundle.flags }};\n'
+            '    let flags = Flags::from_byte(mutant_flags, version).ok_or("invalid protocol flags")?;')
     else:
         raise ValueError('unknown fault ' + ident)
     return name, text
 
 
-def _exchange(binary, requests):
+def _exchange(binary, requests, other_balance=None):
     data = ''.join(json.dumps(q, separators=(',', ':')) + '\n' for q in requests)
-    proc = subprocess.run([str(binary)], input=data, text=True, capture_output=True, timeout=600)
+    env = os.environ.copy()
+    if other_balance is not None:
+        env['V7_OTHER_BALANCE'] = str(other_balance)
+    proc = subprocess.run([str(binary)], input=data, text=True, capture_output=True, timeout=600, env=env)
     if proc.returncode:
         raise RuntimeError('native execution failed: exit ' + str(proc.returncode))
     lines = proc.stdout.splitlines()
@@ -91,6 +170,26 @@ def _plan(row, pool):
     if len(plans) != 1:
         raise ValueError(row['id'] + ': expected exactly one ' + pool + ' plan')
     return plans[0]
+
+
+def select(target, ident):
+    """Return the exact independently expected native job for this fault and case."""
+    if ident in BALANCE:
+        _, witness, preserved, pool, _, _ = BALANCE[ident]
+        if target['id'] not in (witness, preserved):
+            raise ValueError(ident + ': unexpected target ' + target['id'])
+    elif ident in FLAGS:
+        _, witness, preserved, pool, _ = FLAGS[ident]
+        if target['id'] == preserved and preserved != pool:
+            pool = preserved
+        elif target['id'] not in (witness, preserved):
+            raise ValueError(ident + ': unexpected target ' + target['id'])
+    else:
+        matching = [f for f in FAULTS if f[0] == ident]
+        if len(matching) != 1 or target['id'] not in matching[0][1:]:
+            raise ValueError(ident + ': unexpected target ' + target['id'])
+        pool = POOL_SELECTION[target['id']]
+    return _plan(target, pool)
 
 
 def _call(reply, role, index):
@@ -153,6 +252,27 @@ def _kill(ident, before, after):
                 _except_calls(before, {'aggregateProof'}) == _except_calls(after, {'aggregateProof'})):
             raise AssertionError(ident + ': old key did not reject only the aggregate proof')
         return {'stage': 'aggregateProof', 'index': None, 'baseline': True, 'mutant': False}
+    if ident in BALANCE:
+        b, m = _call(before, 'binding', None), _call(after, 'binding', None)
+        if not (before['request']['bundle']['balance'] != 0 and b['accepted'] and not m['accepted'] and
+                b['args']['key'] != m['args']['key'] and before['derived'] != after['derived'] and
+                b['args']['message'] == m['args']['message'] and
+                b['args']['signature'] == m['args']['signature'] and
+                _except_calls(before, {'binding'}) == _except_calls(after, {'binding'}) and
+                all(c['accepted'] for c in before['calls'])):
+            raise AssertionError(ident + ': nonzero balance did not isolate binding verification')
+        return {'stage': 'binding', 'index': None, 'baseline': True, 'mutant': False}
+    if ident in FLAGS:
+        b, m = _call(before, 'aggregateProof', None), _call(after, 'aggregateProof', None)
+        other = _except_calls(before, {'aggregateProof'})
+        if not (not b['accepted'] and m['accepted'] and
+                b['args']['proof'] == m['args']['proof'] and
+                b['args']['instances'] != m['args']['instances'] and
+                before['derived'] == after['derived'] and
+                other == _except_calls(after, {'aggregateProof'}) and
+                other and all(c['accepted'] for c in other)):
+            raise AssertionError(ident + ': flag fault did not isolate aggregate proof verification')
+        return {'stage': 'aggregateProof', 'index': None, 'baseline': False, 'mutant': True}
     raise ValueError('unknown fault ' + ident)
 
 
@@ -180,57 +300,174 @@ def _build(root, work, ident, source_name, mutant):
     return binary
 
 
-def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]:
-    root, output, native = Path(root).resolve(), Path(output).resolve(), Path(native).resolve()
-    output.mkdir(parents=True, exist_ok=True)
+def _inputs(cases):
     by_id = {row['id']: row for row in cases}
     if len(by_id) != len(cases):
         raise ValueError('duplicate case id')
-    selections = {
-        'sapling': ('sapling', 'sapling'),
-        'output-only': ('output-only', 'sapling'),
-        'sapling-binding-index-zero-message': ('sapling-binding-index-zero-message', 'sapling'),
-        'coinbase-ironwood': ('coinbase-ironwood', 'ironwood'),
-        'orchard': ('orchard', 'orchard'),
-        'ironwood': ('ironwood', 'ironwood'),
+    return by_id
+
+
+def _context(ident, by_id):
+    if ident not in FLAGS:
+        return None
+    _, witness, _, pool, _ = FLAGS[ident]
+    return {'originalFlags': _plan(by_id[pool], pool)['request']['bundle']['flags'],
+            'witnessFlags': select(by_id[witness], ident)['request']['bundle']['flags']}
+
+
+def _auxiliary(ident, target):
+    if ident not in BALANCE or BALANCE[ident][4] != 'other':
+        return None
+    _, witness, _, pool, _, other = BALANCE[ident]
+    if target['id'] == witness:
+        source = _plan(target, other)['request']['bundle']['balance']
+        own = _plan(target, pool)['request']['bundle']['balance']
+        if not source or not own or source == own:
+            raise ValueError(ident + ': original balances must be distinct and nonzero')
+        return {'sourceCase': witness, 'sourcePool': other, 'balance': source}
+    # The preserved single-pool case has no occurrence of the other pool.
+    if any(p['request']['pool'] == other for p in target['native']):
+        raise ValueError(ident + ': preserved case unexpectedly contains other pool')
+    return {'sourceCase': target['id'], 'sourcePool': other, 'balance': 0, 'absent': True}
+
+
+def _edit(ident, source, by_id):
+    filename, mutant = _mutate(ident, source, _context(ident, by_id))
+    diff = ''.join(difflib.unified_diff(source[filename].splitlines(keepends=True),
+                   mutant.splitlines(keepends=True), fromfile='a/src/' + filename,
+                   tofile='b/src/' + filename))
+    return filename, mutant, diff
+
+
+def _rationale(ident):
+    if ident in BALANCE:
+        return ('The unchanged, nonzero original and signatures pass normally; the altered '
+                'balance derivation changes only the binding key and makes its signature fail.')
+    if ident in FLAGS:
+        return ('The original request has valid signatures but a proof for different flags; '
+                'the flag fault changes the proof statement and incorrectly accepts that proof.')
+    return {
+        'sapling-common-message': 'A shared message breaks the second per-site spend signature.',
+        'sapling-omit-binding': 'Omitting binding verification accepts the invalid binding signature.',
+        'disabled-action-signatures': 'Disabled spends still require every Action signature.',
+        'binding-balance-sign': 'The nonzero signed balance changes the binding key.',
+        'wrong-circuit-revision': 'The old circuit key rejects the valid aggregate proof.',
+    }[ident]
+
+
+def _commands(ident):
+    # ROOT is this source checkout, EVIDENCE is this mutant JSON, WORK is empty.
+    return {
+        'build': ('cp -R "$ROOT/crates/shielded-native" "$WORK/crate" && '
+                  'rm -rf "$WORK/crate/target" && '
+                  'jq -r .mutation "$EVIDENCE" | (cd "$WORK/crate" && git apply -) && '
+                  'CARGO_TARGET_DIR="$WORK/target" cargo build --offline --locked --message-format=json '
+                  '--manifest-path "$WORK/crate/Cargo.toml"'),
+        'witness': ('jq -c .witnessTrace.expected.request "$EVIDENCE" | '
+                    'env V7_OTHER_BALANCE="$(jq -r \'.witnessAuxiliary.balance // 0\' "$EVIDENCE")" '
+                    '"$WORK/target/debug/shielded-native"'),
+        'preserved': ('jq -c .preservedTrace.expected.request "$EVIDENCE" | '
+                      'env V7_OTHER_BALANCE="$(jq -r \'.preservedAuxiliary.balance // 0\' "$EVIDENCE")" '
+                      '"$WORK/target/debug/shielded-native"'),
     }
-    plans = {label: _plan(by_id[row], pool) for label, (row, pool) in selections.items()}
-    labels = list(plans)
-    observed = _exchange(native, [plans[label]['request'] for label in labels])
-    baseline = dict(zip(labels, observed, strict=True))
-    for label in labels:
-        if baseline[label] != plans[label]:
-            raise AssertionError(label + ': production does not match independent expected inventory')
+
+
+def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]:
+    root, output, native = Path(root).resolve(), Path(output).resolve(), Path(native).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    by_id = _inputs(cases)
     source_root = root / 'crates' / 'shielded-native'
     source = {name: (source_root / 'src' / name).read_text() for name in ('sapling.rs', 'protocol.rs')}
     hashes = {name: hashlib.sha256((source_root / name).read_bytes()).hexdigest()
               for name in ('Cargo.toml', 'Cargo.lock')}
+    plans = {}
+    for ident, witness, preserved in FAULTS:
+        for label in (witness, preserved):
+            job = select(by_id[label], ident)
+            plans[(label, job['request']['pool'])] = job
+    keys = list(plans)
+    observed = _exchange(native, [plans[key]['request'] for key in keys])
+    baseline = dict(zip(keys, observed, strict=True))
+    for key in keys:
+        if baseline[key] != plans[key]:
+            raise AssertionError(str(key) + ': production does not match independent expected inventory')
     results = []
     with tempfile.TemporaryDirectory(prefix='v7-native-mutations-') as tmp:
         work = Path(tmp)
         for ident, witness, preserved in FAULTS:
-            filename, mutant = _mutate(ident, source)
+            witness_job, control_job = select(by_id[witness], ident), select(by_id[preserved], ident)
+            witness_key = (witness, witness_job['request']['pool'])
+            control_key = (preserved, control_job['request']['pool'])
+            witness_aux, control_aux = _auxiliary(ident, by_id[witness]), _auxiliary(ident, by_id[preserved])
+            filename, mutant, diff = _edit(ident, source, by_id)
             binary = _build(root, work, ident, filename, mutant)
-            changed, control = _exchange(binary, [plans[witness]['request'], plans[preserved]['request']])
-            if control != baseline[preserved]:
+            changed, = _exchange(binary, [witness_job['request']],
+                                 witness_aux['balance'] if witness_aux else None)
+            control, = _exchange(binary, [control_job['request']],
+                                 control_aux['balance'] if control_aux else None)
+            if control != baseline[control_key]:
                 raise AssertionError(ident + ': preserved control changed')
-            kill = _kill(ident, baseline[witness], changed)
-            diff = ''.join(difflib.unified_diff(source[filename].splitlines(keepends=True),
-                            mutant.splitlines(keepends=True), fromfile='a/src/' + filename,
-                            tofile='b/src/' + filename))
+            kill = _kill(ident, baseline[witness_key], changed)
             evidence = {'id': ident, 'witness': witness, 'preserved': preserved,
-                        'stage': kill, 'build': {'mode': 'cargo build --offline --locked',
+                        'stage': kill, 'rationale': _rationale(ident), 'commands': _commands(ident),
+                        'witnessAuxiliary': witness_aux, 'preservedAuxiliary': control_aux,
+                        'build': {'mode': 'cargo build --offline --locked', 'exitCode': 0, 'fresh': True,
                         'manifestSha256': hashes['Cargo.toml'], 'lockSha256': hashes['Cargo.lock'],
                         'originalSourceSha256': hashlib.sha256(source[filename].encode()).hexdigest(),
                         'mutantSourceSha256': hashlib.sha256(mutant.encode()).hexdigest(),
                         'mutantBinarySha256': hashlib.sha256(binary.read_bytes()).hexdigest()},
+                        'run': {'witnessExitCode': 0, 'preservedExitCode': 0},
                         'mutation': diff,
-                        'witnessTrace': {'expected': plans[witness],
-                                         'production': baseline[witness], 'mutant': changed},
-                        'preservedTrace': {'expected': plans[preserved],
-                                           'production': baseline[preserved], 'mutant': control}}
+                        'witnessTrace': {'expected': witness_job,
+                                         'production': baseline[witness_key], 'mutant': changed},
+                        'preservedTrace': {'expected': control_job,
+                                           'production': baseline[control_key], 'mutant': control}}
             (output / (ident + '.json')).write_text(json.dumps(evidence, sort_keys=True, indent=2) + '\n')
             results.append({'id': ident, 'witness': witness, 'preserved': preserved,
                             'stage': kill, 'evidence': ident + '.json'})
     (output / 'index.json').write_text(json.dumps(results, sort_keys=True, indent=2) + '\n')
     return results
+
+
+def verify(root: Path, directory: Path, targets: list[dict]) -> list[dict]:
+    """Reconstruct edits and recheck all retained traces without executing a mutant."""
+    root, directory = Path(root), Path(directory)
+    by_id = _inputs(targets)
+    source_root = root / 'crates' / 'shielded-native'
+    source = {name: (source_root / 'src' / name).read_text() for name in ('sapling.rs', 'protocol.rs')}
+    hashes = {name: hashlib.sha256((source_root / name).read_bytes()).hexdigest()
+              for name in ('Cargo.toml', 'Cargo.lock')}
+    index = load(directory / 'index.json')
+    if len(index) != len(FAULTS):
+        raise ValueError('native mutation index has wrong length')
+    for item, (ident, witness, preserved) in zip(index, FAULTS, strict=True):
+        evidence = load(directory / (ident + '.json'))
+        filename, mutant, diff = _edit(ident, source, by_id)
+        build = evidence['build']
+        expected_build = {'mode': 'cargo build --offline --locked', 'exitCode': 0, 'fresh': True,
+                          'manifestSha256': hashes['Cargo.toml'], 'lockSha256': hashes['Cargo.lock'],
+                          'originalSourceSha256': hashlib.sha256(source[filename].encode()).hexdigest(),
+                          'mutantSourceSha256': hashlib.sha256(mutant.encode()).hexdigest()}
+        if (any(build.get(k) != v for k, v in expected_build.items()) or
+                len(build.get('mutantBinarySha256', '')) != 64 or
+                any(c not in '0123456789abcdef' for c in build['mutantBinarySha256']) or
+                evidence['mutation'] != diff or evidence['commands'] != _commands(ident) or
+                evidence['rationale'] != _rationale(ident) or
+                evidence['run'] != {'witnessExitCode': 0, 'preservedExitCode': 0} or
+                (evidence['id'], evidence['witness'], evidence['preserved']) != (ident, witness, preserved)):
+            raise ValueError(ident + ': mutation metadata mismatch')
+        for label, trace_name, auxiliary_name in ((witness, 'witnessTrace', 'witnessAuxiliary'),
+                                                  (preserved, 'preservedTrace', 'preservedAuxiliary')):
+            expected = select(by_id[label], ident)
+            trace = evidence[trace_name]
+            if (not equal(trace['expected'], expected) or not equal(trace['production'], expected) or
+                    not equal(evidence[auxiliary_name], _auxiliary(ident, by_id[label]))):
+                raise ValueError(ident + ': trace or balance source mismatch')
+        if not equal(evidence['preservedTrace']['mutant'], evidence['preservedTrace']['expected']):
+            raise ValueError(ident + ': preserved control changed')
+        kill = _kill(ident, evidence['witnessTrace']['expected'], evidence['witnessTrace']['mutant'])
+        expected_item = {'id': ident, 'witness': witness, 'preserved': preserved,
+                         'stage': kill, 'evidence': ident + '.json'}
+        if not equal(evidence['stage'], kill) or not equal(item, expected_item):
+            raise ValueError(ident + ': index or failure stage mismatch')
+    return index

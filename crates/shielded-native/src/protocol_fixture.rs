@@ -3,13 +3,16 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
+use incrementalmerkletree::{Hashable, Level};
 use orchard::{
     builder::{Builder, BundleType, InProgress, Unauthorized},
     bundle::{Bundle, BundleVersion, Flags},
     circuit::{OrchardCircuitVersion, ProvingKey},
-    keys::{FullViewingKey, Scope, SpendingKey},
+    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+    note::{RandomSeed, Rho},
+    tree::{MerkleHashOrchard, MerklePath},
     value::NoteValue,
-    Anchor, Proof,
+    Anchor, Note, Proof,
 };
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
@@ -20,7 +23,7 @@ use crate::types::{bytes, Result};
 type Proven = Bundle<InProgress<Proof, Unauthorized>, i64>;
 static PK: LazyLock<ProvingKey> =
     LazyLock::new(|| ProvingKey::build(OrchardCircuitVersion::PostNu6_3));
-static CACHE: LazyLock<Mutex<HashMap<&'static str, Proven>>> =
+static CACHE: LazyLock<Mutex<HashMap<&'static str, (Proven, SpendingKey)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn compact(out: &mut Vec<u8>, n: usize) {
@@ -35,7 +38,7 @@ fn compact(out: &mut Vec<u8>, n: usize) {
     }
 }
 
-fn create(name: &str) -> Result<Proven> {
+fn create(name: &str) -> Result<(Proven, SpendingKey)> {
     let (version, flags, kind, seed) = match name {
         "orchard" => (
             BundleVersion::orchard_v3(),
@@ -55,6 +58,32 @@ fn create(name: &str) -> Result<Proven> {
             },
             32,
         ),
+        "orchard-positive-balance" | "orchard-negative-balance" => (
+            BundleVersion::orchard_v3(),
+            Flags::CROSS_ADDRESS_DISABLED,
+            BundleType::Transactional {
+                bundle_required: true,
+                pad_to_minimum: Some(2),
+            },
+            if name == "orchard-positive-balance" {
+                34
+            } else {
+                35
+            },
+        ),
+        "ironwood-positive-balance" | "ironwood-negative-balance" => (
+            BundleVersion::ironwood_v3(),
+            Flags::ENABLED,
+            BundleType::Transactional {
+                bundle_required: true,
+                pad_to_minimum: Some(2),
+            },
+            if name == "ironwood-positive-balance" {
+                36
+            } else {
+                37
+            },
+        ),
         "coinbase" => (
             BundleVersion::ironwood_v3(),
             Flags::SPENDS_DISABLED,
@@ -64,12 +93,64 @@ fn create(name: &str) -> Result<Proven> {
         _ => return Err("unknown protocol fixture".into()),
     };
     let mut rng = ChaCha20Rng::from_seed([seed; 32]);
-    let mut builder = Builder::new(kind, version, flags, Anchor::empty_tree())
+    let key = Option::<SpendingKey>::from(SpendingKey::from_bytes([0x42; 32]))
+        .ok_or("invalid deterministic fixture spending key")?;
+    let fvk = FullViewingKey::from(&key);
+    let recipient = fvk.address_at(0u32, Scope::External);
+    let value = match name {
+        "orchard-positive-balance" => 11,
+        "ironwood-positive-balance" => 5,
+        _ => 0,
+    };
+    let spend = if value != 0 {
+        let rho = Option::<Rho>::from(Rho::from_bytes(&[0; 32])).ok_or("invalid rho")?;
+        let rseed = Option::<RandomSeed>::from(RandomSeed::from_bytes([seed; 32], &rho))
+            .ok_or("invalid note seed")?;
+        let note = Option::<Note>::from(Note::from_parts(
+            recipient,
+            NoteValue::from_raw(value),
+            rho,
+            rseed,
+            version.note_version(),
+        ))
+        .ok_or("invalid note")?;
+        let path = MerklePath::from_parts(
+            0,
+            std::array::from_fn(|level| MerkleHashOrchard::empty_root(Level::from(level as u8))),
+        );
+        Some((note, path))
+    } else {
+        None
+    };
+    let anchor = spend
+        .as_ref()
+        .map_or_else(Anchor::empty_tree, |(note, path)| {
+            path.root(note.commitment().into())
+        });
+    let mut builder = Builder::new(kind, version, flags, anchor)
         .map_err(|e| format!("fixture builder: {e:?}"))?;
+    if let Some((note, path)) = spend {
+        builder
+            .add_spend(fvk.clone(), note, path)
+            .map_err(|e| format!("fixture spend: {e:?}"))?;
+    }
+    if name == "orchard-negative-balance" {
+        builder
+            .add_change_output(
+                fvk.clone(),
+                None,
+                recipient,
+                NoteValue::from_raw(3),
+                [0; 512],
+            )
+            .map_err(|e| format!("fixture output: {e:?}"))?;
+    }
+    if name == "ironwood-negative-balance" {
+        builder
+            .add_output(None, recipient, NoteValue::from_raw(3), [0; 512])
+            .map_err(|e| format!("fixture output: {e:?}"))?;
+    }
     if name == "coinbase" {
-        let key = Option::<SpendingKey>::from(SpendingKey::from_bytes([0x42; 32]))
-            .ok_or("invalid deterministic fixture spending key")?;
-        let recipient = FullViewingKey::from(&key).address_at(0u32, Scope::External);
         for value in [5, 0] {
             builder
                 .add_output(None, recipient, NoteValue::from_raw(value), [0; 512])
@@ -80,9 +161,10 @@ fn create(name: &str) -> Result<Proven> {
         .build::<i64>(&mut rng)
         .map_err(|e| format!("fixture build: {e:?}"))?
         .ok_or("fixture builder returned empty bundle")?;
-    bundle
+    let bundle = bundle
         .create_proof(&PK, &mut rng)
-        .map_err(|e| format!("fixture proof: {e:?}"))
+        .map_err(|e| format!("fixture proof: {e:?}"))?;
+    Ok((bundle, key))
 }
 
 pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
@@ -90,13 +172,18 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
         "orchard" => "orchard",
         "ironwood" => "ironwood",
         "coinbase" => "coinbase",
+        "orchard-positive-balance" => "orchard-positive-balance",
+        "orchard-negative-balance" => "orchard-negative-balance",
+        "ironwood-positive-balance" => "ironwood-positive-balance",
+        "ironwood-negative-balance" => "ironwood-negative-balance",
         _ => return Err("unknown protocol fixture".into()),
     };
     let mut cache = CACHE.lock().map_err(|_| "fixture cache poisoned")?;
     if !cache.contains_key(name) {
         cache.insert(name, create(name)?);
     }
-    let bundle = cache.get(name).ok_or("fixture cache failure")?;
+    let (bundle, key) = cache.get(name).ok_or("fixture cache failure")?;
+    let ask = SpendAuthorizingKey::from(key);
     let count = bundle.actions().len();
     if !messages.is_empty() && messages.len() != count + 1 {
         return Err("wrong protocol fixture message count".into());
@@ -106,7 +193,11 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
     // site and retain only the signature for that site's own message.
     let base = bundle
         .clone()
-        .apply_signatures(ChaCha20Rng::from_seed([41; 32]), [0; 32], &[])
+        .apply_signatures(
+            ChaCha20Rng::from_seed([41; 32]),
+            [0; 32],
+            std::slice::from_ref(&ask),
+        )
         .map_err(|e| format!("fixture authorization: {e:?}"))?;
     let mut effect = Vec::new();
     compact(&mut effect, count);
@@ -136,7 +227,11 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
         seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
         let signed = bundle
             .clone()
-            .apply_signatures(ChaCha20Rng::from_seed(seed), messages[i], &[])
+            .apply_signatures(
+                ChaCha20Rng::from_seed(seed),
+                messages[i],
+                std::slice::from_ref(&ask),
+            )
             .map_err(|e| format!("fixture site authorization: {e:?}"))?;
         let signature = if i == count {
             <[u8; 64]>::from(signed.authorization().binding_signature())

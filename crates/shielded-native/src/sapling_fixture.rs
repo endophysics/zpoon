@@ -21,13 +21,19 @@ struct Fixture {
     anchor: Anchor,
 }
 
-fn make_fixture(with_spends: bool) -> Result<Fixture> {
-    let seed = if with_spends { 0x31 } else { 0x32 };
+fn make_fixture(with_spends: bool, balance: u64) -> Result<Fixture> {
+    let seed = if balance != 0 {
+        0x33
+    } else if with_spends {
+        0x31
+    } else {
+        0x32
+    };
     let mut rng = ChaCha20Rng::from_seed([seed; 32]);
     let key =
         ExtendedSpendingKey::master(&[seed; 32]).ok_or("invalid deterministic fixture key")?;
     let (_, address) = key.default_address();
-    let note0 = address.create_note(NoteValue::ZERO, Rseed::AfterZip212([0x51; 32]));
+    let note0 = address.create_note(NoteValue::from_raw(balance), Rseed::AfterZip212([0x51; 32]));
     let note1 = address.create_note(NoteValue::ZERO, Rseed::AfterZip212([0x52; 32]));
     let leaf0 = Node::from_cmu(&note0.cmu());
     let leaf1 = Node::from_cmu(&note1.cmu());
@@ -74,13 +80,15 @@ fn make_fixture(with_spends: bool) -> Result<Fixture> {
     })
 }
 
-static SAPLING: LazyLock<Result<Fixture>> = LazyLock::new(|| make_fixture(true));
-static OUTPUT: LazyLock<Result<Fixture>> = LazyLock::new(|| make_fixture(false));
+static SAPLING: LazyLock<Result<Fixture>> = LazyLock::new(|| make_fixture(true, 0));
+static OUTPUT: LazyLock<Result<Fixture>> = LazyLock::new(|| make_fixture(false, 0));
+static POSITIVE: LazyLock<Result<Fixture>> = LazyLock::new(|| make_fixture(true, 7));
 
 pub fn fixture(name: &str, messages: &[String]) -> Result<serde_json::Value> {
     let fixture = match name {
         "sapling" => &*SAPLING,
         "output" => &*OUTPUT,
+        "sapling-positive-balance" => &*POSITIVE,
         _ => return Err("unknown Sapling fixture".into()),
     }
     .as_ref()

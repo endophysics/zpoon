@@ -54,17 +54,19 @@ def _splice_auth(q, ordinal, typ, field, replacement):
     q['transactions'][ordinal]['source'] = _source(wire.encode(env['value']))
 
 
-def _envelope(fixtures, legacy, pq, *, coinbase=False, balance_override=None):
+def _envelope(fixtures, legacy, pq, *, coinbase=False, balance_override=None, height=500):
     effects, auths, deltas = [], [], []
     if coinbase:
-        effects.append(('1', '0', fees_cases.cb(500, 10, ((0, 2),)).hex()))
+        effects.append(('1', '0', fees_cases.cb(height, 10, ((0, 2),)).hex()))
         deltas.append(('1', '0', '8'))
         effect = tr.payload(outs=[tr.legacy(3, b'\x51')])
         delta = -3
     else:
+        total = sum(balance_override[1] if balance_override and typ == balance_override[0]
+                    else value['balance'] for typ, value in fixtures.items())
         effect = tr.payload(ins=[tc._input(legacy)], pins=[tc._input(pq)],
-                            outs=[tr.legacy(16 if balance_override else 15, b'\x51')], pouts=[tr.pq(15)])
-        delta = -1 if balance_override else None
+                            outs=[tr.legacy(15 + total, b'\x51')], pouts=[tr.pq(15)])
+        delta = -total if total else None
     for typ, value in fixtures.items():
         effects.append((str(typ), '0', value['effect']))
         auths.append((str(typ), '0', value['auth']))
@@ -75,16 +77,26 @@ def _envelope(fixtures, legacy, pq, *, coinbase=False, balance_override=None):
                                extra_effects=effects, extra_auths=auths, extra_deltas=deltas))
 
 
-def _make(fixture, names, *, coinbase=False, stale=False, binding_index_zero=False, balance_override=None):
+def _make(fixture, names, *, coinbase=False, stale=False, binding_index_zero=False,
+          balance_override=None, flags_only=False, height=500):
     q = _base()
+    if any('positive-balance' in name or 'negative-balance' in name for name in names.values()):
+        q['balances'][2:5] = ['100', '100', '100']
     if balance_override:
         q['balances'][balance_override[0]] = '100'
+    q['context'].update(parent=str(height - 1), height=str(height))
+    q['funding']['cut'] = deepcopy(q['context'])
     legacy = tc._coin(9, 20)
     pq = tc._coin(12, 10, kind='pq', created=499, version=7)
     q['entries'] = [] if coinbase else [tc._entry(legacy), tc._entry(pq)]
     unsigned = {typ: fixture(name, []) for typ, name in names.items()}
+    if flags_only:
+        for value in unsigned.values():
+            effect = bytearray.fromhex(value['effect'])
+            effect[-1] ^= 2
+            value['effect'] = effect.hex()
     ordinal = 0 if coinbase else 1
-    source = _envelope(unsigned, legacy, pq, coinbase=coinbase, balance_override=balance_override)
+    source = _envelope(unsigned, legacy, pq, coinbase=coinbase, balance_override=balance_override, height=height)
     if coinbase:
         q['transactions'][0]['source'] = source
     else:
@@ -103,10 +115,14 @@ def _make(fixture, names, *, coinbase=False, stale=False, binding_index_zero=Fal
         elif binding_index_zero:
             messages[-1] = messages[0]
         signed[typ] = fixture(names[typ], messages)
+        if flags_only:
+            effect = bytearray.fromhex(signed[typ]['effect'])
+            effect[-1] ^= 2
+            signed[typ]['effect'] = effect.hex()
         if signed[typ]['effect'] != unsigned[typ]['effect'] or signed[typ]['balance'] != unsigned[typ]['balance']:
             raise ValueError('fixture changed effects or balance when signing')
     q['transactions'][ordinal]['source'] = _envelope(signed, legacy, pq, coinbase=coinbase,
-                                                       balance_override=balance_override)
+                                                       balance_override=balance_override, height=height)
     signed_inventory = ref.inventory(q, ordinal)
     for before, after in zip(inventory, signed_inventory, strict=True):
         if [c['args'] for c in before['calls'] if c['args']['kind'] == 'proof'] != [
@@ -146,6 +162,36 @@ def cases(fixture):
         q, ordinal = _make(fixture, names, coinbase=cb)
         made[label] = (q, ordinal)
         add(label, q, ordinal)
+    for label, names in (
+        ('sapling-positive-balance', {2: 'sapling-positive-balance'}),
+        ('orchard-positive-balance', {3: 'orchard-positive-balance'}),
+        ('ironwood-positive-balance', {4: 'ironwood-positive-balance'}),
+        ('ironwood-negative-balance', {4: 'ironwood-negative-balance'}),
+        ('three-pool-nonzero', {2: 'sapling-positive-balance',
+                                3: 'orchard-positive-balance',
+                                4: 'ironwood-negative-balance'}),
+    ):
+        q, ordinal = _make(fixture, names)
+        add(label, q, ordinal)
+    # ZIP 2006 forbids negative Orchard value balance from NU6.3 onward.
+    q, ordinal = _make(fixture, {3: 'orchard-negative-balance'})
+    add('orchard-negative-balance', q, ordinal, 'policy', native=False, error='bundleRange')
+    for name, typ in (('orchard', 3), ('ironwood', 4)):
+        q, ordinal = _make(fixture, {typ: name}, flags_only=True)
+        add(name + '-proof-flags-only', q, ordinal, 'crypto',
+            [(name, 'aggregateProof', None)])
+    # Pre-activation is a deployment refusal, before any native observations.
+    for height in (481, 482):
+        q, ordinal = _make(fixture, {4: 'coinbase'}, coinbase=True, height=height)
+        add('activation-height-' + str(height), q, ordinal)
+        if height == 481:
+            pre, pre_ordinal = _make(fixture, {4: 'coinbase'}, coinbase=True, height=480)
+            add('activation-height-480', pre, pre_ordinal, 'policy', native=False, error='inactive')
+            forged = deepcopy(q)
+            forged['context']['height'] = '482'
+            forged['funding']['cut'] = deepcopy(forged['context'])
+            add('activation-height-parent-disagreement', forged, ordinal, 'policy',
+                native=False, error='unresolvedCandidate')
     # Same proof, keys, root and effect bytes; only the V7 pool domain changes.
     equal, pos = _make(fixture, {3: 'orchard', 4: 'orchard'})
     add('equal-pool-inputs', equal, pos)

@@ -58,10 +58,16 @@ fn dispatch(line: &str) -> Result<Value> {
     #[cfg(feature = "fixture-factory")]
     if let Ok(q) = serde_json::from_str::<Fixture>(line) {
         return match q.fixture.as_str() {
-            "sapling" | "output" => sapling_fixture::fixture(&q.fixture, &q.messages),
-            "orchard" | "ironwood" | "coinbase" => {
-                protocol_fixture::fixture(&q.fixture, &q.messages)
+            "sapling" | "output" | "sapling-positive-balance" => {
+                sapling_fixture::fixture(&q.fixture, &q.messages)
             }
+            "orchard"
+            | "ironwood"
+            | "coinbase"
+            | "orchard-positive-balance"
+            | "orchard-negative-balance"
+            | "ironwood-positive-balance"
+            | "ironwood-negative-balance" => protocol_fixture::fixture(&q.fixture, &q.messages),
             _ => Err("unrecognized fixture".into()),
         };
     }
