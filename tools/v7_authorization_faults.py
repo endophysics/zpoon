@@ -2,6 +2,7 @@
 """Qualification-only relay. Always run the real worker before altering its replies."""
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -41,10 +42,18 @@ def corrupt(fault, replies):
 
 
 def main():
-    result = subprocess.run([os.environ['ZPOON_V7_NATIVE']], input=sys.stdin.buffer.read(),
+    payload = sys.stdin.buffer.read()
+    trace = os.getenv('ZPOON_V7_TRACE')
+    if trace:
+        with Path(trace).open('ab') as out:
+            out.write(payload)
+    result = subprocess.run([os.environ['ZPOON_V7_NATIVE']], input=payload,
                             capture_output=True, timeout=40, check=True)
     if result.stderr:
         raise ValueError('worker stderr')
+    if trace:
+        sys.stdout.buffer.write(result.stdout)
+        return
     fault = os.environ['ZPOON_V7_FAULT']
     if fault == 'malformed':
         print('{')

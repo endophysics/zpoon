@@ -41,8 +41,9 @@ def replay(root, gate):
     q.compare(targets, observed)
     controls = [dict(id=r['id'], family=r['classification'], outcome=t.get('error', 'shielded-coverage'))
                 for r, t in zip(rows, targets, strict=True)]
-    controls.append(dict(family='model-only', id='le16-65535-65536', outcome='checked'))
-    controls.extend(q.challenge(targets, observed))
+    controls.append(q.evidence.index_control(root, gate, False))
+    controls.extend(q.challenge(gate, targets, observed, False))
+    controls.extend(q.evidence.operational(root, gate, rows, targets, False))
     healthy = next(t for t in targets if t['id'] == 'three-pool')
     for fault in q.faults.FAULTS:
         target = q.corrupted(healthy, fault)
@@ -91,11 +92,10 @@ def mutations(root, gate, rows, targets, tools):
         result = load(dst / 'execution.json')
         single = expected[witness]
         baseline = [q.corrupted(single, fault) if fault else single, expected[preserved]]
+        checked = lean.record(name, edits, witness, preserved, fault, affected, baseline, result['fresh'],
+                              result['mutant'], result['providerInputs'])
         require(equal(lines(dst / 'requests.jsonl'), [cases[x]['request'] for x in (witness, preserved)]) and
-                equal(result['baseline'], baseline) and equal(result['fresh'], baseline) and
-                equal(result['edits'], edits) and result['fault'] == fault and result['witness'] == witness and
-                result['preserved'] == preserved, 'changed baseline: ' + name)
-        lean.challenge(name, baseline, result['mutant'])
+                equal(result, checked), 'changed mutation experiment: ' + name)
     native.verify(root, gate / 'native-mutations', targets)
 
 
@@ -120,7 +120,7 @@ def check(root, gate):
     families = dict(Counter(c['family'] for c in results))
     require(set(families) == set(selected['required_families']), 'missing family')
     receipt = dict(schemaVersion=1, gate=q.GATE, status='passed', families=families, executions=len(results),
-                   cases=results, artifacts=q.artifacts(gate), failure=None)
+                   cases=q.evidence.link(gate, root / q.CONTROLS, results, False), artifacts=q.artifacts(gate), failure=None)
     require(equal(load(gate / 'receipt.json'), receipt), 'changed receipt or artifact inventory')
     return dict(schema=2, contractDigest=contract['digest'], sourceSha256=canonical_hash(sources),
                 receiptSha256=sha256(gate / 'receipt.json'), families=families)

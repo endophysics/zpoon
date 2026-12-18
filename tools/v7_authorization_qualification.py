@@ -16,6 +16,7 @@ import typed_coin_review as review
 from typed_coin_qualification import artifacts
 import v7_action_observer as observer
 import v7_authorization_cases as corpus
+import v7_authorization_evidence as evidence
 import v7_authorization_faults as faults
 import v7_authorization_mutations as mutations
 from v7_digest_json import encoded, equal, load, loads
@@ -45,8 +46,7 @@ def authorities(root):
 
 
 def inventory():
-    controls = [*native_mutations.FAULTS, *((name, w, p) for name, _, w, p, _ in mutations.FAULTS),
-                ('plan-only-success', 'three-pool', 'absent-bundles')]
+    controls = [*native_mutations.FAULTS, *((name, w, p) for name, _, w, p, _ in mutations.FAULTS)]
     return [dict(fault=name, kind='behavioral-kill', witness=w, preserved=p) for name, w, p in controls]
 
 
@@ -113,6 +113,15 @@ def expectation(row):
         for plan, signing in zip(row['native'], signings, strict=True):
             request = {k: v for k, v in plan.items() if k != 'calls'}
             request['scope'] = scope(row['request'], signing, plan['pool'])
+            balance = request['bundle']['balance']
+            typ = POOL[plan['pool']]
+            economic = proposal['rows'][int(signing['occurrence'])]
+            require(economic['flows'][typ] == [str(max(0, balance)), str(max(0, -balance))],
+                    'incorrect signed economic row: ' + row['id'])
+            if balance:
+                ordinal, start, value = request['scope']['delta']
+                require(value == str(balance) and economic['deltas'][int(ordinal)][:4] == [str(typ), '0', value, start],
+                        'incorrect nonzero original delta: ' + row['id'])
             evidence.append(dict(request=request, derived=plan['calls'][-1]['args']['key'], calls=plan['calls']))
     if row['classification'] == 'positive':
         return dict(id=row['id'], scope='v7-shielded-only', proposal=proposal, native=evidence)
@@ -138,22 +147,26 @@ def compare(expected, observed):
             raise ValueError(f"{target['id']}: different {diff}, observed {actual.get('error', 'proposal')}")
 
 
-def challenge(expected, observed):
-    """Adversarial harness inputs, not cryptographic negative evidence."""
-    sample = next(x for x in observed if x['id'] == 'three-pool')
-    for name in ('plan-only-success', 'wrong-outcome', 'missing-reply', 'reorder-pools', 'foreign-key'):
+def challenge(gate, expected, observed, write):
+    """Alter the comparator input after verification, never an SDK result or a fixed prediction."""
+    sample, healthy = (next(x for x in observed if x['id'] == ident) for ident in ('three-pool', 'absent-bundles'))
+    baseline = [next(x for x in expected if x['id'] == row['id']) for row in (sample, healthy)]
+    compare(baseline, [sample, healthy])
+    for name in ('wrong-outcome', 'missing-reply', 'reorder-pools', 'foreign-key'):
         changed = deepcopy(sample)
-        if name == 'plan-only-success': changed['native'] = []
         if name == 'wrong-outcome': changed['native'][1]['calls'][0]['accepted'] = 1
         if name == 'missing-reply': changed['native'][-1]['calls'].pop()
         if name == 'reorder-pools': changed['native'].reverse()
         if name == 'foreign-key': changed['native'][0]['derived'] = changed['native'][1]['derived']
         try:
-            compare(expected, [changed if x is sample else x for x in observed])
-        except ValueError:
-            # The plan-only fault is counted once in the mutation inventory.
-            if name != 'plan-only-success':
-                yield dict(family='harness', id=name, outcome='rejected')
+            compare(baseline, [changed, healthy])
+        except ValueError as error:
+            require("different ['native']" in str(error), name + ': unrelated comparator failure')
+            evidence.retain(gate / 'harness' / (name + '.json'), dict(fault=name, stage='consumer comparison',
+                baseline='three-pool', preserved='absent-bundles', preservedSha256=canonical_hash(healthy),
+                expectedSha256=canonical_hash(baseline[0]), originalSha256=canonical_hash(sample),
+                altered=changed, rejection=str(error)), write)
+            yield dict(family='harness', id=name, outcome='rejected')
         else:
             raise ValueError(name + ': comparator accepted corruption')
 
@@ -259,8 +272,9 @@ def run(root, output, arguments):
     compare(targets, observed)
     results = [dict(id=r['id'], family=r['classification'], outcome=o.get('error', 'shielded-coverage'))
                for r, o in zip(rows, observed, strict=True)]
-    results.append(dict(family='model-only', id='le16-65535-65536', outcome='checked'))
-    results.extend(challenge(targets, observed))
+    results.append(evidence.index_control(root, output, True))
+    results.extend(challenge(output, targets, observed, True))
+    results.extend(evidence.operational(root, output, rows, targets, True, probe, native))
     results.extend(receipt_controls(root, output / 'receipts', rows, targets, probe, native))
     summary = observer.observe(root, output / 'sdk', targets, native)
     results.extend(dict(family='consumed-matrix', id=f"{r['id']}-{r['ordinal']}-{r['pool']}", outcome='exact')
@@ -277,4 +291,5 @@ def run(root, output, arguments):
     (output / 'campaign.json').write_bytes(encoded(dict(selected, fixtureSha256=factory_hash,
         matrices=summary['cases'], audit=AUDIT, cargo=CARGO, probe=[PROBE,NATIVE], worker='individual-verifiers',
         zebraTransactionVerdict='unavailable for V7')))
-    return families, results, artifacts(output)
+    linked = evidence.link(output, root / CONTROLS, results, True)
+    return families, linked, artifacts(output)
