@@ -5,7 +5,6 @@ never treats a build failure, a malformed request, or a changed receipt shape as
 a successful cryptographic rejection. Evidence contains no local pathnames.
 """
 
-from copy import deepcopy
 import difflib
 import hashlib
 import json
@@ -69,10 +68,6 @@ def _mutate(ident, src):
     return name, text
 
 
-def _request(plan):
-    return {'scope': {}, **{key: deepcopy(plan[key]) for key in ('pool', 'revision', 'bundle')}}
-
-
 def _exchange(binary, requests):
     data = ''.join(json.dumps(q, separators=(',', ':')) + '\n' for q in requests)
     proc = subprocess.run([str(binary)], input=data, text=True, capture_output=True, timeout=600)
@@ -91,15 +86,8 @@ def _exchange(binary, requests):
     return replies
 
 
-def _expected(plan):
-    calls = plan['calls']
-    if not calls or calls[-1]['role'] != 'binding':
-        raise ValueError('independent inventory lacks terminal binding')
-    return {'request': _request(plan), 'derived': calls[-1]['args']['key'], 'calls': calls}
-
-
 def _plan(row, pool):
-    plans = [p for p in row['native'] if p['pool'] == pool]
+    plans = [p for p in row['native'] if p['request']['pool'] == pool]
     if len(plans) != 1:
         raise ValueError(row['id'] + ': expected exactly one ' + pool + ' plan')
     return plans[0]
@@ -208,10 +196,10 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
     }
     plans = {label: _plan(by_id[row], pool) for label, (row, pool) in selections.items()}
     labels = list(plans)
-    observed = _exchange(native, [_request(plans[label]) for label in labels])
+    observed = _exchange(native, [plans[label]['request'] for label in labels])
     baseline = dict(zip(labels, observed, strict=True))
     for label in labels:
-        if baseline[label] != _expected(plans[label]):
+        if baseline[label] != plans[label]:
             raise AssertionError(label + ': production does not match independent expected inventory')
     source_root = root / 'crates' / 'shielded-native'
     source = {name: (source_root / 'src' / name).read_text() for name in ('sapling.rs', 'protocol.rs')}
@@ -223,7 +211,7 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
         for ident, witness, preserved in FAULTS:
             filename, mutant = _mutate(ident, source)
             binary = _build(root, work, ident, filename, mutant)
-            changed, control = _exchange(binary, [_request(plans[witness]), _request(plans[preserved])])
+            changed, control = _exchange(binary, [plans[witness]['request'], plans[preserved]['request']])
             if control != baseline[preserved]:
                 raise AssertionError(ident + ': preserved control changed')
             kill = _kill(ident, baseline[witness], changed)
@@ -237,9 +225,9 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
                         'mutantSourceSha256': hashlib.sha256(mutant.encode()).hexdigest(),
                         'mutantBinarySha256': hashlib.sha256(binary.read_bytes()).hexdigest()},
                         'mutation': diff,
-                        'witnessTrace': {'expected': _expected(plans[witness]),
+                        'witnessTrace': {'expected': plans[witness],
                                          'production': baseline[witness], 'mutant': changed},
-                        'preservedTrace': {'expected': _expected(plans[preserved]),
+                        'preservedTrace': {'expected': plans[preserved],
                                            'production': baseline[preserved], 'mutant': control}}
             (output / (ident + '.json')).write_text(json.dumps(evidence, sort_keys=True, indent=2) + '\n')
             results.append({'id': ident, 'witness': witness, 'preserved': preserved,

@@ -78,7 +78,7 @@ def mutations(gate, rows, targets, tools):
         dst = directory / name
         changes = {}
         for module, old, new in edits:
-            path = closure.relative(module)
+            path = Path(closure.relative(module))
             text = (q.ROOT / 'lean' / path).read_text()
             require(text.count(old) == 1, 'ambiguous retained change: ' + name)
             changes[module] = text.replace(old, new)
@@ -99,8 +99,7 @@ def mutations(gate, rows, targets, tools):
         path = name + '.json'
         data = load(gate / 'native-mutations' / path)
         for key, case in (('witnessTrace', witness), ('preservedTrace', preserved)):
-            plan, = cases[case]['native']
-            original = native._expected(plan)
+            original, = expected[case]['native']
             trace = data[key]
             require(equal(trace['expected'], original) and equal(trace['production'], original),
                     'changed production call: ' + case)
@@ -120,6 +119,8 @@ def check(gate):
     campaign = load(gate / 'campaign.json')
     sources = q.review.sources(q.ROOT, q.ROOT / 'vendor/zebra')
     require(campaign['sourceSha256'] == canonical_hash(sources) and campaign['contractDigest'] == contract['digest']
+            and equal(campaign['authorities'], q.authorities(q.ROOT))
+            and sha256(gate / 'audit.stdout') == q.AUDIT_SHA256
             and campaign['lockSha256'] == sha256(q.ROOT / q.CRATE / 'Cargo.lock')
             and campaign['profileSha256'] == sha256(q.ROOT / 'profiles/configured-regtest-nu7.json')
             and campaign['zipRevision'] == q.review.PIN and equal(campaign['zebra'], load(q.ROOT / 'requirements/vendor-zebra.json'))

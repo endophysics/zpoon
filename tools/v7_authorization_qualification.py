@@ -31,6 +31,17 @@ NATIVE = CRATE + '/target/release/shielded-native'
 CARGO = ['cargo', 'build', '--offline', '--locked', '--release']
 AUDIT = ['lake', 'env', 'lean', 'Tests/V7AuthorizationDependencies.lean']
 POOL = {'sapling': 2, 'orchard': 3, 'ironwood': 4}
+AUDIT_SHA256 = 'a6c524ee6ff2d10b557383f8325788baa1f573ffaea40d600d4693965e9bcd2d'
+
+
+def authorities(root):
+    selected = ['protocol/protocol.tex'] + ['zips/zip-' + name for name in (
+        '0219.md', '0224.rst', '0248.rst', '0256.md', '0257.md', '0258.md', '0280.md', '2006.md')]
+    manifest = load(root / review.ZIP_MANIFEST)
+    expected = {p['path']: p['sha256'] for p in manifest['files'] if p['path'] in selected}
+    identities = {name: sha256(root / (review.PREFIX + name)) for name in selected}
+    require(manifest['commit'] == review.PIN and identities == expected, 'wrong selected protocol or ZIP')
+    return identities
 
 
 def inventory():
@@ -140,7 +151,9 @@ def challenge(expected, observed):
         try:
             compare(expected, [changed if x is sample else x for x in observed])
         except ValueError:
-            yield dict(family='harness', id=name, outcome='rejected')
+            # The plan-only fault is counted once in the mutation inventory.
+            if name != 'plan-only-success':
+                yield dict(family='harness', id=name, outcome='rejected')
         else:
             raise ValueError(name + ': comparator accepted corruption')
 
@@ -210,7 +223,7 @@ def inputs(root, probe, native, contract):
     require(claims and all(set(c['axioms']) <= {'Classical.choice', 'propext', 'Quot.sound'} for c in claims),
             'missing or nonstandard authorization claims')
     return dict(sourceSha256=canonical_hash(sources), contractDigest=contract['digest'], zipRevision=review.PIN,
-                profileSha256=sha256(root / 'profiles/configured-regtest-nu7.json'), zebra=pin,
+                profileSha256=sha256(root / 'profiles/configured-regtest-nu7.json'), zebra=pin, authorities=authorities(root),
                 lockSha256=sha256(root / CRATE / 'Cargo.lock'), keys=parameters(root),
                 probeSha256=sha256(probe), nativeSha256=sha256(native), tools=toolchain(root))
 
@@ -239,7 +252,7 @@ def run(root, output, arguments):
     (output / 'requests.jsonl').write_bytes(payload)
     (output / 'expected.jsonl').write_bytes(b''.join(map(encoded, targets)))
     audit = subprocess.run(AUDIT, cwd=root / 'lean', check=True, capture_output=True, timeout=180)
-    require(not audit.stderr and b'axioms checked:' in audit.stdout, 'missing kernel dependency audit')
+    require(not audit.stderr and digest(audit.stdout).hexdigest() == AUDIT_SHA256, 'incomplete kernel dependency audit')
     (output / 'audit.stdout').write_bytes(audit.stdout)
     observed = mutations.execute([probe, native], root, os.environ, payload)
     (output / 'observed.jsonl').write_bytes(b''.join(map(encoded, observed)))
@@ -252,7 +265,7 @@ def run(root, output, arguments):
     summary = observer.observe(root, output / 'sdk', targets, native)
     results.extend(dict(family='consumed-matrix', id=f"{r['id']}-{r['ordinal']}-{r['pool']}", outcome='exact')
                    for r in load(output / 'sdk/observed-matrices.json'))
-    native_results = native_mutations.run(root, output / 'native-mutations', rows, native)
+    native_results = native_mutations.run(root, output / 'native-mutations', targets, native)
     require([r['id'] for r in native_results] == [x[0] for x in native_mutations.FAULTS], 'missing native mutation')
     mutations.run(root, output / 'lean-mutations', rows, probe, native)
     results.extend(dict(family='mutation', id=f['fault'], outcome=f['kind']) for f in inventory())

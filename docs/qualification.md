@@ -1235,6 +1235,7 @@ and a fresh output directory outside this checkout:
 
 ```sh
 (cd lean && lake build v7_authorization_probe +Tests.V7AuthorizationDependencies)
+(cd examples/downstream && lake update)
 python3 -B tools/qualification.py --root . --output "$OUT" \
   v7-shielded-authorization --probe lean/.lake/build/bin/v7_authorization_probe \
   --expected-contract-digest "$CONTRACT"
