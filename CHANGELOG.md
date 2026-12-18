@@ -1,5 +1,11 @@
 # Changelog
 
+## Integrity contract storage
+
+- Reduce the size of `requirements/current-contract.json` without changing
+  the selected semantic digest or requiring Git LFS. The verifier also reads
+  previously issued expanded contracts.
+
 ## Experimental V7 shielded authorization
 
 - Verify Sapling, Orchard and Ironwood proofs and individual signature

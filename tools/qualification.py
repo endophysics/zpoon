@@ -114,6 +114,9 @@ MANDATORY_CASES = {
         "test_unclosed_namespace_rejected", "test_imported_or_omitted_equivalence_is_rejected",
     },
     "contract_integrity_regressions.py": {
+        "test_compact_selection_preserves_semantics_and_independent_rows",
+        "test_compact_selection_rejects_ambiguous_or_unbound_metadata",
+        "test_compact_selection_authenticates_metadata_and_exact_import_edges",
         "test_definition_body_change_changes_transitive_semantic_digest",
         "test_extra_implicit_premise_changes_claim_statement",
         "test_rule_and_its_scenario_cannot_disappear_from_selected_contract",
