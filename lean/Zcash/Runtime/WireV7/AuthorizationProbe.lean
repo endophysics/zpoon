@@ -15,14 +15,77 @@ namespace Zcash.Runtime.WireV7.AuthorizationProbe
 open Lean Zcash.Network.Historical Zcash.Experimental.NU8.Authorization.Shielded
 open Zcash.Runtime.WireV7.Transport Zcash.Runtime.WireV7.AuthorizationWire
 
-/-- Read all input before writing any replies. `communicate` drains both worker
-pipes concurrently, including when one large job precedes many smaller ones.
-Timeout, process failure and malformed replies never mean invalid signatures. -/
+/-- Bound the request as it is assembled. The supervisor concurrently feeds the
+worker and drains both pipes with cumulative limits; it publishes no partial
+output on timeout, overflow, process failure or stderr. -/
 private def exchange (native : String) (jobs : List Job) : IO (Except String (List Answer × List Json)) := do
   if jobs.isEmpty then return .ok ([], [])
-  let lines := String.join (jobs.map fun j => (request j).compress ++ "\n")
-  if lines.utf8ByteSize > 32 * 1024 * 1024 then return .error "limit"
-  let supervisor := "import subprocess,sys\nr=subprocess.run([sys.argv[1]],input=sys.stdin.buffer.read(),capture_output=True,timeout=60)\nif r.returncode or r.stderr or len(r.stdout)>67108864: sys.exit(1)\nsys.stdout.buffer.write(r.stdout)"
+  let mut parts := []
+  let mut size := 0
+  for job in jobs do
+    let line := (request job).compress ++ "\n"
+    size := size + line.utf8ByteSize
+    if size > 32 * 1024 * 1024 then return .error "limit"
+    parts := line :: parts
+  let lines := String.join parts.reverse
+  let supervisor := String.intercalate "\n" [
+    "import os, selectors, signal, subprocess, sys, time",
+    "data = sys.stdin.buffer.read()",
+    "p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)",
+    "sel = selectors.DefaultSelector()",
+    "out = bytearray()",
+    "err = 0",
+    "pos = 0",
+    "deadline = time.monotonic() + 60",
+    "ok = False",
+    "try:",
+    "    for pipe in (p.stdin, p.stdout, p.stderr):",
+    "        os.set_blocking(pipe.fileno(), False)",
+    "    sel.register(p.stdin, selectors.EVENT_WRITE)",
+    "    sel.register(p.stdout, selectors.EVENT_READ)",
+    "    sel.register(p.stderr, selectors.EVENT_READ)",
+    "    while sel.get_map():",
+    "        remaining = deadline - time.monotonic()",
+    "        if remaining <= 0:",
+    "            raise TimeoutError()",
+    "        for key, _ in sel.select(remaining):",
+    "            pipe = key.fileobj",
+    "            if pipe is p.stdin:",
+    "                if pos < len(data):",
+    "                    pos += os.write(pipe.fileno(), memoryview(data)[pos:pos + 65536])",
+    "                if pos == len(data):",
+    "                    sel.unregister(pipe)",
+    "                    pipe.close()",
+    "            else:",
+    "                chunk = os.read(pipe.fileno(), 65536)",
+    "                if not chunk:",
+    "                    sel.unregister(pipe)",
+    "                    pipe.close()",
+    "                elif pipe is p.stdout:",
+    "                    if len(out) + len(chunk) > 67108864:",
+    "                        raise ValueError('stdout limit')",
+    "                    out.extend(chunk)",
+    "                else:",
+    "                    err += len(chunk)",
+    "                    if err > 1048576:",
+    "                        raise ValueError('stderr limit')",
+    "    remaining = deadline - time.monotonic()",
+    "    if remaining <= 0 or p.wait(timeout=remaining) != 0 or err:",
+    "        raise ValueError('provider failure')",
+    "    ok = True",
+    "except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):",
+    "    pass",
+    "finally:",
+    "    sel.close()",
+    "    if not ok:",
+    "        try:",
+    "            os.killpg(p.pid, signal.SIGKILL)",
+    "        except ProcessLookupError:",
+    "            pass",
+    "        p.wait()",
+    "if not ok:",
+    "    sys.exit(1)",
+    "sys.stdout.buffer.write(out)"]
   let result ← IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c", supervisor, native]} (some lines)
   if result.exitCode != 0 || !result.stderr.isEmpty then return .error "provider"
   return (decode jobs result.stdout).mapError fun e =>
