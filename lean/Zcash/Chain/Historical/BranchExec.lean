@@ -1,0 +1,249 @@
+module
+
+public import Zcash.Chain.Historical.BranchJournal
+public import Zcash.Validation.Historical.ConcreteBlakeExec
+
+@[expose] public section
+
+namespace Zcash.Chain.Historical.Branch
+
+open Zcash.Validation.Historical Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
+open Zcash.Pools.Sapling.NoteTree (Pedersen)
+open Zcash.Commitments.History (HashCall)
+
+inductive Failure where
+  | stale | record | unavailable | resource | provider
+  | prepare (reason : MixedBlockValidation.Error)
+  | finish (reason : MixedBlockValidation.Error)
+  deriving DecidableEq
+
+/-- A request for a particular retained occurrence, not an image to install.
+Even a matching key never supplies the restored bytes. -/
+structure Handle where
+  generation : Nat
+  issued : Nat
+  source : Input
+  parent : State
+  child : State
+
+def handle (generation : Nat) (edge : Edge) : Handle :=
+  ⟨generation, edge.issued, edge.source, edge.before, edge.after⟩
+
+def applicable (generation : Nat) (child : State) (edge : Edge) (key : Handle) : Bool :=
+  key.generation == generation && key.issued == edge.issued && decide (key.source = edge.source) &&
+    sameState key.parent edge.before && sameState key.child edge.after && sameState child edge.after
+
+/-- Persistent before-image, including entries overwritten without a change of key. -/
+def restore (edge : Edge) : State := edge.before
+
+def undo (generation : Nat) (path : Path) (key : Handle) : Except Failure Path :=
+  match path.records with
+  | [] => .error .unavailable
+  | edge :: earlier =>
+    if applicable generation path.state edge key then .ok ⟨restore edge, earlier⟩
+    else .error .record
+
+def rewind (generation : Nat) (path : Path) : List Handle → Except Failure Path
+  | [] => .ok path
+  | key :: keys => match undo generation path key with
+    | .error reason => .error reason
+    | .ok parent => rewind generation parent keys
+
+/-- Only indices into this session's active stack are accepted on the wire.
+An index on another fork or in the wrong position cannot select a substitute. -/
+def selectHandles (generation : Nat) : List Edge → List Nat → Except Failure (List Handle)
+  | _, [] => .ok []
+  | [], _ :: _ => .error .unavailable
+  | edge :: edges, id :: ids =>
+    if edge.issued = id then (selectHandles generation edges ids).map (handle generation edge :: ·)
+    else .error .record
+
+structure Interpreters where
+  sha : Sha256.Interpretation
+  blake : Blake2b256.Interpretation
+  sinsemilla : Sinsemilla
+  pedersen : Pedersen
+
+/-- The constructor is private. In particular there is no public continuation
+`Prepared → Accepted` and no apply-supplied-poststate operation. -/
+structure Checked (c : Controller) (candidate : Candidate) where private mk ::
+  result : MixedBlockValidation.Accepted
+
+@[no_expose]
+def validate (p : Interpreters) (c : Controller) (candidate : Candidate) :
+    Except Failure (Checked c candidate) :=
+  let input := candidate.source
+  match MixedBlockValidation.prepare p.sha p.blake c.active.state ⟨input.raw, 0, input.raw.size⟩ input.receivedAt with
+  | .error e => .error (.prepare e)
+  | .ok scope => match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
+    | .error e => .error (.finish e)
+    | .ok result => .ok (Checked.mk result)
+
+theorem validate_steps {p c candidate} {accepted : Checked c candidate}
+    (success : validate p c candidate = .ok accepted) :
+    ∃ scope, MixedBlockValidation.prepare p.sha p.blake c.active.state
+        ⟨candidate.source.raw, 0, candidate.source.raw.size⟩ candidate.source.receivedAt = .ok scope ∧
+      MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts = .ok accepted.result := by
+  unfold validate at success
+  dsimp only at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i result finished
+      cases success
+      exact ⟨scope, ready, finished⟩
+
+/-- The transport may attach Script transcripts and veto publication after
+checking exhaustion. It cannot provide an accepted result. -/
+structure Exchanges (m : Type → Type) where
+  blake : List Blake2b256.Batch.Request → m (List Blake2b256.Batch.Reply)
+  history : HashCall → Blake2b256.Batch.Request → m (Except HistoryStaged.Error (List Blake2b256.Batch.Reply))
+  note : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+  sapling : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+  noteJob : Nat
+  receipts : List Receipt
+  inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → m Unit
+
+structure Backend (m : Type → Type) where
+  sha : List Sha256.Batch.Request → m (List Sha256.Batch.Reply)
+  blake : List Blake2b256.Batch.Request → m (List Blake2b256.Batch.Reply)
+  authorize : MixedBlockValidation.Prepared → List Receipt → m (Exchanges m)
+  job : Nat
+
+def prepareM [Monad m] (backend : Backend m) (c : Controller) (input : Input) :=
+  MixedBlockValidation.prepareExactM backend.sha backend.blake backend.job c.active.state
+    ⟨input.raw, 0, input.raw.size⟩ input.receivedAt
+
+@[no_expose]
+def validateM [Monad m] (backend : Backend m) (c : Controller) (candidate : Candidate) :
+    m (Except Failure (Checked c candidate)) := do
+  match ← prepareM backend c candidate.source with
+  | .error e => return .error (.prepare e)
+  | .ok scope =>
+    let x ← backend.authorize scope candidate.receipts
+    let result ← MixedBlockValidation.finishM x.blake x.history x.note x.sapling backend.job x.noteJob scope x.receipts
+    x.inspect result
+    match result with
+    | .error e => return .error (.finish e)
+    | .ok accepted => return .ok (Checked.mk accepted)
+
+theorem validateM_steps {backend : Backend Id} {c candidate} {accepted : Checked c candidate}
+    (success : validateM backend c candidate = .ok accepted) :
+    ∃ scope, prepareM backend c candidate.source = .ok scope ∧
+      let x : Exchanges Id := backend.authorize scope candidate.receipts
+      MixedBlockValidation.finishM x.blake x.history x.note x.sapling backend.job x.noteJob scope x.receipts =
+        .ok accepted.result := by
+  simp only [validateM, bind, pure] at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i result finished
+      cases success
+      exact ⟨scope, ready, finished⟩
+
+/-- The only new stack node is made from the exact current parent, bytes
+and checked result. Generation is unbounded Nat, including after a rewind. -/
+def install {c : Controller} {candidate : Candidate} (accepted : Checked c candidate) : Controller :=
+  let edge : Edge := ⟨c.generation + 1, candidate.source, c.active.state, accepted.result⟩
+  ⟨⟨accepted.result.after, edge :: c.active.records⟩, c.generation + 1⟩
+
+abbrev Checker (m : Type → Type) :=
+  (c : Controller) → (candidate : Candidate) → m (Except Failure (Checked c candidate))
+
+structure Stop where
+  reason : Failure
+  progress : Nat
+  /-- Last scope handed to the checker, including the failing check. -/
+  issued : Nat
+
+/-- A failed attempt carries a stage and count, never a speculative path. -/
+def rebuildM [Monad m] (check : Checker m) (work : Controller) (progress : Nat) :
+    List Candidate → m (Except Stop Controller)
+  | [] => pure (.ok work)
+  | input :: rest => do
+    match ← check work input with
+    | .error e => return .error ⟨e, progress, work.generation⟩
+    | .ok accepted => rebuildM check (install accepted) (progress + 1) rest
+
+structure Outcome where
+  published : Controller
+  failure : Option Failure
+  progress : Nat
+
+def retire (c : Controller) : Controller := ⟨c.active, c.generation + 1⟩
+
+def settle (original : Controller) (count : Nat) : Except Stop Controller → Outcome
+  | .error stop => ⟨⟨original.active, stop.issued + 1⟩, some stop.reason, stop.progress⟩
+  | .ok work => ⟨if count = 0 then retire work else work, none, count⟩
+
+def switchM [Monad m] (check : Checker m) (c : Controller) (keys : List Handle)
+    (blocks : List Candidate) : m Outcome := do
+  match rewind c.generation c.active keys with
+  | .error reason => return ⟨retire c, some reason, 0⟩
+  | .ok base => return settle c blocks.length (← rebuildM check ⟨base, c.generation⟩ 0 blocks)
+
+def switchBranch (p : Interpreters) (c : Controller) (keys : List Handle) (blocks : List Candidate) : Outcome :=
+  switchM (m := Id) (validate p) c keys blocks
+
+def advance (p : Interpreters) (c : Controller) (candidate : Candidate) : Outcome :=
+  switchBranch p c [] [candidate]
+
+def detach (c : Controller) (keys : List Handle) : Outcome :=
+  match rewind c.generation c.active keys with
+  | .error e => ⟨retire c, some e, 0⟩
+  | .ok base => ⟨⟨base, c.generation + 1⟩, none, 0⟩
+
+/-- Suspension retains only identity and announced jobs, never a resumable
+hash/Script continuation. Resume reconstructs and checks the full context. -/
+structure Pending where
+  generation : Nat
+  parent : State
+  source : Input
+  jobs : List Job
+
+def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared) : Pending :=
+  ⟨c.generation, c.active.state, source, scope.prepared.jobs⟩
+
+def current (c : Controller) (plan : Pending) (token : Nat) (source : Input) : Bool :=
+  plan.generation == c.generation && token == plan.generation && decide (source = plan.source) &&
+    sameState plan.parent c.active.state
+
+def retryCoverage (c : Controller) (answer : Outcome) : Outcome :=
+  match answer.failure with
+  | some (.finish (.completion .receipt)) => { answer with published := c }
+  | _ => answer
+
+/-- The issued owner travels with the response, independently of the CAS
+on the outer command. Only the retained pending scope supplies its context. -/
+structure LiveCompletion where
+  owner : Nat
+  response : Candidate
+
+/-- Missing work may be retried. Substitution, reordering and duplication
+are not coverage gaps. A complete answer still goes through the finisher. -/
+def covered : List Job → List Job → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | j :: jobs, expected :: rest =>
+    if j == expected then covered jobs rest else covered (j :: jobs) rest
+
+def releaseLive (c : Controller) (plan : Pending) (answer : Outcome) : Outcome :=
+  if answer.failure.isNone then
+    match answer.published.active.records.head? with
+    | some edge => if edge.result.prepared.jobs == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
+    | none => ⟨retire c, some .stale, 0⟩
+  else retryCoverage c answer
+
+def resumeM [Monad m] (check : Checker m) (c : Controller) (plan : Pending)
+    (live : LiveCompletion) : m Outcome := do
+  unless current c plan live.owner live.response.source do return ⟨retire c, some .stale, 0⟩
+  unless covered (live.response.receipts.map (·.job)) plan.jobs do
+    return ⟨retire c, some (.finish (.completion .receipt)), 0⟩
+  return releaseLive c plan (← switchM check c [] [live.response])
+
+end Zcash.Chain.Historical.Branch
