@@ -7,6 +7,9 @@
 - Qualify original inputs, consumed matrices and failure handling with
   `v7-shielded-authorization`. This neither executes transparent inputs nor
   enables NU8 block acceptance.
+- Review a paired clean source and evidence export with case-level records,
+  nonzero pool balances, isolated proof-flag and activation controls. A timed
+  out or oversized provider exchange returns no partial coverage.
 
 ## Experimental typed coin resolution
 

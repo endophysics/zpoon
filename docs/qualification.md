@@ -1229,9 +1229,16 @@ the entire ordered reply against those jobs. A successful result covers
 only shielded authorizations, not legacy Script or PQ inputs. No state is
 installed. The complete validator still refuses NU8.
 
-Build from the pinned offline Cargo cache (including the Sapling parameter
-chunks) and Lean toolchain. Supply a separately reviewed contract digest
-and a fresh output directory outside this checkout:
+Use the Rust and Lean toolchains in `rust-toolchain.toml` and
+`lean/lean-toolchain`, Python 3.11 or later and POSIX pipes. Provision
+`cargo fetch --locked --manifest-path crates/shielded-native/Cargo.toml`
+once with network access or copy an equivalent Cargo cache. Keep the
+crate-local target directory. The lock selects the six `wagyu-zcash-parameters`
+chunks (no external parameter directory), Sapling Groth16 keys and Orchard
+circuit constructor. `campaign.json` records key and parameter identities.
+The offline gate checks these dependencies against the offline-native lock.
+Use the supplied Zebra source, a separately reviewed contract digest and a
+fresh output directory outside this checkout:
 
 ```sh
 (cd lean && lake build v7_authorization_probe +Tests.V7AuthorizationDependencies)
@@ -1257,6 +1264,10 @@ parent and an error. `invalid` means an associated verifier returned false.
 includes failed or malformed worker exchanges and mismatched evidence.
 These are not interchangeable. The executable path selects a trusted local
 worker; the protocol does not authenticate a remote verifier.
+The local supervisor limits requests to 32 MiB and drains stdout (64 MiB)
+and stderr (1 MiB) concurrently. Overflow and the 60-second timeout end
+that exchange without retaining a partial result. The next request starts
+with its own supplied parent.
 
 Sapling uses the pinned Spend and Output Groth16 keys and RedJubjub.
 Orchard and Ironwood each use a post-NU6.3 aggregate proof and RedPallas.
@@ -1264,8 +1275,13 @@ No two signatures share a message by construction policy: the local index
 is two little-endian bytes and the binding context is empty. The gate
 compares original bytes, public rows, keys, messages and per-call outcomes
 with independent readers, and instruments the pinned Halo2 call separately.
-The 65535/65536 check is a context model exercise, not a transaction of
-that size. The primitives are genuine; Zebra is not a V7 transaction oracle.
+The 65535/65536 check exercises the Lean context encoders only. Index
+65535 fits LE16, but the strict count bound in `protocol.tex:14088–14090`
+means the largest local index is 65534. ZIP 248's replacement pool balance
+rule and ZIP 2006 require nonnegative Orchard balance from NU6.3. Negative
+Orchard is therefore a policy refusal, not failed cryptography. Separate
+controls change a permitted output flag and re-sign every site while
+retaining the old aggregate proof. Zebra is not a V7 transaction oracle.
 
 `claims.json` contains the elaborated statements and their premises.
 The public transfer theorem uses the same signed delta as the plan.
@@ -1275,13 +1291,41 @@ uses the encoded anchor, not evidence that it is eligible in history.
 Parent authenticity, global nullifier checks, coinbase recovery and
 remaining admission rules are separate.
 
-To transport the run, use `tools/v7_authorization_review.py export` with
-`--gate "$OUT" --archive "$ARCHIVE" --revision "$REVISION"`. Authenticate
-the printed manifest SHA-256 separately. From a trusted checkout of that
-revision with the pinned Zebra tree, use `verify --archive "$ARCHIVE"
---manifest-sha256 "$DIGEST"`. Verification reads the records as data,
-regenerates predictions and checks the retained module closures. It does
-not execute any archived code or rerun native verification.
+A review delivery requires **both** the pristine source and the evidence.
+Use the exact clean producing Git revision. In an external `$REPORTS`
+directory retain `HANDOFF.md` (Proved, Executed, Adversarially challenged,
+Conditional and deferred), `statements.txt`, `pure.log`, `consumers.log`,
+`checks.json` (argv and exit status by check), and the complete gate outputs
+`catalog-integrity/`, `lean-integrity/`, `v7-digests/` and `typed-coins/`.
+Use fresh external archive names. Authenticate the printed evidence manifest
+SHA-256 independently; it also pins the source archive and its manifest.
+
+```sh
+python3 -B tools/v7_authorization_review.py export --revision "$REVISION" \
+  --gate "$OUT" --reports "$REPORTS" --archive "$ARCHIVE" --source-archive "$SOURCE"
+python3 -B tools/v7_authorization_review.py verify --archive "$ARCHIVE" \
+  --source-archive "$SOURCE" --manifest-sha256 "$DIGEST" --extract-source "$FRESH"
+python3 -B tests/v7_authorization_review_controls.py --archive "$ARCHIVE" \
+  --source-archive "$SOURCE" --manifest-sha256 "$DIGEST"
+```
+
+Run the reader from trusted matching `tools/` sources, not from an unreviewed
+archive. No compiler, repository metadata or Cargo cache is needed to read the
+pair. Verification reconstructs the Git tree from modes and blob IDs, restores
+only known Zebra links and recomputes `observations.canonical_hash` of
+`typed_coin_review.sources(root, root / 'vendor/zebra')`. The source manifest
+separately covers all tracked files, pinned Zebra bytes, and the generated
+relative downstream manifest. No build products are inputs to this hash.
+`--extract-source` publishes the checked tree to a new directory. The reader
+rebuilds predictions from the fixture transcript and checked control pins;
+it does not execute archived code or re-run cryptography. To execute again,
+use the build and gate commands above from that tree.
+
+Each receipt entry points to `cases/<id>.json`. Its one-based line references
+select the original, expected and observed records, and its campaign digest
+selects runtime and source identities. The SDK matrix indices are zero-based.
+Model, comparator, receipt, operational, instrumented and mutation controls
+are distinct; their sum is not a count of native cryptographic executions.
 
 ### Experimental V7 transaction digests
 
