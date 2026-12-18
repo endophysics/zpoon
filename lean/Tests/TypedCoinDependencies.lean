@@ -61,6 +61,20 @@ import all Zcash.Encoding.Words.Exec
 import all Zcash.Encoding.Words.Proofs
 import all Zcash.Encoding.Words.Spec
 import all Zcash.Experimental.NU8
+import all Zcash.Experimental.NU8.Authorization.Scope
+import all Zcash.Experimental.NU8.Authorization.ScopeProofs
+import all Zcash.Experimental.NU8.Authorization.Shielded.Action
+import all Zcash.Experimental.NU8.Authorization.Shielded.ActionCheck
+import all Zcash.Experimental.NU8.Authorization.Shielded.CompositionProofs
+import all Zcash.Experimental.NU8.Authorization.Shielded.Coverage
+import all Zcash.Experimental.NU8.Authorization.Shielded.Exec
+import all Zcash.Experimental.NU8.Authorization.Shielded.Plan
+import all Zcash.Experimental.NU8.Authorization.Shielded.PlanProofs
+import all Zcash.Experimental.NU8.Authorization.Shielded.Sapling
+import all Zcash.Experimental.NU8.Authorization.Shielded.SaplingCheck
+import all Zcash.Experimental.NU8.Authorization.Shielded.Spec
+import all Zcash.Experimental.NU8.Authorization.Shielded.Types
+import all Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 import all Zcash.Experimental.NU8.Coins.AccountingProofs
 import all Zcash.Experimental.NU8.Coins.CompositionProofs
 import all Zcash.Experimental.NU8.Coins.EconomicsExec
@@ -125,9 +139,12 @@ import all Zcash.Header.Wire.LocalityProofs
 import all Zcash.Header.Wire.RefinementProofs
 import all Zcash.Header.Wire.Spec
 import all Zcash.Network.Historical
+import all Zcash.Network.NU8
 import all Zcash.Network.Public
 import all Zcash.Pools.Orchard.Historical
 import all Zcash.Pools.Orchard.Recovery.Types
+import all Zcash.Pools.Orchard.Statement.Balance
+import all Zcash.Pools.Orchard.Statement.Spec
 import all Zcash.Pools.Orchard.WireV5.Exec
 import all Zcash.Pools.Orchard.WireV5.Proofs
 import all Zcash.Pools.Orchard.WireV5.ReaderProofs
@@ -136,6 +153,9 @@ import all Zcash.Pools.Orchard.WireV5.Spec
 import all Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
 import all Zcash.Pools.Sapling
 import all Zcash.Pools.Sapling.HistoricalExec
+import all Zcash.Pools.Sapling.Statement.Balance
+import all Zcash.Pools.Sapling.Statement.Coordinates
+import all Zcash.Pools.Sapling.Statement.Spec
 import all Zcash.Pools.Sapling.WireV4.Exec
 import all Zcash.Pools.Sapling.WireV4.Proofs
 import all Zcash.Pools.Sapling.WireV4.Spec
@@ -202,6 +222,8 @@ import all Zcash.Transaction.Digest.V5.EffectsTransparentProofs
 import all Zcash.Transaction.Digest.V5.EffectsUniqueProofs
 import all Zcash.Transaction.Digest.V5.Fields
 import all Zcash.Transaction.Digest.V5.FieldsReconstruction
+import all Zcash.Transaction.Digest.V5.Staged
+import all Zcash.Transaction.Digest.V5.StagedSpec
 import all Zcash.Transaction.Digest.V5.Tree
 import all Zcash.Transaction.Digest.V6.AuthorizationProperties
 import all Zcash.Transaction.Digest.V6.EffectProperties
@@ -364,6 +386,7 @@ import all Zcash.Transaction.VersionWord.Spec
 import all Zcash.Types
 import all Zcash.Upgrades.Historical
 import all Zcash.Upgrades.HistoricalShieldedLimits
+import all Zcash.Validation.Historical.ActionAuthorizationSpec
 import all Zcash.Validation.Historical.AdmissionProofs
 import all Zcash.Validation.Historical.AdmissionSpec
 import all Zcash.Validation.Historical.BlockProjectionProofs
@@ -395,6 +418,10 @@ import all Zcash.Validation.Historical.OrchardEffects
 import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
 import all Zcash.Validation.Historical.Proofs
+import all Zcash.Validation.Historical.SaplingAuthorizationExec
+import all Zcash.Validation.Historical.SaplingAuthorizationSpec
+import all Zcash.Validation.Historical.SaplingBalanceSpec
+import all Zcash.Validation.Historical.SaplingPlanSpec
 import all Zcash.Validation.Historical.Spec
 import all Zcash.Validation.Historical.StateInvariant
 import all Zcash.Validation.Historical.StateInvariantSpec
@@ -422,9 +449,12 @@ import all Zcash.Validation.Historical.V5SignatureDigestSpec
 import all Zcash.Validation.Historical.V6ComputedProjectionExec
 import all Zcash.Validation.Historical.V6ComputedProjectionProofs
 import all Zcash.Validation.Historical.V6ComputedProjectionSpec
+import all Zcash.Validation.Historical.V6PrefixSpec
+import all Zcash.Validation.Historical.V6PreparedContextSpec
 import all Zcash.Validation.Historical.V6ProjectionExec
 import all Zcash.Validation.Historical.V6ProjectionProofs
 import all Zcash.Validation.Historical.V6ProjectionSpec
+import all Zcash.Validation.Historical.V6SignatureDigestSpec
 -- END generated private audit imports
 
 /-! Check actual kernel use, independently of the catalog's module import policy.

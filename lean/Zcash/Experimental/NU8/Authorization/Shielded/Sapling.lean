@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Authorization.Shielded.Types
-public import Zcash.Validation.Historical.SaplingBalanceProofs
+public import Zcash.Validation.Historical.SaplingBalanceSpec
 
 @[expose] public section
 
@@ -237,8 +237,14 @@ theorem SaplingVerified.balance {g p r alg prim red receipts e}
     · exact zero
     · exact (extract.security w k pw pk (extract.associate w k pw pk)
         (distinctOpenings_of_nonzero laws _ _ _ _ key k cleared zero)).elim
-  have ns : w.spends.length < 2^64 := by rw [← sw.lengths]; exact spendBound
-  have no : w.outputs.length < 2^64 := by rw [← ow.lengths]; exact outputBound
+  have ns : w.spends.length < 2^64 := by
+    have same := congrArg List.length sm
+    simp only [List.length_map] at same
+    exact same ▸ spendBound
+  have no : w.outputs.length < 2^64 := by
+    have same := congrArg List.length om
+    simp only [List.length_map] at same
+    exact same ▸ outputBound
   have zero := residual_eq_zero_of_mod w.spends w.outputs p.source.owner.balance ns no signed modular
   exact ⟨w, pw, (Int.sub_eq_zero.mp zero).symm⟩
 
