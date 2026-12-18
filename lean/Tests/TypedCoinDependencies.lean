@@ -182,7 +182,9 @@ import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Protocol
+import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinProbe
+import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.WireV7.DigestObservation
 import all Zcash.Runtime.WireV7.Transport
 import all Zcash.Transaction.AuthorizationCommitment.V5.Exec
