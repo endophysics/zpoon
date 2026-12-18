@@ -133,10 +133,10 @@ def expectation(row):
     return dict(id=row['id'], parent=proposal['parent'], error=reason, native=evidence)
 
 
-def controls(rows):
+def controls(root, rows):
     return dict(schema=1, cases=[dict(id=r['id'], family=r['classification'],
         requestSha256=canonical_hash(r['request']), expectationSha256=canonical_hash(expectation(r))) for r in rows],
-        receiptFaults=list(faults.FAULTS), mutations=inventory())
+        receiptFaults=list(faults.FAULTS), mutations=inventory(), schemeControl=mutations.scheme_spec(root))
 
 
 def compare(expected, observed):
@@ -260,7 +260,7 @@ def run(root, output, arguments):
             rows = generate(factory, transcript)
     rows.extend(list(raw_controls(rows)))
     targets = [expectation(r) for r in rows]
-    require(equal(controls(rows), load(root / CONTROLS)), 'fixture or expectation inventory differs')
+    require(equal(controls(root, rows), load(root / CONTROLS)), 'fixture or expectation inventory differs')
     payload = b''.join(encoded(r['request']) for r in rows)
     (output / 'requests.jsonl').write_bytes(payload)
     (output / 'expected.jsonl').write_bytes(b''.join(map(encoded, targets)))
@@ -282,6 +282,7 @@ def run(root, output, arguments):
     native_results = native_mutations.run(root, output / 'native-mutations', targets, native)
     require([r['id'] for r in native_results] == [x[0] for x in native_mutations.FAULTS], 'missing native mutation')
     mutations.run(root, output / 'lean-mutations', rows, probe, native)
+    results.append(mutations.SCHEME_CASE)
     results.extend(dict(family='mutation', id=f['fault'], outcome=f['kind']) for f in inventory())
     families = dict(Counter(c['family'] for c in results))
     require(set(families) == set(scenario['required_families']), 'missing authorization family')

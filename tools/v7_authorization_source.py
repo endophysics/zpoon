@@ -31,6 +31,7 @@ REQUIRED = {
     'lean/Zcash/Runtime/WireV7/AuthorizationWire.lean', 'lean/Zcash/Runtime/WireV7/AuthorizationProbe.lean',
     'crates/shielded-native/Cargo.toml', 'crates/shielded-native/Cargo.lock',
     'fixtures/v7-shielded-authorization/controls.json',
+    'lean/Tests/V7AuthorizationSchemes.lean', 'tools/v7_authorization_evidence.py',
     'tools/v7_authorization_review.py', 'tools/v7_authorization_source.py', 'tools/v7_native_mutations.py',
     'tools/v7_authorization_reference.py', 'tools/v7_authorization_cases.py', 'tools/v7_authorization_faults.py',
     'tools/v7_authorization_qualification.py', 'tools/v7_authorization_mutations.py',

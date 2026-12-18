@@ -10,6 +10,8 @@
 - Review a paired clean source and evidence export with case-level records,
   nonzero pool balances, isolated proof-flag and activation controls. A timed
   out or oversized provider exchange returns no partial coverage.
+- Distinguish RedPallas SpendAuth from Binding in verified Orchard and
+  Ironwood obligations and in the assumptions for binding extraction.
 
 ## Experimental typed coin resolution
 

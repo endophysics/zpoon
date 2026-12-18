@@ -33,7 +33,7 @@ def replay(root, gate):
     rows = q.corpus.cases(fixture)
     require(next(fixtures, None) is None, 'surplus signing fixture')
     rows.extend(list(q.raw_controls(rows)))
-    require(equal(q.controls(rows), load(root / q.CONTROLS)), 'unreviewed fixture set')
+    require(equal(q.controls(root, rows), load(root / q.CONTROLS)), 'unreviewed fixture set')
     targets = [q.expectation(r) for r in rows]
     q.compare([r['request'] for r in rows], lines(gate / 'requests.jsonl'))
     q.compare(targets, lines(gate / 'expected.jsonl'))
@@ -75,8 +75,9 @@ def mutations(root, gate, rows, targets, tools):
     cases = {r['id']: r for r in rows}
     expected = {r['id']: r for r in targets}
     directory = gate / 'lean-mutations'
-    closure = Closure(root, [lean.PROBE], None)
+    closure = Closure(root, lean.ROOTS, None)
     closure.verify_retained(directory / 'pristine', closure.order, compiler=tools['lean'], sysroot=tools['sysroot'])
+    lean.scheme_experiment(closure, directory, tools)
     for name, edits, witness, preserved, fault in lean.FAULTS:
         dst = directory / name
         changes = {}
@@ -116,6 +117,7 @@ def check(root, gate):
     rows, targets, results = replay(root, gate)
     results.extend(matrices(gate / 'sdk', targets, campaign))
     mutations(root, gate, rows, targets, campaign['tools'])
+    results.append(lean.SCHEME_CASE)
     results.extend(dict(family='mutation', id=f['fault'], outcome=f['kind']) for f in q.inventory())
     families = dict(Counter(c['family'] for c in results))
     require(set(families) == set(selected['required_families']), 'missing family')
@@ -142,7 +144,10 @@ def reports(path, selected, root):
     statements = (path / 'statements.txt').read_text()
     require(all(x in statements for x in ('Authorization.Bound', 'SaplingAdapter', 'ActionRepresentation',
             'ActionReceiptMeaning', 'ActionVerifierMeaning', 'SaplingExtractionLaws', 'ActionExtraction',
-            'Planned.message_at', 'Planned.accounting', 'Planned.actions', 'Planned.sapling')),
+            'Planned.message_at', 'Planned.accounting', 'Planned.actions', 'Planned.sapling',
+            'ActionAlgorithms.callMeaning', 'ActionRawVerified', 'ActionSemanticAlgorithms',
+            'ActionVerified.actionAt', 'ActionExtraction.bindingSignature', 'sem.bindingSignature',
+            'sem.spendSignature', 'raw.bindingSignature', 'raw.spendSignature')),
             'incomplete expanded proof chain')
     for gate in ('catalog-integrity', 'lean-integrity', 'v7-digests', 'typed-coins'):
         receipt = load(path / gate / 'receipt.json')

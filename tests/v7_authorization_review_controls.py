@@ -69,6 +69,14 @@ def controls(temp, args):
     with rejected('substituted case', 'wrong case evidence: plan-only-success'):
         review.check(root, gate)
     record.write_bytes(saved)
+    experiment = gate / 'lean-mutations/redpallas-scheme-separation/execution.json'
+    original_trace = experiment.read_bytes()
+    model = load(experiment)
+    model['mutant']['stdout'] = model['mutant']['stdout'].replace('scheme-check: binding extraction', 'unrelated error')
+    experiment.write_bytes(encoded(model))
+    with rejected('unrelated scheme failure', 'unexpected scheme diagnostic'):
+        review.check(root, gate)
+    experiment.write_bytes(original_trace)
     if (gate / 'receipt.json').read_bytes() != receipt:
         raise AssertionError('case challenge changed the selected receipt')
     review.check(root, gate)

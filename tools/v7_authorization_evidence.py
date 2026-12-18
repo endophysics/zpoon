@@ -103,8 +103,11 @@ def link(gate, controls, results, write):
             entry = 'tools/v7_action_observer.py:observe'
             artifact = 'sdk/observed-matrices.json'
             detail.update(index=index, instrumentation='sdk/summary.json')
-        elif family == 'model-only':
+        elif family == 'model-only' and name == INDEX:
             ids, entry, artifact = [], MODEL, 'model/' + name + '.json'
+        elif row == mutations.SCHEME_CASE:
+            ids, entry, artifact = [], selected['schemeControl']['consumer'], f'lean-mutations/{name}/execution.json'
+            detail['model'] = selected['schemeControl']
         elif family == 'operational':
             ids, artifact = ['sapling', 'ironwood'], 'operational/' + name + '.json'
             entry = [campaign['probe'][0], DRIVER]

@@ -1270,7 +1270,12 @@ that exchange without retaining a partial result. The next request starts
 with its own supplied parent.
 
 Sapling uses the pinned Spend and Output Groth16 keys and RedJubjub.
-Orchard and Ironwood each use a post-NU6.3 aggregate proof and RedPallas.
+Orchard and Ironwood each use a post-NU6.3 aggregate proof. Each Action
+uses RedPallas SpendAuth (authorization base); the binding site uses
+RedPallas Binding (value-commitment randomness base). The role selects the
+operation even if the key, message and signature bytes are identical.
+Only Binding verification is a premise of binding opening extraction.
+See the pinned protocol at lines 11350–11356, 11381–11392 and 20903–20907.
 No two signatures share a message by construction policy: the local index
 is two little-endian bytes and the binding context is empty. The gate
 compares original bytes, public rows, keys, messages and per-call outcomes
@@ -1324,6 +1329,13 @@ use the build and gate commands above from that tree.
 Each receipt entry points to `cases/<id>.json`. Its one-based line references
 select the original, expected and observed records, and its campaign digest
 selects runtime and source identities. The SDK matrix indices are zero-based.
+`lean-mutations/redpallas-scheme-separation/` records a model-only test:
+the coupled collapse must still build the Action proofs, then fail at the
+fixed consumer's role-specific goals while preserving its SpendAuth control.
+The separate native `*-action-as-binding` and `*-binding-as-spendauth`
+experiments change only the selected typed verifier. They require the
+original proof and every other signature to pass, and preserve the other pool.
+
 Model, comparator, receipt, operational, instrumented and mutation controls
 are distinct; their sum is not a count of native cryptographic executions.
 
