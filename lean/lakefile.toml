@@ -111,6 +111,10 @@ name = "mixed_block_commitments_probe"
 root = "Zcash.Runtime.Historical.MixedBlockMain"
 
 [[lean_exe]]
+name = "historical_branch_probe"
+root = "Zcash.Runtime.Historical.BranchMain"
+
+[[lean_exe]]
 name = "historical_nu8_raw_probe"
 root = "Tests.HistoricalNu8RawProbe"
 

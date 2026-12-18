@@ -44,6 +44,7 @@ class ProcessResourceLimit(QualificationError):
 CATALOG_TESTS = (
     "test_lean_header.py",
     "test_concrete_blake_build_artifacts.py",
+    "test_branch_reference.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -83,6 +84,12 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_branch_reference.py": {
+        "test_extensional_maps_and_duplicate_keys", "test_inverse_before_images_and_absent_vs_null",
+        "test_association_and_malformed_edits_refuse_without_publication",
+        "test_failed_switch_progress_never_publishes_and_recovers", "test_aba_and_records_from_same_height_other_fork",
+        "test_seeded_supplied_controls", "test_non_mutating_forward_and_comparison",
+    },
     "test_lean_header.py": {
         "test_compiler_modifiers_and_command_boundary", "test_keep_declaration_modifiers",
         "test_invalid_or_unsupported_header_blocks_experiment", "test_legacy_fixture_cannot_be_mistaken_for_module",
@@ -858,6 +865,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
     import sapling_provenance_qualification as provenance
     provenance.arguments(subcommands.add_parser(provenance.GATE))
+    import branch_qualification as branch
+    branch.arguments(subcommands.add_parser(branch.GATE))
     import concrete_blake_qualification as concrete_blake
     concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification

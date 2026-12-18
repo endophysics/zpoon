@@ -12,6 +12,7 @@ import sys
 import time
 
 from observations import identity, seal_row, source_closure, write_report
+import branch_qualification as branch
 from envelope_dispatch import TARGET as ENVELOPE_PROBE
 from historical_capture import SessionCapture, records
 from historical_nu5_evidence import (
@@ -138,6 +139,7 @@ HISTORY_EPOCHS = (
 )
 
 CONTROL_GATES = {
+    branch.GATE: {"families": branch.FAMILIES},
     sigops.GATE: {"families": sigops.FAMILIES},
     script_vm.GATE: {"families": script_vm.FAMILIES},
     sapling_tree.GATE: {"families": sapling_tree.FAMILIES},
@@ -175,6 +177,7 @@ CONTROL_GATES = {
 LEGACY_ADAPTER = ("crates/historical-native/eras/legacy_era_adapter.cpp",
                   "crates/historical-native/eras/legacy_script_job.hpp")
 CONTROL_SCRIPTS = {
+    branch.GATE: branch.SOURCES,
     sigops.GATE: sigops.SOURCES,
     script_vm.GATE: script_vm.SOURCES,
     sapling_tree.GATE: sapling_tree.SOURCES,
@@ -1241,6 +1244,12 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                            "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
+        if branch.GATE in control_scenarios:
+            gates.append(({branch.GATE}, root / "lean", [lake, "build", branch.sessions.TARGET,
+                          "+Tests.BranchMutationWitness"], branch.sessions.TARGET))
+            gates.append(({branch.GATE}, root, [cargo, "build", "--locked", "--offline", "--release",
+                          "-p", "zebra-oracle", "--bin", "sha256-batch", "--bin", "blake2b256-batch"],
+                          "branch-backends"))
         if sapling_tree.GATE in control_scenarios:
             gates.append(({sapling_tree.GATE}, root / "lean", [lake, "build", sapling_tree.TARGET, MIXED_PROBE,
                           "+Tests.SaplingTreeDependencies", "+Tests.SaplingTreeFinisherMutationGuard",
@@ -1315,7 +1324,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    canopy_consumers = {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE,
+    canopy_consumers = {branch.GATE, MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE,
                         sigops.GATE, script_vm.GATE, sapling_tree.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
@@ -1785,7 +1794,11 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
-    if gate in {script_vm.GATE, sapling_tree.GATE}:
+    if gate == branch.GATE:
+        if assets is None:
+            raise FileNotFoundError("historical-branch requires the configured NU7 corpus and Script authority")
+        inputs.append(identity(assets / "branch/script-vm-capsule.json"))
+    if gate in {script_vm.GATE, sapling_tree.GATE, branch.GATE}:
         if assets is None:
             raise FileNotFoundError(f"{gate} requires --inputs with the configured NU7 corpus")
         inputs.extend(identity(assets / "corpora/nu7" / name) for name in
@@ -1820,6 +1833,10 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--inputs", str(assets), "--source-archives", str(archives), "--native-dir", str(canopy.parent)]
     if gate == script_vm.GATE:
         command += ["--inputs", str(assets), "--native-dir", str(canopy.parent)]
+    if gate == branch.GATE:
+        if assets is None:
+            raise FileNotFoundError("historical-branch requires --inputs")
+        command += ["--authority", str(assets / "branch"), "--corpus", str(assets / "corpora/nu7")]
     if gate == HISTORY_GATE:
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
@@ -1931,6 +1948,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
+        if gate == branch.GATE:
+            binaries.extend(identity(path, executable=True) for path in branch.sessions.executables(root))
         if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, recovery.GATE,
                     sigops.GATE, script_vm.GATE, sapling_tree.GATE}:
             binaries.append(identity(canopy, executable=True))
@@ -2018,6 +2037,8 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                                worker=worker, nu6_evidence=nu6_evidence,
                                nu62_evidence=nu62_evidence, nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence,
                                nu5_evidence=nu5_evidence, utxo_authorities=utxo_authorities, toolchains=toolchains)
+        if gate == branch.GATE:
+            argv += ["--expected-contract-digest", contract]
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
@@ -2048,6 +2069,12 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == branch.GATE:
+            branch.check_evidence(runtime, details["cases"], families)
+            deps = load_json(runtime / "dependencies.json")
+            require(deps["sourceSha256"] == source and deps["contractDigest"] == contract and
+                    deps["toolchains"] == toolchains and [deps["python"], *deps["programs"]] == binaries,
+                    "foreign historical branch qualification")
         if gate == sapling_tree.GATE:
             sapling_tree.check_evidence(runtime, details["cases"], families, current=(assets, nu7_evidence))
             deps = load_json(runtime / "dependencies.json")
