@@ -48,7 +48,16 @@ FLAG_FAULTS = (
     ('ironwood-flags-constant', 'ironwood-proof-flags-only', 'ironwood', 'ironwood', 'constant'),
     ('ironwood-flags-misinterpreted', 'ironwood-proof-flags-only', 'orchard', 'ironwood', 'misinterpreted'),
 )
-FAULTS += tuple((ident, witness, preserved) for ident, witness, preserved, *_ in BALANCE_FAULTS + FLAG_FAULTS)
+# Change one actual verification, not the receipt, transaction or circuit input.
+SCHEME_FAULTS = (
+    ('orchard-action-as-binding', 'orchard', 'ironwood', 'actionSignature', 0),
+    ('orchard-binding-as-spendauth', 'orchard', 'ironwood', 'binding', None),
+    ('ironwood-action-as-binding', 'ironwood', 'orchard', 'actionSignature', 0),
+    ('ironwood-binding-as-spendauth', 'ironwood', 'orchard', 'binding', None),
+)
+SCHEMES = {ident: (pool, role, index) for ident, pool, _, role, index in SCHEME_FAULTS}
+FAULTS += tuple((ident, witness, preserved) for ident, witness, preserved, *_ in
+                BALANCE_FAULTS + FLAG_FAULTS + SCHEME_FAULTS)
 BALANCE = {row[0]: row for row in BALANCE_FAULTS}
 FLAGS = {row[0]: row for row in FLAG_FAULTS}
 POOL_SELECTION = {
@@ -62,6 +71,26 @@ def _replace_once(text, old, new):
     if text.count(old) != 1:
         raise ValueError('mutation anchor is missing or ambiguous: ' + old[:100])
     return text.replace(old, new, 1)
+
+
+def _wrong_scheme(ident, text):
+    pool, role, index = SCHEMES[ident]
+    test = 'ironwood' if pool == 'ironwood' else '!ironwood'
+    if role == 'actionSignature':
+        test += f' && index == {index}'
+        variable, raw, original, swapped, indent = 'rk', 'rk_raw', 'SpendAuth', 'Binding', '        '
+    else:
+        variable, raw, original, swapped, indent = 'key', 'key_bytes', 'Binding', 'SpendAuth', '    '
+    old = (f'let accepted = {variable}\n'
+           f'{indent}    .verify(&message, &RedSignature::<{original}>::from(signature))\n'
+           f'{indent}    .is_ok();')
+    new = f'''let accepted = if {test} {{
+{indent}    VerificationKey::<{swapped}>::try_from({raw}).map_err(|_| "invalid swapped key")?
+{indent}        .verify(&message, &RedSignature::<{swapped}>::from(signature)).is_ok()
+{indent}}} else {{
+{indent}    {variable}.verify(&message, &RedSignature::<{original}>::from(signature)).is_ok()
+{indent}}};'''
+    return _replace_once(text, old, new)
 
 
 def _mutate(ident, src, context=None):
@@ -97,6 +126,9 @@ def _mutate(ident, src, context=None):
         text = _replace_once(src[name],
             'VerifyingKey::build(OrchardCircuitVersion::PostNu6_3)',
             'VerifyingKey::build(OrchardCircuitVersion::FixedPostNu6_2)')
+    elif ident in SCHEMES:
+        name = 'protocol.rs'
+        text = _wrong_scheme(ident, src[name])
     elif ident in BALANCE:
         _, _, _, pool, kind, _ = BALANCE[ident]
         name = 'sapling.rs' if pool == 'sapling' else 'protocol.rs'
@@ -206,6 +238,16 @@ def _except_calls(reply, roles):
 def _kill(ident, before, after):
     if before['request'] != after.get('request'):
         raise AssertionError(ident + ': mutant changed request or failed to execute')
+    if ident in SCHEMES:
+        pool, role, index = SCHEMES[ident]
+        target = _call(before, role, index)
+        changed = [dict(call, accepted=False) if call is target else call for call in before['calls']]
+        if not (before['request']['pool'] == pool and _call(before, 'aggregateProof', None)['accepted'] and
+                all(c['accepted'] is True for c in before['calls']) and equal(after, dict(before, calls=changed))):
+            raise AssertionError(ident + ': expected only the swapped RedPallas verifier to reject')
+        correct, swapped = ('SpendAuth', 'Binding') if role == 'actionSignature' else ('Binding', 'SpendAuth')
+        return dict(pool=pool, stage=role, index=index, baseline=True, mutant=False,
+                    expectedVerifier=correct, mutantVerifier=swapped)
     if ident == 'sapling-common-message':
         first = _call(before, 'spendSignature', 0)
         late = _call(before, 'spendSignature', 1)
@@ -340,6 +382,9 @@ def _edit(ident, source, by_id):
 
 
 def _rationale(ident):
+    if ident in SCHEMES:
+        return ('Only the signature verifier base changes at the selected role. The same bytes must fail '
+                'there, preserving the proof, every other signature, and the other pool control.')
     if ident in BALANCE:
         return ('The unchanged, nonzero original and signatures pass normally; the altered '
                 'balance derivation changes only the binding key and makes its signature fail.')
