@@ -9,5 +9,6 @@ public import Zcash.Experimental.NU8.Fees.BatchSpec
 public import Zcash.Experimental.NU8.Coins.FrameSpec
 public import Zcash.Experimental.NU8.Coins.InventorySpec
 public import Zcash.Experimental.NU8.Coins.EconomicsSpec
+public import Zcash.Experimental.NU8.Authorization.Shielded.Spec
 
 /-! Opt-in wire, digest, ZIP 219 and public accounting meanings, not a validator. -/
