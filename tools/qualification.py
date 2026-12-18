@@ -988,6 +988,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     resolver.add_argument("--probe", type=Path, required=True)
     resolver.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                           required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_authorization_qualification as authorization
+    shielded_auth = subcommands.add_parser(authorization.GATE)
+    shielded_auth.set_defaults(run_component=authorization.run)
+    shielded_auth.add_argument("--probe", type=Path, required=True)
+    shielded_auth.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                               required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import v7_digest_qualification as digests
     signing = subcommands.add_parser(digests.GATE)
     signing.set_defaults(run_component=digests.run)

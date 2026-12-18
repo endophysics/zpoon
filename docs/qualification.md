@@ -1219,6 +1219,69 @@ proposal escapes. These distinctions imply no general diagnostic ordering.
 External funding, authentic balances, block framing, remaining policy,
 global budgets and cryptographic verification remain separate obligations.
 
+### Experimental V7 shielded authorization
+
+`Zcash.Experimental.NU8.Authorization.Shielded.prepare` takes the same
+configured profile and original typed request as the coin resolver. It
+forces all signing sites, checks the selected NU8 branch, and refuses a
+non-V7 row rather than silently counting it as authorized. `finish` checks
+the entire ordered reply against those jobs. A successful result covers
+only shielded authorizations, not legacy Script or PQ inputs. No state is
+installed. The complete validator still refuses NU8.
+
+Build from the pinned offline Cargo cache (including the Sapling parameter
+chunks) and Lean toolchain. Supply a separately reviewed contract digest
+and a fresh output directory outside this checkout:
+
+```sh
+(cd lean && lake build v7_authorization_probe +Tests.V7AuthorizationDependencies)
+python3 -B tools/qualification.py --root . --output "$OUT" \
+  v7-shielded-authorization --probe lean/.lake/build/bin/v7_authorization_probe \
+  --expected-contract-digest "$CONTRACT"
+```
+
+The gate builds a feature-only fixture factory, then the production worker
+without signing support. To run just the component after the build:
+
+```sh
+(cd lean && .lake/build/bin/v7_authorization_probe \
+  ../crates/shielded-native/target/release/shielded-native) \
+  < "$OUT/requests.jsonl"
+```
+
+Each line uses the typed-coin input format. The response includes either
+`v7-shielded-only`, the proposal and native observations, or the unchanged
+parent and an error. `invalid` means an associated verifier returned false.
+`representation` denotes rejected field or proof encodings. `provider`
+includes failed or malformed worker exchanges and mismatched evidence.
+These are not interchangeable. The executable path selects a trusted local
+worker; the protocol does not authenticate a remote verifier.
+
+Sapling uses the pinned Spend and Output Groth16 keys and RedJubjub.
+Orchard and Ironwood each use a post-NU6.3 aggregate proof and RedPallas.
+No two signatures share a message by construction policy: the local index
+is two little-endian bytes and the binding context is empty. The gate
+compares original bytes, public rows, keys, messages and per-call outcomes
+with independent readers, and instruments the pinned Halo2 call separately.
+The 65535/65536 check is a context model exercise, not a transaction of
+that size. The primitives are genuine; Zebra is not a V7 transaction oracle.
+
+`claims.json` contains the elaborated statements and their premises.
+The public transfer theorem uses the same signed delta as the plan.
+Hidden-value equations additionally need faithful adapters and verifier
+meanings, associated extracted openings and bounded lifting. Verification
+uses the encoded anchor, not evidence that it is eligible in history.
+Parent authenticity, global nullifier checks, coinbase recovery and
+remaining admission rules are separate.
+
+To transport the run, use `tools/v7_authorization_review.py export` with
+`--gate "$OUT" --archive "$ARCHIVE" --revision "$REVISION"`. Authenticate
+the printed manifest SHA-256 separately. From a trusted checkout of that
+revision with the pinned Zebra tree, use `verify --archive "$ARCHIVE"
+--manifest-sha256 "$DIGEST"`. Verification reads the records as data,
+regenerates predictions and checks the retained module closures. It does
+not execute any archived code or rerun native verification.
+
 ### Experimental V7 transaction digests
 
 Import `Zcash.Experimental.NU8` and use `Zcash.Transaction.Digest.V7.concrete`

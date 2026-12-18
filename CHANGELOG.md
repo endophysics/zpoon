@@ -1,5 +1,13 @@
 # Changelog
 
+## Experimental V7 shielded authorization
+
+- Verify Sapling, Orchard and Ironwood proofs and individual signature
+  messages against one resolved V7 proposal with `v7_authorization_probe`.
+- Qualify original inputs, consumed matrices and failure handling with
+  `v7-shielded-authorization`. This neither executes transparent inputs nor
+  enables NU8 block acceptance.
+
 ## Experimental typed coin resolution
 
 - Resolve legacy and PQ inputs in one inventory, including outputs of earlier

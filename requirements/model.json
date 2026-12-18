@@ -62,6 +62,25 @@
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-transition","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition"],"executable_predicates":["Zcash.Experimental.NU8.Zip219.transition"]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-prefixes","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition","Zcash.Experimental.NU8.Zip219.NonIncreasing"],"executable_predicates":[]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-consumer","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Zip219.run"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-allocation","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Inventory"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.allocate"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-construction","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Inventory"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.schedule"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-prepare","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Scheduled"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.prepare"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-prepare","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Scheduled"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.prepare"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-modern","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Planned"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.prepare"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-messages","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Planned"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-accounting","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Planned"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-delta","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Planned"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-coverage","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Covered"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.finish"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-coverage","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Covered"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.finish"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-ordinal","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.Covered"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-sapling-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.saplingCalls"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.checkSapling"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-sapling","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.SaplingVerified"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-sapling-statements","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.SaplingStatements"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-sapling-balance","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.SaplingExtractionLaws"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-action-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.actionRowsValid"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.checkAction"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-action-readback","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.actionRowsValid"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.checkAction"]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-actions","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.ActionVerified"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-shielded-authorization","claim":"claim:transaction:experimental-v7-shielded-authorization-action-balance","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Shielded.ActionExtraction"],"executable_predicates":[]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Coins.Original"],"executable_predicates":["Zcash.Experimental.NU8.Coins.readFrame"]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-source","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Coins.Original"],"executable_predicates":["Zcash.Experimental.NU8.Coins.readFrame"]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-wire","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Coins.digestPoint"]},
@@ -1876,6 +1895,74 @@
       "native_premises": [],
       "scenarios": ["scenario:experimental-zip219"],
       "incomplete_reason": "Not branch or registry admission, authorization, other pools, a wallet rule, whole-block framing, installed state, or an executable NU8 epoch. Mainnet activation is unpublished."
+    },
+    {
+      "id": "rule:transaction:experimental-v7-shielded-authorization",
+      "owner": "Zcash.Experimental.NU8.Authorization.Shielded",
+      "domain": "transaction",
+      "upgrades": ["experimental"],
+      "source_refs": [
+        "source:zip:zip-0248-rst",
+        "source:zip:zip-0219-md",
+        "source:zip:zip-0258-md",
+        "source:zip:zip-0280-md",
+        "source:protocol:txnconsensus",
+        "source:zip:zip-0224-rst",
+        "source:zip:zip-0256-md",
+        "source:zip:zip-0257-md",
+        "source:zip:zip-2006-md",
+        "source:protocol:spendstatement",
+        "source:protocol:outputstatement",
+        "source:protocol:actionstatement",
+        "source:protocol:concretereddsa"
+      ],
+      "depends_on": [
+        {"rule":"rule:transaction:experimental-typed-coins","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-digests","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-shielded","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-zip219","kind":"composition","status":"resolved"},
+        {"rule":"rule:sapling:statement-inputs","kind":"composition","status":"resolved"},
+        {"rule":"rule:orchard:action-statement-semantics","kind":"composition","status":"resolved"}
+      ],
+      "spec": [
+        "Zcash.Experimental.NU8.Authorization.Shielded.Required",
+        "Zcash.Experimental.NU8.Authorization.Shielded.required",
+        "Zcash.Experimental.NU8.Authorization.Shielded.Required.Counts",
+        "Zcash.Experimental.NU8.Authorization.Shielded.CoinbaseAllowed"
+      ],
+      "exec": [
+        "Zcash.Experimental.NU8.Authorization.Shielded.allocate",
+        "Zcash.Experimental.NU8.Authorization.Shielded.schedule",
+        "Zcash.Experimental.NU8.Authorization.Shielded.prepare",
+        "Zcash.Experimental.NU8.Authorization.Shielded.checkSapling",
+        "Zcash.Experimental.NU8.Authorization.Shielded.checkAction",
+        "Zcash.Experimental.NU8.Authorization.Shielded.finish"
+      ],
+      "claims": [
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-allocation","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.allocate_complete","kind":"completeness","subject":"Allocate all original jobs","scope":"Every local vector and every separate binding, including no spends, with source cardinality and an exact digest count."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-construction","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.construct","kind":"completeness","subject":"Construct at a resolved V7 occurrence","scope":"On the selected domain signed by the checked resolver. No proof or signature validity assumption."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-prepare","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.prepare_iff","kind":"equivalence","subject":"Use a single normalized resolution","scope":"One typed proposal and exhaustive schedule, including absent jobs."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-modern","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.prepare_modern","kind":"executable-refinement","subject":"Derive original authorization plans","scope":"All roles, matching sites and signed bytes for each original modern transaction."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-messages","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.message_at","kind":"projection-fidelity","subject":"Recover the exact independent message","scope":"Complete resolved vector, original identity, own metadata, domain and local context."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-accounting","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.accounting","kind":"property","subject":"Retain public value flow and ZIP 219","scope":"No hidden-opening or verifier assumption is used.","properties":["accounting"]},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-delta","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.balance","kind":"property","subject":"Read the signed source delta","scope":"At this pool and occurrence, including an omitted zero delta.","properties":["delta"]},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-coverage","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.finish_iff","kind":"equivalence","subject":"Associate exact receipts and require all results","scope":"Every job, all proof and signature roles and all acceptance bits. A transport mismatch is not cryptographic rejection."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-ordinal","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Covered.atJob","kind":"property","subject":"Match each actual reply by position","scope":"Even identical statement values cannot collapse two jobs.","properties":["ordinal"]},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling-readback","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.checkSapling_sound","kind":"soundness","subject":"Check Sapling representation and call order","scope":"Public coordinate witnesses, packing and the commitment-derived key are checked before interpreting results."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.sapling","kind":"soundness","subject":"Derive Sapling verified inputs","scope":"Exact spend and output rows with binding and each distinct signature message, conditional on granular primitive meanings."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling-statements","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.SaplingVerified.statements","kind":"soundness","subject":"Interpret Sapling statements and authorizations","scope":"Requires group laws and Groth16 and cofactored RedJubjub verifier meanings."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-sapling-balance","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.SaplingVerified.balance","kind":"soundness","subject":"Lift the signed Sapling balance","scope":"Requires bounded lifting, associated proof and binding witnesses, and security for their particular openings."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-action-readback","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.checkAction_iff","kind":"equivalence","subject":"Check post-NU6.3 aggregate and signature inputs","scope":"Ten fields per Action, exact proof, commitment-derived key output and all original signatures. Acceptance is checked separately."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-actions","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.Planned.actions","kind":"soundness","subject":"Derive Orchard and Ironwood verified inputs","scope":"Original pool, one aggregate, local signatures and binding under explicit representation and verifier meanings."},
+        {"id":"claim:transaction:experimental-v7-shielded-authorization-action-balance","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.ActionVerified.hiddenBalance","kind":"soundness","subject":"Lift each Orchard-protocol balance separately","scope":"Conditional on post-NU6.3 statements, bounded lifting, transcript-specific extraction and opening security."}
+      ],
+      "native_premises": [
+        "Pinned Sapling Groth16 Spend and Output keys and RedJubjub per-use verification, not a common bundle message.",
+        "Separate Orchard and Ironwood post-NU6.3 aggregate matrices, Pallas point decoding, signed commitment folds and RedPallas calls.",
+        "Faithful worker, scoped transport, selected parameters and per-use verdicts. The SDK and independent reference need not be independent primitive implementations."
+      ],
+      "scenarios": ["scenario:experimental-v7-shielded-authorization"],
+      "incomplete_reason": "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
     },
     {
       "id": "rule:transaction:experimental-typed-coins",
@@ -5013,6 +5100,25 @@
       "rules": ["rule:transaction:experimental-zip219"]
     },
     {
+      "id": "obligation:transaction:experimental-v7-shielded-authorization",
+      "subject": "Experimental V7 shielded authorization with distinct messages per site",
+      "scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
+      "support": "partial",
+      "unknown_gaps": [
+        "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
+      ],
+      "provisions": [
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1530,"line_end":1545,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1530-1545","digest":"23990c9a8676e492e33c2413ff6ca0d5f940bc31f7bd7614ec7e6731556bb7d1"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2254,"line_end":2387,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2254-2387","digest":"63c8ecc5268d1cb298675fcc3bde18f4b70e86c514915cbb600f06f86e772193"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2528,"line_end":2682,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2528-2682","digest":"82c045934522a2407a435b2ffd004c8646387cade97190d885a86c394585a0fb"},
+        {"container":"source:zip:zip-0219-md","path":"atlas/source/zcash-zips-source/zips/zip-0219.md","line_start":135,"line_end":149,"locator":"atlas/source/zcash-zips-source/zips/zip-0219.md:135-149","digest":"7123a38bb2494d02f4a112a2602d4c72ab22dacb2b6117fde92498d3d1b86c46"},
+        {"container":"source:zip:zip-0258-md","path":"atlas/source/zcash-zips-source/zips/zip-0258.md","line_start":85,"line_end":105,"locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:85-105","digest":"3f8783ad7f3009ec52c1e01dbe3ccc684667280b1a418ba7ae8f7b77c7c83898"},
+        {"container":"source:zip:zip-0280-md","path":"atlas/source/zcash-zips-source/zips/zip-0280.md","line_start":85,"line_end":110,"locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:85-110","digest":"c4203a33a3395fa179137920ea1c22a5af5f80db752cd9745801812b36088e7b"},
+        {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14088,"line_end":14090,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090","digest":"c5d121ed2eb95ad4399a94aca3a1a3d4a39a79a8873516c9e6cb02e6d7b36ce6"}
+      ],
+      "rules": ["rule:transaction:experimental-v7-shielded-authorization"]
+    },
+    {
       "id": "obligation:transaction:experimental-typed-coins",
       "subject": "Experimental typed coin resolution, signing and public transfers",
       "scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and checked gross effects, reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
@@ -7301,6 +7407,7 @@
   "reviewed_obligations": [
     "obligation:transaction:experimental-fees",
     "obligation:transaction:experimental-zip219",
+    "obligation:transaction:experimental-v7-shielded-authorization",
     "obligation:transaction:experimental-typed-coins",
     "obligation:transaction:experimental-v7-digests",
     "obligation:transaction:experimental-v7-transparent",
@@ -7733,6 +7840,62 @@
       ],
       "unknown_gaps": ["Not branch or registry admission, authorization, other pools, a wallet rule, whole-block framing, installed state, or an executable NU8 epoch. Mainnet activation is unpublished."],
       "application_conditions": "Supplied validated profile and parent-derived height. Explicit unscheduled is inactive. A manifest is not a block; amount failure is separate from ZIP 219 failure."
+    },
+    {
+      "id": "operation:transaction:experimental-v7-shielded-authorization",
+      "rule": "rule:transaction:experimental-v7-shielded-authorization",
+      "subject": "Experimental V7 shielded authorization with distinct messages per site",
+      "revision": "experimental-nu8-zip248",
+      "upgrades": ["experimental"],
+      "transaction_formats": [7],
+      "definition_scope": "All present Sapling, Orchard and Ironwood bundles on the selected V7 cut. Typed resolution, public transfers and per-site variant-zero signing share the same rows. Only the original encoded anchors are verified against; no anchor-set membership or state installation.",
+      "definition": {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.required"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.allocate"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.schedule"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.prepare"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.checkSapling"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.checkAction"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Shielded.finish"},
+        {"kind":"native","path":"crates/shielded-native/src/sapling.rs","symbol":"verify_proof(svk,"},
+        {"kind":"native","path":"crates/shielded-native/src/sapling.rs","symbol":"verify_proof(ovk,"},
+        {"kind":"native","path":"crates/shielded-native/src/sapling.rs","symbol":"fn signature_receipt<"},
+        {"kind":"native","path":"crates/shielded-native/src/protocol.rs","symbol":"proof.verify(&VK,"},
+        {"kind":"native","path":"crates/shielded-native/src/protocol.rs","symbol":"RedSignature::<SpendAuth>::from(signature)"},
+        {"kind":"native","path":"crates/shielded-native/src/protocol.rs","symbol":"RedSignature::<Binding>::from(signature)"}
+      ],
+      "claims": [
+        "claim:transaction:experimental-v7-shielded-authorization-allocation",
+        "claim:transaction:experimental-v7-shielded-authorization-construction",
+        "claim:transaction:experimental-v7-shielded-authorization-prepare",
+        "claim:transaction:experimental-v7-shielded-authorization-modern",
+        "claim:transaction:experimental-v7-shielded-authorization-messages",
+        "claim:transaction:experimental-v7-shielded-authorization-accounting",
+        "claim:transaction:experimental-v7-shielded-authorization-delta",
+        "claim:transaction:experimental-v7-shielded-authorization-coverage",
+        "claim:transaction:experimental-v7-shielded-authorization-ordinal",
+        "claim:transaction:experimental-v7-shielded-authorization-sapling-readback",
+        "claim:transaction:experimental-v7-shielded-authorization-sapling",
+        "claim:transaction:experimental-v7-shielded-authorization-sapling-statements",
+        "claim:transaction:experimental-v7-shielded-authorization-sapling-balance",
+        "claim:transaction:experimental-v7-shielded-authorization-action-readback",
+        "claim:transaction:experimental-v7-shielded-authorization-actions",
+        "claim:transaction:experimental-v7-shielded-authorization-action-balance"
+      ],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1530-1545"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2254-2387"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2528-2682"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0219.md:135-149"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0258.md:85-105"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/zips/zip-0280.md:85-110"},
+        {"obligation":"obligation:transaction:experimental-v7-shielded-authorization","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14088-14090"}
+      ],
+      "unknown_gaps": [
+        "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
+      ],
+      "application_conditions": "Configured NU8 candidate successor and registry, selected branch, exact variant 0 metadata, valid original intervals and adequate budgets. Native verification covers only shielded roles."
     },
     {
       "id": "operation:transaction:experimental-typed-coins",
@@ -11886,6 +12049,39 @@
         {"path":"tools/zip219_qualification.py","anchor":"def run("},
         {"path":"tools/zip219_reference.py","anchor":"def observe("},
         {"path":"lean/Zcash/Runtime/Zip219Probe.lean","anchor":"def evaluate "}
+      ]
+    },
+    {
+      "id": "scenario:experimental-v7-shielded-authorization",
+      "owner": "Zcash.Experimental.NU8.Authorization.Shielded",
+      "mode": "investigative",
+      "domains": ["transaction","encoding","runtime"],
+      "upgrades": ["experimental"],
+      "required_families": ["positive","crypto","metadata","policy","representation","model-only","consumed-matrix","receipts","harness","mutation"],
+      "authorization_controls_sha256": "b963e0b72873dabae534f7fde7add286e67daea836f68e687d46a0cb5123c574",
+      "authorization_mutations": [
+        {"fault":"sapling-common-message","kind":"behavioral-kill","witness":"sapling","preserved":"output-only"},
+        {"fault":"sapling-omit-binding","kind":"behavioral-kill","witness":"sapling-binding-index-zero-message","preserved":"sapling"},
+        {"fault":"disabled-action-signatures","kind":"behavioral-kill","witness":"coinbase-ironwood","preserved":"orchard"},
+        {"fault":"binding-balance-sign","kind":"behavioral-kill","witness":"coinbase-ironwood","preserved":"ironwood"},
+        {"fault":"wrong-circuit-revision","kind":"behavioral-kill","witness":"orchard","preserved":"sapling"},
+        {"fault":"transpose-pool","kind":"behavioral-kill","witness":"orchard","preserved":"ironwood"},
+        {"fault":"coupled-source-omission","kind":"behavioral-kill","witness":"three-pool","preserved":"orchard"},
+        {"fault":"ignore-false","kind":"behavioral-kill","witness":"late-ironwood-after-valid-pools","preserved":"ironwood"},
+        {"fault":"trust-observer-row","kind":"behavioral-kill","witness":"ironwood","preserved":"absent-bundles"},
+        {"fault":"weaken-inventory","kind":"behavioral-kill","witness":"ironwood","preserved":"absent-bundles"},
+        {"fault":"plan-only-success","kind":"behavioral-kill","witness":"three-pool","preserved":"absent-bundles"}
+      ],
+      "expected": "Independently read the bounded originals, resolve spent coins, derive every field, key and per-site digest, and compare the entire proposal and observed calls. Preserve operational refusals and require live distinguishing mutations.",
+      "anchors": [
+        {"path":"tools/v7_authorization_qualification.py","anchor":"def run("},
+        {"path":"tools/v7_authorization_reference.py","anchor":"def inventory("},
+        {"path":"tools/v7_authorization_cases.py","anchor":"def cases("},
+        {"path":"tools/v7_authorization_mutations.py","anchor":"def run("},
+        {"path":"tools/v7_native_mutations.py","anchor":"def run("},
+        {"path":"tools/v7_action_observer.py","anchor":"def observe("},
+        {"path":"lean/Zcash/Runtime/WireV7/AuthorizationProbe.lean","anchor":"def evaluate "},
+        {"path":"lean/Tests/V7AuthorizationDependencies.lean","anchor":"run_cmd do"}
       ]
     },
     {

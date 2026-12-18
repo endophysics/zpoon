@@ -830,7 +830,7 @@ class CatalogRequirements(unittest.TestCase):
 
     def test_experimental_envelope_has_no_active_upgrade(self) -> None:
         targets = {f"operation:transaction:experimental-v7-{component}"
-                   for component in ("envelope", "shielded", "transparent")}
+                   for component in ("envelope", "shielded", "transparent", "shielded-authorization")}
         targets.add("operation:transaction:experimental-zip219")
         targets.add("operation:transaction:experimental-fees")
         for identity in self.catalog["upgrade_identities"]:

@@ -495,6 +495,7 @@ MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees", "Zcash.Experi
 
 def _experimental_owner(owner: Any) -> bool:
     return (owner in MIXED_EXPERIMENTAL or owner == "Zcash.Transaction.Digest.V7"
+            or owner == "Zcash.Experimental.NU8.Authorization.Shielded"
             or str(owner).startswith("Zcash.Transaction.V7."))
 
 
@@ -1249,10 +1250,12 @@ def _validate_model_links(
                      "scenario:experimental-v7-transparent": "v7",
                      "scenario:experimental-v7-digests": "digest",
                      "scenario:experimental-typed-coins": "coin",
+                     "scenario:experimental-v7-shielded-authorization": "authorization",
                      "scenario:experimental-zip219": "zip219",
                      "scenario:experimental-fees": "fees"}.get(scenario_id)
-        for key in ("v7", "zip219", "fees", "digest", "coin"):
-            identity = f"{key}_controls_sha256" if key in ("digest", "coin") else f"{key}_requests_sha256"
+        cataloged_controls = ("digest", "coin", "authorization")
+        for key in ("v7", "zip219", "fees", *cataloged_controls):
+            identity = f"{key}_controls_sha256" if key in cataloged_controls else f"{key}_requests_sha256"
             if key != inventory:
                 _require(identity not in scenario and f"{key}_mutations" not in scenario,
                          f"{scenario_id} cannot own {key.upper()} inventories", errors)
@@ -1260,7 +1263,7 @@ def _validate_model_links(
             component = scenario_id.removeprefix("scenario:experimental-")
             path = root / f"fixtures/{component}-requests.json"
             identity = f"{inventory}_requests_sha256"
-            if inventory in ("digest", "coin"):
+            if inventory in cataloged_controls:
                 path = root / f"fixtures/{component}/controls.json"
                 identity = f"{inventory}_controls_sha256"
             _require(path.is_file() and scenario.get(identity) == _sha256_bytes(path.read_bytes()),
