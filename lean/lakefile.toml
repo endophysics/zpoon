@@ -179,6 +179,10 @@ name = "typed_coin_probe"
 root = "Zcash.Runtime.TypedCoinProbe"
 
 [[lean_exe]]
+name = "v7_legacy_probe"
+root = "Zcash.Runtime.V7LegacyProbe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

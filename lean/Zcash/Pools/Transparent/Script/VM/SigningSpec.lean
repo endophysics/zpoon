@@ -147,14 +147,28 @@ inductive Layout (site : Site) (ops : Nat) : List ByteArray → Except Failure S
         (stack.drop ((number n).toNat + 1)).take (number m).toNat,
         (stack.drop ((number n).toNat + 1)).drop (number m).toNat, true⟩)
 
+/-- Every nonempty operand in a successfully decoded signature layout ends in 01.
+The multisignature dummy and operands in skipped branches are not included. -/
+def OperandPolicy (l : SigningLayout) : Prop :=
+  ∀ s ∈ l.signatures, s.size = 0 ∨ s[s.size - 1]?.getD 0 = 1
+
+instance (l : SigningLayout) : Decidable (OperandPolicy l) := by
+  unfold OperandPolicy
+  infer_instance
+
 /-- Declarative big-step signature execution, independent of the suspension tree. -/
 inductive Signing (ctx : Context) (site : Site) (ops : Nat) (stack : List ByteArray) :
     List Event → Except Failure (Nat × List ByteArray) → Prop where
   | bad (layout : Layout site ops stack (.error e)) : Signing ctx site ops stack [] (.error e)
+  | policy (layout : Layout site ops stack (.ok l))
+      (required : ctx.requireAll = true) (bad : ¬ OperandPolicy l) :
+      Signing ctx site ops stack [] (.error .hashType)
   | failed (layout : Layout site ops stack (.ok l))
+      (policy : ctx.requireAll = false ∨ OperandPolicy l)
       (search : Search ctx site 0 0 l.signatures l.keys events (.error e)) :
       Signing ctx site ops stack events (.error e)
   | done (layout : Layout site ops stack (.ok l))
+      (policy : ctx.requireAll = false ∨ OperandPolicy l)
       (search : Search ctx site 0 0 l.signatures l.keys events (.ok b)) :
       Signing ctx site ops stack events (finish site l.ops l.tail l.multi b)
 

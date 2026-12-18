@@ -16,6 +16,7 @@ public import Zcash.Experimental.NU8.Zip219.BatchProofs
 public import Zcash.Experimental.NU8.Fees.CompositionProofs
 public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
+public import Zcash.Experimental.NU8.Authorization.LegacyProofs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -45,4 +46,8 @@ proposal or an error. Neither function authorizes a transaction or a block.
 `Coins.submit` takes the original ordered transactions and a retained typed
 inventory. It derives both the signing and accounting inputs and returns a
 conditional proposal. Local inventory validity does not prove ancestry.
+
+`Authorization.Legacy.check` additionally checks a scoped dynamic Script
+transcript for every V7 legacy input. Primitive truth is separate from replay;
+the certificate neither executes PQ inputs nor installs a candidate.
 -/

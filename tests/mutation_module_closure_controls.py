@@ -177,6 +177,26 @@ class ArtifactControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
             self.closure.verify_retained(directory, self.closure.order)
 
+    def test_compiled_terminal_requires_all_roles(self):
+        overlay = self.root / 'compiled'
+        modules = self.closure.order
+        _, expected = self.closure.overlay(overlay, modules)
+        changes = {'Zcash.A': 'module\npublic def a := 435\n'}
+        (overlay / 'Zcash/A.lean').write_text(changes['Zcash.A'])
+        evidence = self.root / 'retained'
+        for module in modules:
+            path = overlay / self.closure.relative(module)
+            for role, output in module_files(path.with_suffix('.olean')).items():
+                output.write_bytes((module + role).encode())
+            self.closure.produced(overlay, expected, module)
+        with self.assertRaisesRegex(ValueError, 'incomplete rebuilt'):
+            self.closure.retain(overlay, evidence, modules[:-1], expected, changes)
+        self.closure.retain(overlay, evidence, modules, expected, changes)
+        self.closure.verify_retained(evidence, modules, changes)
+        module_files(evidence / 'Zcash/B.olean')['.ir.sig'].unlink()
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            self.closure.verify_retained(evidence, modules, changes)
+
     def test_rebuilt_selection_and_source_only_terminal(self):
         overlay = self.root / 'overlay'
         _, expected = self.closure.overlay(overlay, self.closure.order)

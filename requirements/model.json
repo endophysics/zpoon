@@ -62,6 +62,24 @@
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-transition","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition"],"executable_predicates":["Zcash.Experimental.NU8.Zip219.transition"]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-prefixes","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Zip219.Transition","Zcash.Experimental.NU8.Zip219.NonIncreasing"],"executable_predicates":[]},
     {"operation":"operation:transaction:experimental-zip219","claim":"claim:transaction:experimental-zip219-consumer","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Zip219.run"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-scope","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Coins.Component","Zcash.Experimental.NU8.Authorization.Registered"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.submit","Zcash.Experimental.NU8.Authorization.normalize"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-scope","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Coins.Component","Zcash.Experimental.NU8.Authorization.Registered"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.submit","Zcash.Experimental.NU8.Authorization.normalize"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-bound","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Bound"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.submit"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-replay","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.replay"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-replay","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.replay"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-construct","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution","Zcash.Pools.Transparent.Script.VM.Meaning"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.replay"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-accepted","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.accepted"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-accepted","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.accepted"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-check","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Authorized"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.check"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-check","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Authorized"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.check"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-row","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Authorized","Zcash.Experimental.NU8.Coins.Original","Zcash.Experimental.NU8.Coins.Aligned"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-groups","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Authorized"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.groups","Zcash.Experimental.NU8.Authorization.Legacy.jobsFor"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-empty","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Authorized"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.groups"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-inputs","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob","Zcash.Experimental.NU8.Authorization.Legacy.Execution","Zcash.Experimental.NU8.Authorization.Bound"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.check"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-operands","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob","Zcash.Pools.Transparent.Script.VM.EvaluationSigning","Zcash.Pools.Transparent.Script.VM.Layout"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-continuation","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.Execution","Zcash.Experimental.NU8.Authorization.Legacy.Consumed","Zcash.Pools.Transparent.Script.VM.Runs"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.program"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-verification","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob","Zcash.Experimental.NU8.Authorization.Legacy.Execution","Zcash.Pools.Transparent.Script.VM.Meaning","Zcash.Pools.Transparent.Script.VM.VerifyOrigin"],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.program"]},
+    {"operation":"operation:transaction:experimental-v7-legacy","claim":"claim:transaction:experimental-v7-legacy-failure","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Authorization.Legacy.check"]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Coins.Original"],"executable_predicates":["Zcash.Experimental.NU8.Coins.readFrame"]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-source","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Coins.Original"],"executable_predicates":["Zcash.Experimental.NU8.Coins.readFrame"]},
     {"operation":"operation:transaction:experimental-typed-coins","claim":"claim:transaction:experimental-typed-coins-wire","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Coins.digestPoint"]},
@@ -1876,6 +1894,40 @@
       "native_premises": [],
       "scenarios": ["scenario:experimental-zip219"],
       "incomplete_reason": "Not branch or registry admission, authorization, other pools, a wallet rule, whole-block framing, installed state, or an executable NU8 epoch. Mainnet activation is unpublished."
+    },
+    {
+      "id": "rule:transaction:experimental-v7-legacy",
+      "owner": "Zcash.Experimental.NU8.Authorization.Legacy",
+      "domain": "transaction",
+      "upgrades": ["experimental"],
+      "source_refs": ["source:zip:zip-0248-rst","source:zip:zip-0273-md","source:protocol:scripts","source:protocol:consensusfrombitcoin"],
+      "depends_on": [
+        {"rule":"rule:transaction:experimental-typed-coins","kind":"composition","status":"resolved"},
+        {"rule":"rule:transparent:script-execution","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-digests","kind":"composition","status":"resolved"}
+      ],
+      "spec": ["Zcash.Experimental.NU8.Authorization.Legacy.Execution","Zcash.Experimental.NU8.Authorization.Legacy.Truthful"],
+      "exec": ["Zcash.Experimental.NU8.Authorization.submit","Zcash.Experimental.NU8.Authorization.Legacy.jobs","Zcash.Experimental.NU8.Authorization.Legacy.program","Zcash.Experimental.NU8.Authorization.Legacy.replay","Zcash.Experimental.NU8.Authorization.Legacy.accepted","Zcash.Experimental.NU8.Authorization.Legacy.finish","Zcash.Experimental.NU8.Authorization.Legacy.check"],
+      "claims": [
+        {"id":"claim:transaction:experimental-v7-legacy-scope","declaration":"Zcash.Experimental.NU8.Authorization.submit_iff","kind":"equivalence","subject":"Require deployed draft and complete signing selection","scope":"All original occurrences at the supplied cut. The resolver checks encoded branches against the independently selected epoch."},
+        {"id":"claim:transaction:experimental-v7-legacy-bound","declaration":"Zcash.Experimental.NU8.Authorization.bound","kind":"property","subject":"Join cursor, active branch, signing and economics","scope":"Same indexed resolved modern row with full legacy and PQ vectors. No membership or funding authentication.","properties":["bound"]},
+        {"id":"claim:transaction:experimental-v7-legacy-replay","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.replay_iff","kind":"equivalence","subject":"Replay the exact execution path","scope":"Ordered attempts, hash and verification events including error paths. Association is not primitive truth."},
+        {"id":"claim:transaction:experimental-v7-legacy-construct","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.construct","kind":"property","subject":"Construct a truthful execution","scope":"Total width-correct interpreted primitives and one supplied job. May end in Script failure.","properties":["construct"]},
+        {"id":"claim:transaction:experimental-v7-legacy-accepted","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff","kind":"equivalence","subject":"Replay successful records","scope":"Every record executes successfully. Record coverage is checked separately."},
+        {"id":"claim:transaction:experimental-v7-legacy-check","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.check_iff","kind":"equivalence","subject":"Check scoped legacy authorization","scope":"Entire proposal, exact ordered records and completed Script evaluations. Primitive truth is separate."},
+        {"id":"claim:transaction:experimental-v7-legacy-row","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.Authorized.row","kind":"property","subject":"Recover every source row","scope":"Original normalized occurrence and aligned spent inventory.","properties":["row"]},
+        {"id":"claim:transaction:experimental-v7-legacy-groups","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.Authorized.groups_exact","kind":"property","subject":"No record gaps or extras","scope":"One group per transaction and exact flattening, including empty groups and equal bytes.","properties":["groups"]},
+        {"id":"claim:transaction:experimental-v7-legacy-empty","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.Authorized.empty","kind":"property","subject":"Characterize absent legacy work","scope":"An empty certificate requires all groups empty and conversely. No PQ or shielded authority.","properties":["empty"]},
+        {"id":"claim:transaction:experimental-v7-legacy-inputs","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.every_input","kind":"property","subject":"Execute each original legacy input at its exact index","scope":"Original unlock, resolved outer lock, local sequence, effective lock time and model message at the identical accounting row, even without trials.","properties":["inputs"]},
+        {"id":"claim:transaction:experimental-v7-legacy-operands","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.operands","kind":"property","subject":"Check every nonempty signature operand","scope":"Every executed successful layout, including untried signatures. Not a scan of pushes or inactive programs.","properties":["operands"]},
+        {"id":"claim:transaction:experimental-v7-legacy-continuation","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial","kind":"property","subject":"Consume each verification result at its position","scope":"Exact prefix and continuation for an execution with the V7 policy, not equality of final values.","properties":["continuation"]},
+        {"id":"claim:transaction:experimental-v7-legacy-verification","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.verification","kind":"property","subject":"Bind key, DER, suffix, message and primitive answer","scope":"Original job and executed trace with truthful individual primitives. Every verification selects its own continuation.","properties":["verification"]},
+        {"id":"claim:transaction:experimental-v7-legacy-failure","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.failure_preserves","kind":"property","subject":"Retain the parent on failure","scope":"A fresh submission after a failed check uses the original cut with no partial state.","properties":["failure"]}
+      ],
+      "native_premises": ["Script hash primitives and secp256k1 point/scalar decoding, high-S normalization and verification must implement the selected meanings. The IO and transport boundary is observed, not proved. No native whole-Script verdict is assumed."],
+      "discrepancies": ["discrepancy:nu8-explicit-fee-applicability","discrepancy:nu8-public-gross-domain","discrepancy:nu8-funding-removal-selection"],
+      "scenarios": ["scenario:experimental-v7-legacy"],
+      "incomplete_reason": "Relative to the supplied parent, funding and primitive interpretation. No authenticated ancestry, PQ execution, shielded verification, finality, global resource check, complete deployment policy or installation."
     },
     {
       "id": "rule:transaction:experimental-typed-coins",
@@ -5013,6 +5065,22 @@
       "rules": ["rule:transaction:experimental-zip219"]
     },
     {
+      "id": "obligation:transaction:experimental-v7-legacy",
+      "subject": "Experimental V7 legacy transparent authorization",
+      "scope": "Selected draft at an active configured cut. Execute each original legacy input on its resolved coin and variant-zero message. Check the full signature layout before key search and consume each result in order. The exact same resolution supplies accounting.",
+      "support": "partial",
+      "unknown_gaps": ["Relative to the supplied parent, funding and primitive interpretation. No authenticated ancestry, PQ execution, shielded verification, finality, global resource check, complete deployment policy or installation."],
+      "provisions": [
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":738,"line_end":840,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840","digest":"a17d4c69e2709eb92b374d61044297eaabb3e3e417d0002b024956ad1085d99a"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1850,"line_end":1915,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1850-1915","digest":"929e92aceeb0385f47a5c21ce4757bb32ef7b66b9100018c8d7e8638ff7e6243"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":1916,"line_end":1963,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1916-1963","digest":"b9cdc8d8c20021777278e023c7de1ff44ad6bb31203a04821c5d104b4cee679b"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":2039,"line_end":2064,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2039-2064","digest":"dfad9009b340a438156281ed7857715f32ce1476e891303daeaeb5bf73a1762f"},
+        {"container":"source:zip:zip-0273-md","path":"atlas/source/zcash-zips-source/zips/zip-0273.md","line_start":464,"line_end":483,"locator":"atlas/source/zcash-zips-source/zips/zip-0273.md:464-483","digest":"a58959252cdc20713057ee9f6061e8dde58fab7936df541e8e5c62f9e7b5c70b"},
+        {"container":"source:protocol:scripts","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":15754,"line_end":15755,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15754-15755","digest":"90b0b9873fb92371ca70f95c3d9c27d4c42a71efa6f062ba960d151be63f1d91"}
+      ],
+      "rules": ["rule:transaction:experimental-v7-legacy"]
+    },
+    {
       "id": "obligation:transaction:experimental-typed-coins",
       "subject": "Experimental typed coin resolution, signing and public transfers",
       "scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and checked gross effects, reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
@@ -7301,6 +7369,7 @@
   "reviewed_obligations": [
     "obligation:transaction:experimental-fees",
     "obligation:transaction:experimental-zip219",
+    "obligation:transaction:experimental-v7-legacy",
     "obligation:transaction:experimental-typed-coins",
     "obligation:transaction:experimental-v7-digests",
     "obligation:transaction:experimental-v7-transparent",
@@ -7733,6 +7802,37 @@
       ],
       "unknown_gaps": ["Not branch or registry admission, authorization, other pools, a wallet rule, whole-block framing, installed state, or an executable NU8 epoch. Mainnet activation is unpublished."],
       "application_conditions": "Supplied validated profile and parent-derived height. Explicit unscheduled is inactive. A manifest is not a block; amount failure is separate from ZIP 219 failure."
+    },
+    {
+      "id": "operation:transaction:experimental-v7-legacy",
+      "rule": "rule:transaction:experimental-v7-legacy",
+      "subject": "Experimental V7 legacy transparent authorization",
+      "revision": "experimental-nu8-zip248",
+      "upgrades": ["experimental"],
+      "transaction_formats": [5,6,7],
+      "definition_scope": "Selected draft at an active configured cut. Execute each original legacy input on its resolved coin and variant-zero message. Check the full signature layout before key search and consume each result in order. The exact same resolution supplies accounting.",
+      "definition": {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.Execution"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.submit"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.jobs"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.program"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.replay"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.accepted"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.finish"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Authorization.Legacy.check"}
+      ],
+      "claims": ["claim:transaction:experimental-v7-legacy-scope","claim:transaction:experimental-v7-legacy-bound","claim:transaction:experimental-v7-legacy-replay","claim:transaction:experimental-v7-legacy-construct","claim:transaction:experimental-v7-legacy-accepted","claim:transaction:experimental-v7-legacy-check","claim:transaction:experimental-v7-legacy-row","claim:transaction:experimental-v7-legacy-groups","claim:transaction:experimental-v7-legacy-empty","claim:transaction:experimental-v7-legacy-inputs","claim:transaction:experimental-v7-legacy-operands","claim:transaction:experimental-v7-legacy-continuation","claim:transaction:experimental-v7-legacy-verification","claim:transaction:experimental-v7-legacy-failure"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840"},
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1850-1915"},
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:1916-1963"},
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:2039-2064"},
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/zips/zip-0273.md:464-483"},
+        {"obligation":"obligation:transaction:experimental-v7-legacy","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15754-15755"}
+      ],
+      "unknown_gaps": ["Relative to the supplied parent, funding and primitive interpretation. No authenticated ancestry, PQ execution, shielded verification, finality, global resource check, complete deployment policy or installation."],
+      "application_conditions": "Exact supported V5–V7 intervals in the checked accounting domain. Only V7 legacy inputs receive execution records. Supplied parent, verified epoch, variant zero, adequate capacity and truthful per-event primitives."
     },
     {
       "id": "operation:transaction:experimental-typed-coins",
@@ -11886,6 +11986,37 @@
         {"path":"tools/zip219_qualification.py","anchor":"def run("},
         {"path":"tools/zip219_reference.py","anchor":"def observe("},
         {"path":"lean/Zcash/Runtime/Zip219Probe.lean","anchor":"def evaluate "}
+      ]
+    },
+    {
+      "id": "scenario:experimental-v7-legacy",
+      "owner": "Zcash.Experimental.NU8.Authorization.Legacy",
+      "mode": "investigative",
+      "domains": ["transaction","encoding","runtime"],
+      "upgrades": ["experimental"],
+      "required_families": ["legacy-association","legacy-continuation","legacy-encoding","legacy-epoch","legacy-inventory","legacy-locktime","legacy-metadata","legacy-multisig","legacy-mutation","legacy-operand","legacy-p2sh","legacy-pq","legacy-primitive","legacy-signature"],
+      "legacy_controls_sha256": "293ce72d9a70e900409c5f4e24edee5429943818d91cab612c8fce9da4f8c5b3",
+      "legacy_mutations": [
+        {"fault":"mode-selection","kind":"behavioral-kill","witness":"legacy-invalid-key-not","preserved":"legacy-checksig"},
+        {"fault":"skipped-operand","kind":"behavioral-kill","witness":"legacy-untried-operand","preserved":"legacy-checksig"},
+        {"fault":"coupled-operand","kind":"coupled-reference-regression","witness":"legacy-untried-operand","preserved":"legacy-checksig"},
+        {"fault":"context-epoch","kind":"behavioral-kill","witness":"legacy-foreign-branch","preserved":"legacy-checksig"},
+        {"fault":"lost-p2sh-phase","kind":"behavioral-kill","witness":"legacy-p2sh-false","preserved":"legacy-checksig"},
+        {"fault":"result-insensitive","kind":"behavioral-kill","witness":"legacy-wrong-signature","preserved":"legacy-checksig"},
+        {"fault":"swapped-resolved-coins","kind":"behavioral-kill","witness":"legacy-two-distinct-signed","preserved":"legacy-checksig"},
+        {"fault":"cached-common-message","kind":"behavioral-kill","witness":"legacy-two-signed-inputs","preserved":"legacy-checksig"},
+        {"fault":"pq-aggregate-omission","kind":"behavioral-kill","witness":"legacy-mixed-pq","preserved":"legacy-checksig"},
+        {"fault":"missing-input-replay","kind":"behavioral-kill","witness":"legacy-late-failure","preserved":"legacy-absent-locktime"},
+        {"fault":"unconditional-coverage","kind":"behavioral-kill","witness":"legacy-wrong-signature","preserved":"legacy-checksig"}
+      ],
+      "expected": "Compare exact execution records, primitive calls, ordered coverage, accounting and failure behavior with independent expectations. Require behavioral distinctions and a coupled operand-policy regression. Reject missing, duplicated, stale or substituted evidence.",
+      "anchors": [
+        {"path":"tools/v7_legacy_qualification.py","anchor":"def run("},
+        {"path":"tools/v7_legacy_reference.py","anchor":"def execute("},
+        {"path":"tools/v7_legacy_mutations.py","anchor":"def _distinction("},
+        {"path":"lean/Zcash/Runtime/V7LegacyProbe.lean","anchor":"def evaluate "},
+        {"path":"examples/downstream/V7Legacy.lean","anchor":"theorem covered_input"},
+        {"path":"tests/v7_legacy_reference_controls.py","anchor":"def test_operand_inventory_and_nonoperands("}
       ]
     },
     {

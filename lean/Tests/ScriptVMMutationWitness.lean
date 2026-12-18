@@ -8,7 +8,7 @@ meta import Zcash.Validation.Historical.ScriptDigestSpec
 open Zcash.Pools.Transparent.Script.VM
 
 private def bytes (xs : List UInt8) : ByteArray := ⟨xs.toArray⟩
-private def ctx : Context := ⟨0, 1, 0, 0⟩
+private def ctx : Context := ⟨0, 1, 0, 0, false⟩
 private def sig : List UInt8 := [48, 6, 2, 1, 1, 2, 1, 1, 1]
 private def key (n : UInt8) : List UInt8 := 2 :: n :: List.replicate 31 0
 private def push (xs : List UInt8) : List UInt8 := UInt8.ofNat xs.length :: xs

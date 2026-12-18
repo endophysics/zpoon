@@ -1,5 +1,12 @@
 # Changelog
 
+## Experimental V7 legacy authorization
+
+- Execute original V7 legacy inputs with the resolved signing and accounting
+  coins. Check every nonempty signature operand, even when key search skips it.
+- Inspect ordered Script records with `v7_legacy_probe`. This does not execute
+  PQ inputs, verify shielded authorization, or publish a candidate.
+
 ## Experimental typed coin resolution
 
 - Resolve legacy and PQ inputs in one inventory, including outputs of earlier

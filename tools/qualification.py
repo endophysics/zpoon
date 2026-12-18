@@ -95,6 +95,7 @@ MANDATORY_CASES = {
         "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
     },
     "mutation_module_closure_controls.py": {
+        "test_compiled_terminal_requires_all_roles",
         "test_companion_identity_and_foreign_link",
         "test_private_and_meta_edges_rebuild_consumers", "test_foreign_root_rejected",
         "test_embedded_profile_is_bound_to_compiled_closure",
@@ -982,6 +983,13 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
     typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_legacy_qualification as legacy
+    execution = subcommands.add_parser(legacy.GATE)
+    execution.set_defaults(run_component=legacy.run)
+    execution.add_argument("--probe", type=Path, required=True)
+    execution.add_argument("--native", type=Path, required=True)
+    execution.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                           required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import typed_coin_qualification as coins
     resolver = subcommands.add_parser(coins.GATE)
     resolver.set_defaults(run_component=coins.run)

@@ -515,7 +515,7 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
         research = any(_matches_prefix(prefix, name) and _matches_prefix(prefix, home)
                        for prefix in ("Zcash.Transaction.V7", "Zcash.Transaction.Digest.V7",
                                       "Zcash.Experimental.NU8.Zip219", "Zcash.Experimental.NU8.Fees",
-                                      "Zcash.Experimental.NU8.Coins"))
+                                      "Zcash.Experimental.NU8.Coins", "Zcash.Experimental.NU8.Authorization"))
         root, reachable = (experimental, opt_in) if research else (public, stable)
         if home not in reachable:
             violations.append(f"registered specification {name} in {home} is not reachable from {root}")

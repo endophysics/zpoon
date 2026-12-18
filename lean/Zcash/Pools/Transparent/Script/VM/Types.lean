@@ -17,6 +17,7 @@ structure Context where
   outputCount : Nat
   lockTime : Nat
   sequence : Nat
+  requireAll : Bool := false
   deriving DecidableEq, BEq
 
 structure Site where

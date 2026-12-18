@@ -1,0 +1,338 @@
+{
+  "canonical_case_json_sha256": "3cbc1d98935b1db417e5d7688192a1c26a16a589e8ee53e45964c9db17452152",
+  "cases": [
+    {
+      "id": "legacy-checksig",
+      "family": "signature"
+    },
+    {
+      "id": "legacy-p2sh",
+      "family": "p2sh"
+    },
+    {
+      "id": "legacy-p2sh-false",
+      "family": "p2sh"
+    },
+    {
+      "id": "legacy-stack-signature",
+      "family": "signature"
+    },
+    {
+      "id": "legacy-multiple-checks",
+      "family": "signature"
+    },
+    {
+      "id": "legacy-multisig-later-key",
+      "family": "multisig"
+    },
+    {
+      "id": "legacy-no-signature",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-suffix-02",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-suffix-03",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-suffix-81",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-suffix-82",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-suffix-83",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-untried-operand",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-invalid-key-not",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-false-trial-not",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-empty-signature",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-arbitrary-dummy",
+      "family": "multisig"
+    },
+    {
+      "id": "legacy-skipped-data",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-unused-push",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-pq-only",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-unsupported-metadata",
+      "family": "metadata"
+    },
+    {
+      "id": "legacy-two-inputs-p2sh",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-mixed-pq",
+      "family": "pq"
+    },
+    {
+      "id": "legacy-mixed-pq-changed",
+      "family": "pq"
+    },
+    {
+      "id": "legacy-wrong-amount",
+      "family": "association"
+    },
+    {
+      "id": "legacy-wrong-script",
+      "family": "association"
+    },
+    {
+      "id": "legacy-wrong-outpoint",
+      "family": "association"
+    },
+    {
+      "id": "legacy-wrong-kind",
+      "family": "association"
+    },
+    {
+      "id": "legacy-stale-row",
+      "family": "association"
+    },
+    {
+      "id": "legacy-locktime-pass",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-locktime-fail",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-final-sequence",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-absent-locktime",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-late-failure",
+      "family": "continuation"
+    },
+    {
+      "id": "legacy-retry",
+      "family": "continuation"
+    },
+    {
+      "id": "legacy-filter-one",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-filter-demand",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-unselected-metadata",
+      "family": "metadata"
+    },
+    {
+      "id": "legacy-high-s",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-nonminimal-push",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-wrong-signature",
+      "family": "signature"
+    },
+    {
+      "id": "legacy-two-signed-inputs",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-two-distinct-signed",
+      "family": "inventory"
+    },
+    {
+      "id": "legacy-checksigverify-suffix",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-multisigverify-suffix",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-untried-nonder",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-hash-op",
+      "family": "primitive"
+    },
+    {
+      "id": "legacy-locktime-type",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-locktime-time",
+      "family": "locktime"
+    },
+    {
+      "id": "legacy-false-trial-not-valid",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-invalid-key-not-valid",
+      "family": "operand"
+    },
+    {
+      "id": "legacy-uncompressed-key",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-hybrid-key",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-bad-der",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-der-suffix-precedence",
+      "family": "encoding"
+    },
+    {
+      "id": "legacy-branch-mismatch",
+      "family": "epoch"
+    },
+    {
+      "id": "legacy-foreign-branch",
+      "family": "epoch"
+    },
+    {
+      "id": "legacy-batch-created",
+      "family": "inventory"
+    }
+  ],
+  "audited": [
+    "Zcash.Experimental.NU8.Authorization.submit_iff",
+    "Zcash.Experimental.NU8.Authorization.bound",
+    "Zcash.Experimental.NU8.Authorization.Legacy.replay_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.construct",
+    "Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.check_iff",
+    "Zcash.Experimental.NU8.Authorization.Legacy.failure_preserves",
+    "Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial",
+    "Zcash.Experimental.NU8.Authorization.Legacy.Authorized.groups_exact",
+    "Zcash.Experimental.NU8.Authorization.Legacy.Authorized.row",
+    "Zcash.Experimental.NU8.Authorization.Legacy.Authorized.empty",
+    "Zcash.Experimental.NU8.Authorization.Legacy.every_input",
+    "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.operands",
+    "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.verification",
+    "Zcash.Pools.Transparent.Script.VM.execute_iff",
+    "Zcash.Pools.Transparent.Script.VM.signing_iff",
+    "Zcash.Pools.Transparent.Script.VM.evaluation_signing_layout",
+    "Zcash.Pools.Transparent.Script.VM.evaluation_verify_origin",
+    "Zcash.Pools.Transparent.Script.VM.realize",
+    "Zcash.Runtime.V7LegacyProbe.run"
+  ],
+  "dependencies": {
+    "Zcash.Experimental.NU8.Authorization.bound": [
+      "Zcash.Experimental.NU8.Coins.submit_modern",
+      "Zcash.Experimental.NU8.Authorization.normalize_at",
+      "Zcash.Experimental.NU8.Authorization.submit_iff"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.replay_iff": [
+      "Zcash.Pools.Transparent.Script.VM.replay_iff",
+      "Zcash.Pools.Transparent.Script.VM.execute_iff"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.construct": [
+      "Zcash.Pools.Transparent.Script.VM.realize",
+      "Zcash.Experimental.NU8.Authorization.Legacy.replay_iff"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.check_iff": [
+      "Zcash.Experimental.NU8.Authorization.submit_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.accepted_iff",
+      "Zcash.Experimental.NU8.Authorization.Legacy.check",
+      "Zcash.Experimental.NU8.Coins.Component"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.every_input": [
+      "Zcash.Experimental.NU8.Authorization.Legacy.check_iff",
+      "Zcash.Experimental.NU8.Authorization.bound",
+      "Zcash.Experimental.NU8.Authorization.Legacy.Authorized.groups_exact",
+      "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob",
+      "Zcash.Transaction.Digest.V7.ContextBytes",
+      "Zcash.Transaction.Digest.V7.Meaning.preimage",
+      "Zcash.Transaction.V7.Transparent.sites_length"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.operands": [
+      "Zcash.Pools.Transparent.Script.VM.evaluation_signing_layout",
+      "Zcash.Pools.Transparent.Script.VM.OperandPolicy"
+    ],
+    "Zcash.Experimental.NU8.Authorization.Legacy.OriginalJob.verification": [
+      "Zcash.Experimental.NU8.Authorization.Legacy.Execution.trial",
+      "Zcash.Pools.Transparent.Script.VM.evaluation_verify_origin",
+      "Zcash.Pools.Transparent.Script.VM.execute_iff",
+      "Zcash.Pools.Transparent.Script.VM.Meaning"
+    ],
+    "Zcash.Runtime.V7LegacyProbe.run": [
+      "Zcash.Runtime.TypedCoinInput.decodeRequest",
+      "Zcash.Experimental.NU8.Authorization.submit",
+      "Zcash.Experimental.NU8.Authorization.normalize",
+      "Zcash.Experimental.NU8.Coins.submit",
+      "Zcash.Experimental.NU8.Coins.walk",
+      "Zcash.Experimental.NU8.Coins.consume",
+      "Zcash.Experimental.NU8.Coins.signCached",
+      "Zcash.Experimental.NU8.Coins.assess",
+      "Zcash.Experimental.NU8.Coins.signingCoins",
+      "Zcash.Primitives.Blake2b256.hash",
+      "Zcash.Experimental.NU8.Authorization.Legacy.jobs",
+      "Zcash.Experimental.NU8.Authorization.Legacy.finish",
+      "Zcash.Experimental.NU8.Authorization.Legacy.replay",
+      "Zcash.Pools.Transparent.Script.VM.execute",
+      "Zcash.Pools.Transparent.Script.VM.signing",
+      "Zcash.Pools.Transparent.Script.VM.OperandPolicy",
+      "Zcash.Pools.Transparent.Script.VM.replay",
+      "Zcash.Runtime.Historical.ScriptTrace.drive",
+      "Zcash.Runtime.Historical.ScriptBackend.Backend.call"
+    ]
+  },
+  "specifications": [
+    "Zcash.Experimental.NU8.Authorization.LegacySpec",
+    "Zcash.Pools.Transparent.Script.VM.SigningSpec",
+    "Zcash.Pools.Transparent.Script.VM.Spec"
+  ],
+  "reference": [
+    "test_checksig_exact_trace",
+    "test_hash_instruction_event",
+    "test_indices_context_and_real_verification",
+    "test_normalizes_caller_selection",
+    "test_operand_inventory_and_nonoperands",
+    "test_redeem_trace_and_multisig_order",
+    "test_rejections_and_recovery"
+  ],
+  "runner-controls": [
+    "test_exact_response_inventory",
+    "test_primitive_context_and_result"
+  ]
+}
