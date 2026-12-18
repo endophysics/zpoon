@@ -30,7 +30,7 @@ private def renderCoin (c : Coin) : Json := Json.mkObj (
   | .pq o => [("kind",.str "pq"),("format",dec o.format.toNat),("scheme",dec o.scheme.toNat),
       ("commitment",toJson (encodeHex o.commitment.toWireBytes))])
 
-private def renderCut (k : Zcash.Experimental.NU8.Fees.Cut) : Json := Json.mkObj [
+def renderCut (k : Zcash.Experimental.NU8.Fees.Cut) : Json := Json.mkObj [
   ("profile",toJson k.profile),("revision",toJson k.revision),("activation",optional dec k.activation),
   ("maxSubsidy",signed k.maxSubsidy),("parentId",toJson (encodeHex k.parentId)),
   ("parent",dec k.parent),("height",dec k.height)]

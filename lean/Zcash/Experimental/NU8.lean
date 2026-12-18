@@ -16,6 +16,7 @@ public import Zcash.Experimental.NU8.Zip219.BatchProofs
 public import Zcash.Experimental.NU8.Fees.CompositionProofs
 public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
+public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -45,4 +46,8 @@ proposal or an error. Neither function authorizes a transaction or a block.
 `Coins.submit` takes the original ordered transactions and a retained typed
 inventory. It derives both the signing and accounting inputs and returns a
 conditional proposal. Local inventory validity does not prove ancestry.
+
+`Authorization.Shielded.prepare` constructs all V7 shielded jobs on that
+resolution. `finish` checks ordered verifier replies; it neither installs
+the proposal nor decides anchor membership, Script or PQ authorization.
 -/

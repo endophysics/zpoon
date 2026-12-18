@@ -55,9 +55,13 @@ private def readBatch (stream : IO.FS.Stream) : Nat → ByteArray → IO ByteArr
       if total.size > maxBatchBytes then throw (IO.userError "request batch exceeds observation limit")
       readBatch stream fuel total
 
-def runBatch (evaluate : Json → Except String Json) : IO Unit := do
+def inputBatch : IO String := do
   let bytes ← readBatch (← IO.getStdin) (maxBatchBytes + 1) ByteArray.empty
   let some batch := String.fromUTF8? bytes | throw (IO.userError "non-UTF-8 request batch")
+  return batch
+
+def runBatch (evaluate : Json → Except String Json) : IO Unit := do
+  let batch ← inputBatch
   let stdout ← IO.getStdout
   for line in batch.splitOn "\n" do
     if line.isEmpty then continue
