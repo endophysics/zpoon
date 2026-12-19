@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -17,12 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import catalog
-from historical_mutation import apply_edit, Edit, InvalidMutation
+from historical_mutation import apply_edit, classify_error, Edit, InvalidMutation
 from historical_adversarial import command, settings
 from historical_cases import campaign_requirements, planned_inventory, received, require_inventory, select_cases
 from integrity import read_contract
 import transition_cases
-from qualification import QualificationError, run_process
+from qualification import ProcessSupervisionError, QualificationError, run_process
 from qualification_concurrency import mutation_jobs, ordered_mutation_map
 
 
@@ -49,6 +50,44 @@ def _supervised_mutation_probe(work: Path, name: str) -> dict:
                 rows, timeout=8, resource_limit=(1024**3, 1))
     (work / f"{name}.recorded").touch()
     return rows[0]
+
+
+def _wait_for(marker: Path) -> None:
+    deadline = time.monotonic() + 8
+    while not marker.exists():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"missing worker marker: {marker}")
+        time.sleep(0.01)
+
+
+def _monitor_refusal_probe(work: Path, role: str) -> None:
+    pid = os.getpid()
+    (work / f"{role}.pid").write_text(str(pid))
+    if role == "sibling":
+        _wait_for(work / "stopped")
+        (work / "sibling.done").touch()
+        return
+
+    children = Path(f"/proc/{pid}/task/{pid}/children")
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path != children:
+            return read_text(path, *args, **kwargs)
+        _wait_for(work / "child.ready")
+        if role == "parallel":
+            _wait_for(work / "sibling.pid")
+        raise PermissionError("deliberate children denial")
+
+    child = ("import os, pathlib, sys, time; print(os.getpid(), flush=True); "
+             "pathlib.Path(sys.argv[1]).touch(); time.sleep(30)")
+    try:
+        # Exercise the actual run_path monitor even on non-Linux development hosts.
+        with patch.object(sys, "platform", "linux"), patch.object(Path, "read_text", read):
+            run_process(ROOT, work, "denied", [sys.executable, "-B", "-c", child, str(work / "child.ready")],
+                        [], timeout=10, resource_limit=(1024**3, 1), check=False)
+    finally:
+        (work / "stopped").touch()
 
 
 class AdversarialControls(unittest.TestCase):
@@ -149,6 +188,30 @@ class AdversarialControls(unittest.TestCase):
                 self.assertEqual(Path(row["stdout"]["path"]).read_text().strip(), row["label"])
             if sys.platform == "linux":
                 self.assertEqual(rows[0]["sampledProcesses"], 1)
+
+    def test_monitor_refusal_survives_serial_and_spawned_workers(self):
+        for jobs, roles in ((1, ("serial",)), (2, ("parallel", "sibling"))):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                with self.assertRaises(ProcessSupervisionError) as caught:
+                    ordered_mutation_map(_monitor_refusal_probe, repeat(work), roles, jobs=jobs)
+                pid = int((work / f"{roles[0]}.pid").read_text())
+                self.assertEqual(str(caught.exception),
+                                 f"denied: supervision failed: cannot read owned-child enumeration "
+                                 f"/proc/{pid}/task/{pid}/children: deliberate children denial; "
+                                 "use a Linux host with the readable procfs task children interface")
+                self.assertEqual(classify_error(caught.exception), "infrastructure-failure-or-timeout")
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int((work / "denied.stdout.log").read_text()), 0)
+                if jobs == 1:
+                    self.assertEqual(pid, os.getpid())
+                else:
+                    self.assertTrue((work / "sibling.done").is_file())
+                    sibling = int((work / "sibling.pid").read_text())
+                    self.assertNotEqual(pid, sibling)
+                    for worker in (pid, sibling):
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(worker, 0)
 
     def test_bad_mutation_job_setting_is_refused(self):
         with patch.dict(os.environ, {"ZPOON_QUALIFICATION_JOBS": "0"}), \

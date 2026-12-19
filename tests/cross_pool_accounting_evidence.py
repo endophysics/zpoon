@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import cross_pool_accounting_evidence as accounting
-from qualification import ProcessDeadline, QualificationError
+from qualification import ProcessDeadline, ProcessSupervisionError, QualificationError
 
 from cross_pool_accounting_evidence import (
     MUTATION_IDS,
@@ -184,6 +184,7 @@ class ArithmeticMutationClassifier(unittest.TestCase):
         self.run_report(QualificationError("probe exited without the required report"),
                         "unrelated-execution-failure", "probe exited")
         self.run_report(ProcessDeadline("probe timed out"), "blocked", "timed out")
+        self.run_report(ProcessSupervisionError("cannot enumerate children"), "blocked", "cannot enumerate children")
 
     def test_mutation_requires_precise_impact_and_unchanged_positive(self):
         receipt = self.run_report(self.intended_document(), "behavioral-kill", "exact impact")

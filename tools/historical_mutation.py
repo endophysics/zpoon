@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 from observations import canonical_hash, identity, sha256
-from qualification import ProcessDeadline, ProcessResourceLimit, require, run_process
+from qualification import ProcessInfrastructureError, require, run_process
 
 
 class InvalidMutation(ValueError):
@@ -309,6 +309,6 @@ def build_lean(root: Path, output: Path, target: str, commands: list[dict], *, s
 def classify_error(error: Exception) -> str:
     if isinstance(error, InvalidMutation):
         return "invalid-mutation"
-    if isinstance(error, (ProcessDeadline, ProcessResourceLimit, OSError)):
+    if isinstance(error, (ProcessInfrastructureError, OSError)):
         return "infrastructure-failure-or-timeout"
     return "unreached-target"
