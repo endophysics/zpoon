@@ -11,6 +11,22 @@
   a position for instruction failures. Qualification compares rejected and
   accepted Bonsai inputs and retains a separately pinned observer binary.
 
+## Experimental original block construction
+
+- Frame V1–V7 blocks, compute transaction and authorization commitments,
+  and compare header claims against a supplied retained parent.
+- Derive the V5–V7 resolver manifest from the block. The stable decoder and
+  full NU8 refusal are unchanged.
+- Bind finished V7 shielded answers to original block positions. The block
+  qualification distinguishes resolver transport, parent-cut mismatches
+  and exact framing failures from computation refusals.
+- Qualify V5/V6 resolver budgets in source order. Separate shielded
+  preparation and evidence decoding failures from mismatched calls and
+  correctly associated negative verifier observations.
+- Distinguish interpreted Orchard and Ironwood completion from the
+  correctness of a returned binding key. Check Sapling's computed key
+  and decode evidence before admitting represented inputs.
+
 ## Integrity contract storage
 
 - Reduce the size of `requirements/current-contract.json` without changing

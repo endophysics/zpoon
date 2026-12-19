@@ -44,10 +44,11 @@ def _selection(root, digest):
     return contract
 
 
-def _validate_export(root, contract, export):
+def _validate_export(root, contract, export, modules=None,
+                     rule='rule:transaction:experimental-v7-legacy'):
     integrity._check_source_headers(root / 'lean', export)
     declarations = integrity._export_declarations(export)
-    modules = _modules(root)
+    modules = _modules(root) if modules is None else modules
     _require(export['requested_modules'] == modules and export['owned_prefixes'] == ['Zcash'],
              'wrong exported environment selection')
     _require(export['toolchain'] == contract['toolchain'], 'export toolchain mismatch')
@@ -77,7 +78,7 @@ def _validate_export(root, contract, export):
     actual_definitions = {row['name']: row for row in definitions}
     differing = sorted(name for name in actual if actual_definitions.get(name) != expected_definitions.get(name))
     _require(not differing, 'exported transitive definition differs from contract: ' + str(differing[:5]))
-    claims = [row for row in contract['claims'] if row['rule'] == 'rule:transaction:experimental-v7-legacy']
+    claims = [row for row in contract['claims'] if row['rule'] == rule]
     _require(claims, 'missing principal claims')
     for claim in claims:
         row = declarations.get(claim['declaration'])
@@ -108,13 +109,13 @@ def _command(closure, directory, source, *args):
     return [str(closure.lean), '-R', str(directory), *args, str(source)]
 
 
-def _sentinel_diagnostic(root, diagnostics):
-    line = (root / 'lean' / Closure.relative(OWNER)).read_text().count('\n') + 2
+def _sentinel_diagnostic(root, diagnostics, owner=OWNER, sentinel=SENTINEL):
+    line = (root / 'lean' / Closure.relative(owner)).read_text().count('\n') + 2
     errors = [d for d in diagnostics if d['severity'] == 'error']
-    return (len(errors) == 1 and errors[0]['data'] == 'Unknown identifier `' + SENTINEL + '`'
+    return (len(errors) == 1 and errors[0]['data'] == 'Unknown identifier `' + sentinel + '`'
             and errors[0]['pos'] == {'column': 7, 'line': line}
-            and errors[0]['endPos'] == {'column': 7 + len(SENTINEL), 'line': line}
-            and errors[0]['fileName'] == '<artifact-root>/' + Closure.relative(OWNER))
+            and errors[0]['endPos'] == {'column': 7 + len(sentinel), 'line': line}
+            and errors[0]['fileName'] == '<artifact-root>/' + Closure.relative(owner))
 
 
 def _execute(closure, directory, expected, command, changes=None):

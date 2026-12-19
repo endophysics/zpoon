@@ -19,6 +19,7 @@ public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 public import Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
 public import Zcash.Experimental.NU8.Authorization.PQ.Proofs
+public import Zcash.Experimental.NU8.Block.Proofs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -63,4 +64,9 @@ neither executes PQ inputs nor installs a candidate.
 source/resolution. ZIP 274 verification is specified independently of
 the conditional native implementation premise. PQ cost projections are
 not a complete block sigop count, or admission of other input kinds.
+
+`Block.decodeExact` computes both commitments from one original V1–V7
+block. `Block.check` compares the original claims in a supplied retained
+context. `Block.Resolver.submit` derives all V5–V7 occurrences in order.
+These operations do not enable NU8 or install the proposal.
 -/

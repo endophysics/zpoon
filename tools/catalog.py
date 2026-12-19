@@ -490,12 +490,13 @@ def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, An
 
 
 ZIP219_OWNER = "Zcash.Experimental.NU8.Zip219"
+BLOCK_OWNER = "Zcash.Experimental.NU8.Block"
 MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees", "Zcash.Experimental.NU8.Coins",
                       "Zcash.Experimental.NU8.Authorization.Legacy", "Zcash.Experimental.NU8.Authorization.PQ")
 
 
 def _experimental_owner(owner: Any) -> bool:
-    return (owner in MIXED_EXPERIMENTAL or owner == "Zcash.Transaction.Digest.V7"
+    return (owner in MIXED_EXPERIMENTAL or owner == BLOCK_OWNER or owner == "Zcash.Transaction.Digest.V7"
             or owner == "Zcash.Experimental.NU8.Authorization.Shielded"
             or str(owner).startswith("Zcash.Transaction.V7."))
 
@@ -932,7 +933,8 @@ def _validate_operations(
         if formats is not None:
             domain = range(1, 7)
             if experimental:
-                domain = (5, 6, 7) if rules[rule_id]["owner"] in MIXED_EXPERIMENTAL else (7,)
+                owner = rules[rule_id]["owner"]
+                domain = range(1, 8) if owner == BLOCK_OWNER else (5, 6, 7) if owner in MIXED_EXPERIMENTAL else (7,)
             _require(isinstance(formats, list) and all(type(format) is int and format in domain for format in formats)
                      and formats == sorted(set(formats)), f"operation {operation_id} has invalid transaction formats", errors)
         if "exclusion" in operation:
@@ -1254,9 +1256,10 @@ def _validate_model_links(
                      "scenario:experimental-v7-shielded-authorization": "authorization",
                      "scenario:experimental-v7-legacy": "legacy",
                      "scenario:experimental-v7-pq": "pq",
+                     "scenario:experimental-v7-block": "block",
                      "scenario:experimental-zip219": "zip219",
                      "scenario:experimental-fees": "fees"}.get(scenario_id)
-        cataloged_controls = ("digest", "coin", "authorization", "legacy", "pq")
+        cataloged_controls = ("digest", "coin", "authorization", "legacy", "pq", "block")
         for key in ("v7", "zip219", "fees", *cataloged_controls):
             identity = f"{key}_controls_sha256" if key in cataloged_controls else f"{key}_requests_sha256"
             if key != inventory:
@@ -1277,6 +1280,8 @@ def _validate_model_links(
                      "expected-proof-failure", "coupled-reference-regression") if inventory == "coin" else ("behavioral-kill",)
             if inventory in ("legacy", "pq"):
                 kinds = ("behavioral-kill", "coupled-reference-regression")
+            if inventory == "block":
+                kinds = ("behavioral-kill", "expected-proof-failure")
             valid = isinstance(faults, list) and faults and all(
                 isinstance(row, dict) and set(row) == {"fault", "kind", "witness", "preserved"}
                 and row["kind"] in kinds and row["witness"] != row["preserved"]

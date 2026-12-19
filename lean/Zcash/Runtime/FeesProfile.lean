@@ -21,10 +21,12 @@ run_cmd do
 
 /-- Reject even a well-formed replacement before processing requests. Decode
 only the pinned literal, never a reopened file or a caller-supplied policy. -/
-def load : IO String := do
-  let supplied ← IO.FS.readBinFile "../profiles/configured-regtest-nu7.json"
+def loadAt (path : System.FilePath) : IO String := do
+  let supplied ← IO.FS.readBinFile path
   unless supplied == reviewed.toUTF8 do
     throw (IO.userError "configured-regtest-nu7 profile identity mismatch")
   return reviewed
+
+def load : IO String := loadAt "../profiles/configured-regtest-nu7.json"
 
 end Zcash.Runtime.FeesProfile

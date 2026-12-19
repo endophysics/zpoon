@@ -1261,6 +1261,169 @@ binary and lock identities, exact witness requests, pristine observations,
 mutant responses and preserved controls. It does not confer current evidence
 on a changed source, contract, family, or execution result.
 
+### Experimental V1–V7 block construction
+
+Import `Zcash.Experimental.NU8` and use `Zcash.Experimental.NU8.Block`.
+`Wire.decodePrefix` returns the next original cursor. `Wire.decodeExact`
+requires the entire bounded interval. Both accept the empty grammar and
+opaque V7 envelope entries; neither decides era eligibility. An unflagged
+version 7 uses the historical effective-V2 layout, not the flagged V7 pair.
+
+`decodeExact` preflights the entire nonempty inventory, including old DTO
+admission, V7 typed payloads and message limits. It returns the original
+views, absolute spans, ordered typed rows, raw SHA fingerprint, SHA256d
+header identity and both trees. The transaction tree retains the historical
+tail-mutation observation, distinct from duplicate IDs. Authorization uses
+actual pre-V5 `ff` leaves and zero padding. `decode_source` and
+`authorization_change` do not assume hash injectivity. The latter requires
+aligned effects (all bytes for pre-V5), not equal spans or unchanged lengths.
+
+`check` separately compares the parent, externally selected nonzero epoch
+for V5–V7, Merkle root and history/authorization commitment. Supply the
+**retained** history root before append or reset. Its authenticity and the
+selected deployment, cut and commitment mode are obligations of the caller.
+Other header modes are not checked as history/authorization. Only a
+successful comparison enables the probe's resolver handoff. It derives
+`.all` transactions from the rows; supplied transactions are refused.
+V1–V4 construction remains available, but those rows cannot enter the
+resolver. [Consumer proofs](../examples/downstream/V7Block.lean)
+join V7 legacy execution and V7-only finished shielded answers to original
+occurrences. See the [shared interface](block-authorization/README.md).
+They do not authorize PQ spends, authenticate funding or parent coins, or
+install a proposal. A constructed block can have invalid signatures.
+
+`v7_block_probe PROFILE pure|staged|local` reads JSON lines. Supply `id`,
+`job`, `sourceHex`, `start`, `limit`, `countBudget`, `budget` and `shaRows`
+(raw input/digest hex pairs for the finite SHA interpretation). Use
+`framingOnly` and optionally `prefix` for wire observations. The optional
+`context` contains `cut`, `epoch`, `history` (display order) and `mode`
+(`historyAuthorization` or `other`); `resolver` takes the typed-coin
+request without `transactions`. See `tools/v7_block_cases.py` and
+`tools/v7_block_reference.py` for executable examples and SHA inputs.
+
+The outer ID, job, budget and contextual epoch must match the nested
+request. A foreign request or supplied `transactions` stops the JSONL
+process with exit 1 and a diagnostic, not a block response. The gate runs
+each alone on each route and compares both output streams. A different
+decoded parent cut after a successful header check instead returns a
+resolver context error and the unchanged parent. A count that cannot fit
+the remaining bytes fails before the count budget; exact consumption
+precedes the empty-computation check. Only framing can return a prefix.
+
+After header success and request decoding the probe distinguishes:
+
+1. **Resolver request.** Check aggregate limits and the cut, then inspect
+   each original interval in order: capability, ordinal, exact frame,
+   TxID and (for V7) authorization root. Stop at the first failure and
+   return the original parent. A V5/V6 frame one byte over budget fails
+   at that ordinal, even before a later unsupported row. This is not a
+   no-exchange preflight failure. The ordinary route reports `unsupported:i`;
+   the interpreted route renders the full resolver error.
+2. **Authorization and preparation.** Only after inspection check the draft
+   epoch, resolve coins, sign and account. A signing `budget` refusal is not
+   a frame error. With `interpreted`, `prepare` propagates these failures
+   and requires V7 signing rows (`notV7`) before reading evidence. The
+   schedule binds the original fields, spans, roles and signing messages
+   in transaction and pool order. It does not decode points or fold keys.
+3. **Evidence decoding.** Check cardinality first, then each exact request
+   echo and its reply in order. A worker `rejected` reply with a reason
+   stops here with `representation`. Decode all keys, calls and Boolean
+   observations before checking represented inputs. Preparation and
+   decoding failures stop the process with a diagnostic and no response.
+   Each is qualified in isolation.
+4. **Completion.** `finish` first checks the schedule and represented call
+   inputs (`association` on mismatch), then the supplied truth bits
+   (`invalid` if any is false, otherwise `covered`). The report retains
+   the actual decoded answers, including the position of each false bit.
+
+For Orchard and Ironwood, `checkAction` checks the original public inputs,
+point coordinates, flags, proof and ordered signatures. The binding call
+must use the separately returned `derived` key. A coherent substitution
+of both keys can therefore be `covered` (or `invalid` with a false receipt)
+even though the key differs from the native commitment fold. An Action
+ephemeral key is echoed but is not a proof column: an identity EPK fails
+the separate source-representation premise, not this association check.
+A noncanonical nullifier fails the check itself. In contrast, `checkSapling`
+admits the original spend and output points, including output EPKs, and
+recomputes the binding key. A coherent wrong key still fails association.
+
+The qualification records these interpreted outcomes separately from
+comparison with the mathematical input reference. Neither an exact echo
+nor `covered` establishes `ActionRepresentation`, receipt meaning or
+verifier meaning. The genuine authorization gate retains those obligations.
+
+The optional `interpreted` array carries complete ordered shielded job
+echoes, derived keys and calls for the selected V7 examples. The Orchard
+payloads in `resolver-shielded-finish` repeat proof and signature bytes at
+different positions. The truth bits are interpreted, **not** native proof
+or signature verification. A separate single-job case preserves a positive
+when a coupled change to `finish` and `Covered` accepts only a prefix of
+the required jobs. The independent consumer requires the complete schedule.
+
+`Staged.decode_success` assumes truth only for successfully checked batches
+on this job's channels. Association alone does not imply truth.
+`Staged.local_success` discharges BLAKE with the Lean implementation;
+SHA is still interpreted. The probe's staged provider uses local BLAKE
+with transport controls, not a separately verified native implementation.
+The staged V7 primitive controls alter the occurrence and role index;
+authorization-parent controls alter cardinality, width, order and stage.
+An echoed false combined digest is a truthfulness challenge detected by
+independent recomputation, not a transport failure. The no-call audit
+counts both SHA and BLAKE exchanges with a live positive neighbor.
+Resolver cut and same-width source mutations act after header success.
+The capability-first mutation selects a later unsupported row instead of
+the earlier over-budget V5 frame; the exact-budget V5 case must still pass.
+
+
+Run with a fresh external `$RUN`, an independently selected `$CONTRACT`
+and the pinned external `$ZEBRA` checkout. The gate uses the existing
+offline native observer, not a new V7 production oracle.
+Set `ZPOON_QUALIFICATION_JOBS=2` to build the isolated proof and mutation
+closures concurrently. The default is serial.
+
+```sh
+(cd lean && lake build v7_block_probe mixed_block_commitments_probe \
+  historical_nu8_raw_probe +Tests.V7BlockDependencies)
+cargo build --locked --release -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
+cargo build --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --no-default-features --bin mixed-block-zebra-observe
+cp crates/offline-native/target/release/mixed-block-zebra-observe target/release/
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/gate" v7-block \
+  --probe "$PWD/lean/.lake/build/bin/v7_block_probe" \
+  --native "$PWD/target/release/mixed-block-zebra-observe" \
+  --expected-contract-digest "$CONTRACT"
+python3 -B tools/v7_block_review.py export --root "$PWD" --output "$RUN/gate" \
+  --vendor "$ZEBRA" --revision "$(git rev-parse HEAD)" \
+  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json" > "$RUN/trusted-export.json"
+python3 -B tools/v7_block_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+```
+
+Deliver `block.tar.gz`, the separate `block.json` **and** the export
+command's JSON stdout (`trusted-export.json`) together. Keep the two JSON
+files outside the tarball. For repeat deliveries, prefix all three filenames
+with the same revision and pass the renamed files to `verify`. Communicate
+`descriptorSha256`, source revision and selected contract through a trusted
+channel. Obtain `$DESCRIPTOR_SHA256` from that channel,
+not by hashing a received descriptor. Use a matching
+trusted reader checkout and the complete external Zebra tree pinned in
+`requirements/vendor-zebra.json` (revision `534549fe6b4c851b4785515fd03380cbea9e1a23`,
+1,642 files, content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`).
+The capsule contains the selected vector, not that checkout. Detached verification checks the selected
+source, compiler and executable identities, retained module companions,
+mutation observations and receipt without running delivered binaries.
+Pinned Zebra comparisons cover only its supported old-format overlap.
+Nothing here lifts `unsupportedNu8`.
+
+The full reader materializes the complete elaborated environment (about
+500 MiB of JSON before parsing) alongside the contract and indexes. A
+4 GiB memory limit exhausted memory during review. Allow at least 8 GiB
+of available memory for one reader and more for concurrent runs; this is
+a provisioning recommendation, not a measured minimum. An out-of-memory
+exit is an incomplete verification. Checking only the principal claims
+and module headers cannot issue a full receipt.
+
 ### Experimental V7 legacy authorization
 
 `v7_legacy_probe` takes the same original JSONL requests as
