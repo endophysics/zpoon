@@ -179,12 +179,13 @@ def rows():
         ),
         ("truncated-push", b"\x4d\x02"),
         ("reserved-data", push(b"\x50") + push(b"\x75\x51")),
-        ("1000", b"\x00" * 999 + push(b"\x6d" * 499 + b"\x75\x51")),
+        # The 1,000th push parses; the cleanup then exceeds the opcode limit.
+        ("1000-opcount", b"\x00" * 999 + push(b"\x6d" * 499 + b"\x75\x51")),
         ("1001", b"\x00" * 1000 + push(b"\x51")),
     ]:
         body = (
             b"\x6d" * 499 + b"\x75\x51"
-            if name == "1000"
+            if name == "1000-opcount"
             else b"\x75\x51"
             if name
             in (
@@ -246,15 +247,17 @@ def rows():
     case("executed-nonminimal", "minimal", b"\x01\x01")
     case("nonminimal-number", "minimal", b"\x8b", [b"\x00"])
     for op in (0x63, 0x64):
-        case(
-            "if-%02x-invalid" % op,
-            "conditional",
-            bytes([op]) + b"\x51\x68\x51",
-            [b"\x02"],
-        )
+        # Both branches leave the same stack. Permissive truthiness would
+        # therefore accept 0x02 instead of merely failing later at cleanstack.
+        body = bytes([op]) + b"\x68\x51"
+        case("if-%02x-invalid" % op, "conditional", body, [b"\x02"])
+        case("if-%02x-empty" % op, "conditional", body, [b""])
+        case("if-%02x-one" % op, "conditional", body, [b"\x01"])
     case("altstack", "stack", b"\x6b\x51", [b"\x02"])
     case("cleanstack", "stack", b"\x51", [b"\x02"])
-    case("initial-item-limit", "stack", b"\x51", [b""] * 999)
+    # The source grammar admits at most 999 arguments plus the body; this
+    # reaches exactly 1000 items and is refused only by final cleanstack.
+    case("final-cleanstack-1000-items", "stack", b"\x51", [b""] * 999)
     case("post-op-item-limit", "stack", b"\x76\x76", [b""] * 999)
     case("skipped-literal-520", "bounds", b"\x00\x63" + push(b"x" * 520) + b"\x68\x51")
     case("skipped-literal-521", "bounds", b"\x00\x63" + push(b"x" * 521) + b"\x68\x51")
@@ -286,6 +289,7 @@ def rows():
             "size-520-%02x" % op, "operand-size", bytes([op]) + cleanup + b"\x51", small
         )
     case("ifdup-false-large", "operand-size", b"\x73\x75\x51", [bytes(521)])
+    case("ifdup-false-520", "operand-size", b"\x73\x75\x51", [bytes(520)])
     case("roll-zero", "operand-size", b"\x00\x7a\x75\x51", [big])
     case("roll-one", "operand-size", b"\x51\x7a\x75\x75\x51", [big, b"\x01"])
     case("large-drop", "operand-size", b"\x75\x51", [bytes(7812)])
@@ -366,6 +370,88 @@ def rows():
                 signed_request(kind, key, list(reversed(sigs))),
             )
     return result
+
+
+def refusal_inventory(case_rows, expected):
+    """Return fixed target-stage witnesses, their event prefixes and controls.
+
+    The next request is a separate valid request for a persistent probe, not
+    a claim that the refused proposal installed any state.
+    """
+    responses = {ident: result for (ident, _, _), result in zip(case_rows, expected, strict=True)}
+    family_controls = {
+        "commitment": "pq-no-check", "push": "pq-argument-7812",
+        "bounds": "pq-body-10000", "forbidden": "pq-forbidden-pushed",
+        "execution": "pq-opcount-201", "minimal": "pq-skipped-nonminimal",
+        "conditional": "pq-if-63-one", "stack": "pq-no-check",
+        "comparison": "pq-equalverify-bytes", "operand-size": "pq-large-drop",
+        "signature": "pq-signed-single", "budget": "pq-budget-20",
+        "cltv": "pq-cltv-accept", "signed": "pq-signed-single",
+    }
+    specific_controls = {
+        "pq-push-zero": "pq-no-check", "pq-push-reserved": "pq-push-reserved-data",
+        "pq-push-nonminimal-zero": "pq-numeric-push-zero",
+        "pq-push-nonminimal-one": "pq-numeric-push-01",
+        "pq-push-nonminimal-pushdata1": "pq-argument-75",
+        "pq-push-nonminimal-pushdata2": "pq-argument-76",
+        "pq-push-nonminimal-pushdata4": "pq-argument-256",
+        "pq-push-1000-opcount": "pq-opcount-201", "pq-push-1001": "pq-no-check",
+        "pq-zero-push-false": "pq-no-check", "pq-nonminimal-number": "pq-empty-bc",
+        "pq-add-nonminimal": "pq-empty-bc", "pq-empty-bad-key-bc": "pq-empty-bc",
+        "pq-empty-bad-key-ba": "pq-empty-ba", "pq-empty-bad-key-bb": "pq-signed-repeated",
+        "pq-empty-bb": "pq-signed-repeated", "pq-malformed-after-check": "pq-dead-check",
+        "pq-budget-exhausted": "pq-empty-checksig",
+        "pq-if-63-invalid": "pq-if-63-one", "pq-if-64-invalid": "pq-if-64-empty",
+        "pq-ifdup-false-large": "pq-ifdup-false-520", "pq-roll-one": "pq-roll-zero",
+        "pq-argument-7813": "pq-argument-7812",
+        "pq-body-10001": "pq-body-10000", "pq-skipped-literal-521": "pq-skipped-literal-520",
+        "pq-opcount-202": "pq-opcount-201", "pq-late-refusal": "pq-signed-repeated",
+        "pq-threshold-missing-check": "pq-signed-threshold",
+        "pq-threshold-swapped": "pq-signed-threshold",
+        "pq-wrong-local-message": "pq-signed-two-pq",
+        "pq-signed-cap-21": "pq-signed-cap-20",
+    }
+    for op in ("76", "73", "a8", "aa", "69", "87", "88", "7c", "7b", "72", "71"):
+        specific_controls["pq-size-" + op] = "pq-size-520-" + op
+    targets = {
+        "pq-push-1000-opcount": ("instruction", "opCount", 201),
+        "pq-push-1001": ("parse", "pushCount", None),
+        "pq-post-op-item-limit": ("instruction", "stackSize", 1),
+        "pq-body-10001": ("parse", "bodySize", None),
+        "pq-argument-7813": ("parse", "argumentSize", None),
+        "pq-if-63-invalid": ("instruction", "conditional", 0),
+        "pq-if-64-invalid": ("instruction", "conditional", 0),
+        "pq-ifdup-false-large": ("instruction", "elementSize", 0),
+        "pq-cleanstack": ("final", "falseTop", None),
+        "pq-final-cleanstack-1000-items": ("final", "falseTop", None),
+    }
+    inventory = []
+    for ident, family, _ in case_rows:
+        response = responses[ident]
+        if response.get("error") != "script":
+            continue
+        record = response["attempts"][-1]
+        failure = record["failure"]
+        if ident in targets and (failure["phase"], failure["reason"], failure["pc"]) != targets[ident]:
+            raise ValueError(f"{ident}: changed target stage")
+        control = specific_controls.get(ident, family_controls[family])
+        if responses[control].get("scope") != "conditional-pq":
+            raise ValueError(f"{control}: expected preserved control")
+        events = [event for attempt in response["attempts"] for event in attempt["events"]]
+        # A false verification is the failing operation, not a prior event.
+        if (events and events[-1]["operation"] == "verify" and not events[-1]["accepted"]
+                and events[-1]["pc"] == failure["pc"]):
+            events.pop()
+        if ident == "pq-late-refusal" and (
+                len(events) != 1 or events[0]["operation"] != "verify"
+                or not events[0]["accepted"] or failure !=
+                dict(phase="instruction", reason="verify", pc=83)):
+            raise ValueError(f"{ident}: changed late refusal")
+        inventory.append(dict(id=ident, rule=family + ":" + failure["reason"],
+                              **failure, occurrence=record["occurrence"], input=record["index"],
+                              eventPrefix=events, control=control,
+                              followingValid="pq-no-check"))
+    return inventory
 
 
 def threshold(first, second, signatures):

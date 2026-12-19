@@ -29,7 +29,10 @@ def read_frames(path):
 
 
 def controls(root, rows, expected):
+    targets = [dict(t, eventPrefix=canonical_hash(t['eventPrefix']))
+               for t in cases.refusal_inventory(rows, expected)]
     return {'revision': bonsai.REVISION, 'parameters': PARAMETERS, 'lock': digest(root / LOCK),
+            'refusals': targets,
             'fixtures': digest(root / FIXTURES), 'cases': [
                 {'id': ident, 'family': family, 'request': canonical_hash(q), 'response': canonical_hash(r)}
                 for (ident, family, q), r in zip(rows, expected, strict=True)]}
@@ -133,31 +136,44 @@ def compare(rows, expected, actual, wanted, replies):
 
 
 def vectors(record, replies):
-    """The Lean reconstruction must look up each *exact* full hash call.
+    """Compare every KAT/challenge and distinct transaction verification tuple.
 
-    Use all positive KATs plus each distinct genuine transaction signature.
-    Repetition is eliminated here only, after validating all native events.
+    Tuple deduplication applies only to transaction observations in this algorithm
+    lane, after the separate occurrence-by-occurrence native comparison. All KAT
+    and challenge identities are retained even if their input tuples coincide.
     """
-    selected = [(r['id'], r['request']) for r in record['cases'] if r['expected']]
+    selected = [(r['id'], r['request'], r['reply']['accepted'])
+                for r in record['cases'] + record['challenges']]
     seen = set()
     for observed in replies:
-        if observed.get('accepted') is not True:
-            continue
         req = observed['request']
-        if req['signature'] not in seen:
-            seen.add(req['signature'])
+        if req['operation'] != 'verify':
+            continue
+        key = tuple(req[k] for k in ('key', 'message', 'context', 'signature'))
+        if key not in seen:
+            seen.add(key)
             b = req['binding']
-            selected.append((f"{b['id']}-{b['index']}-{b['ordinal']}", req))
+            selected.append((f"{b['id']}-{b['index']}-{b['ordinal']}", req, observed['accepted']))
     requests, expected = [], []
-    for ident, req in selected:
+    for ident, req, verdict in selected:
         fields = {k: req[k] for k in ('key', 'message', 'context', 'signature')}
         calls = []
         trace = bonsai.inspect(*(bytes.fromhex(v) for v in fields.values()), calls)
-        require(trace['accepted'], ident + ': unsigned vector')
+        require(trace['accepted'] is verdict, ident + ': native/model verdict mismatch')
         requests.append(dict(id=ident, **fields, calls=[[x.hex() for x in c] for c in dict.fromkeys(calls)]))
-        expected.append(dict(id=ident, accepted=True, prefix=trace['prefix'], digest=trace['digest'],
-                             indices=trace['fors_leaves'], position=trace['hypertree_index'],
-                             roots=[trace['fors_public_key']] + [x['root'] for x in trace['layers']]))
+        stage = trace['stage']
+        if stage == 'width':
+            stage = ('key-width' if len(bytes.fromhex(fields['key'])) != 40 else
+                     'signature-width' if len(bytes.fromhex(fields['signature'])) != 7812 else 'context')
+        result = dict(id=ident, stage=stage, accepted=verdict)
+        if trace['stage'] != 'width':
+            result.update(prefix=trace['prefix'], digest=trace['digest'], indices=trace['fors_leaves'],
+                          position=trace['hypertree_index'], fors=trace['fors_public_key'],
+                          layers=[dict(digitHash=layer['digit_hash'],
+                                       digitsOK=not layer['leading'] and layer['sum'] == 232,
+                                       **({'root': layer['root']} if 'root' in layer else {}))
+                                  for layer in trace['layers']])
+        expected.append(result)
     return requests, expected
 
 
@@ -184,6 +200,11 @@ def challenge(root, rows, expected, actual, wanted, replies, selected):
     execution('body', 'pq-signed-single', lambda r: r['coverage'][0].pop('body'))
     execution('message', 'pq-signed-single', lambda r: r['coverage'][0].pop('message'))
     execution('classification', 'pq-invalid-not', lambda r: r.update(error='provider'))
+    execution('missing-stage', 'pq-if-63-invalid', lambda r: r['attempts'][0].pop('failure'))
+    execution('wrong-stage', 'pq-if-63-invalid', lambda r: r['attempts'][0].update(
+        failure=dict(phase='final', reason='falseTop', pc=None)))
+    execution('wrong-pc', 'pq-late-refusal', lambda r: r['attempts'][0]['failure'].update(pc=41))
+    execution('wrong-prefix', 'pq-late-refusal', lambda r: r['attempts'][0]['events'].pop(0))
     reject('native-positive', lambda: compare(rows, expected, actual, wanted,
                                              [r for r in replies if r.get('accepted') is not True]))
     k = next(i for i, r in enumerate(replies) if r.get('accepted') is True)

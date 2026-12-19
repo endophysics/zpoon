@@ -157,7 +157,92 @@ private def eventJson : VM.Event → Json
   | .hash site double input output => Json.mkObj (location site ++ [
       ("operation", .str (if double then "hash256" else "sha256")), ("input", hex input), ("output", hex output)])
 
-def render (r : Record) (ok : Bool) : Json :=
+/-- A diagnostic replay uses the same step and dispatch functions and the
+already consumed replies. It must agree with the checked execution result. -/
+private structure Diagnosis where
+  reason : VM.Failure
+  phase : String
+  pc : Option Nat := none
+
+private def reasonName : VM.Failure → String
+  | .scriptSize => "scriptSize" | .malformed => "malformed"
+  | .pushCount => "pushCount" | .pushOnly => "pushOnly" | .minimal => "minimal"
+  | .argumentSize => "argumentSize" | .bodySize => "bodySize" | .commitment => "commitment"
+  | .elementSize => "elementSize" | .opCount => "opCount" | .disabled => "disabled"
+  | .invalid => "invalid" | .stackSize => "stackSize" | .stackBytes => "stackBytes"
+  | .underflow => "underflow" | .numeric => "numeric" | .conditional => "conditional"
+  | .verify => "verify" | .returned => "returned" | .lockTime => "lockTime"
+  | .falseTop => "falseTop" | .keySize => "keySize" | .signatureSize => "signatureSize"
+  | .budget => "budget"
+
+private def Diagnosis.json (d : Diagnosis) : Json :=
+  Json.mkObj [("phase", .str d.phase), ("reason", .str (reasonName d.reason)),
+    ("pc", optional toJson d.pc)]
+
+private def diagnoseLoop (ctx : VM.Context) (limit : Nat) (body : ByteArray)
+    (fuel count : Nat) (s : VM.State) (events : List VM.Event) : Option (Diagnosis × List VM.Event) := do
+  if s.pc == body.size then
+    match VM.finish count s with
+    | .done (.error e) => some (⟨e, "final", none⟩, events)
+    | _ => none
+  else match fuel with
+  | 0 => some (⟨.malformed, "framing", none⟩, events)
+  | fuel + 1 =>
+    match Zcash.Pools.Transparent.Script.step body s.pc with
+    | none => some (⟨.malformed, "framing", none⟩, events)
+    | some ins =>
+      let step := VM.advance ctx body s ins
+      let dispatched := VM.dispatch (fun _ _ => .done (.ok 0)) limit count ins.start ins.opcode step
+      let next (n : Nat) (state : VM.State) (tail : List VM.Event) :=
+        diagnoseLoop ctx limit body fuel n state tail
+      match dispatched with
+      | .done (.error e) => some (⟨e, "instruction", some ins.start⟩, events)
+      | .done (.ok _) =>
+        match step with
+        | .done (.ok state) => next count state events
+        | .check _ sig resume =>
+          if !sig.isEmpty then none else
+          match resume false with
+          | .ok state => next count state events
+          | .error _ => none
+        | _ => none
+      | .hash _ _ _ _ =>
+        match step, events with
+        | .hash _ _ resume, .hash _ _ _ output :: tail =>
+          let state := resume output
+          match VM.stackFailure state with
+          | some e => some (⟨e, "instruction", some ins.start⟩, tail)
+          | none => next count state tail
+        | _, _ => none
+      | .verify _ _ _ _ =>
+        match step, events with
+        | .check _ _ resume, .verify _ _ _ accepted :: tail =>
+          if !accepted then some (⟨.verify, "instruction", some ins.start⟩, tail)
+          else match resume true with
+            | .error e => some (⟨e, "instruction", some ins.start⟩, tail)
+            | .ok state =>
+              match VM.stackFailure state with
+              | some e => some (⟨e, "instruction", some ins.start⟩, tail)
+              | none => next (count + 1) state tail
+        | _, _ => none
+
+private def diagnose (job : Job) (opened : VM.Input) (events : List VM.Event)
+    (reason : VM.Failure) : Option Diagnosis := do
+  match VM.replay (program job opened) events with
+  | some (.error actual) => guard (actual == reason)
+  | _ => none
+  let body := opened.body.data
+  let initial : VM.State := { stack := (opened.arguments.map VM.Push.data).reverse }
+  let result : Option (Diagnosis × List VM.Event) :=
+    if body.size > 10000 then some (⟨.bodySize, "initial", none⟩, events)
+    else match VM.stackFailure initial with
+      | some e => some (⟨e, "initial", none⟩, events)
+      | none => diagnoseLoop ⟨job.lockTime, job.sequence⟩ (VM.budget job.span.length) body body.size 0 initial events
+  let (d, remaining) ← result
+  guard (d.reason == reason && remaining.isEmpty)
+  return d
+
+def render (r : Record) (failure : Option Json) : Json :=
   let i := r.input
   let resource := r.resource
   Json.mkObj [("occurrence", toJson i.occurrence), ("index", toJson i.index), ("script", hex i.script),
@@ -165,7 +250,8 @@ def render (r : Record) (ok : Bool) : Json :=
     ("lockTime", toJson i.lockTime), ("sequence", toJson i.sequence), ("message", hex i.message.val),
     ("commitment", hex i.commitment), ("budget", toJson resource.budget), ("static", toJson resource.opcodes),
     ("sigops", toJson resource.sigops), ("dynamic", toJson resource.dynamic),
-    ("outcome", .str (if ok then "ok" else "rejected")),
+    ("outcome", .str (if failure.isNone then "ok" else "rejected")),
+    ("failure", optional id failure),
     ("events", .arr (r.events.toArray.map eventJson))]
 
 structure Attempt where
@@ -179,14 +265,21 @@ def collect (backend : Backend) (id : String) (s : Session) (out : Coins.Proposa
   let mut size := 0
   let mut failure := none
   for input in jobs out do
-    let (body, calls, result) ← match VM.parse input.script input.commitment with
-      | .error e => pure (none, [], Except.error e)
+    let (body, calls, result, detail) ← match VM.parse input.script input.commitment with
+      | .error e =>
+        let phase := if e == .commitment then "commitment" else "parse"
+        pure (none, [], Except.error e, some (Diagnosis.json ⟨e, phase, none⟩))
       | .ok opened => do
         let body := opened.body.data
         let (calls, result) ← drive backend id (header s input body) (program input opened)
-        pure (some body, calls, result)
+        let detail ← match result with
+          | .ok _ => pure none
+          | .error e =>
+            let some d := diagnose input opened (calls.map Receipt.event) e | throw "driver"
+            pure (some d.json)
+        pure (some body, calls, result, detail)
     let r : Record := ⟨input, body, calls⟩
-    let observation := render r result.isOk
+    let observation := render r detail
     size := size + observation.compress.utf8ByteSize
     if size > maxBytes then throw "limit"
     records := records.push r

@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 from mutation_module_closure import Closure
+from v7_digest_json import equal
 
 PROBE = 'Zcash/Runtime/V7PQProbe.lean'
 SEPARATION = 'Tests/V7PQSeparation.lean'
@@ -34,13 +35,17 @@ import all Zcash.Experimental.NU8.Authorization.PQ.Proofs
 #print axioms Zcash.Experimental.NU8.Authorization.PQ.check_iff
 '''
 LEAN_WITNESS = ['budget: 0 1 20', 'dead: 1', 'commitment: commitment-error',
-                'empty: ok', 'budget-check: budget', 'false: call/verify-error']
+                'empty: ok', 'budget-check: budget', 'false: call/verify-error',
+                'strict: conditional', 'ifdup: element-size', 'clean: false-top']
 LEAN_MUTANTS = {
     'omitted-commitment': (2, 'commitment: opened'),
     'empty-invokes-bonsai': (3, 'empty: call/ok'),
     'invalid-continues-false': (5, 'false: call/ok'),
     'check-budget-bypass': (4, 'budget-check: call/verify-error'),
     'dead-opcode-cost-omission': (1, 'dead: 0'),
+    'permissive-conditional': (6, 'strict: ok'),
+    'unchecked-ifdup': (7, 'ifdup: ok'),
+    'top-only-final': (8, 'clean: ok'),
 }
 
 
@@ -60,7 +65,7 @@ def _commitment(before, after):
     wanted = deepcopy(old[0])
     if wanted['body'] is not None or wanted['outcome'] != 'rejected':
         return False
-    wanted.update(body='51', outcome='ok')
+    wanted.update(body='51', outcome='ok', failure=None)
     return new[0] == wanted
 
 
@@ -131,6 +136,7 @@ def _wrong_context(before, after):
         return False
     events[0]['accepted'] = False
     wanted['outcome'] = 'rejected'
+    wanted['failure'] = dict(phase='instruction', reason='verify', pc=events[0]['pc'])
     return new[0] == wanted
 
 
@@ -148,8 +154,20 @@ def _whole_script(before, after):
     if len(prior) != 1 or len(subsequent) != 1:
         return False
     wanted = deepcopy(prior[0])
-    wanted['outcome'] = 'ok'
+    wanted.update(outcome='ok', failure=None)
     return subsequent[0] == wanted
+
+
+def _stage_bypass(phase, reason, pc):
+    def distinguish(before, after):
+        if before.get('error') != 'script' or after.get('scope') != 'conditional-pq':
+            return False
+        rejected, accepted = _records(before), _records(after)
+        return (len(rejected) == 1 and not rejected[0]['events'] and
+                rejected[0]['failure'] == dict(phase=phase, reason=reason, pc=pc) and
+                accepted == [dict(rejected[0], outcome='ok', failure=None)] and
+                before['parent'] == after['parent'] and before['id'] == after['id'])
+    return distinguish
 
 
 def _dead_cost(before, after):
@@ -166,6 +184,15 @@ def _dead_cost(before, after):
 # Anchors are single-occurrence source substitutions, not cloned definitions:
 # all private bodies and imports are re-elaborated under their original names.
 EXPERIMENTS = (
+    {'id': 'permissive-conditional', 'family': 'execution', 'witness': 'pq-if-63-invalid',
+     'control': 'pq-if-63-one', 'distinguish': _stage_bypass('instruction', 'conditional', 0),
+     'edits': [(VM, 'if x != ByteArray.empty && x != ByteArray.mk #[1] then', 'if false then')]},
+    {'id': 'unchecked-ifdup', 'family': 'execution', 'witness': 'pq-ifdup-false-large',
+     'control': 'pq-ifdup-false-520', 'distinguish': _stage_bypass('instruction', 'elementSize', 0),
+     'edits': [(VM, 'op == 118 || op == 115 || op == 168', 'op == 118 || op == 168')]},
+    {'id': 'top-only-final', 'family': 'execution', 'witness': 'pq-cleanstack',
+     'control': 'pq-no-check', 'distinguish': _stage_bypass('final', 'falseTop', None),
+     'edits': [(VM, '| [x] => if truth x then', '| x :: _ => if truth x then')]},
     {'id': 'omitted-commitment', 'family': 'source', 'witness': 'pq-commitment-mismatch',
      'control': 'pq-no-check', 'distinguish': _commitment,
      'edits': [(VM, 'if bodyCommitment input.body.data = commitment then .ok input else .error .commitment',
@@ -352,6 +379,83 @@ def _pristine(root, temp, destination, group):
     return group, closure
 
 
+def _compile_overlay(root, closure, overlay, modules, changes, directory):
+    env, inventory = closure.overlay(overlay, modules)
+    for name, text in changes.items():
+        (overlay / Closure.relative(name)).write_text(text)
+    logs = []
+    for module in modules:
+        closure.check(overlay, inventory, changes)
+        path = overlay / Closure.relative(module)
+        command = [str(closure.lean), '-R', str(overlay), '-o',
+                   str(path.with_suffix('.olean')), str(path)]
+        log = _process(command, root / 'lean', env)
+        logs.append({'module': module, **log})
+        _dump(directory / 'compile.json', logs)
+        _require(log['code'] == 0, f'{directory.name}: mutant compilation failed: {module}')
+        closure.produced(overlay, inventory, module)
+    closure.check(overlay, inventory, changes)
+    return env, inventory
+
+
+def construction(root, directory, vectors, results, tools, *, run):
+    """Change the shared digit predicate, not the hash table or oracle.
+
+    Requiring 01 rather than 0 rejects the first genuine witness at layer
+    zero. The other positive still qualifies at all three layers. This is a
+    coupled reference regression: the relation shares that digit predicate.
+    """
+    observer = 'Tests/V7PQVectors.lean'
+    roots = [Closure.name(observer)]
+    source = 'Zcash/Experimental/NU8/Authorization/PQ/Bonsai.lean'
+    change = {'id': 'two-bit-prefix', 'edits': [(source, 'bits d 0 1 == 0 && (digits d).sum == 232',
+                                               'bits d 0 2 == 1 && (digits d).sum == 232')]}
+    text = _changes(root, change)[source]
+    changes = {Closure.name(source): text}
+    selection = ['32-byte-message', 'fixture-key-message-130']
+    index = {v['id']: i for i, v in enumerate(vectors)}
+    requests = [vectors[index[k]] for k in selection]
+    expected = [results[index[k]] for k in selection]
+    witness, control = expected
+    first = witness['layers'][0]['digitHash']
+    _require(witness['accepted'] and control['accepted'] and int(first[:2], 16) < 64 and
+             all(64 <= int(l['digitHash'][:2], 16) < 128 for l in control['layers']),
+             'digit-prefix separation')
+    changed = dict(witness, accepted=False, stage='digits-0', layers=[dict(digitHash=first, digitsOK=False)])
+    plan = dict(ids=selection, entry=observer, environment={'LEAN_ABORT_ON_PANIC': '1'},
+                argv=['<lean>', '-R', '<tree>', '--run', '<tree>/' + observer])
+    if run:
+        directory.mkdir()
+        (directory / 'Bonsai.lean').write_text(text)
+        _dump(directory / 'plan.json', plan)
+        with tempfile.TemporaryDirectory(prefix='pq-prefix-') as name:
+            temp = Path(name).resolve()
+            closure = Closure(root, roots, temp / 'baseline')
+            modules = closure.affected(changes, roots)
+            overlay = temp / 'mutant'
+            env, inventory = _compile_overlay(root, closure, overlay, modules, changes, directory)
+            for tag, folder, environment in [('baseline', closure.directory, closure.env), ('mutant', overlay, env)]:
+                result = _process([str(closure.lean), '-R', str(folder), '--run', str(folder / observer)],
+                                  root / 'lean', {**environment, **plan['environment']}, _payload(requests))
+                _dump(directory / (tag + '.json'), result)
+            closure.retain(closure.directory, directory / 'pristine', closure.order, closure.inventory)
+            closure.retain(overlay, directory / 'artifacts', modules, inventory, changes)
+    closure = Closure(root, roots, None)
+    modules = closure.affected(changes, roots)
+    _require((directory / 'Bonsai.lean').read_text() == text and _load(directory / 'plan.json') == plan,
+             'different digit-prefix mutation')
+    compiler, sysroot = closure.verify_retained(directory / 'pristine', closure.order)
+    _require((compiler, sysroot) == (tools['lean'], tools['sysroot']), 'different construction toolchain')
+    closure.verify_retained(directory / 'artifacts', modules, changes, compiler, sysroot)
+    logs = _load(directory / 'compile.json')
+    _require([r['module'] for r in logs] == modules and all(r['code'] == 0 for r in logs),
+             'incomplete digit-prefix compilation')
+    for tag, target in [('baseline', expected), ('mutant', [changed, control])]:
+        observed = _decode(_load(directory / (tag + '.json')), 'digit-prefix ' + tag)
+        _require(equal(observed, target), 'incorrect digit-prefix outcome: ' + tag)
+    return [('two-bit-prefix', 'bonsai-lean-construction', 'coupled-reference-regression')]
+
+
 def run(root, output, rows, expected, actual, probe, native):
     root, output = Path(root).resolve(), Path(output)
     probe, native = Path(probe).resolve(strict=True), Path(native).resolve(strict=True)
@@ -381,21 +485,7 @@ def run(root, output, rows, expected, actual, probe, native):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text)
             overlay = temp / group / ident
-            env, inventory = closure.overlay(overlay, modules)
-            for path, text in changes.items():
-                (overlay / path).write_text(text)
-            logs = []
-            for module in modules:
-                closure.check(overlay, inventory, changed)
-                path = overlay / Closure.relative(module)
-                command = [str(closure.lean), '-R', str(overlay), '-o',
-                           str(path.with_suffix('.olean')), str(path)]
-                log = _process(command, root / 'lean', env)
-                logs.append({'module': module, **log})
-                _dump(directory / 'compile.json', logs)
-                _require(log['code'] == 0, ident + ': mutant compilation failed: ' + module)
-                closure.produced(overlay, inventory, module)
-            closure.check(overlay, inventory, changed)
+            env, inventory = _compile_overlay(root, closure, overlay, modules, changed, directory)
             requests = [selected[spec['witness']][0], selected[spec['control']][0]]
             payload = _payload(requests)
             args = [str(native), binary_hash, lock_hash]

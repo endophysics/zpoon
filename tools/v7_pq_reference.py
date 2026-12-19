@@ -27,27 +27,36 @@ def numeric(v, limit=4):
     if len(v) > limit or (
         v and (v[-1] & 0x7F) == 0 and (len(v) == 1 or not v[-2] & 0x80)
     ):
-        raise legacy.Failure("number")
+        raise legacy.Failure("numeric")
     return legacy.number(v, limit)
 
 
 def parse(script, expected):
+    if len(script) > 174080:
+        raise legacy.Failure("scriptSize")
+    instructions = []
+    for instruction in legacy.instructions(script):
+        instructions.append(instruction)
+        if len(instructions) > 1001:
+            raise legacy.Failure("pushCount")
+    if not 1 <= len(instructions) <= 1000:
+        raise legacy.Failure("pushCount")
     pushes = []
-    for _, _, op, data in legacy.instructions(script):
+    for _, _, op, data in instructions:
         if data is not None:
             if not minimal(op, data):
-                raise legacy.Failure("push")
+                raise legacy.Failure("minimal")
         elif op == 0x4F:
             data = b"\x81"
         elif 0x51 <= op <= 0x60:
             data = bytes([op - 0x50])
         else:
-            raise legacy.Failure("push")
+            raise legacy.Failure("pushOnly")
         pushes.append(data)
-    if not 1 <= len(pushes) <= 1000 or len(script) > 174080:
-        raise legacy.Failure("push")
-    if any(len(x) > 7812 for x in pushes[:-1]) or len(pushes[-1]) > 10000:
-        raise legacy.Failure("size")
+    if any(len(x) > 7812 for x in pushes[:-1]):
+        raise legacy.Failure("argumentSize")
+    if len(pushes[-1]) > 10000:
+        raise legacy.Failure("bodySize")
     if commitment(pushes[-1]) != expected:
         raise legacy.Failure("commitment")
     return pushes[:-1], pushes[-1]
@@ -79,60 +88,63 @@ def execute(args, body, length, locktime, sequence, message):
     count = charged = ordinal = 0
     budget = min(length // 7812, 20)
 
-    def fail():
-        raise legacy.Failure("rejected")
+    def fail(reason):
+        raise legacy.Failure(reason)
 
     def need(n, s=stack):
         if len(s) < n:
-            fail()
+            fail("underflow")
 
     def limits():
-        if (
-            len(stack) + len(alt) > 1000
-            or sum(map(len, stack)) + sum(map(len, alt)) > 1048576
-        ):
-            fail()
+        if len(stack) + len(alt) > 1000:
+            fail("stackSize")
+        if sum(map(len, stack)) + sum(map(len, alt)) > 1048576:
+            fail("stackBytes")
 
     def sized(n):
         need(n)
         if any(len(x) > 520 for x in stack[-n:]):
-            fail()
+            fail("elementSize")
 
+    phase, pc = "initial", None
     try:
         limits()
+        phase = "framing"
         for pc, _, op, data in legacy.instructions(body):
+            phase = "instruction"
             if data is not None and len(data) > 520:
-                fail()
+                fail("elementSize")
             if op > 0x60:
                 count += 1
                 if count > 201:
-                    fail()
+                    fail("opCount")
             if op in disabled or op in forbidden:
-                fail()
+                fail("disabled")
             active = all(cond)
             if data is not None:
                 if active:
                     if not minimal(op, data):
-                        fail()
+                        fail("minimal")
                     stack.append(data)
             elif op in (0x63, 0x64):
                 if active:
-                    need(1)
+                    if not stack:
+                        fail("conditional")
                     v = stack.pop()
                     if v not in (b"", b"\x01"):
-                        fail()
+                        fail("conditional")
                     cond.append((v == b"\x01") != (op == 0x64))
                 else:
                     cond.append(False)
             elif op in (0x65, 0x66):
-                fail()
+                fail("invalid")
             elif op == 0x67:
                 if not cond:
-                    fail()
+                    fail("conditional")
                 cond[-1] = not cond[-1]
             elif op == 0x68:
                 if not cond:
-                    fail()
+                    fail("conditional")
                 cond.pop()
             elif not active:
                 pass
@@ -149,13 +161,13 @@ def execute(args, body, length, locktime, sequence, message):
                     or n > locktime
                     or sequence == 0xFFFFFFFF
                 ):
-                    fail()
+                    fail("lockTime")
             elif op == 0x69:
                 sized(1)
                 if not legacy.truth(stack.pop()):
-                    fail()
+                    fail("verify")
             elif op == 0x6A:
-                fail()
+                fail("returned")
             elif op == 0x6B:
                 need(1)
                 alt.append(stack.pop())
@@ -190,7 +202,7 @@ def execute(args, body, length, locktime, sequence, message):
                 need(1)
                 n = numeric(stack.pop())
                 if n < 0 or n >= len(stack):
-                    fail()
+                    fail("underflow")
                 if n:
                     sized(n + 1)
                     stack.append(stack.pop(-n - 1))
@@ -208,7 +220,7 @@ def execute(args, body, length, locktime, sequence, message):
                 b, a = stack.pop(), stack.pop()
                 if op == 0x88:
                     if a != b:
-                        fail()
+                        fail("verify")
                 else:
                     stack.append(legacy.encode(a == b))
             elif op in (0x8B, 0x8C, 0x8F, 0x90, 0x91, 0x92):
@@ -246,7 +258,7 @@ def execute(args, body, length, locktime, sequence, message):
                 }[op]()
                 if op == 0x9D:
                     if not v:
-                        fail()
+                        fail("verify")
                 else:
                     stack.append(legacy.encode(v))
             elif op == 0xA5:
@@ -279,8 +291,12 @@ def execute(args, body, length, locktime, sequence, message):
                 sig = stack.pop()
                 if sig:
                     charged += 1
-                    if charged > budget or len(key) != 40 or len(sig) != 7812:
-                        fail()
+                    if charged > budget:
+                        fail("budget")
+                    if len(key) != 40:
+                        fail("keySize")
+                    if len(sig) != 7812:
+                        fail("signatureSize")
                     import v7_pq_bonsai
 
                     ok = v7_pq_bonsai.verify(key, message, CONTEXT, sig)
@@ -297,26 +313,31 @@ def execute(args, body, length, locktime, sequence, message):
                     )
                     ordinal += 1
                     if not ok:
-                        fail()
+                        fail("verify")
                 else:
                     if len(key) != 40:
-                        fail()
+                        fail("keySize")
                     ok = False
                 if op == 0xBA:
                     stack.append(legacy.encode(ok))
                 elif op == 0xBB:
                     if not ok:
-                        fail()
+                        fail("verify")
                 else:
                     stack.append(legacy.encode(numeric(nbytes) + int(ok)))
             else:
-                fail()
+                fail("invalid")
             limits()
-        if cond or len(stack) != 1 or not legacy.truth(stack[-1]):
-            fail()
-        return "ok", events
-    except legacy.Failure:
-        return "rejected", events
+            phase = "framing"
+        phase, pc = "final", None
+        if cond:
+            fail("conditional")
+        if len(stack) != 1 or not legacy.truth(stack[-1]):
+            fail("falseTop")
+        return "ok", events, None
+    except legacy.Failure as exc:
+        reason = str(exc)
+        return "rejected", events, dict(phase=phase, reason=reason, pc=pc if phase == "instruction" else None)
 
 
 def expected(request):
@@ -376,6 +397,7 @@ def expected(request):
                 message=message,
                 commitment=coin["commitment"],
                 outcome="rejected",
+                failure=None,
                 budget=min(len(script) // 7812, 20),
                 static=0,
                 sigops=0,
@@ -391,7 +413,7 @@ def expected(request):
                 except legacy.Failure:
                     pass
                 record["sigops"] = min(record["static"], record["budget"])
-                record["outcome"], record["events"] = execute(
+                record["outcome"], record["events"], record["failure"] = execute(
                     args,
                     body,
                     len(script),
@@ -402,8 +424,10 @@ def expected(request):
                 record["dynamic"] = sum(
                     e["operation"] == "verify" for e in record["events"]
                 )
-            except legacy.Failure:
-                pass
+            except legacy.Failure as exc:
+                reason = str(exc)
+                record["failure"] = dict(phase="commitment" if reason == "commitment" else "parse",
+                                         reason=reason, pc=None)
             coverage.append(record)
             if record["outcome"] != "ok":
                 return {

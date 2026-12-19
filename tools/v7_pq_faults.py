@@ -54,6 +54,7 @@ def expected(request, success):
             record = deepcopy(success['coverage'][0])
             record['outcome'] = 'rejected'
             record['events'][0]['accepted'] = False
+            record['failure'] = dict(phase='instruction', reason='verify', pc=record['events'][0]['pc'])
             result['attempts'] = [record]
         yield q, result
 

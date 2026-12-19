@@ -17,6 +17,7 @@ import v7_pq_bonsai_instrument as instrument
 import v7_pq_faults as faults
 import v7_pq_mutations as mutations
 import v7_pq_observations as obs
+import v7_pq_vector_controls as vector_controls
 
 GATE = 'v7-pq'
 RULE = 'rule:transaction:experimental-v7-pq'
@@ -39,6 +40,7 @@ COMMANDS = {
     'features': (NATIVE, ['cargo', '+1.98.1', 'tree', '--offline', '--locked', '-e', 'features']),
     'probe': ('lean', ['.lake/build/bin/v7_pq_probe', '<native>', '<binary>', '<lock>', '--trace']),
     'vectors': ('.', [VECTORS])}
+COMMANDS['continuations'] = COMMANDS['probe']
 
 
 def upstream_files(upstream):
@@ -97,6 +99,8 @@ def command_evidence(output, selected):
     require('Bonsai.Valid independent of Zcash.Experimental.NU8.Authorization.PQ.Bonsai.verify' in text,
             'missing independent verifier relation audit')
     for anchor in ('pq: audited', 'pq: Zcash.Runtime.V7PQ.evaluate uses', 'Bonsai.verify_iff',
+                   'VM.BodyRun.mk independent of Zcash.Experimental.NU8.Authorization.PQ.VM.execute',
+                   'VM.Effect.check uses', 'VM.local_preserved uses', 'input_execution uses',
                    'OriginalJob.signing', 'Refines', 'VM.checks_eq_countP', 'check_refusal', 'interval_cost',
                    'VM.dispatch', 'Zcash.Runtime.V7PQ.drive', 'Bonsai.Valid', 'Bound.accounting'):
         require(anchor in text, 'missing private or public audit: ' + anchor)
@@ -110,6 +114,32 @@ def mutation_digest(root, directory):
     scripts = {f: digest(root / 'tools' / f) for f in ('v7_pq_mutations.py', 'mutation_module_closure.py',
                'v7_pq_reference.py', 'v7_pq_bonsai.py', 'v7_pq_cases.py')}
     return canonical_hash({'scripts': scripts, 'artifacts': {p: digest(directory / p) for p in archive_files(directory)}})
+
+
+def continuations(root, output, rows, expected, actual, binary, lock, run):
+    """Repeat each refusal followed by an independent valid request on one probe."""
+    targets = obs.cases.refusal_inventory(rows, expected)
+    require(targets and equal(targets, obs.cases.refusal_inventory(rows, actual)), 'wrong VM refusal inventory')
+    index = {ident: n for n, (ident, _, _) in enumerate(rows)}
+    order = [index[t[key]] for t in targets for key in ('id', 'followingValid')]
+    repeated = [rows[n] for n in order]
+    payload = obs.frames(q for _, _, q in repeated)
+    if run:
+        _, native = run
+        (output / 'refusals.json').write_bytes(encoded(targets))
+        (output / 'continuations.jsonl').write_bytes(payload)
+        invoke(root, output, 'continuations', {'<native>': native, '<binary>': binary, '<lock>': lock}, payload)
+    require(equal(load(output / 'refusals.json'), targets) and
+            (output / 'continuations.jsonl').read_bytes() == payload, 'substituted refusal or recovery sequence')
+    wanted = [expected[n] for n in order]
+    seen = obs.read_frames(output / 'continuations.stdout')
+    for n, response in enumerate(wanted):
+        require((response.get('error') == 'script' if n % 2 == 0 else response.get('scope') == 'conditional-pq'),
+                'wrong recovery pair')
+    # Full result equality includes the request's original parent, not an installed proposal.
+    require(equal(seen, wanted) and equal(obs.read_frames(output / 'continuations.stderr'),
+            obs.exchanges(repeated, wanted, binary, lock)), 'changed parent, prefix, outcome or continuation')
+    return [('continued-' + t['id'], 'pq-continuation', 'retained') for t in targets]
 
 
 def observations(root, output, selected, upstream, selection, *, run=None):
@@ -129,6 +159,7 @@ def observations(root, output, selected, upstream, selection, *, run=None):
     replies = obs.read_frames(output / 'probe.stderr')
     entries = obs.compare(rows, expected, actual, wanted, replies)
     entries += obs.challenge(root, rows, expected, actual, wanted, replies, selected)
+    entries += continuations(root, output, rows, expected, actual, binary, lock, run)
     if run:
         faults.run(root, output, probe, lock, *single)
         bonsai.qualify(root, output, native, upstream)
@@ -152,26 +183,16 @@ def observations(root, output, selected, upstream, selection, *, run=None):
     entries += command_evidence(output, selected)
     require((output / 'vectors.jsonl').read_bytes() == vector_input and
             equal(obs.read_frames(output / 'vectors.stdout'), roots), 'Lean hash domains, digest indices or roots')
-    entries += [('lean-' + r['id'], 'pq-reconstruction', 'matched') for r in roots]
-    if run:
-        # Keep the actual first vector, but remove every BLAKE2b interpretation.
-        # This must fail before reconstruction, not manufacture a default digest.
-        missing = dict(vectors[0], calls=[call for call in vectors[0]['calls'] if len(call[0]) == 16])
-        rejected = subprocess.run([root / VECTORS], input=encoded(missing), cwd=root,
-                                  timeout=30, capture_output=True)
-        (output / 'missing-domain.json').write_bytes(encoded(dict(request=missing, code=rejected.returncode,
-            stdout=rejected.stdout.decode(), stderr=rejected.stderr.decode())))
-    fault = load(output / 'missing-domain.json')
-    require(equal(fault['request'], dict(vectors[0], calls=[c for c in vectors[0]['calls'] if len(c[0]) == 16]))
-            and fault['code'] == 1 and not fault['stdout'] and 'no long hashes' in fault['stderr'],
-            'missing-domain interpretation survived')
-    entries.append(('missing-domain', 'pq-evidence', 'rejected'))
+    entries += [('lean-' + r['id'], 'pq-reconstruction', 'accepted' if r['accepted'] else 'rejected-' + r['stage'])
+                for r in roots]
+    entries += vector_controls.qualify(root, output, root / VECTORS, vectors, roots, run=bool(run))
+    tools = load(output / 'toolchain.json')
+    entries += mutations.construction(root, output / 'digit-prefix', vectors, roots, tools, run=bool(run))
     directory = output / 'mutations'
     if run and not directory.exists():
         experiments = mutations.run(root, directory, rows, expected, actual, probe, native)
     else:
         experiments = mutations.verify(root, directory, rows, expected, actual)
-    tools = load(output / 'toolchain.json')
     for group in ('runtime', 'coupled'):
         pristine = load(directory / 'pristine' / group / 'inventory.json')
         require(pristine['compiler'] == tools['lean'] and pristine['sysroot'] == tools['sysroot'],
