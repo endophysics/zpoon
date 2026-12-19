@@ -71,6 +71,11 @@ FAULTS = {
         '  | cb :: a :: b :: rest => cb :: a :: {b with source := a.source} :: rest\n'
         '  | rows => rows',
         'resolver-two-level-chain', 'resolver-pq-parent-spend'),
+    'scan-capability-first': (RESOLVER,
+        '  inspectRows parameters 0 b.rows',
+        '  if let some row := b.rows.find? (fun r => !capable r) then throw (.unsupported row.ordinal)\n'
+        '  inspectRows parameters 0 b.rows',
+        'resolver-frame-before-unsupported', 'resolver-v5-budget-exact'),
     'shielded-prefix-coverage': (COVERAGE,
         'plan.rows.flatten', '(plan.rows.flatten.take answers.length)',
         'resolver-shielded-finish', 'resolver-shielded-single'),
@@ -195,6 +200,12 @@ def _mutant_expected(name, q, baseline):
             _require(width(a) == width(b) and a != b, 'expected distinct same-width intervals')
             occurrences[2]['source'] = a
         r['resolver'] = coins.expected(dict(q['resolver'], transactions=occurrences))
+    elif name == 'scan-capability-first':
+        for row in r['occurrences']:
+            if row['format'] not in ('v5', 'v6', 'v7'):
+                r['resolver'] = {'id': q['id'], 'parent': r['resolver']['parent'],
+                                 'error': f"unsupported:{row['ordinal']}"}
+                break
     elif name == 'shielded-prefix-coverage':
         attempts = r['resolver']['shielded']['attempts']
         schedule = attempts[0]['jobs']

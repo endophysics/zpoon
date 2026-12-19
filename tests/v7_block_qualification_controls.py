@@ -16,7 +16,10 @@ class QualificationControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         selected = {'three-distinct-v7', 'same-width-substitution', 'pq-and-shielded', 'single-v1',
-                    'resolver-cut-height', 'resolver-cut-successor', 'resolver-single-positive'}
+                    'resolver-cut-height', 'resolver-cut-successor', 'resolver-single-positive',
+                    'resolver-frame-before-unsupported', 'resolver-signing-budget', 'resolver-shielded-finish',
+                    'resolver-shielded-false-first-proof', 'resolver-forward-reference', 'resolver-mixed-v5-v7-v6',
+                    'resolver-other-epoch'}
         cls.rows = [row for row in corpus.cases() if row[0] in selected]
         cls.actual = [reference.expected(q) for _, _, q in cls.rows]
 
@@ -38,7 +41,8 @@ class QualificationControls(unittest.TestCase):
         rows += corpus.transport_cases(rows)
         controls = qualification.load(root / qualification.CONTROLS)
         qualification._check_cases(rows, controls)
-        for omitted in ('typed', 'resolver-cut', 'resolver-transport', 'resolver-shielded'):
+        for omitted in ('typed', 'resolver-cut', 'resolver-transport', 'resolver-shielded', 'resolver-frame',
+                        'resolver-signing', 'resolver-capability', 'shielded-preparation', 'shielded-decoding'):
             changed = [(i, 'grammar' if family == omitted else family, q) for i, family, q in rows]
             with self.assertRaisesRegex(ValueError, 'different selected cases or families'):
                 qualification._check_cases(changed, controls)
@@ -58,6 +62,28 @@ class QualificationControls(unittest.TestCase):
                 qualification._check_transport(self.rows, [dict(records[0], **change), *records[1:]])
         with self.assertRaisesRegex(ValueError, 'wrong resolver transport'):
             qualification._check_transport(self.rows, records[:-1])
+
+        for family in ('block-shielded-preparation', 'block-shielded-decoding'):
+            wrong = deepcopy(records)
+            next(r for r in wrong if r['family'] == family)['stderr'] = records[0]['stderr']
+            with self.assertRaisesRegex(ValueError, 'wrong resolver transport'):
+                qualification._check_transport(self.rows, wrong)
+
+    def test_stage_and_receipt_substitutions(self):
+        controls = qualification.challenge(self.rows, self.actual)
+        self.assertTrue({'unwrapped-frame-budget', 'later-unsupported', 'wrapped-signing-budget',
+                         'negative-covered', 'negative-relocated', 'negative-as-transport'} <= set(controls))
+        negative = next(row for row in self.rows if row[0] == 'resolver-shielded-false-first-proof')
+        refused = dict(id=negative[0], job=negative[2]['job'], status='error', error='transport')
+        with self.assertRaisesRegex(ValueError, 'independently derived block differs'):
+            qualification.compare([negative], [refused])
+        # Moving just the false bit must fail even though both attempts
+        # would still report invalid and the proof bytes are identical.
+        changed = deepcopy(reference.expected(negative[2]))
+        a, b = changed['resolver']['shielded']['interpreted']
+        a['calls'][0]['accepted'], b['calls'][0]['accepted'] = True, False
+        with self.assertRaisesRegex(ValueError, 'independently derived block differs'):
+            qualification.compare([negative], [changed])
 
     def test_strict_json_rejects_duplicate_fields(self):
         with self.assertRaises(ValueError):

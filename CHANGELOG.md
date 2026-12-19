@@ -9,6 +9,9 @@
 - Bind finished V7 shielded answers to original block positions. The block
   qualification distinguishes resolver transport, parent-cut mismatches
   and exact framing failures from computation refusals.
+- Qualify V5/V6 resolver budgets in source order. Separate shielded
+  preparation and evidence decoding failures from mismatched calls and
+  correctly associated negative verifier observations.
 
 ## Integrity contract storage
 

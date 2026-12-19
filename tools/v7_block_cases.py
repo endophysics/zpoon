@@ -81,7 +81,7 @@ def cases():
     orchard_e, orchard_a = sh.orchard(1)
     shield = sh.envelope([(2,0,sap_e,sap_a),(3,0,orchard_e,orchard_a)])
     add('pq-and-shielded', 'typed', block(pq,shield,v7a))
-    def resolve(ident, family, request, txs):
+    def resolve(ident, family, request, txs, *, budget=200000):
         resolver = deepcopy(request)
         resolver.pop('transactions')
         raw = bytearray(block(*txs))
@@ -89,7 +89,7 @@ def cases():
         ctx = {'history':'13'*32, 'epoch':int(resolver['epoch']),
                'mode':'historyAuthorization', 'cut':cut}
         raw[4:36] = bytes.fromhex(cut['parentId'])
-        q = add(ident, 'resolver-'+family, bytes(raw), context=ctx)
+        q = add(ident, 'resolver-'+family, bytes(raw), context=ctx, budget=budget)
         resolver.update(id=ident, job=str(q['job']), budget=str(q['budget']))
         roots = ref.expected(q)
         raw[36:68] = bytes.fromhex(roots['transactionRoot'])[::-1]
@@ -190,23 +190,62 @@ def cases():
     for name, txs in [('single', [cb, first]), ('finish', [cb, first, second])]:
         finished = resolve('resolver-shielded-' + name, 'shielded', base, txs)
         finished['interpreted'] = ref.interpreted_answers(finished)
+
+    for version in (5, 6):
+        frame = bytes.fromhex(spend(version, coin, b'\x51' * 400)['bytes'])
+        for label, budget in [('exact', len(frame)), ('below', len(frame)-1), ('256', 256)]:
+            resolve(f'resolver-v{version}-budget-{label}', 'frame', request, [cb, frame], budget=budget)
+        if version == 5:
+            resolve('resolver-frame-before-unsupported', 'frame', request, [cb, frame, v1], budget=256)
+
+    # Both original V7 frames and their roots fit. Only the signing message
+    # incorporates the longer retained script, not the transaction's bytes.
+    retained = dict(coin, script='51' * 100)
+    signing = dict(base, entries=[coin_cases._entry(retained)])
+    for label, budget in [('positive', 512), ('budget', 256)]:
+        resolve('resolver-signing-' + label, 'signing', signing, [cb, a], budget=budget)
+
+    alias = _variant(rows, 'resolver-old-alias', 'resolver-interpreted-old-alias', 'resolver-capability')
+    alias['interpreted'] = []
+    for label, job, call in [('first-proof', 0, 0), ('first-binding', 0, -1), ('second-proof', 1, 0)]:
+        q = _variant(rows, 'resolver-shielded-finish', 'resolver-shielded-false-' + label, 'resolver-shielded')
+        q['interpreted'][job]['calls'][call]['accepted'] = False
+    q = _variant(rows, 'resolver-shielded-finish', 'resolver-shielded-wrong-message', 'resolver-shielded')
+    args = q['interpreted'][0]['calls'][-1]['args']
+    args['message'] = bytes([int(args['message'][:2], 16) ^ 1]).hex() + args['message'][2:]
     return rows
 
 
+def _variant(rows, original, ident, family):
+    """Keep the original job, bytes, echoes and schedule; change only the case ID."""
+    q = deepcopy(next(q for name, _, q in rows if name == original))
+    q['id'] = q['resolver']['id'] = ident
+    rows.append((ident, family, q))
+    return q
+
+
 def transport_cases(rows):
-    """Resolver transport failures are not block observations."""
-    positive = next(q for ident, _, q in rows if ident == 'resolver-single-positive')
-    rows = []
+    """Run each process refusal alone, outside the ordinary response stream."""
+    selected = list(rows)
     for field in ('transactions', 'id', 'job', 'epoch', 'budget'):
         ident = 'resolver-transport-' + ('inventory' if field == 'transactions' else field)
-        q = deepcopy(positive)
-        q['id'] = ident
-        q['resolver']['id'] = ident
+        q = _variant(selected, 'resolver-single-positive', ident, 'resolver-transport')
         if field == 'transactions':
             q['resolver'][field] = []
         elif field == 'id':
             q['resolver'][field] = ident + '-foreign'
         else:
             q['resolver'][field] = str(int(q['resolver'][field]) + 1)
-        rows.append((ident, 'resolver-transport', q))
-    return rows
+    for original, label in [('resolver-forward-reference', 'missing'), ('resolver-mixed-v5-v7-v6', 'not-v7'),
+                            ('resolver-other-epoch', 'epoch')]:
+        q = _variant(selected, original, 'shielded-prepare-' + label, 'shielded-preparation')
+        q['interpreted'] = []
+
+    def evidence(label):
+        return _variant(selected, 'resolver-shielded-finish', 'shielded-decode-' + label,
+                        'shielded-decoding')['interpreted']
+    evidence('cardinality').pop()
+    evidence('foreign-echo')[1]['request']['scope']['ordinal'] = '1'
+    evidence('nonboolean')[0]['calls'][0]['accepted'] = 0
+    evidence('short-message')[0]['calls'][-1]['args']['message'] = '00'
+    return selected[len(rows):]

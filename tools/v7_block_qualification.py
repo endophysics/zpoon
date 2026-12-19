@@ -34,7 +34,8 @@ AUDIT_CASES = ('opaque-late', 'late-bad-payload', 'late-transaction-truncated', 
                'prefix-computed-malformed', 'unsupported-then-truncated', 'unsupported-then-bad-payload')
 CONTROL_TESTS = ('test_audit_rejects_any_exchange', 'test_complete_comparison_rejects_manifest_substitution',
                  'test_count_preserving_family_drop_is_rejected', 'test_false_digest_is_not_accepted_as_truth',
-                 'test_resolver_transport_requires_exact_process_failure', 'test_strict_json_rejects_duplicate_fields')
+                 'test_resolver_transport_requires_exact_process_failure', 'test_stage_and_receipt_substitutions',
+                 'test_strict_json_rejects_duplicate_fields')
 
 
 def _check_cases(rows, controls):
@@ -126,9 +127,36 @@ def challenge(rows, observations):
         altered = list(observations)
         altered[a] = dict(observations[a], occurrences=replacement)
         controls.append(rejected(label, altered))
+    def altered_resolver(label, ident, change):
+        i = by_id[ident]
+        altered = list(observations)
+        resolver = deepcopy(observations[i]['resolver'])
+        change(resolver)
+        altered[i] = dict(observations[i], resolver=resolver)
+        controls.append(rejected(label, altered))
+
+    for label, reason in [('unwrapped-frame-budget', 'budget'), ('later-unsupported', 'unsupported:2')]:
+        altered_resolver(label, 'resolver-frame-before-unsupported', lambda r: r.update(error=reason))
+    altered_resolver('wrapped-signing-budget', 'resolver-signing-budget',
+                     lambda r: r.update(error='Zcash.Experimental.NU8.Block.Resolver.Error.frame 1 "budget"'))
+
+    negative = 'resolver-shielded-false-first-proof'
+    def covered(r):
+        r['shielded']['attempts'][0]['outcome'] = 'covered'
+    def relocate(r):
+        first, second = r['shielded']['interpreted']
+        first['calls'][0]['accepted'] = True
+        second['calls'][0]['accepted'] = False
+    altered_resolver('negative-covered', negative, covered)
+    altered_resolver('negative-relocated', negative, relocate)
+    # A process refusal produces no block frame, not an invalid completion.
+    i = by_id[negative]
+    controls.append(rejected('negative-as-transport', observations[:i] + observations[i+1:]))
     # Keep every id, byte, job and observation intact while losing a whole family.
     selected = {'cases': [[i, f] for i, f, _ in rows], 'canonical_case_json_sha256': canonical_hash(rows)}
-    for family, label in [('typed', 'family-drop-count-preserving'), ('resolver-cut', 'cut-family-drop-count-preserving')]:
+    for family, label in [('typed', 'family-drop-count-preserving'), ('resolver-cut', 'cut-family-drop-count-preserving'),
+                          ('resolver-frame', 'frame-family-drop-count-preserving'),
+                          ('resolver-shielded', 'shielded-family-drop-count-preserving')]:
         changed = [(i, 'grammar' if f == family else f, q) for i, f, q in rows]
         try:
             _check_cases(changed, selected)
@@ -145,10 +173,13 @@ def _transport_inputs(rows):
     for ident, family, request in corpus.transport_cases(rows):
         try:
             reference.expected(request)
-        except reference.TransportError as error:
+        except reference.ProcessError as error:
+            stage = {reference.TransportError: 'resolver-transport', reference.PreparationError: 'shielded-preparation',
+                     reference.EvidenceError: 'shielded-decoding'}[type(error)]
+            require(stage == family, ident + ': wrong process failure stage')
             diagnostic = str(error)
         else:
-            raise ValueError(ident + ': reference accepted a foreign request')
+            raise ValueError(ident + ': expected a process failure')
         for route in ROUTES:
             yield {'id': route + '-' + ident, 'family': 'block-' + family, 'cwd': '.',
                    'argv': [review.EXECUTABLES[0], PROFILE, route],
@@ -159,7 +190,8 @@ def _check_transport(rows, records):
     expected = [dict(inputs, exit=1, stdout='', stderr=f'uncaught exception: {error}\n')
                 for inputs, error in _transport_inputs(rows)]
     require(equal(records, expected), 'wrong resolver transport observations')
-    return [{'id': row['id'], 'family': row['family'], 'outcome': 'transport-refused'} for row in expected]
+    return [{'id': row['id'], 'family': row['family'], 'outcome': row['stderr'].removeprefix('uncaught exception: ').rstrip('\n')}
+            for row in expected]
 
 
 def _run_transport(root, output, rows):
@@ -245,8 +277,9 @@ def observations(root, output, tools, selection_info):
         require(equal(load(output / (route + '-controls.json')), controls), 'wrong comparator challenges')
         for (i, family, _), result in zip(rows, actual, strict=True):
             outcome = result.get('error', result['status'])
-            if family == 'resolver-cut':
-                outcome = result['resolver']['error']
+            if family in ('resolver-cut', 'resolver-frame', 'resolver-signing', 'resolver-capability'):
+                require(result['contextCheck'] == 'ok', i + ': resolver witness stopped at header')
+                outcome = result['resolver'].get('error', 'proposal')
             elif family == 'resolver-shielded':
                 outcome = {a['name']: a['outcome'] for a in result['resolver']['shielded']['attempts']}
             cases.append({'id': route + '-' + i, 'family': 'block-' + family, 'outcome': outcome})

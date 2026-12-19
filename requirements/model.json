@@ -12434,8 +12434,8 @@
       "mode": "investigative",
       "domains": ["transaction","encoding","runtime"],
       "upgrades": ["experimental"],
-      "required_families": ["block-grammar","block-mixture","block-multiple-v7","block-tree-duplicate","block-tree-padding","block-empty","block-bounds","block-malformed","block-selector","block-opaque","block-resource","block-auth-only","block-typed","block-resolver-pq","block-resolver-dependencies","block-resolver-cut","block-resolver-transport","block-resolver-shielded","block-context","block-qualification-control","block-evidence-consumer","block-staged-transport","block-preflight-no-call","block-old-overlap","block-stable-refusal","block-mutation","block-proof"],
-      "block_controls_sha256": "bfbb300e68757cd0b881a35a00160c98508cf3048e337dbe9030175fbde61835",
+      "required_families": ["block-grammar","block-mixture","block-multiple-v7","block-tree-duplicate","block-tree-padding","block-empty","block-bounds","block-malformed","block-selector","block-opaque","block-resource","block-auth-only","block-typed","block-resolver-pq","block-resolver-dependencies","block-resolver-cut","block-resolver-transport","block-resolver-frame","block-resolver-signing","block-resolver-capability","block-resolver-shielded","block-shielded-preparation","block-shielded-decoding","block-context","block-qualification-control","block-evidence-consumer","block-staged-transport","block-preflight-no-call","block-old-overlap","block-stable-refusal","block-mutation","block-proof"],
+      "block_controls_sha256": "f8d38f40e86fd10237052fbd8270e26b6877df17dee2c011546674426d55779d",
       "block_mutations": [
         {"fault":"drop-v7-leaf","kind":"behavioral-kill","witness":"legacy-placeholder-padding","preserved":"single-v1"},
         {"fault":"v7-as-legacy","kind":"behavioral-kill","witness":"single-v7","preserved":"single-v1"},
@@ -12447,10 +12447,11 @@
         {"fault":"bypass-manifest-coverage","kind":"behavioral-kill","witness":"resolver-two-level-chain","preserved":"resolver-single-positive"},
         {"fault":"omit-cut-equality","kind":"behavioral-kill","witness":"resolver-cut-successor","preserved":"resolver-single-positive"},
         {"fault":"substitute-occurrence","kind":"behavioral-kill","witness":"resolver-two-level-chain","preserved":"resolver-pq-parent-spend"},
+        {"fault":"scan-capability-first","kind":"behavioral-kill","witness":"resolver-frame-before-unsupported","preserved":"resolver-v5-budget-exact"},
         {"fault":"shielded-prefix-coverage","kind":"behavioral-kill","witness":"resolver-shielded-finish","preserved":"resolver-shielded-single"},
         {"fault":"combined-input-width","kind":"expected-proof-failure","witness":"fixed-witness-rejected","preserved":"fixed-witness-positive"}
       ],
-      "expected": "Compare independently read original block bytes, indexed spans, per-format leaves, both trees and retained-parent combined commitment; distinguish wire, preflight, provider, resolver transport and cut errors. Exercise source-bound shielded completion under interpreted truth and challenge ordered coverage. Construction is not block acceptance.",
+      "expected": "Compare independently read original block bytes, indexed spans, per-format leaves, both trees and retained-parent combined commitment; distinguish wire, preflight, provider, resolver transport, cut, ordered frame and signing errors. Separate shielded preparation and decoding refusals from ordered association and interpreted negative receipts. Construction is not block acceptance.",
       "anchors": [
         {"path":"tools/v7_block_cases.py","anchor":"def cases("},
         {"path":"tools/v7_block_qualification.py","anchor":"def run("},

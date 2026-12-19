@@ -108,7 +108,7 @@ class BlockReferenceControls(unittest.TestCase):
                           else str(int(cut[field]) + 1))
             self.assertEqual(ref.expected(q)['resolver']['error'],
                              'Zcash.Experimental.NU8.Block.Resolver.Error.context')
-        cases = corpus.transport_cases(self.rows)
+        cases = [row for row in corpus.transport_cases(self.rows) if row[1] == 'resolver-transport']
         self.assertEqual({i for i, _, _ in cases}, {'resolver-transport-' + suffix
                          for suffix in ('inventory', 'id', 'job', 'epoch', 'budget')})
         for ident, family, q in cases:
@@ -121,6 +121,89 @@ class BlockReferenceControls(unittest.TestCase):
         q = deepcopy(cases[0][2])
         q['context']['history'] = '00'*32
         self.assertEqual(ref.expected(q)['resolver'], {'error':'header'})
+
+    def test_frame_budget_is_checked_in_source_order(self):
+        frame_error = 'Zcash.Experimental.NU8.Block.Resolver.Error.frame 1 "budget"'
+        for version in (5, 6):
+            prefix = f'resolver-v{version}-budget-'
+            positive = self.result(prefix + 'exact')
+            self.assertEqual(positive['contextCheck'], 'ok')
+            self.assertEqual([r['version'] for r in positive['resolver']['rows']], ['7', str(version)])
+            start, end = positive['occurrences'][1]['span']
+            self.assertEqual(end-start, self.requests[prefix + 'exact']['budget'])
+            for label, budget in [('below', end-start-1), ('256', 256)]:
+                q = self.requests[prefix + label]
+                observed = ref.expected(q)
+                self.assertEqual(q['budget'], budget)
+                self.assertEqual(observed['occurrences'], positive['occurrences'])
+                self.assertEqual((observed['status'], observed['contextCheck']), ('ok', 'ok'))
+                self.assertEqual(observed['resolver']['error'], frame_error)
+                self.assertEqual(observed['resolver']['parent'], positive['resolver']['parent'])
+        overlap = self.result('resolver-frame-before-unsupported')
+        self.assertEqual([o['format'] for o in overlap['occurrences']], ['v7', 'v5', 'v1'])
+        self.assertEqual(overlap['contextCheck'], 'ok')
+        self.assertEqual(overlap['resolver']['error'], frame_error)
+        self.assertEqual(overlap['resolver']['parent'], positive['resolver']['parent'])
+        self.assertEqual(self.result('resolver-interpreted-old-alias')['resolver']['error'],
+                         'Zcash.Experimental.NU8.Block.Resolver.Error.unsupported 1')
+
+    def test_signing_budget_is_not_a_frame_error(self):
+        positive = self.result('resolver-signing-positive')
+        q = self.requests['resolver-signing-budget']
+        observed = ref.expected(q)
+        self.assertEqual(observed['contextCheck'], 'ok')
+        self.assertEqual(observed['occurrences'], positive['occurrences'])
+        self.assertEqual(observed['resolver']['parent'], positive['resolver']['parent'])
+        self.assertEqual(observed['resolver']['error'], 'budget')
+        trace = positive['resolver']['rows'][1]['signing']['trace']
+        self.assertEqual([r['role'] for r in trace if len(bytes.fromhex(r['input'])) > q['budget']], ['signature'])
+
+    def test_preparation_precedes_evidence_decoding(self):
+        failures = {'shielded-prepare-missing': 'missing', 'shielded-prepare-not-v7': 'notV7',
+                    'shielded-prepare-epoch': 'epoch', 'shielded-decode-foreign-echo': 'echo',
+                    'shielded-decode-nonboolean': 'Bool expected', 'shielded-decode-short-message': 'message',
+                    'shielded-decode-cardinality': 'cardinality'}
+        for ident, family, q in corpus.transport_cases(self.rows):
+            if family == 'resolver-transport':
+                continue
+            preparation = family == 'shielded-preparation'
+            error = ref.PreparationError if preparation else ref.EvidenceError
+            message = '^' + failures.pop(ident) + '$'
+            with self.assertRaisesRegex(error, message):
+                ref.expected(q)
+            if preparation:
+                with self.assertRaisesRegex(error, message):
+                    ref.expected(dict(q, interpreted=None))
+        self.assertFalse(failures)
+
+    def test_negative_receipts_retain_their_positions(self):
+        positive = self.requests['resolver-shielded-finish']
+        for label, job, call in [('first-proof', 0, 0), ('first-binding', 0, -1), ('second-proof', 1, 0)]:
+            q = self.requests['resolver-shielded-false-' + label]
+            self.assertEqual((q['sourceHex'], q['job']), (positive['sourceHex'], positive['job']))
+            supplied = deepcopy(positive['interpreted'])
+            supplied[job]['calls'][call]['accepted'] = False
+            result = ref.expected(q)
+            self.assertEqual(result['contextCheck'], 'ok')
+            completion = result['resolver']['shielded']
+            self.assertEqual(completion['interpreted'], supplied)
+            original, *controls = completion['attempts']
+            self.assertEqual(original['outcome'], 'invalid')
+            self.assertTrue(all(c['outcome'] == 'association' for c in controls))
+
+    def test_association_precedes_truth_but_not_decoding(self):
+        q = deepcopy(self.requests['resolver-shielded-wrong-message'])
+        def original():
+            return ref.expected(q)['resolver']['shielded']['attempts'][0]['outcome']
+        self.assertEqual(original(), 'association')
+        q['interpreted'][0]['calls'][0]['accepted'] = False
+        self.assertEqual(original(), 'association')
+        q['interpreted'][1]['calls'][0]['accepted'] = 'false'
+        with self.assertRaisesRegex(ref.EvidenceError, '^Bool expected$'):
+            original()
+        q = deepcopy(self.requests['resolver-shielded-finish'])
+        q['interpreted'][0]['calls'][0]['args']['instances'][0][0] = 'ff' * 32
+        self.assertEqual(original(), 'association')
 
     def test_finished_jobs_use_original_cursors_and_signing_rows(self):
         block = self.result('resolver-shielded-finish')
@@ -142,7 +225,7 @@ class BlockReferenceControls(unittest.TestCase):
                              ['aggregateProof', 'actionSignature', 'binding'])
         q = deepcopy(self.requests['resolver-shielded-finish'])
         q['interpreted'].reverse()
-        with self.assertRaisesRegex(ref.TransportError, 'wrong interpreted shielded evidence'):
+        with self.assertRaisesRegex(ref.EvidenceError, '^echo$'):
             ref.expected(q)
 
     def test_framing_precedence(self):

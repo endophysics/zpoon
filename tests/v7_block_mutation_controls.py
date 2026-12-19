@@ -32,7 +32,7 @@ class BlockMutationControls(unittest.TestCase):
         self.assertEqual(set(mutations.FAULTS), {'drop-v7-leaf', 'v7-as-legacy',
             'truncate-paired-list', 'wrong-padding', 'omit-terminator',
             'different-interval', 'early-parent-reset', 'bypass-manifest-coverage',
-            'omit-cut-equality', 'substitute-occurrence', 'shielded-prefix-coverage'})
+            'omit-cut-equality', 'substitute-occurrence', 'scan-capability-first', 'shielded-prefix-coverage'})
         for name in mutations.FAULTS:
             with self.subTest(name=name):
                 self.observation(name)
@@ -93,6 +93,13 @@ class BlockMutationControls(unittest.TestCase):
         self.assertEqual(mutant['contextCheck'], 'ok')
         self.assertEqual(mutant['occurrences'], baseline['occurrences'])
         self.assertEqual(mutant['resolver']['error'], 'duplicate')
+
+    def test_capability_scan_selects_later_failure_only(self):
+        _, baseline, mutant = self.observation('scan-capability-first')
+        self.assertEqual(baseline['contextCheck'], 'ok')
+        self.assertEqual(baseline['resolver']['error'], 'Zcash.Experimental.NU8.Block.Resolver.Error.frame 1 "budget"')
+        baseline['resolver']['error'] = 'unsupported:2'
+        self.assertEqual(mutant, baseline)
 
     def test_coupled_coverage_relaxes_only_missing_answer(self):
         _, baseline, mutant = self.observation('shielded-prefix-coverage')

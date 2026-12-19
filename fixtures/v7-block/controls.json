@@ -265,6 +265,62 @@
       "resolver-shielded"
     ],
     [
+      "resolver-v5-budget-exact",
+      "resolver-frame"
+    ],
+    [
+      "resolver-v5-budget-below",
+      "resolver-frame"
+    ],
+    [
+      "resolver-v5-budget-256",
+      "resolver-frame"
+    ],
+    [
+      "resolver-frame-before-unsupported",
+      "resolver-frame"
+    ],
+    [
+      "resolver-v6-budget-exact",
+      "resolver-frame"
+    ],
+    [
+      "resolver-v6-budget-below",
+      "resolver-frame"
+    ],
+    [
+      "resolver-v6-budget-256",
+      "resolver-frame"
+    ],
+    [
+      "resolver-signing-positive",
+      "resolver-signing"
+    ],
+    [
+      "resolver-signing-budget",
+      "resolver-signing"
+    ],
+    [
+      "resolver-interpreted-old-alias",
+      "resolver-capability"
+    ],
+    [
+      "resolver-shielded-false-first-proof",
+      "resolver-shielded"
+    ],
+    [
+      "resolver-shielded-false-first-binding",
+      "resolver-shielded"
+    ],
+    [
+      "resolver-shielded-false-second-proof",
+      "resolver-shielded"
+    ],
+    [
+      "resolver-shielded-wrong-message",
+      "resolver-shielded"
+    ],
+    [
       "resolver-transport-inventory",
       "resolver-transport"
     ],
@@ -283,9 +339,37 @@
     [
       "resolver-transport-budget",
       "resolver-transport"
+    ],
+    [
+      "shielded-prepare-missing",
+      "shielded-preparation"
+    ],
+    [
+      "shielded-prepare-not-v7",
+      "shielded-preparation"
+    ],
+    [
+      "shielded-prepare-epoch",
+      "shielded-preparation"
+    ],
+    [
+      "shielded-decode-cardinality",
+      "shielded-decoding"
+    ],
+    [
+      "shielded-decode-foreign-echo",
+      "shielded-decoding"
+    ],
+    [
+      "shielded-decode-nonboolean",
+      "shielded-decoding"
+    ],
+    [
+      "shielded-decode-short-message",
+      "shielded-decoding"
     ]
   ],
-  "canonical_case_json_sha256": "f4a4ae8e4c664110b196f3e814164ac753040eaba05f3dd9c28a9cc624bd9898",
+  "canonical_case_json_sha256": "674621b9c31c5a09c1a0b30824941fa8efbbf2bf96104c0d6cd36860dac3520a",
   "audited": [
     "Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget_iff",
     "Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.coverage",

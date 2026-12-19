@@ -1125,8 +1125,8 @@ selected deployment, cut and commitment mode are obligations of the caller.
 Other header modes are not checked as history/authorization. Only a
 successful comparison enables the probe's resolver handoff. It derives
 `.all` transactions from the rows; supplied transactions are refused.
-V1–V4 construction remains available, but the adapter reports the first
-unsupported ordinal. [Consumer proofs](../examples/downstream/V7Block.lean)
+V1–V4 construction remains available, but those rows cannot enter the
+resolver. [Consumer proofs](../examples/downstream/V7Block.lean)
 join V7 legacy execution and V7-only finished shielded answers to original
 occurrences. See the [shared interface](block-authorization/README.md).
 They do not authorize PQ spends, authenticate funding or parent coins, or
@@ -1150,10 +1150,30 @@ resolver context error and the unchanged parent. A count that cannot fit
 the remaining bytes fails before the count budget; exact consumption
 precedes the empty-computation check. Only framing can return a prefix.
 
+After header success and request decoding the probe distinguishes:
+
+1. **Resolver request.** Check aggregate limits and the cut, then inspect
+   each original interval in order: capability, ordinal, exact frame,
+   TxID and (for V7) authorization root. Stop at the first failure and
+   return the original parent. A V5/V6 frame one byte over budget fails
+   at that ordinal, even before a later unsupported row. This is not a
+   no-exchange preflight failure. The ordinary route reports `unsupported:i`;
+   the interpreted route renders the full resolver error.
+2. **Authorization and preparation.** Only after inspection check the draft
+   epoch, resolve coins, sign and account. A signing `budget` refusal is not
+   a frame error. With `interpreted`, `prepare` propagates these failures
+   and requires V7 signing rows (`notV7`) before reading evidence.
+3. **Evidence decoding.** Require the scheduled number of answers, exact
+   ordered request echoes, typed keys, calls and Boolean observations.
+   Preparation and decoding failures stop the process with a diagnostic
+   and no response. Each is qualified in isolation.
+4. **Completion.** `finish` first checks the schedule and represented call
+   inputs (`association` on mismatch), then the supplied truth bits
+   (`invalid` if any is false, otherwise `covered`). The report retains
+   the actual decoded answers, including the position of each false bit.
+
 The optional `interpreted` array carries complete ordered shielded job
-echoes, derived keys and calls for the selected V7 examples. The probe
-checks the echoes against `prepare` on the derived request, then calls
-`finish` on the original answers and on association controls. The Orchard
+echoes, derived keys and calls for the selected V7 examples. The Orchard
 payloads in `resolver-shielded-finish` repeat proof and signature bytes at
 different positions. The truth bits are interpreted, **not** native proof
 or signature verification. A separate single-job case preserves a positive
@@ -1171,6 +1191,8 @@ An echoed false combined digest is a truthfulness challenge detected by
 independent recomputation, not a transport failure. The no-call audit
 counts both SHA and BLAKE exchanges with a live positive neighbor.
 Resolver cut and same-width source mutations act after header success.
+The capability-first mutation selects a later unsupported row instead of
+the earlier over-budget V5 frame; the exact-budget V5 case must still pass.
 
 
 Run with a fresh external `$RUN`, an independently selected `$CONTRACT`
@@ -1192,16 +1214,17 @@ python3 -B tools/qualification.py --root "$PWD" --output "$RUN/gate" v7-block \
   --expected-contract-digest "$CONTRACT"
 python3 -B tools/v7_block_review.py export --root "$PWD" --output "$RUN/gate" \
   --vendor "$ZEBRA" --revision "$(git rev-parse HEAD)" \
-  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json"
+  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json" > "$RUN/trusted-export.json"
 python3 -B tools/v7_block_review.py verify --vendor "$ZEBRA" \
   --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json" \
   --descriptor-sha256 "$DESCRIPTOR_SHA256"
 ```
 
-Deliver `block.tar.gz` **and** the separate `block.json`. Record
-`descriptorSha256` from the trusted export with the source revision and
-selected contract outside the archive. Obtain `$DESCRIPTOR_SHA256` through
-that trusted channel, not by hashing a received descriptor. Use a matching
+Deliver `block.tar.gz` **and** the separate `block.json`. Save the export
+command's JSON stdout as `trusted-export.json` outside the archive and
+communicate its `descriptorSha256`, source revision and selected contract
+through a trusted channel. Obtain `$DESCRIPTOR_SHA256` from that channel,
+not by hashing a received descriptor. Use a matching
 trusted reader checkout and the complete external Zebra tree pinned in
 `requirements/vendor-zebra.json` (revision `534549fe6b4c851b4785515fd03380cbea9e1a23`,
 1,642 files, content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`).

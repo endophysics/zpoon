@@ -23,8 +23,20 @@ V7_WORD, V7_GROUP = 0x80000007, 0x8787a320
 compare = wire.compare
 
 
-class TransportError(ValueError):
-    """The probe refused the request rather than returning an observation."""
+class ProcessError(ValueError):
+    """The probe exits without producing a block observation."""
+
+
+class TransportError(ProcessError):
+    """Malformed or foreign request."""
+
+
+class PreparationError(ProcessError):
+    """Authorization or scheduling failed before reading any answers."""
+
+
+class EvidenceError(ProcessError):
+    """Shielded answer decoding or request echo failed."""
 
 
 def _fail(kind, code, ordinal=None):
@@ -127,10 +139,47 @@ def manifest(q, occurrences):
             for o in occurrences]
 
 
+def _inspect(request, occurrences, interpreted):
+    """Inspect one original cursor at a time, before authorization or coin lookup."""
+    error = 'Zcash.Experimental.NU8.Block.Resolver.Error.'
+    for i, (row, tx) in enumerate(zip(occurrences, request['transactions'], strict=True)):
+        if row['format'] not in ('v5', 'v6', 'v7'):
+            return f'{error}unsupported {i}' if interpreted else f'unsupported:{i}'
+        if row['ordinal'] != i:
+            return f'{error}order {i}'
+        if row['format'] == 'v7':
+            roots = digest.expected(coins._digest_request(request, tx, 'roots'))
+            if roots['status'] != 'ok':
+                reason = 'framing' if roots['error'] == 'envelope' else roots['error']
+                return f'{error}frame {i} "{reason}"'
+            txid = roots['txid']
+            if old._display(bytes.fromhex(roots['auth'])) != row['authorizationLeaf']:
+                return f'{error}identity {i}'
+        else:
+            try:
+                version, txid, *_ = coins._frame(request, tx)
+            except coins.fees.Invalid as exc:
+                return f'{error}frame {i} "{exc}"'
+            if version == 7:
+                return f'{error}identity {i}'
+        if old._display(bytes.fromhex(txid)) != row['txid']:
+            return f'{error}identity {i}'
+    return None
+
+
 def _answers(request, proposal):
-    """Derive ordered calls, spans and messages without a Lean plan or verifier."""
+    """Schedule only after successful coin analysis, in original row order."""
+    if 'error' in proposal:
+        raise PreparationError(proposal['error'])
     answers = []
     for i, row in enumerate(proposal['rows']):
+        if row['signing'] is None:
+            raise PreparationError('notV7')
+        pools = [s['type'] for s in row['signing']['signatures'] if s['kind'] == 'binding']
+        if not pools:
+            continue
+        if row['coinbase'] and (2 in pools or 3 in pools):
+            raise PreparationError('coinbaseShielded')
         for bundle in authorization.inventory(request, i):
             calls = bundle.pop('calls')
             bundle['scope'] = scope(request, row['signing'], bundle['pool'])
@@ -144,13 +193,108 @@ def interpreted_answers(q):
     return _answers(request, block['resolver'])
 
 
+def _field(obj, key):
+    if not isinstance(obj, dict):
+        raise EvidenceError('object expected')
+    if key not in obj:
+        raise EvidenceError('property not found: ' + key)
+    return obj[key]
+
+
+def _size(obj, size):
+    if not isinstance(obj, dict):
+        raise EvidenceError('object expected')
+    if len(obj) != size:
+        raise EvidenceError('object')
+
+
+def _array(value):
+    if not isinstance(value, list):
+        raise EvidenceError('array expected')
+    return value
+
+
+def _string(value):
+    if not isinstance(value, str):
+        raise EvidenceError('String expected')
+    return value
+
+
+def _hex(value, width_error=None):
+    text = _string(value)
+    if len(text) % 2:
+        raise EvidenceError('odd hex length')
+    if any(c not in '0123456789abcdef' for c in text):
+        raise EvidenceError('expected lowercase hex')
+    if width_error and len(text) != 64:
+        raise EvidenceError(width_error)
+
+
+def _decode_receipt(call):
+    _size(call, 4)
+    index = _field(call, 'index')
+    role = _string(_field(call, 'role'))
+    if role in ('spendProof', 'outputProof', 'spendSignature', 'actionSignature'):
+        if type(index) is not int or index < 0:
+            raise EvidenceError('Natural number expected')
+    elif role in ('aggregateProof', 'binding'):
+        if index is not None:
+            raise EvidenceError('index')
+    else:
+        raise EvidenceError('role')
+    args = _field(call, 'args')
+    kind = _string(_field(args, 'kind'))
+    if kind == 'proof':
+        _size(args, 3)
+        for row in _array(_field(args, 'instances')):
+            for word in _array(row):
+                _hex(word, 'word')
+        _hex(_field(args, 'proof'))
+    elif kind == 'signature':
+        _size(args, 4)
+        _hex(_field(args, 'message'), 'message')
+        _hex(_field(args, 'key'), 'word')
+        _hex(_field(args, 'signature'))
+    else:
+        raise EvidenceError('kind')
+    if type(_field(call, 'accepted')) is not bool:
+        raise EvidenceError('Bool expected')
+
+
+def _decode_answers(scheduled, supplied):
+    """Decode the entire exchange before applying any completion checks."""
+    if len(_array(supplied)) != len(scheduled):
+        raise EvidenceError('cardinality')
+    for expected, answer in zip(scheduled, supplied, strict=True):
+        if not compare(_field(answer, 'request'), expected['request']):
+            raise EvidenceError('echo')
+        if 'rejected' in answer:
+            _size(answer, 2)
+            raise EvidenceError('representation' if _string(answer['rejected']) else 'reason')
+        _size(answer, 3)
+        _hex(_field(answer, 'derived'), 'word')
+        for call in _array(_field(answer, 'calls')):
+            _decode_receipt(call)
+    if not scheduled:
+        raise EvidenceError('expected nonempty shielded jobs')
+
+
+def _checked(expected, answer):
+    # Compare every represented input in order, never using a truth bit as
+    # a substitute for association. The echo was already checked at decode.
+    calls = answer['calls']
+    return (answer['derived'] == expected['derived'] and len(calls) == len(expected['calls'])
+            and all(compare(wanted[k], actual[k])
+                    for wanted, actual in zip(expected['calls'], calls, strict=True)
+                    for k in ('role', 'index', 'args')))
+
+
 def _completion(request, proposal, supplied):
     answers = _answers(request, proposal)
-    if not compare(answers, supplied):
-        raise TransportError('wrong interpreted shielded evidence')
+    _decode_answers(answers, supplied)
     scheduled = [item['request']['scope'] for item in answers]
-    if not scheduled:
-        raise TransportError('expected nonempty shielded jobs')
+    checked = all(_checked(wanted, actual) for wanted, actual in zip(answers, supplied, strict=True))
+    accepted = all(call['accepted'] for answer in supplied for call in answer['calls'])
     variants = [('original', scheduled)]
     if len(scheduled) > 1:
         a, b, *rest = scheduled
@@ -158,9 +302,12 @@ def _completion(request, proposal, supplied):
                          ('foreign-job', [dict(a, job=str(int(a['job']) + 1)), b, *rest]),
                          ('wrong-ordinal', [dict(a, ordinal=b['ordinal']), b, *rest]),
                          ('duplicate', [a, a, *rest]), ('reordered', [b, a, *rest])])
-    return {'interpreted': answers, 'attempts': [
-        {'name': name, 'jobs': jobs, 'outcome': 'covered' if jobs == scheduled else 'association'}
-        for name, jobs in variants]}
+    def outcome(jobs):
+        if jobs != scheduled or not checked:
+            return 'association'
+        return 'covered' if accepted else 'invalid'
+    return {'interpreted': supplied, 'attempts': [
+        {'name': name, 'jobs': jobs, 'outcome': outcome(jobs)} for name, jobs in variants]}
 
 
 def _evaluate(q):
@@ -297,7 +444,6 @@ def _evaluate(q):
                 raise TransportError('foreign resolver request')
             resolver_request['transactions'] = manifest(q, occurrences)
             parent = {k:deepcopy(resolver_request[k]) for k in ('context','balances','reserve','entries')}
-            unsupported = next((o['ordinal'] for o in occurrences if o['format'] not in ('v5','v6','v7')), None)
             over_limit = (len(resolver_request['entries']) > 4096 or len(occurrences) > 256 or
                           q['budget'] > 2000000 or sum(o['span'][1]-o['span'][0] for o in occurrences) > 256*1024)
             if over_limit:
@@ -305,12 +451,11 @@ def _evaluate(q):
             elif resolver_request['context'] != context['cut']:
                 resolver = {'id':q['id'], 'parent':parent,
                             'error':'Zcash.Experimental.NU8.Block.Resolver.Error.context'}
-            elif unsupported is not None:
-                resolver = {'id':q['id'], 'parent':parent, 'error':f'unsupported:{unsupported}'}
-            elif context['epoch'] != EPOCH:
-                resolver = {'id':q['id'], 'parent':parent, 'error':'epoch'}
+            elif failure := _inspect(resolver_request, occurrences, 'interpreted' in q):
+                resolver = {'id':q['id'], 'parent':parent, 'error':failure}
             else:
-                resolver = coins.expected(resolver_request)
+                resolver = (coins.expected(resolver_request) if context['epoch'] == EPOCH else
+                            {'id':q['id'], 'parent':parent, 'error':'epoch'})
                 if 'interpreted' in q:
                     resolver['shielded'] = _completion(resolver_request, resolver, q['interpreted'])
     return {'id':q['id'], 'job':q['job'], 'status':'ok', 'span':[start,at],
