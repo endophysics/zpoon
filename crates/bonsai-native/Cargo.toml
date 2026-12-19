@@ -1,0 +1,16 @@
+[package]
+name = "bonsai-native"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[features]
+fixture-factory = ["zpq-blake2-160/sign"]
+
+[dependencies]
+# Exact vendored checkout a501c23f777b02e37f31af8c46231b5f0ce5f46f.
+zpq-blake2-160 = { path = "vendor/bonsai", default-features = false }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4"
