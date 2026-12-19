@@ -491,7 +491,7 @@ def _execution_profiles(root: Path, errors: list[str]) -> dict[str, dict[str, An
 
 ZIP219_OWNER = "Zcash.Experimental.NU8.Zip219"
 MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees", "Zcash.Experimental.NU8.Coins",
-                      "Zcash.Experimental.NU8.Authorization.Legacy")
+                      "Zcash.Experimental.NU8.Authorization.Legacy", "Zcash.Experimental.NU8.Authorization.PQ")
 
 
 def _experimental_owner(owner: Any) -> bool:
@@ -1253,9 +1253,10 @@ def _validate_model_links(
                      "scenario:experimental-typed-coins": "coin",
                      "scenario:experimental-v7-shielded-authorization": "authorization",
                      "scenario:experimental-v7-legacy": "legacy",
+                     "scenario:experimental-v7-pq": "pq",
                      "scenario:experimental-zip219": "zip219",
                      "scenario:experimental-fees": "fees"}.get(scenario_id)
-        cataloged_controls = ("digest", "coin", "authorization", "legacy")
+        cataloged_controls = ("digest", "coin", "authorization", "legacy", "pq")
         for key in ("v7", "zip219", "fees", *cataloged_controls):
             identity = f"{key}_controls_sha256" if key in cataloged_controls else f"{key}_requests_sha256"
             if key != inventory:
@@ -1274,7 +1275,7 @@ def _validate_model_links(
             kinds = ("diagnostic-stage-separation", "diagnostic-and-forbidden-acceptance",
                      "forbidden-acceptance", "valid-success-loss", "successful-observation-change",
                      "expected-proof-failure", "coupled-reference-regression") if inventory == "coin" else ("behavioral-kill",)
-            if inventory == "legacy":
+            if inventory in ("legacy", "pq"):
                 kinds = ("behavioral-kill", "coupled-reference-regression")
             valid = isinstance(faults, list) and faults and all(
                 isinstance(row, dict) and set(row) == {"fault", "kind", "witness", "preserved"}

@@ -1101,6 +1101,102 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental V7 PQ authorization
+
+`v7_pq_probe` takes [typed coin requests](#experimental-typed-coin-resolution)
+at a configured active draft cut, branch and epoch `0x42e13092`. It returns
+the retained parent and either `conditional-pq` with the shared proposal
+and complete ordered `coverage`, or a refusal. `attempts` on a script
+refusal ends at its first failing input. An empty PQ list needs no
+invented check. Signing filters cannot suppress work. Imported inventory
+and funding remain supplied assumptions, not authenticated history.
+
+The [public consumer](../examples/downstream/V7PQ.lean) reads the original
+interval, actual coin, full signing vector, local PQ message and accounting
+row from the same submission. `PQ.check_iff` characterizes association and
+successful execution; `check_refusal` characterizes a failed prefix.
+`OriginalJob.signing` uses the full mixed-kind vector, not a second list.
+`Execution.cost` separates reached checks from the static charge (checking
+opcodes in the body, even if skipped, capped by the encoded script budget).
+Outputs contribute no sigops. `interval_cost` requires ordered, nonoverlapping
+spans in one enclosing interval. A block consumer must establish a common
+original buffer and complete coverage and add the actual other sigops.
+This does not check the global limit, finality, legacy or shielded spends,
+choose deployment, or install a child state.
+
+The machine opens the final minimal push against `ZcashIP273Script` before
+execution. It charges nonempty checks separately, even for equal bytes.
+It checks budget before dispatch and rejects wrong widths without a call.
+ADD interprets the number after the signature result, accepting a five-byte
+*result* but only four-byte minimal operands. This ordering fixes observability,
+not a new consensus precedence between simultaneous errors. Empty signatures
+check key width but invoke no verifier. A false nonempty result terminates
+the input. `capability`, `identity`, `malformed`, `association`, `limit`,
+`provider`, `cancelled` and `timeout` are not cryptographic verdicts.
+
+The isolated [Apache-2.0 dependency](../crates/bonsai-native/vendor/bonsai/LICENSE)
+is `zpq-blake2-160` 0.4.0-rc.1 from
+[the revision cited by ZIP 274](https://github.com/valargroup/bonsai/tree/a501c23f777b02e37f31af8c46231b5f0ce5f46f).
+Its manifest, source, example, README and license are vendored unchanged.
+The worker uses the locked verifier without default features. Neither the
+main workspace nor Zebra needs a dependency change. `fixture-factory` is
+only for regenerating the frozen public test material; never fund those keys.
+The transaction API passes the 40-byte key, 32-byte message, `ZcashT` and
+7,812-byte signature separately. The verifier applies the pure prefix once.
+`Bonsai.verify_iff` relates reconstruction to FORS, chain and ordered path
+witnesses under full unkeyed zero-salt BLAKE2s-256 and BLAKE2b-512, with
+domain personalization and truncation **after** hashing. Neither the regular
+signer mask nor counter minimality is required. `verified` and `hashed`
+require authentic replies and a refining native implementation. A matching
+echo alone cannot prove a worker is truthful. No compiler, I/O, unforgeability,
+key lifetime or security-audit claim follows.
+
+With the pinned checkout at `$BONSAI`, independently selected `$CONTRACT`,
+and fresh external `$RUN` and `$CAPSULE` paths:
+
+```sh
+(cd lean && lake build v7_pq_probe v7_pq_vectors)
+(cd examples/downstream && lake build V7PQ)
+cargo +1.98.1 build --release --locked --manifest-path crates/bonsai-native/Cargo.toml
+NATIVE="$PWD/crates/bonsai-native/target/release/bonsai-native"
+BINARY=$(shasum -a 256 "$NATIVE" | cut -d' ' -f1)
+LOCK=$(shasum -a 256 crates/bonsai-native/Cargo.lock | cut -d' ' -f1)
+(cd lean && .lake/build/bin/v7_pq_probe "$NATIVE" "$BINARY" "$LOCK") < requests.jsonl
+python3 -B tools/qualification.py --root . --output "$RUN" v7-pq \
+  --probe lean/.lake/build/bin/v7_pq_probe --native "$NATIVE" \
+  --upstream "$BONSAI" --expected-contract-digest "$CONTRACT"
+python3 -B tools/v7_pq_review.py export --gate "$RUN" --native "$NATIVE" \
+  --revision "$REVISION" --contract "$CONTRACT" --upstream "$BONSAI" --output "$CAPSULE"
+python3 -B tools/v7_pq_review.py verify --capsule "$CAPSULE" --expected-sha256 "$DELIVERY"
+```
+
+Use the producing commit for `$REVISION` and independently retain the
+printed SHA-256 of `delivery.json` as `$DELIVERY`. Run the reader from a
+trusted matching checkout, not from either archive. It rechecks both trees,
+all replies, the custody and second-counter cases, the selected KATs, cases,
+artifacts and classifications without running capsule binaries. The evidence
+includes original transaction bytes, public signatures, full worker exchanges
+and native executable files. Use `--trace` only for public fixtures.
+
+The independent Python verifier uses `hashlib`, not the upstream generator.
+A disposable instrumented build additionally records full hash calls:
+message hashing uses concatenation instead of streaming, and each original
+tree/digit output is observed before truncation. Full-input/output multisets
+allow different independent call orders. The compiled Lean reconstruction
+looks up only exact domain/input pairs and checks intermediate roots on
+positive vectors and distinct transaction signatures. Algorithm model
+mutations are separate from compiled Lean substitutions. Changing a key root
+also changes the message digest and can fail before the final comparison.
+The final-comparison model control is not a native late-stage rejection.
+
+The gate normally builds fresh mutation closures. A preserved `mutations/`
+directory may be supplied with `--mutation-output` and its independently
+selected `--expected-mutation-digest` (`mutation-sha256`). Reuse checks the
+selected scripts, sources, Lean compiler/sysroot, module roles, profile,
+binary and lock identities, exact witness requests, pristine observations,
+mutant responses and preserved controls. It does not confer current evidence
+on a changed source, contract, family, or execution result.
+
 ### Experimental V7 legacy authorization
 
 `v7_legacy_probe` takes the same original JSONL requests as

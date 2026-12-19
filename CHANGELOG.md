@@ -1,5 +1,12 @@
 # Changelog
 
+## Experimental V7 PQ authorization
+
+- Check format 0, scheme 1 PQ spends and report exact per-input costs over
+  the original typed-coin request. The [opt-in gate](docs/qualification.md#experimental-v7-pq-authorization)
+  exercises the ZIP-cited Bonsai verifier on genuine transaction signatures.
+  This does not enable historical NU8 validation or install a proposed state.
+
 ## Integrity contract storage
 
 - Reduce the size of `requirements/current-contract.json` without changing
