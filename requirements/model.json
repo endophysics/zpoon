@@ -13,6 +13,27 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work"], "gap": "Prove persistence of seed provenance across extensions, distinguish schedule bounds from the global monetary cap, and specify pure work-based branch choice and rollback/reapply laws independently of storage."}
   ],
   "theorem_roles": [
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-wire","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Block.Wire.ViewWireSpec"],"executable_predicates":["Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-wire","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Block.Wire.ViewWireSpec"],"executable_predicates":["Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-coverage","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Wire.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-occurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Wire.ViewWireSpec"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-roundtrip","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Wire.View.materialize"],"executable_predicates":["Zcash.Experimental.NU8.Block.Wire.encode","Zcash.Experimental.NU8.Block.Wire.decodeExact"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-locality","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Wire.View.materialize"],"executable_predicates":["Zcash.Experimental.NU8.Block.Wire.decodePrefix"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-preflight","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Block.Planned"],"executable_predicates":["Zcash.Experimental.NU8.Block.preflight"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Block.Source"],"executable_predicates":["Zcash.Experimental.NU8.Block.decodeExact"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-construct","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Source"],"executable_predicates":["Zcash.Experimental.NU8.Block.preflight","Zcash.Experimental.NU8.Block.decodeExact"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-authorization-change","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Source","Zcash.Experimental.NU8.Block.SameEffects"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-header","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Block.HeaderMatch"],"executable_predicates":["Zcash.Experimental.NU8.Block.check"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-staged","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Source"],"executable_predicates":["Zcash.Experimental.NU8.Block.Staged.decode","Zcash.Experimental.NU8.Block.decodeExact"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-local","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Source"],"executable_predicates":["Zcash.Experimental.NU8.Block.Staged.localHash","Zcash.Experimental.NU8.Block.decodeExact"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-preflight-failure","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Block.preflight","Zcash.Experimental.NU8.Block.Staged.decode"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-combined","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Block.Staged.combined","Zcash.Commitments.HistoryAuthorization.combine"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-original-index","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Inventory","Zcash.Experimental.NU8.Coins.Original"],"executable_predicates":["Zcash.Experimental.NU8.Block.Resolver.request","Zcash.Experimental.NU8.Authorization.submit"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-original-count","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Inventory"],"executable_predicates":["Zcash.Experimental.NU8.Block.Resolver.request","Zcash.Experimental.NU8.Authorization.submit"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-bound","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Authorization.Bound"],"executable_predicates":["Zcash.Experimental.NU8.Block.Resolver.request","Zcash.Experimental.NU8.Authorization.submit"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-legacy","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Fees.LegacyExact","Zcash.Experimental.NU8.Coins.Aligned"],"executable_predicates":["Zcash.Experimental.NU8.Block.Resolver.request","Zcash.Experimental.NU8.Authorization.submit"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-retained","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Block.Resolver.submit"]},
+    {"operation":"operation:transaction:experimental-v7-block","claim":"claim:transaction:experimental-v7-block-checked-resolution","role":"representation_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Block.Source","Zcash.Experimental.NU8.Block.HeaderMatch"],"executable_predicates":["Zcash.Experimental.NU8.Block.decodeExact","Zcash.Experimental.NU8.Block.check","Zcash.Experimental.NU8.Block.Resolver.submit"]},
     {"operation":"operation:transaction:experimental-fees","claim":"claim:transaction:experimental-fees-declaration","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Fees.Declared7"],"executable_predicates":["Zcash.Experimental.NU8.Fees.declare7"]},
     {"operation":"operation:transaction:experimental-fees","claim":"claim:transaction:experimental-fees-declaration","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Fees.Declared7"],"executable_predicates":["Zcash.Experimental.NU8.Fees.declare7"]},
     {"operation":"operation:transaction:experimental-fees","claim":"claim:transaction:experimental-fees-shielded","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Fees.Bound7"],"executable_predicates":["Zcash.Experimental.NU8.Fees.bind7"]},
@@ -1987,6 +2008,47 @@
       ],
       "scenarios": ["scenario:experimental-v7-shielded-authorization"],
       "incomplete_reason": "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
+    },
+    {
+      "id": "rule:transaction:experimental-v7-block",
+      "owner": "Zcash.Experimental.NU8.Block",
+      "domain": "transaction",
+      "upgrades": ["experimental"],
+      "source_refs": ["source:protocol:blockheader","source:protocol:txnencoding","source:zip:zip-0225-rst","source:zip:zip-0229-md","source:zip:zip-0244-rst","source:zip:zip-0248-rst"],
+      "depends_on": [
+        {"rule":"rule:encoding:supported-block-framing","kind":"composition","status":"resolved"},
+        {"rule":"rule:commitments:mixed-block-commitments","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-digests","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-typed-coins","kind":"composition","status":"resolved"}
+      ],
+      "spec": ["Zcash.Experimental.NU8.Block.Commitments","Zcash.Experimental.NU8.Block.Inventory","Zcash.Experimental.NU8.Block.HeaderMatch","Zcash.Experimental.NU8.Block.Wire.ViewWireSpec","Zcash.Experimental.NU8.Block.Wire.TxSpec"],
+      "exec": ["Zcash.Experimental.NU8.Block.decodeExact","Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget","Zcash.Experimental.NU8.Block.Wire.decodePrefix","Zcash.Experimental.NU8.Block.Wire.encode","Zcash.Experimental.NU8.Block.preflight","Zcash.Experimental.NU8.Block.check","Zcash.Experimental.NU8.Block.Staged.decode","Zcash.Experimental.NU8.Block.Staged.localHash","Zcash.Experimental.NU8.Block.Staged.combined","Zcash.Experimental.NU8.Block.Resolver.request","Zcash.Experimental.NU8.Block.Resolver.submit","Zcash.Experimental.NU8.Authorization.submit"],
+      "claims": [
+        {"id":"claim:transaction:experimental-v7-block-wire","declaration":"Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget_iff","kind":"equivalence","subject":"Decode an exact bounded block","scope":"Wire grammar and count budget; independent of computed digest support."},
+        {"id":"claim:transaction:experimental-v7-block-coverage","declaration":"Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.coverage","kind":"property","subject":"Cover the original block span","scope":"Header, count and ordered transaction spans cover the source.","properties":["coverage"]},
+        {"id":"claim:transaction:experimental-v7-block-occurrence","declaration":"Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.transaction_at","kind":"property","subject":"Recover each original indexed occurrence","scope":"The transaction source retains original bytes and exact span.","properties":["occurrence"]},
+        {"id":"claim:transaction:experimental-v7-block-roundtrip","declaration":"Zcash.Experimental.NU8.Block.Wire.decodeExact_of_encode","kind":"property","subject":"Reconstruct valid encoded blocks","scope":"On the stated valid value and encoder domain.","properties":["roundtrip"]},
+        {"id":"claim:transaction:experimental-v7-block-locality","declaration":"Zcash.Experimental.NU8.Block.Wire.decodePrefix_locality","kind":"property","subject":"Preserve decoding under source replacement","scope":"Requires the stated bounded source agreement.","properties":["locality"]},
+        {"id":"claim:transaction:experimental-v7-block-preflight","declaration":"Zcash.Experimental.NU8.Block.preflight_sound","kind":"soundness","subject":"Preflight every original occurrence","scope":"A successful plan carries wire, ordered admission and resource conditions."},
+        {"id":"claim:transaction:experimental-v7-block-source","declaration":"Zcash.Experimental.NU8.Block.decode_source","kind":"soundness","subject":"Bind computed commitments to original occurrences","scope":"Interpreted SHA and BLAKE, exact wire inventory and per-format source-derived leaves."},
+        {"id":"claim:transaction:experimental-v7-block-construct","declaration":"Zcash.Experimental.NU8.Block.planned_constructs","kind":"property","subject":"Construct from a successful plan","scope":"Under supplied interpretations, without further primitive availability assumptions.","properties":["construct"]},
+        {"id":"claim:transaction:experimental-v7-block-authorization-change","declaration":"Zcash.Experimental.NU8.Block.authorization_change","kind":"property","subject":"Relate authorization-only changes","scope":"Independently framed sources with aligned effects; not a claim of hash inequality.","properties":["authorization-change"]},
+        {"id":"claim:transaction:experimental-v7-block-header","declaration":"Zcash.Experimental.NU8.Block.check_sound","kind":"soundness","subject":"Check the original header against retained context","scope":"History-authorization mode, supplied parent and epoch; not independent policy derivation."},
+        {"id":"claim:transaction:experimental-v7-block-staged","declaration":"Zcash.Experimental.NU8.Block.Staged.decode_success","kind":"property","subject":"Refine staged decoding","scope":"Successful associated truthful replies under the stated interpretations.","properties":["staged"]},
+        {"id":"claim:transaction:experimental-v7-block-local","declaration":"Zcash.Experimental.NU8.Block.Staged.local_success","kind":"property","subject":"Specialize to local BLAKE execution","scope":"Covered BLAKE calls use the concrete implementation; SHA remains interpreted.","properties":["local"]},
+        {"id":"claim:transaction:experimental-v7-block-preflight-failure","declaration":"Zcash.Experimental.NU8.Block.Staged.preflight_failure","kind":"property","subject":"Reject failed preflight before digest exchanges","scope":"The staged decoder returns the preflight failure.","properties":["preflight-failure"]},
+        {"id":"claim:transaction:experimental-v7-block-combined","declaration":"Zcash.Experimental.NU8.Block.Staged.combined_success","kind":"property","subject":"Refine staged combined commitment","scope":"Successful associated truthful replies and supplied retained-parent context.","properties":["combined"]},
+        {"id":"claim:transaction:experimental-v7-block-original-index","declaration":"Zcash.Experimental.NU8.Block.Resolver.original_index","kind":"property","subject":"Resolve each original block occurrence","scope":"Inventory, successful request and authorization submission bind exact ordinal, source and aligned spent coins.","properties":["original-index"]},
+        {"id":"claim:transaction:experimental-v7-block-original-count","declaration":"Zcash.Experimental.NU8.Block.Resolver.original_count","kind":"property","subject":"Preserve the complete occurrence count","scope":"Successful resolver handoff from the original inventory.","properties":["original-count"]},
+        {"id":"claim:transaction:experimental-v7-block-bound","declaration":"Zcash.Experimental.NU8.Block.Resolver.bound_index","kind":"property","subject":"Lift a modern signing bound at the same row","scope":"Successful resolver and modern frame preserve the original occurrence and existing signing premises.","properties":["bound"]},
+        {"id":"claim:transaction:experimental-v7-block-legacy","declaration":"Zcash.Experimental.NU8.Block.Resolver.resolved_legacy","kind":"property","subject":"Retain the legacy economic owner","scope":"V5/V6 rows keep original legacy fields, aligned spent coins and economic effects.","properties":["legacy"]},
+        {"id":"claim:transaction:experimental-v7-block-retained","declaration":"Zcash.Experimental.NU8.Block.Resolver.retained","kind":"property","subject":"Retain the supplied parent","scope":"Resolver submission returns the original parent rather than installed state.","properties":["retained"]},
+        {"id":"claim:transaction:experimental-v7-block-checked-resolution","declaration":"Zcash.Experimental.NU8.Block.checked_resolution","kind":"property","subject":"Connect checked commitments and resolution","scope":"Original source and explicit context with the resolver's existing assumptions.","properties":["checked-resolution"]}
+      ],
+      "native_premises": ["SHA and staged hash interpretations require truthful supplied replies; local BLAKE covers only its concrete calls."],
+      "discrepancies": [],
+      "scenarios": ["scenario:experimental-v7-block"],
+      "incomplete_reason": "Experimental construction and scoped comparison only. Parent and funding fidelity, deployment policy, primitive truth, authorization verification and full NU8 block acceptance or state installation remain separate."
     },
     {
       "id": "rule:transaction:experimental-v7-legacy",
@@ -5184,6 +5246,23 @@
       "rules": ["rule:transaction:experimental-v7-shielded-authorization"]
     },
     {
+      "id": "obligation:transaction:experimental-v7-block",
+      "subject": "Experimental original V1–V7 block framing and commitments",
+      "scope": "Exact original header, count and ordered occurrence inventory, computed identities and authorization leaves, scoped retained-parent header comparison and V5–V7 resolver handoff.",
+      "support": "partial",
+      "unknown_gaps": ["Context, retained parent and funding fidelity, primitive truth, authorization verification, complete NU8 admission and state installation are separate."],
+      "provisions": [
+        {"container":"source:protocol:blockheader","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14682,"line_end":14685,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685","digest":"5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container":"source:protocol:txnencoding","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":13761,"line_end":13816,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816","digest":"3c96e1b71c5dd68d7f43c18a6365a9f11bdef0068dce029aaa43197fec8b8666"},
+        {"container":"source:zip:zip-0225-rst","path":"atlas/source/zcash-zips-source/zips/zip-0225.rst","line_start":76,"line_end":197,"locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:76-197","digest":"da64b6786a599cba647538c526e9d29dc05a5b25472fba3adb4d4b815900aba3"},
+        {"container":"source:zip:zip-0229-md","path":"atlas/source/zcash-zips-source/zips/zip-0229.md","line_start":169,"line_end":225,"locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:169-225","digest":"ad804c657d52b4295705b60c94913d85e8ccd65fb1f0ef1957b46d0b2a0e66ee"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":652,"line_end":669,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-669","digest":"4867af833c34b25090e22a03aad5f0dd5fdc4c4e259ca339cb7121a1434a404c"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":753,"line_end":769,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769","digest":"2ebeaeeb2d9154b2a699dcf92154e3451ec870e3d9392b57229f010a15f6ee9c"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":738,"line_end":840,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840","digest":"a17d4c69e2709eb92b374d61044297eaabb3e3e417d0002b024956ad1085d99a"}
+      ],
+      "rules": ["rule:transaction:experimental-v7-block"]
+    },
+    {
       "id": "obligation:transaction:experimental-v7-legacy",
       "subject": "Experimental V7 legacy transparent authorization",
       "scope": "Selected draft at an active configured cut. Execute each original legacy input on its resolved coin and variant-zero message. Check the full signature layout before key search and consume each result in order. The exact same resolution supplies accounting.",
@@ -7489,6 +7568,7 @@
     "obligation:transaction:experimental-fees",
     "obligation:transaction:experimental-zip219",
     "obligation:transaction:experimental-v7-shielded-authorization",
+    "obligation:transaction:experimental-v7-block",
     "obligation:transaction:experimental-v7-legacy",
     "obligation:transaction:experimental-typed-coins",
     "obligation:transaction:experimental-v7-digests",
@@ -7981,6 +8061,37 @@
         "Conditional on the retained parent, supplied funding context, faithful native operations and representation. Hidden values require separate verifier, group, extraction and opening-association assumptions. Not transparent or PQ execution, public ancestry, anchor eligibility, global note security, coinbase recovery, finality or block acceptance."
       ],
       "application_conditions": "Configured NU8 candidate successor and registry, selected branch, exact variant 0 metadata, valid original intervals and adequate budgets. Native verification covers only shielded roles."
+    },
+    {
+      "id": "operation:transaction:experimental-v7-block",
+      "rule": "rule:transaction:experimental-v7-block",
+      "subject": "Experimental original V1–V7 block framing and commitments",
+      "revision": "experimental-nu8-zip248",
+      "upgrades": ["experimental"],
+      "transaction_formats": [1,2,3,4,5,6,7],
+      "definition_scope": "Exact original header, count and ordered occurrence inventory, computed identities and authorization leaves, scoped retained-parent header comparison and V5–V7 resolver handoff.",
+      "definition": {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Commitments"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.decodeExact"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Staged.decode"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Staged.localHash"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Staged.combined"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Resolver.request"},
+        {"kind":"lean","declaration":"Zcash.Experimental.NU8.Block.Resolver.submit"}
+      ],
+      "claims": ["claim:transaction:experimental-v7-block-wire","claim:transaction:experimental-v7-block-coverage","claim:transaction:experimental-v7-block-occurrence","claim:transaction:experimental-v7-block-roundtrip","claim:transaction:experimental-v7-block-locality","claim:transaction:experimental-v7-block-preflight","claim:transaction:experimental-v7-block-source","claim:transaction:experimental-v7-block-construct","claim:transaction:experimental-v7-block-authorization-change","claim:transaction:experimental-v7-block-header","claim:transaction:experimental-v7-block-staged","claim:transaction:experimental-v7-block-local","claim:transaction:experimental-v7-block-preflight-failure","claim:transaction:experimental-v7-block-combined","claim:transaction:experimental-v7-block-original-index","claim:transaction:experimental-v7-block-original-count","claim:transaction:experimental-v7-block-bound","claim:transaction:experimental-v7-block-legacy","claim:transaction:experimental-v7-block-retained","claim:transaction:experimental-v7-block-checked-resolution"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:13761-13816"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/zips/zip-0225.rst:76-197"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/zips/zip-0229.md:169-225"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-669"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:753-769"},
+        {"obligation":"obligation:transaction:experimental-v7-block","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840"}
+      ],
+      "unknown_gaps": ["Context, retained parent and funding fidelity, primitive truth, authorization verification, complete NU8 admission and state installation are separate."],
+      "application_conditions": "Representable bounded original block and adequate resource budgets. Resolver supports V5–V7 only. Header comparison requires an independently supplied retained parent, epoch and history-authorization mode."
     },
     {
       "id": "operation:transaction:experimental-v7-legacy",
@@ -12220,6 +12331,38 @@
         {"path":"lean/Zcash/Runtime/WireV7/AuthorizationProbe.lean","anchor":"def evaluate "},
         {"path":"lean/Tests/V7AuthorizationDependencies.lean","anchor":"run_cmd do"},
         {"path":"lean/Tests/V7AuthorizationSchemes.lean","anchor":"theorem fromPlan "}
+      ]
+    },
+    {
+      "id": "scenario:experimental-v7-block",
+      "owner": "Zcash.Experimental.NU8.Block",
+      "mode": "investigative",
+      "domains": ["transaction","encoding","runtime"],
+      "upgrades": ["experimental"],
+      "required_families": ["block-grammar","block-mixture","block-multiple-v7","block-tree-duplicate","block-tree-padding","block-empty","block-bounds","block-malformed","block-selector","block-opaque","block-resource","block-auth-only","block-typed","block-resolver-pq","block-resolver-dependencies","block-context","block-qualification-control","block-evidence-consumer","block-staged-transport","block-preflight-no-call","block-old-overlap","block-stable-refusal","block-mutation","block-proof"],
+      "block_controls_sha256": "e032f4b3fcc6864b35dea144f531e0986c6f77c0879f6a724d184d964aa8fa93",
+      "block_mutations": [
+        {"fault":"drop-v7-leaf","kind":"behavioral-kill","witness":"legacy-placeholder-padding","preserved":"single-v1"},
+        {"fault":"v7-as-legacy","kind":"behavioral-kill","witness":"single-v7","preserved":"single-v1"},
+        {"fault":"truncate-paired-list","kind":"behavioral-kill","witness":"legacy-placeholder-padding","preserved":"single-v1"},
+        {"fault":"wrong-padding","kind":"behavioral-kill","witness":"legacy-placeholder-padding","preserved":"single-v1"},
+        {"fault":"omit-terminator","kind":"behavioral-kill","witness":"context-match","preserved":"single-v7"},
+        {"fault":"different-interval","kind":"behavioral-kill","witness":"all-grammars","preserved":"single-v1"},
+        {"fault":"early-parent-reset","kind":"behavioral-kill","witness":"context-match","preserved":"context-reset-history"},
+        {"fault":"bypass-manifest-coverage","kind":"behavioral-kill","witness":"resolver-two-level-chain","preserved":"resolver-single-positive"},
+        {"fault":"combined-input-width","kind":"expected-proof-failure","witness":"fixed-witness-rejected","preserved":"fixed-witness-positive"}
+      ],
+      "expected": "Compare independently read original block bytes, indexed spans, per-format leaves, both trees and retained-parent combined commitment; exercise framing, preflight, staged replies, resolver handoff and meaningful source and evidence mutations. Construction is not block acceptance.",
+      "anchors": [
+        {"path":"tools/v7_block_cases.py","anchor":"def cases("},
+        {"path":"tools/v7_block_qualification.py","anchor":"def run("},
+        {"path":"tools/v7_block_mutations.py","anchor":"def run("},
+        {"path":"lean/Tests/V7BlockDependencies.lean","anchor":"run_cmd do"},
+        {"path":"tools/v7_block_reference.py","anchor":"def expected("},
+        {"path":"tools/v7_block_proofs.py","anchor":"def run("},
+        {"path":"tools/v7_block_overlap.py","anchor":"def run("},
+        {"path":"tools/v7_block_review.py","anchor":"def qualify("},
+        {"path":"examples/downstream/V7Block.lean","anchor":"namespace "}
       ]
     },
     {

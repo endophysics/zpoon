@@ -18,6 +18,7 @@ public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 public import Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
+public import Zcash.Experimental.NU8.Block.Proofs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -57,4 +58,9 @@ transcript for every V7 legacy input. A Script refusal requires an exact
 replayed prefix ending at the reported input; association and replay errors
 are not refusals. Primitive truth is separate from replay. This component
 neither executes PQ inputs nor installs a candidate.
+
+`Block.decodeExact` computes both commitments from one original V1–V7
+block. `Block.check` compares the original claims in a supplied retained
+context. `Block.Resolver.submit` derives all V5–V7 occurrences in order.
+These operations do not enable NU8 or install the proposal.
 -/

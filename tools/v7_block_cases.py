@@ -1,0 +1,158 @@
+"""Curated deterministic construction witnesses, not accepted-block claims."""
+from copy import deepcopy
+
+import mixed_block_cases as old
+import v7_reference as wire
+import v7_transparent_cases as tr
+import v7_shielded_cases as sh
+import typed_coin_cases as coin_cases
+import v7_legacy_cases as authorization
+import v7_block_reference as ref
+
+
+def cases():
+    rows = []
+    def add(ident, family, raw, *, offset=False, suffix=b'', **options):
+        lead = b'block-prefix\0' if offset else b''
+        request = {'id':ident, 'job':len(rows)+1, 'sourceHex':(lead+raw+suffix).hex(),
+                   'start':len(lead), 'limit':len(lead)+len(raw),
+                   'countBudget':1000, 'budget':200000}
+        request.update(options)
+        rows.append((ident, family, request))
+        return request
+    def block(*txs): return old._block(list(txs))
+    def empty(tag=0):
+        return wire.encode({'header':sh.HEADER[:3]+[str(tag)], 'deltas':[], 'effects':[], 'auths':[]})
+    v1, v2 = old._v1(1), old._effective_v2(7, 2)
+    v3, v4 = old._v3(3,4), old._v4(5,6)
+    v5, v6 = old._v5_empty(0), old._v6()
+    v7a, v7b, v7c = empty(1), empty(2), empty(3)
+    for name, tx in [('v1',v1),('effective-v2',v2),('v3',v3),('v4',v4),('v5',v5),('v6',v6),('v7',v7a)]:
+        add('single-'+name, 'grammar', block(tx))
+    add('all-grammars', 'mixture', block(v1,v2,v3,v4,v5,v6,v7a), offset=True, suffix=b'outside')
+    def output(value):
+        return tr.envelope(tr.payload(outs=[tr.legacy(value, b'\x51')]))
+    add('three-distinct-v7', 'multiple-v7', block(v7a,output(2),output(3)))
+    add('same-width-substitution', 'multiple-v7', block(v7a,output(3),output(2)))
+    add('duplicate-final-pair', 'tree-duplicate', block(v1,v7a,v7b,v7b))
+    add('duplicate-nontail', 'tree-duplicate', block(v7a,v7a,v7b,v7c))
+    add('duplicate-odd', 'tree-duplicate', block(v7a,v7b,v7a))
+    add('legacy-placeholder-padding', 'tree-padding', block(v1,v7a,v7b))
+    add('zero-count-framing', 'empty', block(), framingOnly=True)
+    add('zero-count-computed', 'empty', block())
+    add('prefix-suffix', 'bounds', block(v7a)+b'\x99', prefix=True, framingOnly=True)
+    add('exact-suffix', 'bounds', block(v7a)+b'\x99')
+    add('header-truncated', 'malformed', old._header()[:90])
+    add('count-truncated', 'malformed', old._header()+b'\xfd\x01')
+    add('count-noncanonical', 'malformed', old._header()+b'\xfd\x01\x00'+v7a)
+    add('transaction-truncated', 'malformed', block(v7a)[:-1])
+    add('late-transaction-truncated', 'malformed', block(v7a,v7b)[:-1])
+    add('late-old-truncated', 'malformed', block(v7a,v6)[:-1])
+    add('late-old-admission', 'malformed', block(v7a,old._orchard_action(30,31,0x80)))
+    add('map-truncated', 'malformed', block(v7a[:16]+b'\x00\x01\x00'))
+    add('count-poison', 'malformed', old._header()+bytes([2])+v7a)
+    add('header-poison', 'malformed', old._header()[:140]+bytes([253,1]))
+    add('wrong-group', 'selector', block(v7a[:4]+bytes(4)+v7a[8:]))
+    add('unknown-flagged-version', 'selector', block(bytes.fromhex('08000080')+v7a[4:]))
+    add('unflagged-seven-alias', 'selector', block(old._effective_v2(7, 7)))
+    opaque = wire.encode({'header':sh.HEADER,'deltas':[], 'effects':[['253','7','010203']], 'auths':[]})
+    add('opaque-framed', 'opaque', block(opaque), framingOnly=True)
+    add('opaque-unsupported', 'opaque', block(opaque))
+    add('opaque-late', 'opaque', block(v7a,v7b,opaque))
+    bad_cb = wire.encode({'header':sh.HEADER, 'deltas':[], 'effects':[['1','0','00']], 'auths':[]})
+    add('late-bad-payload', 'malformed', block(v7a,v7b,bad_cb))
+    add('count-budget', 'resource', block(v7a,v7b), countBudget=1)
+    add('infeasible-count', 'resource', old._header()+wire.compact(262145), countBudget=262145)
+    add('payload-budget', 'resource', block(v7a), budget=4)
+    # Auth records contain deliberately invalid signatures, but structurally valid bytes.
+    inp = tr.inp(11, 0)
+    effect = tr.payload([inp], [tr.legacy(8,b'\x51')], lock=5)
+    auth1, auth2 = tr.record(script=b'\x01'), tr.record(script=b'\x01\x02\x03')
+    def withauth(auth):
+        return wire.encode({'header':sh.HEADER,'deltas':[],
+            'effects':[['0','0',effect.hex()]], 'auths':[['0','0',auth.hex()]]})
+    add('auth-length-original', 'auth-only', block(withauth(auth1),v7b))
+    add('auth-length-changed', 'auth-only', block(withauth(auth2),v7b))
+    effect2 = tr.payload(pins=[tr.inp(33,1)], pouts=[tr.pq(8)], lock=9)
+    pq = wire.encode({'header':sh.HEADER,'deltas':[], 'effects':[['0','0',effect2.hex()]],
+                      'auths':[['0','0',tr.record(script=b'pq').hex()]]})
+    sap_e, sap_a = sh.sapling(1,1)
+    orchard_e, orchard_a = sh.orchard(1)
+    shield = sh.envelope([(2,0,sap_e,sap_a),(3,0,orchard_e,orchard_a)])
+    add('pq-and-shielded', 'typed', block(pq,shield,v7a))
+    def resolve(ident, family, request, txs):
+        resolver = deepcopy(request)
+        resolver.pop('transactions')
+        raw = bytearray(block(*txs))
+        cut = deepcopy(resolver['context'])
+        ctx = {'history':'13'*32, 'epoch':int(resolver['epoch']),
+               'mode':'historyAuthorization', 'cut':cut}
+        raw[4:36] = bytes.fromhex(cut['parentId'])
+        q = add(ident, 'resolver-'+family, bytes(raw), context=ctx)
+        resolver.update(id=ident, job=str(q['job']), budget=str(q['budget']))
+        roots = ref.expected(q)
+        raw[36:68] = bytes.fromhex(roots['transactionRoot'])[::-1]
+        raw[68:100] = bytes.fromhex(roots['combinedCommitment'])[::-1]
+        q['sourceHex'] = bytes(raw).hex()
+        q['resolver'] = resolver
+    # Authorization.submit fixes its own epoch. Build each dependency *after*
+    # selecting that epoch: rewriting it later would invalidate the outpoints.
+    base = authorization._base()
+    cb = bytes.fromhex(base['transactions'][0]['source']['bytes'])
+    resolve('resolver-single-positive', 'dependencies', base, [cb])
+    resolve('resolver-old-alias', 'dependencies', base, [cb, v2])
+    foreign = coin_cases._request()
+    resolve('resolver-other-epoch', 'dependencies', foreign,
+            [bytes.fromhex(foreign['transactions'][0]['source']['bytes'])])
+    pq_coin = coin_cases._coin(12, 20, kind='pq', created=499, version=7)
+    pq_request = dict(base, entries=[coin_cases._entry(pq_coin)])
+    pq_spend = authorization._branch(coin_cases._tx(pins=[coin_cases._input(pq_coin)], pouts=[tr.pq(20)]))
+    resolve('resolver-pq-parent-spend', 'pq', pq_request, [cb, bytes.fromhex(pq_spend['bytes'])])
+
+    coin = coin_cases._coin()
+    request = dict(base, entries=[coin_cases._entry(coin)])
+    def spend(version, prevout, script):
+        if version == 7:
+            source = coin_cases._tx(ins=[coin_cases._input(prevout)], outs=[tr.legacy(20, script)])
+        else:
+            source = coin_cases._old(version, prevout, script=script)
+        return authorization._branch(source)
+
+    def created(source, ordinal):
+        tx = {'source':source, 'ordinal':str(ordinal), 'selection':None}
+        return {'hash':ref.coins._frame(request, tx)[1], 'index':'0'}
+
+    first = spend(7, coin, b'\x51')
+    second = spend(7, created(first, 1), b'\x52')
+    a, b = bytes.fromhex(first['bytes']), bytes.fromhex(second['bytes'])
+    resolve('resolver-two-level-chain', 'dependencies', request, [cb, a, b])
+    resolve('resolver-forward-reference', 'dependencies', request, [cb, b, a])
+    first = spend(5, coin, b'\x51')
+    second = spend(7, created(first, 1), b'\x52')
+    third = spend(6, created(second, 2), b'\x53')
+    resolve('resolver-mixed-v5-v7-v6', 'dependencies', request,
+            [cb, *(bytes.fromhex(t['bytes']) for t in (first, second, third))])
+    # Parent context uses the actual retained parent cut, independent of the block.
+    cut = deepcopy(coin_cases._request()['context'])
+    history = '13'*32
+    ctx = {'history':history, 'epoch':int(sh.HEADER[2]), 'mode':'historyAuthorization', 'cut':cut}
+    raw = bytearray(block(v7a,v7b))
+    raw[4:36] = bytes.fromhex(cut['parentId'])
+    initial = add('context-base', 'context', bytes(raw), context=deepcopy(ctx))
+    observation = ref.expected(initial)
+    raw[36:68] = bytes.fromhex(observation['transactionRoot'])[::-1]
+    raw[68:100] = bytes.fromhex(observation['combinedCommitment'])[::-1]
+    add('context-match', 'context', bytes(raw), context=deepcopy(ctx))
+    mismatch = bytearray(raw); mismatch[68] ^= 1
+    add('context-header-mismatch', 'context', bytes(mismatch), context=deepcopy(ctx))
+    mismatch = bytearray(raw); mismatch[4] ^= 1
+    add('context-parent-mismatch', 'context', bytes(mismatch), context=deepcopy(ctx))
+    reset = deepcopy(ctx); reset['history'] = '00'*32
+    add('context-reset-history', 'context', bytes(raw), context=reset)
+    branch = deepcopy(ctx); branch['epoch'] += 1
+    add('context-branch-mismatch', 'context', bytes(raw), context=branch)
+    branch = deepcopy(ctx); branch['epoch'] = 0
+    add('context-zero-epoch', 'context', bytes(raw), context=branch)
+    mode = deepcopy(ctx); mode['mode'] = 'other'
+    add('context-other-mode', 'context', bytes(raw), context=mode)
+    return rows

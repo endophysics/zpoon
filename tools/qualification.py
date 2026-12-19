@@ -986,6 +986,13 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
     typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_block_qualification as block
+    construction = subcommands.add_parser(block.GATE)
+    construction.set_defaults(run_component=block.run)
+    construction.add_argument("--probe", type=Path, required=True)
+    construction.add_argument("--native", type=Path, required=True)
+    construction.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                              required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import v7_legacy_qualification as legacy
     execution = subcommands.add_parser(legacy.GATE)
     execution.set_defaults(run_component=legacy.run)

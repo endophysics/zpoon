@@ -191,6 +191,10 @@ name = "v7_legacy_outcomes"
 root = "Tests.V7LegacyOutcomes"
 
 [[lean_exe]]
+name = "v7_block_probe"
+root = "Zcash.Runtime.WireV7.BlockProbe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

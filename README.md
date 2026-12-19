@@ -64,6 +64,8 @@ start with a retained inventory and ordered original V5–V7 transactions instea
 Neither operation verifies signatures. The separate
 [V7 legacy authorization component](docs/qualification.md#experimental-v7-legacy-authorization)
 executes each legacy input against its resolved output. It does not enable NU8 consensus.
+The [original block component](docs/qualification.md#experimental-v1v7-block-construction)
+derives both trees and the ordered resolver input directly from one block buffer.
 
 ## Commands
 

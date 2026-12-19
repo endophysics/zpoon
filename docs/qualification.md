@@ -1101,6 +1101,81 @@ and content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c549
 Lake products are rebuilt, not treated as source. Replay the gate with
 the independently reviewed contract digest, never the digest of the JSON file.
 
+### Experimental V1–V7 block construction
+
+Import `Zcash.Experimental.NU8` and use `Zcash.Experimental.NU8.Block`.
+`Wire.decodePrefix` returns the next original cursor. `Wire.decodeExact`
+requires the entire bounded interval. Both accept the empty grammar and
+opaque V7 envelope entries; neither decides era eligibility. An unflagged
+version 7 uses the historical effective-V2 layout, not the flagged V7 pair.
+
+`decodeExact` preflights the entire nonempty inventory, including old DTO
+admission, V7 typed payloads and message limits. It returns the original
+views, absolute spans, ordered typed rows, raw SHA fingerprint, SHA256d
+header identity and both trees. The transaction tree retains the historical
+tail-mutation observation, distinct from duplicate IDs. Authorization uses
+actual pre-V5 `ff` leaves and zero padding. `decode_source` and
+`authorization_change` do not assume hash injectivity. The latter requires
+aligned effects (all bytes for pre-V5), not equal spans or unchanged lengths.
+
+`check` separately compares the parent, externally selected nonzero epoch
+for V5–V7, Merkle root and history/authorization commitment. Supply the
+**retained** history root before append or reset. Its authenticity and the
+selected deployment, cut and commitment mode are obligations of the caller.
+Other header modes are not checked as history/authorization. Only a
+successful comparison enables the probe's resolver handoff. It derives
+`.all` transactions from the rows; supplied transactions are refused.
+V1–V4 construction remains available, but the adapter reports the first
+unsupported ordinal. [Consumer proofs](../examples/downstream/V7Block.lean)
+join legacy execution and V7-only shielded planning to original occurrences.
+They do not authorize PQ spends, authenticate funding or parent coins, or
+install a proposal. A constructed block can have invalid signatures.
+
+`v7_block_probe PROFILE pure|staged|local` reads JSON lines. Supply `id`,
+`job`, `sourceHex`, `start`, `limit`, `countBudget`, `budget` and `shaRows`
+(raw input/digest hex pairs for the finite SHA interpretation). Use
+`framingOnly` and optionally `prefix` for wire observations. The optional
+`context` contains `cut`, `epoch`, `history` (display order) and `mode`
+(`historyAuthorization` or `other`); `resolver` takes the typed-coin
+request without `transactions`. See `tools/v7_block_cases.py` and
+`tools/v7_block_reference.py` for executable examples and SHA inputs.
+`Staged.decode_success` assumes truth only for successfully checked batches
+on this job's channels. Association alone does not imply truth.
+`Staged.local_success` discharges BLAKE with the Lean implementation;
+SHA is still interpreted. The probe's staged provider uses local BLAKE
+with transport controls, not a separately verified native implementation.
+
+Run with a fresh external `$RUN`, an independently selected `$CONTRACT`
+and the pinned external `$ZEBRA` checkout. The gate uses the existing
+offline native observer, not a new V7 production oracle.
+Set `ZPOON_QUALIFICATION_JOBS=2` to build the isolated proof and mutation
+closures concurrently. The default is serial.
+
+```sh
+(cd lean && lake build v7_block_probe mixed_block_commitments_probe \
+  historical_nu8_raw_probe +Tests.V7BlockDependencies)
+cargo build --locked --release -p zebra-oracle --bin sha256-batch --bin blake2b256-batch
+cargo build --locked --release --manifest-path crates/offline-native/Cargo.toml \
+  --no-default-features --bin mixed-block-zebra-observe
+cp crates/offline-native/target/release/mixed-block-zebra-observe target/release/
+python3 -B tools/qualification.py --root "$PWD" --output "$RUN/gate" v7-block \
+  --probe "$PWD/lean/.lake/build/bin/v7_block_probe" \
+  --native "$PWD/target/release/mixed-block-zebra-observe" \
+  --expected-contract-digest "$CONTRACT"
+python3 -B tools/v7_block_review.py export --root "$PWD" --output "$RUN/gate" \
+  --vendor "$ZEBRA" --revision "$(git rev-parse HEAD)" \
+  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json"
+python3 -B tools/v7_block_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/block.tar.gz" --descriptor "$RUN/block.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+```
+
+The descriptor pin is external. Detached verification checks the selected
+source, compiler and executable identities, retained module companions,
+mutation observations and receipt without running delivered binaries.
+Pinned Zebra comparisons cover only its supported old-format overlap.
+Nothing here lifts `unsupportedNu8`.
+
 ### Experimental V7 legacy authorization
 
 `v7_legacy_probe` takes the same original JSONL requests as

@@ -1,5 +1,12 @@
 # Changelog
 
+## Experimental original block construction
+
+- Frame V1–V7 blocks, compute transaction and authorization commitments,
+  and compare header claims against a supplied retained parent.
+- Derive the V5–V7 resolver manifest from the block. The stable decoder and
+  full NU8 refusal are unchanged.
+
 ## Integrity contract storage
 
 - Reduce the size of `requirements/current-contract.json` without changing
