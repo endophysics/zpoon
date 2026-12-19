@@ -5,6 +5,7 @@ contains signer-derived intermediate expectations; both implementations use BLAK
 """
 import hashlib
 import json
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -271,6 +272,12 @@ def qualify(root: Path, output: Path, native: Path, upstream: Path):
         challenges.append({"id": request["binding"]["challenge"], "request": request, "reply": reply, "trace": trace,
                            "native_hash_calls": [[part.hex() for part in call] for call in native_calls]})
         rows.append((request["binding"]["challenge"], "bonsai-input-challenge", "rejected"))
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / instrumentation["artifact"]
+    shutil.copyfile(instrumented, artifact)
+    observer_controls = instrument.identity_controls(instrumentation, _sha(artifact),
+                                                     _sha(root / "crates" / "bonsai-native" / "Cargo.lock"))
+    rows.extend((c["id"], c["family"], c["outcome"]) for c in observer_controls)
     temporary.cleanup()
     hash_checks = []
     for operation in ("sha256", "hash256"):
@@ -303,7 +310,7 @@ def qualify(root: Path, output: Path, native: Path, upstream: Path):
               "source_sha256": {str(p.relative_to(upstream)): _sha(p) for p in files},
               "cases": evidence, "controls": controls, "challenges": challenges,
               "hash_checks": hash_checks, "operational_checks": operational_checks,
-              "instrumentation": instrumentation}
+              "instrumentation": instrumentation, "observer_controls": observer_controls}
     (output / "bonsai-vectors.json").write_text(json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n")
     return rows
 
@@ -314,16 +321,14 @@ def verify_evidence(evidence: Path, upstream: Path):
     upstream = Path(upstream)
     if record["revision"] != REVISION:
         raise ValueError("wrong revision")
+    import v7_pq_bonsai_instrument as instrument
     instrumentation = record["instrumentation"]
-    if (instrumentation["command"] != ["cargo", "+stable", "build", "--release", "--locked", "--features",
-                                        "instrument", "--target-dir", "<overlay>/build-target"]
-            or instrumentation["features"] != ["instrument", "zpq-blake2-160/std"]
-            or set(instrumentation["overlay_sha256"]) != {"Cargo.toml", "vendor/bonsai/src/hash.rs",
-                                                          "vendor/bonsai/src/wots.rs"}
-            or any(len(x) != 64 or any(c not in "0123456789abcdef" for c in x)
-                   for x in [instrumentation["binary_sha256"], *instrumentation["overlay_sha256"].values()])
-            or not instrumentation["rustc"].startswith("rustc ")):
-        raise ValueError("invalid instrumentation identity")
+    artifact = Path(evidence).parent / instrument.PLATFORM["artifact"]
+    if artifact.is_symlink() or not artifact.is_file():
+        raise ValueError("missing observer artifact")
+    controls = instrument.identity_controls(instrumentation, _sha(artifact), record["lock_sha256"])
+    if record["observer_controls"] != controls:
+        raise ValueError("observer substitution controls mismatch")
     required = {"Cargo.toml", "LICENSE", "README.md", "vectors/SHA256SUMS", "vectors/kat.json", "vectors/pk.bin"}
     required.update(f"vectors/{i}.{ext}" for i in range(130, 140) for ext in ("msg", "sig"))
     required.update(p.relative_to(upstream).as_posix() for p in (upstream / "src").rglob("*.rs"))
@@ -391,6 +396,7 @@ def evidence_rows(record):
         record = json.loads(Path(record).read_text())
     rows = [(c["id"], "bonsai-kat", "accepted" if c["expected"] else "rejected") for c in record["cases"]]
     rows.extend((c["id"], "bonsai-input-challenge", "rejected") for c in record["challenges"])
+    rows.extend((c["id"], c["family"], c["outcome"]) for c in record["observer_controls"])
     rows.extend([("sha256-outputs", "bonsai-worker", "matched"),
                  ("malformed-request", "bonsai-worker", "operational-error"),
                  ("signer-isolation", "bonsai-worker", "operational-error")])

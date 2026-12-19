@@ -6,6 +6,10 @@
   the original typed-coin request. The [opt-in gate](docs/qualification.md#experimental-v7-pq-authorization)
   exercises the ZIP-cited Bonsai verifier on genuine transaction signatures.
   This does not enable historical NU8 validation or install a proposed state.
+- Recover the successful PQ instruction run and final stack for each original
+  input. The opt-in probe now reports script refusal reasons and phases, with
+  a position for instruction failures. Qualification compares rejected and
+  accepted Bonsai inputs and retains a separately pinned observer binary.
 
 ## Integrity contract storage
 

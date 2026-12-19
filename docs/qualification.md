@@ -1116,6 +1116,23 @@ interval, actual coin, full signing vector, local PQ message and accounting
 row from the same submission. `PQ.check_iff` characterizes association and
 successful execution; `check_refusal` characterizes a failed prefix.
 `OriginalJob.signing` uses the full mixed-kind vector, not a second list.
+`PQ.input_execution` also recovers a `VM.BodyRun` over the same opened
+body, arguments, encoded length, lock time, PQ sequence and recorded events.
+This is soundness for successful runs, not a converse for arbitrary source
+traces. `VM.Steps` gives adjacent original instruction frames, unconditional
+charges and literal/disabled checks even when skipped, and the post-state
+item and byte limits. The terminal main stack is one true item; the bounded
+alternate stack need not be empty. `VM.Answer` and `VM.CheckStack` distinguish
+empty false from a reached, charged, successful nonempty verification.
+
+The Script composition edge is limited to instruction framing, number and
+truth encodings, pure local stack equations and their preservation.
+`VM.local_preserved` projects a permitted reached local step **after** the PQ
+guards and bounds to one event-free legacy instruction with the same stack
+and alternate stack. ROLL, time checks, branch rules, hashes and PQ checks
+have their own rules. No legacy phase, flags or redeem-script behavior is
+imported. `VM.execute_body` proves the stepwise result, independently of
+the cryptographic interpretation of the replies.
 `Execution.cost` separates reached checks from the static charge (checking
 opcodes in the body, even if skipped, capped by the encoded script budget).
 Outputs contribute no sigops. `interval_cost` requires ordered, nonoverlapping
@@ -1133,6 +1150,30 @@ not a new consensus precedence between simultaneous errors. Empty signatures
 check key width but invoke no verifier. A false nonempty result terminates
 the input. `capability`, `identity`, `malformed`, `association`, `limit`,
 `provider`, `cancelled` and `timeout` are not cryptographic verdicts.
+
+Each attempt reports `failure: null` or a typed `phase`, `reason` and `pc`
+alongside the occurrence, input index and events. Only instruction failures
+carry a PC. A diagnostic replay checks the consumed events and actual failure
+without calling a provider again. `refusals.json` identifies the stage,
+prior event prefix and preserved control. `continuations.jsonl` pairs each
+script refusal with a separate valid request on the same probe and checks
+both original parents. Strict IF/NOTIF use a balanced body that would finish
+successfully under permissive truthiness.
+The diagnostic order is specific to this executor, not a consensus
+precedence rule for multiple simultaneous faults. Opening precedes initial
+bounds. At each PC the frame, literal, count and unconditional exclusions
+precede branch-sensitive operands. On a completed instruction the combined
+stack bounds precede the next frame; at end, branch balance precedes
+cleanstack. A malformed tail therefore need not erase earlier calls.
+
+Source pushes include the body, leaving at most 999 initial arguments.
+The 1,000-push cleanup case parses and reaches the operation limit; 1,001
+pushes fail during parsing. A push after 999 empty arguments reaches the
+permitted 1,000 items and fails cleanstack, not the initial bound. A second
+DUP instead exceeds the post-step item limit. Encoded scripts stop at 174,080
+bytes; the next byte is refused by the component before body execution.
+Initial item and combined byte overflows in the direct VM tests use arbitrary
+executor states, not original-script witnesses.
 
 The isolated [Apache-2.0 dependency](../crates/bonsai-native/vendor/bonsai/LICENSE)
 is `zpq-blake2-160` 0.4.0-rc.1 from
@@ -1179,13 +1220,36 @@ includes original transaction bytes, public signatures, full worker exchanges
 and native executable files. Use `--trace` only for public fixtures.
 
 The independent Python verifier uses `hashlib`, not the upstream generator.
-A disposable instrumented build additionally records full hash calls:
+The observer is selected for `aarch64-apple-darwin` with Rust/Cargo 1.98.1,
+the recorded Apple SDK and compiler, and the pinned dependency lock. Provision
+the toolchain and Cargo registry cache before issuance. The disposable build
+uses `--locked --offline`, an isolated Cargo home, explicit target, remapped
+workspace and `instrument` (upstream `std`, no signer). Its compiler, flags,
+overlay, lock and executable are checked separately from the production
+worker and its feature graph. The selected binary hash is platform-specific,
+not a cross-platform reproducibility claim. The observer records full calls:
 message hashing uses concatenation instead of streaming, and each original
 tree/digit output is observed before truncation. Full-input/output multisets
 allow different independent call orders. The compiled Lean reconstruction
-looks up only exact domain/input pairs and checks intermediate roots on
-positive vectors and distinct transaction signatures. Algorithm model
-mutations are separate from compiled Lean substitutions. Changing a key root
+looks up exact domain/input pairs and checks reached intermediates against
+`reconstruct` and `verify`, including all pinned negatives, challenges and
+false transaction checks. Only the algorithm comparison deduplicates
+transaction checks, by the entire key, message, context and signature tuple.
+The native dispatch stream retains every call. Framing rejection consumes
+no hash. For later refusals the observer stops at the failed digit predicate
+or final comparison; a process failure is never a negative verdict.
+
+The table may contain unused unique entries. Empty domains, missing exact
+keys in populated domains, changed personalization/input, malformed entries,
+duplicates and truncated outputs are separate controls. Missing lookups
+must abort with their specific diagnostic under `LEAN_ABORT_ON_PANIC=1`,
+with no response. Restoring the key recovers the positive. Altering the
+full final output instead changes the root and verdict. Neither is counted
+as a compiled source mutation. The isolated two-bit digit-prefix substitution
+uses unchanged hash inputs, rejects a genuine positive at layer zero and
+preserves a second positive. It is a coupled reference regression because
+the relation and construction share the predicate. Python model variants
+remain separate from compiled Lean substitutions. Changing a key root
 also changes the message digest and can fail before the final comparison.
 The final-comparison model control is not a native late-stage rejection.
 

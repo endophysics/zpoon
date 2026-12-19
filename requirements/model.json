@@ -12950,7 +12950,9 @@
       "required_families": [
         "bonsai-input-challenge",
         "bonsai-kat",
+        "bonsai-lean-construction",
         "bonsai-model-mutation",
+        "bonsai-observer-identity",
         "bonsai-profile",
         "bonsai-worker",
         "pq-bounds",
@@ -12959,6 +12961,7 @@
         "pq-commitment",
         "pq-comparison",
         "pq-conditional",
+        "pq-continuation",
         "pq-evidence",
         "pq-execution",
         "pq-forbidden",
@@ -12976,8 +12979,26 @@
         "pq-source",
         "pq-stack"
       ],
-      "pq_controls_sha256": "25d820895b5459abd34eff2de2e7824e116ed0ce241d76b1ebb6b65907725031",
+      "pq_controls_sha256": "a722c94d6363f390eb0ec71f9e933308977ae068e3f2b638a856f6044d9b109e",
       "pq_mutations": [
+        {
+          "fault": "permissive-conditional",
+          "kind": "behavioral-kill",
+          "witness": "pq-if-63-invalid",
+          "preserved": "pq-if-63-one"
+        },
+        {
+          "fault": "unchecked-ifdup",
+          "kind": "behavioral-kill",
+          "witness": "pq-ifdup-false-large",
+          "preserved": "pq-ifdup-false-520"
+        },
+        {
+          "fault": "top-only-final",
+          "kind": "behavioral-kill",
+          "witness": "pq-cleanstack",
+          "preserved": "pq-no-check"
+        },
         {
           "fault": "omitted-commitment",
           "kind": "behavioral-kill",
@@ -13051,11 +13072,23 @@
           "preserved": "pq-no-check"
         }
       ],
-      "expected": "Replay complete source-derived executions and exact rejection prefixes, genuine transaction and upstream signatures, full-width intermediate states, native identities, operational failures, private dependency audits and semantic mutations.",
+      "expected": "Replay original PQ jobs, typed refusal stages and event prefixes with a valid continuation. Compare native, independent and compiled Lean construction through the first failing stage. Check exact hash lookups, pinned observer identity, production signer isolation, private proof dependencies and compiled semantic mutations.",
       "anchors": [
         {
           "path": "tools/v7_pq_qualification.py",
           "anchor": "def run("
+        },
+        {
+          "path": "tools/v7_pq_vector_controls.py",
+          "anchor": "def qualify("
+        },
+        {
+          "path": "tools/v7_pq_bonsai_instrument.py",
+          "anchor": "def validate_identity("
+        },
+        {
+          "path": "examples/downstream/V7PQ.lean",
+          "anchor": "theorem clean_input"
         },
         {
           "path": "tools/v7_pq_reference.py",
