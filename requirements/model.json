@@ -13,6 +13,36 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:header:compact-work", "rule:validation:retained-branch"], "gap": "Partial: the historical V1–V6 controller restores complete retained states. It checks alternatives against the common cut and publishes only a successful suffix; failure keeps the original path and retires attempted generations. Pure reapplication agrees with controller-independent replay. Fixed interpretations and checked histories give branch-local provenance; full source authorization still requires native meanings. Remaining work: work and tie selection, seed-certificate persistence, the seed-to-underclaim premise, schedule bounds versus the global monetary cap, durable storage and crash recovery, and authentication of external histories. Optimizing retained before-images is separate from restoration."}
   ],
   "theorem_roles": [
+    {
+      "operation": "operation:transaction:experimental-v7-pq",
+      "claim": "claim:transaction:experimental-v7-pq-local",
+      "role": "source_property",
+      "direction": "none",
+      "source_predicates": [
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Local",
+        "Zcash.Pools.Transparent.Script.VM.InstructionRun"
+      ],
+      "executable_predicates": []
+    },
+    {
+      "operation": "operation:transaction:experimental-v7-pq",
+      "claim": "claim:transaction:experimental-v7-pq-body",
+      "role": "executable_to_source",
+      "direction": "forward",
+      "source_predicates": ["Zcash.Experimental.NU8.Authorization.PQ.VM.BodyRun"],
+      "executable_predicates": ["Zcash.Experimental.NU8.Authorization.PQ.VM.execute"]
+    },
+    {
+      "operation": "operation:transaction:experimental-v7-pq",
+      "claim": "claim:transaction:experimental-v7-pq-instructions",
+      "role": "executable_to_source",
+      "direction": "forward",
+      "source_predicates": [
+        "Zcash.Experimental.NU8.Authorization.PQ.OriginalJob",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.BodyRun"
+      ],
+      "executable_predicates": ["Zcash.Experimental.NU8.Authorization.PQ.check"]
+    },
     {"operation":"operation:validation:retained-branch","claim":"claim:branch:comparison","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.Branch.ConsensusEq"],"executable_predicates":["Zcash.Chain.Historical.Branch.sameState"]},
     {"operation":"operation:validation:retained-branch","claim":"claim:branch:comparison","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Chain.Historical.Branch.ConsensusEq"],"executable_predicates":["Zcash.Chain.Historical.Branch.sameState"]},
     {"operation":"operation:validation:retained-branch","claim":"claim:branch:images","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.Journal","Zcash.Chain.Historical.Branch.mapImages"],"executable_predicates":[]},
@@ -1899,6 +1929,15 @@
       ],
       "spec": [
         "Zcash.Experimental.NU8.Authorization.PQ.Bonsai.Valid",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.BodyRun",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Steps",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Allowed",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Effect",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Fits",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Operands",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Local",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.Answer",
+        "Zcash.Experimental.NU8.Authorization.PQ.VM.CheckStack",
         "Zcash.Experimental.NU8.Authorization.PQ.Refines"
       ],
       "exec": [
@@ -1911,6 +1950,28 @@
         "Zcash.Experimental.NU8.Authorization.PQ.check"
       ],
       "claims": [
+        {
+          "id": "claim:transaction:experimental-v7-pq-local",
+          "declaration": "Zcash.Experimental.NU8.Authorization.PQ.VM.local_preserved",
+          "kind": "property",
+          "properties": ["local-preservation"],
+          "subject": "Preserve the permitted local legacy equations",
+          "scope": "A reached local instruction with the PQ guards and bounded post-state induces the same event-free legacy stack and alt-stack transition. Not a legacy phase, signature or P2SH evaluation."
+        },
+        {
+          "id": "claim:transaction:experimental-v7-pq-body",
+          "declaration": "Zcash.Experimental.NU8.Authorization.PQ.VM.execute_body",
+          "kind": "soundness",
+          "subject": "Refine successful VM execution to framed instruction effects",
+          "scope": "Exact arguments, single body, recorded events and dynamic count. Initial, post-step and terminal stack bounds, unconditional restrictions, branch and operand rules, local sequence, one true main-stack item. No completeness or liveness claim."
+        },
+        {
+          "id": "claim:transaction:experimental-v7-pq-instructions",
+          "declaration": "Zcash.Experimental.NU8.Authorization.PQ.input_execution",
+          "kind": "soundness",
+          "subject": "Recover the source execution at the original ordinal and PQ index",
+          "scope": "Successful check, same submitted proposal, original input, opened body, resolved coin and signing row. Program length, lock time, local sequence and exact foreign events constrain this execution. Native truth remains separate."
+        },
         {
           "id": "claim:transaction:experimental-v7-pq-bonsai",
           "declaration": "Zcash.Experimental.NU8.Authorization.PQ.Bonsai.verify_iff",
@@ -8516,7 +8577,7 @@
         6,
         7
       ],
-      "definition_scope": "Selected active draft and supplied cut. Format 0, scheme 1, sighash variant 0: open and execute every original V7 PQ input on its actual resolved coin. Bind dynamic verification to the per-input message and ZcashT. Recover the same accounting row, creations and exact PQ charges.",
+      "definition_scope": "Selected active draft and supplied cut. Format 0, scheme 1, sighash variant 0: open and execute each original PQ input on its actual resolved coin. Recover the accounting row, creations, framed run and exact charges. Bind verification to its own message and ZcashT. Script composition shares framing, value encodings and pure local equations; PQ guards and bounded local preservation do not import a legacy phase, signatures or P2SH.",
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Experimental.NU8.Authorization.PQ.Bonsai.Valid",
@@ -8567,6 +8628,9 @@
         }
       ],
       "claims": [
+        "claim:transaction:experimental-v7-pq-local",
+        "claim:transaction:experimental-v7-pq-body",
+        "claim:transaction:experimental-v7-pq-instructions",
         "claim:transaction:experimental-v7-pq-bonsai",
         "claim:transaction:experimental-v7-pq-fields",
         "claim:transaction:experimental-v7-pq-readback",

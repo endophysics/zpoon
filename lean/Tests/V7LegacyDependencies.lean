@@ -77,13 +77,17 @@ import all Zcash.Experimental.NU8.Authorization.LegacySpec
 import all Zcash.Experimental.NU8.Authorization.PQ.Bonsai
 import all Zcash.Experimental.NU8.Authorization.PQ.Bounded
 import all Zcash.Experimental.NU8.Authorization.PQ.Coverage
+import all Zcash.Experimental.NU8.Authorization.PQ.Instruction
+import all Zcash.Experimental.NU8.Authorization.PQ.InstructionProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Proofs
 import all Zcash.Experimental.NU8.Authorization.PQ.ReplayProofs
+import all Zcash.Experimental.NU8.Authorization.PQ.RunProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Source
 import all Zcash.Experimental.NU8.Authorization.PQ.SourceProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Spec
 import all Zcash.Experimental.NU8.Authorization.PQ.VM
 import all Zcash.Experimental.NU8.Authorization.PQ.VMProofs
+import all Zcash.Experimental.NU8.Authorization.PQ.Values
 import all Zcash.Experimental.NU8.Authorization.Scope
 import all Zcash.Experimental.NU8.Authorization.ScopeProofs
 import all Zcash.Experimental.NU8.Authorization.Shielded.Action

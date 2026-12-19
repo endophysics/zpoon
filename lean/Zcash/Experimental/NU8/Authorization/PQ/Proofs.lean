@@ -3,6 +3,7 @@ import all Init.Data.String.Defs
 
 public import Zcash.Experimental.NU8.Authorization.PQ.ReplayProofs
 public import Zcash.Experimental.NU8.Authorization.PQ.Bounded
+public import Zcash.Experimental.NU8.Authorization.PQ.RunProofs
 public import Zcash.Experimental.NU8.Authorization.PQ.SourceProofs
 
 @[expose] public section
@@ -123,6 +124,35 @@ theorem every_input {p q b t c} (ok : (check p q b t).2 = .ok c)
   obtain ⟨opened, _, parsed, body, _⟩ := execution.ran
   exact ⟨record, output, opened, here, source, execution, extracted, size, payload, point,
     format, scheme, parsed, body, (VM.parse_commitment parsed).trans commitment⟩
+
+/-- Source-facing execution for this occurrence and local input. Both time
+    coordinates come from the original transaction, and the budget uses the
+    exact selected script bytes. No native correctness assumption is needed
+    for the stack transitions over the recorded event sequence. -/
+theorem input_execution {p q b t c} (ok : (check p q b t).2 = .ok c)
+    {j i : Nat} {x r v roots bundle input} (original : q.transactions[j]? = some x)
+    (row : c.proposal.rows[j]? = some r) (modern : r.frame.body = .modern v roots)
+    (present : v.transparent = some bundle) (used : bundle.body.effects.pqInputs[i]? = some input) :
+    ∃ s record opened last,
+      Bound p q c.proposal j x r v roots s ∧ c.records[offset c.proposal j + i]? = some record ∧
+      OriginalJob j i r s bundle input record.input ∧ Execution t.session record ∧
+      record.input.script = record.input.span.extract x.source.bytes ∧
+      VM.parse record.input.script record.input.commitment = .ok opened ∧
+      record.body = some opened.body.data ∧
+      VM.BodyRun ⟨(bundle.body.effects.lockTime.getD 0).toNat, input.data.sequence.toNat⟩
+        record.input.script.size opened record.events last record.resource.dynamic := by
+  obtain ⟨s, scope, _, _, all⟩ := every_input ok original row modern present
+  obtain ⟨record, _, _, here, origin, execution, script, size, _⟩ := all i input used
+  obtain ⟨opened, n, parsed, body, _, path⟩ := execution.ran
+  obtain ⟨last, run⟩ := VM.execute_body path
+  refine ⟨s, record, opened, last, scope, here, origin, execution, script, parsed, body, ?_⟩
+  have count : n = record.resource.dynamic := (VM.execute_success path).2.1
+  rw [size, ← count]
+  obtain ⟨_, _, _, _, _, _, eq⟩ := origin
+  change VM.BodyRun ⟨record.input.lockTime, record.input.sequence⟩
+    record.input.span.length opened record.events last n at run
+  rw [eq] at run ⊢
+  exact run
 
 theorem every_output {p q b t c} (ok : (check p q b t).2 = .ok c)
     {j : Nat} {x r v roots bundle} (original : q.transactions[j]? = some x)

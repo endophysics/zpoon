@@ -1,5 +1,6 @@
 module
 
+public import Zcash.Experimental.NU8.Authorization.PQ.Values
 public import Zcash.Pools.Transparent.Script.Exec
 public import Zcash.Pools.Transparent.Script.VM.Exec
 public import Zcash.Primitives.Blake2b256.Exec
@@ -18,36 +19,10 @@ inductive Failure where
   | conditional | verify | returned | lockTime | falseTop | keySize | signatureSize | budget
   deriving DecidableEq, BEq, Repr
 
-structure Context where
-  lockTime : Nat
-  sequence : Nat
-  deriving DecidableEq, BEq, Repr
-
-structure Push where
-  instruction : Instruction
-  data : ByteArray
-  deriving DecidableEq, BEq
-
-structure Input where
-  arguments : List Push
-  body : Push
-  deriving DecidableEq, BEq
-
-structure Site where
-  pc : Nat
-  opcode : Nat
-  ordinal : Nat
-  deriving DecidableEq, BEq, Repr
-
 inductive Plan where
   | done (result : Except Failure Nat)
   | hash (site : Site) (double : Bool) (input : ByteArray) (resume : ByteArray → Plan)
   | verify (site : Site) (key signature : ByteArray) (resume : Bool → Plan)
-
-inductive Event where
-  | hash (site : Site) (double : Bool) (input output : ByteArray)
-  | verify (site : Site) (key signature : ByteArray) (accepted : Bool)
-  deriving DecidableEq, BEq
 
 inductive Runs : Plan → List Event → Except Failure Nat → Prop where
   | done : Runs (.done result) [] result
@@ -73,21 +48,6 @@ def acceptedEvents (events : List Event) : Prop :=
   ∀ s key signature, Event.verify s key signature false ∉ events
 
 def budget (length : Nat) : Nat := min (length / 7812) 20
-
-def pushData (program : ByteArray) (ins : Instruction) : ByteArray :=
-  if ins.opcode ≤ 78 then program.extract ins.payloadStart ins.payloadStop
-  else if ins.opcode = 79 then encodeNumber (-1)
-  else encodeNumber (Int.ofNat (ins.opcode - 80))
-
-def minimalPush (op : Nat) (data : ByteArray) : Bool :=
-  if data.size = 0 then op == 0
-  else if data.size = 1 && (data[0]!).toNat ≥ 1 && (data[0]!).toNat ≤ 16 then
-    op == (data[0]!).toNat + 80
-  else if data.size = 1 && (data[0]!).toNat = 129 then op == 79
-  else if data.size ≤ 75 then op == data.size
-  else if data.size ≤ 255 then op == 76
-  else if data.size ≤ 65535 then op == 77
-  else op == 78
 
 def personalization : Zcash.Primitives.Blake2b256.Personalization :=
   ⟨ByteArray.mk #[90, 99, 97, 115, 104, 73, 80, 50, 55, 51, 83, 99, 114, 105, 112, 116], by decide⟩
@@ -138,16 +98,6 @@ def parse (script commitment : ByteArray) : Except Failure Input :=
 def checks (body : ByteArray) : Nat :=
   (Script.scan body).instructions.foldl (fun n ins =>
     if 186 ≤ ins.opcode && ins.opcode ≤ 188 then n + 1 else n) 0
-
-structure State where
-  pc : Nat := 0
-  ops : Nat := 0
-  stack : Stack := []
-  alt : Stack := []
-  branches : List Bool := []
-
-def stackBytes (s : State) : Nat :=
-  (s.stack.foldl (fun n x => n + x.size) 0) + (s.alt.foldl (fun n x => n + x.size) 0)
 
 def stackFailure (s : State) : Option Failure :=
   if s.stack.length + s.alt.length > 1000 then some .stackSize

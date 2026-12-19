@@ -1,5 +1,6 @@
 module
 
+import Zcash.Experimental.NU8.Authorization.PQ.Instruction
 import Zcash.Experimental.NU8.Authorization.PQ.VM
 meta import Zcash.Experimental.NU8.Authorization.PQ.VM
 
@@ -75,6 +76,32 @@ example : run [] [82, 99, 81, 104] = some (.error .conditional) := by native_dec
 example : run [] [0, 99, 1, 1, 104, 81] = some (.ok 0) := by native_decide
 example : run [] [1, 1] = some (.error .minimal) := by native_decide
 example : run [] [81, 107, 81] = some (.ok 0) := by native_decide
+
+-- Negative source witnesses, independent of plan execution and replay.
+example {es m t} : ¬ Effect ctx 0 (bytes [99, 104, 81]) { stack := [bytes [2]] }
+    ⟨99, 0, 1, 1, 1⟩ 0 es m t := by
+  intro step
+  cases step with
+  | branch _ _ top strict =>
+    simp at top
+    obtain ⟨rfl, rfl⟩ := top
+    exact (by decide : ¬ (bytes [2] = ByteArray.empty ∨ bytes [2] = ByteArray.mk #[1])) strict
+  | shared localStep =>
+    have op := localStep.opcode
+    simp [Zcash.Pools.Transparent.Script.VM.LocalOpcode] at op
+  | check _ _ result => cases result <;> contradiction
+  | _ => simp [Active] at *
+
+example (x : ByteArray) (wide : x.size = 521) : ¬ Operands 115 [x] := by
+  intro args
+  have bound := args.limited x (by simp [limitedItems])
+  omega
+
+example {c l opened es n x y} {last : State} (two : last.stack = [x, y]) :
+    ¬ BodyRun c l opened es last n := by
+  intro path
+  obtain ⟨_, clean, _⟩ := path.clean
+  simp [two] at clean
 
 -- IFDUP checks even a false oversized value; zero ROLL moves nothing.
 example : run [⟨Array.replicate 521 0⟩] [115] = some (.error .elementSize) := by native_decide

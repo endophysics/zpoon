@@ -45,13 +45,17 @@ import all Zcash.Experimental.NU8.Authorization.LegacySpec
 import all Zcash.Experimental.NU8.Authorization.PQ.Bonsai
 import all Zcash.Experimental.NU8.Authorization.PQ.Bounded
 import all Zcash.Experimental.NU8.Authorization.PQ.Coverage
+import all Zcash.Experimental.NU8.Authorization.PQ.Instruction
+import all Zcash.Experimental.NU8.Authorization.PQ.InstructionProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Proofs
 import all Zcash.Experimental.NU8.Authorization.PQ.ReplayProofs
+import all Zcash.Experimental.NU8.Authorization.PQ.RunProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Source
 import all Zcash.Experimental.NU8.Authorization.PQ.SourceProofs
 import all Zcash.Experimental.NU8.Authorization.PQ.Spec
 import all Zcash.Experimental.NU8.Authorization.PQ.VM
 import all Zcash.Experimental.NU8.Authorization.PQ.VMProofs
+import all Zcash.Experimental.NU8.Authorization.PQ.Values
 import all Zcash.Experimental.NU8.Authorization.Scope
 import all Zcash.Experimental.NU8.Authorization.ScopeProofs
 import all Zcash.Experimental.NU8.Coins.CompositionProofs
@@ -152,11 +156,13 @@ import all Zcash.Pools.Transparent.Historical.Exec
 import all Zcash.Pools.Transparent.Script.Exec
 import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Pools.Transparent.Script.Spec
+import all Zcash.Pools.Transparent.Script.VM.CoreProofs
 import all Zcash.Pools.Transparent.Script.VM.Exec
 import all Zcash.Pools.Transparent.Script.VM.Local
 import all Zcash.Pools.Transparent.Script.VM.Meaning
 import all Zcash.Pools.Transparent.Script.VM.Plan
 import all Zcash.Pools.Transparent.Script.VM.SigningExec
+import all Zcash.Pools.Transparent.Script.VM.SigningProofs
 import all Zcash.Pools.Transparent.Script.VM.SigningSpec
 import all Zcash.Pools.Transparent.Script.VM.Spec
 import all Zcash.Pools.Transparent.Script.VM.Types
@@ -362,6 +368,7 @@ run_cmd do
       ``Bonsai.signature_readback, ``VM.parse_source, ``VM.parse_pushes_valid, ``VM.parse_framing,
       ``VM.checks_eq_countP, ``Authorized.empty, ``Execution.cost, ``retained,
       ``VM.execute_success, ``VM.replay_iff, ``VM.parse_commitment, ``every_input, ``every_output,
+      ``VM.local_preserved, ``VM.execute_body, ``input_execution,
       ``OriginalJob.signing, ``check_iff, ``check_refusal, ``verified, ``hashed, ``pending, ``interval_cost] do
     for n in ← collectAxioms root do
       unless [``Classical.choice, ``propext, ``Quot.sound].contains n do
@@ -372,12 +379,40 @@ run_cmd do
     ``VM.bodyCommitment, ``finish, ``jobs, ``supported, ``replay, ``VM.replay, ``Record.resource]
   requireDeps env ``every_input [``Zcash.Experimental.NU8.Authorization.bound, ``OriginalJob.coin,
     ``OriginalJob.source, ``VM.parse_commitment, ``check_iff, ``job_at]
+  requireDeps env ``input_execution [``every_input, ``Execution.ran, ``VM.execute_body, ``VM.advance_sound,
+    ``VM.execute_success, ``VM.BodyRun, ``Zcash.Pools.Transparent.Script.step_spec]
+  let excluded := [``VM.execute, ``VM.loop, ``VM.advance, ``VM.dispatch, ``VM.replay, ``VM.Runs,
+    ``VM.stackFailure, ``VM.operandLimit, ``VM.finishCheck, ``VM.finish, ``VM.forbidden]
+  requireDeps env ``VM.BodyRun.mk [``VM.initial, ``VM.Fits, ``VM.Steps, ``Zcash.Pools.Transparent.Script.VM.truth] excluded
+  requireDeps env ``VM.Steps.next [``Zcash.Pools.Transparent.Script.InstructionSpec, ``VM.Allowed, ``VM.Effect, ``VM.Fits] excluded
+  requireDeps env ``VM.Effect.check [``VM.Answer, ``VM.CheckStack] excluded
+  requireDeps env ``VM.Effect.time [``VM.Operands, ``VM.Context.sequence, ``VM.Context.lockTime] excluded
+  requireDeps env ``VM.Local.mk [``Zcash.Pools.Transparent.Script.VM.localOp, ``VM.Operands, ``VM.Banned] excluded
+  requireDeps env ``VM.local_preserved [``Zcash.Pools.Transparent.Script.VM.InstructionEffect.localSuccess,
+    ``Zcash.Pools.Transparent.Script.VM.InstructionRun.effect]
+  for n in [``VM.Allowed, ``VM.Operands, ``VM.Effect, ``VM.Answer, ``VM.CheckStack, ``VM.Steps] do
+    let some (.inductInfo decl) := env.find? n | throwError "expected inductive {n}"
+    for ctor in decl.ctors do requireDeps env ctor [] excluded
   requireDeps env ``verified [``Refines.verify, ``Bonsai.Valid, ``VM.execute_success, ``Authentic]
   requireDeps env ``Bonsai.Valid [``Bonsai.ForsRel, ``Bonsai.LayerRel, ``Bonsai.ChainRel, ``Bonsai.PathRel,
     ``Bonsai.messagePrefix, ``Bonsai.digitsOK, ``Bonsai.digest, ``Bonsai.Hashes.blake2s, ``Bonsai.Hashes.blake2b]
     [``Bonsai.verify, ``Bonsai.reconstruct, ``Adapter.verify]
   requireDeps env ``Bonsai.verify [``Bonsai.reconstruct, ``Bonsai.forsPublic, ``Bonsai.climb, ``Bonsai.chain]
 
+#print VM.Fits
+#print VM.Allowed
+#print VM.Operands
+#print VM.limitedItems
+#print VM.numericCount
+#print VM.Local
+#print VM.Answer
+#print VM.CheckStack
+#print VM.Effect
+#print VM.Steps
+#print VM.BodyRun
+#check VM.local_preserved
+#check VM.execute_body
+#check input_execution
 #print Refines
 #print Authentic
 #print Bonsai.Valid
