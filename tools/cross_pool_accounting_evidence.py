@@ -10,7 +10,7 @@ from typing import Any
 from historical_mutation import Edit, InvalidMutation, build_lean, frozen_paths, isolated_lean, unchanged
 from historical_v5_bytes import _dump, _strict_equal, _strict_load
 from observations import identity
-from qualification import ProcessDeadline, ProcessResourceLimit, QualificationError, require, run_process
+from qualification import ProcessInfrastructureError, QualificationError, require, run_process
 
 
 SOURCE_TARGET = "cross_pool_accounting_source_probe"
@@ -603,7 +603,7 @@ def _run_mutation(root: Path, output: Path, name: str, kind: str, edits: tuple[E
     except (QualificationError, InvalidMutation, OSError) as cause:
         if isinstance(cause, _MutationFailure):
             failure = cause
-        elif isinstance(cause, (ProcessDeadline, ProcessResourceLimit, FileNotFoundError)):
+        elif isinstance(cause, (ProcessInfrastructureError, FileNotFoundError)):
             failure = _MutationFailure("blocked", str(cause))
         elif isinstance(cause, InvalidMutation):
             failure = _MutationFailure("invalid-experiment", str(cause))

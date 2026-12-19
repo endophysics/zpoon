@@ -33,17 +33,26 @@ class PartialQualification:
     execution_accounting: dict[str, Any] | None = None
 
 
-class ProcessDeadline(QualificationError):
+class ProcessInfrastructureError(QualificationError):
+    """The supervised job cannot provide a qualification result."""
+
+
+class ProcessDeadline(ProcessInfrastructureError):
     pass
 
 
-class ProcessResourceLimit(QualificationError):
+class ProcessResourceLimit(ProcessInfrastructureError):
     pass
+
+
+class ProcessSupervisionError(ProcessInfrastructureError):
+    """The supervisor itself failed, not the job or its resource budget."""
 
 
 CATALOG_TESTS = (
     "test_lean_header.py",
     "test_concrete_blake_build_artifacts.py",
+    "test_branch_reference.py",
     "mutation_module_closure_controls.py",
     "v7_module_units_controls.py",
     "catalog_requirements.py",
@@ -85,6 +94,12 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_branch_reference.py": {
+        "test_extensional_maps_and_duplicate_keys", "test_inverse_before_images_and_absent_vs_null",
+        "test_association_and_malformed_edits_refuse_without_publication",
+        "test_failed_switch_progress_never_publishes_and_recovers", "test_aba_and_records_from_same_height_other_fork",
+        "test_seeded_supplied_controls", "test_non_mutating_forward_and_comparison",
+    },
     "test_lean_header.py": {
         "test_compiler_modifiers_and_command_boundary", "test_keep_declaration_modifiers",
         "test_invalid_or_unsupported_header_blocks_experiment", "test_legacy_fixture_cannot_be_mistaken_for_module",
@@ -570,6 +585,8 @@ MANDATORY_CASES = {
         "test_omitted_required_positive_blocks_fast_command_before_build",
         "test_same_count_substitution_and_generated_shortfall_fail",
         "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
+        "test_parallel_mutations_preserve_receipt_order_and_resource_scope",
+        "test_monitor_refusal_survives_serial_and_spawned_workers",
     },
     "review_capsule_controls.py": {
         "test_known_consistent_nu63_activation_predecessor_passes",
@@ -665,8 +682,12 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
                     else:
                         deadline = time.monotonic() + timeout
                         while process.poll() is None:
-                            children = monitor["descendant_processes"]()
-                            rss = sum(monitor["process_rss"](child) for child in children)
+                            try:
+                                children = monitor["descendant_processes"]()
+                                rss = sum(monitor["process_rss"](child) for child in children)
+                            except monitor["OperationalStop"] as error:
+                                # run_path's exception class cannot cross a spawned process pool.
+                                raise ProcessSupervisionError(f"{label}: supervision failed: {error}") from error
                             rss_peak, process_peak = max(rss, rss_peak), max(len(children), process_peak)
                             memory, processes = resource_limit
                             if rss > memory or len(children) > processes:
@@ -934,6 +955,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     sapling_tree.arguments(subcommands.add_parser(sapling_tree.GATE))
     import sapling_provenance_qualification as provenance
     provenance.arguments(subcommands.add_parser(provenance.GATE))
+    import branch_qualification as branch
+    branch.arguments(subcommands.add_parser(branch.GATE))
     import concrete_blake_qualification as concrete_blake
     concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification

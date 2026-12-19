@@ -34,6 +34,13 @@ import all Zcash.Block.Supported.ValueProofs
 import all Zcash.Block.V1.LocalityProofs
 import all Zcash.Block.V1.ValueProofs
 import all Zcash.Chain.Historical.ActionCompositionProofs
+import all Zcash.Chain.Historical.BranchExec
+import all Zcash.Chain.Historical.BranchHistoryProofs
+import all Zcash.Chain.Historical.BranchJournal
+import all Zcash.Chain.Historical.BranchLedgerProofs
+import all Zcash.Chain.Historical.BranchProofs
+import all Zcash.Chain.Historical.BranchSourceProofs
+import all Zcash.Chain.Historical.BranchSpec
 import all Zcash.Chain.Historical.Domain
 import all Zcash.Chain.Historical.IronwoodRecoveryProofs
 import all Zcash.Chain.Historical.LedgerProofs

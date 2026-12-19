@@ -14,7 +14,7 @@ from historical_nu63_evidence import MIXED_PROOF_CONTROL
 from historical_policy import MAINNET_FUNDING_INITIALIZATIONS, MAINNET_PROFILE, check_mainnet_funding_initialization
 from historical_mutation import Edit, InvalidMutation, frozen_paths, isolated_rust, run_bounded, unchanged
 from observations import identity, sha256, source_closure
-from qualification import ProcessDeadline, ProcessResourceLimit
+from qualification import ProcessInfrastructureError
 from source_identity import verify_vendor
 
 
@@ -518,7 +518,7 @@ def run_mainnet_funding_profile(root: Path, output: Path, stage: dict) -> dict:
 def _disposition(error: Exception) -> str:
     if isinstance(error, InvalidMutation):
         return "invalid-mutation"
-    if isinstance(error, (FileNotFoundError, OSError, ProcessDeadline, ProcessResourceLimit)):
+    if isinstance(error, (OSError, ProcessInfrastructureError)):
         return "infrastructure-failure-or-timeout"
     return "unreached-target"
 

@@ -91,6 +91,7 @@ public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 public import Zcash.Validation.Historical.MixedBlockValidationExec
 public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Chain.Historical.BranchExec
 public import Zcash.Validation.Historical.SupportedIdentityExec
 public import Zcash.Validation.Historical.V3SignatureDigestExec
 public import Zcash.Validation.Historical.V4SignatureDigestExec
