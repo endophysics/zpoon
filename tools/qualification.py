@@ -33,12 +33,20 @@ class PartialQualification:
     execution_accounting: dict[str, Any] | None = None
 
 
-class ProcessDeadline(QualificationError):
+class ProcessInfrastructureError(QualificationError):
+    """The supervised job cannot provide a qualification result."""
+
+
+class ProcessDeadline(ProcessInfrastructureError):
     pass
 
 
-class ProcessResourceLimit(QualificationError):
+class ProcessResourceLimit(ProcessInfrastructureError):
     pass
+
+
+class ProcessSupervisionError(ProcessInfrastructureError):
+    """The supervisor itself failed, not the job or its resource budget."""
 
 
 CATALOG_TESTS = (
@@ -577,6 +585,8 @@ MANDATORY_CASES = {
         "test_omitted_required_positive_blocks_fast_command_before_build",
         "test_same_count_substitution_and_generated_shortfall_fail",
         "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
+        "test_parallel_mutations_preserve_receipt_order_and_resource_scope",
+        "test_monitor_refusal_survives_serial_and_spawned_workers",
     },
     "review_capsule_controls.py": {
         "test_known_consistent_nu63_activation_predecessor_passes",
@@ -672,8 +682,12 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
                     else:
                         deadline = time.monotonic() + timeout
                         while process.poll() is None:
-                            children = monitor["descendant_processes"]()
-                            rss = sum(monitor["process_rss"](child) for child in children)
+                            try:
+                                children = monitor["descendant_processes"]()
+                                rss = sum(monitor["process_rss"](child) for child in children)
+                            except monitor["OperationalStop"] as error:
+                                # run_path's exception class cannot cross a spawned process pool.
+                                raise ProcessSupervisionError(f"{label}: supervision failed: {error}") from error
                             rss_peak, process_peak = max(rss, rss_peak), max(len(children), process_peak)
                             memory, processes = resource_limit
                             if rss > memory or len(children) > processes:
