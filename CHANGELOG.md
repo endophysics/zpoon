@@ -12,6 +12,9 @@
 - Qualify V5/V6 resolver budgets in source order. Separate shielded
   preparation and evidence decoding failures from mismatched calls and
   correctly associated negative verifier observations.
+- Distinguish interpreted Orchard and Ironwood completion from the
+  correctness of a returned binding key. Check Sapling's computed key
+  and decode evidence before admitting represented inputs.
 
 ## Integrity contract storage
 

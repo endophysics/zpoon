@@ -10,6 +10,8 @@ import sys
 import tomllib
 
 import integrity
+import orchard_action_reference as action
+import sapling_reference as sapling
 from observations import canonical_hash, sha256
 from qualification_concurrency import mutation_jobs
 from review_transport import archive_files, require
@@ -34,7 +36,8 @@ AUDIT_CASES = ('opaque-late', 'late-bad-payload', 'late-transaction-truncated', 
                'prefix-computed-malformed', 'unsupported-then-truncated', 'unsupported-then-bad-payload')
 CONTROL_TESTS = ('test_audit_rejects_any_exchange', 'test_complete_comparison_rejects_manifest_substitution',
                  'test_count_preserving_family_drop_is_rejected', 'test_false_digest_is_not_accepted_as_truth',
-                 'test_resolver_transport_requires_exact_process_failure', 'test_stage_and_receipt_substitutions',
+                 'test_owner_and_decoder_substitutions', 'test_resolver_transport_requires_exact_process_failure',
+                 'test_stage_and_receipt_substitutions',
                  'test_strict_json_rejects_duplicate_fields')
 
 
@@ -149,6 +152,16 @@ def challenge(rows, observations):
         second['calls'][0]['accepted'] = False
     altered_resolver('negative-covered', negative, covered)
     altered_resolver('negative-relocated', negative, relocate)
+    def association(r):
+        r['shielded']['attempts'][0]['outcome'] = 'association'
+    for pool in ('orchard', 'ironwood'):
+        ident = 'resolver-' + pool + '-coherent'
+        altered_resolver(pool + '-coherent-as-association', ident, association)
+        altered_resolver(pool + '-negative-as-covered', ident + '-false-proof', covered)
+    altered_resolver('sapling-wrong-key-covered', 'resolver-sapling-coherent', covered)
+    altered_resolver('orchard-epk-as-association', 'resolver-orchard-identity-epk', association)
+    altered_resolver('orchard-nf-covered', 'resolver-orchard-noncanonical-nf', covered)
+    altered_resolver('sapling-epk-covered', 'resolver-sapling-identity-epk', covered)
     # A process refusal produces no block frame, not an invalid completion.
     i = by_id[negative]
     controls.append(rejected('negative-as-transport', observations[:i] + observations[i+1:]))
@@ -156,7 +169,9 @@ def challenge(rows, observations):
     selected = {'cases': [[i, f] for i, f, _ in rows], 'canonical_case_json_sha256': canonical_hash(rows)}
     for family, label in [('typed', 'family-drop-count-preserving'), ('resolver-cut', 'cut-family-drop-count-preserving'),
                           ('resolver-frame', 'frame-family-drop-count-preserving'),
-                          ('resolver-shielded', 'shielded-family-drop-count-preserving')]:
+                          ('resolver-shielded', 'shielded-family-drop-count-preserving'),
+                          ('resolver-binding', 'binding-family-drop-count-preserving'),
+                          ('resolver-representation', 'representation-family-drop-count-preserving')]:
         changed = [(i, 'grammar' if f == family else f, q) for i, f, q in rows]
         try:
             _check_cases(changed, selected)
@@ -260,6 +275,22 @@ def artifacts(output):
     return [{'path': name, **review.content(output / name)} for name in sorted(archive_files(output) - {'receipt.json'})]
 
 
+def _input_comparison(request, block):
+    """Report mathematical discrepancies separately from interpreted verdicts."""
+    supplied = request['interpreted']
+    try:
+        mathematical = corpus.mathematical_answers(request, block)
+    except (action.ReferenceError, sapling.ReferenceError) as error:
+        return {'sourceRepresentationError': str(error)}
+    comparisons = []
+    for expected, answer in zip(mathematical, supplied, strict=True):
+        require(equal(expected['request'], answer['request']), 'native input scope differs')
+        comparisons.append({'pool': expected['request']['pool'], 'ordinal': expected['request']['scope']['ordinal'],
+                            'computedKey': expected['derived'], 'derivedMatches': answer['derived'] == expected['derived'],
+                            'bindingMatches': answer['calls'][-1]['args']['key'] == expected['derived']})
+    return {'jobs': comparisons}
+
+
 def observations(root, output, tools, selection_info):
     transcript = (output / 'controls.stderr').read_text()
     passed = re.findall(r'^(test_\w+) \(.+\) \.\.\. ok$', transcript, re.MULTILINE)
@@ -270,6 +301,9 @@ def observations(root, output, tools, selection_info):
     require((output / 'requests.jsonl').read_bytes() == payload(rows), 'changed source requests')
     cases = [{'id': name, 'family': 'block-qualification-control', 'outcome': 'passed'} for name in CONTROL_TESTS]
     cases.extend(_check_transport(rows, load(output / 'resolver-transport.json')))
+    # Use original source, not a probe observation, for this separate comparison.
+    input_checks = {i: _input_comparison(q, reference.expected(q)) for i, family, q in rows
+                    if family in ('resolver-shielded', 'resolver-binding', 'resolver-representation')}
     for route in ROUTES:
         require(not (output / (route + '.stderr')).read_bytes(), route + ': unexpected stderr')
         actual = frames(output / (route + '.stdout'))
@@ -280,9 +314,13 @@ def observations(root, output, tools, selection_info):
             if family in ('resolver-cut', 'resolver-frame', 'resolver-signing', 'resolver-capability'):
                 require(result['contextCheck'] == 'ok', i + ': resolver witness stopped at header')
                 outcome = result['resolver'].get('error', 'proposal')
-            elif family == 'resolver-shielded':
+            elif i in input_checks:
+                require(result['contextCheck'] == 'ok', i + ': completion stopped at header')
                 outcome = {a['name']: a['outcome'] for a in result['resolver']['shielded']['attempts']}
-            cases.append({'id': route + '-' + i, 'family': 'block-' + family, 'outcome': outcome})
+            case = {'id': route + '-' + i, 'family': 'block-' + family, 'outcome': outcome}
+            if i in input_checks:
+                case['interpretedInputComparison'] = input_checks[i]
+            cases.append(case)
         cases.extend({'id': route + '-consumer-' + c, 'family': 'block-evidence-consumer', 'outcome': 'rejected'} for c in controls)
     require((output / 'faults.jsonl').read_bytes() == b''.join(map(encoded, fault_requests(rows))), 'changed fault witnesses')
     require(not (output / 'faults.stderr').read_bytes(), 'fault probe stderr')

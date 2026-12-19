@@ -13,7 +13,8 @@ import v7_transparent_reference as transparent
 import v7_shielded_reference as shielded
 import v7_digest_reference as digest
 import typed_coin_reference as coins
-import v7_authorization_reference as authorization
+import orchard_action_reference as action
+import sapling_reference as sapling
 from v7_authorization_qualification import scope
 from v7_legacy_reference import EPOCH
 import zip244_reference
@@ -167,30 +168,58 @@ def _inspect(request, occurrences, interpreted):
     return None
 
 
-def _answers(request, proposal):
-    """Schedule only after successful coin analysis, in original row order."""
+def _job(request, signing, pool, messages):
+    """Project the wire request without admitting any field or point."""
+    typ = int(pool['type'])
+    def signed(record, kind, index):
+        site = next(messages, None)
+        if site is None or (site['type'], site['kind'], site['index']) != (typ, kind, index):
+            raise PreparationError('inventory')
+        return {'message': site['digest'], 'signature': record['signature'][2]}
+
+    body = {'balance': int(pool['balance']), 'anchor': pool['anchor'][2] if pool['anchor'] else None}
+    if typ == 2:
+        name, revision = 'sapling', 'Sapling'
+        spends, outputs = [], []
+        for i, (_, fields) in enumerate(pool['spends']):
+            cv, nf, rk = (field[2] for field in fields)
+            spends.append(dict(cv=cv, nf=nf, rk=rk, proof=pool['spendProofs'][i][2],
+                               auth=signed(pool['signatures'][i], 'spend', i)))
+        for i, (_, fields) in enumerate(pool['outputs']):
+            cv, cmu, epk = (field[2] for field in fields[:3])
+            outputs.append(dict(cv=cv, cmu=cmu, epk=epk, proof=pool['outputProofs'][i][2]))
+        body.update(spends=spends, outputs=outputs)
+    else:
+        name, revision = ('orchard' if typ == 3 else 'ironwood'), 'PostNu6_3'
+        actions = []
+        for i, (_, fields) in enumerate(pool['actions']):
+            cv, nf, rk, cmx, epk = (field[2] for field in fields[:5])
+            actions.append(dict(cv=cv, nf=nf, rk=rk, cmx=cmx, epk=epk,
+                                auth=signed(pool['signatures'][i], 'action', i)))
+        body.update(flags=int(pool['flags'][2], 16), actions=actions, proof=pool['proof'][2])
+    body['binding'] = signed(pool['binding'], 'binding', None)
+    return dict(pool=name, revision=revision, scope=scope(request, signing, name), bundle=body)
+
+
+def schedule(request, proposal, occurrences):
+    """Flatten the required owners in transaction and then pool order."""
     if 'error' in proposal:
         raise PreparationError(proposal['error'])
-    answers = []
-    for i, row in enumerate(proposal['rows']):
-        if row['signing'] is None:
+    jobs = []
+    for row, occurrence in zip(proposal['rows'], occurrences, strict=True):
+        signing = row['signing']
+        if signing is None:
             raise PreparationError('notV7')
-        pools = [s['type'] for s in row['signing']['signatures'] if s['kind'] == 'binding']
-        if not pools:
-            continue
-        if row['coinbase'] and (2 in pools or 3 in pools):
+        pools = [p for p in occurrence['shielded']['pools'] if p['status'] == 'projected']
+        if row['coinbase'] and (row['spent'] or any(p['type'] != '4' or p['enableSpends'] for p in pools)):
             raise PreparationError('coinbaseShielded')
-        for bundle in authorization.inventory(request, i):
-            calls = bundle.pop('calls')
-            bundle['scope'] = scope(request, row['signing'], bundle['pool'])
-            answers.append({'request': bundle, 'calls': calls, 'derived': calls[-1]['args']['key']})
-    return answers
-
-
-def interpreted_answers(q):
-    block = expected(q)
-    request = dict(q['resolver'], transactions=manifest(q, block['occurrences']))
-    return _answers(request, block['resolver'])
+        if any(len(p.get(field, ())) >= 65536 for p in pools for field in ('spends', 'outputs', 'actions')):
+            raise PreparationError('count')
+        messages = (s for s in signing['signatures'] if s['type'] in (2, 3, 4))
+        jobs.extend(_job(request, signing, pool, messages) for pool in pools)
+        if next(messages, None) is not None:
+            raise PreparationError('inventory')
+    return jobs
 
 
 def _field(obj, key):
@@ -266,7 +295,7 @@ def _decode_answers(scheduled, supplied):
     if len(_array(supplied)) != len(scheduled):
         raise EvidenceError('cardinality')
     for expected, answer in zip(scheduled, supplied, strict=True):
-        if not compare(_field(answer, 'request'), expected['request']):
+        if not compare(_field(answer, 'request'), expected):
             raise EvidenceError('echo')
         if 'rejected' in answer:
             _size(answer, 2)
@@ -279,21 +308,83 @@ def _decode_answers(scheduled, supplied):
         raise EvidenceError('expected nonempty shielded jobs')
 
 
-def _checked(expected, answer):
-    # Compare every represented input in order, never using a truth bit as
-    # a substitute for association. The echo was already checked at decode.
-    calls = answer['calls']
-    return (answer['derived'] == expected['derived'] and len(calls) == len(expected['calls'])
-            and all(compare(wanted[k], actual[k])
-                    for wanted, actual in zip(expected['calls'], calls, strict=True)
-                    for k in ('role', 'index', 'args')))
+def _word(text):
+    return int.from_bytes(bytes.fromhex(text), 'little')
 
 
-def _completion(request, proposal, supplied):
-    answers = _answers(request, proposal)
-    _decode_answers(answers, supplied)
-    scheduled = [item['request']['scope'] for item in answers]
-    checked = all(_checked(wanted, actual) for wanted, actual in zip(answers, supplied, strict=True))
+def _coordinates(encoded, x, y):
+    raw = _word(encoded)
+    if not raw:
+        return x == y == 0
+    q = action.PALLAS_Q
+    return (0 < x < q and 0 < y < q and raw == x + ((y & 1) << 255)
+            and (y*y - x*x*x - 5) % q == 0)
+
+
+def _action_row(body, item, row):
+    # The EPK is in the request, not in this revision's proof instance.
+    if len(row) != 10:
+        return False
+    anchor, cx, cy, nf, rx, ry, cmx, spends, outputs, cross = map(_word, row)
+    flags = body['flags']
+    return (anchor == _word(body['anchor']) < action.PALLAS_Q
+            and nf == _word(item['nf']) < action.PALLAS_Q
+            and cmx == _word(item['cmx']) < action.PALLAS_Q
+            and (spends, outputs, cross) == (flags & 1, (flags >> 1) & 1, int(not flags & 4))
+            and _coordinates(item['cv'], cx, cy)
+            and _word(item['rk']) != 0 and _coordinates(item['rk'], rx, ry))
+
+
+def _signature(role, index, key, signed):
+    return role, index, dict(kind='signature', key=key, **signed)
+
+
+def _sapling_calls(body):
+    """Admit source points and fields and compute the key from the original CVs."""
+    calls = []
+    for i, s in enumerate(body['spends']):
+        row = sapling.spend_inputs(bytes.fromhex(s['cv']), bytes.fromhex(s['rk']),
+                                   bytes.fromhex(body['anchor']), bytes.fromhex(s['nf']))
+        calls.append(('spendProof', i, dict(kind='proof', instances=[row], proof=s['proof'])))
+        calls.append(_signature('spendSignature', i, s['rk'], s['auth']))
+    for i, o in enumerate(body['outputs']):
+        row = sapling.output_inputs(bytes.fromhex(o['cv']), bytes.fromhex(o['cmu']), bytes.fromhex(o['epk']))
+        calls.append(('outputProof', i, dict(kind='proof', instances=[row], proof=o['proof'])))
+    def commitments(items):
+        return [sapling.point(bytes.fromhex(item['cv'])) for item in items]
+    key = sapling.binding_key(commitments(body['spends']), commitments(body['outputs']), body['balance'])
+    return calls, key
+
+
+def _checked(job, answer):
+    body, calls, key = job['bundle'], answer['calls'], answer['derived']
+    if job['pool'] == 'sapling':
+        try:
+            expected, computed = _sapling_calls(body)
+        except sapling.ReferenceError:
+            return False
+        if key != computed:
+            return False
+    else:
+        # Shape and pool-specific flag bits were checked in the wire projection.
+        # Check the proof rows, but use the *reported* key, not a Pallas fold.
+        if not calls or calls[0]['args']['kind'] != 'proof':
+            return False
+        rows, actions = calls[0]['args']['instances'], body['actions']
+        if len(rows) != len(actions) or not all(_action_row(body, a, r) for a, r in zip(actions, rows, strict=True)):
+            return False
+        expected = [('aggregateProof', None, dict(kind='proof', instances=rows, proof=body['proof']))]
+        expected.extend(_signature('actionSignature', i, a['rk'], a['auth']) for i, a in enumerate(actions))
+    expected.append(_signature('binding', None, key, body['binding']))
+    return len(calls) == len(expected) and all(
+        (call['role'], call['index'], call['args']) == wanted
+        for call, wanted in zip(calls, expected, strict=True))
+
+
+def _completion(jobs, supplied):
+    _decode_answers(jobs, supplied)
+    scheduled = [job['scope'] for job in jobs]
+    checked = all(_checked(job, answer) for job, answer in zip(jobs, supplied, strict=True))
     accepted = all(call['accepted'] for answer in supplied for call in answer['calls'])
     variants = [('original', scheduled)]
     if len(scheduled) > 1:
@@ -457,7 +548,8 @@ def _evaluate(q):
                 resolver = (coins.expected(resolver_request) if context['epoch'] == EPOCH else
                             {'id':q['id'], 'parent':parent, 'error':'epoch'})
                 if 'interpreted' in q:
-                    resolver['shielded'] = _completion(resolver_request, resolver, q['interpreted'])
+                    jobs = schedule(resolver_request, resolver, occurrences)
+                    resolver['shielded'] = _completion(jobs, q['interpreted'])
     return {'id':q['id'], 'job':q['job'], 'status':'ok', 'span':[start,at],
             'headerSpan':[start,header_stop], 'countSpan':[count_start,count_stop], 'header':header,
             'count':count, 'occurrences':occurrences, 'transactionRoot':old._display(txroot),

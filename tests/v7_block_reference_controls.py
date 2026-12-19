@@ -162,7 +162,12 @@ class BlockReferenceControls(unittest.TestCase):
         failures = {'shielded-prepare-missing': 'missing', 'shielded-prepare-not-v7': 'notV7',
                     'shielded-prepare-epoch': 'epoch', 'shielded-decode-foreign-echo': 'echo',
                     'shielded-decode-nonboolean': 'Bool expected', 'shielded-decode-short-message': 'message',
-                    'shielded-decode-cardinality': 'cardinality'}
+                    'shielded-decode-cardinality': 'cardinality',
+                    'shielded-decode-orchard-identity-epk-rejected': 'representation',
+                    'shielded-decode-orchard-identity-epk-empty': 'cardinality',
+                    'shielded-decode-orchard-noncanonical-nf-empty': 'cardinality',
+                    'shielded-decode-sapling-identity-epk-rejected': 'representation',
+                    'shielded-decode-sapling-identity-epk-empty': 'cardinality'}
         for ident, family, q in corpus.transport_cases(self.rows):
             if family == 'resolver-transport':
                 continue
@@ -175,6 +180,87 @@ class BlockReferenceControls(unittest.TestCase):
                 with self.assertRaisesRegex(error, message):
                     ref.expected(dict(q, interpreted=None))
         self.assertFalse(failures)
+
+    def test_binding_key_checks_follow_the_owner(self):
+        for pool, positive in [('orchard', 'resolver-shielded-finish'), ('ironwood', 'resolver-ironwood-positive'),
+                               ('sapling', 'resolver-sapling-positive')]:
+            original = self.requests[positive]
+            first = original['interpreted'][0]
+            self.assertEqual(first['request']['pool'], pool)
+            self.assertEqual(self.result(positive)['resolver']['shielded']['attempts'][0]['outcome'], 'covered')
+            key = bytearray.fromhex(first['derived'])
+            key[-1] ^= 0x80
+            if pool == 'sapling':
+                variants = {'coherent': 'association'}
+                self.assertNotEqual(ref.sapling.point(key), ref.sapling.IDENTITY)
+            else:
+                variants = {'derived-only': 'association', 'binding-only': 'association',
+                            'coherent': 'covered', 'coherent-false-proof': 'invalid'}
+                self.assertIsNotNone(ref.action._point(key, 'binding'))
+            for label, outcome in variants.items():
+                ident = f'resolver-{pool}-{label}'
+                q = self.requests[ident]
+                self.assertEqual((q['sourceHex'], q['job']), (original['sourceHex'], original['job']))
+                expected = deepcopy(original['interpreted'])
+                if label != 'binding-only':
+                    expected[0]['derived'] = key.hex()
+                if label != 'derived-only':
+                    expected[0]['calls'][-1]['args']['key'] = key.hex()
+                if label == 'coherent-false-proof':
+                    expected[0]['calls'][0]['accepted'] = False
+                self.assertEqual(q['interpreted'], expected)
+                block = ref.expected(q)
+                self.assertEqual(block['contextCheck'], 'ok')
+                attempts = block['resolver']['shielded']['attempts']
+                self.assertEqual(attempts[0]['outcome'], outcome, ident)
+                self.assertTrue(all(a['outcome'] == 'association' for a in attempts[1:]))
+
+    def test_raw_effects_are_checked_only_after_decode(self):
+        cases = [('orchard-identity-epk', 'actions', 4, 'covered'),
+                 ('orchard-noncanonical-nf', 'actions', 1, 'association'),
+                 ('sapling-identity-epk', 'outputs', 2, 'association')]
+        for label, owner, index, outcome in cases:
+            positive = 'resolver-sapling-positive' if owner == 'outputs' else 'resolver-shielded-single'
+            old = self.result(positive)
+            q = self.requests['resolver-' + label]
+            result = ref.expected(q)
+            self.assertEqual((result['status'], result['contextCheck']), ('ok', 'ok'))
+            self.assertEqual(result['resolver']['shielded']['attempts'][0]['outcome'], outcome)
+            self.assertEqual(result['resolver']['parent'], old['resolver']['parent'])
+            before, after = (bytes.fromhex(self.requests[name]['sourceHex']) for name in (positive, q['id']))
+            p = next(p for p in old['occurrences'][1]['shielded']['pools'] if p['status'] == 'projected')
+            a, b = map(int, p[owner][0][1][index][:2])
+            self.assertEqual((before[:36], before[100:a], before[b:]), (after[:36], after[100:a], after[b:]))
+            self.assertNotEqual(old['transactionRoot'], result['transactionRoot'])
+            answer, = q['interpreted']
+            body = answer['request']['bundle']
+            self.assertEqual(answer['request']['scope']['txid'], result['resolver']['rows'][1]['signing']['txid'])
+            if index == 1:
+                self.assertEqual(body['actions'][0]['nf'], ref.action.PALLAS_Q.to_bytes(32, 'little').hex())
+                self.assertEqual(answer['calls'][0]['args']['instances'][0][3], body['actions'][0]['nf'])
+            elif owner == 'actions':
+                self.assertEqual(body[owner][0]['epk'], '00' * 32)
+                self.assertEqual(answer['calls'][0], self.requests[positive]['interpreted'][0]['calls'][0])
+            else:
+                self.assertEqual(body[owner][0]['epk'], ref.sapling.encode(ref.sapling.IDENTITY))
+                self.assertEqual(answer['calls'][2]['args']['instances'][0][2:4], ['00' * 32, '01' + '00' * 31])
+            with self.assertRaisesRegex(ref.EvidenceError, '^echo$'):
+                ref.expected(dict(q, interpreted=self.requests[positive]['interpreted']))
+            malformed = deepcopy(q)
+            malformed['interpreted'][0]['calls'][-1]['accepted'] = 1
+            with self.assertRaisesRegex(ref.EvidenceError, '^Bool expected$'):
+                ref.expected(malformed)
+
+    def test_owner_rows_and_calls_are_not_trusted(self):
+        for ident in ('resolver-shielded-single', 'resolver-ironwood-positive', 'resolver-sapling-positive'):
+            for column in range(10 if 'sapling' not in ident else 7):
+                q = deepcopy(self.requests[ident])
+                row = q['interpreted'][0]['calls'][0]['args']['instances'][0]
+                row[column] = (int(row[column], 16) ^ 1).to_bytes(32, 'big').hex()
+                self.assertEqual(ref.expected(q)['resolver']['shielded']['attempts'][0]['outcome'], 'association')
+            q = deepcopy(self.requests[ident])
+            q['interpreted'][0]['calls'][0]['args']['proof'] = '00'
+            self.assertEqual(ref.expected(q)['resolver']['shielded']['attempts'][0]['outcome'], 'association')
 
     def test_negative_receipts_retain_their_positions(self):
         positive = self.requests['resolver-shielded-finish']

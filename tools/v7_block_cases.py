@@ -3,12 +3,83 @@ from copy import deepcopy
 
 import mixed_block_cases as old
 import orchard_action_reference as action
+import sapling_reference as sapling
+import v7_authorization_reference as native_inputs
+from v7_authorization_qualification import scope
 import v7_reference as wire
 import v7_transparent_cases as tr
 import v7_shielded_cases as sh
 import typed_coin_cases as coin_cases
 import v7_legacy_cases as authorization
 import v7_block_reference as ref
+
+
+def mathematical_answers(q, block):
+    """Fixture and truth comparison only; never used to predict completion."""
+    request = dict(q['resolver'], transactions=ref.manifest(q, block['occurrences']))
+    answers = []
+    for i, row in enumerate(block['resolver']['rows']):
+        if not any(s['kind'] == 'binding' for s in row['signing']['signatures']):
+            continue
+        for bundle in native_inputs.inventory(request, i):
+            calls = bundle.pop('calls')
+            bundle['scope'] = scope(request, row['signing'], bundle['pool'])
+            answers.append(dict(request=bundle, calls=calls, derived=calls[-1]['args']['key']))
+    return answers
+
+
+def _set_roots(q):
+    roots = ref.expected({k: v for k, v in q.items() if k not in ('resolver', 'interpreted')})
+    raw = bytearray.fromhex(q['sourceHex'])
+    start = q['start']
+    raw[start+36:start+68] = bytes.fromhex(roots['transactionRoot'])[::-1]
+    raw[start+68:start+100] = bytes.fromhex(roots['combinedCommitment'])[::-1]
+    q['sourceHex'] = raw.hex()
+
+
+def _key_cases(rows, pool, positive):
+    key = bytearray.fromhex(positive['interpreted'][0]['derived'])
+    key[-1] ^= 0x80
+    if pool == 'sapling':
+        sapling.point(key, non_small=True)
+        variants = ('coherent',)
+    else:
+        action._point(key, 'binding')
+        variants = ('derived-only', 'binding-only', 'coherent', 'coherent-false-proof')
+    for label in variants:
+        q = _variant(rows, positive['id'], f'resolver-{pool}-{label}', 'resolver-binding')
+        answer = q['interpreted'][0]
+        if label != 'binding-only':
+            answer['derived'] = key.hex()
+        if label != 'derived-only':
+            answer['calls'][-1]['args']['key'] = key.hex()
+        if label == 'coherent-false-proof':
+            answer['calls'][0]['accepted'] = False
+
+
+def _raw_case(rows, positive, label, owner, field, replacement):
+    """Change one effect word, then rebind the header, echo and signing calls."""
+    q = _variant(rows, positive['id'], 'resolver-' + label, 'resolver-representation')
+    answer, = q.pop('interpreted')
+    old = ref.expected(positive)
+    pool = next(p for p in old['occurrences'][1]['shielded']['pools'] if p['status'] == 'projected')
+    start, stop, _ = pool[owner][0][1][field]
+    raw = bytearray.fromhex(q['sourceHex'])
+    raw[int(start):int(stop)] = replacement
+    q['sourceHex'] = raw.hex()
+    _set_roots(q)
+    block = ref.expected(q)
+    request = dict(q['resolver'], transactions=ref.manifest(q, block['occurrences']))
+    job, = ref.schedule(request, block['resolver'], block['occurrences'])
+    answer['request'] = job
+    body = job['bundle']
+    local = body['actions'] if owner == 'actions' else body['spends']
+    for call in answer['calls']:
+        if call['args']['kind'] == 'signature':
+            site = body['binding'] if call['role'] == 'binding' else local[call['index']]['auth']
+            call['args'].update(site)
+    q['interpreted'] = [answer]
+    return answer['calls']
 
 
 def cases():
@@ -91,10 +162,7 @@ def cases():
         raw[4:36] = bytes.fromhex(cut['parentId'])
         q = add(ident, 'resolver-'+family, bytes(raw), context=ctx, budget=budget)
         resolver.update(id=ident, job=str(q['job']), budget=str(q['budget']))
-        roots = ref.expected(q)
-        raw[36:68] = bytes.fromhex(roots['transactionRoot'])[::-1]
-        raw[68:100] = bytes.fromhex(roots['combinedCommitment'])[::-1]
-        q['sourceHex'] = bytes(raw).hex()
+        _set_roots(q)
         q['resolver'] = resolver
         return q
     # Authorization.submit fixes its own epoch. Build each dependency *after*
@@ -183,13 +251,18 @@ def cases():
     effect, auth = sh.orchard(1)
     effect = effect[:1] + point + bytes(32) + point + bytes(32) + point + effect[161:]
     auth = bytes(32) + auth[32:]
-    def shielded_tx(expiry):
+    def shielded_tx(typ, effect, auth, expiry):
         return wire.encode({'header':sh.HEADER[:2] + [base['epoch'], str(expiry)], 'deltas':[],
-                            'effects':[['3','0',effect.hex()]], 'auths':[['3','0',auth.hex()]]})
-    first, second = shielded_tx(501), shielded_tx(502)
-    for name, txs in [('single', [cb, first]), ('finish', [cb, first, second])]:
-        finished = resolve('resolver-shielded-' + name, 'shielded', base, txs)
-        finished['interpreted'] = ref.interpreted_answers(finished)
+                            'effects':[[typ,'0',effect.hex()]], 'auths':[[typ,'0',auth.hex()]]})
+
+    def positive_jobs(ident, txs, family='binding'):
+        q = resolve('resolver-' + ident, family, base, [cb, *txs])
+        q['interpreted'] = mathematical_answers(q, ref.expected(q))
+        return q
+
+    first, second = (shielded_tx('3', effect, auth, expiry) for expiry in (501, 502))
+    single = positive_jobs('shielded-single', [first], 'shielded')
+    finished = positive_jobs('shielded-finish', [first, second], 'shielded')
 
     for version in (5, 6):
         frame = bytes.fromhex(spend(version, coin, b'\x51' * 400)['bytes'])
@@ -213,6 +286,33 @@ def cases():
     q = _variant(rows, 'resolver-shielded-finish', 'resolver-shielded-wrong-message', 'resolver-shielded')
     args = q['interpreted'][0]['calls'][-1]['args']
     args['message'] = bytes([int(args['message'][:2], 16) ^ 1]).hex() + args['message'][2:]
+
+    _key_cases(rows, 'orchard', finished)
+    ironwood = positive_jobs('ironwood-positive', [
+        shielded_tx('4', effect[:-1] + b'\x07', auth, expiry) for expiry in (501, 502)])
+    _key_cases(rows, 'ironwood', ironwood)
+
+    # A spend and an output with different CVs give a nonidentity binding
+    # key at zero balance. Both directions are present without a coin input.
+    sap_effect, sap_auth = sh.sapling(1, 1)
+    generator = bytes.fromhex(sapling.encode(sapling.VALUE_BASE))
+    double = bytes.fromhex(sapling.encode(sapling.scale(sapling.VALUE_BASE, 2)))
+    sap_effect = (wire.compact(1) + generator + bytes(32) + generator +
+                  wire.compact(1) + double + bytes(32) + generator + sap_effect[-660:])
+    sap_auth = bytes(32) + sap_auth[32:]
+    sap = positive_jobs('sapling-positive', [shielded_tx('2', sap_effect, sap_auth, 501)])
+    _key_cases(rows, 'sapling', sap)
+
+    _raw_case(rows, single, 'orchard-identity-epk', 'actions', 4, bytes(32))
+    # Match the raw field even in the hint. Only field range or point
+    # admission, not a stale public-input row, should distinguish these.
+    nf = action.PALLAS_Q.to_bytes(32, 'little')
+    calls = _raw_case(rows, single, 'orchard-noncanonical-nf', 'actions', 1, nf)
+    calls[0]['args']['instances'][0][3] = nf.hex()
+    identity = bytes.fromhex(sapling.encode(sapling.IDENTITY))
+    calls = _raw_case(rows, sap, 'sapling-identity-epk', 'outputs', 2, identity)
+    output = next(c for c in calls if c['role'] == 'outputProof')
+    output['args']['instances'][0][2:4] = list(map(sapling.le32, sapling.IDENTITY))
     return rows
 
 
@@ -248,4 +348,12 @@ def transport_cases(rows):
     evidence('foreign-echo')[1]['request']['scope']['ordinal'] = '1'
     evidence('nonboolean')[0]['calls'][0]['accepted'] = 0
     evidence('short-message')[0]['calls'][-1]['args']['message'] = '00'
+    for label in ('orchard-identity-epk', 'orchard-noncanonical-nf', 'sapling-identity-epk'):
+        original = 'resolver-' + label
+        q = _variant(selected, original, 'shielded-decode-' + label + '-empty', 'shielded-decoding')
+        q['interpreted'] = []
+        if label.endswith('-epk'):
+            q = _variant(selected, original, 'shielded-decode-' + label + '-rejected', 'shielded-decoding')
+            answer, = q['interpreted']
+            q['interpreted'] = [dict(request=answer['request'], rejected='identity epk')]
     return selected[len(rows):]

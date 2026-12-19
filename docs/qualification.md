@@ -1162,15 +1162,35 @@ After header success and request decoding the probe distinguishes:
 2. **Authorization and preparation.** Only after inspection check the draft
    epoch, resolve coins, sign and account. A signing `budget` refusal is not
    a frame error. With `interpreted`, `prepare` propagates these failures
-   and requires V7 signing rows (`notV7`) before reading evidence.
-3. **Evidence decoding.** Require the scheduled number of answers, exact
-   ordered request echoes, typed keys, calls and Boolean observations.
-   Preparation and decoding failures stop the process with a diagnostic
-   and no response. Each is qualified in isolation.
+   and requires V7 signing rows (`notV7`) before reading evidence. The
+   schedule binds the original fields, spans, roles and signing messages
+   in transaction and pool order. It does not decode points or fold keys.
+3. **Evidence decoding.** Check cardinality first, then each exact request
+   echo and its reply in order. A worker `rejected` reply with a reason
+   stops here with `representation`. Decode all keys, calls and Boolean
+   observations before checking represented inputs. Preparation and
+   decoding failures stop the process with a diagnostic and no response.
+   Each is qualified in isolation.
 4. **Completion.** `finish` first checks the schedule and represented call
    inputs (`association` on mismatch), then the supplied truth bits
    (`invalid` if any is false, otherwise `covered`). The report retains
    the actual decoded answers, including the position of each false bit.
+
+For Orchard and Ironwood, `checkAction` checks the original public inputs,
+point coordinates, flags, proof and ordered signatures. The binding call
+must use the separately returned `derived` key. A coherent substitution
+of both keys can therefore be `covered` (or `invalid` with a false receipt)
+even though the key differs from the native commitment fold. An Action
+ephemeral key is echoed but is not a proof column: an identity EPK fails
+the separate source-representation premise, not this association check.
+A noncanonical nullifier fails the check itself. In contrast, `checkSapling`
+admits the original spend and output points, including output EPKs, and
+recomputes the binding key. A coherent wrong key still fails association.
+
+The qualification records these interpreted outcomes separately from
+comparison with the mathematical input reference. Neither an exact echo
+nor `covered` establishes `ActionRepresentation`, receipt meaning or
+verifier meaning. The genuine authorization gate retains those obligations.
 
 The optional `interpreted` array carries complete ordered shielded job
 echoes, derived keys and calls for the selected V7 examples. The Orchard
@@ -1220,10 +1240,12 @@ python3 -B tools/v7_block_review.py verify --vendor "$ZEBRA" \
   --descriptor-sha256 "$DESCRIPTOR_SHA256"
 ```
 
-Deliver `block.tar.gz` **and** the separate `block.json`. Save the export
-command's JSON stdout as `trusted-export.json` outside the archive and
-communicate its `descriptorSha256`, source revision and selected contract
-through a trusted channel. Obtain `$DESCRIPTOR_SHA256` from that channel,
+Deliver `block.tar.gz`, the separate `block.json` **and** the export
+command's JSON stdout (`trusted-export.json`) together. Keep the two JSON
+files outside the tarball. For repeat deliveries, prefix all three filenames
+with the same revision and pass the renamed files to `verify`. Communicate
+`descriptorSha256`, source revision and selected contract through a trusted
+channel. Obtain `$DESCRIPTOR_SHA256` from that channel,
 not by hashing a received descriptor. Use a matching
 trusted reader checkout and the complete external Zebra tree pinned in
 `requirements/vendor-zebra.json` (revision `534549fe6b4c851b4785515fd03380cbea9e1a23`,
@@ -1233,6 +1255,14 @@ source, compiler and executable identities, retained module companions,
 mutation observations and receipt without running delivered binaries.
 Pinned Zebra comparisons cover only its supported old-format overlap.
 Nothing here lifts `unsupportedNu8`.
+
+The full reader materializes the complete elaborated environment (about
+500 MiB of JSON before parsing) alongside the contract and indexes. A
+4 GiB memory limit exhausted memory during review. Allow at least 8 GiB
+of available memory for one reader and more for concurrent runs; this is
+a provisioning recommendation, not a measured minimum. An out-of-memory
+exit is an incomplete verification. Checking only the principal claims
+and module headers cannot issue a full receipt.
 
 ### Experimental V7 legacy authorization
 
