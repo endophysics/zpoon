@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import mixed_block_cases as old
+import orchard_action_reference as action
 import v7_reference as wire
 import v7_transparent_cases as tr
 import v7_shielded_cases as sh
@@ -95,6 +96,7 @@ def cases():
         raw[68:100] = bytes.fromhex(roots['combinedCommitment'])[::-1]
         q['sourceHex'] = bytes(raw).hex()
         q['resolver'] = resolver
+        return q
     # Authorization.submit fixes its own epoch. Build each dependency *after*
     # selecting that epoch: rewriting it later would invalidate the outpoints.
     base = authorization._base()
@@ -155,4 +157,56 @@ def cases():
     add('context-zero-epoch', 'context', bytes(raw), context=branch)
     mode = deepcopy(ctx); mode['mode'] = 'other'
     add('context-other-mode', 'context', bytes(raw), context=mode)
+
+    positive = next(q for ident, _, q in rows if ident == 'resolver-single-positive')
+    for ident, coherent in [('resolver-cut-height', False), ('resolver-cut-successor', True)]:
+        q = deepcopy(positive)
+        q['id'], q['job'] = ident, len(rows) + 1
+        q['resolver']['id'], q['resolver']['job'] = ident, str(q['job'])
+        cut = q['context']['cut']
+        cut['height'] = str(int(cut['height']) + 1)
+        if coherent:
+            cut['parent'] = str(int(cut['parent']) + 1)
+        rows.append((ident, 'resolver-cut', q))
+
+    add('infeasible-count-low-budget', 'resource', old._header()+wire.compact(262145), countBudget=1)
+    add('zero-count-exact-suffix', 'bounds', block()+b'\x99')
+    add('zero-count-prefix-suffix', 'bounds', block()+b'\x99', prefix=True, framingOnly=True)
+    add('prefix-computed-malformed', 'bounds', b'', prefix=True)
+    add('unsupported-then-truncated', 'malformed', block(opaque, v7a)[:-1])
+    add('unsupported-then-bad-payload', 'malformed', block(opaque, bad_cb))
+
+    # Identical payloads at distinct positions. Different expiry heights avoid
+    # the resolver's duplicate-TxID refusal. The proofs and signatures are
+    # structural bytes, not native verification vectors.
+    point = bytes.fromhex(action._point_hex(action.VALUE_BASE))
+    effect, auth = sh.orchard(1)
+    effect = effect[:1] + point + bytes(32) + point + bytes(32) + point + effect[161:]
+    auth = bytes(32) + auth[32:]
+    def shielded_tx(expiry):
+        return wire.encode({'header':sh.HEADER[:2] + [base['epoch'], str(expiry)], 'deltas':[],
+                            'effects':[['3','0',effect.hex()]], 'auths':[['3','0',auth.hex()]]})
+    first, second = shielded_tx(501), shielded_tx(502)
+    for name, txs in [('single', [cb, first]), ('finish', [cb, first, second])]:
+        finished = resolve('resolver-shielded-' + name, 'shielded', base, txs)
+        finished['interpreted'] = ref.interpreted_answers(finished)
+    return rows
+
+
+def transport_cases(rows):
+    """Resolver transport failures are not block observations."""
+    positive = next(q for ident, _, q in rows if ident == 'resolver-single-positive')
+    rows = []
+    for field in ('transactions', 'id', 'job', 'epoch', 'budget'):
+        ident = 'resolver-transport-' + ('inventory' if field == 'transactions' else field)
+        q = deepcopy(positive)
+        q['id'] = ident
+        q['resolver']['id'] = ident
+        if field == 'transactions':
+            q['resolver'][field] = []
+        elif field == 'id':
+            q['resolver'][field] = ident + '-foreign'
+        else:
+            q['resolver'][field] = str(int(q['resolver'][field]) + 1)
+        rows.append((ident, 'resolver-transport', q))
     return rows

@@ -6,6 +6,9 @@
   and compare header claims against a supplied retained parent.
 - Derive the V5–V7 resolver manifest from the block. The stable decoder and
   full NU8 refusal are unchanged.
+- Bind finished V7 shielded answers to original block positions. The block
+  qualification distinguishes resolver transport, parent-cut mismatches
+  and exact framing failures from computation refusals.
 
 ## Integrity contract storage
 

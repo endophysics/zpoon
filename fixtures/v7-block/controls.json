@@ -223,9 +223,69 @@
     [
       "context-other-mode",
       "context"
+    ],
+    [
+      "resolver-cut-height",
+      "resolver-cut"
+    ],
+    [
+      "resolver-cut-successor",
+      "resolver-cut"
+    ],
+    [
+      "infeasible-count-low-budget",
+      "resource"
+    ],
+    [
+      "zero-count-exact-suffix",
+      "bounds"
+    ],
+    [
+      "zero-count-prefix-suffix",
+      "bounds"
+    ],
+    [
+      "prefix-computed-malformed",
+      "bounds"
+    ],
+    [
+      "unsupported-then-truncated",
+      "malformed"
+    ],
+    [
+      "unsupported-then-bad-payload",
+      "malformed"
+    ],
+    [
+      "resolver-shielded-single",
+      "resolver-shielded"
+    ],
+    [
+      "resolver-shielded-finish",
+      "resolver-shielded"
+    ],
+    [
+      "resolver-transport-inventory",
+      "resolver-transport"
+    ],
+    [
+      "resolver-transport-id",
+      "resolver-transport"
+    ],
+    [
+      "resolver-transport-job",
+      "resolver-transport"
+    ],
+    [
+      "resolver-transport-epoch",
+      "resolver-transport"
+    ],
+    [
+      "resolver-transport-budget",
+      "resolver-transport"
     ]
   ],
-  "canonical_case_json_sha256": "966b4d9960be4f5df2dc1cfba928ea01691a491249ee94dabb93e8ce8bd23c54",
+  "canonical_case_json_sha256": "f4a4ae8e4c664110b196f3e814164ac753040eaba05f3dd9c28a9cc624bd9898",
   "audited": [
     "Zcash.Experimental.NU8.Block.Wire.decodeExactWithBudget_iff",
     "Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.coverage",
@@ -247,6 +307,7 @@
     "Zcash.Experimental.NU8.Block.Resolver.resolved_legacy",
     "Zcash.Experimental.NU8.Block.Resolver.retained",
     "Zcash.Experimental.NU8.Block.checked_resolution",
+    "Zcash.Experimental.NU8.Block.finished_shielded",
     "Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.encode_original",
     "Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.transactions_ordered",
     "Zcash.Experimental.NU8.Block.Wire.decodePrefixWithBudget_iff",
@@ -285,6 +346,20 @@
       "Zcash.Experimental.NU8.Block.Resolver.original_count",
       "Zcash.Experimental.NU8.Block.Resolver.request_sound"
     ],
+    "Zcash.Experimental.NU8.Block.finished_shielded": [
+      "Zcash.Experimental.NU8.Block.decode_source",
+      "Zcash.Experimental.NU8.Block.check_sound",
+      "Zcash.Experimental.NU8.Block.Resolver.request",
+      "Zcash.Experimental.NU8.Block.Resolver.request_sound",
+      "Zcash.Experimental.NU8.Block.Resolver.original_index",
+      "Zcash.Experimental.NU8.Authorization.Shielded.prepare",
+      "Zcash.Experimental.NU8.Authorization.Shielded.prepare_modern",
+      "Zcash.Experimental.NU8.Authorization.Shielded.finish",
+      "Zcash.Experimental.NU8.Authorization.Shielded.finish_iff",
+      "Zcash.Experimental.NU8.Authorization.Shielded.Covered.atJob",
+      "Zcash.Experimental.NU8.Authorization.Shielded.Planned.sapling",
+      "Zcash.Experimental.NU8.Authorization.Shielded.Planned.actions"
+    ],
     "Zcash.Runtime.WireV7.BlockProbe.run": [
       "Zcash.Experimental.NU8.Block.decodeExact",
       "Zcash.Experimental.NU8.Block.Wire.decodePrefixWithBudget",
@@ -297,6 +372,9 @@
       "Zcash.Experimental.NU8.Block.compareHeader",
       "Zcash.Experimental.NU8.Block.Resolver.manifest",
       "Zcash.Experimental.NU8.Block.Resolver.submit",
+      "Zcash.Experimental.NU8.Block.Resolver.request",
+      "Zcash.Experimental.NU8.Authorization.Shielded.prepare",
+      "Zcash.Experimental.NU8.Authorization.Shielded.finish",
       "Zcash.Transaction.Digest.V7.decode",
       "Zcash.Transaction.Digest.V7.runPlan",
       "Zcash.Validation.Historical.MixedBlockProjection.planTransaction",

@@ -24,7 +24,7 @@ class BlockReferenceControls(unittest.TestCase):
         families = {family for _, family, _ in self.rows}
         self.assertTrue({'grammar','mixture','multiple-v7','tree-duplicate','tree-padding',
                          'empty','bounds','malformed','selector','opaque','resource',
-                         'auth-only','typed','context','resolver-dependencies'} <= families)
+                         'auth-only','typed','context','resolver-dependencies','resolver-cut'} <= families)
         for ident in ('all-grammars','three-distinct-v7','pq-and-shielded',
                       'opaque-framed','prefix-suffix','resolver-two-level-chain'):
             self.assertEqual(self.result(ident)['status'], 'ok', ident)
@@ -89,6 +89,81 @@ class BlockReferenceControls(unittest.TestCase):
         self.assertEqual([row['version'] for row in mixed], ['7', '5', '7', '6'])
         for creator, consumer in zip(mixed[1:3], mixed[2:], strict=True):
             self.assertEqual(consumer['spent'], creator['created'])
+
+    def test_resolver_cut_binding_and_transport(self):
+        positive = self.requests['resolver-single-positive']
+        self.assertIn('rows', self.result('resolver-single-positive')['resolver'])
+        for ident in ('resolver-cut-height', 'resolver-cut-successor'):
+            q = self.requests[ident]
+            result = ref.expected(q)
+            self.assertEqual(result['contextCheck'], 'ok')
+            self.assertEqual(result['resolver']['error'],
+                             'Zcash.Experimental.NU8.Block.Resolver.Error.context')
+            self.assertEqual(result['resolver']['parent'],
+                             {k:q['resolver'][k] for k in ('context','balances','reserve','entries')})
+        for field in ('profile', 'revision', 'activation', 'maxSubsidy'):
+            q = deepcopy(positive)
+            cut = q['context']['cut']
+            cut[field] = (cut[field] + '-different' if field in ('profile', 'revision')
+                          else str(int(cut[field]) + 1))
+            self.assertEqual(ref.expected(q)['resolver']['error'],
+                             'Zcash.Experimental.NU8.Block.Resolver.Error.context')
+        cases = corpus.transport_cases(self.rows)
+        self.assertEqual({i for i, _, _ in cases}, {'resolver-transport-' + suffix
+                         for suffix in ('inventory', 'id', 'job', 'epoch', 'budget')})
+        for ident, family, q in cases:
+            self.assertEqual(family, 'resolver-transport')
+            message = ('transactions must be derived from the block' if ident.endswith('inventory')
+                       else 'foreign resolver request')
+            with self.assertRaisesRegex(ref.TransportError, '^' + message + '$'):
+                ref.expected(q)
+            self.assertEqual(ref.sha_rows(q), ref.sha_rows(positive))
+        q = deepcopy(cases[0][2])
+        q['context']['history'] = '00'*32
+        self.assertEqual(ref.expected(q)['resolver'], {'error':'header'})
+
+    def test_finished_jobs_use_original_cursors_and_signing_rows(self):
+        block = self.result('resolver-shielded-finish')
+        self.assertEqual(block['contextCheck'], 'ok')
+        proposal = block['resolver']
+        completion = proposal['shielded']
+        self.assertEqual([(a['name'], a['outcome']) for a in completion['attempts']],
+                         [('original', 'covered')] + [(name, 'association') for name in
+                          ('missing', 'foreign-job', 'wrong-ordinal', 'duplicate', 'reordered')])
+        first, second = completion['interpreted']
+        self.assertEqual(first['request']['bundle']['proof'], second['request']['bundle']['proof'])
+        self.assertNotEqual(first['request']['scope']['txid'], second['request']['scope']['txid'])
+        for i, answer in enumerate((first, second), 1):
+            scope = answer['request']['scope']
+            self.assertEqual(scope['ordinal'], str(i))
+            self.assertEqual(scope['source'], list(map(str, block['occurrences'][i]['span'])))
+            self.assertEqual(scope['txid'], proposal['rows'][i]['signing']['txid'])
+            self.assertEqual([call['role'] for call in answer['calls']],
+                             ['aggregateProof', 'actionSignature', 'binding'])
+        q = deepcopy(self.requests['resolver-shielded-finish'])
+        q['interpreted'].reverse()
+        with self.assertRaisesRegex(ref.TransportError, 'wrong interpreted shielded evidence'):
+            ref.expected(q)
+
+    def test_framing_precedence(self):
+        expected = {
+            'count-budget': ('wire', 'countBudget'),
+            'infeasible-count': ('wire', 'block'),
+            'infeasible-count-low-budget': ('wire', 'block'),
+            'zero-count-computed': ('plan', 'empty'),
+            'zero-count-exact-suffix': ('wire', 'block'),
+            'prefix-computed-malformed': ('request', 'prefix'),
+            'unsupported-then-truncated': ('wire', 'transaction'),
+            'unsupported-then-bad-payload': ('v7', 'unsupported'),
+        }
+        for ident, (kind, code) in expected.items():
+            error = self.result(ident)['error']
+            self.assertEqual((error['kind'], error['code']), (kind, code), ident)
+        empty = self.result('zero-count-framing')
+        prefix = self.result('zero-count-prefix-suffix')
+        self.assertEqual((empty['status'], empty['count']), ('ok', 0))
+        self.assertEqual((prefix['status'], prefix['count']), ('ok', 0))
+        self.assertEqual(prefix['span'][1] + 1, self.requests['zero-count-prefix-suffix']['limit'])
 
     def test_sha_interpretation_is_exact(self):
         q = self.requests['all-grammars']

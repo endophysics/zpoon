@@ -20,6 +20,7 @@ from v7_digest_json import equal, load, loads
 PROBE = 'Zcash/Runtime/WireV7/BlockProbe.lean'
 EXEC = 'Zcash/Experimental/NU8/Block/Exec.lean'
 RESOLVER = 'Zcash/Experimental/NU8/Block/Resolver.lean'
+COVERAGE = 'Zcash/Experimental/NU8/Authorization/Shielded/Coverage.lean'
 AUTH = 'Zcash/Commitments/AuthorizationMerkle/Exec.lean'
 HISTORY = 'Zcash/Commitments/HistoryAuthorization/Exec.lean'
 HISTORY_SPEC = 'Zcash/Commitments/HistoryAuthorization/Spec.lean'
@@ -60,6 +61,19 @@ FAULTS = {
         'def manifest (b : Result) : List Coins.Occurrence := b.rows.map occurrence',
         'def manifest (b : Result) : List Coins.Occurrence :=\n  if b.rows.length > 1 then (b.rows.map occurrence).dropLast else b.rows.map occurrence',
         'resolver-two-level-chain', 'resolver-single-positive'),
+    'omit-cut-equality': (RESOLVER,
+        ' ∨ parent.economics.cut ≠ ctx.cut ∨', ' ∨',
+        'resolver-cut-successor', 'resolver-single-positive'),
+    'substitute-occurrence': (RESOLVER,
+        'def manifest (b : Result) : List Coins.Occurrence := b.rows.map occurrence',
+        'def manifest (b : Result) : List Coins.Occurrence :=\n'
+        '  match b.rows.map occurrence with\n'
+        '  | cb :: a :: b :: rest => cb :: a :: {b with source := a.source} :: rest\n'
+        '  | rows => rows',
+        'resolver-two-level-chain', 'resolver-pq-parent-spend'),
+    'shielded-prefix-coverage': (COVERAGE,
+        'plan.rows.flatten', '(plan.rows.flatten.take answers.length)',
+        'resolver-shielded-finish', 'resolver-shielded-single'),
 }
 
 
@@ -91,7 +105,16 @@ def _replace(text, before, after):
 
 def _changes(root, name):
     path, before, after, _, _ = FAULTS[name]
-    return {path: _replace((root / 'lean' / path).read_text(), before, after)}
+    source = (root / 'lean' / path).read_text()
+    if name == 'shielded-prefix-coverage':
+        # Weaken finish and Covered together, including the scope of atJob.
+        # The equivalence still has to compile. Neither the block caller nor
+        # its independent, full-inventory expectation changes.
+        for anchor in ('if answers.map Answer.job = ', 'order : answers.map Answer.job = ',
+                       '↔ (answers.map Answer.job = ', '(hit : '):
+            source = _replace(source, anchor + before, anchor + after)
+        return {path: source}
+    return {path: _replace(source, before, after)}
 
 
 def _requests():
@@ -162,17 +185,23 @@ def _mutant_expected(name, q, baseline):
             _combined(r, q, parent='00' * 32)
     elif name == 'different-interval':
         r['header']['rawSha256'] = hashlib.sha256(bytes.fromhex(q['sourceHex'])).hexdigest()
-    elif name == 'bypass-manifest-coverage':
-        if q.get('resolver') is not None:
-            source = q['sourceHex']
-            occurrences = r['occurrences']
-            if len(occurrences) > 1:
-                occurrences = occurrences[:-1]
-            req = deepcopy(q['resolver'])
-            req['transactions'] = [{'ordinal': str(o['ordinal']),
-                'source': {'bytes': source, 'start': str(o['span'][0]), 'limit': str(o['span'][1])},
-                'selection': None} for o in occurrences]
-            r['resolver'] = coins.expected(req)
+    elif name in ('bypass-manifest-coverage', 'omit-cut-equality', 'substitute-occurrence'):
+        occurrences = ref.manifest(q, r['occurrences'])
+        if name == 'bypass-manifest-coverage' and len(occurrences) > 1:
+            occurrences.pop()
+        if name == 'substitute-occurrence' and len(occurrences) >= 3:
+            a, b = (o['source'] for o in occurrences[1:3])
+            width = lambda s: int(s['limit']) - int(s['start'])
+            _require(width(a) == width(b) and a != b, 'expected distinct same-width intervals')
+            occurrences[2]['source'] = a
+        r['resolver'] = coins.expected(dict(q['resolver'], transactions=occurrences))
+    elif name == 'shielded-prefix-coverage':
+        attempts = r['resolver']['shielded']['attempts']
+        schedule = attempts[0]['jobs']
+        for attempt in attempts:
+            jobs = attempt['jobs']
+            if jobs == schedule[:len(jobs)]:
+                attempt['outcome'] = 'covered'
     else:
         raise ValueError('unknown fault ' + name)
     return r

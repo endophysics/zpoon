@@ -29,10 +29,12 @@ PROFILE = overlap.PROFILE
 ROUTES = ('pure', 'staged', 'local')
 FAULTS = ('missing', 'surplus', 'width', 'reordered', 'foreign', 'ordinal', 'role', 'falseDigest')
 AUDIT_CASES = ('opaque-late', 'late-bad-payload', 'late-transaction-truncated', 'late-old-truncated',
-               'late-old-admission', 'count-budget', 'infeasible-count', 'payload-budget')
+               'late-old-admission', 'count-budget', 'infeasible-count', 'payload-budget',
+               'infeasible-count-low-budget', 'zero-count-computed', 'zero-count-exact-suffix',
+               'prefix-computed-malformed', 'unsupported-then-truncated', 'unsupported-then-bad-payload')
 CONTROL_TESTS = ('test_audit_rejects_any_exchange', 'test_complete_comparison_rejects_manifest_substitution',
                  'test_count_preserving_family_drop_is_rejected', 'test_false_digest_is_not_accepted_as_truth',
-                 'test_strict_json_rejects_duplicate_fields')
+                 'test_resolver_transport_requires_exact_process_failure', 'test_strict_json_rejects_duplicate_fields')
 
 
 def _check_cases(rows, controls):
@@ -50,7 +52,7 @@ def selection(root):
     require(len(scenarios) == 1 and sha256(root / CONTROLS) == scenarios[0]['block_controls_sha256'],
             'wrong block controls identity')
     rows = corpus.cases()
-    _check_cases(rows, controls)
+    _check_cases(rows + corpus.transport_cases(rows), controls)
     expected_mutations = [{'fault': name, 'kind': 'behavioral-kill', 'witness': challenge, 'preserved': positive}
                           for name, (_, _, _, challenge, positive) in mutations.FAULTS.items()]
     expected_mutations.append({'fault': 'combined-input-width', 'kind': 'expected-proof-failure',
@@ -91,17 +93,22 @@ def frames(path):
     return [loads(line) for line in data.splitlines()]
 
 
+def _compare(expected, observed):
+    require(type(observed) is list and len(expected) == len(observed), 'incomplete response inventory')
+    for wanted, actual in zip(expected, observed, strict=True):
+        require(equal(wanted, actual), wanted['id'] + ': independently derived block differs')
+
+
 def compare(rows, observed):
-    require(type(observed) is list and len(rows) == len(observed), 'incomplete response inventory')
-    for (ident, _, request), actual in zip(rows, observed, strict=True):
-        require(equal(reference.expected(request), actual), ident + ': independently derived block differs')
+    _compare([reference.expected(q) for _, _, q in rows], observed)
 
 
 def challenge(rows, observations):
-    compare(rows, observations)
+    expected = [reference.expected(q) for _, _, q in rows]
+    _compare(expected, observations)
     def rejected(label, candidate):
         try:
-            compare(rows, candidate)
+            _compare(expected, candidate)
         except (ValueError, KeyError, TypeError, IndexError):
             return label
         raise ValueError('accepted ' + label)
@@ -121,14 +128,49 @@ def challenge(rows, observations):
         controls.append(rejected(label, altered))
     # Keep every id, byte, job and observation intact while losing a whole family.
     selected = {'cases': [[i, f] for i, f, _ in rows], 'canonical_case_json_sha256': canonical_hash(rows)}
-    changed = [(i, 'grammar' if f == 'typed' else f, q) for i, f, q in rows]
-    try:
-        _check_cases(changed, selected)
-    except ValueError:
-        controls.append('family-drop-count-preserving')
-    else:
-        raise ValueError('accepted count-preserving family omission')
+    for family, label in [('typed', 'family-drop-count-preserving'), ('resolver-cut', 'cut-family-drop-count-preserving')]:
+        changed = [(i, 'grammar' if f == family else f, q) for i, f, q in rows]
+        try:
+            _check_cases(changed, selected)
+        except ValueError:
+            controls.append(label)
+        else:
+            raise ValueError('accepted count-preserving family omission: ' + family)
     return controls
+
+
+def _transport_inputs(rows):
+    # runBatch terminates at the first transport error. Use one process per
+    # request, never a partial success stream or a consensus refusal record.
+    for ident, family, request in corpus.transport_cases(rows):
+        try:
+            reference.expected(request)
+        except reference.TransportError as error:
+            diagnostic = str(error)
+        else:
+            raise ValueError(ident + ': reference accepted a foreign request')
+        for route in ROUTES:
+            yield {'id': route + '-' + ident, 'family': 'block-' + family, 'cwd': '.',
+                   'argv': [review.EXECUTABLES[0], PROFILE, route],
+                   'stdin': payload([(ident, family, request)]).decode()}, diagnostic
+
+
+def _check_transport(rows, records):
+    expected = [dict(inputs, exit=1, stdout='', stderr=f'uncaught exception: {error}\n')
+                for inputs, error in _transport_inputs(rows)]
+    require(equal(records, expected), 'wrong resolver transport observations')
+    return [{'id': row['id'], 'family': row['family'], 'outcome': 'transport-refused'} for row in expected]
+
+
+def _run_transport(root, output, rows):
+    records = []
+    for inputs, _ in _transport_inputs(rows):
+        result = subprocess.run(inputs['argv'], cwd=root, input=inputs['stdin'].encode(),
+                                capture_output=True, timeout=30)
+        records.append(dict(inputs, exit=result.returncode, stdout=result.stdout.decode(),
+                            stderr=result.stderr.decode()))
+    (output / 'resolver-transport.json').write_bytes(encoded(records))
+    _check_transport(rows, records)
 
 
 def fault_requests(rows):
@@ -195,14 +237,19 @@ def observations(root, output, tools, selection_info):
     rows = selection(root)
     require((output / 'requests.jsonl').read_bytes() == payload(rows), 'changed source requests')
     cases = [{'id': name, 'family': 'block-qualification-control', 'outcome': 'passed'} for name in CONTROL_TESTS]
+    cases.extend(_check_transport(rows, load(output / 'resolver-transport.json')))
     for route in ROUTES:
         require(not (output / (route + '.stderr')).read_bytes(), route + ': unexpected stderr')
         actual = frames(output / (route + '.stdout'))
         controls = challenge(rows, actual)
         require(equal(load(output / (route + '-controls.json')), controls), 'wrong comparator challenges')
-        cases.extend({'id': route + '-' + i, 'family': 'block-' + family,
-                      'outcome': result.get('error', result['status'])}
-                     for (i, family, _), result in zip(rows, actual, strict=True))
+        for (i, family, _), result in zip(rows, actual, strict=True):
+            outcome = result.get('error', result['status'])
+            if family == 'resolver-cut':
+                outcome = result['resolver']['error']
+            elif family == 'resolver-shielded':
+                outcome = {a['name']: a['outcome'] for a in result['resolver']['shielded']['attempts']}
+            cases.append({'id': route + '-' + i, 'family': 'block-' + family, 'outcome': outcome})
         cases.extend({'id': route + '-consumer-' + c, 'family': 'block-evidence-consumer', 'outcome': 'rejected'} for c in controls)
     require((output / 'faults.jsonl').read_bytes() == b''.join(map(encoded, fault_requests(rows))), 'changed fault witnesses')
     require(not (output / 'faults.stderr').read_bytes(), 'fault probe stderr')
@@ -241,7 +288,7 @@ def observations(root, output, tools, selection_info):
 def verify(root, output, contract_digest, vendor):
     root, output = Path(root).resolve(), Path(output).resolve()
     names = {'requests.jsonl', 'faults.jsonl', 'audit.jsonl', 'audit-positive.jsonl', 'campaign.json', 'receipt.json', 'proofs', 'mutations', 'overlap',
-             'controls.stdout', 'controls.stderr'}
+             'controls.stdout', 'controls.stderr', 'resolver-transport.json'}
     names |= {route + suffix for route in ROUTES for suffix in ('.stdout', '.stderr', '-controls.json')}
     names |= {route + suffix for route in ('faults', 'audit', 'audit-positive') for suffix in ('.stdout', '.stderr')}
     require(output.is_dir() and {p.name for p in output.iterdir()} == names, 'wrong gate inventory')
@@ -278,6 +325,7 @@ def run(root, output, arguments):
     (output / 'controls.stdout').write_bytes(controls.stdout)
     (output / 'controls.stderr').write_bytes(controls.stderr)
     require(controls.returncode == 0, 'qualification controls failed')
+    _run_transport(root, output, rows)
     for label, route, input_name in [(r, r, 'requests.jsonl') for r in ROUTES] + [
             ('faults', 'staged', 'faults.jsonl'), ('audit', 'audit', 'audit.jsonl'),
             ('audit-positive', 'audit', 'audit-positive.jsonl')]:

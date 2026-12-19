@@ -13,12 +13,18 @@ import v7_transparent_reference as transparent
 import v7_shielded_reference as shielded
 import v7_digest_reference as digest
 import typed_coin_reference as coins
+import v7_authorization_reference as authorization
+from v7_authorization_qualification import scope
 from v7_legacy_reference import EPOCH
 import zip244_reference
 import zip229_reference
 
 V7_WORD, V7_GROUP = 0x80000007, 0x8787a320
 compare = wire.compare
+
+
+class TransportError(ValueError):
+    """The probe refused the request rather than returning an observation."""
 
 
 def _fail(kind, code, ordinal=None):
@@ -77,7 +83,7 @@ def _v7_plan(source, start, limit, budget, ordinal, framing_only=False):
 
 
 def _validate_request(q):
-    if not isinstance(q, dict) or not {'id','job','sourceHex','start','limit','countBudget','budget'} <= q.keys() or set(q) - {'id','job','sourceHex','start','limit','countBudget','budget','context','resolver','prefix','framingOnly'}:
+    if not isinstance(q, dict) or not {'id','job','sourceHex','start','limit','countBudget','budget'} <= q.keys() or set(q) - {'id','job','sourceHex','start','limit','countBudget','budget','context','resolver','prefix','framingOnly','interpreted'}:
         _fail('request', 'shape')
     if not isinstance(q['id'], str) or any(type(q[k]) is not int or q[k] < 0 for k in ('job','start','limit','countBudget','budget')):
         _fail('request', 'scalar')
@@ -97,23 +103,80 @@ def _validate_request(q):
     return source
 
 
+def _decode_context(context):
+    if not isinstance(context, dict) or set(context) != {'history', 'epoch', 'mode', 'cut'}:
+        raise TransportError('invalid context fields')
+    if context['mode'] not in ('historyAuthorization', 'other'):
+        raise TransportError('invalid commitment mode')
+    if type(context['epoch']) is not int or context['epoch'] < 0:
+        raise TransportError('transport')
+    history = context['history']
+    if (not isinstance(history, str) or len(history) != 64 or
+        any(c not in '0123456789abcdef' for c in history)):
+        raise TransportError('invalid history root')
+    try:
+        coins.fees._cut(context['cut'])
+    except (coins.fees.Invalid, KeyError, TypeError, ValueError) as exc:
+        raise TransportError('transport') from exc
+    return context
+
+
+def manifest(q, occurrences):
+    return [{'ordinal': str(o['ordinal']), 'selection': None,
+             'source': {'bytes': q['sourceHex'], 'start': str(o['span'][0]), 'limit': str(o['span'][1])}}
+            for o in occurrences]
+
+
+def _answers(request, proposal):
+    """Derive ordered calls, spans and messages without a Lean plan or verifier."""
+    answers = []
+    for i, row in enumerate(proposal['rows']):
+        for bundle in authorization.inventory(request, i):
+            calls = bundle.pop('calls')
+            bundle['scope'] = scope(request, row['signing'], bundle['pool'])
+            answers.append({'request': bundle, 'calls': calls, 'derived': calls[-1]['args']['key']})
+    return answers
+
+
+def interpreted_answers(q):
+    block = expected(q)
+    request = dict(q['resolver'], transactions=manifest(q, block['occurrences']))
+    return _answers(request, block['resolver'])
+
+
+def _completion(request, proposal, supplied):
+    answers = _answers(request, proposal)
+    if not compare(answers, supplied):
+        raise TransportError('wrong interpreted shielded evidence')
+    scheduled = [item['request']['scope'] for item in answers]
+    if not scheduled:
+        raise TransportError('expected nonempty shielded jobs')
+    variants = [('original', scheduled)]
+    if len(scheduled) > 1:
+        a, b, *rest = scheduled
+        variants.extend([('missing', [a, *rest]),
+                         ('foreign-job', [dict(a, job=str(int(a['job']) + 1)), b, *rest]),
+                         ('wrong-ordinal', [dict(a, ordinal=b['ordinal']), b, *rest]),
+                         ('duplicate', [a, a, *rest]), ('reordered', [b, a, *rest])])
+    return {'interpreted': answers, 'attempts': [
+        {'name': name, 'jobs': jobs, 'outcome': 'covered' if jobs == scheduled else 'association'}
+        for name, jobs in variants]}
+
+
 def _evaluate(q):
     source = _validate_request(q)
     start, limit, budget = q['start'], q['limit'], q['budget']
+    if q.get('prefix', False) and not q.get('framingOnly', False):
+        _fail('request', 'prefix')
     if not q.get('framingOnly', False) and limit - start > 2_000_000:
         _fail('plan', 'rawLimit')
     header_stop, header = old._header(source, start, limit)
     reader = old._Reader(source, header_stop, limit)
     count, count_start, count_stop = reader.compact('block transaction')
-    if count > q['countBudget']:
-        _fail('wire', 'countBudget')
     if count * 10 > limit - reader.at:
         _fail('wire', 'block')
-    if not q.get('framingOnly', False):
-        if count == 0:
-            _fail('plan', 'empty')
-        if (1 << (count - 1).bit_length()) > 262144:
-            _fail('plan', 'paddedLimit')
+    if count > q['countBudget']:
+        _fail('wire', 'countBudget')
     plan, at = [], count_stop
     for ordinal in range(count):
         txstart = at
@@ -139,8 +202,10 @@ def _evaluate(q):
                                 'rawVersionWord':int.from_bytes(source[a:a+4], 'little'),
                                 'envelope':None if env is None else {k:env[k] for k in ('value','intrinsic','headerSpans','maps','stop','effectEnd','joins','reconstructed')}}
                                for n, fmt, a, b, _, _, _, env, _, _ in plan]}
-    if q.get('prefix', False):
-        _fail('request', 'prefix')
+    if count == 0:
+        _fail('plan', 'empty')
+    if (1 << (count - 1).bit_length()) > 262144:
+        _fail('plan', 'paddedLimit')
     # Finish the complete wire inventory before checking any digest domain.
     checked = []
     for ordinal, fmt, a, b, dto, v5, v6, env, tr, sh in plan:
@@ -189,7 +254,7 @@ def _evaluate(q):
     header['hash'] = old._display(old._sha256d(source[start:header_stop]))
     header['rawHex'] = source[start:header_stop].hex()
     header['rawSha256'] = hashlib.sha256(source[start:at]).hexdigest()
-    context = q.get('context')
+    context = _decode_context(q['context']) if 'context' in q else None
     combined = None
     check = None
     if context is not None and context['mode'] != 'historyAuthorization':
@@ -209,20 +274,45 @@ def _evaluate(q):
                   ('combined', header['commitment'] == combined['digest'])]
         check = next((name for name, valid in checks if not valid), 'ok')
     resolver = None
-    if q.get('resolver') is not None:
-        resolver_request = deepcopy(q['resolver'])
-        resolver_request['transactions'] = [{'ordinal':str(o['ordinal']),
-            'source':{'bytes':source.hex(), 'start':str(o['span'][0]), 'limit':str(o['span'][1])},
-            'selection':None} for o in occurrences]
-        unsupported = next((o['ordinal'] for o in occurrences if o['format'] not in ('v5','v6','v7')), None)
+    if 'resolver' in q:
+        if context is None:
+            raise TransportError('resolver requires context')
         if check != 'ok':
             resolver = {'error':'header'}
-        elif unsupported is not None or context['epoch'] != EPOCH:
-            parent = {k:resolver_request[k] for k in ('context','balances','reserve','entries')}
-            error = 'epoch' if unsupported is None else f'unsupported:{unsupported}'
-            resolver = {'id':q['id'], 'parent':parent, 'error':error}
         else:
-            resolver = coins.expected(resolver_request)
+            resolver_request = deepcopy(q['resolver'])
+            if isinstance(resolver_request, dict) and 'transactions' in resolver_request:
+                raise TransportError('transactions must be derived from the block')
+            if not isinstance(resolver_request, dict):
+                raise TransportError('transport')
+            resolver_request['transactions'] = []
+            try:
+                coins._transport(resolver_request)
+            except (coins.fees.Invalid, KeyError, TypeError, ValueError) as exc:
+                raise TransportError('transport') from exc
+            if (resolver_request['id'] != q['id'] or
+                int(resolver_request['job']) != q['job'] or
+                int(resolver_request['budget']) != q['budget'] or
+                int(resolver_request['epoch']) != context['epoch']):
+                raise TransportError('foreign resolver request')
+            resolver_request['transactions'] = manifest(q, occurrences)
+            parent = {k:deepcopy(resolver_request[k]) for k in ('context','balances','reserve','entries')}
+            unsupported = next((o['ordinal'] for o in occurrences if o['format'] not in ('v5','v6','v7')), None)
+            over_limit = (len(resolver_request['entries']) > 4096 or len(occurrences) > 256 or
+                          q['budget'] > 2000000 or sum(o['span'][1]-o['span'][0] for o in occurrences) > 256*1024)
+            if over_limit:
+                resolver = {'id':q['id'], 'parent':parent, 'error':'limit'}
+            elif resolver_request['context'] != context['cut']:
+                resolver = {'id':q['id'], 'parent':parent,
+                            'error':'Zcash.Experimental.NU8.Block.Resolver.Error.context'}
+            elif unsupported is not None:
+                resolver = {'id':q['id'], 'parent':parent, 'error':f'unsupported:{unsupported}'}
+            elif context['epoch'] != EPOCH:
+                resolver = {'id':q['id'], 'parent':parent, 'error':'epoch'}
+            else:
+                resolver = coins.expected(resolver_request)
+                if 'interpreted' in q:
+                    resolver['shielded'] = _completion(resolver_request, resolver, q['interpreted'])
     return {'id':q['id'], 'job':q['job'], 'status':'ok', 'span':[start,at],
             'headerSpan':[start,header_stop], 'countSpan':[count_start,count_stop], 'header':header,
             'count':count, 'occurrences':occurrences, 'transactionRoot':old._display(txroot),
@@ -250,7 +340,8 @@ def expected(request):
 
 def sha_rows(request):
     """Finite SHA256 interpretation for the independently parsed source."""
-    result = expected(request)
+    # The SHA interpretation is consumed before resolver decoding/refusal.
+    result = expected({k:v for k, v in request.items() if k not in ('resolver', 'interpreted')})
     if result['status'] != 'ok' or request.get('framingOnly', False):
         return []
     source = bytes.fromhex(request['sourceHex'])

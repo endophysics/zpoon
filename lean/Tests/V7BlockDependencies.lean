@@ -273,6 +273,7 @@ import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.Wire.Observation
+import all Zcash.Runtime.WireV7.AuthorizationWire
 import all Zcash.Runtime.WireV7.BlockFields
 import all Zcash.Runtime.WireV7.BlockProbe
 import all Zcash.Runtime.WireV7.BlockReport
@@ -595,6 +596,7 @@ run_cmd do
     `Zcash.Experimental.NU8.Block.Resolver.resolved_legacy,
     `Zcash.Experimental.NU8.Block.Resolver.retained,
     `Zcash.Experimental.NU8.Block.checked_resolution,
+    `Zcash.Experimental.NU8.Block.finished_shielded,
     `Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.encode_original,
     `Zcash.Experimental.NU8.Block.Wire.ViewWireSpec.transactions_ordered,
     `Zcash.Experimental.NU8.Block.Wire.decodePrefixWithBudget_iff,
@@ -630,6 +632,19 @@ run_cmd do
     `Zcash.Experimental.NU8.Block.Resolver.original_index,
     `Zcash.Experimental.NU8.Block.Resolver.original_count,
     `Zcash.Experimental.NU8.Block.Resolver.request_sound]),
+    (`Zcash.Experimental.NU8.Block.finished_shielded, [
+    `Zcash.Experimental.NU8.Block.decode_source,
+    `Zcash.Experimental.NU8.Block.check_sound,
+    `Zcash.Experimental.NU8.Block.Resolver.request,
+    `Zcash.Experimental.NU8.Block.Resolver.request_sound,
+    `Zcash.Experimental.NU8.Block.Resolver.original_index,
+    `Zcash.Experimental.NU8.Authorization.Shielded.prepare,
+    `Zcash.Experimental.NU8.Authorization.Shielded.prepare_modern,
+    `Zcash.Experimental.NU8.Authorization.Shielded.finish,
+    `Zcash.Experimental.NU8.Authorization.Shielded.finish_iff,
+    `Zcash.Experimental.NU8.Authorization.Shielded.Covered.atJob,
+    `Zcash.Experimental.NU8.Authorization.Shielded.Planned.sapling,
+    `Zcash.Experimental.NU8.Authorization.Shielded.Planned.actions]),
     (`Zcash.Runtime.WireV7.BlockProbe.run, [
     `Zcash.Experimental.NU8.Block.decodeExact,
     `Zcash.Experimental.NU8.Block.Wire.decodePrefixWithBudget,
@@ -642,6 +657,9 @@ run_cmd do
     `Zcash.Experimental.NU8.Block.compareHeader,
     `Zcash.Experimental.NU8.Block.Resolver.manifest,
     `Zcash.Experimental.NU8.Block.Resolver.submit,
+    `Zcash.Experimental.NU8.Block.Resolver.request,
+    `Zcash.Experimental.NU8.Authorization.Shielded.prepare,
+    `Zcash.Experimental.NU8.Authorization.Shielded.finish,
     `Zcash.Transaction.Digest.V7.decode,
     `Zcash.Transaction.Digest.V7.runPlan,
     `Zcash.Validation.Historical.MixedBlockProjection.planTransaction,

@@ -15,7 +15,8 @@ from v7_digest_json import loads
 class QualificationControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        selected = {'three-distinct-v7', 'same-width-substitution', 'pq-and-shielded', 'single-v1'}
+        selected = {'three-distinct-v7', 'same-width-substitution', 'pq-and-shielded', 'single-v1',
+                    'resolver-cut-height', 'resolver-cut-successor', 'resolver-single-positive'}
         cls.rows = [row for row in corpus.cases() if row[0] in selected]
         cls.actual = [reference.expected(q) for _, _, q in cls.rows]
 
@@ -34,14 +35,29 @@ class QualificationControls(unittest.TestCase):
     def test_count_preserving_family_drop_is_rejected(self):
         root = Path(__file__).resolve().parents[1]
         rows = qualification.selection(root)
-        changed = [(i, 'grammar' if family == 'typed' else family, q) for i, family, q in rows]
-        with self.assertRaisesRegex(ValueError, 'different selected cases or families'):
-            qualification._check_cases(changed, qualification.load(root / qualification.CONTROLS))
+        rows += corpus.transport_cases(rows)
+        controls = qualification.load(root / qualification.CONTROLS)
+        qualification._check_cases(rows, controls)
+        for omitted in ('typed', 'resolver-cut', 'resolver-transport', 'resolver-shielded'):
+            changed = [(i, 'grammar' if family == omitted else family, q) for i, family, q in rows]
+            with self.assertRaisesRegex(ValueError, 'different selected cases or families'):
+                qualification._check_cases(changed, controls)
         controls = qualification.challenge(self.rows, self.actual)
         self.assertIn('family-drop-count-preserving', controls)
+        self.assertIn('cut-family-drop-count-preserving', controls)
         self.assertIn('omitted', controls)
         self.assertIn('extra', controls)
         self.assertIn('reordered', controls)
+
+    def test_resolver_transport_requires_exact_process_failure(self):
+        records = [dict(inputs, exit=1, stdout='', stderr=f'uncaught exception: {error}\n')
+                   for inputs, error in qualification._transport_inputs(self.rows)]
+        qualification._check_transport(self.rows, records)
+        for change in ({'exit': 0}, {'exit': True}, {'stdout': '{}\n'}, {'stderr': 'unrelated error\n'}):
+            with self.assertRaisesRegex(ValueError, 'wrong resolver transport'):
+                qualification._check_transport(self.rows, [dict(records[0], **change), *records[1:]])
+        with self.assertRaisesRegex(ValueError, 'wrong resolver transport'):
+            qualification._check_transport(self.rows, records[:-1])
 
     def test_strict_json_rejects_duplicate_fields(self):
         with self.assertRaises(ValueError):

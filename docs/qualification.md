@@ -1127,7 +1127,8 @@ successful comparison enables the probe's resolver handoff. It derives
 `.all` transactions from the rows; supplied transactions are refused.
 V1–V4 construction remains available, but the adapter reports the first
 unsupported ordinal. [Consumer proofs](../examples/downstream/V7Block.lean)
-join legacy execution and V7-only shielded planning to original occurrences.
+join V7 legacy execution and V7-only finished shielded answers to original
+occurrences. See the [shared interface](block-authorization/README.md).
 They do not authorize PQ spends, authenticate funding or parent coins, or
 install a proposal. A constructed block can have invalid signatures.
 
@@ -1139,11 +1140,38 @@ install a proposal. A constructed block can have invalid signatures.
 (`historyAuthorization` or `other`); `resolver` takes the typed-coin
 request without `transactions`. See `tools/v7_block_cases.py` and
 `tools/v7_block_reference.py` for executable examples and SHA inputs.
+
+The outer ID, job, budget and contextual epoch must match the nested
+request. A foreign request or supplied `transactions` stops the JSONL
+process with exit 1 and a diagnostic, not a block response. The gate runs
+each alone on each route and compares both output streams. A different
+decoded parent cut after a successful header check instead returns a
+resolver context error and the unchanged parent. A count that cannot fit
+the remaining bytes fails before the count budget; exact consumption
+precedes the empty-computation check. Only framing can return a prefix.
+
+The optional `interpreted` array carries complete ordered shielded job
+echoes, derived keys and calls for the selected V7 examples. The probe
+checks the echoes against `prepare` on the derived request, then calls
+`finish` on the original answers and on association controls. The Orchard
+payloads in `resolver-shielded-finish` repeat proof and signature bytes at
+different positions. The truth bits are interpreted, **not** native proof
+or signature verification. A separate single-job case preserves a positive
+when a coupled change to `finish` and `Covered` accepts only a prefix of
+the required jobs. The independent consumer requires the complete schedule.
+
 `Staged.decode_success` assumes truth only for successfully checked batches
 on this job's channels. Association alone does not imply truth.
 `Staged.local_success` discharges BLAKE with the Lean implementation;
 SHA is still interpreted. The probe's staged provider uses local BLAKE
 with transport controls, not a separately verified native implementation.
+The staged V7 primitive controls alter the occurrence and role index;
+authorization-parent controls alter cardinality, width, order and stage.
+An echoed false combined digest is a truthfulness challenge detected by
+independent recomputation, not a transport failure. The no-call audit
+counts both SHA and BLAKE exchanges with a live positive neighbor.
+Resolver cut and same-width source mutations act after header success.
+
 
 Run with a fresh external `$RUN`, an independently selected `$CONTRACT`
 and the pinned external `$ZEBRA` checkout. The gate uses the existing
@@ -1170,7 +1198,14 @@ python3 -B tools/v7_block_review.py verify --vendor "$ZEBRA" \
   --descriptor-sha256 "$DESCRIPTOR_SHA256"
 ```
 
-The descriptor pin is external. Detached verification checks the selected
+Deliver `block.tar.gz` **and** the separate `block.json`. Record
+`descriptorSha256` from the trusted export with the source revision and
+selected contract outside the archive. Obtain `$DESCRIPTOR_SHA256` through
+that trusted channel, not by hashing a received descriptor. Use a matching
+trusted reader checkout and the complete external Zebra tree pinned in
+`requirements/vendor-zebra.json` (revision `534549fe6b4c851b4785515fd03380cbea9e1a23`,
+1,642 files, content SHA-256 `54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c`).
+The capsule contains the selected vector, not that checkout. Detached verification checks the selected
 source, compiler and executable identities, retained module companions,
 mutation observations and receipt without running delivered binaries.
 Pinned Zebra comparisons cover only its supported old-format overlap.

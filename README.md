@@ -66,6 +66,8 @@ Neither operation verifies signatures. The separate
 executes each legacy input against its resolved output. It does not enable NU8 consensus.
 The [original block component](docs/qualification.md#experimental-v1v7-block-construction)
 derives both trees and the ordered resolver input directly from one block buffer.
+Its [authorization interface](docs/block-authorization/README.md) binds
+finished V7 shielded answers to the original occurrences.
 
 ## Commands
 

@@ -31,7 +31,8 @@ class BlockMutationControls(unittest.TestCase):
     def test_inventory_and_all_positive_controls(self):
         self.assertEqual(set(mutations.FAULTS), {'drop-v7-leaf', 'v7-as-legacy',
             'truncate-paired-list', 'wrong-padding', 'omit-terminator',
-            'different-interval', 'early-parent-reset', 'bypass-manifest-coverage'})
+            'different-interval', 'early-parent-reset', 'bypass-manifest-coverage',
+            'omit-cut-equality', 'substitute-occurrence', 'shielded-prefix-coverage'})
         for name in mutations.FAULTS:
             with self.subTest(name=name):
                 self.observation(name)
@@ -81,6 +82,24 @@ class BlockMutationControls(unittest.TestCase):
         expected = deepcopy(baseline)
         expected['resolver'] = mutant['resolver']
         self.assertEqual(mutant, expected)
+
+    def test_resolver_mutations_are_after_header_success(self):
+        _, baseline, mutant = self.observation('omit-cut-equality')
+        self.assertEqual(baseline['contextCheck'], 'ok')
+        self.assertEqual(baseline['resolver']['error'], 'Zcash.Experimental.NU8.Block.Resolver.Error.context')
+        self.assertIn('rows', mutant['resolver'])
+        self.assertEqual(mutant['resolver']['parent'], baseline['resolver']['parent'])
+        _, baseline, mutant = self.observation('substitute-occurrence')
+        self.assertEqual(mutant['contextCheck'], 'ok')
+        self.assertEqual(mutant['occurrences'], baseline['occurrences'])
+        self.assertEqual(mutant['resolver']['error'], 'duplicate')
+
+    def test_coupled_coverage_relaxes_only_missing_answer(self):
+        _, baseline, mutant = self.observation('shielded-prefix-coverage')
+        missing = next(a for a in baseline['resolver']['shielded']['attempts'] if a['name'] == 'missing')
+        self.assertEqual(missing['outcome'], 'association')
+        missing['outcome'] = 'covered'
+        self.assertEqual(baseline, mutant)
 
     def test_mutation_anchors_reject_ambiguity(self):
         with self.assertRaises(ValueError):

@@ -3,6 +3,9 @@ module
 public import Zcash.Experimental.NU8.Block.Staged
 public import Zcash.Experimental.NU8.Block.Resolver
 public import Zcash.Runtime.WireV7.BlockReport
+public import Zcash.Runtime.WireV7.AuthorizationWire
+meta import Zcash.Runtime.WireV7.AuthorizationWire
+meta import Zcash.Experimental.NU8.Authorization.Shielded.Coverage
 meta import Zcash.Experimental.NU8.Block.Staged
 meta import Zcash.Experimental.NU8.Block.Resolver
 meta import Zcash.Experimental.NU8.Block.Exec
@@ -113,14 +116,47 @@ private def blakeProvider (fault : String) (audit : Bool) : Staged.BlakeExchange
       else replies
   if audit then dbgTrace "BLAKE exchange" fun _ => out else out
 
+/-- Exercise the real finish gate *after* decoding exact echoes for the
+manifest-derived jobs. Only the primitive truth bits are interpreted.
+Perturb answers here, not in the wire decoder or in the preparation. -/
+private def completion (p : Profile) (id : String) (req : Zcash.Experimental.NU8.Coins.Request)
+    (evidence : Json) : Except String Json := do
+  let plan ← Zcash.Experimental.NU8.Authorization.Shielded.prepare p req
+  let jobs := plan.rows.flatten
+  let lines := (← evidence.getArr?).toList.map (fun x => x.compress ++ "\n")
+  let (answers, echoed) ← AuthorizationWire.decode jobs (String.join lines)
+  let a :: tail := answers | throw "expected nonempty shielded jobs"
+  let attempt := fun (name : String) (sent : List Zcash.Experimental.NU8.Authorization.Shielded.Answer) =>
+    let outcome := match Zcash.Experimental.NU8.Authorization.Shielded.finish plan sent with
+      | .ok _ => "covered"
+      | .error .association => "association"
+      | .error .invalid => "invalid"
+    Json.mkObj [("name", .str name), ("outcome", .str outcome),
+      ("jobs", toJson (sent.map fun x => (AuthorizationWire.request x.job).getObjValD "scope"))]
+  let attempts := attempt "original" answers :: (match tail with
+    | [] => []
+    | b :: rest => [
+      attempt "missing" (a :: rest),
+      attempt "foreign-job" ({a with job := {a.job with tag := a.job.tag + 1}} :: tail),
+      attempt "wrong-ordinal" ({a with job := {a.job with ordinal := b.job.ordinal}} :: tail),
+      attempt "duplicate" (a :: a :: rest),
+      attempt "reordered" (b :: a :: rest)])
+  let report ← BlockReport.resolverReport id req.parent (.ok plan.proposal)
+  return Json.mkObj (("shielded", Json.mkObj [("interpreted", toJson echoed),
+    ("attempts", toJson attempts)]) :: (← report.getObj?).toList)
+
 private def resolver (base : Consensus) (id : String) (q : Input) (ctx : Context) (b : Result)
-    (j : Json) : Except String Json := do
+    (j : Json) (interpreted : Option Json) : Except String Json := do
   let (rid, p, req) ← BlockReport.decodeResolver base j
   unless rid == id && req.parameters.job == q.job && req.parameters.budget == q.budget &&
       req.parameters.epoch == ctx.epoch do throw "foreign resolver request"
   let transactions := Resolver.manifest b
   if TypedCoinInput.overLimit {req with transactions} then
     return ← BlockReport.resolverReport id req.parent (.error "limit")
+  if let some evidence := interpreted then
+    match Resolver.request b ctx req.parent req.funding q.job q.budget with
+    | .ok derived => return ← completion p id derived evidence
+    | .error e => return ← BlockReport.resolverReport id req.parent (.error (reprStr e))
   let (parent, out) := Resolver.submit p b ctx req.parent req.funding q.job q.budget
   match out with
   | .ok result => BlockReport.resolverReport id parent result
@@ -136,7 +172,7 @@ def evaluate (base : Consensus) (route : String) (j : Json) : Except String Json
   let id ← j.getObjValAs? String "id"
   let job ← j.getObjValAs? Nat "job"
   let allowed := ["id", "job", "sourceHex", "start", "limit", "countBudget", "budget", "context",
-    "resolver", "prefix", "framingOnly", "shaRows", "fault"]
+    "resolver", "prefix", "framingOnly", "shaRows", "fault", "interpreted"]
   unless (← j.getObj?).toList.all (fun (k, _) => allowed.contains k) do throw "unexpected field"
   let source ← decodeHex (← j.getObjVal? "sourceHex")
   let start ← j.getObjValAs? Nat "start"
@@ -183,7 +219,7 @@ def evaluate (base : Consensus) (route : String) (j : Json) : Except String Json
       | .ok input => do
         let some c := ctx | throw "resolver requires context"
         match checked with
-        | some (.ok _) => resolver base id q c b input
+        | some (.ok _) => resolver base id q c b input (j.getObjVal? "interpreted").toOption
         | _ => pure (Json.mkObj [("error", .str "header")])
     BlockReport.success id job sha Blake2b256.hash b ctx combined checked resolved
 

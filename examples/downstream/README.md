@@ -2,6 +2,15 @@
 
 Run `lake build` from this directory to build the examples as a separate package against Zpoon's public library.
 
+## Experimental V1–V7 blocks
+
+Run `lake build V7Block`. [`V7Block.lean`](V7Block.lean) connects a V7 legacy
+input to its actual execution, and a successful shielded `finish` to the
+original ordinal, cursor, resolved row, signing plan and ordered answers.
+Import `Zcash.Experimental.NU8` for `Block.finished_shielded` and its
+conditional Sapling and Action consequences. See the [block and authorization
+interface](../../docs/block-authorization/README.md) for what remains external.
+
 ## Experimental V7 transaction digests
 
 Run `lake build V7Digests`. [The example](V7Digests.lean) checks a mixed

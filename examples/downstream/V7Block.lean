@@ -1,8 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Block.ResolverSource
-public import Zcash.Experimental.NU8.Authorization.LegacyProofs
-public import Zcash.Experimental.NU8.Authorization.Shielded.CompositionProofs
+public import Zcash.Experimental.NU8
 
 public section
 
@@ -41,5 +39,29 @@ theorem shielded_row {c p b ctx parent funding job budget q plan j tx rr v roots
   obtain ⟨s,bs,planned⟩ := Authorization.Shielded.prepare_modern prepared
     (Resolver.request_index made blockRow).1 row modern
   exact ⟨br,s,bs,blockRow,cursor,planned⟩
+
+/-- A finished answer is consumed at its scheduled position on the same
+original block row and signing context. Owner-specific verification remains
+conditional on the premises exposed by `Block.finished_shielded`. -/
+theorem finished_shielded_row {sha input b ctx checked p parent funding q plan answers coverage
+    j tx rr v roots}
+    (parsed : decodeExact sha Zcash.Primitives.Blake2b256.Model.hash input = .ok b)
+    (matched : check Zcash.Primitives.Blake2b256.Model.hash ctx b = .ok checked)
+    (made : Resolver.request b ctx parent funding input.job input.budget = .ok q)
+    (prepared : Authorization.Shielded.prepare p q = .ok plan)
+    (finished : Authorization.Shielded.finish plan answers = .ok coverage)
+    (wireRow : b.view.transactions[j]? = some tx)
+    (row : plan.proposal.rows[j]? = some rr)
+    (modern : rr.frame.body = .modern v roots) :
+    Authorization.Shielded.Covered plan answers ∧
+    ∃ br s bs, b.rows[j]? = some br ∧ br.ordinal = j ∧ br.source = tx.source ∧
+      rr.frame.request = Resolver.occurrence br ∧
+      Authorization.Shielded.Planned p q plan j (Resolver.occurrence br) rr v roots s bs ∧
+      ∀ (i : Nat) job, plan.rows.flatten[i]? = some job →
+        ∃ a : Authorization.Shielded.Answer, answers[i]? = some a ∧ a.job = job ∧ a.checked = true ∧
+          ∀ receipt ∈ a.receipts, receipt.accepted = true := by
+  obtain ⟨_,_,_,_,_,_,covered,br,s,bs,blockRow,ord,cursor,request,_,_,_,_,planned,atJob,_,_⟩ :=
+    Block.finished_shielded parsed matched made prepared finished wireRow row modern
+  exact ⟨covered,br,s,bs,blockRow,ord,cursor,request,planned,atJob⟩
 
 end Downstream.V7Block
