@@ -18,6 +18,7 @@ public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 public import Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
+public import Zcash.Experimental.NU8.Authorization.PQ.Proofs
 public import Zcash.Transaction.Digest.V7.Proofs
 
 /-!
@@ -57,4 +58,9 @@ transcript for every V7 legacy input. A Script refusal requires an exact
 replayed prefix ending at the reported input; association and replay errors
 are not refusals. Primitive truth is separate from replay. This component
 neither executes PQ inputs nor installs a candidate.
+
+`Authorization.PQ.check` consumes reached operations only, on the same
+source/resolution. ZIP 274 verification is specified independently of
+the conditional native implementation premise. PQ cost projections are
+not a complete block sigop count, or admission of other input kinds.
 -/

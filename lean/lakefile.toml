@@ -191,6 +191,14 @@ name = "v7_legacy_probe"
 root = "Zcash.Runtime.V7LegacyProbe"
 
 [[lean_exe]]
+name = "v7_pq_probe"
+root = "Zcash.Runtime.V7PQProbe"
+
+[[lean_exe]]
+name = "v7_pq_vectors"
+root = "Tests.V7PQVectors"
+
+[[lean_exe]]
 name = "v7_legacy_outcomes"
 root = "Tests.V7LegacyOutcomes"
 
