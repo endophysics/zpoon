@@ -502,6 +502,7 @@ class CatalogRequirements(unittest.TestCase):
                 "obligation:zip212:sender-rseed-derivation",
                 "obligation:zip212:recipient-plaintext-grace-window",
                 "obligation:zip212:coinbase-plaintext-v2",
+                "obligation:sapling:coinbase-zero-ovk",
                 "obligation:zip212:orchard-note-plaintext-v2",
             },
         )
@@ -560,7 +561,7 @@ class CatalogRequirements(unittest.TestCase):
     def test_zip212_consensus_source_cannot_lose_its_rule_owners(self) -> None:
         def mutate(model):
             for row in model["rules"]:
-                if row["id"] in ("rule:pool:sapling", "rule:pool:orchard"):
+                if "source:zip:zip-0212-rst" in row["source_refs"]:
                     row["source_refs"].remove("source:zip:zip-0212-rst")
         self.mutated_model_rejects(
             mutate,

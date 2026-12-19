@@ -321,6 +321,7 @@ private def validationCode : MixedBlockValidation.Error → String
   | .saplingTreeTransport error => s!"sapling_tree_transport: {reprStr error}"
   | .saplingInputs error => s!"sapling_inputs: {reprStr error}"
   | .ironwoodRecovery error => s!"ironwood_recovery: {reprStr error}"
+  | .saplingRecovery error => s!"sapling_recovery: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
   | .commitments error => s!"commitments: {reprStr error}"
 

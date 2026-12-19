@@ -65,6 +65,12 @@ CATALOG_TESTS = (
     "utxo_provenance_inventory_controls.py",
     "test_ironwood_recovery.py",
     "test_ironwood_recovery_gate.py",
+    "test_sapling_recovery.py",
+    "test_sapling_recovery_gate.py",
+    "test_sapling_recovery_transport.py",
+    "test_sapling_recovery_native.py",
+    "test_sapling_recovery_mutations.py",
+    "test_sapling_recovery_source.py",
     "note_tree_trace_regressions.py",
     "test_script_sigops_reference.py",
     "test_script_vm_reference.py",
@@ -159,6 +165,33 @@ MANDATORY_CASES = {
     "blake2b256_evidence_controls.py": {
         "test_retained_results", "test_matching_wrong_answers", "test_consistent_campaign_forgery",
         "test_work_inventory", "test_malformed_rows", "test_answers_and_status", "test_host_authority",
+    },
+    "test_sapling_recovery.py": {
+        "test_frozen_model_vector", "test_reencrypted_semantic_controls",
+        "test_invalid_diversifier_after_decryption", "test_unsigned_and_wire_authentication",
+        "test_non_prime_subgroup_point", "test_genuine_source_vector", "test_source_selection",
+        "test_aead_exact_plaintext_sizes", "test_model_only_wrong_plaintext_widths",
+    },
+    "test_sapling_recovery_gate.py": {
+        "test_evidence_substitution", "test_trace_association",
+        "test_untruthful_primitive", "test_missing_work", "test_exact_transport_inventory",
+    },
+    "test_sapling_recovery_transport.py": {
+        "test_pinned_only_and_source_projection", "test_mismatch_and_wrong_scope_are_not_repaired",
+        "test_fresh_trace_and_projection_are_authenticated",
+    },
+    "test_sapling_recovery_native.py": {
+        "test_exact_native_receipt", "test_missing_skipped_or_substituted_work",
+        "test_wrong_build_target_or_missing_build",
+    },
+    "test_sapling_recovery_mutations.py": {
+        "test_later_guard_requires_unaffected_controls", "test_coupled_ock_requires_all_authentication_failures",
+        "test_agreement_does_not_constrain_later_failures",
+    },
+    "test_sapling_recovery_source.py": {
+        "test_source_archive_excludes_unrelated_and_binds_manifest", "test_mismatched_runtime_refuses_without_archive",
+        "test_external_symlinks_are_not_copied", "test_reader_identity_needs_no_git_and_detects_changes",
+        "test_locked_sdk_checksum_and_tar_paths",
     },
     "test_ironwood_recovery.py": {
         "test_chacha20_poly1305_rfc8439", "test_model_recovery_and_memo", "test_reordered_calls_rejected",
@@ -868,6 +901,11 @@ def run_historical_adversarial(root: Path, output: Path, arguments: argparse.Nam
     return families, cases, artifacts
 
 
+def run_sapling_recovery(root: Path, output: Path, arguments: argparse.Namespace):
+    import sapling_recovery_qualification
+    return sapling_recovery_qualification.run(root, output, arguments)
+
+
 def command_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -884,6 +922,12 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     provenance.arguments(subcommands.add_parser(provenance.GATE))
     import branch_qualification as branch
     branch.arguments(subcommands.add_parser(branch.GATE))
+    recovery = subcommands.add_parser("sapling-coinbase-recovery")
+    recovery.add_argument("--authority", type=Path, required=True)
+    recovery.add_argument("--corpus", type=Path, required=True)
+    recovery.add_argument("--sapling-recovery-fixtures", type=Path, required=True)
+    recovery.add_argument("--expected-contract-digest", required=True)
+    recovery.set_defaults(run_component=run_sapling_recovery)
     import concrete_blake_qualification as concrete_blake
     concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
     import history_mmr_qualification

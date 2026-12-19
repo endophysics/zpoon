@@ -12,6 +12,7 @@ public import Zcash.Validation.Historical.SigopsExec
 public import Zcash.Validation.Historical.ScriptExecutionExec
 public import Zcash.Validation.Historical.SaplingAuthorizationExec
 public import Zcash.Validation.Historical.IronwoodRecoveryExec
+public import Zcash.Validation.Historical.SaplingRecoveryExec
 public import Zcash.Commitments.HistoryAuthorization.Exec
 
 @[expose] public section
@@ -52,6 +53,7 @@ inductive Error where
   | saplingTreeTransport (error : SaplingTreeStaged.Error)
   | saplingInputs (error : SaplingAuthorization.Error)
   | ironwoodRecovery (error : IronwoodRecovery.Error)
+  | saplingRecovery (error : SaplingRecovery.Error)
   deriving DecidableEq
 
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -153,6 +155,8 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
   if !Sigops.agrees scope.commitments.projection scope.prepared receipts then throw .sigopsProvider
   let _ ← (IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
     native.ironwoodRecovered).mapError .ironwoodRecovery
+  let _ ← (SaplingRecovery.check scope.commitments.projection scope.prepared receipts
+    native.recovered).mapError .saplingRecovery
   pure ⟨selected, inputs, native⟩
 
 @[no_expose]

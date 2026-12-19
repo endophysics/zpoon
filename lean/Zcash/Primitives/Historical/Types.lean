@@ -7,6 +7,7 @@ public import Zcash.Upgrades.Historical
 public import Zcash.Commitments.Historical
 public import Zcash.Transaction.Historical
 public import Zcash.Pools.Orchard.Recovery.Types
+public import Zcash.Pools.Sapling.Recovery.Types
 public import Zcash.Pools.Transparent.Script.VM.Types
 
 @[expose] public section
@@ -178,6 +179,7 @@ structure Receipt where
   ironwoodFrontier : Option ByteArray := none
   saplingAuthorization : Option SaplingBatch := none
   ironwoodRecovery : List Zcash.Pools.Orchard.Recovery.Trace := []
+  saplingRecovery : List Zcash.Pools.Sapling.Recovery.Trace := []
   scriptExecution : Option ScriptTranscript := none
   deriving DecidableEq, BEq
 

@@ -1546,6 +1546,118 @@ negative Output-only net. `python3 -B tools/sapling_mutations.py balance-sign
 --output NEW_DIR` reverses the signed witness projection under the unchanged
 consumer; only the expected behavioral failure counts.
 
+### Sapling V5/V6 coinbase recovery
+
+`Zcash.Validation.Historical.SaplingRecovery.accepted` takes a mixed history,
+a pure or truthful staged step and truth of individual external replies on
+its actual receipts. `AcceptedBundle.outputAt` selects the original 756-byte
+output at an ordinal, its checked plaintext including the memo, the related
+note and the completion record. `fundingAt` selects the same turn in the
+ordered obligation-removal fold. A surplus output is allowed. The ledger delta
+is about installed accounting, not an equality of plaintext sums and public
+balances. `switch_saplingRecovery` and `retry_saplingRecovery` preserve the
+source on retained records and after a failed switch.
+
+The scope is the original head transaction with parent-selected policy, not
+the first shielded transaction. ZIP 213 requires zero-OVK recovery even at
+value zero; ZIP 212 selects version 2 for coinbase without the ordinary
+grace interval. ZIP 225/229 retain the original encoded ephemeral key in
+both hashes and the final equality. The outgoing `pk_d` instead has to be
+canonical, prime-subgroup and nonidentity. This is the selected librustzcash
+interpretation of `saplingdecryptovk`. The protocol records different
+historical zcashd behavior before the 5.5.0 change (mainnet 2121200);
+no universal historical equivalence is asserted. `Remaining` and
+`Installed.nativeAt` replace only the checked modern job. Legacy V4 and the
+compact worker without original ciphertexts retain their native assumptions.
+
+Locked `sapling-crypto 0.9.0` (`src/note_encryption.rs`) selects the Sapling
+domain and `zcash_note_encryption 0.5.1` (`src/lib.rs`) opens the outgoing
+and note ciphertexts and validates the note. The provider re-encodes that
+actual SDK note and memo and compares the entire plaintext and recipient
+with its separately reconstructed calls. These are not observations inside
+private SDK functions. Lean computes personalized BLAKE2b-256 for OCK and
+KDF locally, checks the original arguments, cofactor 8 for agreement only,
+scalar representation and both full-width expand/reduce steps. Full
+BLAKE2b-512, AEAD, Jubjub, DiversifyHash and note commitment remain conditional.
+The Python reader shares the repository's IETF AEAD, Jubjub/Pedersen and
+transaction framing helpers. It is independent of the Rust trace producer
+and Lean checker. An echoed result is not cryptographic truth: a supplied
+false memo can pass association but fails the independent comparison.
+
+Use the configured NU7 corpus, issued Script VM authority and authenticated
+H425 sibling fixtures. To generate new siblings rather than reuse pinned raw
+bytes, build the locked `historical-nu5-fixture` and run the first command.
+For capture use Git, the pinned Lean and Rust tools, and a populated offline
+Cargo cache. Select the current integration contract independently. Both
+standalone and suite capture run the same baseline before the actors:
+
+```sh
+crates/offline-native/target/release/historical-nu5-fixture --sapling-recovery \
+  profiles/configured-regtest-nu7.json "$CORPUS" "$FIXTURES"
+python3 -B tools/qualification.py --root . --output "$RUN" sapling-coinbase-recovery \
+  --authority "$SCRIPT" --corpus "$CORPUS" --sapling-recovery-fixtures "$FIXTURES" \
+  --expected-contract-digest "$CONTRACT"
+python3 -B tools/sapling_recovery_source.py "$RUN" "$SOURCE_ARCHIVE"
+python3 -B tools/sapling_recovery_capsule.py issue "$RUN" "$ARCHIVE"
+shasum -a 256 "$SOURCE_ARCHIVE" "$ARCHIVE"
+```
+
+The configured prefix supplies immutable bytes and unchanged receipts;
+modern V5 coinbase jobs at H108, H280 and H412 are executed anew. H105/106
+exercise V4 version selection. The generated H425 siblings isolate a genuine
+wrong OVK and a V6 coinbase with three outputs. Both mixed finishers and
+the local-BLAKE branch actor run again. Other supplied-receipt campaigns
+may supplement only authenticated old Script frames via independent
+reconstruction; those supplements do not count as new SDK observations.
+
+`baseline/build.json` binds the checkout and contract to the incremental
+Lake `--rehash --no-cache` build, complete private/IR groups and link traces,
+locked release Cargo artifacts and the selected programs. The private
+Sapling dependency/axiom and concrete BLAKE runtime audits are elaborated
+again. The public example is compiled with no downstream cache. Compare
+`baseline/public.stdout.log` (principal types, axioms and history definitions)
+and `baseline/export.stdout.log` (kernel type and proof dependencies of
+`SaplingRecoveryExample.firstPayment`). `baseline/challenges.json` records
+the reasons stale sources, substituted programs and missing receipts failed.
+These are trusted builder observations, not proofs of compiler correctness,
+cache integrity or execution. Python reference, transport and evidence tests
+are component checks. Only the exact `nu5_primitives::sapling_recovery::sapling_recovery_checks_all_sdk_bytes`
+execution counts as the native comparison; the configured original-byte
+sessions above are separate end-to-end controls, not public-chain evidence.
+
+The model witness positions (zero-based) are healthy, outgoing authentication,
+width, scalar range, zero, subgroup, noncanonical point, note authentication,
+width, version, truncated expansion, esk, diversifier, commitment and epk.
+Skipping esk, commitment or epk must change only 11, 13 or 14 respectively
+to success. Omitting the cofactor changes 0 to `outgoingPoint`, preserves
+1–6, and can mask later failures. The coupled OCK patch includes the local
+proof-witness repair, not a theorem-type or oracle change. Its `Spec`, `Exec`
+and `Proofs` compilations, preimage/key probe and frozen witness are distinct
+observations. All positions stop at outgoing authentication; none demonstrates
+a later rule. The other three campaigns record attributable proof-script
+failures, not impossibility of proving the altered propositions.
+
+For cold review independently authenticate both files and the **manifest**
+digest printed by `issue`. Inspect the separate source archive before selecting
+its `checkout/` as a trusted reader. `source-manifest.json` records Git HEAD,
+dirty entries, file identities and the Python tools digest. `checkout/` includes
+the pinned protocol/ZIP sources, vendored Zebra and full reader imports.
+`sdk/` includes the locked `sapling-crypto`, `zcash_note_encryption` and
+`jubjub` sources and crate files; verify their SHA-256 against `Cargo.lock`.
+Unpack into an empty directory on a filesystem supporting the checkout's
+relative symlinks. From that trusted `checkout/` with Python 3.11+:
+
+```sh
+for t in tests/test_sapling_recovery*.py; do python3 -B "$t" -v || exit 1; done
+python3 -B tools/sapling_recovery_capsule.py consume "$ARCHIVE" "$FRESH_DIRECTORY" "$MANIFEST_SHA256"
+```
+
+The second command recomputes the full source closure, checks build records,
+case inventories, proofs, mutations and session frames without invoking Git,
+Lean, Cargo or any archived program. Use a separate provisioned copy for
+`(cd examples/downstream && lake build SaplingRecovery)`; the published
+source digest is not a Git commit or a portable executable.
+
 ### Ironwood coinbase recovery
 
 `Zcash.Validation.Historical.IronwoodRecovery.accepted` takes a mixed history,

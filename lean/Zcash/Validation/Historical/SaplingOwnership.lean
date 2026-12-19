@@ -340,6 +340,38 @@ theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.In
       fields.spends, fields.outputs⟩
   exact ⟨source, receipt, original, rfl, rfl, balanceEq, within, paired, shape⟩
 
+/-- A nonempty original coinbase output list supplies its own authorization
+owner. In particular no positive public balance or projected bundle is assumed. -/
+theorem owner_from_outputs {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {before : State} {raw : ByteArray} {receivedAt : Nat} {result : MixedBlockValidation.Accepted}
+    (composition : SourceMixedPoolComposition sha hash before raw receivedAt result)
+    {transaction : TxView}
+    (head : result.commitments.projection.view.transactions.head? = some transaction.supported)
+    (nonempty : (componentOf transaction).outputs ≠ []) :
+    ∃ (tx : Transaction) (source : Occurrence),
+      result.prepared.block.transactions.head? = some tx ∧ SourceCoinbaseShape tx ∧
+      source.Original result.prepared result.commitments.projection raw ∧
+      source.transaction = transaction ∧ source.job.txIndex = 0 ∧
+      source.transaction.span.Within result.commitments.projection.view.span := by
+  obtain ⟨tx, ordinary, txs, shape, _⟩ := composition.accepted.admission.coinbase
+  have indexed : result.commitments.projection.view.transactions[0]? = some transaction.supported := by
+    have zero {α : Type} (xs : List α) : xs[0]? = xs.head? := by cases xs <;> rfl
+    rwa [zero]
+  have atTx : result.commitments.projection.block.transactions[0]? = some tx := by rw [txs]; rfl
+  obtain ⟨_, planned, atView, rfl, roles⟩ := composition.transactionAt atTx
+  have framed : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ result.commitments.projection.view
+      ⟨raw, raw.size, raw.size⟩ := by
+    obtain ⟨_, _, wire, _, _, assembled⟩ := composition.original.1.commitments.projection
+    exact congrArg MixedBlockProjection.Projection.view assembled ▸ wire
+  obtain ⟨_, _, branch, _⟩ := composition.accepted.transactions tx (List.mem_of_getElem? atTx)
+  obtain ⟨fields, _⟩ := source_fields (transaction := transaction) framed atView indexed roles branch
+  have present : semanticHasSaplingBundle tx = true := by
+    simp [semanticHasSaplingBundle, fields.outputs, nonempty]
+  obtain ⟨source, _, original, same, index, _, within, _⟩ :=
+    owner_of_composition (transaction := transaction) composition atTx indexed present
+  exact ⟨tx, source, by rw [composition.accepted.binding.2.1, txs]; rfl, shape,
+    original, same, index, within⟩
+
 /-- The source grammar enforces proof/signature widths and multiplicity as
 well as the conditional anchor and present-bundle shape. -/
 theorem Occurrence.materialized_wellFormed {source : Occurrence} {prepared : Prepared}

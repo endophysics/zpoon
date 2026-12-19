@@ -1,8 +1,10 @@
 """Original-source Sapling installed-tree observations on the real mixed actor.
 
 The native receipts are retained production observations, not fresh primitive
-proofs. The Pedersen compression provider is shared by the staged execution and
-pure finite-interpretation replay. This module does not claim cryptographic
+proofs. Modern Sapling recovery traces added for their replay are supplemental
+independent reference results, not native observations. The Pedersen
+compression provider is shared by the staged execution and pure
+finite-interpretation replay. This module does not claim cryptographic
 independence or full historical Sapling provenance.
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ from mixed_block_context import _assert_trace, _open_stage, _raw, _request, _row
 from observations import identity
 from qualification import require, run_process
 from sapling_reference import Q, check_receipt
+from sapling_recovery_transport import load_pinned_script_frames
 from v4_cases import _parse_v4_transaction
 from v5_cases import parse_v5
 from v6_reference import _block
@@ -293,7 +296,7 @@ def retained(output):
         item = identity(output / name)
         del item['path']
         _strict_equal(item, origin['roles']['output/history/' + name], 'retained ' + name)
-    rows = _rows(output / 'script-history.input.jsonl', 'retained Script history')
+    rows = load_pinned_script_frames(output, descriptor='script-capsule.raw')
     selected = [r for r in rows if r['request']['id'].startswith('original-')][:429]
     require([r['request']['id'] for r in selected] == [f'original-{h}' for h in range(1,430)],
             'incorrect retained production selection')

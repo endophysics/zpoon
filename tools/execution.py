@@ -138,7 +138,17 @@ HISTORY_EPOCHS = (
     ("nu6_2", 2, 0x5437f330), ("nu6_3", 3, 0x37a5165b), ("nu7", 3, 0x77190ad9),
 )
 
+SAPLING_RECOVERY_GATE = "sapling-coinbase-recovery"
+SAPLING_RECOVERY_FAMILIES = {
+    "sapling-recovery-native-v5", "sapling-recovery-native-v6", "sapling-recovery-wrong-ovk",
+    "sapling-recovery-absence", "sapling-recovery-association", "sapling-recovery-late-check",
+    "sapling-recovery-continuation", "sapling-recovery-branch", "sapling-recovery-reference",
+    "sapling-recovery-mutations", "sapling-recovery-transport", "sapling-recovery-native-comparison",
+    "sapling-recovery-downstream", "sapling-recovery-build-provenance",
+}
+
 CONTROL_GATES = {
+    SAPLING_RECOVERY_GATE: {"families": SAPLING_RECOVERY_FAMILIES},
     branch.GATE: {"families": branch.FAMILIES},
     sigops.GATE: {"families": sigops.FAMILIES},
     script_vm.GATE: {"families": script_vm.FAMILIES},
@@ -177,6 +187,25 @@ CONTROL_GATES = {
 LEGACY_ADAPTER = ("crates/historical-native/eras/legacy_era_adapter.cpp",
                   "crates/historical-native/eras/legacy_script_job.hpp")
 CONTROL_SCRIPTS = {
+    SAPLING_RECOVERY_GATE: ("tools/sapling_recovery_qualification.py", "tools/sapling_recovery_reference.py",
+                           "tools/sapling_recovery_sessions.py", "tools/sapling_recovery_transport.py",
+                           "tools/sapling_recovery_mutations.py", "tests/test_sapling_recovery.py",
+                           "tools/sapling_recovery_build.py", "tools/sapling_recovery_native.py",
+                           "tools/sapling_recovery_source.py", "tools/sapling_recovery_capsule.py",
+                           "examples/downstream/SaplingRecovery.lean", "lean/Tests/ConcreteBlakeRuntime.lean",
+                           "tests/test_sapling_recovery_transport.py", "tests/test_sapling_recovery_native.py",
+                           "tests/test_sapling_recovery_mutations.py", "tests/test_sapling_recovery_source.py",
+                           "fixtures/golden/sapling-recovery-model.json", "lean/Tests/SaplingRecoveryWitness.lean",
+                           "crates/offline-native/src/historical/sapling_recovery.rs",
+                           "crates/offline-native/src/historical/nu5_sapling_adapter.rs",
+                           "crates/offline-native/src/historical/sapling_recovery_fixture.rs",
+                           "tests/test_sapling_recovery_gate.py", "fixtures/golden/sapling-recovery-nu7-h412.json",
+                           "lean/Tests/SaplingRecovery.lean",
+                           "lean/Zcash/Runtime/Historical/Protocol.lean",
+                           "lean/Zcash/Validation/Historical/MixedBlockValidationExec.lean",
+                           "crates/offline-native/src/historical/nu5_primitives.rs",
+                           "crates/offline-native/Cargo.lock", "atlas/source/source.lock.json",
+                           "requirements/vendor-zebra.json", "toolchains.lock.toml"),
     branch.GATE: branch.SOURCES,
     sigops.GATE: sigops.SOURCES,
     script_vm.GATE: script_vm.SOURCES,
@@ -1244,6 +1273,8 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                            "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
+        # The recovery gate owns one receipt-bearing build for both standalone
+        # and suite invocation. Shared historical builds below remain independent.
         if branch.GATE in control_scenarios:
             gates.append(({branch.GATE}, root / "lean", [lake, "build", branch.sessions.TARGET,
                           "+Tests.BranchMutationWitness"], branch.sessions.TARGET))
@@ -1794,11 +1825,15 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
-    if gate == branch.GATE:
+    if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
-            raise FileNotFoundError("historical-branch requires the configured NU7 corpus and Script authority")
+            raise FileNotFoundError(f"{gate} requires the configured NU7 corpus and Script authority")
         inputs.append(identity(assets / "branch/script-vm-capsule.json"))
-    if gate in {script_vm.GATE, sapling_tree.GATE, branch.GATE}:
+        if gate == SAPLING_RECOVERY_GATE:
+            from sapling_recovery_sessions import FIXTURES
+            inputs.extend(identity(assets / "sapling-recovery-fixtures" / name)
+                          for name in ("fixture.json", *FIXTURES.values()))
+    if gate in {script_vm.GATE, sapling_tree.GATE, branch.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
             raise FileNotFoundError(f"{gate} requires --inputs with the configured NU7 corpus")
         inputs.extend(identity(assets / "corpora/nu7" / name) for name in
@@ -1833,10 +1868,12 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--inputs", str(assets), "--source-archives", str(archives), "--native-dir", str(canopy.parent)]
     if gate == script_vm.GATE:
         command += ["--inputs", str(assets), "--native-dir", str(canopy.parent)]
-    if gate == branch.GATE:
+    if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
-            raise FileNotFoundError("historical-branch requires --inputs")
+            raise FileNotFoundError(f"{gate} requires --inputs")
         command += ["--authority", str(assets / "branch"), "--corpus", str(assets / "corpora/nu7")]
+        if gate == SAPLING_RECOVERY_GATE:
+            command += ["--sapling-recovery-fixtures", str(assets / "sapling-recovery-fixtures")]
     if gate == HISTORY_GATE:
         command += ["--history-component", str(root / "lean/.lake/build/bin" / HISTORY_COMPONENT),
                     "--blake-backend", str(target_dir(root) / "release" / HISTORY_BACKEND),
@@ -2037,7 +2074,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                                worker=worker, nu6_evidence=nu6_evidence,
                                nu62_evidence=nu62_evidence, nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence,
                                nu5_evidence=nu5_evidence, utxo_authorities=utxo_authorities, toolchains=toolchains)
-        if gate == branch.GATE:
+        if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
             argv += ["--expected-contract-digest", contract]
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
@@ -2069,6 +2106,16 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                 and details["cases"] and all(type(case.get("executions")) is int and case["executions"] > 0
                                              for case in details["cases"]),
                 f"{gate}: receipt lacks a positive executed-control inventory")
+        if gate == SAPLING_RECOVERY_GATE:
+            import sapling_recovery_qualification
+            sapling_recovery_qualification.check_evidence(runtime, details["cases"], families)
+            deps = load_json(runtime / "dependencies.json")
+            binaries.extend(identity(path, executable=True) for path in sapling_recovery_qualification.build.programs(root))
+            binaries.append(identity(Path(deps["nativeTest"]["executable"]["path"]), executable=True))
+            require(deps["sourceSha256"] == source and deps["contractDigest"] == contract and
+                    deps["toolchains"] == toolchains and
+                    [deps["python"], *deps["programs"], deps["nativeTest"]["executable"]] == binaries,
+                    "foreign Sapling recovery qualification")
         if gate == branch.GATE:
             branch.check_evidence(runtime, details["cases"], families)
             deps = load_json(runtime / "dependencies.json")

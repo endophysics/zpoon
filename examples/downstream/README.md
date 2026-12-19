@@ -142,6 +142,14 @@ primitive truth to read two original Actions and their completion records.
 Distinct observed values imply distinct recovered notes. No whole-operation
 recovery or hidden-balance premise is required. Run `lake build IronwoodRecovery`.
 
+## Sapling coinbase recovery
+
+`lake build SaplingRecovery` checks [the first-payment example](SaplingRecovery.lean).
+It selects output zero from the original V6 coinbase and reads its recovered
+recipient and unsigned value at the first funding decision. The decision can
+leave the obligations unchanged: a permitted surplus is not a funding payment.
+No SDK success, chosen plaintext or native recovery meaning is supplied.
+
 ## Sapling tree
 
 `lake build SaplingTree` checks [the consumer](SaplingTree.lean).

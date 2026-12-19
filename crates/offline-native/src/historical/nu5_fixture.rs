@@ -14,6 +14,7 @@ mod nu61_fixture;
 mod nu62_fixture;
 mod nu63_fixture;
 mod nu7_fixture;
+mod sapling_recovery_fixture;
 mod profile;
 mod snapshot;
 #[path = "reward_fixture.rs"]
@@ -208,6 +209,15 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<()> {
     let mut arguments = env::args_os().skip(1).peekable();
+    if arguments.peek().is_some_and(|arg| arg == "--sapling-recovery") {
+        arguments.next();
+        let (Some(profile), Some(corpus), Some(output), None) =
+            (arguments.next(), arguments.next(), arguments.next(), arguments.next())
+        else {
+            return Err("usage: historical-nu5-fixture --sapling-recovery PROFILE CORPUS NEW_OUTPUT_DIR".into());
+        };
+        return sapling_recovery_fixture::generate(profile.into(), corpus.into(), output.into()).await;
+    }
     if arguments.peek().is_some_and(|arg| arg == "--action-context" || arg == "--sapling-context" || arg == "--ironwood-context") {
         let mode = match arguments.next().as_deref() {
             Some(arg) if arg == "--sapling-context" => nu63_fixture::ContextMode::Sapling,

@@ -22,9 +22,6 @@ import all Zcash.Chain.Historical.PoolLedgerSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
-import all Zcash.Primitives.Blake2b256.Compression.Constants
-import all Zcash.Primitives.Blake2b256.Compression.Exec
-import all Zcash.Primitives.Blake2b256.Exec
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.ShieldedPublicationProofs

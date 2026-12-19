@@ -105,7 +105,9 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
       CheckedHistory.readCompletion scope.prepared receipts = .ok notes.native ∧
       Sigops.agrees scope.commitments.projection scope.prepared receipts = true ∧
       IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
-        notes.native.ironwoodRecovered = .ok () := by
+        notes.native.ironwoodRecovered = .ok () ∧
+      SaplingRecovery.check scope.commitments.projection scope.prepared receipts
+        notes.native.recovered = .ok () := by
   cases policy : CheckedHistory.selectWindows scope.prepared <;>
     cases trees : NoteTreeValidation.prepare scope.prepared scope.commitments.projection <;>
     cases refusal : NoteTreeValidation.failedAppend scope.prepared receipts <;>
@@ -120,9 +122,14 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
   | error e => simp [recovery] at ok
   | ok u =>
     cases u
-    simp [recovery] at ok
-    cases ok
-    exact ⟨rfl, rfl, rfl, rfl, recovery⟩
+    cases sapling : SaplingRecovery.check scope.commitments.projection scope.prepared receipts
+        native.recovered with
+    | error e => simp [recovery, sapling] at ok
+    | ok unit =>
+      cases unit
+      simp [recovery, sapling] at ok
+      cases ok
+      exact ⟨rfl, rfl, rfl, rfl, recovery, sapling⟩
 
 theorem compareSapling_success {modern completed : Completion} {tree : TreeState}
     (ok : compareSapling modern tree = .ok completed) :
@@ -207,7 +214,16 @@ theorem finish_recovery {blake sinsemilla pedersen scope receipts result}
   obtain ⟨_, _, _, _, same, returned, planned, built, _⟩ :=
     finish_success_plans blake scope receipts result accepted
   simpa only [Accepted.commitments, Accepted.prepared, same, returned, (NoteTreeValidation.plan_success built).1]
-    using (planNotes_success planned).2.2.2.2
+    using (planNotes_success planned).2.2.2.2.1
+
+theorem finish_sapling_recovery {blake sinsemilla pedersen scope receipts result}
+    (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :
+    SaplingRecovery.check result.commitments.projection result.prepared result.receipts
+      result.completion.recovered = .ok () := by
+  obtain ⟨_, _, _, _, same, returned, planned, built, _⟩ :=
+    finish_success_plans blake scope receipts result accepted
+  simpa only [Accepted.commitments, Accepted.prepared, same, returned, (NoteTreeValidation.plan_success built).1]
+    using (planNotes_success planned).2.2.2.2.2
 
 theorem finish_sapling {blake sinsemilla pedersen scope receipts result}
     (accepted : finish blake sinsemilla pedersen scope receipts = .ok result) :

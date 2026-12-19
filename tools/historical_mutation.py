@@ -63,6 +63,7 @@ RUST_SOURCE_ROOTS = (
     Path("profiles"),
     Path("vendor/zebra"),
     Path("requirements/vendor-zebra.json"),
+    Path("fixtures/golden/sapling-recovery-model.json"),
 )
 RUST_IGNORED_NAMES = {".git", "target", "__pycache__", ".DS_Store"}
 RUST_IGNORES = shutil.ignore_patterns(*RUST_IGNORED_NAMES)

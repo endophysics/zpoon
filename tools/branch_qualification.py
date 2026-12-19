@@ -28,6 +28,7 @@ SOURCES = ('requirements/current-contract.json', 'profiles/configured-regtest-nu
            'lean/Zcash/Runtime/Historical/BranchProbe.lean', 'tools/lean_header.py', 'tools/lean_artifacts.py',
            'tools/mutation_module_closure.py', 'tools/nu8_native_controls.py', 'tools/utxo_provenance_reference.py',
            'tools/historical_difficulty_vectors.py', 'tools/script_vm_capsule.py', 'tests/test_branch_reference.py',
+           'tools/sapling_recovery_transport.py', 'tools/sapling_recovery_reference.py',
            *(f'tools/branch_{name}.py' for name in ('qualification', 'native', 'reference', 'reference_cases',
                                                    'replay', 'sessions', 'mutations', 'shielded')),
            *(f'lean/Zcash/Chain/Historical/Branch{name}.lean' for name in

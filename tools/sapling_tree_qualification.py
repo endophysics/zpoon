@@ -21,6 +21,7 @@ SOURCES = (
     'tools/sapling_tree_component_faults.py', 'tools/sapling_tree_reference.py',
     'tools/sapling_tree_vectors.py', 'tools/sapling_reference.py', 'tests/sapling_tree_evidence_controls.py',
     'tools/sapling_tree_genuine.py', 'tools/sapling_tree_mutations.py',
+    'tools/sapling_recovery_transport.py', 'tools/sapling_recovery_reference.py',
     'tools/note_tree_semantic_mutations.py', 'tools/v5_wire_mutations.py',
     'tools/lean_header.py', 'tools/lean_artifacts.py', 'tools/historical_mutation.py',
     'tests/test_sapling_tree_mutations.py',

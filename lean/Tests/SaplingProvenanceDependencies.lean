@@ -30,12 +30,7 @@ import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Proofs
-import all Zcash.Primitives.Blake2b256.Compression.Constants
-import all Zcash.Primitives.Blake2b256.Compression.Exec
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
-import all Zcash.Primitives.Blake2b256.Compression.Spec
-import all Zcash.Primitives.Blake2b256.Exec
-import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
