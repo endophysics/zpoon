@@ -129,7 +129,6 @@ def observations(root, output, selected, upstream, selection, *, run=None):
     replies = obs.read_frames(output / 'probe.stderr')
     entries = obs.compare(rows, expected, actual, wanted, replies)
     entries += obs.challenge(root, rows, expected, actual, wanted, replies, selected)
-    entries += command_evidence(output, selected)
     if run:
         faults.run(root, output, probe, lock, *single)
         bonsai.qualify(root, output, native, upstream)
@@ -150,6 +149,7 @@ def observations(root, output, selected, upstream, selection, *, run=None):
     if run:
         (output / 'vectors.jsonl').write_bytes(vector_input)
         invoke(root, output, 'vectors', data=vector_input)
+    entries += command_evidence(output, selected)
     require((output / 'vectors.jsonl').read_bytes() == vector_input and
             equal(obs.read_frames(output / 'vectors.stdout'), roots), 'Lean hash domains, digest indices or roots')
     entries += [('lean-' + r['id'], 'pq-reconstruction', 'matched') for r in roots]
