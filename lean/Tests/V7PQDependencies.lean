@@ -337,7 +337,8 @@ import all Zcash.Validation.Historical.V6ProjectionSpec
 namespace Tests.V7PQDependencies
 open Lean Elab Command Zcash.Experimental.NU8.Authorization.PQ
 
-private meta def requireDeps (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
+private meta def requireDeps (env : Environment) (root : Name) (required : List Name)
+    (forbidden : List Name := []) : CommandElabM Unit := do
   let mut seen : NameSet := {}
   let mut pending := #[root]
   while !pending.isEmpty do
@@ -351,10 +352,15 @@ private meta def requireDeps (env : Environment) (root : Name) (required : List 
   for n in required do
     unless (env.find? n).isSome && seen.contains n do throwError "{root} omits {n}"
     logInfo m!"pq: {root} uses {n}"
+  for n in forbidden do
+    if seen.contains n then throwError "{root} depends on {n}"
+    logInfo m!"pq: {root} independent of {n}"
 
 run_cmd do
   let env ← getEnv
   for root in [``Bonsai.verify_iff, ``Bonsai.qualifying_chain_cost, ``Bonsai.signature_fields_exact,
+      ``Bonsai.signature_readback, ``VM.parse_source, ``VM.parse_pushes_valid, ``VM.parse_framing,
+      ``VM.checks_eq_countP, ``Authorized.empty, ``Execution.cost, ``retained,
       ``VM.execute_success, ``VM.replay_iff, ``VM.parse_commitment, ``every_input, ``every_output,
       ``OriginalJob.signing, ``check_iff, ``check_refusal, ``verified, ``hashed, ``pending, ``interval_cost] do
     for n in ← collectAxioms root do
@@ -369,6 +375,7 @@ run_cmd do
   requireDeps env ``verified [``Refines.verify, ``Bonsai.Valid, ``VM.execute_success, ``Authentic]
   requireDeps env ``Bonsai.Valid [``Bonsai.ForsRel, ``Bonsai.LayerRel, ``Bonsai.ChainRel, ``Bonsai.PathRel,
     ``Bonsai.messagePrefix, ``Bonsai.digitsOK, ``Bonsai.digest, ``Bonsai.Hashes.blake2s, ``Bonsai.Hashes.blake2b]
+    [``Bonsai.verify, ``Bonsai.reconstruct, ``Adapter.verify]
   requireDeps env ``Bonsai.verify [``Bonsai.reconstruct, ``Bonsai.forsPublic, ``Bonsai.climb, ``Bonsai.chain]
 
 #print Refines
@@ -390,5 +397,16 @@ run_cmd do
 #check VM.parse_framing
 #check VM.checks_eq_countP
 #check Bonsai.verify_iff
+#check Bonsai.signature_fields_exact
+#check Bonsai.signature_readback
+#check Bonsai.qualifying_chain_cost
+#check VM.parse_source
+#check VM.parse_pushes_valid
+#check VM.parse_commitment
+#check VM.replay_iff
+#check VM.execute_success
+#check retained
+#check Authorized.empty
+#check pending
 
 end Tests.V7PQDependencies

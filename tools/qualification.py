@@ -1009,6 +1009,15 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
     typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_pq_qualification as pq
+    pq_gate = subcommands.add_parser(pq.GATE)
+    pq_gate.set_defaults(run_component=pq.run)
+    pq_gate.add_argument("--mutation-output", type=Path, help="independently sealed PQ mutation artifacts")
+    pq_gate.add_argument("--expected-mutation-digest", help="expected immutable campaign and script digest")
+    for value in ("probe", "native", "upstream"):
+        pq_gate.add_argument("--" + value, type=Path, required=True)
+    pq_gate.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                         required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import v7_legacy_qualification as legacy
     execution = subcommands.add_parser(legacy.GATE)
     execution.set_defaults(run_component=legacy.run)
