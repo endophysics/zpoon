@@ -68,6 +68,10 @@ The [original block component](docs/qualification.md#experimental-v1v7-block-con
 derives both trees and the ordered resolver input directly from one block buffer.
 Its [authorization interface](docs/block-authorization/README.md) binds
 finished V7 shielded answers to the original occurrences.
+[Shielded candidate effects](docs/qualification.md#experimental-shielded-candidate-effects)
+check the owning parent maps and propose balances, trees and inventories
+for V5–V7 blocks. Only V7-only blocks can obtain the additional shielded
+authorization result. Neither result publishes state.
 
 ## Commands
 

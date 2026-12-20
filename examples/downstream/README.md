@@ -2,6 +2,16 @@
 
 Run `lake build` from this directory to build the examples as a separate package against Zpoon's public library.
 
+## Experimental shielded candidate effects
+
+Run `lake build V7State`. [`V7State.lean`](V7State.lean) reads the candidate's
+balances, exact maps, fresh keys and ordered commitments from `construct`.
+`contextual_trees` requires represented parent trees and identifies the three
+proposed frontiers, roots and counts. `authorized_sapling` and
+`authorized_actions` use the same candidate and original occurrence to derive
+the balance link and checked calls. Only the verified-statement conclusions
+need adapter or verifier meaning. No example assumes block acceptance.
+
 ## Experimental V1–V7 blocks
 
 Run `lake build V7Block`. [`V7Block.lean`](V7Block.lean) connects a V7 legacy

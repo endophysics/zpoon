@@ -32,12 +32,18 @@ structure Backend where private mk ::
   session : IO.Ref (Option Session)
   nextJob : IO.Ref Nat
   activeJob : IO.Ref (Option Nat)
+  strictCleanup : Bool
+
+/-- Request loops promising checked retirement must not continue on a failed
+kill or wait. Historical workers retain their original best-effort policy. -/
+def Backend.strict (backend : Backend) : Backend :=
+  { backend with strictCleanup := true }
 
 def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none⟩
+  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false⟩
 
 def Backend.createSapling (path : String) : IO Backend := do
-  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none⟩
+  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false⟩
 
 private def openSession (backend : Backend) : IO Session := do
   if let some session ← backend.session.get then return session
@@ -55,11 +61,16 @@ def Backend.stop (backend : Backend) : IO Unit := do
       let _ ← session.child.wait
       pure ()
 
+/-- Retire a stream after an invalid algorithm-specific or transport result. -/
+def Backend.retire (backend : Backend) : IO Unit := do
+  if backend.strictCleanup then backend.stop
+  else try backend.stop catch _ => pure ()
+
 /-- Every checked construction attempt gets a new identity, even after a failure. -/
 def Backend.allocateJob (backend : Backend) : IO (Except Error Nat) := do
   let job ← backend.nextJob.get
   if job ≥ jobBound then
-    try backend.stop catch _ => pure ()
+    backend.retire
     return .error .requestLimit
   backend.nextJob.set (job + 1)
   backend.activeJob.set (some job)
@@ -196,13 +207,8 @@ def Backend.exchangeJson (backend : Backend) (job : Nat) (expected : Json) :
     unless (row.getObjVal? "result").isOk do throw .malformedReply
     return rows
   let result ← exchange.run
-  if let .error _ := result then
-    try backend.stop catch _ => pure ()
+  if let .error _ := result then backend.retire
   return result
-
-/-- Retire a stream after an invalid algorithm-specific result. -/
-def Backend.retire (backend : Backend) : IO Unit := do
-  try backend.stop catch _ => pure ()
 
 /-- One dependent compression per round. Optional trace rows retain the sent
 request object and returned reply array after association and format checks;
@@ -217,8 +223,7 @@ def Backend.exchange (backend : Backend) (trace : Option (IO.Ref (Array Json)))
       trace.modify (·.push (Json.mkObj [("request", expected), ("replies", .arr rows)]))
     return [reply]
   let result ← exchange.run
-  if let .error _ := result then
-    try backend.stop catch _ => pure ()
+  if let .error _ := result then backend.retire
   return result
 
 end Zcash.Runtime.Historical.NoteTree

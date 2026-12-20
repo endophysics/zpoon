@@ -1269,6 +1269,147 @@ binary and lock identities, exact witness requests, pristine observations,
 mutant responses and preserved controls. It does not confer current evidence
 on a changed source, contract, family, or execution result.
 
+### Experimental shielded candidate effects
+
+Import `Zcash.Experimental.NU8` and use `ShieldedState.construct` for the
+pure byte consumer or `ShieldedState.submit` for the staged computation.
+[`V7State.lean`](../examples/downstream/V7State.lean) demonstrates the two
+strengths. A contextual result checks an original V5–V7 block's header
+commitments, resolver, public economic stages, owning-parent anchors,
+ordered freshness and the three tree constructions. Each proposed slice
+preserves unrelated entries and registers only its final root. The root
+handoff is not an MMR update. `submit` returns the retained state on both
+success and failure. Pre-V5 rows are outside this resolver domain.
+
+The V7-only option checks the original resolved shielded jobs and receipt
+coverage after tree construction. It does not check transparent authorization.
+Contextual results expose every V5/V6 ordinal as outstanding; requesting the
+stronger result with one of those rows returns `oldAuthorization`. The
+verifier's meaning, SHA and compression truth are separate premises. A
+well-shaped but false final compression can change the proposal: the gate
+checks the precise change, not a purported consensus rejection.
+
+`contextual_sources`, `contextual_position`, `contextual_fresh_prefix` and
+the map lookups in the example use the constructed candidate. With explicit
+parent tree representations, `contextual_trees` recovers the proposed
+frontiers and roots over the exact appended streams and their counts.
+`authorized_sapling` and `authorized_actions` take construction and checked
+authorization of that same candidate. The original signed occurrence fixes
+the bundle balance and checked calls without assuming verifier correctness.
+Sapling statement meaning requires the adapter premise; Action raw receipt
+meaning and representation/verifier meaning remain distinct. The gate builds
+the public example first, then audits private dependencies and axioms.
+
+The probe imports an explicitly supplied local cut, not deployment or
+ancestry. Use the block request shape below without caller transactions,
+plus `authorize` and `retained` as in `tools/v7_state_cases.py`. Retained
+words are wire hex; the block context history root is display hex. The
+resolver supplies the legacy UTXO projection and the extra PQ and FDLDF
+coordinates. Matching local state does not authenticate these extensions,
+funding, MMR peaks or an imported history. The resolver's stronger public
+amount domain still applies. Synthetic mixed and balance fixtures exercise
+state rules, not valid proofs. Full deployment, block acceptance and state
+installation remain outside the component; historical NU8 remains unsupported.
+
+#### Request and failure contract
+
+`v7_state_probe TREE NATIVE` reads one UTF-8 batch (maximum 16 MiB), ignoring
+empty lines. Each nonempty line gets one ordered JSON response. A refusal has
+`error` (short code), `detail` (`category`, `stage`, and applicable `pool`,
+`ordinal`, `key`, `key2`, `reason`), `id`, `retained`, `saplingTrace`,
+`actionTrace` and `native`. Ordinals and field indices are zero-based. For an
+unsupported V7 tag `key` and `key2` are the type and variant. Absent locations
+are omitted; the shared Action provider error cannot identify a pool.
+
+| `detail.category` | Interpretation |
+|---|---|
+| `request` | JSON/envelope, resolver, context, association or ambiguous SHA table |
+| `unsupported` | Unsupported version, tag, commitment mode, deployment capability or requested authorization strength |
+| `resource` | Component envelope, framing count, message, digest, verifier input or tree work budget |
+| `parent` | Malformed retained input, inconsistent local cut, cached frontier, count or root |
+| `rule` | Block or payload rule, header comparison, economics, anchor, freshness, field encoding or tree capacity |
+| `provider` | Transport, malformed reply, missing SHA answer, association or execution inconsistency |
+| `invalid` | Correctly associated, checked negative shielded verification |
+
+The outer cut is capped at 256 KiB of block bytes, 4,096 resolver entries
+and a 2,000,000 resolver budget. Association is checked before these limits.
+The lower staged block adapter's 2,000,000-byte raw guard, padded-tree
+guard and digest input limits are component bounds here, not new NU8
+consensus verdicts. The shielded scheduling count restriction (strictly
+below 65,536) and 32-level tree capacity are domain rules, not caller budgets.
+A verifier representation refusal is not a checked cryptographic negative.
+
+A JSON parse error or duplicate outer field yields `id: null`, as does a
+missing or non-string outer ID. Otherwise the response uses that ID, never
+a conflicting resolver ID. Decoder refusals have `retained: null`, no job
+and empty observations. Decoded attempts allocate a fresh tree job, echo
+the same imported parent and report only completed exchanges. Neither
+response installs anything. A failed submission retires both provider
+sessions; the per-exchange watchdog is joined before another request.
+Unusable configuration, overlong or non-UTF-8 batches, exhausted job
+identities, unexpected IO exceptions, failed cleanup or broken output
+terminate the process. Do not treat partial output as a completed batch.
+These IO properties are exercised separately from `submit_preserves`.
+
+Use a fresh external `$RUN`, a verified `vendor/zebra`, a separate matching
+`$ZEBRA` checkout and an independently selected `$CONTRACT`. The public
+factory transcript supplies effects and signed bytes, not verdicts. Its
+request keys include the ordered messages. The gate reruns the unmodified
+native verifier, rebuilds private proof and mutation closures independently,
+and compares every request and result with the original-field reader and
+interval-tree model. The latter shares native compression only. Provider
+faults target the last Ironwood round between two native three-pool positives.
+The gate records fresh provider sessions after transport failures. The
+`boundary.stdin` batch interleaves authorized Orchard requests with individual
+failures, including matching versus foreign budgets. The reader re-derives
+the exact stream and checks all fields, including subsequent tree job IDs.
+Use the `.tar.xz` suffix for this capsule. It selects XZ compression so the
+complete module artifacts and elaborated environment fit under 200 MB.
+
+```sh
+(cd lean && lake build v7_state_probe +Tests.V7StateDependencies)
+cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin historical-canopy-reference
+cargo build --locked --offline --release --manifest-path crates/shielded-native/Cargo.toml
+ZPOON_QUALIFICATION_JOBS=2 python3 -B tools/qualification.py --root "$PWD" \
+  --output "$RUN/gate" v7-shielded-state --expected-contract-digest "$CONTRACT" \
+  --probe "$PWD/lean/.lake/build/bin/v7_state_probe" \
+  --tree "$PWD/crates/offline-native/target/release/historical-canopy-reference" \
+  --native "$PWD/crates/shielded-native/target/release/shielded-native" \
+  --fixtures fixtures/v7-shielded-state/factory.jsonl
+python3 -B tools/v7_state_review.py export --root "$PWD" --output "$RUN/gate" \
+  --revision "$(git rev-parse HEAD)" --vendor "$ZEBRA" --archive "$RUN/state.tar.xz" \
+  --descriptor "$RUN/state.json"
+```
+
+With the separately recorded descriptor SHA-256, use the matching trusted
+reader, not executable code from the archive. Reconsumption checks source
+and module inventories, the elaborated export, case identities, original
+bytes, ordered primitive calls and mutations. It does not execute archived
+programs, prove the builder honest or independently prove primitive results.
+Keep the archive, `state.json`, export receipt, separately pinned reader and
+both reader outputs together. Use Python 3.11 or later from the selected reader
+root. Set `RUN` to the relocated delivery and `ZEBRA` to a separate checkout.
+The single archived vector is not the dependency. To provision a fresh tree:
+
+```sh
+git clone --no-checkout https://github.com/ZcashFoundation/zebra.git "$ZEBRA"
+git -C "$ZEBRA" checkout --detach 534549fe6b4c851b4785515fd03380cbea9e1a23
+```
+
+Both commands below recompute the full file inventory against the reader's
+`requirements/vendor-zebra.json`. Use the descriptor digest from the separate
+selection record, not a digest inferred from the received archive.
+
+```sh
+python3 -B tools/v7_state_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/state.tar.xz" --descriptor "$RUN/state.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256" > relocated.json
+python3 -B tests/v7_state_review_controls.py --vendor "$ZEBRA" \
+  --archive "$RUN/state.tar.xz" --descriptor "$RUN/state.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256" > controls.json
+```
+
 ### Experimental V1–V7 block construction
 
 Import `Zcash.Experimental.NU8` and use `Zcash.Experimental.NU8.Block`.
