@@ -5,11 +5,13 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+import catalog
 import historical_adversarial as adversarial
 import historical_cases as cases
 import historical_genesis_mutants as genesis
 import historical_mutation as mutation
 from historical_evidence_controls import reject_case_inventory_changes
+from integrity import read_contract
 from observations import canonical_hash
 from qualification import require
 from v7_digest_json import encoded, equal, load
@@ -39,9 +41,23 @@ def identity(path, label):
 
 def plan(root, contract):
     _, seed, _ = adversarial.settings(root, 'fast')
-    requirements = cases.campaign_requirements(root, digest=contract)
+    # Full catalog validation runs at issuance. A cold reader has the sealed
+    # requirements and source model, not an entire checkout of every provision.
+    sealed = read_contract(root/'requirements/current-contract.json')
+    require(sealed['digest'] == contract, 'wrong fast campaign contract')
+    model = load(root/'requirements/model.json')
+    def campaigns(source):
+        return [s.get('neutral_campaign') for s in source['scenarios']
+                if s['id'] == catalog.ADVERSARIAL_SCENARIO]
+    plans = campaigns(sealed['requirements'])
+    require(len(plans) == 1 and isinstance(plans[0],dict) and equal(plans,campaigns(model)),
+            'fast campaign inventory differs from the selected contract')
+    requirements = plans[0]
     selected = cases.select_cases(seed=seed, generated=0)
-    cases.validate_obligations(root, selected)
+    obligations = {case['obligation'] for case in selected.values()}
+    for source in (model, sealed['requirements']):
+        ids = {row['id'] for group in ('rules','obligations','operations') for row in source[group]}
+        require(obligations <= ids, 'unknown fast campaign obligations')
     available = {op.name:op for op in adversarial.operators()}
     names = requirements['fast_operators']
     require(len(names) == len(set(names)) and all(n in available for n in names), 'invalid operator selection')
