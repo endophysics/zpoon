@@ -195,6 +195,10 @@ name = "v7_pq_probe"
 root = "Zcash.Runtime.V7PQProbe"
 
 [[lean_exe]]
+name = "nu8_policy_probe"
+root = "Zcash.Runtime.NU8PolicyProbe"
+
+[[lean_exe]]
 name = "v7_pq_vectors"
 root = "Tests.V7PQVectors"
 

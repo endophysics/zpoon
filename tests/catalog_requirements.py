@@ -834,12 +834,14 @@ class CatalogRequirements(unittest.TestCase):
                    for component in ("envelope", "shielded", "transparent", "shielded-authorization")}
         targets.add("operation:transaction:experimental-zip219")
         targets.add("operation:transaction:experimental-fees")
+        targets.add("operation:transaction:experimental-nu8-policy")
         for identity in self.catalog["upgrade_identities"]:
             scoped = catalog.view(self.catalog, upgrade=identity["label"])
             self.assertFalse(targets.intersection(row["id"] for row in scoped["operations"]))
         for target in targets:
             operation = next(row for row in self.catalog["operations"] if row["id"] == target)
-            self.assertEqual(operation["transaction_formats"], [5, 6, 7] if target.endswith(("zip219", "fees")) else [7])
+            self.assertEqual(operation["transaction_formats"],
+                             [5, 6, 7] if target.endswith(("zip219", "fees", "nu8-policy")) else [7])
 
             def promote(model):
                 next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]
