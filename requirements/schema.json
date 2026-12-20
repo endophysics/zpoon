@@ -402,6 +402,20 @@
         "authorization_mutations": {"$ref": "#/$defs/scenario/properties/v7_mutations"},
         "pq_controls_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "pq_mutations": {"$ref": "#/$defs/scenario/properties/legacy_mutations"},
+        "policy_controls_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "policy_mutations": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["fault", "kind", "witness", "preserved"],
+            "properties": {
+              "fault": {"$ref": "#/$defs/case_slug"},
+              "kind": {"enum": ["behavioral-kill", "expected-proof-failure", "coupled-reference-regression"]},
+              "witness": {"$ref": "#/$defs/case_slug"},
+              "preserved": {"$ref": "#/$defs/case_slug"}
+            }
+          }
+        },
         "legacy_controls_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "legacy_mutations": {
           "type": "array", "minItems": 1, "uniqueItems": true,

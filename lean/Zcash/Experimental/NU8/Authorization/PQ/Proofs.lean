@@ -11,6 +11,21 @@ public import Zcash.Experimental.NU8.Authorization.PQ.SourceProofs
 namespace Zcash.Experimental.NU8.Authorization.PQ
 open Zcash.Transaction.V7 Zcash.Network.Historical
 
+/-- An oversized original script reaches the VM's size refusal without calls,
+rather than being classified as an unsupported capability. -/
+theorem oversized_replay {s : Session} {r : Record}
+    (size : 174080 < r.input.script.size) (body : r.body = none)
+    (calls : r.calls = []) :
+    replay s r = some (.error .scriptSize) := by
+  simp [replay, VM.parse, VM.parseUnchecked, size, body, calls]
+
+theorem oversized_first {s : Session} {out : Coins.Proposal} {r : Record}
+    (domain : supported out = true) (jobs : jobs out = r.input :: js)
+    (size : 174080 < r.input.script.size) (body : r.body = none)
+    (calls : r.calls = []) :
+    finish s out ⟨s, [r]⟩ = .error (.script r.input.occurrence r.input.index .scriptSize) := by
+  simp [finish, domain, jobs, scan, oversized_replay size body calls]
+
 /-- Authentic results for the actual arguments of a single completed foreign
 call. Neither the VM state nor its final outcome is an adapter predicate. -/
 def Returned (a : Adapter) (call : Receipt) : Prop :=

@@ -362,7 +362,6 @@ def expected(request):
         if tr is not None and any(
             x["auth"]["variant"] != "0"
             or len(bytes.fromhex(x["auth"]["info"][2])) != 1
-            or len(bytes.fromhex(x["auth"]["scriptSig"][2])) > 174080
             for x in tr["pqInputs"]
         ):
             return {"id": q["id"], "parent": parent, "error": "unsupported"}

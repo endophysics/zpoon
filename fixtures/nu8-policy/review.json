@@ -1,0 +1,30 @@
+{
+  "responses": {
+    "r-v5-p2sh": {"stage":"complete","code":"ok","versions":[7,5],"p2sh":1},
+    "r-v6-p2sh": {"stage":"complete","code":"ok","versions":[7,6],"p2sh":1},
+    "r-old-p2sh-20000": {"stage":"complete","code":"ok","legacy":19999,"p2sh":1,"total":20000},
+    "r-old-p2sh-20001": {"stage":"resource","code":"sigops","legacy":20000,"p2sh":1,"total":20001},
+    "r-legacy-false-top": {"stage":"authorization","code":"legacyScript","reason":"falseTop"},
+    "r-pq-false-top": {"stage":"authorization","code":"pqScript","reason":"falseTop"},
+    "r-pq-size-174080": {"stage":"complete","code":"ok","covered":174080},
+    "r-pq-size-174081": {"stage":"preflight","code":"pqScriptSize"},
+    "r-pq-size-earlier-provider": {"stage":"preflight","code":"pqScriptSize"}
+  },
+  "fastRejections": [
+    "truncated", "duplicated", "unknown-failed",
+    "same-cardinality-substitution", "dropped-positive", "omitted-operator",
+    "wrong-source", "wrong-contract", "changed-disposition",
+    "inconsistent-plan", "failed-prerequisite", "survivor",
+    "missing-command-result", "missing-evidence-control", "changed-formal-outcome",
+    "dropped-operator-build",
+    "empty-proof-failure-streams", "nonexistent-proof-failure-stream", "changed-proof-stream-hash",
+    "proof-timeout", "foreign-build-command", "invalid-mutant-executable-identities",
+    "baseline-executable-in-mutant-command", "wrong-mutant-path", "foreign-mutant-digest",
+    "malformed-mutant-digest", "changed-profile", "changed-case-input",
+    "unselected-build-tool", "missing-isolation-flag", "foreign-control-program",
+    "foreign-baseline-program", "reordered-build", "dropped-proof-stream",
+    "foreign-proof-stream", "wrong-proof-location", "extra-substantive-error",
+    "missing-goal-fragment", "zero-mutant-length", "negative-mutant-length",
+    "noninteger-mutant-length", "boolean-mutant-length"
+  ]
+}

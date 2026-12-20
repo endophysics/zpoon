@@ -7,6 +7,7 @@ from itertools import repeat
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sys
@@ -183,6 +184,23 @@ def _matches_wrong(observed, wrong) -> bool:
     return type(observed) is type(wrong) and observed == wrong
 
 
+def proof_failure(operator: Operator, transcript: str, status: int, timed_out: bool) -> dict:
+    """Classify a completed build against the authored claim, never its reported verdict."""
+    rejection = operator.proof_rejection
+    diagnostics = [line for line in transcript.splitlines()
+                   if line.startswith("error: ") and line != "error: build failed"]
+    if (type(status) is not int or status != 1 or timed_out is not False or len(diagnostics) != 1
+            or not re.match(r"error: " + re.escape(rejection.location) + r"[0-9]+: "
+                            + re.escape(rejection.diagnostic), diagnostics[0])
+            or not all(fragment in transcript for fragment in rejection.evidence)):
+        raise InvalidMutation(f"unchanged proof did not fail at its semantic claim: {rejection.claim}")
+    countermodel = (operator.name in GENESIS_OMISSIONS or operator.name in NU7_ACCOUNTING_OMISSIONS
+                    or operator.name in DIFFICULTY_OMISSIONS)
+    return {"outcome": "unchanged-claim-rejected" if countermodel else "proof-kill",
+            "claim": rejection.claim, "unchangedProofTarget": operator.proof,
+            "diagnostic": diagnostics[0], "diagnosticEvidence": list(rejection.evidence)}
+
+
 def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed: list[dict], limits: Limits,
                capsule: dict | None = None, difficulty_independence_controls: dict | None = None) -> dict:
     directory = work / operator.name
@@ -247,18 +265,8 @@ def experiment(root: Path, work: Path, operator: Operator, baseline: dict, fixed
             if operator.proof is not None:
                 transcript, _, status = build_lean(candidate, directory, operator.proof, commands,
                                                     seconds=limits.build_seconds, memory_mib=limits.memory_mib, check=False)
-                rejection = operator.proof_rejection
-                if rejection is not None:
-                    diagnostics = [line for line in transcript.splitlines()
-                                   if line.startswith("error: ") and line != "error: build failed"]
-                    if (status != 1 or len(diagnostics) != 1 or rejection.location not in diagnostics[0]
-                            or rejection.diagnostic not in diagnostics[0]
-                            or not all(evidence in transcript for evidence in rejection.evidence)):
-                        raise InvalidMutation(f"unchanged proof did not fail at its semantic claim: {rejection.claim}")
-                    row["formal"] = {"outcome": "unchanged-claim-rejected" if genesis or nu7_accounting or difficulty else "proof-kill",
-                                     "claim": rejection.claim,
-                                     "unchangedProofTarget": operator.proof, "diagnostic": diagnostics[0],
-                                     "diagnosticEvidence": list(rejection.evidence)}
+                if operator.proof_rejection is not None:
+                    row["formal"] = proof_failure(operator, transcript, status, commands[-1]["timedOut"])
                     if operator.name in INDEPENDENT_RULE_PROOFS:
                         row["formal"]["witness"] = identity(
                             root / "lean" / Path(*operator.proof.split(".")).with_suffix(".lean"))
@@ -371,15 +379,9 @@ def _shrink(root: Path, work: Path, binary: Path, profile: dict, original: dict,
 
 
 
-def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits: Limits,
-                  *, source: str, reference: Path | None = None, cases: dict | None = None,
-                  nullifier_reference: Path | None = None, fast_checks: bool = False
-                  ) -> tuple[list[dict], list[dict], list[dict], dict, dict | None]:
-    require(selected or cases, "no cases or semantic mutations selected")
-    jobs = mutation_jobs()
-    work.mkdir()
-    commands: list[dict] = []
-    programs, baselines, snapshot = {}, {}, {}
+def frozen_sources(root: Path, *, include_cases: bool, reference: Path | None = None,
+                   nullifier_reference: Path | None = None) -> list[Path]:
+    """Ordered fixed source prerequisites, including repeated proof targets."""
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
     frozen.extend(root / "tools" / file for file in (
         "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
@@ -403,6 +405,24 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         frozen.append(reference)
     if nullifier_reference is not None:
         frozen.extend((nullifier_reference, Path(nullifier_comparison.__file__)))
+    if include_cases:
+        frozen.extend(root / "tools" / name for name in ("historical_cases.py", "monetary_cases.py",
+                                                         "transition_cases.py", "nullifier_cases.py", "legacy_v1_cases.py"))
+        frozen.append(root / "lean/Tests/WireV1Cases.lean")
+    return frozen
+
+
+def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits: Limits,
+                  *, source: str, reference: Path | None = None, cases: dict | None = None,
+                  nullifier_reference: Path | None = None, fast_checks: bool = False
+                  ) -> tuple[list[dict], list[dict], list[dict], dict, dict | None]:
+    require(selected or cases, "no cases or semantic mutations selected")
+    jobs = mutation_jobs()
+    work.mkdir()
+    commands: list[dict] = []
+    programs, baselines, snapshot = {}, {}, {}
+    frozen = frozen_sources(root, include_cases=cases is not None, reference=reference,
+                            nullifier_reference=nullifier_reference)
     case_rows, model_only, capsules = {}, {}, {}
     groups = {op.probe for op in selected if op.probe not in PROOF_PROBES}
     if cases is not None:
@@ -411,9 +431,6 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         active = {name: case for name, case in cases.items() if case["level"] == "component"}
         model_only = {name: case for name, case in cases.items() if case["level"] == "model-only"}
         require(active, "selection has no executed component cases")
-        frozen.extend(root / "tools" / name for name in ("historical_cases.py", "monetary_cases.py",
-                                                         "transition_cases.py", "nullifier_cases.py", "legacy_v1_cases.py"))
-        frozen.append(root / "lean/Tests/WireV1Cases.lean")
         profile = identity(root / "profiles" / CLAIM_PROFILE)
         inputs = work / "inputs"
         inputs.mkdir()

@@ -1083,6 +1083,18 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     typed.add_argument("--shielded-output", type=Path, required=True, help="audited shared V7 build and prior observations")
     typed.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                        required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import nu8_policy_qualification as policy
+    policy_gate = subcommands.add_parser(policy.GATE)
+    policy_gate.set_defaults(run_component=policy.run)
+    policy_gate.add_argument("--state-source", type=Path, help="parallel checkout providing ShieldedState")
+    policy_gate.add_argument("--mutation-output", type=Path)
+    policy_gate.add_argument("--expected-mutation-digest")
+    policy_gate.add_argument("--proof-modules", type=Path)
+    policy_gate.add_argument("--expected-proof-digest")
+    for value in ("probe", "native", "legacy"):
+        policy_gate.add_argument("--" + value, type=Path, required=True)
+    policy_gate.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                             required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import v7_pq_qualification as pq
     pq_gate = subcommands.add_parser(pq.GATE)
     pq_gate.set_defaults(run_component=pq.run)
