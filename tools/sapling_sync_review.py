@@ -7,8 +7,7 @@ import tempfile
 import tomllib
 
 import integrity
-from lean_artifacts import module_files
-from lean_header import private_imports
+import sapling_sync_audit as audit
 from observations import source_closure
 import review_transport as transport
 from review_transport import archive_files, digest, require
@@ -20,10 +19,7 @@ import v7_pq_review as pq
 
 ROOT = Path(__file__).resolve().parents[1]
 DESCRIPTOR = 'distribution.json'
-SCHEMA = 'zpoon.sapling-nu8-sync.v1'
-AUDITS = ('Tests.V7PQDependencies', 'Tests.V7PQVM', 'Tests.V7PQSeparation', 'Tests.V7PQVectors',
-          'Tests.HistoricalNu8RawProbe', 'Tests.V7BlockDependencies', 'Zcash.Runtime.Zip219Probe',
-          'Tests.WireV7Shielded', 'Zcash.Meta.V7IntegrityAudit')
+SCHEMA = 'zpoon.sapling-nu8-sync.v2'
 MODULES = 'audit-modules.tar.gz'
 MANIFEST = 'audit-modules.json'
 FILES = {'matrix.json', 'sapling.tar.gz', MODULES, 'block.tar.gz', 'block.json', 'block-export.json',
@@ -39,36 +35,33 @@ def _members(directory, names):
     require(found == names, 'unexpected distribution artifacts: ' + ', '.join(sorted(found - names)))
 
 
-def _audit_inputs(root):
-    # These are the Lake-built modules of the probes and private inspections,
-    # not the independent mutation overlays or the Sapling actor build.
-    for edge in private_imports(root / 'lean', AUDITS):
-        module = edge.removeprefix('import all ')
-        obj = Path(module.replace('.', '/') + '.olean')
-        yield from module_files(obj).values()
-        yield obj.with_suffix('.trace')
+def _seal_audit(checkout, directory, plan):
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp).resolve() / 'audit'
+        files, build = plan.issue(checkout, work)
+        paths = {name: work / 'build/lib/lean' / name for name in files}
+        record = dict(plan.selected, roots=plan.roots, files=files, build=build)
+        return transport.pack(directory / MODULES, paths, MANIFEST, encoded(record))
 
 
-def _audit(directory, selected, seal):
-    paths = {p.as_posix() for p in _audit_inputs(ROOT)}
-    archive = directory / MODULES
-    if seal:
-        files = {p: ROOT / 'lean/.lake/build/lib/lean' / p for p in paths}
-        record = dict(selected, roots=AUDITS, files={k: block.content(v) for k, v in files.items()})
-        return transport.pack(archive, files, MANIFEST, encoded(record))
+def _check_audit(directory, descriptor, plan, *, historical_build=None):
     with tempfile.TemporaryDirectory() as temp:
         modules = Path(temp).resolve() / 'modules'
-        transport.unpack(archive, modules, MANIFEST, selected['auditManifestSha256'])
-        _members(modules, paths | {MANIFEST})
-        expected = {k: selected[k] for k in ('revision', 'sourceSha256', 'contractDigest')}
+        transport.unpack(directory / MODULES, modules, MANIFEST, descriptor['auditManifestSha256'])
         record = load(modules / MANIFEST)
-        require(equal(record, dict(expected, roots=AUDITS, files={p: block.content(modules / p) for p in paths})),
-                'different private audit inventory')
+        expected = dict(plan.selected, roots=plan.roots)
+        if historical_build is None:
+            expected['build'] = record['build']
+            files = plan.check(modules, record['build'], historical=False)
+        else:
+            files = plan.check(modules, historical_build, historical=True)
+        _members(modules, files.keys() | {MANIFEST})
+        require(equal(record, dict(expected, files=files)), 'different private audit inventory')
 
 
-def _selection(directory, revision, contract):
-    selected = dict(revision=revision, sourceSha256=source_closure(ROOT), contractDigest=contract)
-    require(integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest'] == contract,
+def _selection(root, directory, revision, contract):
+    selected = dict(revision=revision, sourceSha256=source_closure(root), contractDigest=contract)
+    require(integrity.read_contract(root / 'requirements/current-contract.json')['digest'] == contract,
             'different trusted contract')
     for name in ('matrix.json', 'block.json', 'pq/delivery.json'):
         row = load(directory / name)
@@ -77,7 +70,7 @@ def _selection(directory, revision, contract):
     descriptor = directory / 'block.json'
     require(equal(load(directory / 'block-export.json'),
                   dict(load(descriptor), descriptorSha256=digest(descriptor))), 'different block export')
-    lock = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
+    lock = tomllib.loads((root / 'Cargo.lock').read_text())['package']
     for name, version in SDK:
         entry, = [r for r in lock if r['name'] == name and r['version'] == version]
         require(digest(directory / f'sdk/{name}-{version}.crate') == entry['checksum'], 'foreign SDK: ' + name)
@@ -122,9 +115,9 @@ def _zip219(directory, record):
 def seal(args):
     directory = args.directory.resolve(strict=True)
     _members(directory, FILES - {MODULES})
-    selected = _selection(directory, args.revision, args.contract)
-    audit = _audit(directory, selected, True)
-    record = dict(selected, schema=SCHEMA, auditManifestSha256=audit, saplingManifestSha256=args.sapling_manifest,
+    selected = _selection(ROOT, directory, args.revision, args.contract)
+    manifest = _seal_audit(ROOT, directory, audit.plan(ROOT, directory, selected))
+    record = dict(selected, schema=SCHEMA, auditManifestSha256=manifest, saplingManifestSha256=args.sapling_manifest,
                   zip219ManifestSha256=args.zip219_manifest,
                   files={name: block.content(directory / name) for name in sorted(FILES)})
     descriptor = directory / DESCRIPTOR
@@ -133,18 +126,45 @@ def seal(args):
     print(digest(descriptor))
 
 
-def verify(args):
+def _authenticated(args, root, schema):
     directory = args.directory.resolve(strict=True)
     _members(directory, FILES | {DESCRIPTOR})
     descriptor = directory / DESCRIPTOR
     require(digest(descriptor) == args.expected_sha256, 'wrong distribution descriptor')
     record = load(descriptor)
-    require(record['schema'] == SCHEMA and set(record['files']) == FILES, 'wrong distribution selection')
+    require(record['schema'] == schema and set(record['files']) == FILES, 'wrong distribution selection')
     for name in sorted(FILES):
         require(equal(block.content(directory / name), record['files'][name]), 'changed distribution artifact: ' + name)
-    selected = _selection(directory, record['revision'], record['contractDigest'])
+    selected = _selection(root, directory, record['revision'], record['contractDigest'])
     require(selected['sourceSha256'] == record['sourceSha256'], 'different trusted source')
-    _audit(directory, record, False)
+    return directory, record, audit.plan(root, directory, selected)
+
+
+def _historical_audit(args):
+    # A separate, externally pinned comparison, never a v1 fallback in verify.
+    root = args.source.resolve(strict=True)
+    directory, record, plan = _authenticated(args, root, 'zpoon.sapling-nu8-sync.v1')
+    path = args.receipt.resolve()
+    require(not path.is_relative_to(directory), 'keep the comparison outside the original delivery')
+    if args.issue:
+        with tempfile.TemporaryDirectory() as temp:
+            _, build = plan.issue(ROOT, Path(temp).resolve() / 'audit')
+        _check_audit(directory, record, plan, historical_build=build)
+        with path.open('xb') as stream:
+            stream.write(encoded(dict(descriptorSha256=args.expected_sha256, build=build)))
+        print(digest(path))
+    else:
+        require(digest(path) == args.expected_receipt_sha256, 'wrong audit comparison digest')
+        comparison = load(path)
+        require(set(comparison) == {'descriptorSha256', 'build'} and
+                comparison['descriptorSha256'] == args.expected_sha256, 'foreign audit comparison')
+        _check_audit(directory, record, plan, historical_build=comparison['build'])
+        print(len(plan.modules), 'audit groups verified against source build; component review separate')
+
+
+def verify(args):
+    directory, record, plan = _authenticated(args, ROOT, SCHEMA)
+    _check_audit(directory, record, plan)
     count = _recovery(directory, record)
     print(count, 'Sapling observations verified', flush=True)
     _zip219(directory, record)
@@ -166,7 +186,15 @@ def main():
     check = sub.add_parser('verify')
     check.add_argument('--expected-sha256', required=True)
     check.set_defaults(run=verify)
-    for command in (make, check):
+    bind = sub.add_parser('bind-audit', help='compare v1 modules with a new isolated build')
+    compare = sub.add_parser('verify-audit', help='check only the pinned v1 audit comparison')
+    compare.add_argument('--expected-receipt-sha256', required=True)
+    for command in (bind, compare):
+        command.add_argument('--source', type=Path, required=True)
+        command.add_argument('--receipt', type=Path, required=True)
+        command.add_argument('--expected-sha256', required=True)
+        command.set_defaults(run=_historical_audit, issue=command is bind)
+    for command in (make, check, bind, compare):
         command.add_argument('--directory', type=Path, required=True)
     args = parser.parse_args()
     args.run(args)

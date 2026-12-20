@@ -52,6 +52,7 @@ class ProcessSupervisionError(ProcessInfrastructureError):
 CATALOG_TESTS = (
     "test_lean_header.py",
     "test_concrete_blake_build_artifacts.py",
+    "test_sapling_sync_audit.py",
     "test_branch_reference.py",
     "mutation_module_closure_controls.py",
     "v7_module_units_controls.py",
@@ -114,6 +115,11 @@ MANDATORY_CASES = {
         "test_role_coverage_and_no_raw_trace_in_group", "test_missing_and_substituted_companions",
         "test_detached_receipt_binds_roles_source_and_toolchain",
         "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
+    },
+    "test_sapling_sync_audit.py": {
+        "test_source_built_archive_and_relocated_readback", "test_missing_companions",
+        "test_wrong_source_toolchain_or_failed_build", "test_other_build_group_with_resealed_inventory",
+        "test_foreign_audit_result_and_synthetic_trace",
     },
     "mutation_module_closure_controls.py": {
         "test_compiled_terminal_requires_all_roles",
