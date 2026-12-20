@@ -57,6 +57,7 @@ import all Zcash.Chain.Historical.SaplingHistoryProofs
 import all Zcash.Chain.Historical.SaplingHistorySpec
 import all Zcash.Chain.Historical.SaplingProvenanceProofs
 import all Zcash.Chain.Historical.SaplingReadbackProofs
+import all Zcash.Chain.Historical.SaplingRecoveryProofs
 import all Zcash.Chain.Historical.SaplingTreeProofs
 import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Chain.Historical.ScriptExecutionProofs
@@ -86,6 +87,8 @@ import all Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Recovery.Proofs
+import all Zcash.Pools.Sapling.Recovery.ReplayProofs
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Pools.Transparent.Exec
@@ -107,12 +110,7 @@ import all Zcash.Pools.Transparent.Script.VM.SkipProofs
 import all Zcash.Pools.Transparent.Script.VM.TimeProofs
 import all Zcash.Pools.Transparent.Spec
 import all Zcash.Pools.Transparent.Types
-import all Zcash.Primitives.Blake2b256.Compression.Constants
-import all Zcash.Primitives.Blake2b256.Compression.Exec
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
-import all Zcash.Primitives.Blake2b256.Compression.Spec
-import all Zcash.Primitives.Blake2b256.Exec
-import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Primitives.Offline.Contracts
 import all Zcash.Primitives.Offline.Types
@@ -229,6 +227,7 @@ import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec
 import all Zcash.Validation.Historical.SaplingConstructionProofs
 import all Zcash.Validation.Historical.SaplingOwnership
+import all Zcash.Validation.Historical.SaplingRecoveryProofs
 import all Zcash.Validation.Historical.SaplingTreeCompleteness
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs

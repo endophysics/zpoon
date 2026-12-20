@@ -132,6 +132,7 @@ private def code : Failure → String
   | .prepare _ => "prepare"
   | .finish (.completion .receipt) => "receipt"
   | .finish (.scriptExecution (.script ..)) => "script"
+  | .finish (.saplingRecovery _) => "sapling-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
   | .finish _ => "finish"
 

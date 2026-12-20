@@ -87,6 +87,7 @@ public import Zcash.Validation.Historical.SaplingAuthorizationExec
 public import Zcash.Validation.Historical.SaplingTreeValidation
 public import Zcash.Pools.Sapling.NoteTree.Compression
 public import Zcash.Validation.Historical.IronwoodRecoveryExec
+public import Zcash.Validation.Historical.SaplingRecoveryExec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 public import Zcash.Validation.Historical.MixedBlockValidationExec

@@ -12,6 +12,7 @@ import subprocess
 
 import mixed_block_cases as cases
 import mixed_block_reference as old
+import nu8_capability_qualification as cutoff
 import v7_block_reference as reference
 from v7_digest_json import load, loads
 
@@ -116,6 +117,7 @@ def run(root, output, probe, native):
         commands[route] = invoke(root, output, route, [probe, root / PROFILE, route], new_input)
     commands['refusal'] = invoke(root, output, 'refusal', [raw, 'old-format'],
                                  (single_v5(root) + '\n').encode())
+    commands['cutoff'] = invoke(root, output, 'cutoff', [raw], b'')
     require(binding == sources(root) and executables == {p.relative_to(root).as_posix(): identity(p) for p in binaries},
             'inputs changed while capturing evidence')
     (output / 'capture.json').write_bytes(encode({'sources': binding, 'executables': executables,
@@ -125,7 +127,7 @@ def run(root, output, probe, native):
 
 def verify(root, output):
     root, output = Path(root).resolve(strict=True), Path(output).resolve(strict=True)
-    commands = {'native', 'stable', 'pure', 'staged', 'local', 'refusal'}
+    commands = {'native', 'stable', 'pure', 'staged', 'local', 'refusal', 'cutoff'}
     files = {f'{name}.{suffix}' for name in commands for suffix in ('stdin', 'stdout', 'stderr')}
     require({p.name for p in output.iterdir()} == files | {'capture.json'}, 'wrong overlap inventory')
     capture = load(output / 'capture.json')
@@ -147,6 +149,7 @@ def verify(root, output):
             commands['native']['argv'] == [native] and
             commands['stable']['argv'] == [stable_path, sha, blake] and
             commands['refusal']['argv'] == [RAW_PROBE, 'old-format'] and
+            commands['cutoff']['argv'] == [RAW_PROBE] and
             all(commands[r]['argv'] == [probe, PROFILE, r] for r in ('pure', 'staged', 'local')),
             'capture executable roles differ')
     for name, record in commands.items():
@@ -218,7 +221,11 @@ def verify(root, output):
     want = [dict(id=f'old-format-{h+1}', below=below, parentHeight=h,
                  pure='unsupportedNu8', staged=staged) for h in (599, 600)]
     require(reference.compare(want, frames(output / 'refusal.stdout')), 'NU8 refusal differs')
+    ids = [*cutoff.RAW_CASES, 'draft-registries']
+    require(not (output / 'cutoff.stdin').read_bytes() and
+            [r['id'] for r in frames(output / 'cutoff.stdout')] == ids and
+            list(cutoff.raw_cases(output / 'cutoff.stdout')) == ids, 'wrong NU8 raw cutoff inventory')
     return {'status': 'passed', 'cases': [n['id'] for n, _ in selected], 'nativePositive': positives,
             'nativeRefused': [n['id'] for (n, _), r in zip(selected, native, strict=True) if r['status'] != 'ok'],
-            'routes': ['pure', 'staged', 'local', 'stable-staged'], 'refusal': ['pure', 'staged'],
+            'routes': ['pure', 'staged', 'local', 'stable-staged'], 'refusal': ['pure', 'staged'], 'cutoff': ids,
             'scope': 'original old-format parsing and commitments; not acceptance or V7 Zebra verdict'}

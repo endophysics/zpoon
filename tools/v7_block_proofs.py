@@ -37,9 +37,33 @@ def _export_args(root):
             '--owned-prefix', 'Zcash']
 
 
+def _registration(export):
+    # Private audit imports make unregistered declarations visible to the
+    # exporter. Check the public, non-meta edges of the actual façade instead.
+    facade = 'Zcash.Experimental.NU8'
+    graph = integrity._module_graph(export, public_only=True)
+    required = (OWNER, facade + '.Authorization.PQ.Proofs')
+    def check(edges):
+        for module in required:
+            _require(module in edges, 'missing public registration: ' + module)
+    edges = set(graph[facade])
+    check(edges)
+    refusals = []
+    for module in required:
+        try:
+            check(edges - {module})
+        except ValueError as exc:
+            _require(str(exc) == 'missing public registration: ' + module, 'wrong registration diagnostic')
+            refusals.append(str(exc))
+        else:
+            raise ValueError('accepted omitted public registration: ' + module)
+    return refusals
+
+
 def _validate_export(root, contract, export):
-    return _validate_selected_export(root, contract, export, _modules(root),
-                                     'rule:transaction:experimental-v7-block')
+    claims = _validate_selected_export(root, contract, export, _modules(root),
+                                       'rule:transaction:experimental-v7-block')
+    return claims, _registration(export)
 
 
 def _audit_expected(root):
@@ -238,7 +262,7 @@ def verify(root, output, tools, contract_digest):
     _require((output / 'audit.stdout').read_text() == _audit_expected(root) and
              all(not (output / name).read_bytes() for name in ('audit.stderr', 'example.stdout', 'example.stderr')),
              'wrong audit or downstream observation')
-    claims = _validate_export(root, contract, load(output / 'environment.json'))
+    claims, registrations = _validate_export(root, contract, load(output / 'environment.json'))
     controls = load(output / 'controls.json')
     affected = closure.affected({OWNER}, closure.order)
     rebuild = controls.get('rebuild', {})
@@ -260,4 +284,5 @@ def verify(root, output, tools, contract_digest):
     return {'contractDigest': contract_digest, 'compiler': tools['lean'], 'sysroot': tools['sysroot'],
             'modulesSha256': receipt['modulesSha256'], 'environmentSha256': receipt['environmentSha256'],
             'controlsSha256': receipt['controlsSha256'], 'receiptSha256': sha256(output / 'receipt.json'),
-            'claims': claims, 'exampleSourceSha256': receipt['exampleSourceSha256'], 'roots': roots}
+            'claims': claims, 'registrationControls': registrations,
+            'exampleSourceSha256': receipt['exampleSourceSha256'], 'roots': roots}

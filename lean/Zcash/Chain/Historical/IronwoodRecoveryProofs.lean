@@ -127,7 +127,7 @@ theorem disagreement {scope : MixedBlockValidation.Prepared} {receipts : List Re
   cases h : planNotes scope receipts with
   | error e => exact ⟨e, rfl⟩
   | ok notes =>
-    obtain ⟨_, _, folded, _, matched⟩ := MixedBlockValidation.planNotes_success h
+    obtain ⟨_, _, folded, _, matched, _⟩ := MixedBlockValidation.planNotes_success h
     cases Except.ok.inj (read.symm.trans folded)
     exact (diff matched).elim
 

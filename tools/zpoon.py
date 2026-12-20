@@ -308,7 +308,7 @@ def main() -> int:
     verify.add_argument("--profile")
     common_native(verify)
     adversarial = sub.add_parser("adversarial", help="execute isolated historical semantic experiments")
-    adversarial.add_argument("--domain", choices=(*catalog.NEUTRAL_DOMAINS, "script-sigops", "ironwood-recovery", "blake2b256"))
+    adversarial.add_argument("--domain", choices=(*catalog.NEUTRAL_DOMAINS, "script-sigops", "ironwood-recovery", "sapling-recovery", "blake2b256"))
     adversarial.add_argument("--mutant", help="select one exact curated mutation")
     adversarial.add_argument("--case", help="one neutral case or, for blake2b256, pure-provider without mutations")
     adversarial.add_argument("--tier", choices=("fast", "mandatory", "extended"), default="fast")
@@ -404,7 +404,7 @@ def main() -> int:
             selected = contract["digest"]
             if args.expected_contract_digest is not None and selected != args.expected_contract_digest:
                 raise ValueError("selected contract disagrees with the independent expected digest")
-            if args.domain in {"script-sigops", "ironwood-recovery", "blake2b256"}:
+            if args.domain in {"script-sigops", "ironwood-recovery", "sapling-recovery", "blake2b256"}:
                 smoke = args.domain == "blake2b256" and args.case == "pure-provider"
                 if args.mutant or (args.case is not None and not smoke) or args.tier != "fast" or any(
                         (args.reference, args.nullifier_reference, args.nu6_observation, args.nu62_observation,
@@ -420,6 +420,9 @@ def main() -> int:
                     if args.domain == "script-sigops":
                         import script_sigops_mutations as faults
                         target = "Tests.ScriptSigopsDependencies"
+                    elif args.domain == "sapling-recovery":
+                        import sapling_recovery_mutations as faults
+                        target = "Tests.SaplingRecovery"
                     else:
                         import ironwood_recovery_mutations as faults
                         target = "Tests.IronwoodRecovery"

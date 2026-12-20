@@ -343,11 +343,16 @@ def observations(root, output, tools, selection_info):
         require(captured is not None and equal(captured, {'size': identity['bytes'], 'sha256': identity['sha256']}), 'overlap executable identity differs: ' + name)
     cases.extend({'id': 'old-overlap-' + i, 'family': 'block-old-overlap', 'outcome': 'production' if i in overlap_result['nativePositive'] else 'production-refused'} for i in overlap_result['cases'])
     cases.append({'id': 'nu8-stable-refusal', 'family': 'block-stable-refusal', 'outcome': 'unsupported'})
+    cases.extend({'id': name, 'family': 'block-stable-refusal', 'outcome': 'passed'}
+                 for name in overlap_result['cutoff'])
     mutation_result = mutations.verify(root, output / 'mutations', tools)
     cases.extend({'id': 'mutation-' + name, 'family': 'block-mutation', 'outcome': outcome} for name, outcome in sorted(mutation_result.items()))
     proof = proofs.verify(root, output / 'proofs', tools, selection_info['contractDigest'])
     require(equal(proof['claims'], selection_info['claims']), 'proof claim identities differ')
     cases.append({'id': 'fresh-proof-closure', 'family': 'block-proof', 'outcome': 'qualified'})
+    cases.extend({'id': 'omit-' + reason.removeprefix('missing public registration: '),
+                  'family': 'block-proof', 'outcome': 'integrity-detection'}
+                 for reason in proof['registrationControls'])
     require(len({c['id'] for c in cases}) == len(cases), 'duplicate evidence cases')
     families = dict(Counter(c['family'] for c in cases))
     scenario, = [s for s in load(root / 'requirements/model.json')['scenarios']

@@ -129,6 +129,7 @@ public import Zcash.Chain.Historical.PoolCompositionProofs
 public import Zcash.Chain.Historical.ActionCompositionProofs
 public import Zcash.Chain.Historical.SaplingBalanceProofs
 public import Zcash.Chain.Historical.IronwoodRecoveryProofs
+public import Zcash.Chain.Historical.SaplingRecoveryProofs
 public import Zcash.Chain.Historical.NoteTreeProofs
 public import Zcash.Chain.Historical.NoteTreeActionProofs
 public import Zcash.Chain.Historical.ShieldedCheckedTreeProofs

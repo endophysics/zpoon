@@ -493,7 +493,7 @@ private def recoveredOutput (kind : JobKind) (json : Json) : Decode RecoveredOut
   pure {
     outputIndex := ← u32 (← required object "outputIndex")
     recipient := ← hexBytes (← required object "recipient")
-    value := ← if kind == .ironwoodCoinbaseRecovery then
+    value := ← if kind == .coinbaseRecovery || kind == .ironwoodCoinbaseRecovery then
         Int.ofNat <$> u64 (← required object "value")
       else i64 (← required object "value")
     plaintextVersion := ← u32 (← required object "plaintextVersion")
@@ -527,24 +527,35 @@ private def saplingBatch (json : Json) : Decode SaplingBatch := do
     ← hex64 (← required o "spendKeySha256"), ← hex64 (← required o "outputKeySha256"),
     ← boolean (← required o "queued"), ← boolean (← required o "validated")⟩
 
-private def primitiveCall (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Call := do
+private def primitiveCall (make : String → ByteArray → ByteArray → α) (json : Json) : Decode α := do
   let o ← exactObject ["role", "input", "output"] json
-  return ⟨← string (← required o "role"), ← hexBytes (← required o "input"),
-    ← hexBytes (← required o "output")⟩
+  return make (← string (← required o "role")) (← hexBytes (← required o "input"))
+    (← hexBytes (← required o "output"))
+
+private def saplingTrace (json : Json) : Decode Zcash.Pools.Sapling.Recovery.Trace := do
+  let o ← exactObject ["rawSha256", "branchId", "format", "outputIndex", "start", "output", "calls", "sdkPlaintext"] json
+  return ⟨← hash32 (← required o "rawSha256"), ← u32 (← required o "branchId"),
+    ← u32 (← required o "format"), ← u32 (← required o "outputIndex"),
+    ← u32 (← required o "start"), ← hexBytes (← required o "output"),
+    ← values (primitiveCall Zcash.Pools.Sapling.Recovery.Call.mk) (← required o "calls"),
+    ← hexBytes (← required o "sdkPlaintext")⟩
 
 private def ironwoodTrace (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Trace := do
   let o ← exactObject ["rawSha256", "branchId", "actionIndex", "action", "calls", "sdkPlaintext"] json
   return ⟨← hash32 (← required o "rawSha256"), ← u32 (← required o "branchId"),
     ← u32 (← required o "actionIndex"), ← hexBytes (← required o "action"),
-    ← values primitiveCall (← required o "calls"), ← hexBytes (← required o "sdkPlaintext")⟩
+    ← values (primitiveCall Zcash.Pools.Orchard.Recovery.Call.mk) (← required o "calls"),
+    ← hexBytes (← required o "sdkPlaintext")⟩
 
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
     ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization",
-     "saplingAuthorization", "saplingFailure", "ironwoodRecovery"]
+     "saplingAuthorization", "saplingFailure", "ironwoodRecovery", "saplingRecovery"]
   let requested ← job (← required object "job")
   let valid ← boolean (← required object "ok")
   let batch ← optionalField object "saplingAuthorization" (fun value => some <$> saplingBatch value) none
+  if (object.get? "saplingRecovery").isSome && (!valid || requested.kind != .coinbaseRecovery || requested.txIndex != 0) then
+    fail "foreign Sapling recovery trace"
   if (object.get? "ironwoodRecovery").isSome && (!valid || requested.kind != .ironwoodCoinbaseRecovery) then
     fail "foreign Ironwood recovery trace"
   if batch.isSome && (!valid || requested.kind != .sapling) then fail "unexpected Sapling success"
@@ -578,6 +589,7 @@ private def receipt (json : Json) : Decode Receipt := do
     history := ← nullable history (← required object "history")
     recoveredOutputs := ← values (recoveredOutput requested.kind) (← required object "recoveredOutputs")
     ironwoodRecovery := ← optionalField object "ironwoodRecovery" (values ironwoodTrace) []
+    saplingRecovery := ← optionalField object "saplingRecovery" (values saplingTrace) []
     proofs := ← u32 (← required object "proofs")
     spendSignatures := ← u32 (← required object "spendSignatures")
     bindingSignatures := ← u32 (← required object "bindingSignatures")

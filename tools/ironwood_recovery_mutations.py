@@ -8,7 +8,7 @@ import subprocess
 from historical_mutation import Edit, isolated_lean
 from note_tree_semantic_mutations import prepare_overlay, compile_module, retain_overlay
 from v5_wire_mutations import compilation_order, mutation_closure
-from observations import identity
+from observations import identity, sha256
 from qualification import require, run_process
 
 CORE = 'Zcash/Pools/Orchard/Recovery/'
@@ -55,7 +55,7 @@ def _mutants(root):
         '.ok ()'),), (CHECK, 'present')
     text = (root / 'lean' / BLOCK).read_text()
     plan = text[text.index('def planNotes '):text.index('def planHistory ')]
-    unchecked = plan[:plan.index('  let _ ← (IronwoodRecovery.check')] + plan[plan.index('  pure ⟨selected, inputs, native⟩'):]
+    unchecked = plan[:plan.index('  let _ ← (IronwoodRecovery.check')] + plan[plan.index('  let _ ← (SaplingRecovery.check'):]
     yield 'staged-only-bypass', (
         Edit(BLOCK, 'def planNotes ', 'def planNotes ', unchecked.replace('def planNotes ', 'def uncheckedNotes ') + 'def planNotes '),
         Edit(BLOCK, 'def finishM ', 'ExceptT.mk (pure (planNotes scope receipts))',
@@ -63,14 +63,13 @@ def _mutants(root):
     ), (FINAL, 'finishM_success_truthful')
 
 
-def _proof_failure(directory, overlay, case, lean, launches, env, target):
+def proof_diagnostics(directory, case, target, log, status):
     path, theorem = target
     lines = (directory / path).read_text().splitlines()
     first = next(i for i, line in enumerate(lines, 1) if line.startswith('theorem ' + theorem + ' '))
     end = next((i for i, line in enumerate(lines, 1) if i > first and re.match(r'(private )?(theorem|def|end) ', line)), len(lines)+1)
-    _, log, status = compile_module(directory, overlay, case, path, lean, launches, env, check=False)
-    diagnostics = re.findall(r'\.lean:(\d+):\d+: error(?:\([^)]+\))?: (.+)', log)
-    substantive = [(n, msg) for n, msg in diagnostics if first <= int(n) < end and
+    diagnostics = re.findall(re.escape(path) + r':(\d+):\d+: error(?:\([^)]+\))?: (.+)', log)
+    substantive = [[n, msg] for n, msg in diagnostics if first <= int(n) < end and
                    not any(x in msg for x in ('timeout', 'stack overflow', 'Unknown identifier'))]
     require(status == 1 and substantive and
             not any(x in log for x in ('unknown module', 'unexpected token', 'Unknown identifier',
@@ -81,33 +80,56 @@ def _proof_failure(directory, overlay, case, lean, launches, env, target):
 
 
 def run(root, out, lake):
+    return run_recovery_mutations(root, out, lake, WITNESS, EXPECTED, _mutants(root))
+
+
+def run_recovery_mutations(root, out, lake, witness, expected, mutants, *, proof_modules=None,
+                           observation_contract=None, observe_intermediate=None, diagnose=proof_diagnostics):
     out.mkdir()
     lean = Path(subprocess.check_output([lake, 'env', 'lean', '--print-prefix'], cwd=root / 'lean', text=True).strip()) / 'bin/lean'
     def execute(directory, dest, launches, env):
-        _, stdout, _ = run_process(directory, dest, 'execute', [str(lean), '--run', str(directory / WITNESS)],
+        _, stdout, _ = run_process(directory, dest, 'execute', [str(lean), '--run', str(directory / witness)],
                                    launches, timeout=30, env=env)
         return json.loads(Path(stdout).read_text())
     baseline = []
-    require(execute(root / 'lean', out, baseline, {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}) == EXPECTED,
+    require(execute(root / 'lean', out, baseline, {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}) == expected,
             'frozen recovery control disagrees')
     results = []
-    for name, edits, target in _mutants(root):
+    for name, edits, target in mutants:
         case = out / name
         case.mkdir()
-        row = dict(id=name, compiler=identity(lean), witness=identity(root / 'lean' / WITNESS), launches=[])
+        row = dict(id=name, compiler=identity(lean), witness=identity(root / 'lean' / witness), launches=[])
         with isolated_lean(root, case, edits, row) as sandbox:
-            consumer = Path(target[0] if isinstance(target, tuple) else WITNESS)
-            modules = mutation_closure(sandbox, {Path(edit.path) for edit in edits}, {consumer}) - {consumer}
+            consumer = Path(target[0] if isinstance(target, tuple) else witness)
+            proofs = {Path(path) for path in (proof_modules(name) if proof_modules else ())}
+            modules = mutation_closure(sandbox, {Path(edit.path) for edit in edits}, {consumer, *proofs}) - {consumer}
+            modules |= proofs
             overlay, env = prepare_overlay(root, sandbox, *modules, consumer)
             for path in compilation_order(sandbox, modules):
                 compile_module(sandbox, overlay, case, path, lean, row['launches'], env)
             retain_overlay(sandbox, overlay, case, modules)
+            if observation_contract:
+                compiled = case / 'compiled'
+                row['compiledSha256'] = {
+                    path.relative_to(compiled).as_posix(): sha256(path)
+                    for path in sorted(compiled.rglob('*')) if path.is_file()
+                }
             if isinstance(target, tuple):
-                row.update(_proof_failure(sandbox, overlay, case, lean, row['launches'], env, target))
+                _, log, status = compile_module(sandbox, overlay, case, target[0], lean, row['launches'], env, check=False)
+                row.update(diagnose(sandbox, case, target, log, status))
             else:
+                if observe_intermediate:
+                    observe_intermediate(row, case, sandbox, lean, env)
                 actual = execute(sandbox, case, row['launches'], env)
-                require(len(actual) == len(EXPECTED) and all(actual[i] == outcome != EXPECTED[i] for i, outcome in target.items()),
+                require(len(actual) == len(expected) and all(actual[i] == outcome != expected[i] for i, outcome in target.items()),
                         f'{name}: failed to distinguish the intended check: {actual}')
+                if observation_contract:
+                    contract = observation_contract(name, target)
+                    require(all(actual[i] == value for i, value in contract.items()),
+                            f'{name}: observation contract disagrees: {actual}')
+                    row['observationContract'] = {str(i): value for i, value in contract.items()}
+                if proofs:
+                    row['proofCompilation'] = [path.as_posix() for path in sorted(proofs)]
                 row.update(outcome='behavioral-kill', actual=actual, separatingCases=list(target))
             results.append(row)
-    return dict(baseline=baseline, expected=EXPECTED, mutants=results)
+    return dict(baseline=baseline, expected=expected, mutants=results)

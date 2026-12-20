@@ -28,6 +28,7 @@ SOURCES = ('requirements/current-contract.json', PROFILE, MONITOR, DOWNSTREAM, '
            'lean/Zcash/Runtime/Historical/MixedBlockProbe.lean', 'lean/Zcash/Runtime/Historical/SaplingTreePureReplay.lean',
            'tools/sapling_provenance_qualification.py', 'tools/sapling_provenance_reference.py',
            'tools/sapling_provenance_controls.py', 'tools/sapling_tree_genuine.py', 'tools/sapling_reference.py',
+           'tools/sapling_recovery_transport.py', 'tools/sapling_recovery_reference.py',
            'tools/sapling_tree_reference.py', 'tools/concrete_blake_build.py', 'tools/script_vm_capsule.py',
            'tools/lean_header.py', 'tools/lean_artifacts.py',
            'tools/concrete_blake_sessions.py', 'tools/cross_pool_mixed_evidence.py',

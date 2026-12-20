@@ -6,12 +6,7 @@ import Zcash.Validation.Historical.ConcreteBlakeProofs
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
 import all Tests.PrivateHistory
-import all Zcash.Primitives.Blake2b256.Compression.Constants
-import all Zcash.Primitives.Blake2b256.Compression.Exec
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
-import all Zcash.Primitives.Blake2b256.Compression.Spec
-import all Zcash.Primitives.Blake2b256.Exec
-import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs

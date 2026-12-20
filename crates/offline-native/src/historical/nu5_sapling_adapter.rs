@@ -24,7 +24,8 @@ fn action_width(bundle: Option<&AuthorizedActionBundle>) -> usize {
     bundle.map_or(1, action_component_width)
 }
 
-pub(super) fn check_source(raw: &[u8], tx: &Transaction, bundle: &SaplingBundle) -> Result<(), String> {
+/// Returns the transaction-relative start of the checked output effects.
+pub(super) fn check_source(raw: &[u8], tx: &Transaction, bundle: &SaplingBundle) -> Result<usize, String> {
     let spends = bundle.shielded_spends();
     let outputs = bundle.shielded_outputs();
     let trailing = action_width(tx.orchard_bundle())
@@ -43,6 +44,7 @@ pub(super) fn check_source(raw: &[u8], tx: &Transaction, bundle: &SaplingBundle)
         match_action_bytes(&mut source, &<[u8; 32]>::from(*spend.rk()), "Sapling rk")?;
     }
     match_action_compact_size(&mut source, outputs.len(), "Sapling output count")?;
+    let outputs_start = end - source.len();
     for output in outputs {
         match_action_bytes(&mut source, &output.cv().to_bytes(), "Sapling output cv")?;
         match_action_bytes(&mut source, &output.cmu().to_bytes(), "Sapling cmu")?;
@@ -64,7 +66,7 @@ pub(super) fn check_source(raw: &[u8], tx: &Transaction, bundle: &SaplingBundle)
     for output in outputs { match_action_bytes(&mut source, output.zkproof(), "Sapling output proof")?; }
     match_action_bytes(&mut source, &<[u8; 64]>::from(bundle.authorization().binding_sig), "Sapling binding signature")?;
     if !source.is_empty() { return Err("unconsumed Sapling source bytes".into()); }
-    Ok(())
+    Ok(outputs_start)
 }
 
 pub(super) fn observation(format: u32, bundle: &SaplingBundle, sighash: [u8; 32]) -> Result<Value, String> {

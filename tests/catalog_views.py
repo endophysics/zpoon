@@ -219,7 +219,7 @@ class CatalogViews(unittest.TestCase):
             "nu5-funded-sprout", "nu5-groth16-classification", "nu5-accepted-height",
         ])
         zip212 = catalog.view(self.catalog, source="source:zip:zip-0212-rst")
-        self.assertFalse(zip212["operations"])
+        self.assertIn("operation:sapling:coinbase-recovery", {row["id"] for row in zip212["operations"]})
         self.assertTrue(
             {"operation:sapling:historical-coinbase-plaintext", "operation:orchard:historical-nu5-state"}
             <= {row["id"] for row in zip212["owner_operations"]}

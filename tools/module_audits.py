@@ -45,7 +45,7 @@ def expected(root):
         audits[path] = (head, imports, body.split(END)[1])
     # This is a factoring choice, not a way to widen the audited closure.
     historical = [values[1] for path, values in audits.items() if path.stem in {
-        'CrossPoolDependencies', 'ConcreteBlakeDependencies', 'IronwoodRecovery', 'NoteTreeDependencies',
+        'CrossPoolDependencies', 'ConcreteBlakeDependencies', 'IronwoodRecovery', 'SaplingRecovery', 'NoteTreeDependencies',
         'OrchardActionConsumers', 'SaplingProvenanceDependencies', 'SaplingTreeDependencies',
         'ScriptSigopsDependencies', 'ScriptVMDependencies', 'ShieldedHistoryAdequacy'}]
     common = set.intersection(*historical)

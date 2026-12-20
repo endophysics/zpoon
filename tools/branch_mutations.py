@@ -20,6 +20,7 @@ import branch_sessions
 
 from lean_artifacts import module_files
 from mutation_module_closure import Closure, _members, _roles
+from sapling_recovery_transport import load_pinned_script_frames
 
 WITNESS = 'Tests.BranchMutationWitness'
 JOURNAL = 'Zcash.Chain.Historical.BranchJournal'
@@ -198,20 +199,19 @@ def actor_build(root, closure, directory, name):
 
 def actor_commands(authority, name, *, mutant):
     init = json.loads((authority / 'initialize.jsonl').read_bytes())
-    with (authority / 'script-history.input.jsonl').open('rb') as stream:
-        if name == 'retained-orchard-nullifier':
-            commands = []
-            for line in stream:
-                frame = json.loads(line)
-                height = len(commands) + 1
-                if frame['request']['id'] == f'original-{height}':
-                    commands.append(dict(op='advance', blocks=[frame], generation=height-1, observe=height >= 108))
-                if len(commands) == 109:
-                    break
-            require(len(commands) == 109, 'missing original Orchard spend')
-            commands.append(dict(op='detach', blocks=[], generation=109, undo=[109], observe=True))
-            return 'native', init, commands
-        first, second = json.loads(stream.readline()), json.loads(stream.readline())
+    frames = load_pinned_script_frames(authority)
+    if name == 'retained-orchard-nullifier':
+        commands = []
+        for frame in frames:
+            height = len(commands) + 1
+            if frame['request']['id'] == f'original-{height}':
+                commands.append(dict(op='advance', blocks=[frame], generation=height-1, observe=height >= 108))
+            if len(commands) == 109:
+                break
+        require(len(commands) == 109, 'missing original Orchard spend')
+        commands.append(dict(op='detach', blocks=[], generation=109, undo=[109], observe=True))
+        return 'native', init, commands
+    first, second = frames[:2]
     if name == 'old-retirement':
         short = deepcopy(second)
         short['finalize']['receipts'].pop()

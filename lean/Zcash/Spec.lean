@@ -115,6 +115,7 @@ public import Zcash.Validation.Historical.MixedBlockProjectionSpec
 public import Zcash.Validation.Historical.ActionAuthorizationSpec
 public import Zcash.Validation.Historical.SaplingBalanceSpec
 public import Zcash.Validation.Historical.IronwoodRecoverySpec
+public import Zcash.Validation.Historical.SaplingRecoverySpec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsSpec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedSpec
 public import Zcash.Validation.Historical.MixedBlockValidationSpec

@@ -10,6 +10,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import review_transport as transport
 import v7_block_review as review
+import v7_block_proofs as proofs
 
 
 def rejected(label, action):
@@ -18,6 +19,34 @@ def rejected(label, action):
     except (ValueError, KeyError, OSError, TypeError, AssertionError, IndexError):
         return
     raise AssertionError(label + ' was accepted')
+
+
+def companion_controls(original):
+    """Challenge the inner reader even if the outer transport is re-sealed."""
+    root = original / 'source'
+    folder = original / 'gate/proofs/modules'
+    closure = proofs.Closure(root, [*proofs._modules(root), proofs.EXPORTER], None)
+    verify = lambda: closure.verify_retained(folder, closure.order)
+    verify()
+    for suffix in ('.olean.private', '.ir', '.ir.sig'):
+        member = proofs.OWNER.replace('.', '/') + suffix
+        path = folder / member
+        saved = path.read_bytes()
+        try:
+            path.unlink()
+            for diagnostic in ('missing module inventory member: ' + member,
+                               'retained module artifact or source substitution'):
+                try:
+                    verify()
+                except ValueError as exc:
+                    if str(exc) != diagnostic:
+                        raise
+                else:
+                    raise AssertionError('accepted invalid companion: ' + member)
+                path.write_bytes(saved + b'changed')
+        finally:
+            path.write_bytes(saved)
+    verify()
 
 
 def controls(archive, descriptor, descriptor_pin, vendor):
@@ -75,6 +104,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         reseal('omitted-evidence', remove(gate_files[0]))
         reseal('changed-evidence', change(gate_files[0]))
         reseal('surplus-evidence', surplus)
+        companion_controls(original)
         for name in ('tools/v7_block_qualification.py', 'requirements/current-contract.json',
                      'vendor/zebra/' + review.VECTOR, review.PREFIX + 'zips/zip-0248.rst'):
             reseal('missing-' + name.rsplit('/', 1)[-1], remove('source/' + name))
@@ -93,6 +123,8 @@ def controls(archive, descriptor, descriptor_pin, vendor):
         wrong['executables'][review.EXECUTABLES[0]]['sha256'] = '0' * 64
         rejected('wrong binary identity', lambda: review.verify(archive, wrong, vendor))
     return {'status': 'passed', 'controls': ['native-binary', 'omitted-evidence', 'changed-evidence', 'surplus-evidence',
+            'missing-and-changed-private-module', 'missing-and-changed-runtime-ir',
+            'missing-and-changed-runtime-signature',
             'missing-and-changed-source', 'wrong-vendor', 'wrong-revision', 'wrong-source',
             'wrong-contract', 'wrong-manifest', 'wrong-archive', 'wrong-binary-identity']}
 

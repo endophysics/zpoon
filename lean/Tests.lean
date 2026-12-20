@@ -63,5 +63,6 @@ import Tests.ScriptSigopsDependencies
 import Tests.ScriptVMDependencies
 import Tests.SaplingBalancePremises
 import Tests.IronwoodRecovery
+import Tests.SaplingRecovery
 
 

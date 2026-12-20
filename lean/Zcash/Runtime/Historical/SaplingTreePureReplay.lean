@@ -105,7 +105,7 @@ def concreteExact (recorder : Recorder) (sha : Zcash.Primitives.Sha256.Interpret
 receipts. Every recorded primitive response is checked against the selected
 total interpretations. This is execution evidence, not provider truth. -/
 def replay (recorder : Recorder) (scope : MixedBlockValidation.Prepared)
-    (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) := do
+    (receipts : List Receipt) : IO (Except String (Except MixedBlockValidation.Error MixedBlockValidation.Accepted)) := do
   let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded primitive response"
   let blake ← recorder.blake.get
   let note ← recorder.note.get
@@ -116,8 +116,6 @@ def replay (recorder : Recorder) (scope : MixedBlockValidation.Prepared)
     lookup blake (personal.val, input) Zcash.Primitives.Blake2b256.zero
   let sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla := fun domain message =>
     lookup note (domain, message) none
-  match MixedBlockValidation.finish hash sinsemilla pedersen scope receipts with
-  | .error _ => return .error "pure finisher refused"
-  | .ok accepted => return .ok accepted
+  return .ok (MixedBlockValidation.finish hash sinsemilla pedersen scope receipts)
 
 end Zcash.Runtime.Historical.SaplingTreePureReplay

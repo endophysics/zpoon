@@ -8,6 +8,7 @@ from historical_capture import require
 from historical_v5_bytes import _strict_equal
 from ironwood_recovery_reference import check_receipts as check_ironwood
 from script_sigops_exchange import SCHEMA
+from sapling_recovery_transport import expected_recovery
 
 
 EMPTY = dict(merkleRoot='', mutated=False, sproutRoot='', sproutFrontier='', saplingRoot='', saplingFrontier='',
@@ -179,9 +180,15 @@ def check_receipt(receipt, job, block, failed, raw):
         count = len(tx['saplingCommitments'] if kind == 10 else tx['orchard' if kind == 14 else 'ironwood']['actions'])
         _strict_equal([row['outputIndex'] for row in recovered], list(range(count)), 'coinbase recovery')
         require(all(set(r) == {'outputIndex', 'recipient', 'value', 'plaintextVersion'}
-                    and uint(r['plaintextVersion'], 32) and uint(r['value'], 63) and encoded(r['recipient'])
-                    for r in recovered), 'malformed recovered output')
+                    and uint(r['plaintextVersion'], 32) and uint(r['value'], 64 if kind == 10 else 63)
+                    and encoded(r['recipient']) for r in recovered), 'malformed recovered output')
         shape['recoveredOutputs'] = recovered
+        if kind == 10 and tx['version'] in (5, 6):
+            require(job['txIndex'] == 0, 'Sapling recovery is not the head transaction')
+            traces, records = expected_recovery(raw)
+            _strict_equal(recovered, records, 'Sapling recovery source projection')
+            _strict_equal(receipt['saplingRecovery'], traces, 'Sapling recovery source trace')
+            shape['saplingRecovery'] = receipt['saplingRecovery']
         if kind == 17:
             # H420 is in the NU7 Script prefix. Authenticate its complete trace
             # against the original before admitting the extra receipt field.

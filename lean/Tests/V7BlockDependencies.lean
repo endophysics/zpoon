@@ -209,6 +209,7 @@ import all Zcash.Pools.Orchard.WireV5.Spec
 import all Zcash.Pools.Orchard.WireV5.ValueReadbackProofs
 import all Zcash.Pools.Sapling
 import all Zcash.Pools.Sapling.HistoricalExec
+import all Zcash.Pools.Sapling.Recovery.Types
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Coordinates
 import all Zcash.Pools.Sapling.Statement.Spec

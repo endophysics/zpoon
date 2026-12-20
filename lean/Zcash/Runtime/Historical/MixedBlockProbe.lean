@@ -309,6 +309,8 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .scriptExecution .context => plain ("source", "script-context")
   | .scriptExecution error =>
       { plain ("provider", "script-transcript") with detail := some (.str (reprStr error)) }
+  | .saplingRecovery error =>
+      { plain ("provider", "sapling-recovery") with detail := some (toJson (reprStr error)) }
   | .ironwoodRecovery error =>
       { plain ("provider", "ironwood-recovery") with detail := some (toJson (reprStr error)) }
   | .completion .receipt => plain ("provider", "receipt-association")
@@ -1082,9 +1084,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let paired := !audit.isEmpty
   let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
+  let recovery := mode == "--sapling-recovery-history"
   let tree := mode == "--sapling-tree-history" || concrete || paired
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
-  let pureSelection ← if mode == "--sapling-tree-history" then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
+  let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let selection := if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)]
     else []
@@ -1144,7 +1147,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         let direct ← if concrete then do
           let interpreted ← IO.ofExcept (observedSha (← trace.get))
           SaplingTreePureReplay.concreteExact recorder interpreted before source.cursor received accepted.receipts
-        else SaplingTreePureReplay.replay recorder scope accepted.receipts
+        else do
+          let attempt ← IO.ofExcept (← SaplingTreePureReplay.replay recorder scope accepted.receipts)
+          pure (attempt.mapError fun _ => "pure finisher refused")
         match direct with
         | .error reason => throw (IO.userError ("pure finish replay: " ++ reason))
         | .ok pureAccepted =>
@@ -1155,6 +1160,19 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             throw (IO.userError "pure finish replay differs from staged result")
           pure <| some (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
             ("stateEqual", toJson after), ("headerEqual", toJson header)])
+      | some recorder, .ok scope, .error refusal =>
+        if !recovery then pure <| some (Json.mkObj [("status", toJson "staged-refused")])
+        else do
+          -- Recovery failures precede Script evaluation. Use the same input
+          -- receipts and require the exact pure failure, not just any refusal.
+          let attempt ← IO.ofExcept (← SaplingTreePureReplay.replay recorder scope receipts)
+          let .error error := attempt | throw (IO.userError "pure finisher accepted rejected recovery")
+          let direct := validationFailure error
+          unless direct.failure == refusal.failure && direct.detail == refusal.detail &&
+              sameStateFields before (MixedBlockValidation.publishState before attempt) do
+            throw (IO.userError "pure recovery refusal differs from staged result")
+          pure <| some (Json.mkObj [("status", toJson "refused"), ("retained", toJson true),
+            ("kind", toJson direct.failure.1), ("code", toJson direct.failure.2)])
       | some _, _, .error _ => pure <| some (Json.mkObj [("status", toJson "staged-refused")])
       | _, _, _ => pure none
     state := MixedBlockValidation.publishState before result
@@ -1182,18 +1200,20 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | .ok accepted => do
         pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
           (if script then [("scriptTrace", ScriptTrace.traceJson accepted.receipts)] else []) ++
+          (if recovery then [("saplingRecovered", .arr (accepted.completion.recovered.toArray.map
+            Protocol.recoveredJson))] else []) ++
           (if ironwood then [("ironwoodRecovered", .arr (accepted.completion.ironwoodRecovered.toArray.map
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if ironwood then [("detail", refusal.detail.getD .null)]
+          (if ironwood || recovery then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else [])
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--ironwood-history|--concrete-blake-history) INITIALIZE --note-tree NATIVE [--blake-audit HEIGHTS [--sapling-inventory]]]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history) INITIALIZE --note-tree NATIVE [--blake-audit HEIGHTS [--sapling-inventory]]]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -1206,7 +1226,7 @@ def run (args : List String) : IO UInt32 := do
       | mode :: genesis :: "--note-tree" :: notePath :: extra =>
           unless mode == "--checked-history" || mode == "--sigops-history" || mode == "--sapling-history" ||
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
-              mode == "--concrete-blake-history" do return ← usage
+              mode == "--sapling-recovery-history" || mode == "--concrete-blake-history" do return ← usage
           let (audit, inventory) ← match extra with
             | [] => pure ([], false)
             | "--blake-audit" :: heights :: tail =>

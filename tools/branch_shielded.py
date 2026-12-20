@@ -13,6 +13,8 @@ import branch_native as native
 import branch_reference as reference
 from branch_replay import _command, _row
 from utxo_provenance_reference import read_original
+from historical_v5_bytes import _strict_equal
+from sapling_recovery_transport import expected_recovery
 
 HEADERS = 'fixtures/branch-orchard-headers.json'
 RETAINED = '3a7f88890c3f7b95f0accd6288febd68df13683dcb4bcbcd7d6feee829f3bbbf'
@@ -50,6 +52,16 @@ def _execute(base, out, height, raw, jobs, issue):
             and projected['block']['hash'] == TIPS[height], 'native projection differs')
     require(executed.get('schemaVersion') == 2 and executed.get('outcome') == 'ok'
             and [r['job'] for r in executed['receipts']] == jobs, 'native receipt binding differs')
+    head = read_original(raw).transactions[0]
+    for receipt in executed['receipts']:
+        if receipt['job']['kind'] == 10 and head.version in (5, 6):
+            require(receipt['job']['txIndex'] == 0 and receipt['ok'] is True and receipt['code'] == 'ok',
+                    'foreign or unsuccessful Sapling recovery')
+            traces, records = expected_recovery(raw)
+            _strict_equal(receipt['recoveredOutputs'], records, 'fresh Sapling recovery projection')
+            _strict_equal(receipt['saplingRecovery'], traces, 'fresh Sapling recovery trace')
+        else:
+            require('saplingRecovery' not in receipt, 'Sapling recovery attached to foreign job')
     return executed['receipts']
 
 

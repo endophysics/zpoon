@@ -257,7 +257,7 @@ impl Session {
             7 => self.sapling_append(candidate, job),
             8 => self.sprout_anchor_trace(candidate, job),
             9 => self.history_append(candidate, job, upgrade),
-            10 => self.sapling_coinbase_recovery(candidate, job),
+            10 => self.sapling_coinbase_recovery(candidate, job, upgrade),
             11 => self.orchard(candidate, job, upgrade),
             12 => self.orchard_append(candidate, job),
             13 => self.history_auth_commitment(candidate, job, upgrade),
@@ -600,7 +600,12 @@ impl Session {
         Ok(result)
     }
 
-    fn sapling_coinbase_recovery(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+    fn sapling_coinbase_recovery(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
         job.require_coinbase_context()?;
         let transaction = job.transaction(candidate)?;
         if !transaction.is_coinbase() {
@@ -615,16 +620,38 @@ impl Session {
         } else {
             (sapling_crypto::note_encryption::Zip212Enforcement::On, 2)
         };
+        let modern = if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
+            if transaction.network_upgrade() != Some(upgrade) || plaintext_version != 2 {
+                return Err("Sapling recovery branch or plaintext policy differs from bound job".into());
+            }
+            let bundle = transaction.sapling_bundle().ok_or("Sapling recovery without outputs")?;
+            if bundle.shielded_outputs().is_empty() {
+                return Err("Sapling recovery without outputs".into());
+            }
+            let span = &candidate.transaction_spans[0];
+            let base = sapling_adapter::check_source(&candidate.raw[span.clone()], transaction, bundle)?;
+            let branch = u32::from(upgrade.branch_id().ok_or("missing Sapling branch id")?);
+            Some((span.start + base, branch))
+        } else {
+            None
+        };
         let ovk = sapling_crypto::keys::OutgoingViewingKey([0; 32]);
         let mut recovered = Vec::new();
+        let mut traces = Vec::new();
         for (index, output) in transaction.sapling_outputs().enumerate() {
-            let Some((note, recipient, _)) = sapling_crypto::note_encryption::try_sapling_output_recovery(
-                &ovk,
-                output,
-                enforcement,
-            ) else {
+            let source = modern.map(|(base, branch)| {
+                let start = base + index * 756;
+                (&candidate.raw_sha256[..], branch, transaction.version(), index, start,
+                    &candidate.raw[start..start + 756])
+            });
+            let Some((note, recipient, trace)) = sapling_recovery::recover_output(
+                &ovk, output, enforcement, source, |plaintext, recipient| (plaintext, recipient),
+            )? else {
                 return Ok(receipt(job, false, "coinbase_recovery"));
             };
+            if let Some(trace) = trace {
+                traces.push(trace);
+            }
             recovered.push(json!({
                 "outputIndex": index,
                 "recipient": hex::encode(recipient.to_bytes()),
@@ -634,6 +661,9 @@ impl Session {
         }
         let mut result = receipt(job, true, "ok");
         result["recoveredOutputs"] = Value::Array(recovered);
+        if modern.is_some() {
+            result["saplingRecovery"] = Value::Array(traces);
+        }
         Ok(result)
     }
 
@@ -966,6 +996,8 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 mod action_tests;
 #[path = "nu5_sapling_adapter.rs"]
 mod sapling_adapter;
+#[path = "sapling_recovery.rs"]
+mod sapling_recovery;
 #[path = "ironwood_recovery.rs"]
 mod ironwood_recovery;
 

@@ -18,6 +18,7 @@ from source_identity import vendor_content
 from branch_sessions import executables
 from historical_difficulty_vectors import decode_compact
 from utxo_provenance_reference import read_original
+from sapling_recovery_transport import load_pinned_script_frames
 
 AUTHORITY = 'b77442ec93db2bfe8c956cb5fdcf275ae6d7b8166cc175597e3e8b48fa696b6a'
 FILES = ('initialize.jsonl', 'script-history.input.jsonl', 'script-fork.input.jsonl')
@@ -70,13 +71,13 @@ def inputs(directory):
     rows = [json.loads(line) for line in index_bytes.splitlines()]
     require(len(rows) >= 484 and [r['height'] for r in rows[:484]] == list(range(484)), 'invalid prefix inventory')
     original = {}
-    for frame in lines(directory / 'script-history.input.jsonl'):
+    for frame in load_pinned_script_frames(directory):
         name = frame['request']['id']
         if name.startswith('original-'):
             h = int(name.removeprefix('original-'))
             require(h not in original, 'duplicate original frame')
             original[h] = frame
-    fork_frames = lines(directory / 'script-fork.input.jsonl')
+    fork_frames = load_pinned_script_frames(directory, 'script-fork.input.jsonl')
     forks = [f for f in fork_frames if f['request']['id'] == 'fork-valid-accepted']
     invalid = [f for f in fork_frames if f['request']['id'] == 'fork-bad-v5-vm']
     require(len(forks) == len(invalid) == 1 and all(h in original for h in range(1, 484)),
@@ -248,7 +249,7 @@ def run(root, output, authority, corpus):
             'unexpected Zebra vendor pin')
     require(vendor_content(root / 'vendor/zebra') == (vendor['fileCount'], vendor['contentSha256']),
             'actual Zebra source differs from pinned vendor')
-    metadata = {'scope': 'two fresh native constructions; H0..105 checkpoint admission, H106..478 semantic commit; native snapshot is the available observation, not native rollback',
+    metadata = {'scope': 'two fresh native constructions; H0..105 checkpoint admission, H106..478 semantic commit; native snapshot is the available observation, not native rollback; supplied historical Sapling recovery traces are supplemental independent reference results, not fresh native evidence',
                 'sourcePin': SOURCE_PIN, 'vendorTreeObserved': vendor, 'binary': identity(binary),
                 'sourceFiles': {p.relative_to(source).as_posix(): identity(p) for p in sorted(source.rglob('*')) if p.is_file()},
                 'binarySourceBinding': 'binary identity observed; build reproducibility is not established by this capture'}

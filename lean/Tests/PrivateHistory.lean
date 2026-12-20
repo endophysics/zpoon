@@ -112,6 +112,10 @@ import all Zcash.Pools.Sapling.HistoricalExec
 import all Zcash.Pools.Sapling.NoteTree.Codec
 import all Zcash.Pools.Sapling.NoteTree.CodecSpec
 import all Zcash.Pools.Sapling.NoteTree.Spec
+import all Zcash.Pools.Sapling.Recovery.Exec
+import all Zcash.Pools.Sapling.Recovery.Replay
+import all Zcash.Pools.Sapling.Recovery.Spec
+import all Zcash.Pools.Sapling.Recovery.Types
 import all Zcash.Pools.Sapling.Statement.Coordinates
 import all Zcash.Pools.Sapling.Statement.Spec
 import all Zcash.Pools.Sapling.WireV4.Exec
@@ -157,6 +161,11 @@ import all Zcash.Pools.Transparent.Script.VM.Values
 import all Zcash.Primitives.Blake2b256.Batch.Exec
 import all Zcash.Primitives.Blake2b256.Batch.Proofs
 import all Zcash.Primitives.Blake2b256.Batch.Spec
+import all Zcash.Primitives.Blake2b256.Compression.Constants
+import all Zcash.Primitives.Blake2b256.Compression.Exec
+import all Zcash.Primitives.Blake2b256.Compression.Spec
+import all Zcash.Primitives.Blake2b256.Exec
+import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
@@ -335,6 +344,8 @@ import all Zcash.Validation.Historical.SaplingAuthorizationExec
 import all Zcash.Validation.Historical.SaplingAuthorizationSpec
 import all Zcash.Validation.Historical.SaplingCheckProofs
 import all Zcash.Validation.Historical.SaplingPlanSpec
+import all Zcash.Validation.Historical.SaplingRecoveryExec
+import all Zcash.Validation.Historical.SaplingRecoverySpec
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
 import all Zcash.Validation.Historical.SaplingTreeOccurrences
 import all Zcash.Validation.Historical.SaplingTreeStaged

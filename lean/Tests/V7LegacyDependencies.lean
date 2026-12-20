@@ -219,6 +219,10 @@ import all Zcash.Pools.Sapling.HistoricalExec
 import all Zcash.Pools.Sapling.NoteTree.Codec
 import all Zcash.Pools.Sapling.NoteTree.CodecSpec
 import all Zcash.Pools.Sapling.NoteTree.Spec
+import all Zcash.Pools.Sapling.Recovery.Exec
+import all Zcash.Pools.Sapling.Recovery.Replay
+import all Zcash.Pools.Sapling.Recovery.Spec
+import all Zcash.Pools.Sapling.Recovery.Types
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Coordinates
 import all Zcash.Pools.Sapling.Statement.Spec
@@ -539,6 +543,8 @@ import all Zcash.Validation.Historical.SaplingAuthorizationExec
 import all Zcash.Validation.Historical.SaplingAuthorizationSpec
 import all Zcash.Validation.Historical.SaplingBalanceSpec
 import all Zcash.Validation.Historical.SaplingPlanSpec
+import all Zcash.Validation.Historical.SaplingRecoveryExec
+import all Zcash.Validation.Historical.SaplingRecoverySpec
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceSpec
 import all Zcash.Validation.Historical.SaplingTreeOccurrences
 import all Zcash.Validation.Historical.SaplingTreeStaged
