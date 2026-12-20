@@ -1300,6 +1300,8 @@ native verifier, rebuilds private proof and mutation closures independently,
 and compares every request and result with the original-field reader and
 interval-tree model. The latter shares native compression only. Provider
 faults target the last Ironwood round, then reuse the same published parent.
+Use the `.tar.xz` suffix for this capsule. It selects XZ compression so the
+complete module artifacts and elaborated environment fit under 200 MB.
 
 ```sh
 (cd lean && lake build v7_state_probe +Tests.V7StateDependencies)
@@ -1313,7 +1315,7 @@ ZPOON_QUALIFICATION_JOBS=2 python3 -B tools/qualification.py --root "$PWD" \
   --native "$PWD/crates/shielded-native/target/release/shielded-native" \
   --fixtures fixtures/v7-shielded-state/factory.jsonl
 python3 -B tools/v7_state_review.py export --root "$PWD" --output "$RUN/gate" \
-  --revision "$(git rev-parse HEAD)" --vendor "$ZEBRA" --archive "$RUN/state.tar.gz" \
+  --revision "$(git rev-parse HEAD)" --vendor "$ZEBRA" --archive "$RUN/state.tar.xz" \
   --descriptor "$RUN/state.json"
 ```
 
@@ -1325,10 +1327,10 @@ programs, prove the builder honest or independently prove primitive results.
 
 ```sh
 python3 -B tools/v7_state_review.py verify --vendor "$ZEBRA" \
-  --archive "$RUN/state.tar.gz" --descriptor "$RUN/state.json" \
+  --archive "$RUN/state.tar.xz" --descriptor "$RUN/state.json" \
   --descriptor-sha256 "$DESCRIPTOR_SHA256"
 python3 -B tests/v7_state_review_controls.py --vendor "$ZEBRA" \
-  --archive "$RUN/state.tar.gz" --descriptor "$RUN/state.json" \
+  --archive "$RUN/state.tar.xz" --descriptor "$RUN/state.json" \
   --descriptor-sha256 "$DESCRIPTOR_SHA256"
 ```
 

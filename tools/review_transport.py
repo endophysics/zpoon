@@ -92,7 +92,13 @@ def unpack(archive, destination, manifest, expected):
 
 
 def pack(archive, files, manifest, data):
-    with tarfile.open(archive, 'x:gz', compresslevel=5) as package:
+    # XZ's larger dictionary keeps repeated Lean module and export data compact.
+    # Retain gzip for existing deliveries; unpack already detects both formats.
+    if Path(archive).suffix == '.xz':
+        output = tarfile.open(archive, 'x:xz', preset=1)
+    else:
+        output = tarfile.open(archive, 'x:gz', compresslevel=5)
+    with output as package:
         for name, path in sorted(files.items()):
             relative(name)
             require(name != manifest and path.is_file() and path.resolve() == path,

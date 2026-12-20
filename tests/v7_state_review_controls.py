@@ -155,7 +155,7 @@ def controls(archive, descriptor, descriptor_pin, vendor):
             manifest = copy.deepcopy(initial)
             mutation(directory, manifest)
             files = {name: directory / name for name in manifest['files']}
-            output = base / (label + '.tar.gz')
+            output = base / (label + '.tar' + archive.suffix)
             pin = transport.pack(output, files, review.MANIFEST, review.encoded(manifest))
             revised = copy.deepcopy(selected)
             revised['archive'] = review.content(output)
