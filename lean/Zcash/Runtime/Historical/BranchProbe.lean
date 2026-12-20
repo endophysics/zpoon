@@ -1,6 +1,7 @@
 module
 
 import Zcash.Chain.Historical.BranchExec
+import Zcash.Chain.Historical.SeedExec
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.ScriptTrace
@@ -10,6 +11,7 @@ namespace Zcash.Runtime.Historical.BranchProbe
 
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Chain.Historical
 
 private structure Providers where
   sha : String
@@ -242,6 +244,27 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     return (← switchM (attempt p (c.generation + budget.getD 1024)) c keys blocks, none)
   | _, _ => return refuse .record
 
+private def auditEntry (edge : Edge) : Json :=
+  let e := Seed.entry edge
+  let h := e.before.height + 1
+  let fees := e.prepared.feeTotal
+  Json.mkObj [("height", toJson h), ("issued", toJson edge.issued), ("parent", hash e.before.tip),
+    ("tip", hash e.after.tip), ("sourceHex", .str (Protocol.hexOfBytes e.raw)), ("receivedAt", toJson e.receivedAt),
+    ("totalSubsidy", toJson e.prepared.totalSubsidy), ("fees", toJson fees),
+    ("minerFees", toJson (sourceMinerFees e.before.profile.consensus h fees)), ("claim", toJson e.claim),
+    ("deferred", toJson e.prepared.deferredNetChange), ("loss", toJson e.loss)]
+
+private def auditJson (c : Controller) (k : Nat) (r : Seed.Report) : Json :=
+  let s := c.active.state
+  Json.mkObj [("generation", toJson c.generation), ("height", toJson s.height), ("tip", hash s.tip),
+    ("profileId", toJson s.profile.profileId), ("profileSha256", toJson s.profile.profileSha256),
+    ("activation", toJson (Seed.activation s.profile.consensus)), ("seed", toJson (Seed.seed s.profile.consensus)),
+    ("checkpoint", toJson k), ("checkpointTip", hash r.checkpointTip), ("checkpointLoss", toJson r.checkpointLoss),
+    ("lossTotal", toJson r.lossTotal), ("scheduled", toJson r.scheduled), ("issued", toJson r.issued),
+    ("stored", toJson r.stored), ("logical", toJson r.logical), ("credit", toJson r.credit),
+    ("backed", toJson r.backed), ("exact", toJson r.exact), ("storedBound", toJson r.storedBound),
+    ("logicalBound", toJson r.logicalBound), ("entries", .arr (c.active.records.reverse.toArray.map auditEntry))]
+
 private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
   let line ← IO.FS.readFile path
   let (.ready initial none, .single output) := Protocol.processLine .cold line
@@ -258,7 +281,20 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
     let incoming ← reader.readFrame
     if let .ok none := incoming then return
     let json := incoming.bind fun line => Json.parse (line.getD "")
-    let trial := (json.bind (·.getObjValAs? String "op")).toOption == some "trial"
+    let op := (json.bind (·.getObjValAs? String "op")).toOption
+    if op == some "seedAudit" then
+      let out ← IO.getStdout
+      if let .ok k := json.bind (·.getObjValAs? Nat "checkpoint") then
+        if k ≤ c.active.state.height && (json.bind (·.getObj?)).toOption.any (·.size == 2) then
+          let (unchanged, report) := Seed.audit c k
+          c := unchanged
+          out.putStrLn (auditJson c k report).compress
+          out.flush
+          continue
+      out.putStrLn (Json.mkObj [("error", .str "invalid checkpoint")]).compress
+      out.flush
+      continue
+    let trial := op == some "trial"
     if trial then capture.set {}
     let (result, next) ← match json with
       | .ok frame => operate p c plan capture frame

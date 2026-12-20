@@ -139,6 +139,7 @@ public import Zcash.Validation.Historical.SaplingTreeCompleteness
 public import Zcash.Chain.Historical.SaplingTreeProofs
 public import Zcash.Chain.Historical.SaplingProvenanceProofs
 public import Zcash.Chain.Historical.BranchSourceProofs
+public import Zcash.Chain.Historical.SeedBranchProofs
 public import Zcash.Chain.Historical.PublicReserve
 public import Zcash.Validation.Seeded.Proofs
 
