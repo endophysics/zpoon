@@ -1,6 +1,7 @@
 """Fresh, isolated proof closure and detached verification for V7 shielded state."""
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -73,6 +74,26 @@ def _public_consumer(root):
                       'Zcash.Experimental.NU8')
 
 
+def _consumer_audit(root):
+    # Load private bodies only *after* the unmodified public example has
+    # compiled. Reuse the same closure walk and axiom allowlist as the gate.
+    helpers, marker, _ = (root / 'lean' / Closure.relative(AUDIT)).read_text().partition('\nrun_cmd do\n')
+    _require(marker and '\nimport Lean\n' in helpers, 'missing state audit helpers')
+    helpers = helpers.replace('\nimport Lean\n', '\nimport Lean\nimport all V7State\n', 1)
+    commands, lines = [], []
+    for name, deps in load(root / 'fixtures/v7-shielded-state/audit.json')['consumers'].items():
+        target = 'Downstream.V7State.' + name
+        requires = [d if d.startswith('Downstream.') else 'Zcash.Experimental.NU8.' + d for d in deps]
+        names = ', '.join('`' + d for d in requires)
+        line = target + ' -> ' + ', '.join(requires)
+        commands.extend([f'  requireClosure env `{target} [{names}]', f'  auditAxioms `{target}',
+                         f'  IO.println "{line}"'])
+        lines.append(line)
+    _require(lines, 'missing downstream state consumers')
+    return (helpers + marker + '  let env ← getEnv\n' + '\n'.join(commands) +
+            '\n\nend Tests.V7StateDependencies\n', '\n'.join(lines) + '\n')
+
+
 def _positive(closure, directory, expected, root, output):
     audit = _execute(closure, directory, expected,
                      _command(closure, directory, directory / Closure.relative(AUDIT)))
@@ -94,6 +115,17 @@ def _positive(closure, directory, expected, root, output):
              'proof audit or downstream consumer failed: ' +
              (audit.stderr + consumer.stderr + consumer.stdout + audit.stdout[-640:]).decode())
     if output is not None:
+        source, wanted = _consumer_audit(root)
+        path = example_dir / 'ConsumerAudit.lean'
+        path.write_text(source)
+        closure.check(directory, expected)
+        checked = subprocess.run(_command(closure, example_dir, path), cwd=closure.root,
+                                 env={**closure.env, 'LEAN_PATH': os.pathsep.join(map(str, (example_dir, directory)))},
+                                 capture_output=True, timeout=300)
+        closure.check(directory, expected)
+        _require(checked.returncode == 0 and not checked.stderr and checked.stdout.decode() == wanted,
+                 'downstream dependency audit failed: ' + (checked.stderr + checked.stdout).decode()[-1800:])
+        (output / 'consumer-audit.stdout').write_bytes(checked.stdout)
         for name, data in (('audit.stdout', audit.stdout), ('audit.stderr', audit.stderr),
                            ('example.stdout', consumer.stdout), ('example.stderr', consumer.stderr)):
             (output / name).write_bytes(data)
@@ -170,6 +202,9 @@ def _control_record(closure, root, temp):
 def _receipt(root, output, tools, contract_digest):
     return {'tools': tools, 'contractDigest': contract_digest,
             'exampleSourceSha256': sha256(root / EXAMPLE),
+            'consumerAudit': {'source': _consumer_audit(root)[0],
+                              'argv': ['<selected-lean>', '-R', '<consumer-root>', '<consumer-root>/ConsumerAudit.lean'],
+                              'stdoutSha256': sha256(output / 'consumer-audit.stdout'), 'exit': 0, 'stderr': ''},
             'publicConsumer': {'source': _public_consumer(root),
                                'argv': ['<selected-lean>', '-R', '<consumer-root>', '<consumer-root>/Public.lean'],
                                'exit': 0, 'stdout': '', 'stderr': ''},
@@ -225,7 +260,7 @@ def verify(root, output, tools, contract_digest):
     contract = _selection(root, contract_digest)
     _require(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} ==
              {'audit.stdout', 'audit.stderr', 'example.stdout', 'example.stderr',
-              'environment.json', 'controls.json', 'modules', 'consumer', 'receipt.json'}, 'wrong proof evidence inventory')
+              'consumer-audit.stdout', 'environment.json', 'controls.json', 'modules', 'consumer', 'receipt.json'}, 'wrong proof evidence inventory')
     consumer = output / 'consumer'
     _require(consumer.is_dir() and not consumer.is_symlink() and
              {p.name for p in consumer.iterdir()} ==
@@ -235,7 +270,7 @@ def verify(root, output, tools, contract_digest):
         _require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
                  'indirect downstream artifact')
     for name in ('audit.stdout', 'audit.stderr', 'example.stdout', 'example.stderr',
-                 'environment.json', 'controls.json', 'receipt.json'):
+                 'consumer-audit.stdout', 'environment.json', 'controls.json', 'receipt.json'):
         path = output / name
         _require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
                  'indirect proof evidence file: ' + name)
@@ -246,6 +281,7 @@ def verify(root, output, tools, contract_digest):
     _require(OWNER in closure.sources, 'missing principal proof owner')
     closure.verify_retained(output / 'modules', closure.order, compiler=tools['lean'], sysroot=tools['sysroot'])
     _require((output / 'audit.stdout').read_text() == _audit_expected(root) and
+             (output / 'consumer-audit.stdout').read_text() == _consumer_audit(root)[1] and
              all(not (output / name).read_bytes() for name in ('audit.stderr', 'example.stdout', 'example.stderr')),
              'wrong audit or downstream observation')
     claims = _validate_export(root, contract, load(output / 'environment.json'))

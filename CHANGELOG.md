@@ -6,6 +6,9 @@
   bytes and a supplied parent. Check anchors, ordered freshness, accounting
   and tree construction. [The component](docs/qualification.md#experimental-shielded-candidate-effects)
   keeps old-format authorization obligations explicit and does not enable NU8.
+- Report capability, budget, supplied-input, rule, provider and checked
+  authorization failures separately. A bad request no longer discards later
+  JSONL results. Qualify same-parent recovery with nonempty authorizations.
 
 ## Experimental V7 PQ authorization
 

@@ -328,6 +328,7 @@ def _expected_runtime(name, requests, baseline, transcript):
                      'duplicate-row challenge lacks sapling nullifier')
             expected[0] = {'id': q['id'], 'retained': deepcopy(q['retained']),
                            'error': 'duplicate:sapling', 'native': [],
+                           'detail': {'category': 'rule', 'stage': 'inventory', 'pool': 'sapling'},
                            'saplingTrace': [], 'actionTrace': []}
         elif name in ('wrong-anchor-namespace', 'candidate-anchor'):
             _require(baseline[0].get('error') == 'anchor:sapling', name + ': challenge stage')

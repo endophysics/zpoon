@@ -18,6 +18,7 @@ from v7_block_overlap import PROFILE
 from v7_block_reference import sha_rows
 from v7_digest_json import encoded, equal, load, loads
 from v7_digest_qualification import toolchain
+import v7_state_boundary as boundary
 import v7_state_case_checks as checks
 import v7_state_cases as corpus
 import v7_state_faults as faults
@@ -32,7 +33,7 @@ GATE = 'v7-shielded-state'
 CONTROLS = 'fixtures/' + GATE + '/controls.json'
 AUDIT = 'fixtures/' + GATE + '/audit.json'
 DRIVER = 'tools/v7_state_faults.py'
-TRACE = ('saplingTrace', 'actionTrace')
+TRACE = boundary.TRACE
 
 
 def state_input(q):
@@ -169,23 +170,15 @@ def invoke(root, tree, payload, timeout):
     return proc.stdout
 
 
-def attempt(baseline, job):
-    out = deepcopy(baseline)
-    for channel in TRACE:
-        for row in out[channel]:
-            row['request']['job'] = job
-            row['replies'][0]['request']['job'] = job
-    return out
-
-
 def provider_controls(root, output, requests, results, live):
     # The healthy schedule has already passed independent, input-keyed replay.
-    index = next(i for i, q in enumerate(requests) if q['id'] == 'context-three-pool')
+    index = next(i for i, q in enumerate(requests) if q['id'] == 'native-three-pool')
     q, baseline = requests[index], results[index]
-    healthy = attempt(baseline, 2)
+    require(baseline.get('scope') == 'v7-shielded' and baseline['native'], 'empty provider positive')
+    before, healthy = (boundary.attempt(baseline, job) for job in (1, 3))
     for fault in faults.FAULTS:
-        first = attempt(baseline, 1)
-        last = first['actionTrace'][-1]
+        middle = boundary.attempt(baseline, 2)
+        last = middle['actionTrace'][-1]
         req = last['request']
         require(req['pool'] == 'ironwood' and req['phase'] == 'next' and req['level'] == 31,
                 'wrong last-pool challenge site')
@@ -194,14 +187,19 @@ def provider_controls(root, output, requests, results, live):
             # A correctly associated lie is outside primitive truth, not a rule
             # rejection. Require its exact effect and the independent distinction.
             last['replies'] = [reply]
-            pool = first['pools']['ironwood']
+            pool = middle['pools']['ironwood']
             anchors = dict(q['retained']['pools']['ironwood']['anchors'])
             anchors[reply['result']] = reply['result']
             pool.update(root=reply['result'], anchors=reference._sorted_map(anchors))
             require(pool['root'] != healthy['pools']['ironwood']['root'], 'unchanged false root')
         else:
-            first = dict(id=q['id'], retained=q['retained'], error='provider', native=[],
-                         saplingTrace=first['saplingTrace'], actionTrace=first['actionTrace'][:-1])
+            reason = {'width': 'malformedReply', 'echo': 'association', 'role': 'association',
+                      'timeout': 'transportFailure'}[fault]
+            middle = dict(id=q['id'], retained=q['retained'], error='provider', native=[],
+                          detail=dict(category='provider', stage='trees', reason=reason),
+                          saplingTrace=middle['saplingTrace'], actionTrace=middle['actionTrace'][:-1])
+        sessions = {k: [dict(job=1, fresh=True), dict(job=2, fresh=False),
+                        dict(job=3, fresh=fault != 'false-root')] for k in TRACE}
         path = output / ('provider-' + fault + '.json')
         if live:
             with tempfile.TemporaryDirectory() as work:
@@ -211,15 +209,18 @@ def provider_controls(root, output, requests, results, live):
                 driver.chmod(0o700)
                 plan = {k: baseline[k] for k in TRACE}
                 (directory / 'plan.json').write_bytes(encoded(dict(plan, fault=fault)))
-                data = invoke(root, driver, encoded(q) * 2, 20)
+                data = invoke(root, driver, encoded(q) * 3, 30)
                 path.write_bytes(encoded(dict(fault=fault, request=q['id'], injected=load(directory / 'injected.json'),
+                                              sessions={k: frames(directory / (k + '.jsonl')) for k in TRACE},
                                               results=[loads(line) for line in data.splitlines()])))
         require(equal(load(path), dict(fault=fault, request=q['id'], injected=dict(request=req, reply=reply),
-                                      results=[first, healthy])), 'wrong provider result or continuation: ' + fault)
+                                      sessions=sessions, results=[before, middle, healthy])),
+                'wrong provider result or continuation: ' + fault)
 
 
-def inventory(scenario, controls, comparator, proof, mutants):
+def inventory(scenario, controls, comparator, proof, mutants, boundary_cases):
     cases = [dict(id=i, family='state-' + f, outcome=o) for i, f, o in controls['cases']]
+    cases.extend(boundary_cases)
     cases += [dict(id='provider-' + f, family='state-provider',
                    outcome='detected-false-root-then-healthy' if f == 'false-root' else 'provider-then-healthy')
               for f in faults.FAULTS]
@@ -237,9 +238,11 @@ def artifacts(output):
 
 
 def campaign(info, tools, proof, mutants, comparator):
+    def invocation(source, response):
+        return dict(argv=list(review.EXECUTABLES), cwd='.', stdin=source, stdout=response, stderr='', exit=0)
     return dict(selection=info, tools=tools, proof=proof, mutations=mutants, comparator=comparator,
-                invocation=dict(argv=list(review.EXECUTABLES), cwd='.', stdin='requests.jsonl',
-                                stdout='results.jsonl', stderr='', exit=0))
+                invocation=invocation('requests.jsonl', 'results.jsonl'),
+                boundary=invocation('boundary.stdin', 'boundary.jsonl'))
 
 
 def verify(root, output, contract_digest, vendor):
@@ -253,6 +256,7 @@ def verify(root, output, contract_digest, vendor):
     results = frames(output / 'results.jsonl')
     require([r['id'] for r in results] == [i for i, _, _ in controls['cases']], 'state results differ: identity')
     names = {'requests.jsonl', 'factory.jsonl', 'primitives.json', 'expected.json', 'results.jsonl',
+             'boundary.stdin', 'boundary.jsonl',
              'campaign.json', 'receipt.json', 'proofs', 'mutations'} | {'provider-' + f + '.json' for f in faults.FAULTS}
     require({p.name for p in output.iterdir()} == names, 'wrong state gate inventory')
     tools = report['tools']
@@ -265,12 +269,13 @@ def verify(root, output, contract_digest, vendor):
         require(equal(frames(output / 'requests.jsonl'), requests) and equal(load(output / 'expected.json'), expected),
                 'state inputs or independently derived expectations differ')
         check_results(requests, results, expected, trees, transcript)
+        boundary_cases = boundary.check(output, controls['boundary'], requests, results, trees)
         comparator = challenge(requests, results, trees, transcript)
     provider_controls(root, output, requests, results, False)
     proof = proofs.verify(root, output / 'proofs', tools, contract_digest)
     mutants = mutations.verify(root, output / 'mutations', tools, requests, results)
     require(equal(report, campaign(info, tools, proof, mutants, comparator)), 'state campaign differs')
-    families, cases = inventory(scenario, controls, comparator, proof, mutants)
+    families, cases = inventory(scenario, controls, comparator, proof, mutants, boundary_cases)
     require(equal(receipt, dict(schemaVersion=1, gate=GATE, status='passed', families=families,
                                 executions=len(cases), cases=cases, artifacts=artifacts(output), failure=None, **info)),
             'state receipt differs')
@@ -307,6 +312,8 @@ def run(root, output, arguments):
         (output / 'primitives.json').write_bytes(encoded(transcript))
     with Trees(transcript=transcript) as replay:
         check_results(requests, results, expected, replay, transcript)
+        boundary_cases = boundary.check(output, controls['boundary'], requests, results, replay,
+                                        lambda batch: invoke(root, tree, batch, 300))
         comparator = challenge(requests, results, replay, transcript)
     provider_controls(root, output, requests, results, True)
     with ThreadPoolExecutor(max_workers=mutation_jobs()) as pool:
@@ -318,6 +325,6 @@ def run(root, output, arguments):
             'mutation replay differs')
     require(equal(info, inputs()) and equal(tools, toolchain(root)), 'inputs changed during state qualification')
     (output / 'campaign.json').write_bytes(encoded(campaign(info, tools, proof, mutants, comparator)))
-    families, cases = inventory(scenario, controls, comparator, proof, mutants)
+    families, cases = inventory(scenario, controls, comparator, proof, mutants, boundary_cases)
     arguments.state_identity = info
     return families, cases, artifacts(output)

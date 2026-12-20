@@ -27,6 +27,9 @@
     "Zcash.Experimental.NU8.ShieldedState.Trees.staged_represents",
     "Zcash.Experimental.NU8.ShieldedState.Trees.construct_empty",
     "Zcash.Experimental.NU8.ShieldedState.Trees.staged_empty",
+    "Zcash.Runtime.WireV7.StateReport.budget_detail",
+    "Zcash.Runtime.WireV7.StateReport.unsupported_detail",
+    "Zcash.Runtime.WireV7.StateReport.mode_detail",
     "Zcash.Runtime.WireV7.StateProbe.run"
   ],
   "dependencies": {
@@ -58,8 +61,27 @@
       "Zcash.Experimental.NU8.ShieldedState.submit",
       "Zcash.Runtime.Historical.SaplingTree.exchange",
       "Zcash.Runtime.Historical.NoteTree.Backend.exchange",
-      "Zcash.Runtime.WireV7.AuthorizationWire.decode"
+      "Zcash.Runtime.WireV7.AuthorizationWire.decode",
+      "Zcash.Runtime.WireV7.StateReport.parseLine",
+      "Zcash.Runtime.WireV7.StateReport.decode",
+      "Zcash.Runtime.WireV7.StateReport.undecoded",
+      "Zcash.Runtime.WireV7.StateReport.classify",
+      "Zcash.Runtime.WireV7.StateReport.Failure.json",
+      "Zcash.Runtime.Historical.NoteTree.Backend.strict",
+      "Zcash.Runtime.Historical.NoteTree.Backend.stop"
     ]
+  },
+  "consumers": {
+    "candidate": ["ShieldedState.construct_sound"],
+    "verified": ["ShieldedState.verified_at"],
+    "contextual_sources": ["ShieldedState.construct_sound"],
+    "contextual_position": ["ShieldedState.Trees.positioned_of_at"],
+    "contextual_unchanged_key": ["Downstream.V7State.candidate"],
+    "contextual_fresh_prefix": ["ShieldedState.construct_sound", "ShieldedState.Inventory.fresh_prefix"],
+    "contextual_unchanged_anchor": ["ShieldedState.construct_sound"],
+    "contextual_trees": ["ShieldedState.construct_sound", "ShieldedState.Trees.construct_represents", "ShieldedState.Trees.construct_counts"],
+    "authorized_sapling": ["ShieldedState.construct_sound", "ShieldedState.verified_at", "Authorization.Shielded.Planned.balance", "Authorization.Shielded.Planned.sapling"],
+    "authorized_actions": ["ShieldedState.construct_sound", "ShieldedState.verified_at", "Authorization.Shielded.Planned.balance", "Authorization.Shielded.Planned.actions"]
   },
   "specifications": [
     "Zcash.Experimental.NU8.ShieldedState.Spec",

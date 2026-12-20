@@ -11,6 +11,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import review_transport as transport
 import v7_state_review as review
+from v7_digest_json import encoded
 
 
 def rejected(label, stage, action):
@@ -113,6 +114,26 @@ def challenge_gate(root, gate, contract, vendor, result_stage='state results dif
     check()
     outcomes = challenge_jsonl(gate / 'results.jsonl', check, result_stage, receipt_path, baseline=False)
     outcomes.extend(challenge_families(receipt_path, check, receipt_stage, baseline=False))
+    # Keep every native answer of a different healthy request, with the
+    # target's ID. Only the causal job binding distinguishes the substitution.
+    boundary = gate / 'boundary.jsonl'
+    data, original_receipt = boundary.read_bytes(), receipt_path.read_bytes()
+    lines = data.splitlines(keepends=True)
+    records = [json.loads(line) for line in lines]
+    index = next(i for i, row in enumerate(records) if row['id'] == 'healthy-after-foreign-job')
+    stale = dict(records[index - 2], id=records[index]['id'])
+    try:
+        for label, replacement, reason in (
+                ('missing-healthy', [], 'cardinality'),
+                ('substituted-healthy', [encoded(stale)], records[index]['id'])):
+            boundary.write_bytes(b''.join(lines[:index] + replacement + lines[index + 1:]))
+            changed = review.load(receipt_path)
+            changed['artifacts'][boundary.name] = review.content(boundary)
+            receipt_path.write_bytes(review.encoded(changed))
+            outcomes.append(rejected(label, 'boundary results differ: ' + reason, check))
+    finally:
+        boundary.write_bytes(data)
+        receipt_path.write_bytes(original_receipt)
     original = receipt_path.read_bytes()
     receipt = review.load(receipt_path)
     try:
@@ -132,12 +153,17 @@ def challenge_gate(root, gate, contract, vendor, result_stage='state results dif
     return outcomes
 
 
-def controls(archive, descriptor, descriptor_pin, vendor):
-    if transport.digest(descriptor) != descriptor_pin:
+def _selected(descriptor, pin):
+    if transport.digest(descriptor) != pin:
         raise ValueError('wrong independent descriptor pin')
-    selected = review.load(descriptor)
+    return review.load(descriptor)
+
+
+def controls(archive, descriptor, descriptor_pin, vendor):
+    selected = _selected(descriptor, descriptor_pin)
     review.verify(archive, selected, vendor)
-    results = []
+    results = [rejected('wrong-descriptor-pin', 'wrong independent descriptor pin',
+                        lambda: _selected(descriptor, '0' * 64))]
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         original = base / 'original'

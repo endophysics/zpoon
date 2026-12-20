@@ -13,7 +13,7 @@ def change(fault, reply):
     if fault == 'timeout':
         return None
     if fault == 'echo':
-        return dict(reply, request=dict(reply['request'], job=2))
+        return dict(reply, request=dict(reply['request'], job=reply['request']['job'] + 1))
     if fault == 'role':
         return dict(reply, request=dict(reply['request'], pool='orchard'))
     if fault == 'width':
@@ -27,15 +27,20 @@ def main(mode):
     directory = Path(__file__).parent
     channel = {'--note-tree-lines': 'actionTrace', '--sapling-tree-lines': 'saplingTrace'}[mode]
     plan = json.loads((directory / 'plan.json').read_bytes())
+    first = True
     for line in sys.stdin.buffer:
         request, = json.loads(line)
         job, index = request['job'], request['round']
         trace = plan[channel]
         row = trace[index]
-        if job not in (1, 2) or request != dict(row['request'], job=job):
+        if job not in (1, 2, 3) or request != dict(row['request'], job=job):
             raise ValueError('request diverged from selected schedule')
+        if index == 0:
+            with (directory / (channel + '.jsonl')).open('a') as stream:
+                print(json.dumps({'job': job, 'fresh': first}), file=stream)
+        first = False
         reply = dict(row['replies'][0], request=request)
-        if channel == 'actionTrace' and job == 1 and index + 1 == len(trace):
+        if channel == 'actionTrace' and job == 2 and index + 1 == len(trace):
             reply = change(plan['fault'], reply)
             with (directory / 'injected.json').open('x') as stream:
                 json.dump({'request': request, 'reply': reply}, stream)

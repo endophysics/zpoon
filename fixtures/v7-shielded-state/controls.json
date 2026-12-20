@@ -513,5 +513,23 @@
   ],
   "requestsSha256": "15706b320eca1e32be7182e2b52423620760abf95437d545b5c5c73c0bd18821",
   "fixturesSha256": "5e4c0c705307ddb2ce816415d6c3cc5ccf37fe02afd929e9e5265058465f788b",
-  "auditSha256": "b28b33c14d3adcbd8de5d96b02f22d56d5edbd702c1bfbdf0a95eaa1253fb7df"
+  "auditSha256": "0279373986023502e9ff87ece6d6206f80d920b8bfd3d35bede9e77173d5ea3d",
+  "boundary": [
+    ["matching-budget", "limit", {"category":"resource","stage":"block","ordinal":1}],
+    ["count-budget", "limit", {"category":"resource","stage":"block"}],
+    ["unsupported-variant", "unsupported", {"category":"unsupported","stage":"block","ordinal":1,"key":3,"key2":7}],
+    ["unsupported-mode", "unsupported", {"category":"unsupported","stage":"header"}],
+    ["wrong-merkle", "header", {"category":"rule","stage":"header"}],
+    ["foreign-job", "request", {"category":"request","stage":"association"}],
+    ["foreign-epoch", "request", {"category":"request","stage":"association"}],
+    ["foreign-budget", "request", {"category":"request","stage":"association"}],
+    ["duplicate-anchor", "parent", {"category":"parent","stage":"retained"}],
+    ["ambiguous-sha", "request", {"category":"request","stage":"shaRows"}],
+    ["missing-sha", "provider", {"category":"provider","stage":"block"}],
+    ["envelope-budget", "limit", {"category":"resource","stage":"envelope"}],
+    ["missing-id", "request", {"category":"request","stage":"envelope"}],
+    ["duplicate-id", "request", {"category":"request","stage":"json"}],
+    ["malformed-json", "request", {"category":"request","stage":"json"}],
+    ["native-invalid-orchard-binding", "invalid", {"category":"invalid","stage":"authorization"}]
+  ]
 }

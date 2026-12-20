@@ -324,6 +324,7 @@ import all Zcash.Runtime.WireV7.AuthorizationWire
 import all Zcash.Runtime.WireV7.BlockFields
 import all Zcash.Runtime.WireV7.BlockReport
 import all Zcash.Runtime.WireV7.DigestObservation
+import all Zcash.Runtime.WireV7.StateFailure
 import all Zcash.Runtime.WireV7.StateProbe
 import all Zcash.Runtime.WireV7.StateReport
 import all Zcash.Runtime.WireV7.Transport
@@ -677,6 +678,9 @@ run_cmd do
     `Zcash.Experimental.NU8.ShieldedState.Trees.staged_represents,
     `Zcash.Experimental.NU8.ShieldedState.Trees.construct_empty,
     `Zcash.Experimental.NU8.ShieldedState.Trees.staged_empty,
+    `Zcash.Runtime.WireV7.StateReport.budget_detail,
+    `Zcash.Runtime.WireV7.StateReport.unsupported_detail,
+    `Zcash.Runtime.WireV7.StateReport.mode_detail,
     `Zcash.Runtime.WireV7.StateProbe.run] do
     requireClosure env root []
     auditAxioms root
@@ -704,7 +708,14 @@ run_cmd do
       `Zcash.Experimental.NU8.ShieldedState.submit,
       `Zcash.Runtime.Historical.SaplingTree.exchange,
       `Zcash.Runtime.Historical.NoteTree.Backend.exchange,
-      `Zcash.Runtime.WireV7.AuthorizationWire.decode])]
+      `Zcash.Runtime.WireV7.AuthorizationWire.decode,
+      `Zcash.Runtime.WireV7.StateReport.parseLine,
+      `Zcash.Runtime.WireV7.StateReport.decode,
+      `Zcash.Runtime.WireV7.StateReport.undecoded,
+      `Zcash.Runtime.WireV7.StateReport.classify,
+      `Zcash.Runtime.WireV7.StateReport.Failure.json,
+      `Zcash.Runtime.Historical.NoteTree.Backend.strict,
+      `Zcash.Runtime.Historical.NoteTree.Backend.stop])]
   for (root, required) in edges do
     requireClosure env root required
     for dep in required do IO.println s!"v7-shielded-state: {root} -> {dep}"

@@ -124,35 +124,89 @@ def _native(q, block):
         'expected': block['resolver'], 'native': plans, 'classification': classification})['native']
 
 
+def _block_failure(request, error, failure):
+    """Use the original block reader's admission order, not a probe diagnostic."""
+    code, ordinal = error['code'], error['ordinal']
+    location = {} if ordinal is None else {'ordinal': ordinal}
+    if code in ('budget', 'countBudget', 'rawLimit', 'paddedLimit', 'messageLimit'):
+        return failure('limit', 'resource', 'block', **location)
+    if code == 'unsupported':
+        if error['kind'] == 'v7':
+            framed = block_reference.expected(dict(request, framingOnly=True))
+            occurrence = framed['occurrences'][ordinal]
+            maps = occurrence['envelope']['value']
+            # The draft admits only variant zero, effects 0..4 and no
+            # coinbase authorizations. Delta-only tags are not selected here.
+            for role, allowed in (('effects', {0, 1, 2, 3, 4}), ('auths', {0, 2, 3, 4})):
+                for typ, variant, _ in maps[role]:
+                    if int(typ) not in allowed or int(variant):
+                        return failure('unsupported', 'unsupported', 'block', ordinal=ordinal,
+                                       key=int(typ), key2=int(variant))
+            raise ValueError('unsupported tag not found in framed source')
+        return failure('unsupported', 'unsupported', 'block', **location)
+    return failure('block', 'rule', 'block', **location)
+
+
+def _tree_failure(reason, rows, failure):
+    owner, pool = reason.split(':')
+    if owner == 'commitment':
+        codec = tree_reference._module(pool)
+        for row in rows:
+            if row[pool] is not None:
+                for index, _, _, word, _ in row[pool]['commitments']:
+                    try:
+                        codec.read_node(bytes.fromhex(word))
+                    except ValueError:
+                        return failure(reason, 'rule', 'trees', pool=pool, ordinal=row['ordinal'], key=index)
+        raise ValueError('invalid commitment not found in original stream')
+    if owner not in ('parentEncoding', 'parentCount', 'parentRoot', 'capacity'):
+        raise ValueError('unclassified tree failure: ' + reason)
+    return failure(reason, 'rule' if owner == 'capacity' else 'parent', 'trees', pool=pool)
+
+
 def expected(q, trees):
     """Return exact observable result, excluding only the two backend traces."""
     retained = deepcopy(q['retained'])
     base = {'id': q['id'], 'retained': retained}
-    def failure(reason, native=None):
-        return {**base, 'error': reason, 'native': [] if native is None else native}
+    def failure(code, category, stage, *, native=None, **location):
+        return {**base, 'error': code, 'detail': dict(category=category, stage=stage, **location),
+                'native': [] if native is None else native}
     request = {k: v for k, v in q.items() if k not in ('retained', 'authorize')}
     block = block_reference.expected(request)
     if block['status'] != 'ok':
-        return failure('block')
+        return _block_failure(request, block['error'], failure)
     if not _parent_matches(q):
-        return failure('parent')
+        return failure('parent', 'parent', 'parent')
+    if block['contextCheck'] == 'mode':
+        return failure('unsupported', 'unsupported', 'header')
     if block['contextCheck'] != 'ok':
-        return failure('header')
-    if any(o['format'] not in ('v5', 'v6', 'v7') for o in block['occurrences']):
-        return failure('unsupported')
+        return failure('header', 'rule', 'header')
+    for o in block['occurrences']:
+        if o['format'] not in ('v5', 'v6', 'v7'):
+            return failure('unsupported', 'unsupported', 'manifest', ordinal=o['ordinal'])
     proposal = block['resolver']
     if 'error' in proposal:
-        return failure('economic:' + proposal['error'])
+        reason = proposal['error']
+        if reason.startswith('Zcash.Experimental.NU8.Block.Resolver.Error.frame '):
+            _, index, quoted = reason.split()
+            reason = quoted.strip('"')
+            if reason != 'budget':
+                raise ValueError('unclassified resolver refusal: ' + reason)
+            return failure('limit', 'resource', 'manifest', ordinal=int(index), reason=reason)
+        category = {'budget': 'resource', 'epoch': 'request', 'parent': 'parent',
+                    'invalidDeployment': 'request', 'unresolvedCandidate': 'request',
+                    'context': 'request', 'inactive': 'unsupported'}.get(reason, 'rule')
+        return failure('economic:' + reason, category, 'economic', reason=reason)
     rows = events(q, block)
     if any(r['orchard'] is not None and (r['coinbase'] or int(r['orchard']['balance']) < 0)
            for r in rows):
-        return failure('orchard')
+        return failure('orchard', 'rule', 'orchard')
     # Admission is against the owning parent, never against a candidate root.
     for pool in POOLS:
         anchors = dict(retained['pools'][pool]['anchors'])
         if any(b is not None and b['anchor'] is not None and b['anchor'][0] not in anchors
                for b in (r[pool] for r in rows)):
-            return failure('anchor:' + pool)
+            return failure('anchor:' + pool, 'rule', 'inventory', pool=pool)
     inventories = {}
     for pool in POOLS:
         inventory = dict(retained['pools'][pool]['nullifiers'])
@@ -161,7 +215,7 @@ def expected(q, trees):
             if bundle is not None:
                 for _, _, _, value in bundle['nullifiers']:
                     if value in inventory:
-                        return failure('duplicate:' + pool)
+                        return failure('duplicate:' + pool, 'rule', 'inventory', pool=pool)
                     inventory[value] = value
         inventories[pool] = inventory
     candidates = {}
@@ -175,13 +229,13 @@ def expected(q, trees):
         try:
             trees.preflight(pool, tree, leaves)
         except ValueError as exc:
-            return failure(str(exc))
+            return _tree_failure(str(exc), rows, failure)
     for pool, tree, leaves in operations:
         before = retained['pools'][pool]
         try:
             after = trees.append(pool, tree, leaves)
         except ValueError as exc:
-            return failure(str(exc))
+            return _tree_failure(str(exc), rows, failure)
         anchors = dict(before['anchors'])
         anchors[after['root']] = after['root']
         candidates[pool] = {**before, **after,
@@ -192,10 +246,10 @@ def expected(q, trees):
     native = []
     if q['authorize']:
         if old:
-            return failure('oldAuthorization')
+            return failure('oldAuthorization', 'unsupported', 'authorization')
         native = _native(q, block)
         if any(not c['accepted'] for p in native for c in p['calls']):
-            return failure('invalid', native)
+            return failure('invalid', 'invalid', 'authorization', native=native)
     return {**base, 'scope': 'v7-shielded' if q['authorize'] else 'contextual',
             'obligations': old, 'events': rows, 'pools': candidates, 'native': native}
 

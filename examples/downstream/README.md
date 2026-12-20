@@ -4,10 +4,13 @@ Run `lake build` from this directory to build the examples as a separate package
 
 ## Experimental shielded candidate effects
 
-Run `lake build V7State`. [`V7State.lean`](V7State.lean) reads one pool's
-proposed balance and exact nullifier entries from construction success.
-A separate theorem consumes checked V7 shielded coverage for an original row.
-Neither conclusion requires treating the candidate as an accepted block.
+Run `lake build V7State`. [`V7State.lean`](V7State.lean) reads the candidate's
+balances, exact maps, fresh keys and ordered commitments from `construct`.
+`contextual_trees` requires represented parent trees and identifies the three
+proposed frontiers, roots and counts. `authorized_sapling` and
+`authorized_actions` use the same candidate and original occurrence to derive
+the balance link and checked calls. Only the verified-statement conclusions
+need adapter or verifier meaning. No example assumes block acceptance.
 
 ## Experimental V1–V7 blocks
 

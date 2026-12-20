@@ -106,9 +106,23 @@ class StateReferenceControls(unittest.TestCase):
         q['retained']['pools']['orchard']['nullifiers'] = [[nf, nf]]
         q['retained']['pools']['orchard']['anchors'] = []
         self.assertEqual(reference.expected(q, Trees()),
-                         {'id': q['id'], 'retained': q['retained'], 'error': 'anchor:orchard', 'native': []})
+                         {'id': q['id'], 'retained': q['retained'], 'error': 'anchor:orchard', 'native': [],
+                          'detail': {'category': 'rule', 'stage': 'inventory', 'pool': 'orchard'}})
         q['retained']['tip'] = 'ff' * 32
         self.assertEqual(reference.expected(q, Trees())['error'], 'parent')
+
+    def test_matched_budgets_and_mode_are_not_rules(self):
+        q = request('resolver-shielded-single')
+        self.assertIn('pools', reference.expected(q, Trees()))
+        q['context']['mode'] = 'other'
+        self.assertEqual(reference.expected(q, Trees())['detail'],
+                         {'category': 'unsupported', 'stage': 'header'})
+        q['budget'], q['resolver']['budget'] = 1, '1'
+        self.assertEqual(reference.expected(q, Trees())['detail'],
+                         {'category': 'resource', 'stage': 'block', 'ordinal': 0})
+        q['countBudget'] = 0
+        self.assertEqual(reference.expected(q, Trees())['detail'],
+                         {'category': 'resource', 'stage': 'block'})
 
     def test_failed_observation_checks_all_fields_and_empty_traces(self):
         q = request('resolver-shielded-single')

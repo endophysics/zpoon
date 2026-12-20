@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.ShieldedState.Exec
+public import Zcash.Runtime.WireV7.StateFailure
 public import Zcash.Runtime.WireV7.BlockReport
 public import Zcash.Runtime.WireV7.AuthorizationWire
 
@@ -9,6 +9,7 @@ namespace Zcash.Runtime.WireV7.StateReport
 open Lean Zcash.Types Zcash.Primitives Zcash.Experimental.NU8
 open Zcash.Experimental.NU8.ShieldedState Zcash.Validation.Historical
 open Zcash.Runtime.WireV7.Transport
+open FailureDetail (mk)
 
 private def word (v : Hash32) := Json.str (encodeHex v.toWireBytes)
 
@@ -82,23 +83,66 @@ private def shaChannel (j : Json) : Except String Block.Staged.ShaExchange := do
   return fun requests => requests.filterMap fun r =>
     (table.find? (·.1 == r.input)).map fun d => ⟨r,d.2⟩
 
-def decode (base : Zcash.Network.Historical.Consensus) (j : Json) :
-    Except String (String × State × Request × Block.Staged.ShaExchange × Bool) := do
-  let (id,profile,req) ← BlockReport.decodeResolver base (← j.getObjVal? "resolver")
-  let ctx ← BlockReport.decodeContext base (← j.getObjVal? "context")
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+/-- Read the outer request before JSON object insertion can overwrite an ID.
+Escaped and literal spellings of a key have the same decoded identity. -/
+private def outer : Parser Json := do
+  ws
+  if (← peek!) != '{' then return ← Json.Parser.anyCore
+  discard (pchar '{')
+  ws
+  if (← peek!) == '}' then
+    discard (pchar '}')
+    ws
+    return .obj ∅
+  let field := do
+    discard (pchar '"')
+    let key ← Json.Parser.str
+    ws
+    discard (pchar ':')
+    ws
+    return (key, ← Json.Parser.anyCore)
+  let first ← field
+  let fields ← manyCore (pchar ',' *> ws *> field) #[first]
+  discard (pchar '}')
+  ws
+  let mut result : Std.TreeMap.Raw String Json := ∅
+  for (key,value) in fields do
+    if result.contains key then fail "ambiguous request"
+    result := result.insert key value
+  return .obj result
+
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+def parseLine (line : String) : Except String Json :=
+  Parser.run (outer <* eof) line
+
+private def envelope (j : Json) : Except String (String × Block.Input × Bool) := do
+  unless (← j.getObj?).size == 12 do throw "unexpected fields"
   let source ← decodeHex (← j.getObjVal? "sourceHex")
   let start ← j.getObjValAs? Nat "start"
   let limit ← j.getObjValAs? Nat "limit"
+  unless start ≤ limit && limit ≤ source.size do throw "invalid interval"
   let q : Block.Input := ⟨⟨source,start,limit⟩,← j.getObjValAs? Nat "job",
     ← j.getObjValAs? Nat "countBudget",← j.getObjValAs? Nat "budget"⟩
-  unless (← j.getObj?).size == 12 && (← j.getObjValAs? String "id") == id &&
-      req.parameters.job == q.job && req.parameters.epoch == ctx.epoch && req.parameters.budget == q.budget do
-    throw "foreign resolver context"
-  unless start ≤ limit && limit ≤ source.size && limit - start ≤ 256 * 1024 && !TypedCoinInput.overLimit req do
-    throw "request exceeds component budget"
-  let state ← readState (← j.getObjVal? "retained") profile req.parent
-  return (id,state,⟨q,ctx,req.parent,req.funding⟩,← shaChannel (← j.getObjVal? "shaRows"),
-    ← j.getObjValAs? Bool "authorize")
+  return (← j.getObjValAs? String "id",q,← j.getObjValAs? Bool "authorize")
+
+private def input (stage : String) (value : Except String α) : Except Failure α :=
+  value.mapError fun _ => mk "request" "request" stage
+
+def decode (base : Zcash.Network.Historical.Consensus) (j : Json) :
+    Except Failure (String × State × Request × Block.Staged.ShaExchange × Bool) := do
+  let (id,q,auth) ← input "envelope" (envelope j)
+  let (other,profile,req) ← input "resolver" (j.getObjVal? "resolver" >>= BlockReport.decodeResolver base)
+  let ctx ← input "context" (j.getObjVal? "context" >>= BlockReport.decodeContext base)
+  unless id == other && req.parameters.job == q.job && req.parameters.epoch == ctx.epoch &&
+      req.parameters.budget == q.budget do
+    throw (mk "request" "request" "association")
+  if q.cursor.remaining > 256 * 1024 || TypedCoinInput.overLimit req then
+    throw (mk "limit" "resource" "envelope")
+  let state ← (j.getObjVal? "retained" >>= fun value => readState value profile req.parent).mapError
+    fun _ => mk "parent" "parent" "retained"
+  let send ← input "shaRows" (j.getObjVal? "shaRows" >>= shaChannel)
+  return (id,state,⟨q,ctx,req.parent,req.funding⟩,send,auth)
 
 private def field (f : Field) := [toJson f.index,toJson f.span.start,toJson f.span.stop,word f.value]
 
@@ -123,33 +167,14 @@ private def eventRows (s : State) (rows : List Events) : Array Json := Id.run do
     c := c + r.ironwood.elim 0 (·.commitments.length)
   return result
 
-private def name : Pool → String
-  | .sapling => "sapling" | .orchard => "orchard" | .ironwood => "ironwood"
+private def refused (failure : Failure) (fields : List (String × Json)) : Json :=
+  Json.mkObj (("error",.str failure.code) :: ("detail",failure.json) :: fields)
 
-private def modern : NoteTreeOccurrences.Pool → String
-  | .orchard => "orchard" | .ironwood => "ironwood"
-
-private def failure : ShieldedState.Error → String
-  | .parent => "parent" | .header _ => "header" | .manifest (.unsupported _) => "unsupported"
-  | .block (.sha _) | .block (.oldProvider ..) | .block (.v7Provider ..) => "provider"
-  | .block _ => "block" | .manifest _ => "manifest" | .economic e => "economic:" ++ e
-  | .orchard => "orchard" | .oldAuthorization => "oldAuthorization"
-  | .inventory (.anchor p) => "anchor:" ++ name p
-  | .inventory (.duplicate p) => "duplicate:" ++ name p
-  | .trees (.sapling (.parentEncoding _)) => "parentEncoding:sapling"
-  | .trees (.sapling .parentCount) => "parentCount:sapling"
-  | .trees (.sapling .parentRoot) => "parentRoot:sapling"
-  | .trees (.sapling (.commitmentEncoding ..)) => "commitment:sapling"
-  | .trees (.sapling .capacity) => "capacity:sapling"
-  | .trees (.modern (.parentEncoding p _)) => "parentEncoding:" ++ modern p
-  | .trees (.modern (.parentCount p)) => "parentCount:" ++ modern p
-  | .trees (.modern (.parentRoot p)) => "parentRoot:" ++ modern p
-  | .trees (.modern (.commitmentEncoding p ..)) => "commitment:" ++ modern p
-  | .trees (.modern (.capacity p)) => "capacity:" ++ modern p
-  | .trees (.sapling .resourceLimit) | .trees (.modern .resourceLimit) => "limit"
-  | .trees _ | .provider _ | .authorization .association => "provider"
-  | .verifier reason => reason | .schedule e => "schedule:" ++ e
-  | .authorization .invalid => "invalid"
+/-- A decoder refusal has no imported State, job or partial observations.
+Only the outer envelope identifies the request, never its resolver. -/
+def undecoded (id : Option String) (failure : Failure) : Json :=
+  refused failure [("id",toJson id), ("retained",.null), ("native",.arr #[]),
+    ("saplingTrace",.arr #[]), ("actionTrace",.arr #[])]
 
 def report (id : String) (s : State) (result : Except ShieldedState.Error Result)
     (native : List Json) (saplingTrace actionTrace : Array Json) : Json :=
@@ -159,7 +184,7 @@ def report (id : String) (s : State) (result : Except ShieldedState.Error Result
     ("scope",.str scope),("events",.arr (eventRows s c.prepared.rows)),("pools",pools c.pools),
     ("obligations",toJson ((outstanding c.prepared.rows).map fun (i,v) => [i,v]))])
   match result with
-  | .error e => Json.mkObj (("error",.str (failure e)) :: common)
+  | .error e => refused (classify e) common
   | .ok (.contextual c) => success c "contextual"
   | .ok (.authorized c _) => success c "v7-shielded"
 

@@ -2801,7 +2801,7 @@
         {"id":"claim:transaction:experimental-v7-shielded-state-prepare-sound","declaration":"Zcash.Experimental.NU8.ShieldedState.prepare_sound","kind":"soundness","subject":"Bind preparation to original bytes","scope":"Exact decoding gives the original block source and one contextual row per occurrence, not deployment-derived policy."},
         {"id":"claim:transaction:experimental-v7-shielded-state-construct-sound","declaration":"Zcash.Experimental.NU8.ShieldedState.construct_sound","kind":"soundness","subject":"Construct candidate slices from bytes","scope":"The pure candidate uses the actual prepared inputs and constructed trees, with exact maps, active flags and checked public balances."},
         {"id":"claim:transaction:experimental-v7-shielded-state-submit-agrees","declaration":"Zcash.Experimental.NU8.ShieldedState.submit_agrees","kind":"property","subject":"Recover a pure candidate from staged success","scope":"Successful Id exchanges under granular SHA, Pedersen and Sinsemilla truth recover the same candidate and the selected authorization result.","properties":["submit-agrees"]},
-        {"id":"claim:transaction:experimental-v7-shielded-state-submit-preserves","declaration":"Zcash.Experimental.NU8.ShieldedState.submit_preserves","kind":"property","subject":"Retain the complete published parent","scope":"Every Id submission returns the original state, on either success strength or any failure. IO provider lifecycle is tested separately.","properties":["submit-preserves"]},
+        {"id":"claim:transaction:experimental-v7-shielded-state-submit-preserves","declaration":"Zcash.Experimental.NU8.ShieldedState.submit_preserves","kind":"property","subject":"Retain the supplied parent","scope":"Every decoded Id submission returns the original state on either success strength or any failure. JSONL decoding, continuation and provider retirement are execution checks, not consequences of this theorem.","properties":["submit-preserves"]},
         {"id":"claim:transaction:experimental-v7-shielded-state-authorized-sound","declaration":"Zcash.Experimental.NU8.ShieldedState.authorized_sound","kind":"soundness","subject":"Check all V7 shielded answers","scope":"Given original preparation, successful authorization excludes outstanding old rows and binds the exact proposal, plan and answers to checked coverage."},
         {"id":"claim:transaction:experimental-v7-shielded-state-verified-at","declaration":"Zcash.Experimental.NU8.ShieldedState.verified_at","kind":"property","subject":"Recover the verified original V7 site","scope":"At the indexed modern row, successful preparation and authorization give source, signed inputs and scheduled bundles. Adapter and verifier meanings remain conditional.","properties":["verified-at"]},
         {"id":"claim:transaction:experimental-v7-shielded-state-assemble-exact","declaration":"Zcash.Experimental.NU8.ShieldedState.assemble_exact","kind":"property","subject":"Read back every proposed coordinate","scope":"Given contextual preparation, assembly preserves active flags, reads back supplied trees, and has exact nullifier, anchor and balance effects.","properties":["assemble-exact"]},
@@ -13728,8 +13728,8 @@
       "mode": "investigative",
       "domains": ["transaction","encoding","runtime"],
       "upgrades": ["experimental"],
-      "required_families": ["state-anchor","state-balance","state-capacity","state-capacity-exact","state-coinbase-effects","state-commitment","state-consumer","state-contextual","state-continuation","state-cross-pool","state-duplicate","state-equal-leaves","state-mixed-source","state-mutation","state-native-invalid","state-native-positive","state-old-authorization","state-old-source","state-parent","state-parent-count","state-parent-encoding","state-parent-root","state-proof","state-provider","state-unsupported"],
-      "state_controls_sha256": "551908cb5d7d3f0d163528b1afcac67f94c11db41e6ae59776416a1c8f1ccbc5",
+      "required_families": ["state-anchor","state-balance","state-boundary","state-capacity","state-capacity-exact","state-coinbase-effects","state-commitment","state-consumer","state-contextual","state-continuation","state-cross-pool","state-duplicate","state-equal-leaves","state-mixed-source","state-mutation","state-native-invalid","state-native-positive","state-old-authorization","state-old-source","state-parent","state-parent-count","state-parent-encoding","state-parent-root","state-proof","state-provider","state-unsupported"],
+      "state_controls_sha256": "ad03f2d433ed15dda837c53fcc2249a75dfa6ca0294abc4858b8be7b0134e2e0",
       "state_mutations": [
         {"fault":"pool-balance-sign","kind":"behavioral-kill","preserved":"context-three-pool","witness":"balance-sapling-positive-balance"},
         {"fault":"whole-tree-provider-fallback","kind":"behavioral-kill","preserved":"capacity-continuation-sapling","witness":"context-three-pool"},
@@ -13743,9 +13743,12 @@
         {"fault":"source-orchard-balance-rejected","kind":"expected-proof-failure","preserved":"source-orchard-balance-positive","witness":"source-orchard-balance"},
         {"fault":"source-event-readback-rejected","kind":"expected-proof-failure","preserved":"source-event-readback-positive","witness":"source-event-readback"}
       ],
-      "expected": "Compare original indexed fields, checked accounting, parent-only anchors, exact maps, causal compression traces, proposed trees and explicit old obligations. Require genuine nonempty V7 verification and same-parent recovery after failures. No acceptance or publication.",
+      "expected": "Compare original indexed fields, checked accounting, parent-only anchors, exact maps, causal compression traces, proposed trees and explicit old obligations. Require classified request-local failures, genuine nonempty V7 verification before and after refusals, provider retirement, and public candidate and conditional statement consumers. No acceptance or publication.",
       "anchors": [
         {"path":"tools/v7_state_qualification.py","anchor":"def run("},
+        {"path":"tools/v7_state_boundary.py","anchor":"def check("},
+        {"path":"lean/Zcash/Runtime/WireV7/StateFailure.lean","anchor":"def classify "},
+        {"path":"lean/Zcash/Runtime/WireV7/StateProbe.lean","anchor":"def run "},
         {"path":"tools/v7_state_reference.py","anchor":"def expected("},
         {"path":"tools/v7_state_cases.py","anchor":"def cases("},
         {"path":"tools/v7_state_tree_reference.py","anchor":"def verify_runtime_trace("},
