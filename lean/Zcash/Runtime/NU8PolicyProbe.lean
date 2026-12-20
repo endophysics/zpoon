@@ -138,6 +138,17 @@ private def complete (providers : Backends) (common : Fields) (id mode : String)
   let (parent, outcome) := retain q (finish p providers.pq.build supplied)
   let common := published parent common
   match outcome with
+  | .error (.authorization code) =>
+    -- Per-input provider observations include reached failures. Never promote
+    -- an incomplete replay to a block charge, even for an association control.
+    let reason := match actual.legacyAttempt.reported, actual.pqAttempt.failure with
+      | some (_,_,e), _ => some (reprStr e)
+      | none, some (_,_,e) => some (reprStr e)
+      | none, none => none
+    let fields := match reason with
+      | none => common
+      | some name => ("reason",.str ((name.splitOn ".").getLast?.getD "")) :: common
+    return result fields "authorization" code
   | .error e => return failure (observed (observations p actual) ++ common) e
   | .ok checked =>
     let fields := observed checked.charges ++ common

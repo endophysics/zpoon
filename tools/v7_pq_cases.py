@@ -72,6 +72,15 @@ def make(
     return q
 
 
+def script_boundary(n):
+    body = b"\x75" * 23 + b"\x51"
+    prefix = push(b"x" * 7812) * 22
+    remainder = n - len(prefix) - len(push(body))
+    script = prefix + push(b"x" * (remainder - 3)) + push(body)
+    assert len(script) == n
+    return dict(make(body, script=script), id="pq-script-" + str(n))
+
+
 def rows():
     result = []
 
@@ -204,11 +213,7 @@ def rows():
         body = b"\x00\x63" + payload + push(b"x" * (remainder - 1)) + b"\x68\x51"
         case("body-" + str(n), "bounds", body)
     for n in (174080, 174081):
-        body = b"\x75" * 23 + b"\x51"
-        prefix = push(b"x" * 7812) * 22
-        remainder = n - len(prefix) - len(push(body))
-        script = prefix + push(b"x" * (remainder - 3)) + push(body)
-        case("script-" + str(n), "bounds", body, script=script)
+        add("pq-script-" + str(n), "bounds", script_boundary(n))
     for op in (
         0xAC,
         0xAD,
@@ -404,6 +409,7 @@ def refusal_inventory(case_rows, expected):
         "pq-if-63-invalid": "pq-if-63-one", "pq-if-64-invalid": "pq-if-64-empty",
         "pq-ifdup-false-large": "pq-ifdup-false-520", "pq-roll-one": "pq-roll-zero",
         "pq-argument-7813": "pq-argument-7812",
+        "pq-script-174081": "pq-script-174080",
         "pq-body-10001": "pq-body-10000", "pq-skipped-literal-521": "pq-skipped-literal-520",
         "pq-opcount-202": "pq-opcount-201", "pq-late-refusal": "pq-signed-repeated",
         "pq-threshold-missing-check": "pq-signed-threshold",
@@ -418,6 +424,7 @@ def refusal_inventory(case_rows, expected):
         "pq-push-1001": ("parse", "pushCount", None),
         "pq-post-op-item-limit": ("instruction", "stackSize", 1),
         "pq-body-10001": ("parse", "bodySize", None),
+        "pq-script-174081": ("parse", "scriptSize", None),
         "pq-argument-7813": ("parse", "argumentSize", None),
         "pq-if-63-invalid": ("instruction", "conditional", 0),
         "pq-if-64-invalid": ("instruction", "conditional", 0),

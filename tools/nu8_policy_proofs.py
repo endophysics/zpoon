@@ -16,7 +16,23 @@ ROOTS = ['Tests.NU8PolicyDependencies', 'Tests.NU8PolicySelection', 'Tests.NU8Po
 OWNER = 'Zcash.Experimental.NU8.ShieldedState.'
 STATE = 'lean/Zcash/Experimental/NU8/ShieldedState'
 JOIN = 'tests/nu8-policy/Joined.lean'
-FIXTURES = ('r-coinbase','r-mixed-v5-v7-v6','r-signed-single')
+FIXTURES = ('r-coinbase','r-mixed-v5-v7-v6','r-signed-single','j-mixed-events','j-late-20001')
+# State preparation owner revision 9faba530; bind the reviewed sources rather
+# than accepting any self-consistent set of supplied sources and companions.
+STATE_SOURCES = {
+    'EventExec': '2c29459ef3a2a6b4b75fc88f33da485ff4682f7cd024deaa378e4ea257b664f0',
+    'EventProofs': '14d15ca719f466f70837c1dce10cf188c65d233b08b803388010b0becd7bedd3',
+    'EventSpec': '6cc9f7fa7753b86c90fc14acaf6da6479f6c1ab5098a76d21185489a657bc2ce',
+    'Exec': '880562d7c2baafacd36c54cef9f7f59828d3a5696d8b0d1c0fb22287953f20dd',
+    'InventoryExec': '838f3f4737c4b923dd30d06a28dd0f345307ef2a07892276f422ec4ae0c6fbed',
+    'InventoryHistory': '0f680df2394603f6b526317d2afee94e97fdd94832f037e85f3216d461c7456d',
+    'InventoryProofs': '250dc9129e072896698e5a95bd9cb81662ad3287b3b15ed68777c074d7a3a0e2',
+    'Proofs': '80d46ed1c41dbeb3a26b39e11f0babbbd5399817b4956a9fe11524eb982f7d94',
+    'Spec': '0cb5830a5deb0d4e705f942f99c6c8b4084571c30714313c6d32fc46f093f560',
+    'TreeExec': 'd5d2885af79608579b32bb6d036c699ecbe2ce67949cb6116ac5c14fefbf1d3f',
+    'TreeProofs': '0c5567f80edbe2db189dd722084c5ef53c31707c91f6f8896e65f45ebfbdd782',
+    'Types': '3bdb65d50421abc7ae90e4d32555affd94f501bc878f1cc09060590fca3264ab',
+}
 
 
 def order(directory):
@@ -43,7 +59,10 @@ def extensions(root, state):
 
 
 def requests(rows):
-    by_id = {i:q for i,_,q,_ in rows}
+    selected = [(i, q) for i, _, q, _ in rows if i in FIXTURES]
+    require(len(selected) == len(FIXTURES) and {i for i, _ in selected} == set(FIXTURES),
+            'missing or duplicate joined fixtures')
+    by_id = dict(selected)
     return b''.join(encoded(by_id[i]) for i in FIXTURES)
 
 
@@ -119,6 +138,7 @@ def verify(root, directory, rows, tools):
     require(not (directory/'downstream.stdout').read_bytes() and 'error:' not in titles, 'failed policy consumer')
     for decl in ['select_iff','admit_iff','metadataAllowed_iff','checkLimits_iff','timing_iff',
                  'Ready.original','prepareState_sound','preflight_iff','submit_sound','staged_sound',
+                 'Ready.original_pq_script_size','Completed.legacyCoveredTiming','Completed.pqCoveredTiming',
                  'PreparedFrom.original','Completed.resources','Completed.generation','attempt_retained']:
         require(titles.count('nu8-policy: audited Zcash.Experimental.NU8.Policy.'+decl+':') == 1,
                 'absent or duplicate declaration audit '+decl)
@@ -131,6 +151,14 @@ def verify(root, directory, rows, tools):
                                            'Zcash.Runtime.V7PQ.drive','Zcash.Runtime.V7LegacyProbe.collect']),
         (policy+'Conditions','independent of',[policy+k for k in ('preflight','admit','timing','charge')]),
         (policy+'PreparedFrom.original','uses',['Zcash.Experimental.NU8.Block.Resolver.original_index']),
+        (policy+'Ready.original_pq_script_size','uses',[policy+'admitted_pq_script_size',
+            'Zcash.Transaction.V7.Transparent.site_auth_original_bytes']),
+        ('Zcash.Experimental.NU8.Authorization.PQ.oversized_first','uses',[
+            'Zcash.Experimental.NU8.Authorization.PQ.oversized_replay']),
+        *[(policy+'Completed.'+kind+'CoveredTiming','uses',
+           [policy+'PreparedFrom.original',policy+'charge_row',policy+'transparent_site_index',
+            policy+kind+'_jobsFor_site',policy+'txLockTime',policy+'Eligible'])
+          for kind in ('legacy','pq')],
         (policy+'Completed.resources','uses',['Zcash.Experimental.NU8.Authorization.PQ.interval_cost',
                                             policy+'charge_dynamic_256'])]:
         for dep in deps:
@@ -144,6 +172,8 @@ def verify(root, directory, rows, tools):
     state = directory/'state'
     modules = order(state)
     require(archive_files(state)=={n+'.lean' for n in modules}, 'unbound state source')
+    require({n:digest(state/(n+'.lean')) for n in modules} == STATE_SOURCES,
+            'foreign state source identity')
     candidate = directory/'candidate'
     files = set()
     for module in extensions(root,state) + [OWNER+n for n in modules]:
@@ -155,12 +185,20 @@ def verify(root, directory, rows, tools):
     require(archive_files(candidate)==files, 'unbound state companions')
     out = (directory/'joined.stdout').read_text()
     require('error:' not in out and 'sorryAx' not in out and
-            out.count("Tests.JoinedPolicy.joined' depends on axioms: [propext, Classical.choice, Quot.sound]")==1,
+            all(out.count(f"Tests.JoinedPolicy.{name}' depends on axioms: [propext, Classical.choice, Quot.sound]") == 1
+                for name in ('joined', 'joined_completed', 'joined_completed_limit')),
             'unproved or failed joined consumer')
-    lengths = {i:len(e['versions']) for i,_,_,e in rows if i in FIXTURES}
-    require([line for line in out.splitlines() if line.startswith('joined ')] == [
-        f'joined {i} rows={lengths[i]} epoch=refused history=refused pool=refused frontier=refused'
-        for i in FIXTURES], 'wrong state observations')
+    original = {'r-coinbase': 1, 'r-mixed-v5-v7-v6': 3, 'r-signed-single': 2}
+    expected = [f'joined {i} rows={count} epoch=refused history=refused pool=refused frontier=refused'
+                for i, count in original.items()]
+    expected += [
+        f'joined {i} rows=4 commitments=2,2,3 fields=matched activation=prior-history retained=nonempty '
+        f'completion={"refused" if i == "j-late-20001" else "ok"} '
+        'epoch=refused history=refused pool=refused frontier=refused '
+        'anchor=refused omission=refused order=refused'
+        for i in FIXTURES if i.startswith('j-')]
+    require([line for line in out.splitlines() if line.startswith('joined ')] == expected,
+            'wrong state observations')
     return {'state':{n:digest(state/(n+'.lean')) for n in modules},
             'stateBuild':canonical_hash({k:digest(candidate/k) for k in sorted(files)}),
             'privateBuild':digest(directory/'modules/inventory.json'), 'audit':digest(directory/'audit.stdout'),

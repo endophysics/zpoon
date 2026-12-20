@@ -87,7 +87,7 @@ def supportedRow (r : Coins.Resolved) (signed : Option Computed) : Bool :=
       decide (sites.length = t.body.effects.pqInputs.length) &&
       decide (r.spent.length = t.body.effects.inputs.length + sites.length) &&
       decide (s.result.signatures.length ≥ (Transparent.sites t .legacy).length + sites.length) &&
-      sites.all (fun site => decide (site.record.info.length = 1 ∧ site.record.scriptSig.length ≤ 174080)) &&
+      sites.all (fun site => decide (site.record.info.length = 1)) &&
       (sites.zip coins).all (fun (site, coin) => supportedCoin site coin)
   | _, _ => false
 

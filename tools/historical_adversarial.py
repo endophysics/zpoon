@@ -371,15 +371,9 @@ def _shrink(root: Path, work: Path, binary: Path, profile: dict, original: dict,
 
 
 
-def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits: Limits,
-                  *, source: str, reference: Path | None = None, cases: dict | None = None,
-                  nullifier_reference: Path | None = None, fast_checks: bool = False
-                  ) -> tuple[list[dict], list[dict], list[dict], dict, dict | None]:
-    require(selected or cases, "no cases or semantic mutations selected")
-    jobs = mutation_jobs()
-    work.mkdir()
-    commands: list[dict] = []
-    programs, baselines, snapshot = {}, {}, {}
+def frozen_sources(root: Path, *, include_cases: bool, reference: Path | None = None,
+                   nullifier_reference: Path | None = None) -> list[Path]:
+    """Ordered fixed source prerequisites, including repeated proof targets."""
     frozen = [root / "profiles" / file for file in (CLAIM_PROFILE, POOL_PROFILE)]
     frozen.extend(root / "tools" / file for file in (
         "historical_adversarial.py", "historical_mutants.py", "historical_policy.py", "historical_pool_fold.py",
@@ -403,6 +397,24 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         frozen.append(reference)
     if nullifier_reference is not None:
         frozen.extend((nullifier_reference, Path(nullifier_comparison.__file__)))
+    if include_cases:
+        frozen.extend(root / "tools" / name for name in ("historical_cases.py", "monetary_cases.py",
+                                                         "transition_cases.py", "nullifier_cases.py", "legacy_v1_cases.py"))
+        frozen.append(root / "lean/Tests/WireV1Cases.lean")
+    return frozen
+
+
+def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits: Limits,
+                  *, source: str, reference: Path | None = None, cases: dict | None = None,
+                  nullifier_reference: Path | None = None, fast_checks: bool = False
+                  ) -> tuple[list[dict], list[dict], list[dict], dict, dict | None]:
+    require(selected or cases, "no cases or semantic mutations selected")
+    jobs = mutation_jobs()
+    work.mkdir()
+    commands: list[dict] = []
+    programs, baselines, snapshot = {}, {}, {}
+    frozen = frozen_sources(root, include_cases=cases is not None, reference=reference,
+                            nullifier_reference=nullifier_reference)
     case_rows, model_only, capsules = {}, {}, {}
     groups = {op.probe for op in selected if op.probe not in PROOF_PROBES}
     if cases is not None:
@@ -411,9 +423,6 @@ def run_mutations(root: Path, work: Path, selected: tuple[Operator, ...], limits
         active = {name: case for name, case in cases.items() if case["level"] == "component"}
         model_only = {name: case for name, case in cases.items() if case["level"] == "model-only"}
         require(active, "selection has no executed component cases")
-        frozen.extend(root / "tools" / name for name in ("historical_cases.py", "monetary_cases.py",
-                                                         "transition_cases.py", "nullifier_cases.py", "legacy_v1_cases.py"))
-        frozen.append(root / "lean/Tests/WireV1Cases.lean")
         profile = identity(root / "profiles" / CLAIM_PROFILE)
         inputs = work / "inputs"
         inputs.mkdir()

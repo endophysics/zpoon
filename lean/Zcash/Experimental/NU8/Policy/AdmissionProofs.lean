@@ -38,6 +38,17 @@ theorem admit_iff (c : Context) (i : Nat) (t : Tx) :
     simp [admit, checkAdmission_iff, AdmissionChecks, Admitted, EnvelopeAllowed,
       metadataAllowed_iff, and_assoc]
 
+/-- Every PQ authorization record is bounded independently of execution sites. -/
+theorem admitted_pq_script_size {c : Context} {i : Nat}
+    {v : Zcash.Transaction.Digest.V7.Joined} (h : Admitted c i (.v7 v))
+    {t : Transparent.Owned} (ht : v.transparent = some t)
+    {a : Transparent.Auth Zcash.Encoding.Fields.Span} (ha : t.body.auth = some a)
+    {r : Transparent.AuthView} (hr : r ∈ a.pq) :
+    r.scriptSig.length ≤ 174080 := by
+  have size := h.2.2.2.2.2.2.2.2.2.2.2.2.2
+  simp [pqScriptSizeAllowed, ht, ha, List.all_eq_true] at size
+  exact size r hr
+
 theorem envelope_delta_active {v : Envelope.View} (h : EnvelopeAllowed v)
     {e : Envelope.Located Int} (he : e ∈ v.deltas) :
     e.item.key.typeId ≤ 6 ∧ e.item.key.variant = 0 := by

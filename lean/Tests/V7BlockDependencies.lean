@@ -164,6 +164,7 @@ import all Zcash.Experimental.NU8.Fees.ReserveSpec
 import all Zcash.Experimental.NU8.Policy.AdmissionExec
 import all Zcash.Experimental.NU8.Policy.AdmissionProofs
 import all Zcash.Experimental.NU8.Policy.AdmissionSpec
+import all Zcash.Experimental.NU8.Policy.CoveredTimingProofs
 import all Zcash.Experimental.NU8.Policy.Exec
 import all Zcash.Experimental.NU8.Policy.LimitsExec
 import all Zcash.Experimental.NU8.Policy.LimitsProofs

@@ -59,6 +59,19 @@ FAULTS = {
     'combined-limit': (SIGOPS, 'if c.total ≤ 20000 then return c else throw "sigops"',
         'if c.legacy + c.p2sh ≤ 20000 then return c else throw "sigops"',
         'r-combined-20001', 'r-combined-20000', {'stage': 'complete', 'code': 'ok'}),
+    'omit-old-p2sh': (SIGOPS, '(out.rows.map p2shRow).sum',
+        '(out.rows.map fun r => match r.frame.body with | .old _ => 0 | .modern .. => p2shRow r).sum',
+        'r-old-p2sh-20001', 'r-p2sh-skipped',
+        {'stage':'complete', 'code':'ok', 'total':20000, 'p2sh':0}),
+    'swallow-pq-script': ('Zcash.Experimental.NU8.Policy.Exec',
+        'let pq ← (PQ.finish ⟨Legacy.binding profile p.request,build⟩ p.proposal a.pq).mapError pqError',
+        '''let pq ← match PQ.finish ⟨Legacy.binding profile p.request,build⟩ p.proposal a.pq with
+    | .error (.script ..) => pure (⟨p.proposal,a.pq.records⟩ : PQ.Coverage)
+    | other => other.mapError pqError''',
+        'r-pq-negative-second', 'r-signed-two-pq', {'stage':'complete', 'code':'ok', 'dynamic':2}),
+    'skip-pq-size': (ADMISSION, '("pqScriptSize", pqScriptSizeAllowed v)', '("pqScriptSize", true)',
+        'r-pq-size-174081', 'r-pq-size-174080',
+        {'stage':'authorization', 'code':'pqScript', 'reason':'scriptSize'}),
     'pq-as-legacy': (SIGOPS_SPEC,
         '(t.body.auth.map (·.legacy) |>.getD []).map (fun a => a.scriptSig.extract raw)',
         '(t.body.auth.map (fun a => a.legacy ++ a.pq) |>.getD []).map (fun a => a.scriptSig.extract raw)',
@@ -195,7 +208,8 @@ def _proof_commands():
 
 
 def _commands(modules):
-    return {'compile': ['<lean>', '-R', '<overlay>', '-o', '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
+    return {'root': PROBE, 'correspondenceProofBuild': False,
+            'compile': ['<lean>', '-R', '<overlay>', '-o', '<overlay>/<module>.olean', '<overlay>/<module>.lean'],
             'modules': modules, 'native': ['<probe>', '<legacy>', '<native>', '<native-sha256>', '<lock-sha256>'],
             'interpreted': ['<lean>', '-R', '<overlay>', '--run', '<overlay>/Zcash/Runtime/NU8PolicyProbe.lean',
                             '<legacy>', '<native>', '<native-sha256>', '<lock-sha256>'],

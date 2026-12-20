@@ -101,6 +101,11 @@ def MetadataSource (v : Zcash.Transaction.Digest.V7.Joined) : Prop :=
     (∀ r ∈ s.body.auth.actionSigs, MetadataRecord v.envelope.cursor.bytes r.info) ∧
     MetadataRecord v.envelope.cursor.bytes s.body.auth.binding.info)
 
+/-- Bounds the encoded input script payload, not its CompactSize prefix. -/
+def pqScriptSizeAllowed (v : Zcash.Transaction.Digest.V7.Joined) : Bool :=
+  v.transparent.all fun t => t.body.auth.all fun a =>
+    a.pq.all fun r => r.scriptSig.length ≤ 174080
+
 def pqOutputsAllowed (v : Zcash.Transaction.Digest.V7.Joined) : Bool :=
   v.transparent.all fun t => t.body.effects.pqOutputs.all fun o =>
     o.data.format == 0 && o.data.scheme == 1
@@ -203,7 +208,8 @@ def AdmissionChecks (c : Context) (i : Nat) : Tx → List (String × Bool)
           (fun s => s.body.effects.spends.isEmpty && s.body.effects.outputs.isEmpty))),
       ("orchard", Fees.ownedBalance v.shielded.orchard ≥ 0 &&
         (!Fees.isCB7 v.envelope || v.shielded.orchard.isNone)),
-      ("proofLength", protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood)]
+      ("proofLength", protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood),
+      ("pqScriptSize", pqScriptSizeAllowed v)]
 
 /-- Each named condition is available separately to downstream consumers. The
 parser/source association of the typed projections remains a separate premise. -/
@@ -227,6 +233,7 @@ def Admitted (c : Context) (i : Nat) : Tx → Prop
           (fun s => s.body.effects.spends.isEmpty && s.body.effects.outputs.isEmpty))) = true ∧
       (Fees.ownedBalance v.shielded.orchard ≥ 0 &&
         (!Fees.isCB7 v.envelope || v.shielded.orchard.isNone)) = true ∧
-      (protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood) = true
+      (protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood) = true ∧
+      pqScriptSizeAllowed v = true
 
 end Zcash.Experimental.NU8.Policy

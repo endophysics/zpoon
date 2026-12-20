@@ -87,13 +87,20 @@ def validate_mutations(root, directory, rows, info, tools):
     return results
 
 
+def joined_rows(rows,info):
+    return [(i,f,dict(q,binarySha256=info['executables']['native']['sha256'],lockSha256=info['lock']),e)
+            for i,f,q,e in rows if i in proofs.FIXTURES]
+
+
 def summarize(root, output, rows, scenario, info, tools):
     validate_tools(root, tools)
-    records, summary = observations.readback(output,rows,info)
-    proof = proofs.verify(root,output/'proofs',rows,tools)
+    reviewed = load(root/'fixtures/nu8-policy/review.json')
+    records, summary = observations.readback(output,rows,info,reviewed['responses'])
+    proof = proofs.verify(root,output/'proofs',joined_rows(rows,info),tools)
     records.append(dict(id='policy-private-audit',family='policy-audit',outcome='elaborated'))
     for i in proofs.FIXTURES:
-        records.append(dict(id='joined-'+i,family='policy-joined',outcome='prepared-and-challenged'))
+        outcome = {'j-mixed-events':'prepared-and-completed','j-late-20001':'prepared-resource-refused'}
+        records.append(dict(id='joined-'+i,family='policy-joined',outcome=outcome.get(i,'prepared-and-challenged')))
     records.extend(validate_mutations(root,output/'mutations',rows,info,tools))
     families = dict(Counter(r['family'] for r in records))
     require(len({r['id'] for r in records})==len(records) and
@@ -104,7 +111,7 @@ def summarize(root, output, rows, scenario, info, tools):
 
 def verify(root, output, contract_digest, vendor):
     require({p.name for p in output.iterdir()} == {'proofs','mutations','requests.jsonl','responses.jsonl',
-            'expected.jsonl','exchanges.jsonl','campaign.json','receipt.json'}, 'wrong policy gate inventory')
+            'expected.jsonl','inputs.jsonl','exchanges.jsonl','campaign.json','receipt.json'}, 'wrong policy gate inventory')
     rows, scenario = selection(root)
     report = load(output/'campaign.json')
     info = selected(root,vendor,contract_digest,report['selection']['executables'])
@@ -134,7 +141,11 @@ def run(root, output, arguments):
                  not directory.is_symlink() and seal(directory)==expected),
                 'unselected evidence directory')
     probes = rows + cases.continuations(rows)
-    reference, _ = observations.expected(probes,info['executables']['native']['sha256'],info['lock'])
+    inventories = []
+    reference, _ = observations.expected(probes,info['executables']['native']['sha256'],info['lock'],inventories)
+    with (output/'inputs.jsonl').open('xb') as resolved:
+        for record in inventories:
+            resolved.write(encoded(record))
     with (output/'requests.jsonl').open('xb') as request, (output/'expected.jsonl').open('xb') as wanted:
         for (_,_,q,_),r in zip(probes,reference,strict=True):
             request.write(encoded(q))
@@ -144,7 +155,7 @@ def run(root, output, arguments):
         subprocess.run([binaries['probe'],binaries['legacy'],binaries['native'],
                         info['executables']['native']['sha256'],info['lock']], cwd=root/'lean',
                        stdin=request,stdout=answer,stderr=trace,check=True,timeout=240)
-    proofs.run(root,output/'proofs',rows,tools,(arguments.state_source or root).resolve(strict=True),
+    proofs.run(root,output/'proofs',joined_rows(rows,info),tools,(arguments.state_source or root).resolve(strict=True),
                arguments.proof_modules)
     if arguments.mutation_output is None:
         mutations.run(root,output/'mutations',rows,binaries['probe'],binaries['native'],binaries['legacy'])

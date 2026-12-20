@@ -4,6 +4,8 @@ import hashlib
 
 import nu8_policy_admission_cases as admission
 import nu8_policy_resource_cases as resources
+import nu8_policy_p2sh as p2sh
+import nu8_policy_join_cases as joined
 import v7_block_reference as block
 from review_transport import require
 from v7_digest_json import encoded
@@ -19,7 +21,7 @@ def original(q):
 
 
 def rows():
-    cases = admission.cases() + resources.cases()
+    cases = admission.cases() + resources.cases() + p2sh.cases() + joined.cases()
     require(len({i for i, *_ in cases}) == len(cases), 'duplicate policy fixture')
     for job, (ident, _, q, result) in enumerate(cases, 1):
         require(q['id'] == ident, 'foreign policy fixture')
@@ -28,6 +30,10 @@ def rows():
             q['resolver']['job'] = str(job)
             q['shaRows'] = block.sha_rows(original(q))
             require(q['shaRows'], ident + ': no SHA witness')
+            if ident == 'r-pq-size-earlier-provider':
+                # Any premature attempt to construct the header would fail as
+                # a provider error, not the required source-size refusal.
+                q['shaRows'] = []
         else:
             q['shaRows'] = []
         if result['stage'] == 'complete':
@@ -43,13 +49,13 @@ def controls(cases):
 
 
 def continuations(cases):
-    """Challenge three distinct late failures with the same successful spend.
-    Refresh every job, resolver and trace binding, not any signature bytes.
-    """
+    """Resume on the identical parent with a fresh job, not a new signature."""
     by_id = {row[0]: row for row in cases}
     result = []
-    for label in ('combined-20001', 'provider-fail', 'context-foreign'):
-        for name in (label, 'signed-single'):
+    for failed, healthy in (('combined-20001', 'signed-single'), ('provider-fail', 'signed-single'),
+                            ('context-foreign', 'signed-single'), ('legacy-negative', 'legacy-signed'),
+                            ('pq-negative-second', 'signed-two-pq')):
+        for name in (failed, healthy):
             _, _, q, e = deepcopy(by_id['r-' + name])
             j = len(cases) + len(result) + 1
             ident = f'continue-{j}-{name}'

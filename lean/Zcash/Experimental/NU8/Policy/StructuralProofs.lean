@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Policy.PreflightProofs
+public import Zcash.Transaction.V7.Transparent.IndexProofs
 
 @[expose] public section
 
@@ -415,6 +416,44 @@ theorem Ready.original_transparent_auth {d q f} (ready : Ready d q f) {i : Nat} 
       have yes : t.owner.auth.isSome = true := by
         cases z : t.owner.auth <;> simp [Transparent.Owner.authCursor, z] at ha ⊢
       simp [yes, Nat.pos_of_ne_zero hz]
+
+/-- Each selected PQ input script is the payload interval in the original
+block buffer; the CompactSize header is outside that interval. -/
+theorem Ready.original_pq_script_size {d q f} (ready : Ready d q f) {i : Nat} {raw}
+    (hit : f.plan.view.transactions[i]? = some raw)
+    {v : Zcash.Transaction.Digest.V7.Joined}
+    (projected : f.transactions[i]? = some (.v7 v))
+    {t : Transparent.Owned} (ht : v.transparent = some t)
+    {site : Transparent.Site} (mem : site ∈ Transparent.sites t .pq) :
+    site.record.scriptSig.ValidFor q.cursor.bytes ∧
+      (site.record.scriptSig.extract q.cursor.bytes).size = site.record.scriptSig.length ∧
+      site.record.scriptSig.length ≤ 174080 := by
+  obtain ⟨_, backing, _, _, tx, atTx, origin, admitted, _⟩ := ready.original hit
+  have eq := Option.some.inj (atTx.symm.trans projected)
+  cases eq
+  cases origin with
+  | v7 source envelope =>
+    have body := (source.transparent t ht).2
+    have owner := (admitted_transparent_companion admitted ht).1
+    obtain ⟨a, b, recordSpec, bytes, _⟩ :=
+      Transparent.site_auth_original_bytes t body .pq site mem
+    obtain ⟨⟨middle, info, script⟩, _⟩ := recordSpec
+    obtain ⟨_, after, header, payload⟩ := info
+    obtain ⟨_, scriptAfter, scriptHeader, scriptPayload⟩ := script
+    have scriptBytes : scriptAfter.bytes = a.bytes :=
+      scriptHeader.consumes.bytes_eq.trans (payload.1.bytes_eq.trans header.consumes.bytes_eq)
+    have originalBytes : a.bytes = q.cursor.bytes := by
+      rw [bytes, owner, envelope, backing]
+    have valid : site.record.scriptSig.ValidFor q.cursor.bytes := by
+      simpa [scriptBytes, originalBytes] using bytesSpec_span_valid scriptPayload
+    obtain ⟨_, _, record, _, atRecord, siteEq⟩ := (Transparent.sites_iff t .pq site).1 mem
+    cases ha : t.body.auth with
+    | none => simp [ha] at atRecord
+    | some auth =>
+      have member : record ∈ auth.pq := by
+        exact List.mem_of_getElem? (by simpa [ha] using atRecord)
+      have bound := admitted_pq_script_size admitted ht ha member
+      exact ⟨valid, Span.extract_size valid, by simpa [siteEq] using bound⟩
 
 theorem Ready.original_v7_registry {d q f} (ready : Ready d q f) {i : Nat} {raw}
     (hit : f.plan.view.transactions[i]? = some raw)

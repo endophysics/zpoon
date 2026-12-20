@@ -160,6 +160,18 @@
       "followingValid": "pq-no-check"
     },
     {
+      "id": "pq-script-174081",
+      "rule": "bounds:scriptSize",
+      "phase": "parse",
+      "reason": "scriptSize",
+      "pc": null,
+      "occurrence": 1,
+      "input": 0,
+      "eventPrefix": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "control": "pq-script-174080",
+      "followingValid": "pq-no-check"
+    },
+    {
       "id": "pq-forbidden-ac",
       "rule": "forbidden:disabled",
       "phase": "instruction",
@@ -1084,7 +1096,7 @@
       "id": "pq-script-174081",
       "family": "bounds",
       "request": "9a6650e7d56162fbf5b3490e2916de85fdec077e832a2222b15c67fd9404ea38",
-      "response": "82a64bddce7b7d0c831a27b4318d064c3a8cdf64e521f51283e9ded88484839d"
+      "response": "0d9f42fd3c3bf29733e256dafbfb1439252e7ecd42c80c7a41c3d7d5c734a3af"
     },
     {
       "id": "pq-forbidden-ac",

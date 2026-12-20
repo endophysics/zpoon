@@ -2,7 +2,7 @@ module
 
 import Lean
 import Lean.Util.CollectAxioms
-import Zcash.Experimental.NU8.Policy.Proofs
+import Zcash.Experimental.NU8.Policy.CoveredTimingProofs
 import Zcash.Runtime.NU8PolicyProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
@@ -150,6 +150,7 @@ import all Zcash.Experimental.NU8.Fees.ReserveSpec
 import all Zcash.Experimental.NU8.Policy.AdmissionExec
 import all Zcash.Experimental.NU8.Policy.AdmissionProofs
 import all Zcash.Experimental.NU8.Policy.AdmissionSpec
+import all Zcash.Experimental.NU8.Policy.CoveredTimingProofs
 import all Zcash.Experimental.NU8.Policy.Exec
 import all Zcash.Experimental.NU8.Policy.LimitsExec
 import all Zcash.Experimental.NU8.Policy.LimitsProofs
@@ -609,6 +610,9 @@ run_cmd do
   for root in [``select_iff, ``select_interval, ``selected_bindings, ``select_full_stable_refusal,
       ``certified_selector, ``checkEnvelope_iff, ``admit_iff, ``metadataAllowed_iff,
       ``Ready.original_v7_registry, ``Ready.original_transparent_auth,
+      ``Ready.original_pq_script_size, ``admitted_pq_script_size,
+      ``Authorization.PQ.oversized_replay, ``Authorization.PQ.oversized_first,
+      ``Completed.legacyCoveredTiming, ``Completed.pqCoveredTiming,
       ``Ready.original_old_zip219, ``Ready.original_v7_zip219, ``admitted_all_metadata_uses,
       ``admitted_v7_shape, ``admitted_v5_shape, ``admitted_v6_shape, ``admitted_pq_creation,
       ``timing_iff, ``legacy_jobsFor_site, ``pq_jobsFor_site, ``legacy_job_context, ``pq_job_context,
@@ -628,7 +632,7 @@ run_cmd do
     ``resolve, ``retain, ``finish, ``Authorization.Legacy.finish, ``Authorization.PQ.finish, ``charge,
     ``Block.Staged.build, ``Block.check, ``Block.Resolver.request, ``Authorization.submit])
   requireDeps env ``preflight [``select, ``Block.Wire.decodeExactWithBudget, ``Block.prepare,
-    ``checkEnvelope, ``admit, ``timing, ``checkLimits, ``staticLegacy]
+    ``checkEnvelope, ``admit, ``pqScriptSizeAllowed, ``timing, ``checkLimits, ``staticLegacy]
     (external ++ [``Block.construct, ``resolve, ``Authorization.submit, ``Block.Staged.build])
   requireDeps env ``Conditions [``Selected, ``Policy.Format, ``Admitted, ``MetadataSource, ``Eligible,
     ``WithinLimits] [``select, ``preflight, ``admit, ``timing, ``checkLimits, ``charge]
@@ -640,6 +644,16 @@ run_cmd do
     ``Zcash.Network.NU8.registeredBundles, ``Zcash.Network.NU8.activeBundleIds]
   requireDeps env ``admitted_all_metadata_uses [``Zcash.Network.NU8.activeSighashVariants]
   requireDeps env ``PreparedFrom.original [``Block.Resolver.original_index, ``Ready.original]
+  requireDeps env ``Ready.original_pq_script_size [``Ready.original, ``admitted_pq_script_size,
+    ``Zcash.Transaction.V7.Transparent.site_auth_original_bytes]
+  requireDeps env ``Authorization.PQ.oversized_first [``Authorization.PQ.oversized_replay,
+    ``Authorization.PQ.finish, ``Authorization.PQ.VM.parseUnchecked]
+  let timingSource := [``PreparedFrom.original, ``charge_row, ``transparent_site_index, ``txLockTime,
+    ``Block.Resolver.original_count, ``Eligible]
+  requireDeps env ``Completed.legacyCoveredTiming (timingSource ++
+    [``Authorization.Legacy.check_iff, ``legacy_jobsFor_site])
+  requireDeps env ``Completed.pqCoveredTiming (timingSource ++
+    [``Authorization.PQ.check_iff, ``pq_jobsFor_site])
   requireDeps env ``staged_sound [``Block.Staged.decode_success, ``Block.Staged.local_truth,
     ``preflight_iff, ``finish_sound, ``Authorization.normalize, ``Block.Resolver.request]
   requireDeps env ``Completed.resources [``Authorization.Legacy.check_iff,

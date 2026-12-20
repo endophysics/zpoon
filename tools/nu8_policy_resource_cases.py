@@ -58,7 +58,7 @@ def cases():
     rows = []
     def add(name, family, base, *, legacy_count=0, p2sh=0, pq_count=0,
             dynamic=0, covered=0, stage='complete', code='ok', mode='complete',
-            cb_script=b'\x51', events=None):
+            cb_script=b'\x51', events=None, reason=None):
         ident = 'r-' + name
         q = _request(ident, len(rows) + 1, base, cb_script=cb_script, mode=mode)
         versions = [int.from_bytes(bytes.fromhex(t['source']['bytes'])[:4], 'little') & 0x7fffffff
@@ -68,6 +68,8 @@ def cases():
             exp.update(versions=versions, counts=[0, 0, 0, 0, 0], legacy=legacy_count)
         if stage in ('complete', 'resource'):
             exp.update(p2sh=p2sh, pq=pq_count, dynamic=dynamic, covered=covered)
+        if reason is not None:
+            exp['reason'] = reason
         if events is not None:
             exp['events'] = events
         rows.append((ident, family, q, exp))
@@ -95,12 +97,48 @@ def cases():
     source = legacy._make([legacy.p2sh(redeem)], unlocks=[legacy.push(redeem)])
     assert sigops.redeem(legacy.push(redeem), legacy.p2sh(redeem))['count'] == 1
     add('p2sh-skipped', 'p2sh', source, p2sh=1)
-    # Public deterministic test material from the legacy component. Coinbase
-    # replacement leaves both the previous output and the signed spend intact.
-    signed = next(q for label, _, q in legacy.cases() if label == 'legacy-checksig')
+    # Frozen public legacy-checksig operands from the original qualification.
+    # Do not sign new messages; spend under a different output for the negative.
+    lock = bytes.fromhex('210354849239d445eaf57fadd3be363441c6ec835e6f3cb2effbca92b1472cde3581ac')
+    unlock = bytes.fromhex('47304402200179b95a6e2ca1a4284fa6d83b0735df10c970ddda956bf51d18d390bd727746'
+                           '02204b858dc7bf691a14f950eb52ef8825b16823eedfaa93002dae1594dabf5c5f5f01')
+    signed = legacy._make([lock], unlocks=[unlock])
     add('legacy-signed', 'native-legacy', signed)
     add('legacy-signed-wrong-generation', 'fault', signed, mode='legacy-foreign',
         stage='authorization', code='association')
+
+    def refusal(name, source, kind, reason):
+        add(name, 'script-refusal', source, stage='authorization', code=kind+'Script', reason=reason)
+
+    other = deepcopy(signed)
+    other['transactions'][1]['source'] = legacy._tx(
+        [legacy._input(other['entries'][0]['coin'])], [tr.legacy(20, b'\x52')], unlocks=[unlock])
+    refusal('legacy-negative', other, 'legacy', 'falseTop')
+    refusal('legacy-false-top', legacy._make([b'\x00']), 'legacy', 'falseTop')
+    refusal('legacy-prefix', legacy._make([b'\x51', b'\x00', b'\x51']), 'legacy', 'falseTop')
+    cltv = b'\x51\xb1\x75\x51'
+    add('legacy-cltv-ok', 'script-positive', legacy._make([cltv], locktime=1))
+    refusal('legacy-cltv', legacy._make([cltv], locktime=0), 'legacy', 'lockTime')
+    refusal('legacy-cltv-final', legacy._make([cltv], locktime=1, sequences=[0xffffffff]),
+            'legacy', 'lockTime')
+    add('pq-cltv-ok', 'script-positive', pq.make(cltv, lock=1), covered=len(pq.push(cltv)))
+    refusal('pq-cltv', pq.make(cltv, lock=0), 'pq', 'lockTime')
+    refusal('pq-cltv-final', pq.make(cltv, lock=1, sequence=0xffffffff), 'pq', 'lockTime')
+    refusal('pq-false-top', pq.make(b'\x00'), 'pq', 'falseTop')
+    refusal('pq-commitment', pq.make(b'\x51', mismatch=True), 'pq', 'commitment')
+    add('pq-commitment-ok', 'script-positive', pq.make(b'\x51'), covered=len(pq.push(b'\x51')))
+    # Both collectors run. Only the first failing finalizer determines the refusal.
+    both = pq.make(b'\x00', mixed=True)
+    both['entries'][0]['coin']['script'] = '00'
+    refusal('both-false-top', both, 'legacy', 'falseTop')
+
+    add('pq-size-174080', 'pq-size', pq.script_boundary(174080), covered=174080)
+    large = pq.script_boundary(174081)
+    add('pq-size-174081', 'pq-size', large, stage='preflight', code='pqScriptSize')
+    earlier = deepcopy(signed)
+    earlier['entries'].extend(large['entries'])
+    coin._add(earlier, large['transactions'][1]['source'])
+    add('pq-size-earlier-provider', 'pq-size', earlier, stage='preflight', code='pqScriptSize')
 
     # Legacy coinbase uses the minimally encoded BIP34 height, not the V7
     # coinbase effect. Both old and mixed blocks remain selected under NU8.
@@ -200,6 +238,10 @@ def cases():
             q = add('wrong-history', 'context', source, stage='header', code='commitments')
             q['parent']['history'] = '12' * 32
         if kind == 'two-pq':
+            # First input succeeds, then the supported worker rejects a real
+            # signature for a different message. No key or signature changes.
+            refusal('pq-negative-second', pq.signed_request(kind, bytes.fromhex(v['key']),
+                    [signatures[0], signatures[0]]), 'pq', 'verify')
             for fault, code in (('interval-overlap', 'association'), ('interval-duplicate', 'association')):
                 add(fault, 'fault', source, mode=fault, stage='resource', code=code,
                     pq_count=count, dynamic=count, covered=covered, events=count)
