@@ -3105,7 +3105,12 @@ source digest is not a Git commit or a portable executable.
 V7 block and V7 PQ receipts. Use `seal` with `--directory`, `--revision`,
 `--contract`, `--sapling-manifest` and `--zip219-manifest` after the four
 issuers. Supply the exact files in `FILES`, except the generated audit
-archive. Include only the three locked SDK crates, the selected Script
+archive. `seal` builds the nine audit roots and their imports in a fresh
+Lake output directory with the selected compiler, sysroot and source inputs.
+It records the launch, transcript, five companions per module and Lake
+traces. PQ and block dependency diagnostics and the shielded guards must
+match the respective gate transcripts. This is not a relink of the probes.
+Include only the three locked SDK crates, the selected Script
 dependencies and receipt, and the distribution's own `matrix.json` alongside
 the component files. Keep the printed SHA-256 outside this directory.
 
@@ -3125,6 +3130,24 @@ that campaign. The matrix distinguishes original observations and missing
 archives from the four selected runs. No observer, compiler, Git repository
 or Cargo cache is required for readback. The captures contain issuer paths
 and are for private review.
+
+`verify` requires the v2 build record. For an immutable v1 delivery, run its
+original joined reader as above, then use the new reader separately. Keep
+the original trusted source in `SOURCE`. Issue the comparison from a trusted
+checkout at the **original absolute path** with identical Lean inputs and
+toolchain: compiler diagnostics embed paths in server artifacts. Retain the
+printed comparison digest separately. Do not put the receipt in `DELIVERY`.
+
+```sh
+python3 -B tools/sapling_sync_review.py bind-audit --source "$SOURCE" --directory "$DELIVERY" --expected-sha256 "$DIGEST" --receipt "$RECEIPT"
+python3 -B tools/sapling_sync_review.py verify-audit --source "$SOURCE" --directory "$DELIVERY" --expected-sha256 "$DIGEST" --receipt "$RECEIPT" --expected-receipt-sha256 "$COMPARISON_DIGEST"
+```
+
+The second command is relocatable and checks the comparison only. It
+compares every companion byte digest and all trace data except the compiler
+launch, which it checks separately for the original and isolated output
+directories. Trust the selected issuer, build environment and independent
+pins. Readback does not rerun Lean or establish when the original build ran.
 
 ### Ironwood coinbase recovery
 
