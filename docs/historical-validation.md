@@ -82,6 +82,110 @@ parent. Re-mining the header changes the occurrence, not the transaction's
 authorization context. The gate checks rollback, legal reuse and H110 on the
 replacement, as well as the separate transparent sibling at H478.
 
+## Seed backing on a retained branch
+
+Send `{"op":"seedAudit","checkpoint":279}` to an initialized branch probe.
+The only input is a cut on the **current path**, from zero through its height.
+The request consumes a session slot but does not publish a candidate, retire
+a generation, or disturb a pending preparation. An invalid cut gives an
+observer error. A negative audit never rejects a block.
+
+The reply includes profile and deployment, generation, both tips, chronological
+original occurrences and their monetary operands. For each positive height the
+loss is total subsidy plus the miner's fees minus the checked complete coinbase
+claim and net deferred change. Genesis contributes zero. The observer reads
+the retained journal afresh, including after a switch; output size and work
+scale with the history and its original bytes. Hashes label the exchange,
+not a proof of ancestry.
+
+- `backed` checks the profile's fixed seed against `checkpointLoss` at a
+  pre-activation cut. `exact` additionally requires equality. A profile
+  without seed parameters has no future obligation.
+- `storedBound` concerns issued value plus the **stored** reserve now.
+  Conservation is `issued + stored = scheduled + credit − lossTotal`.
+  Before activation, zero credit says nothing about readiness.
+- `logicalBound` uses the logical reserve instead. At the predecessor it
+  includes the seed already; storage credits it once at activation.
+
+`Zcash.Chain.Historical.Seed.SourceTrace.supply` and `audit_supply` consume
+the checked prefix and its budget. `switch_audit` transports backing through
+a common cut containing the checkpoint or a proved zero-loss suffix starting
+at NU6 or later. Cutting earlier otherwise requires a new check. The configured
+H279 siblings have losses of 20,001 and 20,000 against the same seed of
+20,001; both can be admitted. This is not a public seed justification.
+
+For ZIP 237's inclusive indexing, `modeled_inclusive_schedule` assigns zero
+issuance to genesis and the source subsidy to every positive height.
+`Trace.modeled_inclusive_conservation` includes the zero opening loss;
+`Certificate.modeled_inclusive_supply` bounds the same checked ledger.
+`literal_inclusive_schedule_iff` requires the unmodified function to be
+zero at H0. A positive slow-start half interval suffices. The configured
+zero interval instead gives 1,250,000,000 at H0: through H279 the literal sum
+is 178,750,000,000 against modeled issuance of 177,500,000,000. No genesis
+reward is installed.
+
+Use the providers and Script inputs above, plus the bundled mined siblings.
+The gate checks a positive-value OP_RETURN, the configured H600 reissuance
+schedule, and separate research deployments with reissuance at H481 and
+at activation (H480). For `coincident-reissuance`, both H480 and H481
+pay 17 more zatoshis than the originals. The actor rejects the old H480,
+accepts the mined pair, detaches to H479 and reapplies it. Stored reserve
+goes from 0 to 19,984 to 19,967; only the activation credits the seed.
+Research profiles rebind captured job contexts, not independent network
+authorizations.
+
+- `wrong-parent-at-coincidence` uses stored zero instead of the logical seed
+  in activation accounting. It reverses acceptance of the two H480 payouts.
+- `audit-credit-double-report` (previously `double-seed`) changes only
+  `Seed.inspect`: reported credit doubles and both bound flags fail.
+- `nu7-seed-double-credit` changes `nsmLogicalParentReserve` itself. On the
+  original schedule the actual reserve doubles at H480 and stays doubled
+  at H481. The six issued balances and reported credit do not change; the
+  resulting conservation error is 20,001 zatoshis.
+
+```sh
+(cd lean && lake build +Zcash +Tests.SeedDependencies +Tests.SeedMutationWitness historical_branch_probe)
+python3 -B tools/qualification.py --root "$PWD" --output "$OUT/seed" historical-seed-backing \
+  --authority "$SCRIPT_ISSUED" --expected-contract-digest "$CONTRACT"
+python3 -B tools/script_vm_capsule.py --gate historical-seed-backing export "$OUT/seed" "$OUT/seed.tar.gz"
+```
+
+For a review release, use the complete original distribution as `$PRIOR`
+and separately export both current capsules. Do not strip binaries or
+replace archives with extracted directories. `build` prints the archive pin;
+send it separately. The verifier needs a separately installed copy of the
+matching `tools/*.py`, Python 3.13 or later, `zstd` and a fresh destination.
+It restores upstream regular sources as 0644 or 0755, checks the entire
+pinned protocol/ZIP manifest (including modes), and verifies the Zebra
+contents and both gates. No program from the evidence archive is executed.
+Prior campaign receipts describe their original inputs only.
+
+```sh
+python3 -B tools/seed_distribution.py build --seed "$OUT/seed.tar.gz" --branch "$OUT/branch.tar.gz" \
+  --upstream "$PRIOR/upstream.tar.zst" --prior "$PRIOR" --records "$OUT/records" --output "$OUT/release.tar"
+python3 -B tools/seed_distribution.py verify --archive "$RELEASE" --sha256 "$PIN" --work-dir "$FRESH"
+```
+
+Send the actual `release.tar`, not just a receipt or a selection of its
+files. For a retained release whose source predates the distribution reader,
+install its matching capsule reader separately. Authenticate the packet,
+release and reader pins independently before installing anything. From the
+root of the full review packet, with `$READER` and `$FRESH` new absolute paths:
+
+```sh
+sha256sum -c SHA256SUMS
+mkdir "$READER"
+tar -xzf delivery/reader.tar.gz -C "$READER"
+python3 -B source/tools/seed_distribution.py verify --archive delivery/release.tar \
+  --sha256 "$PIN" --capsule-reader "$READER/tools" --work-dir "$FRESH"
+```
+
+The revised transport verifies the original reader's complete source inventory
+and uses it in a separate process. The restored sources are in `$FRESH/upstream`;
+the two complete issued trees, including raw sessions and mutation inputs, are
+in `$FRESH/historical-seed-backing` and `$FRESH/historical-branch`. Reconsumption
+does not reissue the original executions under the transport's source identity.
+
 ## Historical adversarial checks
 
 Every PR and push runs `adversarial --tier fast`: all declared curated cases,

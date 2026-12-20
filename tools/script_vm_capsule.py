@@ -19,6 +19,7 @@ MANIFEST = 'script-vm-capsule.json'
 SCHEMA = 'zpoon.script-vm.capsule.v1'
 FORMATS = {'script-vm': (MANIFEST, SCHEMA),
            'historical-branch': ('historical-branch-capsule.json', 'zpoon.historical-branch.capsule.v1'),
+           'historical-seed-backing': ('historical-seed-backing-capsule.json', 'zpoon.historical-seed-backing.capsule.v1'),
            'concrete-blake': ('concrete-blake-capsule.json', 'zpoon.concrete-blake.capsule.v2'),
            'sapling-state-provenance': ('sapling-state-provenance-capsule.json', 'zpoon.sapling-state-provenance.capsule.v1'),
            'sapling-tree-component': ('sapling-tree-capsule.json', 'zpoon.sapling-tree.capsule.v1')}
@@ -27,6 +28,8 @@ FORMATS = {'script-vm': (MANIFEST, SCHEMA),
 def reader(name):
     if name == 'historical-branch':
         import branch_qualification as gate
+    elif name == 'historical-seed-backing':
+        import seed_qualification as gate
     elif name == 'sapling-state-provenance':
         import sapling_provenance_qualification as gate
     elif name == 'concrete-blake':
@@ -123,6 +126,7 @@ def trusted_reader(roles, gate):
     module = {'script-vm': 'script_vm_qualification.py', 'sapling-tree-component': 'sapling_tree_qualification.py',
               'sapling-state-provenance': 'sapling_provenance_qualification.py',
               'historical-branch': 'branch_qualification.py',
+              'historical-seed-backing': 'seed_qualification.py',
               'concrete-blake': 'concrete_blake_qualification.py'}
     require(Path(gate.__file__).resolve() == trusted / module[gate.GATE], 'untrusted gate reader')
     scripts = {path.name: path for path in trusted.glob('*.py')}

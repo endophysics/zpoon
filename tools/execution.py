@@ -13,6 +13,7 @@ import time
 
 from observations import identity, seal_row, source_closure, write_report
 import branch_qualification as branch
+import seed_qualification as seed
 from envelope_dispatch import TARGET as ENVELOPE_PROBE
 from historical_capture import SessionCapture, records
 from historical_nu5_evidence import (
@@ -150,6 +151,7 @@ SAPLING_RECOVERY_FAMILIES = {
 CONTROL_GATES = {
     SAPLING_RECOVERY_GATE: {"families": SAPLING_RECOVERY_FAMILIES},
     branch.GATE: {"families": branch.FAMILIES},
+    seed.GATE: {"families": seed.FAMILIES},
     sigops.GATE: {"families": sigops.FAMILIES},
     script_vm.GATE: {"families": script_vm.FAMILIES},
     sapling_tree.GATE: {"families": sapling_tree.FAMILIES},
@@ -207,6 +209,7 @@ CONTROL_SCRIPTS = {
                            "crates/offline-native/Cargo.lock", "atlas/source/source.lock.json",
                            "requirements/vendor-zebra.json", "toolchains.lock.toml"),
     branch.GATE: branch.SOURCES,
+    seed.GATE: seed.SOURCES,
     sigops.GATE: sigops.SOURCES,
     script_vm.GATE: script_vm.SOURCES,
     sapling_tree.GATE: sapling_tree.SOURCES,
@@ -298,6 +301,7 @@ CONTROL_SCRIPTS = {
                    "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
+                          "tools/seed_distribution.py", "tools/review_transport.py", "tools/script_vm_capsule.py",
                           "tools/lean_header.py", "tools/lean_artifacts.py", "tools/concrete_blake_build.py",
                           "tools/blake2b256_controls.py", "fixtures/golden/blake2b256.json",
                           "tools/zip_source.py", "atlas/source/source.lock.json", "atlas/source/source-manifest.json",
@@ -1289,6 +1293,14 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({branch.GATE}, root, [cargo, "build", "--locked", "--offline", "--release",
                           "-p", "zebra-oracle", "--bin", "sha256-batch", "--bin", "blake2b256-batch"],
                           "branch-backends"))
+        if seed.GATE in control_scenarios:
+            gates.append(({seed.GATE}, root / "lean", [lake, "build", seed.sessions.TARGET,
+                          "+Tests.SeedMutationWitness", "+Tests.SeedDependencies", "+Zcash.Chain.Historical.SeedTraceProofs",
+                          "+Zcash.Chain.Historical.SeedProofs", "+Zcash.Chain.Historical.SeedBranchProofs"],
+                          "seed-backing"))
+            gates.append(({seed.GATE}, root, [cargo, "build", "--locked", "--offline", "--release",
+                          "-p", "zebra-oracle", "--bin", "sha256-batch", "--bin", "blake2b256-batch"],
+                          "seed-backends"))
         if sapling_tree.GATE in control_scenarios:
             gates.append(({sapling_tree.GATE}, root / "lean", [lake, "build", sapling_tree.TARGET, MIXED_PROBE,
                           "+Tests.SaplingTreeDependencies", "+Tests.SaplingTreeFinisherMutationGuard",
@@ -1363,7 +1375,7 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
         gates += [({"offline"}, root / "lean", [lake, "build", offline_exchange.WORKER, offline_exchange.CONTEXT_PROBE], "offline-workers"),
                   ({"offline"}, root, [cargo, "build", "--offline", "--locked", "--release", "--manifest-path",
                                        str(package / "Cargo.toml"), "--example", "offline_checks"], "offline-provider")]
-    canopy_consumers = {branch.GATE, MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE,
+    canopy_consumers = {branch.GATE, seed.GATE, MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, nu8.GATE, sapling.GATE, recovery.GATE,
                         sigops.GATE, script_vm.GATE, sapling_tree.GATE} & (control_scenarios or {}).keys()
     historical_canopy = (any(spec.get("canopyOracle") for spec in selected.values())
                          or "historical-retention" in (control_scenarios or {}))
@@ -1833,7 +1845,7 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
-    if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
+    if gate in {branch.GATE, seed.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
             raise FileNotFoundError(f"{gate} requires the configured NU7 corpus and Script authority")
         inputs.append(identity(assets / "branch/script-vm-capsule.json"))
@@ -1876,10 +1888,12 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
         command += ["--inputs", str(assets), "--source-archives", str(archives), "--native-dir", str(canopy.parent)]
     if gate == script_vm.GATE:
         command += ["--inputs", str(assets), "--native-dir", str(canopy.parent)]
-    if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
+    if gate in {branch.GATE, seed.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
             raise FileNotFoundError(f"{gate} requires --inputs")
-        command += ["--authority", str(assets / "branch"), "--corpus", str(assets / "corpora/nu7")]
+        command += ["--authority", str(assets / "branch")]
+        if gate != seed.GATE:
+            command += ["--corpus", str(assets / "corpora/nu7")]
         if gate == SAPLING_RECOVERY_GATE:
             command += ["--sapling-recovery-fixtures", str(assets / "sapling-recovery-fixtures")]
     if gate == HISTORY_GATE:
@@ -1993,7 +2007,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
         canopy = target_dir(root / "crates/offline-native") / "release/historical-canopy-reference"
         inputs = control_inputs(root, gate, assets, archives)
         binaries = [identity(Path(sys.executable), executable=True)]
-        if gate == branch.GATE:
+        if gate in {branch.GATE, seed.GATE}:
             binaries.extend(identity(path, executable=True) for path in branch.sessions.executables(root))
         if gate in {MIXED_GATE, utxo_history.GATE, NOTE_TREE_GATE, sapling.GATE, recovery.GATE,
                     sigops.GATE, script_vm.GATE, sapling_tree.GATE}:
@@ -2082,7 +2096,7 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
                                worker=worker, nu6_evidence=nu6_evidence,
                                nu62_evidence=nu62_evidence, nu63_evidence=nu63_evidence, nu7_evidence=nu7_evidence,
                                nu5_evidence=nu5_evidence, utxo_authorities=utxo_authorities, toolchains=toolchains)
-        if gate in {branch.GATE, SAPLING_RECOVERY_GATE}:
+        if gate in {branch.GATE, seed.GATE, SAPLING_RECOVERY_GATE}:
             argv += ["--expected-contract-digest", contract]
         invocation = work / "invocation.json"
         with invocation.open("x") as stream:
@@ -2130,6 +2144,12 @@ def control_stage(root: Path, work: Path, gate: str, *, control_scenarios: dict[
             require(deps["sourceSha256"] == source and deps["contractDigest"] == contract and
                     deps["toolchains"] == toolchains and [deps["python"], *deps["programs"]] == binaries,
                     "foreign historical branch qualification")
+        if gate == seed.GATE:
+            seed.check_evidence(runtime, details["cases"], families)
+            deps = load_json(runtime / "dependencies.json")
+            require(deps["sourceSha256"] == source and deps["contractDigest"] == contract and
+                    deps["toolchains"] == toolchains and [deps["python"], *deps["programs"]] == binaries,
+                    "foreign historical seed qualification")
         if gate == sapling_tree.GATE:
             sapling_tree.check_evidence(runtime, details["cases"], families, current=(assets, nu7_evidence))
             deps = load_json(runtime / "dependencies.json")

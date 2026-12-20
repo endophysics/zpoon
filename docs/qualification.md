@@ -898,6 +898,14 @@ that discrepancy.
 | Independent difficulty semantics and exact native targets | `SourceDifficulty`, calculator refinement and the full-history bridge; exact median, rounding and cap probes, and compiled semantic countermodels | `difficulty/difficulty-comparison.json`; `compiled-witnesses/difficulty-*/`; `lean-audit.json` |
 | Historical selector scope and remaining semantic work | `requirements/model.json`; `query --semantics`, `config check`, and `docs --check` | `source/docs/consensus-coverage.md`; independent source/contract identities in the handoff manifest |
 
+The separate [retained seed audit](historical-validation.md#seed-backing-on-a-retained-branch)
+checks the occurrence inventory, checkpoint transfer and backing of each
+candidate path. Its gate does not infer a future budget from a present bound.
+It distinguishes zero modeled genesis issuance from the configured subsidy
+function at zero. Separate retained histories test reissuance at activation
+and one block later. The complete review release includes both current
+capsules, the pinned Zebra tree and the original campaign archives.
+
 The configured seed calculation uses scheduled issuance at H1–479 minus
 the six issued coordinates at the actual accepted H479 snapshot:
 240,625,000,000 − 240,624,979,999 = 20,001 zatoshis. The parent stores zero.

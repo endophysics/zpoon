@@ -56,6 +56,9 @@ CATALOG_TESTS = (
     "test_branch_reference.py",
     "mutation_module_closure_controls.py",
     "v7_module_units_controls.py",
+    "test_seed_evidence.py",
+    "test_seed_histories.py",
+    "test_seed_distribution.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -101,6 +104,24 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_seed_distribution.py": {
+        "test_pinned_source_restores_only_executable_marker",
+        "test_changed_executable_rejected_by_source_checker",
+        "test_missing_protocol_member_rejected_by_inventory",
+        "test_same_size_protocol_substitution_rejected_by_digest",
+        "test_replaced_source_manifest_rejected_by_pin",
+        "test_upstream_rejects_unsafe_or_colliding_members",
+    },
+    "test_seed_evidence.py": {
+        "test_missing_and_substituted_obligations_are_refused",
+        "test_complete_module_groups_refuse_missing_and_extra_members",
+        "test_resealed_audit_omission_is_refused",
+    },
+    "test_seed_histories.py": {
+        "test_independent_fee_losses", "test_checkpoint_boundaries",
+        "test_occurrence_association_refusals", "test_research_profile_identity",
+        "test_inclusive_genesis_is_not_literal_configured_issuance",
+    },
     "test_branch_reference.py": {
         "test_extensional_maps_and_duplicate_keys", "test_inverse_before_images_and_absent_vs_null",
         "test_association_and_malformed_edits_refuse_without_publication",
@@ -1002,6 +1023,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     provenance.arguments(subcommands.add_parser(provenance.GATE))
     import branch_qualification as branch
     branch.arguments(subcommands.add_parser(branch.GATE))
+    import seed_qualification as seed
+    seed.arguments(subcommands.add_parser(seed.GATE))
     recovery = subcommands.add_parser("sapling-coinbase-recovery")
     recovery.add_argument("--authority", type=Path, required=True)
     recovery.add_argument("--corpus", type=Path, required=True)

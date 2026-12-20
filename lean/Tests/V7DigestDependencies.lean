@@ -61,6 +61,13 @@ import all Zcash.Chain.Historical.SaplingRecoveryProofs
 import all Zcash.Chain.Historical.SaplingTreeProofs
 import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Chain.Historical.ScriptExecutionProofs
+import all Zcash.Chain.Historical.SeedBranchProofs
+import all Zcash.Chain.Historical.SeedCheckpointSpec
+import all Zcash.Chain.Historical.SeedExec
+import all Zcash.Chain.Historical.SeedIssuanceSpec
+import all Zcash.Chain.Historical.SeedProofs
+import all Zcash.Chain.Historical.SeedSpec
+import all Zcash.Chain.Historical.SeedTraceProofs
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
