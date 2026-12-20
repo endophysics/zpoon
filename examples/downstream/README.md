@@ -2,6 +2,13 @@
 
 Run `lake build` from this directory to build the examples as a separate package against Zpoon's public library.
 
+## Experimental shielded candidate effects
+
+Run `lake build V7State`. [`V7State.lean`](V7State.lean) reads one pool's
+proposed balance and exact nullifier entries from construction success.
+A separate theorem consumes checked V7 shielded coverage for an original row.
+Neither conclusion requires treating the candidate as an accepted block.
+
 ## Experimental V1–V7 blocks
 
 Run `lake build V7Block`. [`V7Block.lean`](V7Block.lean) connects a V7 legacy

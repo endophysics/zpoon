@@ -207,6 +207,10 @@ name = "v7_block_probe"
 root = "Zcash.Runtime.WireV7.BlockProbe"
 
 [[lean_exe]]
+name = "v7_state_probe"
+root = "Zcash.Runtime.WireV7.StateProbe"
+
+[[lean_exe]]
 name = "script_sigops_probe"
 root = "Tests.ScriptSigops"
 

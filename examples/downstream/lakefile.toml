@@ -97,6 +97,9 @@ name = "V7PQ"
 name = "V7Block"
 
 [[lean_lib]]
+name = "V7State"
+
+[[lean_lib]]
 name = "Zip219"
 
 [[lean_lib]]

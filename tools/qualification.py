@@ -1063,6 +1063,13 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
         pq_gate.add_argument("--" + value, type=Path, required=True)
     pq_gate.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
                          required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
+    import v7_state_qualification as state
+    candidate = subcommands.add_parser(state.GATE)
+    candidate.set_defaults(run_component=state.run)
+    for value in ("probe", "tree", "native", "fixtures"):
+        candidate.add_argument("--" + value, type=Path, required=True)
+    candidate.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"),
+                           required=not os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256"))
     import v7_block_qualification as block
     construction = subcommands.add_parser(block.GATE)
     construction.set_defaults(run_component=block.run)
@@ -1233,6 +1240,8 @@ def main() -> int:
     receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
                "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
                "failure": failure}
+    if failure is None and hasattr(arguments, "state_identity"):
+        receipt.update(arguments.state_identity)
     if partial.execution_accounting is not None:
         receipt["executionAccounting"] = partial.execution_accounting
     if failure is not None and partial.report is not None:

@@ -1,0 +1,68 @@
+{
+  "audited": [
+    "Zcash.Experimental.NU8.ShieldedState.fromBlock_sound",
+    "Zcash.Experimental.NU8.ShieldedState.prepare_sound",
+    "Zcash.Experimental.NU8.ShieldedState.construct_sound",
+    "Zcash.Experimental.NU8.ShieldedState.submit_agrees",
+    "Zcash.Experimental.NU8.ShieldedState.submit_preserves",
+    "Zcash.Experimental.NU8.ShieldedState.authorized_sound",
+    "Zcash.Experimental.NU8.ShieldedState.verified_at",
+    "Zcash.Experimental.NU8.ShieldedState.assemble_exact",
+    "Zcash.Experimental.NU8.ShieldedState.history_roots",
+    "Zcash.Experimental.NU8.ShieldedState.original_effect",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.check_iff",
+    "Zcash.Experimental.NU8.ShieldedState.economic_event_index",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.prepare_geometry",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.prepare_sources",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.run_agrees",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.register_lookup",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.fresh_prefix",
+    "Zcash.Experimental.NU8.ShieldedState.events_readback",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.sapling_anchor_history",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.orchard_anchor_history",
+    "Zcash.Experimental.NU8.ShieldedState.Inventory.ironwood_anchor_history",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.construct_exists",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.run_ideal_exists",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.construct_represents",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.staged_represents",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.construct_empty",
+    "Zcash.Experimental.NU8.ShieldedState.Trees.staged_empty",
+    "Zcash.Runtime.WireV7.StateProbe.run"
+  ],
+  "dependencies": {
+    "Zcash.Experimental.NU8.ShieldedState.fromBlock_sound": [
+      "Zcash.Experimental.NU8.Authorization.submit",
+      "Zcash.Experimental.NU8.ShieldedState.Inventory.check_iff",
+      "Zcash.Experimental.NU8.ShieldedState.Trees.prepare_sources"
+    ],
+    "Zcash.Experimental.NU8.ShieldedState.prepare_sound": [
+      "Zcash.Experimental.NU8.Block.decodeExact",
+      "Zcash.Experimental.NU8.ShieldedState.fromBlock_sound"
+    ],
+    "Zcash.Experimental.NU8.ShieldedState.construct_sound": [
+      "Zcash.Experimental.NU8.ShieldedState.prepare_sound",
+      "Zcash.Experimental.NU8.ShieldedState.Trees.construct"
+    ],
+    "Zcash.Experimental.NU8.ShieldedState.submit_agrees": [
+      "Zcash.Experimental.NU8.ShieldedState.Trees.run_agrees",
+      "Zcash.Experimental.NU8.ShieldedState.authorize"
+    ],
+    "Zcash.Experimental.NU8.ShieldedState.authorized_sound": [
+      "Zcash.Experimental.NU8.Authorization.Shielded.finish"
+    ],
+    "Zcash.Experimental.NU8.ShieldedState.verified_at": [
+      "Zcash.Experimental.NU8.Block.finished_shielded",
+      "Zcash.Experimental.NU8.ShieldedState.authorized_sound"
+    ],
+    "Zcash.Runtime.WireV7.StateProbe.run": [
+      "Zcash.Experimental.NU8.ShieldedState.submit",
+      "Zcash.Runtime.Historical.SaplingTree.exchange",
+      "Zcash.Runtime.Historical.NoteTree.Backend.exchange",
+      "Zcash.Runtime.WireV7.AuthorizationWire.decode"
+    ]
+  },
+  "specifications": [
+    "Zcash.Experimental.NU8.ShieldedState.Spec",
+    "Zcash.Experimental.NU8.ShieldedState.EventSpec"
+  ]
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## Experimental shielded candidate effects
+
+- Derive Sapling, Orchard and Ironwood effects from original V5–V7 block
+  bytes and a supplied parent. Check anchors, ordered freshness, accounting
+  and tree construction. [The component](docs/qualification.md#experimental-shielded-candidate-effects)
+  keeps old-format authorization obligations explicit and does not enable NU8.
+
 ## Experimental V7 PQ authorization
 
 - Check format 0, scheme 1 PQ spends and report exact per-input costs over

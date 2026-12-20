@@ -1261,6 +1261,77 @@ binary and lock identities, exact witness requests, pristine observations,
 mutant responses and preserved controls. It does not confer current evidence
 on a changed source, contract, family, or execution result.
 
+### Experimental shielded candidate effects
+
+Import `Zcash.Experimental.NU8` and use `ShieldedState.construct` for the
+pure byte consumer or `ShieldedState.submit` for the staged computation.
+[`V7State.lean`](../examples/downstream/V7State.lean) demonstrates the two
+strengths. A contextual result checks an original V5–V7 block's header
+commitments, resolver, public economic stages, owning-parent anchors,
+ordered freshness and the three tree constructions. Each proposed slice
+preserves unrelated entries and registers only its final root. The root
+handoff is not an MMR update. `submit` returns the retained state on both
+success and failure. Pre-V5 rows are outside this resolver domain.
+
+The V7-only option checks the original resolved shielded jobs and receipt
+coverage after tree construction. It does not check transparent authorization.
+Contextual results expose every V5/V6 ordinal as outstanding; requesting the
+stronger result with one of those rows returns `oldAuthorization`. The
+verifier's meaning, SHA and compression truth are separate premises. A
+well-shaped but false final compression can change the proposal: the gate
+checks the precise change, not a purported consensus rejection.
+
+The probe imports an explicitly supplied local cut, not deployment or
+ancestry. Use the block request shape below without caller transactions,
+plus `authorize` and `retained` as in `tools/v7_state_cases.py`. Retained
+words are wire hex; the block context history root is display hex. The
+resolver supplies the legacy UTXO projection and the extra PQ and FDLDF
+coordinates. Matching local state does not authenticate these extensions,
+funding, MMR peaks or an imported history. The resolver's stronger public
+amount domain still applies. Synthetic mixed and balance fixtures exercise
+state rules, not valid proofs. Full deployment, block acceptance and state
+installation remain outside the component; historical NU8 remains unsupported.
+
+Use a fresh external `$RUN`, a verified `vendor/zebra`, a separate matching
+`$ZEBRA` checkout and an independently selected `$CONTRACT`. The public
+factory transcript supplies effects and signed bytes, not verdicts. Its
+request keys include the ordered messages. The gate reruns the unmodified
+native verifier, rebuilds private proof and mutation closures independently,
+and compares every request and result with the original-field reader and
+interval-tree model. The latter shares native compression only. Provider
+faults target the last Ironwood round, then reuse the same published parent.
+
+```sh
+(cd lean && lake build v7_state_probe +Tests.V7StateDependencies)
+cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
+  --bin historical-canopy-reference
+cargo build --locked --offline --release --manifest-path crates/shielded-native/Cargo.toml
+ZPOON_QUALIFICATION_JOBS=2 python3 -B tools/qualification.py --root "$PWD" \
+  --output "$RUN/gate" v7-shielded-state --expected-contract-digest "$CONTRACT" \
+  --probe "$PWD/lean/.lake/build/bin/v7_state_probe" \
+  --tree "$PWD/crates/offline-native/target/release/historical-canopy-reference" \
+  --native "$PWD/crates/shielded-native/target/release/shielded-native" \
+  --fixtures fixtures/v7-shielded-state/factory.jsonl
+python3 -B tools/v7_state_review.py export --root "$PWD" --output "$RUN/gate" \
+  --revision "$(git rev-parse HEAD)" --vendor "$ZEBRA" --archive "$RUN/state.tar.gz" \
+  --descriptor "$RUN/state.json"
+```
+
+With the separately recorded descriptor SHA-256, use the matching trusted
+reader, not executable code from the archive. Reconsumption checks source
+and module inventories, the elaborated export, case identities, original
+bytes, ordered primitive calls and mutations. It does not execute archived
+programs, prove the builder honest or independently prove primitive results.
+
+```sh
+python3 -B tools/v7_state_review.py verify --vendor "$ZEBRA" \
+  --archive "$RUN/state.tar.gz" --descriptor "$RUN/state.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+python3 -B tests/v7_state_review_controls.py --vendor "$ZEBRA" \
+  --archive "$RUN/state.tar.gz" --descriptor "$RUN/state.json" \
+  --descriptor-sha256 "$DESCRIPTOR_SHA256"
+```
+
 ### Experimental V1–V7 block construction
 
 Import `Zcash.Experimental.NU8` and use `Zcash.Experimental.NU8.Block`.
