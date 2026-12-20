@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import nu8_policy_fast as fast_reader
@@ -19,7 +20,7 @@ from review_transport import archive_files, require, digest
 from v7_digest_json import encoded, equal, load, loads
 
 MANIFEST = 'nu8-policy-delivery.json'
-SCHEMA = 'zpoon.nu8-policy.v2'
+SCHEMA = 'zpoon.nu8-policy.v3'
 PQ_PROBE = 'lean/.lake/build/bin/v7_pq_probe'
 CHECKS = {
     'config': ['config','check'], 'docs': ['docs','--check'], 'diff': ['contract','diff'],
@@ -58,11 +59,26 @@ def dependencies(root, pq_probe):
                 reader=digest(root/'tools/nu8_policy_review.py'))
 
 
+def issuing_tools(root):
+    """Select launchers here, never by resolving a path from a supplied report."""
+    lake = os.environ.get('ZPOON_LAKE','lake')
+    prefix = Path(subprocess.check_output([lake,'env','lean','--print-prefix'],
+                                         cwd=root/'lean',text=True).strip())
+    def launcher(name):
+        path = shutil.which(name)
+        require(path is not None, 'missing selected launcher: '+name)
+        label = name.replace(str(root),'<source>').replace(str(Path.home()),'<home>')
+        return fast_reader.identity(Path(path),label)
+    return dict(lake=launcher(lake),python=launcher(sys.executable),
+                toolchain={name:digest(prefix/'bin'/name) for name in ('lake','lean')})
+
+
 def checks(directory, target, contract):
     root = review.ROOT
     directory.mkdir()
     require(not directory.resolve().is_relative_to(root) and not target.is_relative_to(root),'use external output')
     before = canonical_hash(review.sources(root,root/'vendor/zebra'))
+    launchers = issuing_tools(root)
     env = dict(os.environ,CARGO_BUILD_JOBS='4')
     results = {}
     with tempfile.TemporaryDirectory(prefix='nu8-policy-check-') as tmp:
@@ -74,6 +90,10 @@ def checks(directory, target, contract):
         for name,(cwd,args) in commands(contract).items():
             print('checking',name,flush=True)
             argv = [arg.replace('<target>',str(target)).replace('<campaign>',str(campaign)) for arg in args]
+            if argv[0] == 'python3':
+                argv[0] = sys.executable
+            elif argv[0] == 'lake':
+                argv[0] = env.get('ZPOON_LAKE','lake')
             payload = None
             if name == 'pq-boundary':
                 argv[2:4] = [digest(target/'release/bonsai-native'),digest(root/gate.mutations.LOCK)]
@@ -87,15 +107,23 @@ def checks(directory, target, contract):
                              'stderr': review.content(directory/(name+'.stderr'))}
             require(result.returncode==0,name+': failed; see retained stdout and stderr')
         (directory/'fast.json').write_bytes(normalize((campaign/'adversarial.json').read_bytes()))
-        for name in fast_reader.plan(root,contract)['streams']:
+        plan = fast_reader.plan(root,contract,launchers)
+        work = campaign/'experiments'
+        for name in plan['streams'] + plan['scripts']:
             path = directory/'fast'/name
             path.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(campaign/'experiments'/name,path)
+            shutil.copyfile(work/name,path)
+        # Re-read the actual programs independently of adversarial.json while
+        # they still exist. Only their identities travel in the capsule.
+        programs = {name:dict(path=fast_reader.BASE+name,**review.content(work/name))
+                    for name in sorted(plan['programs'])}
+    require(equal(issuing_tools(root),launchers), 'fast tool selection changed during checks')
     require(before==canonical_hash(review.sources(root,root/'vendor/zebra')), 'source drift during checks')
     tools = {name:subprocess.check_output([name,'+1.98.1',flag],text=True).strip()
              for name,flag in [('rustc','-Vv'),('cargo','-V')]}
     data = dict(commands=commands(contract),results=results,sourceSha256=before,contractDigest=contract,
-                tools=tools,executables=build_info(root,target),pqProbe=review.content(root/PQ_PROBE),status='passed')
+                tools=tools,fastTools=launchers,fastExecutables=programs,executables=build_info(root,target),
+                pqProbe=review.content(root/PQ_PROBE),status='passed')
     (directory/'checks.json').write_bytes(encoded(data))
     return check_records(directory,data,root)
 
@@ -103,8 +131,9 @@ def checks(directory, target, contract):
 def _check_data(directory, root, info, record, fast, plan):
     contract = info['contractDigest']
     require(archive_files(directory)=={'checks.json','fast.json','pq-boundary.stdin'} |
-            {'fast/'+name for name in plan['streams']} |
+            {'fast/'+name for name in plan['streams'] + plan['scripts']} |
             {k+'.'+stream for k in commands(contract) for stream in ('stdout','stderr')}, 'wrong check files')
+    require(equal(record['fastTools'],plan['tools']), 'unselected fast tools')
     require(equal(record['commands'],commands(contract)) and record['status']=='passed' and
             all(equal(record[k],info[k]) for k in ('executables','sourceSha256','contractDigest')) and
             set(record['tools'])=={'rustc','cargo'} and all('1.98.1' in x for x in record['tools'].values()),
@@ -118,13 +147,16 @@ def _check_data(directory, root, info, record, fast, plan):
                     for stream in ('stdout','stderr')), 'invalid command result: '+name)
     require('integrity contract '+contract+' (external expectation checked)' in (directory/'contract.stdout').read_text()
             and 'proposed '+contract in (directory/'diff.stdout').read_text(), 'missing external contract check')
-    return fast_reader.validate(root,fast,info,plan,directory/'fast')
+    return fast_reader.validate(root,fast,info,plan,directory/'fast',record['fastExecutables'])
 
 
-def check_records(directory,info,root):
+def check_records(directory,info,root,*,_plan=None):
     record = load(directory/'checks.json')
+    require(set(record) == {'commands','results','sourceSha256','contractDigest','tools','fastTools',
+                            'fastExecutables','executables','pqProbe','status'},
+            'incomplete maintained checks: require v3 tool, executable and stream evidence')
     fast = load(directory/'fast.json')
-    plan = fast_reader.plan(root,info['contractDigest'])
+    plan = _plan or fast_reader.plan(root,info['contractDigest'],record['fastTools'])
     details = _check_data(directory,root,info,record,fast,plan)
     pair = boundary()
     expected = [pq_reference.expected(q) for q in pair]
@@ -137,16 +169,10 @@ def check_records(directory,info,root):
             'wrong standalone PQ boundary or earlier failure')
     fixture = load(root/'fixtures/nu8-policy/review.json')
     require(equal(fixture,load(review.ROOT/'fixtures/nu8-policy/review.json')), 'foreign reader controls')
-    identifiers = fixture['fastRejections']
-    controls = fast_reader.controls(fast,identifiers,
-                                    lambda candidate: _check_data(directory,root,info,record,candidate,plan))
-    altered = {**record, 'results': {k:v for k,v in record['results'].items() if k != 'fast'}}
-    try:
-        _check_data(directory,root,info,altered,fast,plan)
-    except (ValueError, KeyError, TypeError, IndexError) as error:
-        controls.append({'id':'missing-command-result','outcome':'rejected','diagnostic':str(error)})
-    else:
-        raise ValueError('check reader accepted missing command result')
+    controls = []
+    if _plan is None:
+        controls = fast_reader.controls(directory,fixture['fastRejections'],
+                                        lambda trial: check_records(trial,info,root,_plan=plan))
     return {'tools':record['tools'],**details, 'controls':controls,
             'commands':list(commands(info['contractDigest'])), 'digest':gate.seal(directory)}
 
@@ -189,6 +215,11 @@ def verify_payload(root,output,checks_dir,descriptor,vendor):
     require(equal(dependencies(root,standalone),descriptor['dependencies']) and
             standalone['bytes'] > 0 and re.fullmatch('[0-9a-f]{64}',standalone['sha256']),
             'foreign dependency selection')
+    launchers = descriptor['fastTools']
+    require(equal(launchers,load(checks_dir/'checks.json')['fastTools']) and
+            launchers['python']['sha256'] == result['tools']['python'] and
+            equal(launchers['toolchain'],{k:result['tools'][k] for k in ('lake','lean')}),
+            'fast tools differ from the selected gate')
     return dict(gate=result,checks=check_records(checks_dir,dict(info,pqProbe=standalone),root))
 
 
@@ -198,6 +229,7 @@ def export(args):
     require(not output.is_relative_to(root) and not checks_dir.is_relative_to(root) and
             re.fullmatch('[0-9a-f]{40}',args.revision), 'wrong external output or revision')
     descriptor = dict(schema=SCHEMA,revision=args.revision,contractDigest=args.expected_contract_digest,
+                      fastTools=issuing_tools(root),
                       sourceSha256=canonical_hash(review.sources(root,vendor)),vendor=review.external(vendor,root),
                       dependencies=dependencies(root,review.content(root/PQ_PROBE)),
                       executables=build_info(root,args.target.resolve(strict=True)))
@@ -228,7 +260,7 @@ def verify(archive,descriptor,vendor):
         transport.unpack(archive,objects,MANIFEST,descriptor['manifestSha256'])
         manifest = load(objects/MANIFEST)
         require(all(equal(descriptor[k],manifest[k]) for k in ('schema','revision','sourceSha256','vendor',
-                'contractDigest','executables','dependencies')), 'wrong capsule selection')
+                'contractDigest','executables','dependencies','fastTools')), 'wrong capsule selection')
         members = manifest['files']
         require(archive_files(objects)=={MANIFEST}|{'objects/'+row['sha256'] for row in members.values()},
                 'unexpected object inventory')

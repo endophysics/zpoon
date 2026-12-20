@@ -10,5 +10,21 @@
     "r-pq-size-174081": {"stage":"preflight","code":"pqScriptSize"},
     "r-pq-size-earlier-provider": {"stage":"preflight","code":"pqScriptSize"}
   },
-  "fastRejections": ["truncated", "duplicated", "unknown-failed", "same-cardinality-substitution", "dropped-positive", "omitted-operator", "wrong-source", "wrong-contract", "changed-disposition", "inconsistent-plan", "failed-prerequisite", "survivor", "missing-command-result", "missing-evidence-control", "changed-formal-outcome", "dropped-operator-build"]
+  "fastRejections": [
+    "truncated", "duplicated", "unknown-failed",
+    "same-cardinality-substitution", "dropped-positive", "omitted-operator",
+    "wrong-source", "wrong-contract", "changed-disposition",
+    "inconsistent-plan", "failed-prerequisite", "survivor",
+    "missing-command-result", "missing-evidence-control", "changed-formal-outcome",
+    "dropped-operator-build",
+    "empty-proof-failure-streams", "nonexistent-proof-failure-stream", "changed-proof-stream-hash",
+    "proof-timeout", "foreign-build-command", "invalid-mutant-executable-identities",
+    "baseline-executable-in-mutant-command", "wrong-mutant-path", "foreign-mutant-digest",
+    "malformed-mutant-digest", "changed-profile", "changed-case-input",
+    "unselected-build-tool", "missing-isolation-flag", "foreign-control-program",
+    "foreign-baseline-program", "reordered-build", "dropped-proof-stream",
+    "foreign-proof-stream", "wrong-proof-location", "extra-substantive-error",
+    "missing-goal-fragment", "zero-mutant-length", "negative-mutant-length",
+    "noninteger-mutant-length", "boolean-mutant-length"
+  ]
 }
