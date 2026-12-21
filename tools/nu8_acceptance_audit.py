@@ -29,7 +29,13 @@ FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'v
                                     'Retained.switchM', 'embed_exact', 'exact_inventory', 'accept_history',
                                     'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
                                     'Source.conservation', 'switch_active', 'failure_retains',
-                                    'validate_recorded', 'validateM_recorded', 'tree_progress')]
+                                    'validate_recorded', 'validateM_recorded', 'tree_progress',
+                                    'Deployment.enabled_iff', 'Deployment.select_iff', 'Supported.select',
+                                    'ActivationCut.no_reseed', 'ActivationCut.historicalWindow', 'Origin.lift',
+                                    'Header.Admissible.recheck', 'PreparedSource.complete', 'PreparedSource.deferred',
+                                    'ConstructibleState.complete', 'Admitted.authorized', 'realizing_provider',
+                                    'scoped_complete', 'ScopedProgress.unique', 'admitted_progress',
+                                    'Admitted.successor', 'activation_history')]
 # Direct and transitive paths are distinguished. These are executable stages,
 # not mere occurrences in the type of the corresponding declaration.
 CORE_PATHS = {
@@ -80,6 +86,25 @@ def audit_source(modules, roots, full):
                       ', '.join(map(lean_name, CORE_PATHS[PREFIX + root])) + ']\n'
                       for root in ('validate', 'validateM', 'Header.checkM'))
     if full:
+        for root, deps in {
+                'scoped_complete': ['PreparedSource.complete', 'ConstructibleState.complete',
+                                    'Admitted.authorized', 'issue_progress'],
+                'PreparedSource.complete': ['Framing.complete', 'Resolution.prepare', 'Resolution.staged',
+                                            'pureBuilder_complete', 'stagedBuilder_complete', 'headerMatch_complete'],
+                'ConstructibleState.complete': ['effects_tree_prescribed', 'History.Admissible.complete'],
+                'Admitted.authorized': ['AuthorizationProgress.transparent_complete',
+                                        'AuthorizationProgress.ShieldedPreparation.planned_complete',
+                                        'AuthorizationProgress.shielded_finish_complete', 'finish_resolution'],
+                'issue_progress': ['Header.Admissible.complete'],
+                'admitted_progress': ['scoped_complete', 'realizing_provider'],
+                'Admitted.successor': ['admitted_progress', 'validateM_sound'],
+                'activation_history': ['Origin.fidelity', 'Admitted.successor', 'Chain.fidelity'],
+        }.items():
+            checks += '  requireDirect env `' + PREFIX + root + ' [' + ', '.join(
+                lean_name(PREFIX + dep) for dep in deps) + ']\n'
+        checks += ('  auditPremises env\n'
+                   '  requireBody env `' + PREFIX + 'ScopedProgress [`' + PREFIX + 'validate, `'
+                   + PREFIX + 'validateM, `' + PREFIX + 'Prescription.after]\n')
         checks += ('  requireBody env `main [`Zcash.Runtime.NU8Acceptance.run, '
                    + lean_name(PREFIX + 'validateM') + ', '
                    + lean_name(PREFIX + 'Retained.switchM') + ']\n'
@@ -152,6 +177,43 @@ private meta def safeBodies (env : Environment) (root : Name) : CommandElabM Uni
       if value.hasSorry then throwError "admitted body: {n}"
   IO.println s!"BODIES {root} no unsafe/extern/implemented_by/sorry in project closure"
 ''' + ('''-- Mutants are deliberately local controls, never acceptance implementations.
+open Zcash.Experimental.NU8.Acceptance Zcash.Validation.Historical
+-- Applying the exact interface detects strengthened assumptions even when
+-- the additional argument is not used in the theorem proof.
+example {m q x plan r} {b : Backend Id} (s : Admitted m q x plan b.build r)
+    (prior : Fidelity m q.before)
+    (initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
+    (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
+    (eligible : Header.Eligible q x.block) (available : Realizes m q x plan r b) :
+    ScopedProgress m q x b r :=
+  scoped_complete s prior initialS initialM eligible available
+
+private meta def auditPremises (env : Environment) : CommandElabM Unit := do
+  -- Follow project definitions AND constructor field types (a structure
+  -- does not expose its obligations in the type of the inductive itself).
+  let mut seen : NameSet := {}
+  let mut todo := #[``Admitted, ``Fidelity, ``Realizes, ``Header.Eligible]
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if [``validate, ``validateM, ``Ready, ``Execution, ``Source, ``Transition,
+        ``beginChecks, ``beginWithHeader, ``authorize, ``issue, ``ScopedProgress,
+        ``Zcash.Experimental.NU8.Economics.prepare, ``Zcash.Experimental.NU8.Economics.staged,
+        ``Zcash.Experimental.NU8.Policy.preflight, ``MixedShielded.prepare, ``MixedShielded.finish,
+        ``Transparent.check, ``History.construct, ``Zcash.Experimental.NU8.Coins.assess].contains (visible n) then
+      throwError "validator dependency in source premise: {n}"
+    let some info := env.find? n | throwError "missing premise {n}"
+    let mut deps := info.type.getUsedConstants
+    match info with
+    | .inductInfo i => deps := deps ++ i.ctors.toArray
+    | .defnInfo d => deps := deps ++ d.value.getUsedConstants
+    | .opaqueInfo d => deps := deps ++ d.value.getUsedConstants
+    | _ => pure ()
+    for dep in deps do
+      if (`Zcash).isPrefixOf (visible dep) then todo := todo.push dep
+  IO.println s!"PREMISES {seen.toList.length} declarations; no validator, ticket or aggregate success"
 def substitutedCaller (q : Zcash.Experimental.NU8.Acceptance.Scope)
     (ticket : Zcash.Experimental.NU8.Acceptance.Ready q) :
     Except Zcash.Experimental.NU8.Acceptance.Failure
@@ -210,7 +272,7 @@ def invoke(source, target, env):
 
 
 def facade_source(module, roots):
-    return 'module\nimport ' + module + '\n' + ''.join('example := @' + n + '\n' for n in roots)
+    return 'module\nimport ' + module + '\n' + ''.join('#check @' + n + '\n' for n in roots)
 
 
 def main():
