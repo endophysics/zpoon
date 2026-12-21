@@ -16,7 +16,7 @@ import nu8_economics_cases as cases
 from nu8_economics_live_check import INVENTORY, PARENTS, SESSIONS, expected, verify_live
 from nu8_economics_qualification import OUT, PRODUCTION, ROOT, digest, encoded, identities, invoke, load, probe, save
 from nu8_economics_reconsume import entry, ledger, loads, require, wire
-from nu8_economics_review import forbidden
+from nu8_economics_review import encode, forbidden
 
 LIVE = OUT/'live'
 PROFILE = 'fixtures/nu8-acceptance/configured-regtest-nu8-history.json'
@@ -191,10 +191,10 @@ def freeze():
     files['evidence/lean.json'] = (OUT/'lean.json').read_bytes()
     result = verify_live(files,{r['name']:r['sha256'] for r in load(OUT/'native.json')},anchored=False)
     print(result)
+    inventory = dict(sessions={n:[label for label,_,_ in steps] for n,steps in SESSIONS.items()},
+                     economic=list(PARENTS),files=rows)
     with INVENTORY.open('xb') as f:
-        import json
-        f.write((json.dumps(dict(sessions={n:[label for label,_,_ in steps] for n,steps in SESSIONS.items()},
-                                 economic=list(PARENTS),files=rows),indent=2,sort_keys=True)+'\\n').encode())
+        f.write(encode(inventory))
 
 
 if __name__ == '__main__':
