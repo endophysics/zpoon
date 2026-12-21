@@ -2032,7 +2032,7 @@
         {"id":"claim:nu8-economics:original","declaration":"Zcash.Experimental.NU8.Economics.Source.original","kind":"property","subject":"Read original occurrence","scope":"Each original ordinal, resolved inputs and economic flow.","properties":["original"]},
         {"id":"claim:nu8-economics:ordered","declaration":"Zcash.Experimental.NU8.Economics.Source.ordered","kind":"property","subject":"Preserve ordered occurrences","scope":"Resolved economic rows and original transaction cardinality.","properties":["ordered"]},
         {"id":"claim:nu8-economics:coinbase","declaration":"Zcash.Experimental.NU8.Economics.Source.coinbase","kind":"property","subject":"Bind coinbase and aggregate fees","scope":"First occurrence, suffix fees, all removals, recovery source and distinct eligible payout consumption.","properties":["coinbase"]},
-        {"id":"claim:nu8-economics:coordinates","declaration":"Zcash.Experimental.NU8.Economics.Source.coordinates","kind":"property","subject":"Determine ledger coordinates","scope":"Checked physical pools, independent lockboxes and issued bounds.","properties":["coordinates"]},
+        {"id":"claim:nu8-economics:coordinates","declaration":"Zcash.Experimental.NU8.Economics.Source.coordinates","kind":"property","subject":"Determine ledger coordinates","scope":"Zebra v8.0.1 signed block changes from zero, separately bounded parent and installed pools, both lockboxes and issued totals.","properties":["coordinates"]},
         {"id":"claim:nu8-economics:accounting","declaration":"Zcash.Experimental.NU8.Economics.Source.accounting","kind":"property","subject":"Derive monetary conservation","scope":"Issued and reserve changes and scheduled issuance for the source-bound result.","properties":["conservation"]},
         {"id":"claim:nu8-economics:aggregate","declaration":"Zcash.Experimental.NU8.Economics.Source.aggregate","kind":"property","subject":"Round aggregate fees once","scope":"Mandatory contribution and all voluntary removals.","properties":["aggregate"]},
         {"id":"claim:nu8-economics:combined","declaration":"Zcash.Experimental.NU8.Economics.Source.combined","kind":"property","subject":"Conservation under installation","scope":"A supplied installation of these exact checked balances and reserve.","properties":["installation"]},
@@ -2637,7 +2637,7 @@
           "declaration": "Zcash.Experimental.NU8.Fees.submit_iff",
           "kind": "equivalence",
           "subject": "Check the complete supplied accounting batch",
-          "scope": "Exactly one first coinbase, every source and resolved association, mixed gross ordinary fees, all voluntary removals, signed economic entitlement, pool prefixes and checked settlement at an active cut."
+          "scope": "Exactly one first coinbase, every source and resolved association, mixed gross ordinary fees, all voluntary removals, signed economic entitlement, signed block-delta prefixes from zero and checked settlement at an active cut."
         },
         {
           "id": "claim:transaction:experimental-fees-accounting",
@@ -13923,7 +13923,7 @@
         "fees-source-only",
         "fees-omission"
       ],
-      "fees_requests_sha256": "77b8420610bdee482a99ecffb32cba89c215b7d39856701e3b57375666cd219b",
+      "fees_requests_sha256": "03be71ca98b5a4b48330678f7f60f5abf6eafd239fa347ce1f7f945f3229bb35",
       "fees_mutations": [
         {
           "fault": "sign-reversal",
