@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Runtime.Historical.SelectionProbe
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
@@ -137,6 +138,7 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
   let mut plan := none
+  let mut selection : Option SelectionProbe.Session := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
@@ -156,6 +158,12 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
           continue
       out.putStrLn (Json.mkObj [("error", .str "invalid checkpoint")]).compress
       out.flush
+      continue
+    -- Selection owns the controller once opened; direct operations cannot bypass it.
+    if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
+      selection ← SelectionProbe.operate candidate (attempt p) (observe initial consensus)
+        c selection (json.toOption.getD .null)
+      if let some run := selection then c := run.book.current
       continue
     let trial := op == some "trial"
     if trial then capture.set {}

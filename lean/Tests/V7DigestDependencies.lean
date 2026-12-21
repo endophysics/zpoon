@@ -41,6 +41,7 @@ import all Zcash.Chain.Historical.BranchLedgerProofs
 import all Zcash.Chain.Historical.BranchProofs
 import all Zcash.Chain.Historical.BranchSourceProofs
 import all Zcash.Chain.Historical.BranchSpec
+import all Zcash.Chain.Historical.CutProofs
 import all Zcash.Chain.Historical.Domain
 import all Zcash.Chain.Historical.IronwoodRecoveryProofs
 import all Zcash.Chain.Historical.LedgerProofs
@@ -49,7 +50,11 @@ import all Zcash.Chain.Historical.NoteTreeProofs
 import all Zcash.Chain.Historical.NoteTreeSpec
 import all Zcash.Chain.Historical.PoolCompositionProofs
 import all Zcash.Chain.Historical.PoolLedgerSpec
+import all Zcash.Chain.Historical.PreferenceExec
+import all Zcash.Chain.Historical.PreferenceProofs
+import all Zcash.Chain.Historical.PreferenceSpec
 import all Zcash.Chain.Historical.PublicReserve
+import all Zcash.Chain.Historical.RegistryProofs
 import all Zcash.Chain.Historical.SaplingBalanceProofs
 import all Zcash.Chain.Historical.SaplingCompositionProofs
 import all Zcash.Chain.Historical.SaplingFixedProofs
@@ -68,11 +73,16 @@ import all Zcash.Chain.Historical.SeedIssuanceSpec
 import all Zcash.Chain.Historical.SeedProofs
 import all Zcash.Chain.Historical.SeedSpec
 import all Zcash.Chain.Historical.SeedTraceProofs
+import all Zcash.Chain.Historical.SelectionExec
+import all Zcash.Chain.Historical.SelectionProofs
+import all Zcash.Chain.Historical.SelectionSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Chain.Historical.WorkProofs
+import all Zcash.Chain.Historical.WorkSpec
 import all Zcash.Chain.Retained
 import all Zcash.Chain.Seeded.Exec
 import all Zcash.Chain.Seeded.Spec

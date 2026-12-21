@@ -59,6 +59,9 @@ CATALOG_TESTS = (
     "test_seed_evidence.py",
     "test_seed_histories.py",
     "test_seed_distribution.py",
+    "test_work_reference.py",
+    "test_work_delivery.py",
+    "test_work_qualification.py",
     "catalog_requirements.py",
     "catalog_views.py",
     "contract_integrity_regressions.py",
@@ -104,6 +107,21 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_work_qualification.py": {
+        "test_invalid_target_cannot_score", "test_changed_coin_same_key", "test_equal_work_uses_first_leaf",
+        "test_missing_eligible_candidate", "test_stale_ticket_retains_original",
+    },
+    "test_work_reference.py": {
+        "test_compact_boundaries", "test_full_path_totals_and_order",
+        "test_header_framing", "test_detached_exact_recheck",
+    },
+    "test_work_delivery.py": {
+        "test_roundtrip_inventory_and_modes", "test_multiple_independently_hashed_parts",
+        "test_external_inventory_must_match_distribution", "test_missing_sidecars_are_incomplete",
+        "test_reject_substituted_index_or_archive", "test_reject_traversal_links_and_modes_even_if_outer_hash_updated",
+        "test_reject_unexpected_binary_archive_and_symlink", "test_limit_is_actual_compressed_size_and_cleans_failure",
+        "test_destination_must_be_new_and_outside_campaign",
+    },
     "test_seed_distribution.py": {
         "test_pinned_source_restores_only_executable_marker",
         "test_changed_executable_rejected_by_source_checker",
@@ -1025,6 +1043,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     branch.arguments(subcommands.add_parser(branch.GATE))
     import seed_qualification as seed
     seed.arguments(subcommands.add_parser(seed.GATE))
+    import work_qualification as work_selection
+    work_selection.arguments(subcommands.add_parser(work_selection.GATE))
     recovery = subcommands.add_parser("sapling-coinbase-recovery")
     recovery.add_argument("--authority", type=Path, required=True)
     recovery.add_argument("--corpus", type=Path, required=True)

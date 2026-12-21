@@ -26,14 +26,19 @@ def read_rows(path):
         return [json.loads(line, object_pairs_hook=unique) for line in stream]
 
 
-def run(root, command, output, mode, initialize, commands, env=None):
+def run(root, command, output, mode, initialize, commands, env=None, *, unavailable_sha=False):
     output.mkdir(parents=True, exist_ok=False)
     init, requests, replies = (output / name for name in ('initialize.jsonl', 'input.jsonl', 'output.jsonl'))
     init.write_bytes(encode(initialize))
     with requests.open('xb') as stream:
         for request in commands:
             stream.write(encode(request))
-    argv = [*map(str, command), *map(str, executables(root)[1:]), str(init), mode]
+    sha, blake, native = executables(root)[1:]
+    if unavailable_sha:
+        # A regular executable cannot also be a directory. Exercise actual
+        # transport failure without replacing or disturbing a live provider.
+        sha = sha / 'unavailable'
+    argv = [*map(str, command), str(sha), str(blake), str(native), str(init), mode]
     started = time.monotonic_ns()
     with requests.open('rb') as source, replies.open('xb') as sink, (output / 'stderr.log').open('xb') as log:
         process = subprocess.run(argv, cwd=root / 'lean', stdin=source, stdout=sink, stderr=log,

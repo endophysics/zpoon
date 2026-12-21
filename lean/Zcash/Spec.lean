@@ -128,6 +128,7 @@ public import Zcash.Chain.Historical.Spec
 public import Zcash.Chain.Historical.BranchJournal
 public import Zcash.Chain.Historical.SeedCheckpointSpec
 public import Zcash.Chain.Historical.SeedIssuanceSpec
+public import Zcash.Chain.Historical.SelectionSpec
 public import Zcash.Chain.Historical.PoolLedgerSpec
 public import Zcash.Chain.Historical.UtxoBytesSpec
 public import Zcash.Chain.Historical.Domain

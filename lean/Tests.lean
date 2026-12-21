@@ -56,6 +56,9 @@ import Tests.HistoricalNu7Rewards
 import Tests.HistoricalFundingPhase
 import Tests.HistoricalNu7SourceHistory
 import Tests.SeedDependencies
+import Tests.Preference
+import Tests.SelectionTiming
+import Tests.SelectionDependencies
 import Tests.HistorySourceControls
 import Tests.NoteTreeDependencies
 import Tests.NoteTreePreflight
