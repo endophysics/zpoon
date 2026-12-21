@@ -104,7 +104,8 @@ def push_only(program):
         return False
 
 
-def expected(case):
+def expected(case, historical_trial=None):
+    """Run a case; historical_trial supplies the pre-V5 digest and ECDSA result."""
     events = []
     schedule = iter(case['results'])
     stack = []
@@ -124,6 +125,13 @@ def expected(case):
                            (len(key) == 65 and key[0] in (4, 6, 7))):
             return False
         tag = sig[-1]
+        if historical_trial is not None:
+            answer = historical_trial(site, sig, key)
+            if answer is None:
+                return False
+            events.append(dict(kind='verify', **candidate, der=sig[:-1].hex(), tag=tag,
+                               digest=answer['digest'], result=answer['result']))
+            return answer['result']
         if tag not in (1, 2, 3, 0x81, 0x82, 0x83):
             fail('hashType')
         if tag & 0x1f == 3 and context['inputIndex'] >= context['outputCount']:

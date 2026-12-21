@@ -21,11 +21,11 @@ private theorem staged (hash : Interpretation) (exchange : List Request → List
   | nil => rfl
   | cons w tail ih =>
     cases passed : ScriptDigest.checkM (m := Id) exchange job w.job.txIndex w.tx w.job.previousOutputs
-        w.input w.events with
+        w.input w.events w.signing with
     | error e => simp [messagesM, passed] at ok
     | ok u =>
       cases u
-      have good := ScriptDigest.checkM_sound hash exchange truth job _ _ _ _ _ passed
+      have good := ScriptDigest.checkM_sound hash exchange truth job _ _ _ _ _ _ passed
       have rest : messagesM (m := Id) exchange job tail = .ok () := by simpa [messagesM, passed] using ok
       simp [messages, good, ih rest]
 
@@ -50,7 +50,7 @@ private theorem messagesM_error_signing (exchange : List Request → List Reply)
   | nil => simp [messagesM] at failed
   | cons w tail ih =>
     cases result : ScriptDigest.checkM (m := Id) exchange job w.job.txIndex w.tx w.job.previousOutputs
-        w.input w.events with
+        w.input w.events w.signing with
     | error cause =>
       simp [messagesM, result] at failed
       cases failed

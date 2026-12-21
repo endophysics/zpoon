@@ -28,9 +28,9 @@ malformed signature or a valid DER encoding with a prohibited suffix. -/
 private def withoutVerification (scope : MixedBlockValidation.Prepared) (job : Nat)
     (receipts : List Receipt) : IO Json := do
   let projection := scope.commitments.projection
-  let some r := receipts.find? (fun r => r.job.kind == .scripts && !r.job.previousOutputs.isEmpty)
+  let some r := receipts.find? (fun r => r.scriptExecution.any (·.version ≥ 5) && !r.job.previousOutputs.isEmpty)
     | throw (IO.userError "missing signing input")
-  let some tx := ScriptExecution.selected projection r.job | throw (IO.userError "expected modern input")
+  let some tx := ScriptExecution.selected projection scope.prepared r.job | throw (IO.userError "expected modern input")
   let [wire] := tx.supported.inputs | throw (IO.userError "expected a single input")
   let [coin] := r.job.previousOutputs | throw (IO.userError "expected one resolved coin")
   let some t := r.scriptExecution | throw (IO.userError "missing execution")
@@ -41,7 +41,7 @@ private def withoutVerification (scope : MixedBlockValidation.Prepared) (job : N
     let changed := {r.job with previousOutputs := [supplied]}
     let plan := ScriptExecution.program tx 0 wire supplied
     let (events, _) ← ScriptTrace.drive (fun _ _ => throw (IO.userError "unexpected primitive")) plan
-    let localInput := [{r with job := changed, scriptExecution := some {t with job := changed, inputs := [(0, events)]}}]
+    let localInput := [{r with job := changed, scriptExecution := some {t with job := changed, inputs := [⟨0, events, []⟩]}}]
     let direct := ScriptExecution.check Zcash.Primitives.Blake2b256.hash projection scope.prepared localInput
     let staged ← ScriptExecution.checkM (fun _ => throw (IO.userError "unexpected BLAKE request"))
       job projection scope.prepared localInput

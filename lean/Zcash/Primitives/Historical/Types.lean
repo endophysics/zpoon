@@ -143,6 +143,14 @@ structure SaplingBatch where
   validated : Bool
   deriving DecidableEq, BEq
 
+/-- Script hash opcodes belong to `events`; pre-Overwinter signing hashes
+are demanded by verification events and consumed in that exact order. -/
+structure ScriptInput where
+  index : Nat
+  events : List Zcash.Pools.Transparent.Script.VM.Event
+  signing : List Zcash.Pools.Transparent.Script.VM.Event
+  deriving DecidableEq, BEq
+
 /-- Produced by the interactive Script worker, not by the whole-transaction
 native verdict. The job includes the entire ordered resolution and raw source
 identity; each inner transcript has its own input ordinal. -/
@@ -150,7 +158,7 @@ structure ScriptTranscript where
   job : Job
   version : Nat
   branch : Nat
-  inputs : List (Nat × List Zcash.Pools.Transparent.Script.VM.Event)
+  inputs : List ScriptInput
   deriving DecidableEq, BEq
 
 /-- Per-operation native response data. It is intentionally separate from

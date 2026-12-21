@@ -23,6 +23,8 @@ from utxo_provenance_reference import read_original, replay_original
 import script_vm_composed as composed
 import script_vm_native as native
 import script_vm_reference as reference
+import historical_script_history as old
+import historical_script_reference as signing
 
 # This configured lane includes the NU6.3 fixtures and a V5 spend beside V6 at NU7.
 STOP = 483
@@ -177,11 +179,17 @@ def _observe(report, io, block, txindex, inputindex, previous, era, name, result
         trials = [(e['tag'], e['result']) for e in b['observations'][0]['events'] if e['kind'] == 'verify']
     else:
         trials = [(1, result) for result in results]
-    schedule = [{'digest': native._digest(raw, version, tag, previous, inputindex), 'result': result}
-                for tag, result in trials]
+    def v4_trial(site, sig, key):
+        _, digest, error = signing.raw_digest('v4', raw, inputindex, bytes.fromhex(site['program']),
+                                              previous[inputindex]['value'], sig[-1], dict(old.BRANCHES)[era])
+        require(error is None, name + ': V4 signing request refused')
+        return dict(digest=digest, result=signing.verify(bytes.fromhex(digest), sig, key))
+    schedule = [] if version == 4 else [
+        {'digest': native._digest(raw, version, tag, previous, inputindex), 'result': result} for tag, result in trials]
     expected = reference.expected(dict(id=name, unlock=response['unlock'], lock=response['lock'],
                                        inputIndex=inputindex, outputCount=response['outputCount'],
-                                       lockTime=response['lockTime'], sequence=response['sequence'], results=schedule))
+                                       lockTime=response['lockTime'], sequence=response['sequence'], results=schedule),
+                                  historical_trial=v4_trial if version == 4 else None)
     require(expected['status'] == ('ok' if valid else 'falseTop'), name + ': independent Script outcome differs')
     native.compare_original(request, valid, expected['events'], a, b, report['buildIdentity'])
     return expected['events']
@@ -319,23 +327,34 @@ def _schedule(root, out, report, io, resolve):
             if job['kind'] != 1: continue
             txindex = job['txIndex']
             tx = trace.blocks[height].transactions[txindex]
-            if tx.format not in ('v5', 'v6'): continue
-            raw = blocks[height][tx.interval[0]:tx.interval[1]]
-            branch = int.from_bytes(raw[8:12], 'little')
+            branch = old.branch(active, height)
+            version = 2 if tx.format == 'effective-v2' else tx.version
             inputs = []
             occurrence = [height, txindex]
             if tx.coinbase:
                 inventory['coinbase'].append(occurrence)
             elif not tx.inputs:
                 inventory['emptyInputs'].append(occurrence)
-            if not tx.coinbase:
+            if not tx.coinbase and tx.inputs and height < active['nu5']:
+                case, messages = old.occurrence(trace, consensus, height, txindex)
+                _strict_equal(job['previousOutputs'], case['previousOutputs'], 'early historical resolution')
+                for item in case['inputs']:
+                    i, events = item['inputIndex'], item['events']
+                    value = dict(inputIndex=i, events=events)
+                    if version <= 2:
+                        value['sha256d'] = [dict(kind='hash', algorithm='hash256', input=m['preimage'],
+                            output=m['digest'], **{k:e[k] for k in ('phase','program','pc','ordinal','opcode')})
+                            for m,e in zip((m for m in messages if m['inputIndex'] == i),
+                                           (e for e in events if e['kind'] == 'verify'), strict=True)]
+                    inputs.append(value)
+            elif not tx.coinbase:
                 for i, coin in enumerate(trace.contexts[height, txindex]):
                     name = f'original-{height}-{txindex}-{i}'
                     events = _observe(report, io, blocks[height], txindex, i, job['previousOutputs'],
                                       _era(active, height), name)
                     observations.add(name)
                     inputs.append(dict(inputIndex=i, events=events))
-            expected_trace.append(dict(job=job, version=tx.version, branch=branch, inputs=inputs))
+            expected_trace.append(dict(job=job, version=version, branch=branch, inputs=inputs))
             if (height, txindex, tx.version) in OCCURRENCES:
                 require(inputs and any(e['kind'] == 'verify' for x in inputs for e in x['events']),
                         'required original has no signature request')

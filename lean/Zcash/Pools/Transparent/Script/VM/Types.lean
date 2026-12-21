@@ -10,13 +10,18 @@ inductive Phase where
   | unlock | lock | redeem
   deriving DecidableEq, BEq, Repr
 
+inductive Policy where
+  | sprout | zip | modern
+  deriving DecidableEq, BEq, Repr
+
 /-- The non-script fields observable at a single input. The surrounding
-occurrence owns the transaction, policy and the entire previous-output vector. -/
+occurrence owns the transaction and the entire previous-output vector. -/
 structure Context where
   inputIndex : Nat
   outputCount : Nat
   lockTime : Nat
   sequence : Nat
+  policy : Policy := .modern
   deriving DecidableEq, BEq
 
 structure Site where

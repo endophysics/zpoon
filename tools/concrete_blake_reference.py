@@ -5,6 +5,9 @@ The caller must authenticate the frame, retained state and ECDSA results.
 """
 from __future__ import annotations
 
+from pathlib import Path
+import json
+
 from qualification import require
 from historical_v5_bytes import _strict_equal as _equal
 from historical_v5_digests import _layers
@@ -13,8 +16,15 @@ from sapling_tree_component import INITIAL_ROOT, audit_trace
 from sapling_tree_genuine import _history as _sapling_history
 import mixed_block_reference as mixed
 import script_vm_reference as script
+import historical_script_history as old
+import historical_script_reference as legacy
+from historical_script_qualification import components, signing_hash
 import zip244_reference
 import zip229_reference
+
+# This lane authenticates this particular configured prefix in the caller.
+_ACTIVATIONS = json.loads((Path(__file__).resolve().parents[1] /
+                           'profiles/configured-regtest-nu7.json').read_bytes())['consensus']['activations']
 
 
 def _signature(parsed, previous, target, index=None, tag=None):
@@ -31,7 +41,7 @@ def _batch_replies(layers):
             for layer in layers]
 
 
-def _script(row, plan, job, bad_version):
+def _script(row, plan, job, bad_version, height):
     check = row['scriptCheck']
     require(isinstance(check, dict) and check['challenge'] is None and check['captured'] is None,
             'script: unexpected challenge')
@@ -46,8 +56,7 @@ def _script(row, plan, job, bad_version):
     _equal(check['local'], [], 'script local controls')
     _equal(check['consumed'], len(check['batches']), 'script replay exhaustion')
     expected_batches = []
-    expected_jobs = [j for j in row['preparedJobs'] if j['kind'] == 1 and
-                     plan.parsed[j['txIndex']].dto['version'] in (5, 6)]
+    expected_jobs = [j for j in row['preparedJobs'] if j['kind'] == 1]
     require(len(source) <= len(expected_jobs), 'script: surplus jobs')
     if bad_version is None:
         _equal(len(source), len(expected_jobs), 'script jobs')
@@ -61,9 +70,12 @@ def _script(row, plan, job, bad_version):
         txindex = expected_job['txIndex']
         parsed = plan.parsed[txindex]
         dto = parsed.dto
-        version = dto['version']
+        version = 2 if parsed.format == 'effective-v2' else dto['version']
+        branch = old.branch(_ACTIVATIONS, height)
         _equal(observed['version'], version, 'script version')
-        _equal(observed['branch'], dto['consensusBranchId'], 'script branch')
+        _equal(observed['branch'], branch, 'script branch')
+        if version >= 5:
+            _equal(dto['consensusBranchId'], branch, 'encoded script branch')
         previous = expected_job['previousOutputs']
         inputs = observed['inputs']
         coinbase = len(dto['inputs']) == 1 and dto['inputs'][0]['prevHash'] == '00' * 32 and dto['inputs'][0]['index'] == 0xffffffff
@@ -75,23 +87,37 @@ def _script(row, plan, job, bad_version):
             _equal(current['inputIndex'], i, 'script input order')
             events = current['events']
             trials = [event for event in events if event['kind'] == 'verify']
-            answers = []
+            answers, hashes = [], []
+            raw = plan.source[parsed.start:parsed.stop]
             for k, event in enumerate(events):
                 if event['kind'] != 'verify':
                     continue
-                tree, signing = _signature(parsed, previous, 'transparent', i, event['tag'])
-                _equal(event['digest'], tree['digest'], 'script source signing digest')
-                scope = {'job': job, 'occurrence': txindex, 'request': 4 + (i + k) ** 2 + i,
-                         'signing': signing}
-                expected_batches.extend(_batch_replies(_layers(tree, scope, version=6 if version == 6 else None)))
+                if version <= 2:
+                    hashes.append(signing_hash(raw, f'v{version}', previous[i], i, event))
+                elif version <= 4:
+                    expected_batches.extend(components(version, raw, branch, previous[i], i, k, event, job, txindex))
+                else:
+                    tree, signing = _signature(parsed, previous, 'transparent', i, event['tag'])
+                    _equal(event['digest'], tree['digest'], 'script source signing digest')
+                    scope = {'job': job, 'occurrence': txindex, 'request': 4 + (i + k) ** 2 + i,
+                             'signing': signing}
+                    expected_batches.extend(_batch_replies(_layers(tree, scope, version=6 if version == 6 else None)))
+                    answers.append({'digest': tree['digest'], 'result': event['result']})
                 require(type(event['result']) is bool, 'script: nonboolean signature verdict')
-                answers.append({'digest': tree['digest'], 'result': event['result']})
                 results.append(event['result'])
             case = {'id': 'frame', 'unlock': dto['inputs'][i]['scriptSig'],
                     'lock': previous[i]['scriptPubKey'], 'inputIndex': i,
                     'outputCount': len(dto['outputs']), 'lockTime': dto['lockTime'],
                     'sequence': dto['inputs'][i]['sequence'], 'results': answers}
-            replay = script.expected(case)
+            _equal(current.get('sha256d', []), hashes, 'Sprout signing hashes')
+            def historical(site, signature, key):
+                _, digest, error = legacy.raw_digest(f'v{version}', raw, i, bytes.fromhex(site['program']),
+                                                     previous[i]['value'], signature[-1], branch)
+                if error == 'missing-single':
+                    return None
+                require(error is None, 'invalid historical request')
+                return dict(digest=digest, result=legacy.verify(bytes.fromhex(digest), signature, key))
+            replay = script.expected(case, historical_trial=historical if version <= 4 else None)
             _equal(replay['events'], events, 'script source program and trial order')
             sequences.append((txindex, i, [e['result'] for e in trials]))
             failed = bad_version is not None and ordinal == len(source) - 1 and i == 1
@@ -99,7 +125,7 @@ def _script(row, plan, job, bad_version):
             if failed:
                 _equal([e['result'] for e in trials], [False], 'script false trial')
     if row['request']['id'] in ('fork-valid-accepted', 'fork-bad-v5-vm', 'fork-bad-v6-vm'):
-        expected_sequences = [(2, 0, [False, True]),
+        expected_sequences = [(1, 0, [True]), (2, 0, [False, True]),
                               (2, 1, [bad_version != 5])]
         if bad_version != 5:
             expected_sequences += [(2, 2, [True]), (3, 0, [False, True]),
@@ -185,7 +211,7 @@ def check_frame(frame, row, height, *, prefix_only=False) -> dict:
     tree = audit_trace(query, row['saplingTreeTrace'], job, context=context)
     if prefix_only:
         return tree
-    signing = _script(row, plan, job, bad)
+    signing = _script(row, plan, job, bad, height)
     if not bad:
         _equal(after['saplingTree'], {'active': height >= 4, 'root': tree['root'],
                                      'frontier': tree['frontier'], 'leafCount': tree['count']}, 'Sapling installed tree')

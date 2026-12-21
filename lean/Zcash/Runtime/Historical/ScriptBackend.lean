@@ -186,7 +186,7 @@ private def checkBlake (batch : List Batch.Request) : IO Unit := do
   if batch.length > maxBatch then failure "resource" "batch limit"
   if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
   if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
-      r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (· != 6)) then
+      r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (fun v => v != 3 && v != 4 && v != 6)) then
     failure "resource" "BLAKE coordinate limit"
   if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
     failure "resource" "BLAKE frame limit"

@@ -31,11 +31,21 @@ CALLER_ID = 'absent-interpreter-caller'
 PRINCIPAL = 'Zcash/Chain/Historical/ScriptExecutionProofs.lean'
 DEPENDENCIES = 'Tests/ScriptVMDependencies.lean'
 PREMISE_ID = 'whole-script-premise'
-PREMISE_EDIT = Edit(PRINCIPAL, 'theorem accepted_history ',
-    'theorem accepted_history {blocks : List CheckedHistory.AcceptedOccurrence}',
-    'theorem accepted_history {blocks : List CheckedHistory.AcceptedOccurrence}\n'
-    '    (valid : Sigops.ScriptValidity) (nativeContext : NativeBlockContext)\n'
-    '    (_whole : Sigops.ValidScriptReplies valid nativeContext accepted.receipts)')
+# Propagate the forbidden premise into both callers. The guard must fail on
+# the elaborated dependency, not on an application with the old arity.
+PREMISE_EDITS = [
+    Edit(PRINCIPAL, 'theorem '+name+' ', header, header+'\n'
+         '    (valid : Sigops.ScriptValidity) (nativeContext : NativeBlockContext)\n'
+         '    (_whole : Sigops.ValidScriptReplies valid nativeContext '+result+'.receipts)')
+    for name, header, result in (
+        ('accepted_history', 'theorem accepted_history {blocks : List CheckedHistory.AcceptedOccurrence}', 'accepted'),
+        ('retained_history', 'theorem retained_history {s q} {path : Path} {edge : Edge}', 'edge.result'),
+        ('concrete_input', 'theorem concrete_input {blocks}', 'accepted'))
+] + [
+    Edit(PRINCIPAL, 'theorem '+name+' ', 'accepted_history '+history,
+         'accepted_history valid nativeContext _whole '+history)
+    for name, history in (('retained_history','prior.mixed'), ('concrete_input','history step.mixed'))
+]
 PREFIX = 'Zcash.Pools.Transparent.Script.VM.Failure.'
 EXPECTED = {
     'small-integer': '("ok", [])',
@@ -46,6 +56,9 @@ EXPECTED = {
     'previous-script': '[[169, 20, 42, 135], [82]]',
     'signature-tag': '1',
     'unlock-tag': '[1]',
+    'policy-Zcash.Pools.Transparent.Script.VM.Policy.sprout': '("ok", [(0, 0, 1)])',
+    'policy-Zcash.Pools.Transparent.Script.VM.Policy.zip': '("ok", [(0, 0, 1)])',
+    'policy-Zcash.Pools.Transparent.Script.VM.Policy.modern': f'("{PREFIX}hashType", [(0, 0, 1)])',
 }
 MUTANTS = {
     'skipped-p2sh': ([Edit(EXEC, 'def execute ', 'if Script.IsP2SH lock then', 'if false then')], 'p2sh-redeem', '("ok", [])'),
@@ -84,7 +97,7 @@ def _spec(name):
     if name == CALLER_ID:
         return (CALLER_EDIT,), CALLER_PROOF, None, None
     if name == PREMISE_ID:
-        return (PREMISE_EDIT,), DEPENDENCIES, None, None
+        return PREMISE_EDITS, DEPENDENCIES, None, None
     edits, target, changed = MUTANTS[name]
     return edits, WITNESS, target, changed
 

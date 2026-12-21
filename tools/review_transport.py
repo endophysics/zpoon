@@ -75,7 +75,7 @@ def unpack(archive, destination, manifest, expected):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         root = Path(temp) / 'issued'
         root.mkdir()
-        with tarfile.open(archive, 'r|gz') as package:
+        with tarfile.open(archive, 'r|xz' if str(archive).endswith('.tar.xz') else 'r|gz') as package:
             for member in package:
                 path = root / relative(member.name)
                 key = unicodedata.normalize('NFC', member.name).casefold()
@@ -92,7 +92,9 @@ def unpack(archive, destination, manifest, expected):
 
 
 def pack(archive, files, manifest, data):
-    with tarfile.open(archive, 'x:gz', compresslevel=5) as package:
+    xz = str(archive).endswith('.tar.xz')
+    options = {'preset': 3} if xz else {'compresslevel': 5}
+    with tarfile.open(archive, 'x:xz' if xz else 'x:gz', **options) as package:
         for name, path in sorted(files.items()):
             relative(name)
             require(name != manifest and path.is_file() and path.resolve() == path,

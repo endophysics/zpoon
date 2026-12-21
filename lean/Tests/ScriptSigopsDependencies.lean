@@ -16,8 +16,6 @@ import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec
 import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Transaction.EffectiveV2.LayoutProofs
-import all Zcash.Transaction.V3.LayoutProofs
-import all Zcash.Transaction.V4.LayoutProofs
 import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
 import all Zcash.Validation.Historical.SigopsProofs
