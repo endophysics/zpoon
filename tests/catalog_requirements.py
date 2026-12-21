@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import catalog
+from tools import catalog, integrity
 
 
 class CatalogRequirements(unittest.TestCase):
@@ -40,6 +40,67 @@ class CatalogRequirements(unittest.TestCase):
             model_path.write_text(json.dumps(model), encoding="utf-8")
             with self.assertRaisesRegex(catalog.CatalogError, message):
                 catalog.load(root)
+
+    def test_nu8_economics_is_experimental_and_claims_the_public_transition(self) -> None:
+        rule = next(row for row in self.catalog["rules"]
+                    if row["id"] == "rule:accounting:experimental-nu8-economics")
+        operation = next(row for row in self.catalog["operations"]
+                         if row["id"] == "operation:accounting:experimental-nu8-economics")
+        self.assertEqual(rule["upgrades"], ["experimental"])
+        self.assertEqual(operation["upgrades"], ["experimental"])
+        self.assertEqual(operation["transaction_formats"], [5, 6, 7])
+        self.assertEqual(operation["support"], "partial")
+        self.assertEqual(set(rule["spec"]), {
+            "Zcash.Experimental.NU8.Economics.FundingSchedule",
+            "Zcash.Experimental.NU8.Economics.Payouts",
+            "Zcash.Experimental.NU8.Economics.Settlement",
+            "Zcash.Experimental.NU8.Economics.sourcePayments",
+            "Zcash.Experimental.NU8.Economics.sourceFuture",
+        })
+        self.assertEqual(operation["definition"]["declaration"],
+                         "Zcash.Experimental.NU8.Economics.Settlement")
+        declarations = {claim["declaration"] for claim in rule["claims"]}
+        self.assertTrue({
+            "Zcash.Experimental.NU8.Economics.checked",
+            "Zcash.Experimental.NU8.Economics.checked_staged",
+            "Zcash.Experimental.NU8.Economics.assessment_iff",
+            "Zcash.Experimental.NU8.Economics.settlement_iff",
+            "Zcash.Experimental.NU8.Economics.Source.settlement",
+            "Zcash.Experimental.NU8.Economics.Source.transition",
+            "Zcash.Experimental.NU8.Economics.Source.accounting",
+            "Zcash.Experimental.NU8.Economics.History.conservation",
+            "Zcash.Experimental.NU8.Economics.History.supply",
+        } <= declarations)
+        self.assertEqual(catalog._effective_upgrades(
+            rule["upgrades"], tuple(row["label"] for row in self.catalog["upgrade_identities"])), ())
+
+    def test_nu8_economic_specification_uses_only_the_opt_in_root(self) -> None:
+        owner = "Zcash.Experimental.NU8.Economics.Relation"
+        name = owner + ".Transition"
+        modules = ["Zcash.Spec", "Zcash.Experimental.NU8.Spec", owner]
+        policy = integrity.selected_import_policy(modules, [])
+        declarations = {name: {"home_module": owner, "exported": True, "meta": False}}
+        rules = [{"spec": [name]}]
+        environment = {"modules": [
+            {"module": "Zcash.Spec", "imports": []},
+            {"module": "Zcash.Experimental.NU8.Spec", "imports": [{"module": owner}]},
+            {"module": owner, "imports": []},
+        ]}
+        violations = []
+        integrity._registered_specification_policy(policy, rules, [], declarations, environment, violations)
+        self.assertEqual(violations, [])
+        environment["modules"][1]["imports"] = []
+        violations = []
+        integrity._registered_specification_policy(policy, rules, [], declarations, environment, violations)
+        self.assertIn(f"registered specification {name} in {owner} is not reachable from "
+                      "Zcash.Experimental.NU8.Spec", violations)
+
+    def test_nu8_economics_cannot_claim_a_modeled_upgrade(self) -> None:
+        def promote(model):
+            rule = next(row for row in model["rules"] if row["id"] == "rule:accounting:experimental-nu8-economics")
+            rule["upgrades"] = ["NU7"]
+
+        self.mutated_model_rejects(promote, "must not claim a modeled upgrade")
 
     def test_nu7_qualification_cannot_drop_the_exact_difficulty_inventory(self) -> None:
         def omit_pin(model):
