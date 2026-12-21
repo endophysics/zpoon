@@ -98,11 +98,9 @@ inductive EconomicRows (co : Consensus) : List Resolved → List EconomicRow →
       SourceMoney co (x.gross Flow.release) → SourceMoney co (x.gross Flow.deposit) →
       EconomicRows co rs xs → EconomicRows co (r :: rs) (x :: xs)
 
-inductive EconomicPoolSteps (co : Consensus) : Deltas → List EconomicRow → Deltas → Prop where
-  | nil (b) : EconomicPoolSteps co b [] b
-  | next {b x xs last} : Fees.InRange co (b.add x.flows.deltas) →
-      EconomicPoolSteps co (b.add x.flows.deltas) xs last →
-      EconomicPoolSteps co b (x :: xs) last
+/-- Project the actual ordered resolution, not the standalone fee readback. -/
+def EconomicPoolSteps (co : Consensus) (before : Deltas) (rs : List EconomicRow) (after : Deltas) : Prop :=
+  Fees.Installed co before (rs.map fun x => x.flows.deltas) after
 
 def EconomicSettlement (co : Consensus) (b : Fees.Balances) (f : Fees.Funding)
     (rs : List EconomicRow) (out : Fees.Balances) : Prop :=

@@ -142,10 +142,8 @@ structure External (p : Profile) (q : Request) (out : Proposal)
   reserveChange : reserve = out.economics.change.child + (others q).reserve
 
 theorem EconomicPoolSteps.sum {co b rs last} (steps : EconomicPoolSteps co b rs last) :
-    last = b.add (Deltas.sum (rs.map fun e => e.flows.deltas)) := by
-  induction steps with
-  | nil => exact (Deltas.add_zero _).symm
-  | next _ _ ih => rw [ih, Deltas.add_assoc]; rfl
+    last = b.add (Deltas.sum (rs.map fun e => e.flows.deltas)) :=
+  Fees.Installed.sum steps
 
 theorem compose {p q out funding others balances reserve}
     (ok : (submit p q).2 = .ok out) (same : External p q out funding others balances reserve) :

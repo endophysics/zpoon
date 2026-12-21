@@ -249,11 +249,13 @@ def _economics(q, frames):
     if account['subsidy']+account['miner'] > MAX: raise fees.Invalid('claimRange')
     balances=list(map(int,q['balances'])); initial=balances[:]
     if any(not 0<=x<=MAX for x in balances) or sum(balances)>MAX: raise fees.Invalid('pools')
+    prefix=[0]*5
     for row in rows:
         for i,(a,b) in enumerate(row['flows']):
-            balances[i]+=int(b)-int(a)
-            if not 0<=balances[i]<=MAX: raise fees.Invalid('pools')
-        row['after']=list(map(str,balances[:5]))
+            prefix[i]+=int(a)-int(b)
+            if abs(prefix[i])>MAX: raise fees.Invalid('pools')
+        row['after']=[str(initial[i]-v) for i,v in enumerate(prefix)]
+    balances[:5]=[initial[i]-v for i,v in enumerate(prefix)]
     for k,v in funding['deposits']: balances[5+int(k)]+=int(v)
     if any(not 0<=x<=MAX for x in balances) or sum(balances)>MAX: raise fees.Invalid('pools')
     return {'rows':rows,'grossFees':str(gross),'voluntary':str(voluntary),'coinbaseVoluntary':str(values[0]['removal']),'mandatory':str(account['mandatory']),'miner':str(account['miner']),'scheduled':str(scheduled),'additional':str(additional),'subsidy':str(account['subsidy']),'deposits':str(sum(int(x[1]) for x in funding['deposits'])),'afterPayout':str(parent-additional),'afterFees':str(parent-additional+account['mandatory']),'childReserve':str(account['reserve']),'physicalDelta':str(sum(balances[:5])-sum(initial[:5])),'issuedDelta':str(sum(balances)-sum(initial)),'reserveDelta':str(account['reserve']-parent),'balances':list(map(str,balances))}

@@ -226,7 +226,7 @@ def continuation(rows):
     healthy['transactions'][3]['source'] = good['request']['transactions'][1]['source']
     expected = corpus.ref.observe(healthy)
     require(expected.get('scope') == 'conditional-accounting' and same == failed['request'],
-            'continuation must isolate a late prefix failure')
+            'continuation must isolate a late installed-pool failure')
     replay = {**healthy, 'proposal':good['expected']}
     return [healthy, same, replay, healthy], [expected, {'error':'pools'}, {'error':'transport'}, expected]
 

@@ -89,22 +89,39 @@ theorem pools_iff (co b) : poolsOk co b = true ↔ InRange co b := by
 private theorem issued_iff (co b) : issuedOk co b = true ↔ IssuedRange co b := by
   simp [issuedOk, IssuedRange, pools_iff, money_iff, and_assoc]
 
-theorem poolLoop_iff (co b rs last) :
-    poolLoop co (fun r : Row => r.detail.physical) b rs = some last ↔ PoolSteps co b rs last := by
+theorem blockDeltas_iff (co) (change : α → Deltas) (b rs last) :
+    blockDeltas co change b rs = some last ↔ SignedSteps co b (rs.map change) last := by
   induction rs generalizing b with
   | nil =>
     constructor
     · intro e; cases e; exact .nil _
     · intro s; cases s; rfl
   | cons x xs ih =>
-    simp only [poolLoop]
+    simp only [blockDeltas, List.map_cons]
     constructor
     · split
-      · rename_i h; exact fun rest => .next ((pools_iff ..).mp h) ((ih _).mp rest)
+      · rename_i h
+        exact fun rest => .next ((sourceSignedPoolAmounts_neg_iff ..).mpr
+          ((signedPoolAmounts_source ..).mp h)) ((ih _).mp rest)
       · intro e; contradiction
     · intro s
       cases s with
-      | next h rest => rw [ite_eq_left ((pools_iff ..).mpr h)]; exact (ih _).mpr rest
+      | next h rest =>
+        rw [ite_eq_left ((signedPoolAmounts_source ..).mpr ((sourceSignedPoolAmounts_neg_iff ..).mp h))]
+        exact (ih _).mpr rest
+
+theorem poolLoop_iff (co) (change : α → Deltas) (b rs last) :
+    poolLoop co change b rs = some last ↔ Installed co b (rs.map change) last := by
+  simp only [poolLoop, Option.map_eq_some_iff, blockDeltas_iff, Installed]
+
+theorem Installed.sum {co before changes after} (h : Installed co before changes after) :
+    after = before.add (Deltas.sum changes) := by
+  have aux {d ds last} (steps : SignedSteps co d ds last) : last = d.add (Deltas.sum ds) := by
+    induction steps with
+    | nil => exact (Deltas.add_zero _).symm
+    | next _ _ ih => rw [ih, Deltas.add_assoc]; rfl
+  obtain ⟨d,steps,rfl⟩ := h
+  rw [aux steps, Deltas.zero_add]
 
 theorem settleBy_iff (co b f) (change : α → Deltas) (rs : List α) (out : Balances) :
     settleBy co b f change rs = some out ↔
@@ -130,7 +147,7 @@ theorem settleBy_iff (co b f) (change : α → Deltas) (rs : List α) (out : Bal
   · simp [← issued_iff, a]
 
 theorem settle_iff (co b f rs out) : settle co b f rs = some out ↔ Settlement co b f rs out := by
-  simp only [settle, settleBy_iff, poolLoop_iff, Settlement]
+  simp only [settle, settleBy_iff, poolLoop_iff, Settlement, PoolSteps]
 
 /-- The selected legacy domain is past the activation disbursement. Obtain the
 same checked claim without replacing the inherited schedule by supplied deposits. -/

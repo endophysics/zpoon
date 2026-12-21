@@ -435,12 +435,15 @@ def observe_bound(request, *, changed_rule=None):
     if any(not 0 <= x <= MAX_MONEY for x in balances) or sum(balances) > MAX_MONEY:
         return error('pools')
     initial = balances[:]
+    # Zebra sums transaction signs from zero, then negates once at installation.
+    prefix = [0] * 5
     for row in rows:
         for i, (release, deposit) in enumerate(row['flows']):
-            balances[i] += int(deposit) - int(release)
-            if not 0 <= balances[i] <= MAX_MONEY:
+            prefix[i] += int(release) - int(deposit)
+            if abs(prefix[i]) > MAX_MONEY:
                 return error('pools')
-        row['after'] = list(map(str,balances[:5]))
+        row['after'] = [str(initial[i] - v) for i, v in enumerate(prefix)]
+    balances[:5] = [initial[i] - v for i, v in enumerate(prefix)]
     for key, amount in funding['deposits']:
         balances[5+int(key)] += int(amount)
     if any(not 0 <= x <= MAX_MONEY for x in balances) or sum(balances) > MAX_MONEY:
