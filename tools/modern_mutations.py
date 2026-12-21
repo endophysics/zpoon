@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 import modern_build as build
 import modern_cargo as cargo
@@ -119,9 +120,12 @@ def run_all(root, run, seal, output):
     mc.readback(root, run, seal)
     rows = mc.checked_corpus(root)
     output.mkdir(parents=True, exist_ok=False)
-    experiment = output / 'overlay'
-    changes = overlay(root, experiment)
-    record = build.compile_bins(root, output, MUTATIONS, experiment)
+    # An output below a checkout has its own Cargo ancestors. Compile from a
+    # private working tree, so only the copied, authenticated config applies.
+    with tempfile.TemporaryDirectory(prefix='modern-mutants-') as tmp:
+        experiment = Path(tmp).resolve()
+        changes = overlay(root, experiment)
+        record = build.compile_bins(root, output, MUTATIONS, experiment)
     experiments = {}
     for name in MUTATIONS:
         binary = Path(record['compilation']['adapters'][name])
