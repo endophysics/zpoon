@@ -2424,6 +2424,52 @@ programs. The older Linux native cutoff summary does not contain individual
 intermediate acceptance replies. The projected worker sessions are separate;
 neither establishes NU8 block acceptance.
 
+### Experimental NU8 economics
+
+`Zcash.Experimental.NU8.Economics.prepare` and `staged` take the parent,
+original block and operational context from `Acceptance.Scope`. Supply
+the scoped recovery replies to `finish`. Use `checked` or `checked_staged`
+for the independent `Transition`, and `finish_sound` for its indexed
+original-field, coordinate and conservation results. No caller selects a
+funding map, coinbase subsidy or after-ledger. The output is not a block
+authorization or a state publication.
+
+The target is `decisions/modern-conformance.json`. The historical parser
+revision remains a separate cut identifier. The configured comparison
+overrides only NU8 at height 600; the original streams have expired there.
+Two complete research profiles in `fixtures/nu8-economics/` separately
+exercise H3 redirection and a still-direct earlier stream. These are supplied
+parent cuts, not evidence of reachable prefixes or public deployments.
+A committee removal counts only as an actual ZIP 233 transaction. No new
+seed, automatic debit, fallback address or FDLDF withdrawal is enabled.
+
+`Source.accounting` separates issued money (including both lockboxes) from
+reserve. `History.conservation` preserves the initial signed supply gap;
+`History.supply` additionally consumes a historical seed certificate.
+The inherited unresolved V7 gross-amount restriction is reported as
+unsupported, not as consensus invalidity. The SHA interpretation, soundness
+of successful staged SHA replies, and Ironwood operation meanings other
+than the two locally replayed BLAKE2b-256 calls remain explicit. Native
+invalid-note rejection also relies on the selected SDK's failure behavior.
+Policy, signature, proof, ancestry and installation checks remain separate.
+
+From the repository root, with the pinned toolchains and vendor checkout:
+
+```sh
+# NU8_ZIPS is a zcash/zips checkout at the decisions/modern-conformance.json pin.
+export NU8_ZIPS=/path/to/pinned/zips
+python3 tools/nu8_economics_qualification.py
+# With the separate acceptance controller's original observations:
+python3 tools/nu8_economics_joined.py /path/to/Accepted /path/to/Funded
+python3 tools/nu8_economics_review.py --pack ../nu8-economics.tar.xz
+python3 tools/nu8_economics_review.py --verify ../nu8-economics.tar.xz
+python3 tools/nu8_economics_review.py --challenge ../nu8-economics.tar.xz
+```
+
+The fixture factory uses public, nonproduction test keys. Verification
+of a portable archive checks retained observations, not a new execution.
+The original architecture-specific executables are identified but excluded.
+
 ### Experimental V7 fees and voluntary removals
 
 `fees-nsm` is an opt-in accounting check on an ordered manifest, not an

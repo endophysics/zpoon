@@ -72,6 +72,10 @@ finished V7 shielded answers to the original occurrences.
 check the owning parent maps and propose balances, trees and inventories
 for V5–V7 blocks. Only V7-only blocks can obtain the additional shielded
 authorization result. Neither result publishes state.
+[NU8 economics](docs/qualification.md#experimental-nu8-economics)
+derives the payment schedule from the retained parent, checks V5–V7
+coinbase claims and Ironwood recovery, and returns a proposed ledger.
+It requires no caller-supplied funding map.
 
 ## Commands
 
