@@ -1,0 +1,43 @@
+[package]
+name = "modern-oracle"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zebra-chain = { path = "../../artifacts/modern-zebra/zebra-chain", default-features = false }
+zebra-script = { path = "../../artifacts/modern-zebra/zebra-script", default-features = false }
+zcash_primitives = { version = "=0.32.0", features = ["transparent-inputs", "non-standard-fees"] }
+zcash_protocol = "=0.12.0"
+zcash_transparent = "=0.13.0"
+zcash_script = "=0.7.0"
+zpq-blake2-160 = { version = "=0.4.0", default-features = false }
+sapling_crypto = { package = "sapling-crypto", version = "=0.10.0" }
+orchard = "=0.17.0"
+jubjub = "0.11"
+redjubjub = "0.9"
+bellman = "0.15"
+groth16 = "0.2"
+pasta_curves = "0.6"
+bls12_381 = "0.9"
+ff = "0.14"
+group = "0.14"
+zcash_proofs = { version = "=0.32.0", default-features = false }
+wagyu-zcash-parameters = "=0.2.0"
+incrementalmerkletree = "0.9"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+debug = 0
