@@ -18,6 +18,10 @@ import tarfile
 import tempfile
 import unicodedata
 
+from nu8_economics_reconsume import reconsume_joined, joined_controls
+import nu8_economics_repair as repair
+import nu8_economics_live_check as live
+
 ROOT = Path(__file__).resolve().parents[1]
 BASE = '1863e37248a3cc616461d323100214fa8e52380d'
 SCHEMA = 'zpoon.nu8-economics.capsule.v1'
@@ -101,11 +105,14 @@ def tree(commit):
     return rows
 
 
-def tree_id(rows):
+def tree_id(rows, *, upstream_links=False):
+    # Zebra has four symlink Git objects. Only hash their tree entries; never
+    # extract or follow links, or accept them in either project tree.
+    modes = ('100644', '100755', '160000') + (('120000',) if upstream_links else ())
     root = {}
     for row in rows:
         name = path_ok(row['path'])
-        require(row['mode'] in ('100644', '100755', '160000') and HEX40.fullmatch(row['oid']),
+        require(row['mode'] in modes and HEX40.fullmatch(row['oid']),
                 'invalid tree row')
         node = root
         parts = name.split('/')
@@ -148,7 +155,7 @@ def record_files():
         if not item:
             continue
         name = item[3:].decode('utf-8')
-        require(name.startswith('artifacts/nu8-economics/'), 'worktree is not clean: ' + name)
+        require(name.startswith('artifacts/nu8-economics-repair/'), 'worktree is not clean: ' + name)
     head = git('rev-parse', 'HEAD').decode().strip()
     require(HEX40.fullmatch(head) is not None, 'invalid HEAD')
     base, current = tree(BASE), tree(head)
@@ -177,7 +184,7 @@ def record_files():
         data = git('cat-file', 'blob', a['oid'])
         require(not forbidden(data), 'cannot transport changed excluded base file: ' + name)
         files['source/base-changed/' + name] = data
-    directory = ROOT / 'artifacts/nu8-economics'
+    directory = ROOT / 'artifacts/nu8-economics-repair'
     require(directory.is_dir() and directory.resolve() == directory.absolute(), 'missing evidence directory')
     for path in directory.rglob('*'):
         require(not path.is_symlink(), 'evidence contains a symlink: ' + str(path))
@@ -254,6 +261,18 @@ def verify_run(files, native):
             continue
         data = files['evidence/zips/'+name]
         require(object_id('blob',data)==row['oid'] and sha(data)==row['sha256'], 'substituted ZIP: '+name)
+    upstream = evidence('zebra.json')
+    pin = loads(source('decisions/modern-conformance.json'))['zebra']
+    required = {'zebra-chain/src/'+p+'.rs' for p in ('block','value_balance','amount')} | {
+        'zebra-state/src/service/non_finalized_state/chain.rs',
+        'zebra-state/src/service/finalized_state/zebra_db/chain.rs'}
+    require(upstream['pin'] == pin and upstream['executed'] is False and
+            len(upstream['files']) == pin['fileCount'] and upstream['included'] == sorted(required) and
+            tree_id(upstream['files'],upstream_links=True) == pin['tree'], 'wrong modern implementation source')
+    tree = {r['path']:r for r in upstream['files']}
+    for name in required:
+        require(tree[name]['mode'] == '100644' and
+                object_id('blob',files['evidence/zebra/'+name]) == tree[name]['oid'], 'wrong Zebra blob: '+name)
     binaries = {item['name']:item['sha256'] for item in native}
     mutations = evidence('mutations.json')
     m = mutations['metadata']
@@ -284,39 +303,14 @@ def verify_run(files, native):
                 caller['responses']==caller['expectations'], 'caller regression: '+name)
     require(evidence('operational.json')['exit']==12 and evidence('dependencies.json')['unavailable'] and
             b'nu8-economics: checked ' in files['evidence/axioms.log'], 'incomplete operational or proof audit')
-    joined = 'evidence/joined/checks.json' in files
-    if joined:
-        checks = evidence('joined/checks.json')
-        require(checks['nativeIdentities']==native and len(checks['accepted'])==13 and
-                len(set(checks['economic']))==9 and checks['supplied']==[
-                    'funded-h600','changed-revision','funded-rollback'], 'incomplete joined receipts')
-        supplied = {k:evidence('joined/funded/'+k+'.json') for k in ['funded-h599',*checks['supplied']]}
-        require(supplied['funded-h599']['basis']=='supplied-funded' and
-                supplied['funded-h600']['observed']['fdldf']>0 and
-                supplied['changed-revision']['status']=='provider' and
-                supplied['changed-revision']['observed']==supplied['funded-h600']['observed'] and
-                supplied['funded-rollback']['observed']==supplied['funded-h599']['observed'],
-                'funded branch publication mismatch')
-        for ident in checks['economic']:
-            pair = evidence('joined/'+path_ok(ident)+'.json')
-            observed = pair['observation']
-            require(pair['input']['request']['id']==observed['id']==ident and
-                    observed['pure']==observed['staged']==pair['expectation'], 'joined economic disagreement')
-        for check in checks['accepted']:
-            name = path_ok(check['id'])
-            before = evidence('joined/accepted/'+name+'.request.json')
-            after = evidence('joined/accepted/'+name+'.json')
-            if 'source' in check:
-                raw = before['blocks'][0]['sourceHex']
-                comparison = evidence('joined/joined-'+name+'.json')
-                require(after['status']=='ok' and sha(bytes.fromhex(raw))==check['source'] and
-                        comparison['input']['request']['sourceHex']==raw, 'foreign accepted source')
-            else:
-                height = check.get('restored',check.get('unchanged'))
-                baseline = evidence('joined/accepted/h'+str(height)+'.json')['observed']
-                require(after['observed']==baseline and after['status']==('ok' if 'restored' in check else 'rejected'),
-                        'publication changed on refusal or replay')
-    return {'privateModules':len(closure['modules']), 'mutations':len(expected), 'joinedReceipts':joined}
+    for name in ('nu8_economics_reconsume.py','nu8_economics_repair.py','nu8_economics_live_check.py'):
+        require(source('tools/'+name) == (ROOT/'tools'/name).read_bytes(), 'untrusted reader: '+name)
+    joined = reconsume_joined(files)
+    original_native = evidence('reviewed/native.json')
+    require(evidence('joined/checks.json')['nativeIdentities'] == original_native, 'joined native identity mismatch')
+    return {'privateModules':len(closure['modules']), 'mutations':len(expected),
+            'paired':repair.paired(files,binaries), 'baseline':repair.reviewed(files,joined,native),
+            'joinedReceipts':True, 'joined':joined, 'fundedHistory':live.verify_live(files,binaries)}
 
 
 def verify_semantics(files, source):
@@ -394,7 +388,8 @@ def verify_semantics(files, source):
     require('source/current/decisions/modern-conformance.json' in files, 'missing conformance decision')
     require(files['source/current/tools/nu8_economics_review.py'] == Path(__file__).read_bytes(),
             'archive reader differs from trusted reader')
-    return {**verify_run(files,native), 'cases': len(cases), 'sourceCommit': source['head'], 'baseCommit': BASE,
+    return {**verify_run(files,native), 'cases': len(cases), 'standalone':anchor,
+            'sourceCommit': source['head'], 'baseCommit': BASE,
             'sourceExclusions': exclusions, 'nativeIdentities': native,
             'scope': 'Reconsumed retained bytes and case associations against the committed case inventory; '
                      'native execution, Lean recheck, cryptographic validity, economic correctness, and '
@@ -557,6 +552,10 @@ def challenge(archive):
                       ('substituted-source', source_substitution), ('omitted-source', source_omission),
                       ('omitted-mutation', mutation_omission), ('substituted-native', substituted_native)]:
         trial(label, fn)
+    for label, change in joined_controls(encode):
+        trial('joined-'+label, lambda files, m: change(files))
+    for label, change in live.challenges(encode):
+        trial('funded-'+label, lambda files, m: change(files))
     return {'controls': results, 'scope': 'Actual in-memory mutations with re-sealed inventories; no native rerun.'}
 
 

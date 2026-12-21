@@ -21,7 +21,7 @@ from nu8_recovery_exchange import unique
 from review_transport import require
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'artifacts/nu8-economics'
+OUT = ROOT / 'artifacts/nu8-economics-repair'
 BUILD = ROOT / 'artifacts/nu8-economics-native'
 PROBE = ROOT / 'lean/.lake/build/bin/nu8_economics_probe'
 PRODUCTION = BUILD / 'pinned-production/debug/shielded-native'
@@ -67,7 +67,7 @@ def build():
     out, err = invoke(['cargo', 'test', *args, '--bin', 'shielded-native', '--', '--test-threads=1'])
     (BUILD / 'pinned-tests.log').write_bytes(err + out)
     invoke(['lake', 'build', 'nu8_economics_probe', 'Tests.NU8EconomicsDependencies',
-            'fees_nsm_probe', 'typed_coin_probe'], cwd=ROOT/'lean', timeout=900)
+            'Tests.NU8EconomicsPayouts', 'fees_nsm_probe', 'typed_coin_probe'], cwd=ROOT/'lean', timeout=900)
 
 
 def identities():
@@ -255,9 +255,15 @@ def observe():
 
 def sources():
     from mutation_module_closure import Closure
-    closure = Closure(ROOT,['Tests.NU8EconomicsDependencies'],None)
+    closure = Closure(ROOT,['Tests.NU8EconomicsDependencies','Tests.NU8EconomicsPayouts'],None)
     inputs = [p for p in (ROOT/'tools').glob('*.py') if p.name.startswith((
         'v7_', 'nu8_', 'typed_coin_', 'fees_', 'orchard_', 'sapling_', 'mixed_block_', 'v6_', 'zip'))]
+    # Detached reconsumers and controller importers do not produce any
+    # standalone probe input or result. They are bound as distribution sources.
+    inputs = [p for p in inputs if p.stem not in {
+        'nu8_economics_reconsume', 'nu8_economics_review', 'nu8_economics_joined',
+        'nu8_economics_live', 'nu8_economics_live_check', 'nu8_economics_repair',
+        'nu8_economics_coupled', 'nu8_economics_import'}]
     inputs += list((ROOT/'crates/shielded-native/src').glob('*.rs'))
     inputs += [LOCK, LOCK.with_name('Cargo.toml'), ROOT/'crates/offline-native/src/historical/ironwood_recovery.rs',
                ROOT/'decisions/modern-conformance.json', ROOT/'lean/lakefile.toml', ROOT/'toolchains.lock.toml',
@@ -270,7 +276,7 @@ def dependencies():
     from lean_artifacts import module_files
     from mutation_module_closure import Closure
     from nu8_economics_review import object_id, tree_id, forbidden
-    closure = Closure(ROOT,['Tests.NU8EconomicsDependencies'],None)
+    closure = Closure(ROOT,['Tests.NU8EconomicsDependencies','Tests.NU8EconomicsPayouts'],None)
     artifacts = {}
     for module in closure.order:
         path = ROOT/'lean/.lake/build/lib/lean'/Path(*module.split('.')).with_suffix('.olean')
@@ -298,6 +304,26 @@ def dependencies():
         rows.append(dict(path=name,mode=mode,oid=oid,sha256=hashlib.sha256(data).hexdigest(),included=included))
     require(tree_id(rows)==pin['tree'] and len(rows)==pin['fileCount'],'wrong conformance selection')
     save(OUT/'zips.json',dict(pin=pin,files=rows))
+    zebra = Path(os.environ.get('NU8_ZEBRA',ROOT/'artifacts/modern-conformance/zebra')).resolve()
+    pin = decision['zebra']
+    rows = []
+    selected = {'zebra-chain/src/'+p+'.rs' for p in ('block','value_balance','amount')} | {
+        'zebra-state/src/service/non_finalized_state/chain.rs',
+        'zebra-state/src/service/finalized_state/zebra_db/chain.rs'}
+    listing = invoke(['git','ls-tree','-r','-z',pin['revision']],cwd=zebra)[0]
+    for entry in listing.split(b'\0')[:-1]:
+        meta,name = entry.decode().split('\t',1)
+        mode,kind,oid = meta.split()
+        require(kind == 'blob','unexpected Zebra submodule')
+        if name in selected:
+            data = (zebra/name).read_bytes()
+            require(object_id('blob',data)==oid and not forbidden(data),'modified Zebra input: '+name)
+            dest = OUT/'zebra'/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_bytes(data)
+        rows.append(dict(path=name,mode=mode,oid=oid))
+    require(tree_id(rows,upstream_links=True)==pin['tree'] and len(rows)==pin['fileCount'],'wrong Zebra selection')
+    save(OUT/'zebra.json',dict(pin=pin,files=rows,included=sorted(selected),executed=False))
     save(OUT/'dependencies.json',dict(
         contained='First-party Git tree except explicit exclusions; ZIP inputs per zips.json; evidence per capsule.json.',
         external=['vendor/zebra per .gitmodules and requirements/vendor-zebra.json',
@@ -373,14 +399,14 @@ def seal():
         cases=load(OUT/'records.json'),nativeIdentities=native_ids,reproducibility='reproduce.txt'))
     (OUT/'reproduce.txt').write_text(
         'Use the exact sourceCommit checkout, submodules per the tree, Cargo.lock registry inputs and toolchains.lock.toml.\n'
-        'Set NU8_ZIPS to a Git checkout of https://github.com/zcash/zips at the exact decisions/modern-conformance.json revision.\n'
+        'Set NU8_ZIPS and NU8_ZEBRA to Git checkouts of the repositories and exact revisions in decisions/modern-conformance.json.\n'
         'At repo root, fresh artifacts: python3 tools/nu8_economics_qualification.py\n'
-        'Joined: python3 tools/nu8_economics_joined.py PATH_TO_ACCEPTED PATH_TO_FUNDED (retained joined/accepted and joined/funded).\n'
-        'Compare joined publication receipts only, not a local rerun of the acceptance gate. The supplied funded profile does not inherit prefix validity.\n'
+        'Joined: use the immutable original archive and the separately identified funded campaign as documented in docs/qualification.md.\n'
+        'Reconsuming receipts does not rerun acceptance. The old supplied funded profile does not inherit prefix validity.\n'
         'Detached: python3 tools/nu8_economics_review.py --verify ARCHIVE.tar.xz then --challenge ARCHIVE.tar.xz.\n'
         'The capsule excludes all executables, generated Lean companions and vendor submodules. Rebuild before rerunning.\n'
         'Raw source and decoded results are in cases/. signed.json records production V7 verification and public test keys only.\n'
-        'The V6 witness checks original recovery, not signature validity. Reconsumption does not authenticate a prefix or SDK.\n')
+        'Standalone V6 checks recovery only. The new funded history has distinct V6 messages and real authorization. No SDK or ancestry proof by reconsumption.\n')
 
 
 def run():

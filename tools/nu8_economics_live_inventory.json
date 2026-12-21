@@ -1,0 +1,670 @@
+{
+  "economic": [
+    "live-h600",
+    "live-h601",
+    "live-h602",
+    "live-h603",
+    "live-competing-h600",
+    "live-competing-h601",
+    "live-h601-wrong-claim",
+    "live-h602-bad-binding",
+    "live-h602-invalid-note"
+  ],
+  "files": {
+    "components/component-input-sha256.txt": {
+      "class": "profile-and-matcher",
+      "sha256": "5e9484a97e01350ecf81470928784c949cf51a08ace81a7791b0b79057482549"
+    },
+    "components/e5-probe-receipt.json": {
+      "class": "profile-and-matcher",
+      "sha256": "9883c1c97043dd2a5fc3d165ead31968ccb4a61c1856cd7dc31bf3563b0e5f7d"
+    },
+    "components/matcher-test.log": {
+      "class": "profile-and-matcher",
+      "sha256": "469679dd8c6cec218a7a5e9a36c7a27decc968dacfe057ab3083f0ef43600dac"
+    },
+    "components/probe-build.log": {
+      "class": "profile-and-matcher",
+      "sha256": "e5ada66d82f4dc7d15fc3c76de5b7d98227fb303cbbc0789d5b86480506156ac"
+    },
+    "components/profile-validation.log": {
+      "class": "profile-and-matcher",
+      "sha256": "db67d91ffae8a8714787c436077cbb59628c195c63ee820f68101b11743900c7"
+    },
+    "live/Campaign/live-cold-competitor.json": {
+      "class": "funded-history-controller",
+      "sha256": "7852797a74c95aa59975711a7a86b584ebbfb9e013f87e05f96954cc53620f0c"
+    },
+    "live/Campaign/live-cold-competitor.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "fa805ef77cc6192677e1c6fb7c7bf40e6b546843ef26d3837aadc029844a32af"
+    },
+    "live/Campaign/live-cold-h599.json": {
+      "class": "funded-history-controller",
+      "sha256": "28360359571ef7fbc1c356a30f476c171f348dc2197fae78aff885bfbc491f5f"
+    },
+    "live/Campaign/live-cold-h599.stderr": {
+      "class": "funded-history-controller",
+      "sha256": "6bd52d21b63fd54d3d8b5a48dd8dfcc64b58a8f43f2814b3828ef1aa1de7f228"
+    },
+    "live/Campaign/live-cold-h600.json": {
+      "class": "funded-history-controller",
+      "sha256": "9570fe9ebdc5427998edc9481ce7cce0e6b083c734c4a92f61376d3694900e22"
+    },
+    "live/Campaign/live-cold-h600.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "d75fde5f7c08e0613a8350aa2b49b0e003f1dbc255c0dd1b750cd00190002d7a"
+    },
+    "live/Campaign/live-cold-h601.json": {
+      "class": "funded-history-controller",
+      "sha256": "082d35f3d8926a6cd020adbe20dc26ad2b79398806216318c9accbe4d4ca84c7"
+    },
+    "live/Campaign/live-cold-h601.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "1b6e358da935c762fdd71a37c9e491ec62747789faea7fc0a223d361af6ab87d"
+    },
+    "live/Campaign/live-cold-h602.json": {
+      "class": "funded-history-controller",
+      "sha256": "c848bda4f4849639cf6feba61dea30dc9df2076b59b1c79d1405715762c27fe8"
+    },
+    "live/Campaign/live-cold-h602.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "5798e4769a887976e9497ac2421ab5fd2aa6bc289a7dea84dc23b428b383bf5e"
+    },
+    "live/Campaign/live-cold-h603.json": {
+      "class": "funded-history-controller",
+      "sha256": "42e9033688fc2291d67c227a0371d267c7f8c3a532ee0d409f388242078656c3"
+    },
+    "live/Campaign/live-cold-h603.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "3c3edc7da0e804caadc127d50d34838ced4d4551404264203f86e9192b87c765"
+    },
+    "live/Campaign/live-cold-primary.json": {
+      "class": "funded-history-controller",
+      "sha256": "af7ec758eda1d03f475d1281d699e669c213a8913d8998b00de994fd2bb20747"
+    },
+    "live/Campaign/live-cold-primary.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "506cf7f7e0dca1858cf3089baeb7c8dbbfef4232d88759e317e06d0ce6d04af7"
+    },
+    "live/Campaign/live-competing-h600.json": {
+      "class": "funded-history-controller",
+      "sha256": "003b874ba8b27c51b82c8bdbf1755ecfbfac28c286eace4be32e28b1d50cd4ab"
+    },
+    "live/Campaign/live-competing-h600.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "8a067418843a68f5f5f1835c1549c822d060993964463ec67935e0cd41088529"
+    },
+    "live/Campaign/live-competing-h601.json": {
+      "class": "funded-history-controller",
+      "sha256": "8bba421f852081dcd982b596a2f27b43774bdb0e533c67ec87ed0108694f615f"
+    },
+    "live/Campaign/live-competing-h601.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "e47150f1da3856060b74921c028d25cedbbfa81e8c5a6c64afac681786e91b7a"
+    },
+    "live/Campaign/live-detach-h602.json": {
+      "class": "funded-history-controller",
+      "sha256": "994e381673fcffa1e1761aa3b28d0dfa799862edcf35eda3f4ec054b22b0ed45"
+    },
+    "live/Campaign/live-detach-h602.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "52763a0a812d2dca804f4dd57a59523032650112d5f08bfe206ffe2a2c8ac54c"
+    },
+    "live/Campaign/live-detach.json": {
+      "class": "funded-history-controller",
+      "sha256": "80da6f9f7ae8043c0ad0f54afe1d84306c0a0c6ff3b4c69a79ef1ab45acf2bf5"
+    },
+    "live/Campaign/live-detach.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "94145d5ebb99c14a9a0297fb359e9d24b9be72159e4365f07364cf0bc25c8bfe"
+    },
+    "live/Campaign/live-h599.json": {
+      "class": "funded-history-controller",
+      "sha256": "aa99e4352e53205b544dcadcaea8ac81cfa724404b1dd614a9fdafa1541f9f59"
+    },
+    "live/Campaign/live-h599.stderr": {
+      "class": "funded-history-controller",
+      "sha256": "0ac5345f04beb55a887aeb4c4aa8418f9c2730feee1ae20865742f701f623d30"
+    },
+    "live/Campaign/live-h600.json": {
+      "class": "funded-history-controller",
+      "sha256": "c19f9a1aa3412194d1b74879ac99e1a840b3ca3f2e48010502e41ece3c2e4b5d"
+    },
+    "live/Campaign/live-h600.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "34eb98dad7955a53f33947b165b4939b9797a15bf7d17ccd1a8cc51077a8da16"
+    },
+    "live/Campaign/live-h601-wrong-claim.json": {
+      "class": "funded-history-controller",
+      "sha256": "4d3657c21a1cf70be6f1cfa6b150028fd8f3e6246667121182995335ebfac41f"
+    },
+    "live/Campaign/live-h601-wrong-claim.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "5182ded7f339ede0f1f4ea1304ebfafb137a33ecc50e7fca6b3c62d6297102a0"
+    },
+    "live/Campaign/live-h601.json": {
+      "class": "funded-history-controller",
+      "sha256": "b9a05dbfd27f0baef86712241b2c5151bc27691b264e20d60b186907c5108005"
+    },
+    "live/Campaign/live-h601.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "3097282969e3f46f235443778f69f3cdd42a7f18a318be1135007e4925c90f38"
+    },
+    "live/Campaign/live-h602-bad-binding.json": {
+      "class": "funded-history-controller",
+      "sha256": "eeeadbe7b166748f328da988598f82ef329547df8ba5575c38107f724a2e7a81"
+    },
+    "live/Campaign/live-h602-bad-binding.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "88c1660ba681f5cb74cfc68be37e5ae5ec0b13265c8a8e2350dda91b11f174a8"
+    },
+    "live/Campaign/live-h602-invalid-note.json": {
+      "class": "funded-history-controller",
+      "sha256": "dc72ef7d8605440c81f69b32746191884dbaf8c19c69a76ad873c430e1b59390"
+    },
+    "live/Campaign/live-h602-invalid-note.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "483cf28f103ac6bd7221501ce31edcf50278bdaf460590644d0c7852bf93e408"
+    },
+    "live/Campaign/live-h602.json": {
+      "class": "funded-history-controller",
+      "sha256": "91141467f7aeb074c2bbb6d3a916088ab2d3382d0e6f84563d9b813a0683116b"
+    },
+    "live/Campaign/live-h602.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "d025017810c27f6ed5a298abb1ed95314cf26e319ecc74ce31a56d65e07f2dd0"
+    },
+    "live/Campaign/live-h603.json": {
+      "class": "funded-history-controller",
+      "sha256": "5e47b0c7d1aeabd5fdd2f5d25430a6cb577bf258a06a2adbaf06d571cceb1472"
+    },
+    "live/Campaign/live-h603.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "cf00ea7e6bd162cfb8d0aea3840f05c79ca036eb0f9b9bf1b9c94a6555da831a"
+    },
+    "live/Campaign/live-reapply.json": {
+      "class": "funded-history-controller",
+      "sha256": "02ad75dc7bfd38187f3a81551ffbaba0a95c3e212813a19be9daefa5bf45b36b"
+    },
+    "live/Campaign/live-reapply.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "ae512a41f4de2dd83ce81c26b62bc79a14837cabcbf940dab29d772eec50fbf1"
+    },
+    "live/Campaign/live-restore.json": {
+      "class": "funded-history-controller",
+      "sha256": "7da2c7da9b42524ddecd442fba345b2e4c0105b125520cfa47afa5591664adc4"
+    },
+    "live/Campaign/live-restore.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "f6d76ca3eefe882a23e6597e6c6d19afee3f3c04c04d7897e61e9f6073de6d04"
+    },
+    "live/Campaign/live-retry-h602.json": {
+      "class": "funded-history-controller",
+      "sha256": "8dc2457394b2745ad0aab59ff5d26a99141686d1cf85b503a1d8705e88bf1e5e"
+    },
+    "live/Campaign/live-retry-h602.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "c957fef5f963f4f41f3175757cf3a70a82d03a7a7611c2f685445bc5251b4d6e"
+    },
+    "live/Campaign/live-rollback.json": {
+      "class": "funded-history-controller",
+      "sha256": "aa35551cde6f3f42aa81e5e1e9ed263990da5d28ef631531d561c66cf1ea6e7e"
+    },
+    "live/Campaign/live-rollback.request.json": {
+      "class": "funded-history-controller",
+      "sha256": "f7919f8b972cde7da0ad50d71c511cb2669a4eb9b0434f884b042ed666bf4007"
+    },
+    "live/LivePrefix/advance.jsonl": {
+      "class": "funded-history-input",
+      "sha256": "9825310a7b84fbe7a429a8f6f45af54efc9671d5a069389ab42b52879066c8c9"
+    },
+    "live/LivePrefix/h599.json": {
+      "class": "funded-history-input",
+      "sha256": "46e069b724152257fc178334a6126a26adc10af6a5e222ff9a8241da37b59ab1"
+    },
+    "live/LivePrefix/initialize.jsonl": {
+      "class": "funded-history-input",
+      "sha256": "593bee63dce9fc7066da480cdbaa105663ea7026dbed6e28a5ae3d3a8dd95bf1"
+    },
+    "live/economics.json": {
+      "class": "funded-probe",
+      "sha256": "24b587ab26c7cb56dc8aaef33277964c36d56359982b8c55bde0708046189cc9"
+    },
+    "live/factory-rerun.json": {
+      "class": "funded-execution",
+      "sha256": "784d2495abe00ed141ddde79c9cc7d82cdf1c972afabe969340707b2f25ba3e4"
+    },
+    "live/factory.json": {
+      "class": "funded-execution",
+      "sha256": "784d2495abe00ed141ddde79c9cc7d82cdf1c972afabe969340707b2f25ba3e4"
+    },
+    "live/h505.json": {
+      "class": "funded-execution",
+      "sha256": "482d187cc08e6b68556f57e909838e2a6263b83a9777959f56fbb1eee19705f1"
+    },
+    "live/identity.json": {
+      "class": "funded-execution",
+      "sha256": "2fa762d860adf354f3efa5900304abf20afb13f153b27c42773b30ea20338fe2"
+    },
+    "live/integration/KernelAudit.lean": {
+      "class": "combined-history-proof",
+      "sha256": "9e90ee02a5ffbbab00b02b5408bcdeeee9da76cfb896084522bf9f07aca35670"
+    },
+    "live/integration/KernelAudit.log": {
+      "class": "combined-history-proof",
+      "sha256": "3e3dcc25cc33ad6b5006c669bd1ef980f06dd0000c0cc4540aa2fd24eb1b4ebb"
+    },
+    "live/integration/build.log": {
+      "class": "combined-history-proof",
+      "sha256": "048f193e05ac692589b10162e29dc72e427e9882e15439dc56a827f3a0d2a477"
+    },
+    "live/integration/inventory.json": {
+      "class": "combined-history-proof",
+      "sha256": "5c1bb8f828ea2fd3f0cbe6e9e8fb33e4824cfaf413c592a5421b5506d368f01a"
+    },
+    "live/ironwood.json": {
+      "class": "funded-execution",
+      "sha256": "832560e5a71772bfbdb5d160501618626f51befb6d6f237d3bd8a705e21471b4"
+    },
+    "live/overlay/fixtures/nu8-acceptance/configured-regtest-nu8-history.json": {
+      "class": "controller-source-overlay",
+      "sha256": "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7"
+    },
+    "live/overlay/lean/Zcash/Chain/Historical/BranchExec.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "f338c8ae8fa45245c380ce82427b6441d01ac48fad2f36d7c28d5c1a0a667caa"
+    },
+    "live/overlay/lean/Zcash/Chain/Retained.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "082588b06b8b19d9f1fefd37e7a096d40f61490f02d31fc6b1b0f5cf305d9108"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e4575c3da819793a24cfba44a259bc2251b479405cb416efaff1cbf2481f2abd"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Ancestry.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "28233222e843fd56f9c144f7bbd31823a8fc4b17786870a0a06fe3a5436dfe44"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Assembly.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "2e14b11630849abc5a700eea83bd7dca875b85467f6dd86b50c36a9b671587a2"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/AssemblyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "189e5aa5377f8074005c4264d06319b1ad9a7171ddb5adb481092337d363dbac"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Contract.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "1215bb6dd12d301dd413d0e7e3124506fbe9331873588199caca7b0f816189c9"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Digest.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9e869602ea44ea5df1774825b8579ab0b5eb26fb6a0b1c50d568f9240678319b"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Domain.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "895fe770a8f798bfde2e59b86a4016514a0856ae302ace80f60ea369c9ed5904"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/DomainProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d828a4e6323b572626522b909320438a1cc231bcdf7a0f3518efd0fb58aee288"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Effects.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "de6a5f5f23a3eb45e4d1552991178dae9dfeaba0778714c5e27b35d2034900e4"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/EffectsProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "522ac1930e41b09354a9e520e8c732c32c86f58ed3620deca42eaeafba9c2897"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Header.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "03e863e9447e343abad1f19f76f76004e84cbf64c52a8f0be27f86e419dac6ed"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/HeaderProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "60b430eec429fd6bfabfbdd5e608485538a60a93723c53ae31edf02744972543"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/History.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9a86a4b108eed6b25ba00cff1d6fdfee5fc03f541daa70a222c728963320fb4b"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/HistoryProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "c17238a1c3e7d688b540de06c2bb3cb9746b9d91461a94db8ded11b4005f6a81"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShielded.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d716582ac29d5e2dc8a802d1f772b72723c02e9c5674efd4ae912a5cd1584a62"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedAction.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "039ffd9c1fe6539d9d99dd0a8ddf8bc3bcfc3e1561970c3c596f202edb92bc69"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedFinish.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "bf6f1e9aec211e3ae74eca04e64e76e3e7af840e5a1bdb3158c723debd433f03"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedMessageProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "fa9e8b7ac1156d63f699fe6967acda9bb8c7cf1811842eaedb268dd38bdd4252"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedSapling.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "0857611f01253172cf7f9b7c9a3856a1148a887b161323b035a090a797050941"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedSource.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "94d10be01f6cf91b63fd29b2c66e3b5b8a22b17a81e18aded7029e319b4d36b2"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/OldScript.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "ed6bb689c26944e445090727f0cdc421c6414023e9fea70b11b5f1df21b3b144"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/OldScriptProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d1a2c87abbb0971010961e9e298f93502c9e2faa0dab37ecbba320568e01d440"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Proofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "a72a6e456a1315d1b3327ab1bf9a296dddd5da124d841e576d59b4161ca476a7"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Ready.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "eea0404a7ab0cb710f36e16e5270efc99c90eec37218699c0aaa09dba1330776"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/ReadyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "371f960deb48006e02270b602f205e26baa2ef5c08109856ecb73a90961790b4"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Retained.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "b9984ab0bc20957cb9b2cb943f8d2a0609ef11d4722dfa173c20f017a7340405"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/RetainedCore.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "b74d4c8fcbc938e1accb193d10341f283f5b0429765edb5a6b4e7690b564a773"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/RetainedProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "5d02de260c13a7addb78d8af9bec769241edac2778e11c0e293939dd38670da0"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Source.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "c3d285adf97de9bb9cc6ceefde83cf4e7ce78d3b87baf45f0f33661171bbc035"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Spec.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "26c95ec35ae5243d6a9a98b3692a72f0031e5024097c5086ab3933165295c9a7"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/State.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "5db73b194e1a4b32f702bb26bde0ca2ba837387fcf41319f2b51ffc279946f8b"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/StateProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "aba1c80ce07f157b226357174cc1d51441faac398f5a43ac99283df869718a72"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/Transparent.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e9ad31f90abe4d76b9d401d62146be9b6b2e8c8bf06ca8597a87838070cde73d"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Acceptance/TransparentProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "4821d09896cbd43475154f79f522b6df76653d68eae75f0a0ef2b5b3b43fc8d3"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Coins/Legacy.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "4dded51e48fb17b5f187619f88067acc8142a73b947aff2fd18174c46efb9b2a"
+    },
+    "live/overlay/lean/Zcash/Experimental/NU8/Coins/LegacyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "8bb69adad7d04b421b3f8d16a3807e442869240b382c74dcb4d09260e411a2fb"
+    },
+    "live/overlay/lean/Zcash/Primitives/Sha256/Batch/Exec.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9b4c5c5c8d672e1b58d931250add5cfb5ccefd6ff9eaa8dfbc8b9cd020db5bce"
+    },
+    "live/overlay/lean/Zcash/Primitives/Sha256/Batch/Proofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e7d02070f607cc68cb0b08f63e9e92d8684f21afbf578fb08ae9526f89c6b67c"
+    },
+    "live/overlay/lean/Zcash/Runtime/Historical/BranchRuntime.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "84f8741fb121da34be101e5c5e602628fd3dbc6d64753a4e047496541c63e911"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8Acceptance.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "af9dc001e566add41de0df085f74a2eff102197fc46cf996bad3dfe506f2f249"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8AcceptanceProbe.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "10dda87ff370ed82b1d7f38e7cf7bd5380aebbc4bf53ec58888f34c673c2a426"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8MixedShieldedWire.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e6d99b30e391e23809dc4344c130dd9f12e5c37ec502a669ed31db84b2807b36"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8OldScript.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "362872f00a184d5d5b4ceab2daf498dec35c94d803336f798ad9961f514eb6fc"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8PolicyProviders.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "b1940a3008c1e602853ddfa43ddf17b2e90ceab802ea735990f1bdfac79ac875"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8Prefix.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d6654560b0fa1afebd2d06a70dc5c97a2c5dbe5a5aa0f27ecc8252e29c866351"
+    },
+    "live/overlay/lean/Zcash/Runtime/NU8Transparent.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "a1457d4926a32cec91abd8f6131aeac7495d765bf022426177b2a5028d2d4b19"
+    },
+    "live/overlay/lean/Zcash/Runtime/V7PQDriver.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "fd16db4994ad00a8d33cdeda96fe5fa8d0a713f3b1aa260ab4e90d7666ae842e"
+    },
+    "live/overlay/lean/lakefile.toml": {
+      "class": "controller-source-overlay",
+      "sha256": "3071afffcd8a27b089e61d61a18951829a393796e8ab313a54b5a8b7718e391a"
+    },
+    "live/overlay/tools/nu8_acceptance_audit.py": {
+      "class": "controller-source-overlay",
+      "sha256": "ea1669f45bbd6560ed144a727e44869af2cf13933ca99b9a75589143e6876d38"
+    },
+    "live/overlay/tools/nu8_funded_prefix.py": {
+      "class": "controller-source-overlay",
+      "sha256": "b8656ba6bc77722cddaad36ff88ea4e5ff8e07dd8b784bb5c08f3715c9785189"
+    },
+    "live/overlay/tools/nu8_funded_prefix_mine.py": {
+      "class": "controller-source-overlay",
+      "sha256": "5c8b39e8b7398274c70725f72703f1c34901d941aee69182feb2094651af3a1a"
+    },
+    "live/overlay/tools/nu8_header_provider.py": {
+      "class": "controller-source-overlay",
+      "sha256": "bc2a87ef7ed93bb6cf37dd9c88e486db69b372ce559ba843049b9c3c40056685"
+    },
+    "live/overlay/tools/nu8_live_suffix.py": {
+      "class": "controller-source-overlay",
+      "sha256": "2ab873f615bf5adc722328ed40a10eb3cb21be631e25ee53bc312b5ace193ce2"
+    },
+    "live/overlay/tools/nu8_suffix.py": {
+      "class": "controller-source-overlay",
+      "sha256": "e371ce7add8ea76987f480c2f0dea971f5c7638dd85bdf293a27f698ef9fbd94"
+    },
+    "live/overlay/tools/nu8_transport_exchange.py": {
+      "class": "controller-source-overlay",
+      "sha256": "5eb6a348065757f53595f23cb9b39f77367a15ae1a58658d5276a4daea7e1174"
+    },
+    "live/prehistory.json": {
+      "class": "funded-execution",
+      "sha256": "8f4768fbfcea6760769f09bf575c2eea8e458d8c4cbfd7dd6e64c74b008ce5f9"
+    },
+    "live/suffix.json": {
+      "class": "funded-execution",
+      "sha256": "a87134c6dfc4bbf54df8488e7536c9882534f9519d5c50fcc187cb0bcb75b2f7"
+    },
+    "paired/BatchExec.diff": {
+      "class": "paired-settlement-fault",
+      "sha256": "822eb14fe55b213a122ece77e1d4150b5bf3f27e152ba7d3489dc43bb01558aa"
+    },
+    "paired/BatchExec.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "5d430e97eb392786df725861f0e5e24e1df4b7c63b0ce2c23534d4580a035ddb"
+    },
+    "paired/BatchExec.original.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "45cc81282ea0a012ac98ec43347719901a50a3d075ae1add1d8bcb75cfa6e1a7"
+    },
+    "paired/BatchProofs.diff": {
+      "class": "paired-settlement-fault",
+      "sha256": "13b68ede9ab307e17f004788e5ad48a4f0666f87cdcbb2588f62080f9e96b905"
+    },
+    "paired/BatchProofs.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "bd6f7396f121cfa2cace21cd063e511873dec77e61ec89407b40e59dafa82667"
+    },
+    "paired/BatchProofs.original.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "93e2dd1abfc60e1b4f75e4d8f7b49920e8bbc6488c97383907d5b4f1f77aa5a7"
+    },
+    "paired/BatchSpec.diff": {
+      "class": "paired-settlement-fault",
+      "sha256": "7e4b5a934b3e79d6d7745a15d5194499a19cff5ee2658ebbee90b72c4fae1c0e"
+    },
+    "paired/BatchSpec.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "5f25d6c8089c36c1bf42dbec030353550c213db51658912c2b3b7924247ca100"
+    },
+    "paired/BatchSpec.original.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "7e954c9531fd2b771daf46c7f20fdab0b595f0aebac623022198b9af3d121231"
+    },
+    "paired/CoupledCoinProof.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "1de256ad7862dca7e81d8918e13569c51deb9e41df0f6e4dd09b160e3676e209"
+    },
+    "paired/EconomicsProofs.original.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "2923f14dcf65e4ead8fe92ddcb5e19052fd8ed6ca038cf3b22e9790328066f79"
+    },
+    "paired/EconomicsSpec.diff": {
+      "class": "paired-settlement-fault",
+      "sha256": "6455eef45a8dd9160d614c33dfcc68089962061748cf0ecd108f92ef507ea22c"
+    },
+    "paired/EconomicsSpec.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "e30146dc605bb0aebc24018b7da44f27c9b929f1adbe5f0833ce7f3a6d311b29"
+    },
+    "paired/EconomicsSpec.original.lean": {
+      "class": "paired-settlement-fault",
+      "sha256": "4c43ef95cddd655774a66b7663c9d49fcd2bf6bb945b73596a411066c0ba6511"
+    },
+    "paired/baseline-build.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "6f943b4a188059919601f49f5328e99c3741f9f5a241379243206f79b391a4c7"
+    },
+    "paired/baseline-execution.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "588df1cd10973f41cf34aad29525304f9c4e4e5a3abe888054401303e33f2816"
+    },
+    "paired/build-identities.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "540d1f2ffac625cae5635209640b509fee01fdb16c7c67c720bfb7006b531e41"
+    },
+    "paired/coin-correspondence-build.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "ffba9b61c96829a962d0e2d67ffc01c89398d1e7d77f409c10447d970634275a"
+    },
+    "paired/economic-expired-v7-expectation.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "d4da83f6da582e2facaffebbe042d89ea1f04e9759177415dac9659548da72a1"
+    },
+    "paired/economic-expired-v7-input.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "61075612ab488f4d3d9d94a9a9cdc185b70ce1bd1dcb45340a2342046c2ed795"
+    },
+    "paired/economic-funded-v7-expectation.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "a9a78df6cf7058658906e7de0afbd4a0db688db3bd3e0a9e17bf11c300a91608"
+    },
+    "paired/economic-funded-v7-input.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "0a240cef5dd569bb78a5835f904ef37dd27255515b6e0850119ab63ea625b41d"
+    },
+    "paired/embedded-inputs/fixtures/nu8-economics/configured-regtest-nu8-direct.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "e9ebc9cb848c63e3bb6034bb482f5f0109a414ff0fd64007f05d5c168d385d81"
+    },
+    "paired/embedded-inputs/fixtures/nu8-economics/configured-regtest-nu8-expiry-activation.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "f8776b16c65fa375360f9b10f1e080839b17ac839149baec6325f02415fdb242"
+    },
+    "paired/embedded-inputs/fixtures/nu8-economics/configured-regtest-nu8-funded.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421"
+    },
+    "paired/embedded-inputs/fixtures/nu8-economics/configured-regtest-nu8-history.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7"
+    },
+    "paired/embedded-inputs/fixtures/nu8-economics/configured-regtest-nu8-small-subsidy.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "a2d46b3c4a4edfe38eb757d3a3d1d6b23e199dca3e043f9ae9441476e36a16ab"
+    },
+    "paired/embedded-inputs/profiles/configured-regtest-nu7.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e"
+    },
+    "paired/expectations.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "7f0dd9c205e97550d5915fc6e726c12cb7d6f95d51ce9c09658c780a4a3b4851"
+    },
+    "paired/mutant-build.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "3d1fa093349ae8fd00bf6b2fd72702c7827ad9bb3cd55a8422210f4ffc548c0d"
+    },
+    "paired/mutant-execution.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "dcbb06fcf6db0208e133952ef53350fa8d473eb1210714d0ec3531a6afcc141d"
+    },
+    "paired/requests.jsonl": {
+      "class": "paired-settlement-fault",
+      "sha256": "d7f4421a1e09f6846337e56c21f86df64f0ce9911854f9c71111a883423c226c"
+    },
+    "paired/summary.json": {
+      "class": "paired-settlement-fault",
+      "sha256": "65f3fd928c6156c8ba44393b2309913e86e674f84ee37a9c35785d04f2f8ba4d"
+    }
+  },
+  "sessions": {
+    "live-cold-h599": [
+      "live-cold-h600",
+      "live-cold-h601",
+      "live-cold-h602",
+      "live-cold-h603",
+      "live-cold-competitor",
+      "live-cold-primary"
+    ],
+    "live-h599": [
+      "live-h600",
+      "live-h601-wrong-claim",
+      "live-h601",
+      "live-h602-bad-binding",
+      "live-retry-h602",
+      "live-detach-h602",
+      "live-h602-invalid-note",
+      "live-h602",
+      "live-h603",
+      "live-detach",
+      "live-reapply",
+      "live-rollback",
+      "live-competing-h600",
+      "live-competing-h601",
+      "live-restore"
+    ]
+  }
+}\n

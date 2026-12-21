@@ -1,0 +1,493 @@
+{
+  "obligations": {
+    "accepted/h599.json": {
+      "class": "inherited-controller",
+      "sha256": "91f9650494404472c43563dc0c50daee2919c5f6b0b363cc121483f0f650bf2c"
+    },
+    "accepted/h600-competing.json": {
+      "class": "inherited-controller",
+      "sha256": "7a1e6fb85f091e7c97b41485c58113633d3ef9da41d790472338a0af974e5624"
+    },
+    "accepted/h600-competing.request.json": {
+      "class": "inherited-controller",
+      "sha256": "b142d8b7034a4075c0123fea0c6c910ac0ddc9dc75b1d9c31cabe25d9c3a54f4"
+    },
+    "accepted/h600.json": {
+      "class": "inherited-controller",
+      "sha256": "610e2fd8fe0f7443966be312dd72e9040e65137059373b3d0ba0e161b82156b3"
+    },
+    "accepted/h600.request.json": {
+      "class": "inherited-controller",
+      "sha256": "b47dc0b2ce5e434ff69383f0bdbc2023cd63cf1262b437b837169a76c79e789c"
+    },
+    "accepted/h601-bad-legacy-auth.json": {
+      "class": "inherited-controller",
+      "sha256": "8737a2c2c951297e2d3097b53d473ddeeb8cc7d5fa8edb01cfd948c57cd7bb27"
+    },
+    "accepted/h601-bad-legacy-auth.request.json": {
+      "class": "inherited-controller",
+      "sha256": "8aeab763b1496b0d74677cb94f50eac18ff662d9cd219f0b99c58dc9ebb2c1fb"
+    },
+    "accepted/h601-foreign-anchor.json": {
+      "class": "inherited-controller",
+      "sha256": "8a111732faa097d430d62ce0493cc3bec1561b248ea7e96dee2b3887ea0d546b"
+    },
+    "accepted/h601-foreign-anchor.request.json": {
+      "class": "inherited-controller",
+      "sha256": "d50fe7ce7cac70ba8797c18ac116da326044538cc6fd009faaf92d37b9be0d8a"
+    },
+    "accepted/h601.json": {
+      "class": "inherited-controller",
+      "sha256": "d2a60ce3c317c3fd47c96ab7baafd38eb782a270021d6d4d6ce2d9b85adefcab"
+    },
+    "accepted/h601.request.json": {
+      "class": "inherited-controller",
+      "sha256": "71908236a074ff093097f06b8acbabc515a9bc92a11ccca64b6b1f8c72e354ba"
+    },
+    "accepted/h602-reused-input.json": {
+      "class": "inherited-controller",
+      "sha256": "ea602e429d5035e77c86c43e060c5839e60befe981c12954bc26f5bc847715b7"
+    },
+    "accepted/h602-reused-input.request.json": {
+      "class": "inherited-controller",
+      "sha256": "7d020f47c93855495a56d1833676d1054505cb82f06adb3402924603923b25c4"
+    },
+    "accepted/h602-reused-nullifier.json": {
+      "class": "inherited-controller",
+      "sha256": "87accffd7c3cc00998e4c4db8c74f8a5a728523224cbaceaebf8f29481d49fb4"
+    },
+    "accepted/h602-reused-nullifier.request.json": {
+      "class": "inherited-controller",
+      "sha256": "0f66b8558f0b6fdc896cae5b7e529024fa863a70f0aa69a2170821be45da4891"
+    },
+    "accepted/h602-wrong-deposit.json": {
+      "class": "inherited-controller",
+      "sha256": "bd63a37b3b8709b8664a8ff7b2d7a8fcdfd03baae5f86740b1f24af1cfa8fefd"
+    },
+    "accepted/h602-wrong-deposit.request.json": {
+      "class": "inherited-controller",
+      "sha256": "2739e18d417d775db08659756efdfe53a23e5498fa574024835ed40c2d45ca24"
+    },
+    "accepted/h602-wrong-subsidy.json": {
+      "class": "inherited-controller",
+      "sha256": "a5a8d444d2902ab8600e53381cb38429bd5d89826ed08decca136337c0857a09"
+    },
+    "accepted/h602-wrong-subsidy.request.json": {
+      "class": "inherited-controller",
+      "sha256": "5f0182320b59bea2dd9ec100a5798e42c0c4c1eea62d009d8e296fe35b0a6468"
+    },
+    "accepted/h602.json": {
+      "class": "inherited-controller",
+      "sha256": "b9272b9b257286a9e44154aa6809e74e2b5b5a55407e765d92581ce80fe405cc"
+    },
+    "accepted/h602.request.json": {
+      "class": "inherited-controller",
+      "sha256": "1e50e6367628d179edaa0431339d617e6040666d8433fbdb9e62a95b8cb5cf37"
+    },
+    "accepted/healthy601.json": {
+      "class": "inherited-controller",
+      "sha256": "60ce24f12ae0657f5e2eb52e8eee5911a9d5b425030b0a88b0969b85dea9b9a5"
+    },
+    "accepted/healthy601.request.json": {
+      "class": "inherited-controller",
+      "sha256": "c4d104085232383bd38fe020db37497a6f3bf4f8d77039310166de99bad8ac9c"
+    },
+    "accepted/healthy602.json": {
+      "class": "inherited-controller",
+      "sha256": "686988ef5eebf7f297919fcbb4b4e168ca257330a411c0a5435db836444fb93a"
+    },
+    "accepted/healthy602.request.json": {
+      "class": "inherited-controller",
+      "sha256": "fc18ff1b2067501114118730509983a0b189c39184bb847ed696aa427f3a4e93"
+    },
+    "accepted/identity.json": {
+      "class": "inherited-controller",
+      "sha256": "4cd51e00471e33553548347514f9c9d240a128962aa9a26bcef3a2ee74b90a3e"
+    },
+    "accepted/origin.json": {
+      "class": "inherited-controller",
+      "sha256": "fb24d0461ce4c06bb17247fc0349ed3f636c2413b98ae03dc1552a4f470c507a"
+    },
+    "accepted/origin.request.json": {
+      "class": "inherited-controller",
+      "sha256": "5114f292c4e5ff24908561a74749efc24b4d021b24ab9eb0cbf91f48209c07d2"
+    },
+    "checks.json": {
+      "class": "joined-economic",
+      "sha256": "7492906338921bb9f62caa31ad0c5e8fa2114f8f7d8c8d4494e6bac3246def96"
+    },
+    "exact-recovery.json": {
+      "class": "joined-economic",
+      "sha256": "c63bf472495eef6f91385d956d3e7281858e63716a74bae11146cc79d36455cb"
+    },
+    "external.json": {
+      "class": "joined-economic",
+      "sha256": "cb65ea2873da31a05bf7d7d16eb601a30436f9be1c5cc6c0658a9096eb541347"
+    },
+    "funded/changed-revision.json": {
+      "class": "supplied-funded",
+      "sha256": "4298c8bb7c2a8411cc34aa924a25ec35747407c754ebeab92ef283ed430aed33"
+    },
+    "funded/changed-revision.request.json": {
+      "class": "supplied-funded",
+      "sha256": "b9c0a36775b1d453d45e1ed4372d18981495863e77f475cdb9c981d7688fae4b"
+    },
+    "funded/funded-h599.json": {
+      "class": "supplied-funded",
+      "sha256": "e8656aeb5650625ebfece7d3a193043dd80f1b3bd97e2306d599baf81a8fc58a"
+    },
+    "funded/funded-h600.json": {
+      "class": "supplied-funded",
+      "sha256": "60e1f74a742718ac524a49cbd655f713fa925ff15018f38b8a1a48b703d657c0"
+    },
+    "funded/funded-h600.request.json": {
+      "class": "supplied-funded",
+      "sha256": "8755d3d769969945f396fa1121d53bea842989e5c9933d90d9a61a38ecbcdbcb"
+    },
+    "funded/funded-rollback.json": {
+      "class": "supplied-funded",
+      "sha256": "7de617317fed411b23b8292ba74c08f32f22b4706924230ed90582afc48b20c0"
+    },
+    "funded/funded-rollback.request.json": {
+      "class": "supplied-funded",
+      "sha256": "d575c1c1dad46625c5f69b1a565be1103abbba3a4160a69708fcf5a4a419e114"
+    },
+    "funded/identity.json": {
+      "class": "supplied-funded",
+      "sha256": "3bc9920ced68b611d3164d50c78c2eeae1abbcc247f3bdf6d9f7e1bfbcaea4f1"
+    },
+    "history-audit.lean": {
+      "class": "history-proof-source",
+      "sha256": "b22f23a79362eeeeac0358aed4fcd8ebb4cd569370fd0a44014f6feb6a9467df"
+    },
+    "history-audit.log": {
+      "class": "history-proof-source",
+      "sha256": "19842d26880df8ba6850f58c1322db3547b2262471ba183108b65b22c7bd5917"
+    },
+    "integration-source.json": {
+      "class": "controller-source-overlay",
+      "sha256": "6475e0bfebe2f0f5d25b664396597454edbc81b3f1ccab35283007bb0ead1645"
+    },
+    "integration-source/Zcash/Chain/Retained.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "082588b06b8b19d9f1fefd37e7a096d40f61490f02d31fc6b1b0f5cf305d9108"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Ancestry.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "28233222e843fd56f9c144f7bbd31823a8fc4b17786870a0a06fe3a5436dfe44"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Assembly.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "2e14b11630849abc5a700eea83bd7dca875b85467f6dd86b50c36a9b671587a2"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/AssemblyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "189e5aa5377f8074005c4264d06319b1ad9a7171ddb5adb481092337d363dbac"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Contract.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "1215bb6dd12d301dd413d0e7e3124506fbe9331873588199caca7b0f816189c9"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Digest.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9e869602ea44ea5df1774825b8579ab0b5eb26fb6a0b1c50d568f9240678319b"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Domain.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "f15f4594209ab9ba0656b68d334549731e12d21cad1aca2456d4720ed47a30d5"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/DomainProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d828a4e6323b572626522b909320438a1cc231bcdf7a0f3518efd0fb58aee288"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Effects.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "de6a5f5f23a3eb45e4d1552991178dae9dfeaba0778714c5e27b35d2034900e4"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/EffectsProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "522ac1930e41b09354a9e520e8c732c32c86f58ed3620deca42eaeafba9c2897"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Header.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "272e98bd1dddcb26aef9f4f25c8487568d4fc54d15f5f572823f446fb9a00da8"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/HeaderProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "449addf9cc66995fd130f51a7c17cdd1531599827442953925548c9b7e817e5f"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/History.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9a86a4b108eed6b25ba00cff1d6fdfee5fc03f541daa70a222c728963320fb4b"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/HistoryProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "c17238a1c3e7d688b540de06c2bb3cb9746b9d91461a94db8ded11b4005f6a81"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShielded.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d716582ac29d5e2dc8a802d1f772b72723c02e9c5674efd4ae912a5cd1584a62"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShieldedAction.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "039ffd9c1fe6539d9d99dd0a8ddf8bc3bcfc3e1561970c3c596f202edb92bc69"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShieldedFinish.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "bf6f1e9aec211e3ae74eca04e64e76e3e7af840e5a1bdb3158c723debd433f03"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShieldedMessageProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "fa9e8b7ac1156d63f699fe6967acda9bb8c7cf1811842eaedb268dd38bdd4252"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShieldedSapling.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "0857611f01253172cf7f9b7c9a3856a1148a887b161323b035a090a797050941"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/MixedShieldedSource.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "94d10be01f6cf91b63fd29b2c66e3b5b8a22b17a81e18aded7029e319b4d36b2"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/OldScript.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "ed6bb689c26944e445090727f0cdc421c6414023e9fea70b11b5f1df21b3b144"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/OldScriptProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "d1a2c87abbb0971010961e9e298f93502c9e2faa0dab37ecbba320568e01d440"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Proofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "a12f3c715410a8a320e0f85c8bc7f7216ad7d7ae7edf3bc59c201d455a815b40"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Ready.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "34c1db604bc9e86ba998450f064894f3a6f63a739682665d682d2d7713b6eaf2"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/ReadyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "49c2509a15ada14789ccb44ddffd2a4f85fb892a49e6c2eff0f458a05cbaa46d"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Retained.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "b9984ab0bc20957cb9b2cb943f8d2a0609ef11d4722dfa173c20f017a7340405"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/RetainedCore.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "b74d4c8fcbc938e1accb193d10341f283f5b0429765edb5a6b4e7690b564a773"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/RetainedProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "5d02de260c13a7addb78d8af9bec769241edac2778e11c0e293939dd38670da0"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Source.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "c3d285adf97de9bb9cc6ceefde83cf4e7ce78d3b87baf45f0f33661171bbc035"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Spec.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "26c95ec35ae5243d6a9a98b3692a72f0031e5024097c5086ab3933165295c9a7"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/State.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "5db73b194e1a4b32f702bb26bde0ca2ba837387fcf41319f2b51ffc279946f8b"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/StateProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "aba1c80ce07f157b226357174cc1d51441faac398f5a43ac99283df869718a72"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/Transparent.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e9ad31f90abe4d76b9d401d62146be9b6b2e8c8bf06ca8597a87838070cde73d"
+    },
+    "integration-source/Zcash/Experimental/NU8/Acceptance/TransparentProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "4821d09896cbd43475154f79f522b6df76653d68eae75f0a0ef2b5b3b43fc8d3"
+    },
+    "integration-source/Zcash/Experimental/NU8/Coins/Legacy.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "4dded51e48fb17b5f187619f88067acc8142a73b947aff2fd18174c46efb9b2a"
+    },
+    "integration-source/Zcash/Experimental/NU8/Coins/LegacyProofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "8bb69adad7d04b421b3f8d16a3807e442869240b382c74dcb4d09260e411a2fb"
+    },
+    "integration-source/Zcash/Primitives/Sha256/Batch/Exec.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "9b4c5c5c8d672e1b58d931250add5cfb5ccefd6ff9eaa8dfbc8b9cd020db5bce"
+    },
+    "integration-source/Zcash/Primitives/Sha256/Batch/Proofs.lean": {
+      "class": "controller-source-overlay",
+      "sha256": "e7d02070f607cc68cb0b08f63e9e92d8684f21afbf578fb08ae9526f89c6b67c"
+    },
+    "joined-changed-reserve.json": {
+      "class": "joined-economic",
+      "sha256": "2c159b0e699a4ec684ed5ec7eecf6eb7958468558a6e93150c59358b9480ad0a"
+    },
+    "joined-changed-resolution.json": {
+      "class": "joined-economic",
+      "sha256": "6af3948c6778a853169394a541acaad7eefbb8c07bd33e5510aef4049a74ce52"
+    },
+    "joined-changed-revision.json": {
+      "class": "joined-economic",
+      "sha256": "faf3ea6024848d17dd59ba9b36d1c16378fa2ea9a405d827051af4daa04d756a"
+    },
+    "joined-changed-schedule.json": {
+      "class": "joined-economic",
+      "sha256": "d8585414d8d7e5fb7887fe4e89c3a4373dcd24f244fe0448303c37564cf94f2e"
+    },
+    "joined-funded-h600.json": {
+      "class": "supplied-funded",
+      "sha256": "4eda24773dd128a737d5092487a01d46da83a6e03821674529cd8103af52ba0b"
+    },
+    "joined-h600-competing.json": {
+      "class": "joined-economic",
+      "sha256": "12355d5600894dbbac23b60d814f6020d4c58c3b5c663292135771db9405c71d"
+    },
+    "joined-h600.json": {
+      "class": "joined-economic",
+      "sha256": "0a4687d650751ecb624eeabf0b8adea067de183370c71e569705dde9551fe3c5"
+    },
+    "joined-h601.json": {
+      "class": "joined-economic",
+      "sha256": "944ff65d5045d1a2386a88c4d0ff17b35a4fa2610243405a096aea656dbc476e"
+    },
+    "joined-h602.json": {
+      "class": "joined-economic",
+      "sha256": "795a58daae90f80a0f5026cb35ddf121902640ab49066198f7a0d690b8d6920c"
+    },
+    "witnessed/cold-h599.json": {
+      "class": "reconciled-controller",
+      "sha256": "f830b2e76fb471f1114888a4c92fe6d28234b7e12b73612c3b9484ad3be6cb2c"
+    },
+    "witnessed/cold-h600.json": {
+      "class": "reconciled-controller",
+      "sha256": "4346e9caeca297850a4bae32f143ab9d5db569ecf1accf61e8e0cafa7525adc5"
+    },
+    "witnessed/cold-h600.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "510adb7612f2ce7166c7003e418b12b917a5c2deb16b5efa45c8c935dc931358"
+    },
+    "witnessed/cold-h601.json": {
+      "class": "reconciled-controller",
+      "sha256": "f72eb0f8f84613402c9c6ec6236519ce4d9f9c5b91a452a772aa859c9ef24111"
+    },
+    "witnessed/cold-h601.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "59ac17c7f3505298d067984a47c35c9ecdcd5e88f2e4a9069c805af0aad27952"
+    },
+    "witnessed/cold-h602.json": {
+      "class": "reconciled-controller",
+      "sha256": "bc6f8522e31ae8d64cfa0cd00db53ce56c537f76d001d1cd2bcb0e278e74beb4"
+    },
+    "witnessed/cold-h602.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "8cb3de40f6d181b689943dee2bcc50d5b6d4dcd0fe9cf917d65567212659bb4b"
+    },
+    "witnessed/cold-h603.json": {
+      "class": "reconciled-controller",
+      "sha256": "e3a843bbdd99b2f71451ca1e0034e811d5555a64774dbe3d486da1d1c451d3f7"
+    },
+    "witnessed/cold-h603.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "a26c977247dbc902f45b7ed67726f384b4180b9f109bce8b27c2ffe5968bba4c"
+    },
+    "witnessed/dependencies.json": {
+      "class": "reconciled-controller",
+      "sha256": "e1a59bfd4d8a3fe65053f917a4820bad05ca6da7863ed88eba30d08b5d8cf907"
+    },
+    "witnessed/detach-one.json": {
+      "class": "reconciled-controller",
+      "sha256": "11fa2f612502ca28d7894b9693d9c349c8939a294bfc1b83a6a947257815d468"
+    },
+    "witnessed/detach-one.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "caf4498809e878001acb4190a2d47417a355317cd47e051d238972db9ff0a0da"
+    },
+    "witnessed/detach-spends.json": {
+      "class": "reconciled-controller",
+      "sha256": "3548ec63146b20b5306d95feea76b3969ebfe2e7061ca1b327a3c34694aaf6d8"
+    },
+    "witnessed/detach-spends.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "75bed71c3613f0a467c4dc39ccd2c919f5dfe5204ac3e0269d6854d354dc5884"
+    },
+    "witnessed/h599.json": {
+      "class": "reconciled-controller",
+      "sha256": "e1658bdfabe49812fd181f1e77652ffe84f25c63febf2f65380b6422afc9f9d9"
+    },
+    "witnessed/h600.json": {
+      "class": "reconciled-controller",
+      "sha256": "d4745749f90d11f511f2bf20514ab60bbf4045be86d635800925ce31922238f2"
+    },
+    "witnessed/h600.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "d2c5c8b844b34fa2fee9793d169604f67a98f2a0c77d54c12327ab2a9a241f22"
+    },
+    "witnessed/h601.json": {
+      "class": "reconciled-controller",
+      "sha256": "855eeed09ea25fd7f36504f027d4056dff1feabeb3ad62bbcc15ff7bb93161ec"
+    },
+    "witnessed/h601.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "afa1027c80f84065bd14634dfcb98bbf8ebdbb6148ace11e8f8686fb7487e4a6"
+    },
+    "witnessed/h602.json": {
+      "class": "reconciled-controller",
+      "sha256": "856a5d852a03e68d28f885a0d2c30338dcfd788101c285d391edcce6d40ad4a1"
+    },
+    "witnessed/h602.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "e255578fb27f2353f801dbbacc35be1ac7a5486497d393db03bd74b595dd9ab7"
+    },
+    "witnessed/h603.json": {
+      "class": "reconciled-controller",
+      "sha256": "ce5973db305ba4d6909d193a7a8548f5550f5ddb76965ad149768007e970f345"
+    },
+    "witnessed/h603.request.json": {
+      "class": "reconciled-controller",
+      "sha256": "9dcb79d5f2af243bfb82b36ad5024833aee0f4b89d2f7612ce5840867367d145"
+    },
+    "witnessed/identity.json": {
+      "class": "reconciled-controller",
+      "sha256": "80ffb8033c2823b0cdf8f96ae668f88887e702a2ca4a28b267c23289ccc2d18d"
+    },
+    "witnessed/recheck.py": {
+      "class": "reconciled-controller",
+      "sha256": "3b6159bf834f7fe40846256008570d49380a856e3cfd1928d217adef92075ddf"
+    },
+    "witnessed/result.json": {
+      "class": "reconciled-controller",
+      "sha256": "ae54d8d38e758ff59a197a5245e4fab70fc86f8d9be4c330b00b6d6ccd51b8bb"
+    },
+    "witnessed/source/lean/Tests/NU8AcceptanceControls.lean": {
+      "class": "reconciled-controller",
+      "sha256": "25c1ac23f999cfddc0ffbae77a5d1f1e8b75c52baf56121dd75e6a33e5824654"
+    },
+    "witnessed/source/lean/Zcash/Runtime/NU8Acceptance.lean": {
+      "class": "reconciled-controller",
+      "sha256": "504ece8112001f2e0bd3c0c81c528d92ecfb35b1772c479e903f5b8aa2536659"
+    },
+    "witnessed/source/lean/Zcash/Runtime/NU8AcceptanceProbe.lean": {
+      "class": "reconciled-controller",
+      "sha256": "10dda87ff370ed82b1d7f38e7cf7bd5380aebbc4bf53ec58888f34c673c2a426"
+    },
+    "witnessed/source/lean/lakefile.toml": {
+      "class": "reconciled-controller",
+      "sha256": "7c99acc34f06977691545231212c9b09d82533299c5d7124b2f5f95ffca7feb2"
+    },
+    "witnessed/source/tools/nu8_acceptance_campaign.py": {
+      "class": "reconciled-controller",
+      "sha256": "7b1f43018a506bafcf22835e5b2ab95e819266c68ae318cc9eb6827c55edf54a"
+    },
+    "witnessed/source/tools/nu8_acceptance_projection.py": {
+      "class": "reconciled-controller",
+      "sha256": "af38f3d5f054e4876549ef082aec86ab3611270ec7bdabeb03c9d975ddd7080f"
+    },
+    "witnessed/source/tools/nu8_header_provider.py": {
+      "class": "reconciled-controller",
+      "sha256": "bc2a87ef7ed93bb6cf37dd9c88e486db69b372ce559ba843049b9c3c40056685"
+    }
+  },
+  "reviewedSource": "df53e149ebd425b2d5880a0d6941f11da786378d"
+}

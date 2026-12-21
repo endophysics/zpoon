@@ -2437,9 +2437,12 @@ authorization or a state publication.
 The target is `decisions/modern-conformance.json`. The historical parser
 revision remains a separate cut identifier. The configured comparison
 overrides only NU8 at height 600; the original streams have expired there.
-Two complete research profiles in `fixtures/nu8-economics/` separately
-exercise H3 redirection and a still-direct earlier stream. These are supplied
-parent cuts, not evidence of reachable prefixes or public deployments.
+The identified research profiles in `fixtures/nu8-economics/` distinguish
+H3 redirection, a still-direct earlier stream, activation at the exclusive
+end and a small-subsidy schedule. These are supplied cuts. `history` is
+different: the funded profile is selected before genesis. Its last seven
+appended direct recipients repeat P2PKH recipient 32, not the supplied
+funded cut's P2SH recipient. None is a public deployment.
 A committee removal counts only as an actual ZIP 233 transaction. No new
 seed, automatic debit, fallback address or FDLDF withdrawal is enabled.
 
@@ -2453,22 +2456,72 @@ than the two locally replayed BLAKE2b-256 calls remain explicit. Native
 invalid-note rejection also relies on the selected SDK's failure behavior.
 Policy, signature, proof, ancestry and installation checks remain separate.
 
-From the repository root, with the pinned toolchains and vendor checkout:
+#### Economic closure matrix
+
+| Evidence | Claim and boundary |
+|---|---|
+| Proved | [Arithmetic decision](nu8-source-inventory.md#modern-monetary-stages-configured-nu8-only). `Fees.blockDeltas_iff` and `poolLoop_iff` establish signed changes from zero and one checked installation. `Coins.economicSettle_iff`, `Economics.assessment_iff` and `settlement_iff` connect source rows to settlement. `Source.coordinates` includes `EconomicPoolSteps` and both issued ranges. `Source.accounting` derives the signed recurrence. `axioms.log` records full types, axioms and private/runtime dependencies, including preparation, supported completeness, `checked`, `checked_staged` and the history laws. |
+| Standalone execution | Reproduced 113 reviewed outcomes before repair. The new 129 comparisons use original buffers, pure and staged execution and real recovery where applicable. The M+2 discriminator uses the same block with an untouched backing coin; M−1 and reserve 19,985 are installed **economic results**, not proof of ancestry. The signed ±M cancellation cases exercise monetary staging without assuming note backing or authorization. |
+| Component and schedule | Repeated and distinct obligations compete for actual ordinal-zero outputs in `Tests.NU8EconomicsPayouts`. The active research group has only one direct stream (ID 2; ID 3 is deferred), so multiplicity is not a full-block claim. Activation at 636 has no extension; heights 636 and 637 preserve an existing 7. At 8000, scheduled subsidy is zero and reissuance supplies 8 or 12: payments round to (0,0) or (1,0) for V5/V6/V7. An explicit wire zero is rejected. |
+| Retained and replayed | `joined/` preserves the old controller observations, including the distinct supplied funded parent, reconciled H603/cold/detach run, historical audit and 38-file overlay on the reviewed source. The original controller did not run on the repaired tree. The new probe rechecks all ten old economic requests and compares entire replies. Reuse requires the exact original identities, not merely a match in totals. |
+| Fresh production controller | `live/` contains two funded sessions, all switch inputs, outputs and PQ traces. H601: V5 coinbase, gross fee 7, payout 83,333,352. H602: separately signed V6 coinbase, gross fee 13, removal 2, transparent 83,333,350 and Ironwood [0,5]. Both add 12,500,002 deferred and 8,333,334 FDLDF. The one-unit V5 deficit fails preparation; the binding fault fails authorization; the independently signed invalid note fails recovery. Check nonpublication, retries, cold replay, detach, competition and restoration. Standalone adapted V6 ciphertext is **not** this authorization witness. |
+| Combined proof | `live/integration/KernelAudit.lean` and its log trace the production caller through staged checking, authorization and `child`. `child_writes` proves `Writes.ledger`; `Execution.sound`, `validateM_sound`, `Source.conservation`, `Chain.money` and `accept_history` connect installation to history under their stated premises. The exact combined source is `source/current` overridden by `evidence/live/overlay`, restricted to the source map in `live/identity.json`, not a claim about a clean controller commit. |
+| Adversarial | The original five mutants remain three targeted proof kills and two executable kills. In `paired/`, changed Fees and Coins predicates agree with the wrong executable. `settleBy_iff`, `settle_iff` and the unchanged extracted `settlementRows_iff`, `economicSettle_iff` compile; no downstream transfer proof is claimed. Both routes lose 8,333,334 issued units on the frozen funded block and preserve the expired control. |
+| Conditional | No kernel, native or cryptographic rerun by the detached reader. It checks retained bytes, source identities and associations. Build provenance, primitive truth, historical representation and external dependencies remain conditions. No public ancestry, fork selection, supply-seed gate or general source-to-executable proof. |
+
+From a trusted checkout, detached verification needs Python's standard
+library and Git (for checking the source delta in a temporary directory).
+Use the sidecar and the four reader modules `nu8_economics_{review,reconsume,repair,live_check}.py`
+plus both `nu8_economics_{joined,live}_inventory.json` files from that checkout.
+No archive-supplied program should be run.
 
 ```sh
-# NU8_ZIPS is a zcash/zips checkout at the decisions/modern-conformance.json pin.
-export NU8_ZIPS=/path/to/pinned/zips
-python3 tools/nu8_economics_qualification.py
-# With the separate acceptance controller's original observations:
-python3 tools/nu8_economics_joined.py /path/to/Accepted /path/to/Funded
-python3 tools/nu8_economics_review.py --pack ../nu8-economics.tar.xz
-python3 tools/nu8_economics_review.py --verify ../nu8-economics.tar.xz
-python3 tools/nu8_economics_review.py --challenge ../nu8-economics.tar.xz
+python3 -B -S tools/nu8_economics_review.py --verify "$ARCHIVE"
+python3 -B -S tools/nu8_economics_review.py --challenge "$ARCHIVE"
+python3 -B -S tools/nu8_economics_reconsume.py --reviewed-controls "$ORIGINAL"
 ```
 
-The fixture factory uses public, nonproduction test keys. Verification
-of a portable archive checks retained observations, not a new execution.
-The original architecture-specific executables are identified but excluded.
+For a new local run use the pinned toolchains, registry inputs and vendor
+checkout. `NU8_ZIPS` and `NU8_ZEBRA` name the two Git checkouts at
+`decisions/modern-conformance.json`. The fixture factory uses only public
+test inputs. `ORIGINAL` is the reviewed `df53e149` capsule; `BASELINE`
+contains its pre-change `baseline.json` and reproduced `observations/`.
+Preserve those observations and the two frozen funded/expired V7 cases
+under `artifacts/nu8-economics/cases/` before running the paired challenge.
+The new output directory is `artifacts/nu8-economics-repair`.
+
+```sh
+python3 -B tools/nu8_economics_qualification.py
+python3 -B tools/nu8_economics_import.py "$ORIGINAL" "$BASELINE"
+python3 -B tools/nu8_economics_reconsume.py --reviewed-controls "$ORIGINAL" > "$OUT/reviewed-challenges.json"
+PYTHONPATH=tools python3 -B -c 'from pathlib import Path; import nu8_economics_coupled as m; m.run(Path.cwd(), Path("artifacts/nu8-economics-repair/paired"))'
+```
+
+For the combined run, use the audited external controller checkout, its
+funded mining records (`FundedPrefix` and `FundedPrefixSuccessors`) and
+the campaign's `LivePrefix`, `LiveFixtures`, `MixedFixtures` and
+`ShieldedFixtures`. Original suffix bytes also occur in the switch requests.
+Build `Zcash.Experimental.NU8.Acceptance`, `Zcash.Runtime.NU8AcceptanceProbe`
+and `nu8_acceptance` there. Run the retained audit from that checkout's
+`lean/` with `lake env lean "$OUT/live/integration/KernelAudit.lean"`.
+Record fresh source/companion identities with the controller audit's
+`inventory(FULL_MODULES)`. Do not reuse hashes for rebuilt artifacts.
+
+```sh
+python3 -B tools/nu8_v6_coinbase.py --height 602 --payout 83333355 --factory "$FACTORY" --output "$RUN"
+cp "$RUN/receipts.json" "$OUT/live/factory-rerun.json"
+python3 -B tools/nu8_economics_live.py run --controller "$CONTROLLER" --qualified "$QUALIFIED" --prefix "$MINED" \\
+  --worker "$WORKER" --sha "$SHA" --blake "$BLAKE" --native "$HISTORICAL" --pq "$BONSAI" --shielded "$PRODUCTION"
+python3 -B tools/nu8_economics_live.py compare
+```
+
+`freeze` checks the fresh joins and writes a **new** live inventory only
+when no inventory exists. Sessions, companion hashes and program identities
+belong to one run. Compare new results independently; never replace the
+trusted inventories to make a review pass. After reviewing and committing
+the selected sources and inventories use `nu8_economics_qualification.py
+--seal`, then `nu8_economics_review.py --pack "$ARCHIVE"`. Executables,
+compiled companions and large mining campaigns are excluded.
 
 ### Experimental V7 fees and voluntary removals
 
