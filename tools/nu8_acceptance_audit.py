@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Kernel dependency audit for the opt-in NU8 acceptance route.
+
+This does not build a catalog or prove that a dependency is semantically
+necessary. Run after building the requested modules; --core deliberately does
+not claim to audit the not-yet-joined full route.
+"""
+import argparse
+from hashlib import sha256
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+
+from lean_artifacts import module_files
+from mutation_module_closure import Closure
+
+ROOT = Path(__file__).resolve().parents[1]
+PREFIX = 'Zcash.Experimental.NU8.Acceptance.'
+CORE_MODULES = [PREFIX + x for x in ('ReadyProofs', 'Retained', 'State', 'Assembly')]
+FULL_MODULES = ['Zcash.Experimental.NU8.Acceptance',
+                'Zcash.Runtime.NU8Acceptance', 'Zcash.Runtime.NU8AcceptanceProbe']
+CORE_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_steps', 'validateM_steps',
+                                    'Retained.switchM', 'embed_exact', 'exact_inventory')]
+FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'validateM_sound',
+                                    'Retained.switchM', 'embed_exact', 'exact_inventory', 'accept_history',
+                                    'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
+                                    'Source.conservation', 'switch_active', 'failure_retains',
+                                    'validate_recorded', 'validateM_recorded', 'tree_progress')]
+# Direct and transitive paths are distinguished. These are executable stages,
+# not mere occurrences in the type of the corresponding declaration.
+CORE_PATHS = {
+    PREFIX + 'validate': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
+    PREFIX + 'validateM': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
+    PREFIX + 'authorize': [PREFIX + 'Transparent.check', PREFIX + 'MixedShielded.finish',
+                           'Zcash.Experimental.NU8.Economics.finish'],
+    PREFIX + 'Retained.switchM': [PREFIX + 'RetainedCore.switchM'],
+}
+
+
+def lean_name(name):
+    return '`' + name
+
+
+def source_controls():
+    """Weaken one actual field at a time; keep all other arguments and fields."""
+    text = (ROOT / 'lean/Zcash/Experimental/NU8/Acceptance/Source.lean').read_text()
+    original = text[text.index('structure Transition '):text.index('\ndef Source (')]
+    mutants = ['namespace Zcash.Experimental.NU8.Acceptance', 'open Zcash.Primitives ShieldedState']
+    pairs = []
+    for field, dep in [('header', 'Header.Source'), ('transparent', 'Transparent.Source'),
+                       ('shielded', 'Coverage'), ('economic', 'Economics.Source'),
+                       ('inventory', 'Live'), ('writes', 'Writes'), ('history', 'HistorySource')]:
+        name = 'Missing_' + field
+        weak, changed = re.subn(r'^  ' + field + r' : [^\n]+(?:\n    [^\n]*)*', '  ' + field + ' : True',
+                                original, flags=re.MULTILINE)
+        if changed != 1:
+            raise ValueError('unable to isolate source field: ' + field)
+        mutants.append(weak.replace('structure Transition ', 'structure ' + name + ' ', 1))
+        obligation = PREFIX + dep if dep != 'Economics.Source' else 'Zcash.Experimental.NU8.Economics.Source'
+        pairs.append('(``' + PREFIX + name + '.mk, `' + obligation + ')')
+    mutants.append('end Zcash.Experimental.NU8.Acceptance')
+    return '\n'.join(mutants), ',\n      '.join(pairs)
+
+
+def audit_source(modules, roots, full):
+    closure = Closure(ROOT, modules, None)
+    mutants, pairs = source_controls() if full else ('', '')
+    imports = ''.join('import all ' + m + '\n' for m in closure.order)
+    audit_roots = ', '.join(map(lean_name, roots))
+    checks = ''.join('  requireBody env ' + lean_name(root) + ' [' +
+                     ', '.join(map(lean_name, deps)) + ']\n'
+                     for root, deps in CORE_PATHS.items())
+    checks += ''.join('  requireDirect env ' + lean_name(PREFIX + root) + ' [' +
+                      ', '.join(map(lean_name, [PREFIX + x for x in
+                          ('beginChecks', 'authorize', 'historyFor')])) + ']\n'
+                      for root in ('validate', 'validateM'))
+    if full:
+        checks += ('  requireBody env `main [`Zcash.Runtime.NU8Acceptance.run, '
+                   + lean_name(PREFIX + 'validateM') + ', '
+                   + lean_name(PREFIX + 'Retained.switchM') + ']\n'
+                   '  requireType env `' + PREFIX + 'Transition.mk ['
+                   + ', '.join(map(lean_name, [PREFIX + x for x in
+                       ('Original', 'Header.Source', 'Transparent.Source', 'Coverage',
+                        'Live', 'Writes', 'HistorySource')] +
+                       ['Zcash.Experimental.NU8.Economics.Source'])) + ']\n'
+                   '  requireType env `' + PREFIX + 'Coverage.mk ['
+                   + ', '.join(map(lean_name, [PREFIX + 'MixedShielded.' + x for x in
+                       ('Covered', 'Verified', 'NativeFoldMeaning', 'NativeEncodingMeaning')] +
+                       ['Zcash.Experimental.NU8.Authorization.Shielded.Inventory'])) + ']\n'
+                   '  requireType env `' + PREFIX + 'validate_sound [`' + PREFIX + 'Source]\n'
+                   '  requireType env `' + PREFIX + 'validateM_sound [`' + PREFIX + 'Source]\n'
+                   '  requireDirect env `' + PREFIX + 'validate_sound [`' + PREFIX + 'validate_steps, `'
+                   + PREFIX + 'Execution.sound]\n'
+                   '  requireDirect env `' + PREFIX + 'validateM_sound [`' + PREFIX + 'validateM_steps, `'
+                   + PREFIX + 'Execution.sound]\n'
+                   '  requireBody env `' + PREFIX + 'Source [`' + PREFIX + 'Transition]\n'
+                   '  controls env\n')
+    return '''module
+import Lean
+import Lean.Util.CollectAxioms
+''' + imports + mutants + '''
+namespace AcceptanceAudit
+open Lean Elab Command
+private meta def visible (n : Name) : Name := (privateToUserName? n).getD n
+private meta def bodyClosure (env : Environment) (root : Name) : NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo := #[root]
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if let some info := env.find? n then
+      let value := match info with
+        | .defnInfo d => some d.value
+        | .opaqueInfo d => some d.value
+        | _ => none
+      if let some value := value then
+        for dep in value.getUsedConstants do
+          if (`Zcash).isPrefixOf (visible dep) then todo := todo.push dep
+  return seen
+private meta def requireBody (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
+  unless (env.find? root).isSome do throwError "missing root {root}"
+  let deps := (bodyClosure env root).toList.map visible
+  for n in required do
+    unless deps.contains n do throwError "{root} omits body dependency {n}"
+    IO.println s!"PATH {root} -> {n}"
+private meta def requireDirect (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
+  let some info := env.find? root | throwError "missing declaration {root}"
+  let some value := info.value? (allowOpaque := true) | throwError "missing body {root}"
+  let deps := value.getUsedConstants.toList.map visible
+  for n in required do
+    unless deps.contains n do throwError "{root} omits direct body dependency {n}"
+    IO.println s!"DIRECT {root} -> {n}"
+private meta def requireType (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
+  let some info := env.find? root | throwError "missing declaration {root}"
+  let deps := info.type.getUsedConstants
+  for n in required do
+    unless deps.contains n do throwError "{root} omits type obligation {n}"
+    IO.println s!"TYPE {root} -> {n}"
+private meta def safeBodies (env : Environment) (root : Name) : CommandElabM Unit := do
+  for n in bodyClosure env root do
+    let some info := env.find? n | throwError "missing body dependency {n}"
+    if info.isUnsafe || (Compiler.getImplementedBy? env n).isSome || (getExternAttrData? env n).isSome then
+      throwError "runtime substitution or unsafe body: {n}"
+    if let some value := info.value? (allowOpaque := true) then
+      if value.hasSorry then throwError "admitted body: {n}"
+  IO.println s!"BODIES {root} no unsafe/extern/implemented_by/sorry in project closure"
+''' + ('''-- Mutants are deliberately local controls, never acceptance implementations.
+def substitutedCaller (q : Zcash.Experimental.NU8.Acceptance.Scope)
+    (ticket : Zcash.Experimental.NU8.Acceptance.Ready q) :
+    Except Zcash.Experimental.NU8.Acceptance.Failure
+      (Zcash.Experimental.NU8.Acceptance.Ready q) := .ok ticket
+private meta def controls (env : Environment) : CommandElabM Unit := do
+  let some good := env.find? `Zcash.Experimental.NU8.Acceptance.Transition.mk
+    | throwError "missing source constructor"
+  for (decl,obligation) in [''' + pairs + '''] do
+    let some bad := env.find? decl | throwError "missing predicate control {decl}"
+    unless good.type.getUsedConstants.contains obligation do
+      throwError "source control baseline omits {obligation}"
+    if bad.type.getUsedConstants.contains obligation then
+      throwError "omission control unexpectedly includes {obligation}"
+    IO.println s!"CONTROL predicate missing {obligation} rejected by source obligation check"
+  let expected := `Zcash.Experimental.NU8.Acceptance.validateM
+  let baseline := (bodyClosure env `main).toList.map visible
+  let mutant := (bodyClosure env ``AcceptanceAudit.substitutedCaller).toList.map visible
+  unless baseline.contains expected do
+    throwError "caller control baseline omits staged validation"
+  if mutant.contains expected then
+    throwError "substituted caller control survived"
+  IO.println "CONTROL substituted accepted caller rejected by staged-validation dependency check"
+''' if full else '') + '''
+run_cmd do
+  let env ← getEnv
+  for root in [''' + audit_roots + '''] do
+    unless (env.find? root).isSome do throwError "missing declaration {root}"
+    for ax in ← collectAxioms root do
+      unless [``Classical.choice, ``propext, ``Quot.sound].contains ax do
+        throwError "{root} has unexpected axiom {ax}"
+    IO.println s!"AXIOMS {root} standard allowlist only"
+''' + checks + '''  for root in [''' + ', '.join(map(lean_name, [PREFIX + 'validate', PREFIX + 'validateM', PREFIX + 'Retained.switchM'] + (['main'] if full else []))) + '''] do
+    safeBodies env root
+end AcceptanceAudit
+'''
+
+
+def inventory(modules):
+    closure = Closure(ROOT, modules, None)
+    library = ROOT / 'lean/.lake/build/lib/lean'
+    result = {}
+    for module in closure.order:
+        artifacts = module_files(Path(module.replace('.', '/') + '.olean'))
+        result[module] = {'source': closure.sources[module], 'artifacts': {
+            role: sha256((library / relative).read_bytes()).hexdigest()
+            for role, relative in artifacts.items()}}
+    return result
+
+
+def invoke(source, target, env):
+    target.write_text(source)
+    with target.with_suffix('.log').open('wb') as log:
+        result = subprocess.run(['lake', 'env', 'lean', str(target)], cwd=ROOT / 'lean',
+                                env=env, stdout=log, stderr=subprocess.STDOUT)
+    return result.returncode
+
+
+def facade_source(module, roots):
+    return 'module\nimport ' + module + '\n' + ''.join('example := @' + n + '\n' for n in roots)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--core', action='store_true', help='audit available core, not the complete route')
+    parser.add_argument('--output', type=Path, required=True, help='fresh external evidence directory')
+    args = parser.parse_args()
+    output = args.output.absolute()
+    if output.resolve() != output or output.is_relative_to(ROOT):
+        parser.error('output must be a direct path outside the repository')
+    output.mkdir(parents=True, exist_ok=False)
+    env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_SRC_PATH', 'LEAN_SYSROOT')}
+    env['LEAN_NUM_THREADS'] = '3'
+    roots = CORE_ROOTS if args.core else FULL_ROOTS
+    modules = CORE_MODULES if args.core else FULL_MODULES
+    try:
+        with (output / 'Build.log').open('wb') as log:
+            targets = modules if args.core else [*modules, 'Zcash', 'Zcash.Experimental.NU8']
+            built = subprocess.run(['lake', 'build', *targets], cwd=ROOT / 'lean', env=env,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        if built.returncode:
+            raise ValueError('focused module build failed; see Build.log')
+        before = inventory(modules)
+        (output / 'inventory.json').write_text(json.dumps(before, sort_keys=True, indent=2) + '\n')
+        source = audit_source(modules, roots, not args.core)
+        status = invoke(source, output / 'KernelAudit.lean', env)
+        if status:
+            raise ValueError('kernel audit failed; see KernelAudit.log')
+        if not args.core:
+            if invoke(facade_source('Zcash.Experimental.NU8.Acceptance', roots), output / 'Public.lean', env):
+                raise ValueError('opt-in public consumer failed; see Public.log')
+            # Each independent file imports only the facade under examination.
+            for i, facade in enumerate(('Zcash', 'Zcash.Experimental.NU8')):
+                path = output / f'Stable{i}.lean'
+                if invoke(facade_source(facade, [PREFIX + 'validate']), path, env) == 0:
+                    raise ValueError('acceptance leaked through stable facade ' + facade)
+                diagnostic = path.with_suffix('.log').read_text()
+                if (PREFIX + 'validate' not in diagnostic or
+                        not any(x in diagnostic.lower() for x in ('unknown constant', 'unknown identifier'))):
+                    raise ValueError('stable-facade check failed for an unrelated reason: ' + facade)
+        if inventory(modules) != before:
+            raise ValueError('project source or module artifact changed during audit')
+        print(('CORE' if args.core else 'FULL') + ' audit passed: ' + str(output))
+        return 0
+    except (ValueError, OSError) as exc:
+        print('audit failed: ' + str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

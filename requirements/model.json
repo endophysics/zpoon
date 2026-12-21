@@ -13,6 +13,14 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch"], "gap": "Partial: the historical V1–V6 controller restores complete retained states and checks alternatives against the common cut. A separate observer checks future seed capacity on the actual prefix and transports it through accepted extensions, retained checkpoints or proved zero-loss suffixes. Failure keeps the old records and retires attempted generations. No unconditional public seed budget, authorization truth, global monetary cap, work/tie selection, durable storage, crash recovery or external ancestry authentication."}
   ],
   "theorem_roles": [
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:pure","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Acceptance.Recorded","Zcash.Experimental.NU8.Acceptance.Source"],"executable_predicates":["Zcash.Experimental.NU8.Acceptance.validate"]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:staged","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Acceptance.Recorded","Zcash.Experimental.NU8.Acceptance.Source"],"executable_predicates":["Zcash.Experimental.NU8.Acceptance.validateM"]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:switch","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Acceptance.Active"],"executable_predicates":["Zcash.Experimental.NU8.Acceptance.Retained.switchM","Zcash.Experimental.NU8.Acceptance.validateM"]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:failure","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Experimental.NU8.Acceptance.Retained.switchM","Zcash.Experimental.NU8.Acceptance.validateM"]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:ancestry","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Acceptance.Origin","Zcash.Experimental.NU8.Acceptance.Active","Zcash.Experimental.NU8.Acceptance.Chain"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:funds","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Acceptance.Chain","Zcash.Experimental.NU8.Economics.History"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:coins","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Acceptance.Chain","Zcash.Experimental.NU8.Acceptance.LiveAt"],"executable_predicates":[]},
+    {"operation":"operation:transaction:experimental-nu8-acceptance","claim":"claim:nu8-acceptance:pools","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Acceptance.Chain","Zcash.Experimental.NU8.Acceptance.registered","Zcash.Experimental.NU8.Acceptance.nullifierAt"],"executable_predicates":[]},
     {"operation":"operation:accounting:experimental-nu8-economics","claim":"claim:nu8-economics:settlement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Experimental.NU8.Economics.Settlement"],"executable_predicates":["Zcash.Experimental.NU8.Economics.plan","Zcash.Experimental.NU8.Coins.assess","Zcash.Experimental.NU8.Economics.paid"]},
     {"operation":"operation:accounting:experimental-nu8-economics","claim":"claim:nu8-economics:settlement","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Experimental.NU8.Economics.Settlement"],"executable_predicates":["Zcash.Experimental.NU8.Economics.plan","Zcash.Experimental.NU8.Coins.assess","Zcash.Experimental.NU8.Economics.paid"]},
     {"operation":"operation:accounting:experimental-nu8-economics","claim":"claim:nu8-economics:source-settlement","role":"source_property","direction":"none","source_predicates":["Zcash.Experimental.NU8.Economics.Source","Zcash.Experimental.NU8.Economics.Settlement"],"executable_predicates":[]},
@@ -2009,6 +2017,39 @@
     }
   ],
   "rules": [
+    {
+      "id":"rule:transaction:experimental-nu8-acceptance","owner":"Zcash.Experimental.NU8.Acceptance","domain":"transaction","upgrades":["experimental"],
+      "source_refs":["source:protocol:blockheader","source:zip:zip-0221-rst","source:zip:zip-0244-rst","source:zip:zip-0248-rst"],
+      "depends_on":[
+        {"rule":"rule:transaction:experimental-nu8-policy","kind":"composition","status":"resolved"},
+        {"rule":"rule:accounting:experimental-nu8-economics","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-block","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-typed-coins","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-legacy","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-pq","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-shielded-authorization","kind":"composition","status":"resolved"},
+        {"rule":"rule:transaction:experimental-v7-shielded-state","kind":"composition","status":"resolved"},
+        {"rule":"rule:header:contextual-validity","kind":"composition","status":"resolved"},
+        {"rule":"rule:commitments:merkle-and-history","kind":"composition","status":"resolved"},
+        {"rule":"rule:validation:retained-branch","kind":"composition","status":"resolved"}
+      ],
+      "spec":["Zcash.Experimental.NU8.Acceptance.Recorded"],
+      "exec":["Zcash.Experimental.NU8.Acceptance.validate","Zcash.Experimental.NU8.Acceptance.validateM","Zcash.Experimental.NU8.Acceptance.Retained.switchM"],
+      "claims":[
+        {"id":"claim:nu8-acceptance:pure","declaration":"Zcash.Experimental.NU8.Acceptance.validate_recorded","kind":"soundness","subject":"Interpreted original-block acceptance","scope":"From faithful parent trees and MMR and granular evidence to Source and its pure Recorded projection for this exact installed child."},
+        {"id":"claim:nu8-acceptance:staged","declaration":"Zcash.Experimental.NU8.Acceptance.validateM_recorded","kind":"soundness","subject":"Staged original-block acceptance","scope":"Interpreted successful provider exchanges on the same V5/V6/V7 source, policy, spent outputs and effects imply Source and Recorded. Not a transport refinement."},
+        {"id":"claim:nu8-acceptance:switch","declaration":"Zcash.Experimental.NU8.Acceptance.switch_active","kind":"soundness","subject":"Checked branch replacement","scope":"From an active path and faithful staged backend, the published path still has source steps on reachable predecessors."},
+        {"id":"claim:nu8-acceptance:failure","declaration":"Zcash.Experimental.NU8.Acceptance.failure_retains","kind":"property","properties":["atomic-failure"],"subject":"Retain every consensus coordinate on failure","scope":"Including failure after a detach and after a successful provisional prefix. Not generation equality."},
+        {"id":"claim:nu8-acceptance:ancestry","declaration":"Zcash.Experimental.NU8.Acceptance.accept_history","kind":"soundness","subject":"Activation and retained original history","scope":"Historical Origin plus Active yields complete Source transitions for exactly the published suffix occurrences."},
+        {"id":"claim:nu8-acceptance:funds","declaration":"Zcash.Experimental.NU8.Acceptance.Chain.money","kind":"soundness","subject":"Source ledger and cumulative FDLDF","scope":"Same retained suffix and ordered original requests, without a seed-backing requirement."},
+        {"id":"claim:nu8-acceptance:coins","declaration":"Zcash.Experimental.NU8.Acceptance.Chain.live","kind":"equivalence","subject":"Exact live typed inventory","scope":"Every retained key and coin including PQ, with same-block consumption."},
+        {"id":"claim:nu8-acceptance:pools","declaration":"Zcash.Experimental.NU8.Acceptance.Chain.pool_lookup","kind":"projection-fidelity","subject":"Exact anchor and nullifier lookups","scope":"Branch-local modern pool history, including repeated root registration."}
+      ],
+      "native_premises":["Successful SHA, Equihash, Script, Bonsai, aggregate proof, signature, recovery and compression operations have the stated primitive meanings and selected build. Action folds and point encodings require their own meanings.","Ancestry starts with authorized historical execution, fixed interpretations and initial root agreement. A supplied funded research predecessor does not establish that history."],
+      "discrepancies":["discrepancy:nu8-explicit-fee-applicability","discrepancy:nu8-public-gross-domain","discrepancy:nu8-funding-removal-selection","discrepancy:nu63-v5-input-output-presence","discrepancy:script-prohibited-message","discrepancy:p2sh-invalid-extraction","discrepancy:nu62-proof-length-parser-stage","discrepancy:zip221-activation-personalization","discrepancy:historical-short-history-difficulty","discrepancy:nu7-short-window-threshold"],
+      "scenarios":["scenario:experimental-nu8-acceptance"],
+      "incomplete_reason":"Configured H600–639 only. No public activation, arbitrary snapshot authenticity, universal completeness, unconditional primitive truth or unresolved gross-flow interpretation."
+    },
     {
       "id":"rule:accounting:experimental-nu8-economics","owner":"Zcash.Experimental.NU8.Economics","domain":"accounting","upgrades":["experimental"],
       "source_refs":["source:zip:zip-0207-rst","source:zip:zip-0214-rst","source:zip:zip-0218-md","source:zip:zip-0233-md","source:zip:zip-0235-md","source:zip:zip-0237-md","source:zip:zip-0248-rst","source:zip:zip-0256-md","source:zip:zip-0280-md","source:zip:zip-1018-md","source:zip:zip-2002-rst"],
@@ -6113,6 +6154,19 @@
   ],
   "obligations": [
     {
+      "id":"obligation:transaction:experimental-nu8-acceptance",
+      "subject":"Configured original NU8 block acceptance and atomic publication",
+      "scope":"One complete predecessor and original V5/V6/V7 buffer at H600–639: exact context, header, typed resolution, all authorization and recovery sites, resources, ledger, roots and retained suffix.",
+      "support":"partial","unknown_gaps":["Configured H600–639 only. No public activation, arbitrary snapshot authenticity, universal completeness, unconditional primitive truth or unresolved gross-flow interpretation."],
+      "rules":["rule:transaction:experimental-nu8-acceptance"],
+      "provisions":[
+        {"container":"source:protocol:blockheader","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14682,"line_end":14685,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685","digest":"5ea83671e18f6bdd4765a434e79ae8a5a4a8dd45c0b183882f2d275a3697739e"},
+        {"container":"source:zip:zip-0221-rst","path":"atlas/source/zcash-zips-source/zips/zip-0221.rst","line_start":334,"line_end":360,"locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:334-360","digest":"9bcead71dea1ebf2d508b91663cb7e7787905766894f056ce009c092e0a3b0c0"},
+        {"container":"source:zip:zip-0244-rst","path":"atlas/source/zcash-zips-source/zips/zip-0244.rst","line_start":652,"line_end":669,"locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-669","digest":"4867af833c34b25090e22a03aad5f0dd5fdc4c4e259ca339cb7121a1434a404c"},
+        {"container":"source:zip:zip-0248-rst","path":"atlas/source/zcash-zips-source/zips/zip-0248.rst","line_start":738,"line_end":840,"locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840","digest":"a17d4c69e2709eb92b374d61044297eaabb3e3e417d0002b024956ad1085d99a"}
+      ]
+    },
+    {
       "id": "obligation:transaction:experimental-v7-pq",
       "subject": "Experimental V7 PQ authorization and Bonsai verification",
       "scope": "Selected active draft and supplied cut. Format 0, scheme 1, sighash variant 0: open and execute every original V7 PQ input on its actual resolved coin. Bind dynamic verification to the per-input message and ZcashT. Recover the same accounting row, creations and exact PQ charges.",
@@ -8880,6 +8934,7 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:transaction:experimental-nu8-acceptance",
     "obligation:transaction:experimental-v7-pq",
     "obligation:transaction:experimental-fees",
     "obligation:transaction:experimental-zip219",
@@ -9098,6 +9153,23 @@
     "obligation:orchard:action-installed-consumer"
   ],
   "operations": [
+    {
+      "id":"operation:transaction:experimental-nu8-acceptance","rule":"rule:transaction:experimental-nu8-acceptance",
+      "subject":"Configured original NU8 block acceptance and atomic publication","revision":"decision:nu8-conformance-2026-12-21",
+      "upgrades":["experimental"],"transaction_formats":[5,6,7],
+      "definition_scope":"One complete predecessor and original V5/V6/V7 buffer at H600–639: exact context, header, typed resolution, all authorization and recovery sites, resources, ledger, roots and retained suffix.",
+      "definition":{"kind":"lean","declaration":"Zcash.Experimental.NU8.Acceptance.Recorded"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Experimental.NU8.Acceptance.validate"},{"kind":"lean","declaration":"Zcash.Experimental.NU8.Acceptance.validateM"},{"kind":"lean","declaration":"Zcash.Experimental.NU8.Acceptance.Retained.switchM"}],
+      "claims":["claim:nu8-acceptance:pure","claim:nu8-acceptance:staged","claim:nu8-acceptance:switch","claim:nu8-acceptance:failure","claim:nu8-acceptance:ancestry","claim:nu8-acceptance:funds","claim:nu8-acceptance:coins","claim:nu8-acceptance:pools"],
+      "support":"partial","unknown_gaps":["Configured H600–639 only. No public activation, arbitrary snapshot authenticity, universal completeness, unconditional primitive truth or unresolved gross-flow interpretation."],
+      "provisions":[
+        {"obligation":"obligation:transaction:experimental-nu8-acceptance","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14682-14685"},
+        {"obligation":"obligation:transaction:experimental-nu8-acceptance","locator":"atlas/source/zcash-zips-source/zips/zip-0221.rst:334-360"},
+        {"obligation":"obligation:transaction:experimental-nu8-acceptance","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:652-669"},
+        {"obligation":"obligation:transaction:experimental-nu8-acceptance","locator":"atlas/source/zcash-zips-source/zips/zip-0248.rst:738-840"}
+      ],
+      "application_conditions":"Configured NU7 genesis with explicit NU8 override, full prior context and faithful providers. The stronger Source accompanies Recorded. Supplied funded extension is not an ancestry claim."
+    },
     {
       "id":"operation:accounting:experimental-nu8-economics","rule":"rule:accounting:experimental-nu8-economics","subject":"Experimental NU8 economic transition and coinbase","revision":"decision:nu8-conformance-2026-12-21","upgrades":["experimental"],"transaction_formats":[5,6,7],
       "definition_scope":"Deployment-derived schedule, exact original ordered V5/V6/V7 economic rows, distinct lockboxes, recovery and payout satisfaction on one retained parent.",
@@ -13684,6 +13756,13 @@
     }
   ],
   "scenarios": [
+    {
+      "id":"scenario:experimental-nu8-acceptance","owner":"Zcash.Experimental.NU8.Acceptance","mode":"investigative",
+      "domains":["transaction","runtime"],"upgrades":["experimental"],
+      "required_families":["configured-H599-603","mixed-authorization","pq-spend-and-cost","recovered-coinbase","supplied-funded","same-txid","cold-replay","activation-rollback","competing-suffix","late-failure","generation-retirement","predicate-omission","receipt-omission"],
+      "anchors":[{"path":"tools/nu8_acceptance_campaign.py","anchor":"def verify("},{"path":"tools/nu8_acceptance_audit.py","anchor":"def source_controls("},{"path":"tools/nu8_acceptance_projection.py","anchor":"def controls("},{"path":"lean/Zcash/Runtime/NU8Acceptance.lean","anchor":"def runWith ("}],
+      "expected":"Require the configured campaign for acceptance qualification, not the stable worker. Match each full state, original invocation, primitive inventory and failure stage. Retain the published path on failed replacement and prove the history at the same installed cut."
+    },
     {
       "id":"scenario:experimental-nu8-economics","owner":"Zcash.Experimental.NU8.Economics","mode":"investigative","domains":["accounting","funding","transaction","runtime"],"upgrades":["experimental"],
       "required_families":["activation","arithmetic","fees","lockboxes","payouts","recovery","removals","schedule","replay","audit","mutations"],

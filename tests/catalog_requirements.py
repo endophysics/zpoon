@@ -896,6 +896,7 @@ class CatalogRequirements(unittest.TestCase):
         targets.add("operation:transaction:experimental-zip219")
         targets.add("operation:transaction:experimental-fees")
         targets.add("operation:transaction:experimental-nu8-policy")
+        targets.add("operation:transaction:experimental-nu8-acceptance")
         targets.add("operation:transaction:experimental-v7-shielded-state")
         for identity in self.catalog["upgrade_identities"]:
             scoped = catalog.view(self.catalog, upgrade=identity["label"])
@@ -903,7 +904,7 @@ class CatalogRequirements(unittest.TestCase):
         for target in targets:
             operation = next(row for row in self.catalog["operations"] if row["id"] == target)
             self.assertEqual(operation["transaction_formats"],
-                             [5, 6, 7] if target.endswith(("zip219", "fees", "nu8-policy", "shielded-state")) else [7])
+                             [5, 6, 7] if target.endswith(("zip219", "fees", "nu8-policy", "nu8-acceptance", "shielded-state")) else [7])
 
             def promote(model):
                 next(row for row in model["rules"] if row["id"] == operation["rule"])["upgrades"] = ["all"]
