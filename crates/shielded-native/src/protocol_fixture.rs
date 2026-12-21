@@ -84,11 +84,11 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
                 37
             },
         ),
-        "coinbase" => (
+        "coinbase" | "recoverable-coinbase" => (
             BundleVersion::ironwood_v3(),
             Flags::SPENDS_DISABLED,
             BundleType::Coinbase,
-            33,
+            if name == "coinbase" { 33 } else { 38 },
         ),
         _ => return Err("unknown protocol fixture".into()),
     };
@@ -150,10 +150,12 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
             .add_output(None, recipient, NoteValue::from_raw(3), [0; 512])
             .map_err(|e| format!("fixture output: {e:?}"))?;
     }
-    if name == "coinbase" {
+    if name == "coinbase" || name == "recoverable-coinbase" {
         for value in [5, 0] {
+            let ovk = (name == "recoverable-coinbase")
+                .then(|| orchard::keys::OutgoingViewingKey::from([0; 32]));
             builder
-                .add_output(None, recipient, NoteValue::from_raw(value), [0; 512])
+                .add_output(ovk, recipient, NoteValue::from_raw(value), [0; 512])
                 .map_err(|e| format!("fixture output: {e:?}"))?;
         }
     }
@@ -172,6 +174,7 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
         "orchard" => "orchard",
         "ironwood" => "ironwood",
         "coinbase" => "coinbase",
+        "recoverable-coinbase" => "recoverable-coinbase",
         "orchard-positive-balance" => "orchard-positive-balance",
         "orchard-negative-balance" => "orchard-negative-balance",
         "ironwood-positive-balance" => "ironwood-positive-balance",

@@ -1,7 +1,9 @@
 //! V7 primitive exchange. There is deliberately no transaction or epoch coercion.
 //! Each reply is scoped to the complete, typed request that reached verification.
 mod protocol;
+mod recovery;
 mod sapling;
+mod strict_json;
 mod types;
 
 #[cfg(feature = "fixture-factory")]
@@ -25,6 +27,7 @@ enum Request {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Input<T> {
+    #[serde(deserialize_with = "strict_json::deserialize")]
     scope: Value,
     revision: String,
     bundle: T,
@@ -54,6 +57,13 @@ struct Fixture {
     messages: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DispatchRequest {
+    Recovery(recovery::Request),
+    Verification(Request),
+}
+
 fn dispatch(line: &str) -> Result<Value> {
     #[cfg(feature = "fixture-factory")]
     if let Ok(q) = serde_json::from_str::<Fixture>(line) {
@@ -64,6 +74,7 @@ fn dispatch(line: &str) -> Result<Value> {
             "orchard"
             | "ironwood"
             | "coinbase"
+            | "recoverable-coinbase"
             | "orchard-positive-balance"
             | "orchard-negative-balance"
             | "ironwood-positive-balance"
@@ -71,7 +82,41 @@ fn dispatch(line: &str) -> Result<Value> {
             _ => Err("unrecognized fixture".into()),
         };
     }
-    verify(serde_json::from_str(line).map_err(|e| e.to_string())?)
+    match serde_json::from_str(line).map_err(|e| e.to_string())? {
+        DispatchRequest::Recovery(request) => recovery::recover(request),
+        DispatchRequest::Verification(request) => verify(request),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_fields_are_rejected_before_dispatch() {
+        let recovery = r#"{"recovery":"ironwood-v3","rawSha256":"0000000000000000000000000000000000000000000000000000000000000000","branchId":1,"actions":[]}"#;
+        assert!(serde_json::from_str::<DispatchRequest>(recovery).is_ok());
+        let duplicate = recovery.replace("\"branchId\":1", "\"branchId\":1,\"branchId\":2");
+        assert!(dispatch(&duplicate).is_err());
+        let duplicate_tag = recovery.replace(
+            "\"recovery\":\"ironwood-v3\"",
+            "\"recovery\":\"ironwood-v3\",\"recovery\":\"ironwood-v3\"",
+        );
+        assert!(dispatch(&duplicate_tag).is_err());
+
+        let verification = r#"{"pool":"sapling","scope":{},"revision":"Sapling","bundle":{"balance":0,"anchor":null,"spends":[],"outputs":[],"binding":{"message":"00","signature":"00"}}}"#;
+        assert!(serde_json::from_str::<DispatchRequest>(verification).is_ok());
+        let duplicate = verification.replace("\"balance\":0", "\"balance\":0,\"balance\":1");
+        assert!(dispatch(&duplicate).is_err());
+        let duplicate_tag = verification.replace(
+            "\"pool\":\"sapling\"",
+            "\"pool\":\"sapling\",\"pool\":\"sapling\"",
+        );
+        assert!(dispatch(&duplicate_tag).is_err());
+        let duplicate_scope =
+            verification.replace("\"scope\":{}", "\"scope\":{\"nested\":[{\"x\":1,\"x\":2}]}");
+        assert!(dispatch(&duplicate_scope).is_err());
+    }
 }
 
 fn main() -> io::Result<()> {

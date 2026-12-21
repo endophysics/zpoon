@@ -1138,7 +1138,9 @@ name = "shielded-native"
 version = "0.1.0"
 dependencies = [
  "bellman",
+ "blake2b_simd",
  "bls12_381",
+ "chacha20poly1305",
  "ff",
  "groth16",
  "group",
@@ -1154,6 +1156,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sinsemilla",
  "wagyu-zcash-parameters",
  "zcash_note_encryption",
  "zcash_proofs",
