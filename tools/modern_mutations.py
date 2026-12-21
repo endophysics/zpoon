@@ -90,7 +90,8 @@ def assess(name, rows, observed):
             for i, call in enumerate(result['calls']):
                 role = call['role']
                 applies = ((name == 'proof' and role.endswith('Proof')) or
-                           (role == 'binding' and (name == 'binding' or result['pool'] == 'sapling')))
+                           (name == 'binding' and role == 'binding') or
+                           (name == 'stale' and role == 'binding' and result['pool'] == 'sapling'))
                 if applies and call['accepted'] is False:
                     good = deepcopy(good)
                     good['result']['calls'][i]['accepted'] = True

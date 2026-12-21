@@ -6,6 +6,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+import modern_conformance as mc
+from modern_mutations import assess
 import modern_shielded as shielded
 
 
@@ -45,6 +47,20 @@ class RequiredSites(unittest.TestCase):
                         call['accepted'] = True
             with self.assertRaisesRegex(ValueError, 'isolated failing role'):
                 shielded.validate(rows)
+
+    def test_mutation_isolation(self):
+        # Exercise the adjudicator only. A proof fault must not hide a second
+        # fault in the Sapling binding check, even on the same input bundle.
+        altered = deepcopy(list(mc.replies(self.rows)))
+        for row in altered:
+            for call in row['result'].get('calls', []):
+                if call['role'].endswith('Proof'):
+                    call['accepted'] = True
+        effect = assess('proof', self.rows, altered)
+        self.assertEqual({d[2] for d in effect['differences']}, {'spendProof', 'outputProof', 'aggregateProof'})
+        altered[self.ids['sapling-binding']]['result']['calls'][-1]['accepted'] = True
+        with self.assertRaisesRegex(ValueError, 'exact mutation delta at shielded/sapling-binding'):
+            assess('proof', self.rows, altered)
 
     def test_continuation_and_later_site(self):
         rows = deepcopy(self.rows)
