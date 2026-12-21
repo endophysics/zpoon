@@ -1,5 +1,14 @@
 # Changelog
 
+## Experimental NU8 selection
+
+- Choose among known checked histories on either side of activation. A
+  locally future block can be retried without losing its reception rank.
+- Recheck replacements from the retained common ancestor. Preserve the
+  published branch, including PQ outputs and both funding balances, on
+  failure. [Selection](docs/qualification.md#experimental-nu8-selection)
+  is opt-in and does not change public-network support.
+
 ## Experimental shielded candidate effects
 
 - Derive Sapling, Orchard and Ironwood effects from original V5–V7 block

@@ -513,6 +513,8 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
     stable = closure(public)
     experimental = "Zcash.Experimental.NU8.Spec"
     opt_in = closure(experimental)
+    selection = "Zcash.Experimental.NU8.Selection"
+    selection_opt_in = closure(selection)
     owners = set(specification["conventional"]) | {public}
     names = {name for rule in rules for name in rule["spec"]}
     names.update(operation["definition"]["declaration"] for operation in operations if operation.get("definition"))
@@ -526,7 +528,13 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
                                       "Zcash.Experimental.NU8.Block", "Zcash.Experimental.NU8.Policy",
                                       "Zcash.Experimental.NU8.ShieldedState", "Zcash.Experimental.NU8.Economics",
                                       "Zcash.Experimental.NU8.Acceptance"))
-        root, reachable = (experimental, opt_in) if research else (public, stable)
+        is_selection = _matches_prefix(selection, name) and _matches_prefix(selection, home)
+        if is_selection:
+            root, reachable = selection, selection_opt_in
+            if home in stable:
+                violations.append(f"experimental selection specification {name} in {home} is reachable from {public}")
+        else:
+            root, reachable = (experimental, opt_in) if research else (public, stable)
         if home not in reachable:
             violations.append(f"registered specification {name} in {home} is not reachable from {root}")
         declaration = declarations[name]

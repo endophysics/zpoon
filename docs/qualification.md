@@ -2424,6 +2424,78 @@ programs. The older Linux native cutoff summary does not contain individual
 intermediate acceptance replies. The projected worker sessions are separate;
 neither establishes NU8 block acceptance.
 
+### Experimental NU8 selection
+
+Import `Zcash.Experimental.NU8.Selection` explicitly. The source relation
+`Greatest` compares **all known, policy-eligible, fully checked** occurrences.
+It counts each branch's certified historical work once and adds the work of
+its original NU8 headers in unbounded naturals. The main selector breaks
+ties by the leaf's first local notice. There is no ordering claim about
+events before observation began. Network completeness, public ancestry,
+liveness, permanent storage and crash recovery are out of scope.
+
+**Run.** Build `nu8_selection` under `lean/`. From the repository root, use
+the `nu8_acceptance` arguments below followed by a historical cut height
+strictly below activation. Supply advances only through that cut. The
+worker replays genesis and those advances, never a work score, supplied
+inventory or activation snapshot. Each compact, sorted JSON line includes
+`op`, `observe` and `owner` (the latest `[session,generation,revision]`).
+
+- `policy` takes `limits`: `anchor` (missing `null`, explicit `"research"`
+  or `{height,block}`), absolute minimum common height `retainedFrom`, and
+  `maxUndo` (removed edges or `null`). No anchor is assumed at startup.
+  A policy that excludes the incumbent does not authorize a replacement.
+- `receive` takes a `parent` ordinal (zero is the cut) and `notice`
+  with `sourceHex` and `receivedAt`. The retained parent and complete bytes
+  identify an occurrence. A duplicate keeps its rank. A known unchecked
+  parent leaves its child pending. `announce` never installs a contender.
+- `check` takes `rank`, `block` and an attempt `budget`. Use a historical
+  branch frame including immutable primitive observations before activation;
+  use the original bytes and check time afterwards. Retry `timeDeferred`
+  with the same bytes and a later check time. `Branch.Input.receivedAt`
+  records that attempt, not the first notice. Times do not determine the
+  common ancestor. Unsupported, blocked, stale and rejected are distinct.
+- `plan` saves one ticket. `publish` takes its `ticket.owner` as `ticket`
+  plus `budget`. The worker rechecks the decision and the replacement
+  suffix, including historical edges before the actual activation parent.
+  Success requires the full intended state and original sequence. Failure
+  leaves the published path unchanged and retires attempted scopes.
+  `detach` with an ancestor `rank` instead publishes that checked ancestor;
+  it does not erase heavier retained descendants.
+- `inspect` reads a checked `rank`. `observe: true` includes the active
+  typed inventory, historical maps and values, header window, trees, MMR,
+  balances, FDLDF, issue journal and checked roster. `audit` with
+  `checkpoint` reads the branch's historical seed report; its success is
+  not a condition of eligibility or publication.
+
+`checked_publication` requires a certified authorized origin, the deployed
+checkers' primitive meanings and historical authorization residuals for
+**every eligible path and the fresh replay**. `Provenance.readback` follows
+the selected occurrences through activation, typed creators, shielded
+lookups and economics. `Managed.non_decreasing` concerns selection, not
+manual detach. Supply consequences additionally require a justified seed
+audit. These laws assume neither hash injectivity nor universal soundness of
+old proof systems.
+
+**Review.** From a trusted checkout of the reviewed source, authenticate
+the adjacent descriptor separately, then run:
+
+```sh
+python3 -B tools/nu8_selection_capsule.py --challenge "$ARCHIVE.tar.xz"
+```
+
+The detached reader does not launch archived programs. It checks the
+source, compiler and provider identities, kernel and mutation records,
+original duplex streams, candidate roster, work, operation scopes and
+complete state comparisons. See `commands.json` and the session receipts
+in the evidence tree for producer commands. The finite reference is a
+supplied-data model, not native execution. The bounded-stop control maps
+historical observations onto a future-only schedule change; the native
+decoder does not itself accept `nu8Stop`. The main funded runs instead
+use one scheduled profile from genesis. They check direct payments before
+activation, then deferred and FDLDF credits, not a second direct payout.
+Native binaries and the external Zebra checkout are not in the archive.
+
 ### Experimental NU8 acceptance
 
 Use the explicit `Zcash.Experimental.NU8.Acceptance` import and the
@@ -2432,10 +2504,13 @@ Use the explicit `Zcash.Experimental.NU8.Acceptance` import and the
 cutoff below still applies to the older worker.
 
 **Deployment.** Use the [selected decision](../decisions/modern-conformance.json).
-The expired-stream lane fixes the exact `configured-regtest-nu7.json` base
-and sets NU8 before genesis. The [funded history](../fixtures/nu8-acceptance/configured-regtest-nu8-history.json)
-already sets NU8 at H600. Both bound candidate heights to 600–639,
-branch `0x42e13092`. The proposal's height,
+The expired-stream regression uses `--legacy-h600` before the profile
+argument to schedule NU8 on the exact unscheduled `configured-regtest-nu7.json`
+base before genesis. The [funded history](../fixtures/nu8-acceptance/configured-regtest-nu8-history.json)
+already sets NU8 at H600. These fixtures use branch `0x42e13092`.
+`Deployment.select` uses the validated schedule, retained context,
+representation limits and optional exclusive `nu8Stop`, not a fixture
+hash or a fixed H639 cutoff. The proposal's height,
 branch and receipt time do not select policy. The first header still commits
 to its NU7 parent history. Only the child MMR begins a new V3 epoch; the
 pools, note frontiers, anchors, nullifiers, old balances and NSM reserve do
@@ -2466,7 +2541,7 @@ universal completeness or provider availability.
 later block preserves the entire published path, including any branch that
 was provisionally detached. Generation advances retire outstanding work;
 reissuance validates again. `accept_history` needs an executed, authorized
-historical path through H599 with the selected initial roots, not an
+historical path to the activation predecessor with the selected initial roots, not an
 arbitrary imported snapshot. `Chain.live`, `Chain.pq_creator`,
 `Chain.pool_lookup` and `Chain.money` describe the retained suffix and
 `Source.conservation` preserves the predecessor's signed gap. A stronger
@@ -2477,7 +2552,8 @@ supply conclusion still needs the separate historical seed audit.
 initialize and advance files, SHA and BLAKE workers, historical native
 worker, production Bonsai executable, its SHA-256, its Cargo.lock SHA-256
 and the production shielded worker. The replay consumes the checked genesis
-and 599 original blocks with receipts, never a post-activation snapshot.
+and original blocks through the activation predecessor with receipts,
+never a post-activation snapshot.
 Use the session and generation in the latest reply. Send sorted compact
 JSON, one line per command. `switch` takes `session`, `generation`, `detach`
 (newest-first prefix of `issued`) and `blocks` (oldest first, each with

@@ -95,6 +95,40 @@ class CatalogRequirements(unittest.TestCase):
         self.assertIn(f"registered specification {name} in {owner} is not reachable from "
                       "Zcash.Experimental.NU8.Spec", violations)
 
+    def test_nu8_selection_specification_requires_its_opt_in_facade(self) -> None:
+        facade = "Zcash.Experimental.NU8.Selection"
+        owner = facade + ".Spec"
+        name = facade + ".Greatest"
+        policy = integrity.selected_import_policy(["Zcash.Spec", facade, owner], [])
+        declarations = {name: {"home_module": owner, "exported": True, "meta": False}}
+        rules = [{"spec": [name]}]
+        environment = {"modules": [
+            {"module": "Zcash.Spec", "imports": []},
+            {"module": facade, "imports": [{"module": owner}]},
+            {"module": owner, "imports": []},
+        ]}
+        violations = []
+        integrity._registered_specification_policy(policy, rules, [], declarations, environment, violations)
+        self.assertEqual(violations, [])
+        environment["modules"][1]["imports"] = []
+        violations = []
+        integrity._registered_specification_policy(policy, rules, [], declarations, environment, violations)
+        self.assertIn(f"registered specification {name} in {owner} is not reachable from {facade}", violations)
+        environment["modules"][0]["imports"] = [{"module": owner}]
+        environment["modules"][1]["imports"] = [{"module": owner}]
+        violations = []
+        integrity._registered_specification_policy(policy, rules, [], declarations, environment, violations)
+        self.assertIn(f"experimental selection specification {name} in {owner} is reachable from Zcash.Spec",
+                      violations)
+
+    def test_nu8_selection_cannot_claim_a_modeled_upgrade(self) -> None:
+        def promote(model):
+            rule = next(row for row in model["rules"]
+                        if row["id"] == "rule:validation:experimental-nu8-selection")
+            rule["upgrades"] = ["NU7"]
+
+        self.mutated_model_rejects(promote, "must not claim a modeled upgrade")
+
     def test_nu8_economics_cannot_claim_a_modeled_upgrade(self) -> None:
         def promote(model):
             rule = next(row for row in model["rules"] if row["id"] == "rule:accounting:experimental-nu8-economics")

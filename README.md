@@ -83,6 +83,12 @@ publishes the complete child or restores the retained branch. Import
 `Zcash.Experimental.NU8.Acceptance` explicitly. The stable worker's NU8
 cutoff and public-network support are unchanged.
 
+For [mixed historical and NU8 fork choice](docs/qualification.md#experimental-nu8-selection),
+import `Zcash.Experimental.NU8.Selection` explicitly. `nu8_selection` compares
+eligible checked histories by exact work, breaks ties by first reception,
+and revalidates the replacement before changing the published branch. A
+failed replacement does not publish an intermediate ancestor.
+
 ## Commands
 
 Install the toolchains in `lean/lean-toolchain` and `rust-toolchain.toml`;
