@@ -1,6 +1,10 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.Ready
+public import Zcash.Experimental.NU8.Acceptance.AssemblyProofs
+public import Zcash.Experimental.NU8.Acceptance.DomainProofs
+public import Zcash.Experimental.NU8.Acceptance.HeaderProofs
+public import Zcash.Experimental.NU8.Acceptance.TransparentProofs
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedSource
 public import Zcash.Experimental.NU8.Acceptance.HistoryProofs
 public import Zcash.Experimental.NU8.Economics.History

@@ -78,9 +78,6 @@ theorem check_truthful {sha : Interpretation} {requests : List Request} {replies
     check requests replies = .ok (requests.map fun request => sha request.input) :=
   (check_iff _ _ _).mpr truth
 
-def ideal (sha : Interpretation) (requests : List Request) : List Reply :=
-  requests.map fun request => ⟨request, (sha request.input).val⟩
-
 theorem ideal_truthful (sha : Interpretation) (requests : List Request) :
     Truthful sha requests (ideal sha requests) := by
   induction requests with

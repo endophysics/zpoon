@@ -151,4 +151,8 @@ def runDouble (exchange : List Request → List Reply) (job : Nat) (domain : Dom
     (inputs : List ByteArray) : Except Error (List Hash32) :=
   runDoubleM (m := Id) exchange job domain inputs
 
+/-- Deterministic interpreter exchange; no transport or primitive-truth claim. -/
+def ideal (sha : Interpretation) (requests : List Request) : List Reply :=
+  requests.map fun request => ⟨request, (sha request.input).val⟩
+
 end Zcash.Primitives.Sha256.Batch

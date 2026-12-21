@@ -55,10 +55,16 @@ private def inject (plan : List (Nat × String)) (mode : IO.Ref String)
         return .ok (damage fault r)
     compare := fun h => do
       let result ← b.compare h
-      match ← mode.get with
-      | "root" => return .ok (some {h with root := Hash32.zero})
-      | "reset" => return .ok (some {h with leafCount := 1, nodeCount := 1})
-      | "late" => return .error (.operational "late comparison unavailable")
+      match (← mode.get).splitOn "=" with
+      | [tag,value] =>
+        let some n := value.toNat? | throw (IO.userError "expected alternate MMR root")
+        unless n < 2 ^ 256 && n != h.root.toNat do throw (IO.userError "non-separating MMR control")
+        let root := BitVec.ofNat 256 n
+        match tag with
+        | "root" => return .ok (some {h with root})
+        | "reset" => return .ok (some {h with root, leafCount := 1, nodeCount := 1})
+        | _ => throw (IO.userError "unknown comparison")
+      | ["late"] => return .error (.operational "late comparison unavailable")
       | _ => return result }
 
 public def main (args : List String) : IO Unit := do

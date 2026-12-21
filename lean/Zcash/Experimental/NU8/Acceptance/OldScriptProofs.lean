@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.OldScript
+public import Zcash.Validation.Historical.ScriptExecutionProofs
 
 @[expose] public section
 
@@ -10,6 +11,63 @@ open Zcash.Experimental.NU8 Zcash.Validation.Historical
 open Zcash.Pools.Transparent.Script
 
 attribute [local simp] bind Except.bind pure Except.pure throw Except.mapError
+
+theorem v5Wire {c v} (h : Zcash.Transaction.V5.decodeExact c = .ok v) :
+    (Zcash.Validation.Historical.ActionAuthorization.TxView.v5 v).Wire := by
+  have wire := (Zcash.Transaction.V5.decodeExact_view_iff c v).mp h
+  simpa [Zcash.Validation.Historical.ActionAuthorization.TxView.Wire, wire.cursor_eq, wire.next_eq] using wire
+
+theorem v6Wire {c v} (h : Zcash.Transaction.V6.decodeExact c = .ok v) :
+    (Zcash.Validation.Historical.ActionAuthorization.TxView.v6 v).Wire := by
+  have wire := (Zcash.Transaction.V6.decodeExact_view_iff c v).mp h
+  simpa [Zcash.Validation.Historical.ActionAuthorization.TxView.Wire, wire.cursor_eq, wire.next_eq] using wire
+
+theorem decode_wire {r d} (decoded : decode r = .ok (some d)) : d.tx.Wire := by
+  cases frame : r.frame.body with
+  | modern view roots => simp [decode, frame] at decoded
+  | old body =>
+    cases body with
+    | v5 body =>
+      cases h : Zcash.Transaction.V5.decodeExact r.frame.request.source with
+      | error e => simp [decode, frame, h] at decoded
+      | ok v =>
+        simp [decode, frame, h] at decoded
+        subst d
+        exact v5Wire h
+    | v6 body =>
+      cases h : Zcash.Transaction.V6.decodeExact r.frame.request.source with
+      | error e => simp [decode, frame, h] at decoded
+      | ok v =>
+        simp [decode, frame, h] at decoded
+        subst d
+        exact v6Wire h
+
+theorem Paired.wire {occurrence tx previous i wires coins outs jobs}
+    (paired : Paired occurrence tx previous i wires coins outs jobs) (wire : tx.Wire) :
+    ∀ j ∈ jobs, j.tx.Wire := by
+  induction paired with
+  | nil => simp
+  | cons _ _ ih =>
+    intro j member
+    simp only [List.mem_cons] at member
+    rcases member with rfl | member
+    · exact wire
+    · exact ih j member
+
+theorem RowsCoverage.wire {epoch rows jobs} (coverage : RowsCoverage epoch rows jobs) :
+    ∀ j ∈ jobs, j.tx.Wire := by
+  induction coverage with
+  | nil => simp
+  | cons first tail ih =>
+    intro j member
+    simp only [List.mem_append] at member
+    rcases member with member | member
+    · cases first with
+      | modern _ => simp at member
+      | coinbase _ _ _ _ _ => simp at member
+      | spends d previous jobs decoded branch cb projected paired =>
+        exact paired.wire (decode_wire decoded) j member
+    · exact ih j member
 
 theorem Paired.lengths {occurrence tx previous i wires coins outs jobs}
     (paired : Paired occurrence tx previous i wires coins outs jobs) :
@@ -35,11 +93,11 @@ theorem decode_none_modern {r : Coins.Resolved} (decoded : decode r = .ok none) 
       split at decoded <;> simp at decoded
 
 theorem pair_sound (occurrence : Nat) (tx : Zcash.Validation.Historical.ActionAuthorization.TxView)
-    (original : tx.Wire) (previous : List Zcash.Validation.Historical.Output)
+    (previous : List Zcash.Validation.Historical.Output)
     (i : Nat) (wires : List Zcash.Transaction.Transparent.Wire.InputView)
     (coins : List Coins.Coin) (outputs : List Zcash.Validation.Historical.Output)
     (jobs : List Job)
-    (ok : pair occurrence tx original previous i wires coins outputs = .ok jobs) :
+    (ok : pair occurrence tx previous i wires coins outputs = .ok jobs) :
     Paired occurrence tx previous i wires coins outputs jobs := by
   induction wires generalizing i coins outputs jobs with
   | nil =>
@@ -58,7 +116,7 @@ theorem pair_sound (occurrence : Nat) (tx : Zcash.Validation.Historical.ActionAu
         · contradiction
         · rename_i point
           have same : wire.previousOutput = coin.point := by simpa using point
-          cases tail : pair occurrence tx original previous (i + 1) wires coins outputs with
+          cases tail : pair occurrence tx previous (i + 1) wires coins outputs with
           | error e => simp [tail] at ok
           | ok later =>
             simp [tail] at ok
@@ -92,14 +150,14 @@ theorem jobsFor_sound {epoch r jobs} (ok : jobsFor epoch r = .ok jobs) :
             subst jobs
             exact .coinbase d decoded branch cb empty
         | false =>
-          simp only [cb, ↓reduceIte] at ok
+          simp only [cb] at ok
           cases projected : outputs r.frame.request.ordinal r.spent with
           | error e => simp [projected] at ok
           | ok previous =>
-            have paired : pair r.frame.request.ordinal d.tx d.original previous 0
+            have paired : pair r.frame.request.ordinal d.tx previous 0
                 d.tx.supported.inputs r.spent previous = .ok jobs := by simpa [projected] using ok
             exact .spends d previous jobs decoded branch cb projected
-              (pair_sound _ _ _ _ _ _ _ _ _ paired)
+              (pair_sound _ _ _ _ _ _ _ _ paired)
 
 theorem planRows_sound {epoch rows jobs} (ok : planRows epoch rows = .ok jobs) :
     RowsCoverage epoch rows jobs := by
@@ -122,6 +180,7 @@ theorem planRows_sound {epoch rows jobs} (ok : planRows epoch rows = .ok jobs) :
 private theorem scan_sound (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (prim : VM.Primitives) (jobs : List Job) (records : List Record)
     (truth : ∀ r ∈ records, ∀ e ∈ r.events, VM.Meaning prim e)
+    (wire : ∀ j ∈ jobs, j.tx.Wire)
     (ok : scan hash jobs records = .ok ()) :
     Covered hash prim jobs records := by
   induction jobs generalizing records with
@@ -143,21 +202,22 @@ private theorem scan_sound (hash : Zcash.Primitives.Blake2b256.Interpretation)
         | ok verdict =>
           cases checked : ScriptDigest.check hash j.tx j.previous j.input r.events with
           | error e => simp [replayed, checked] at ok
-          | ok unit =>
-            cases unit
+          | ok valid =>
+            cases valid
             cases verdict with
             | error e => simp [replayed, checked] at ok; split at ok <;> contradiction
-            | ok unit =>
-              cases unit
+            | ok success =>
+              cases success
               have tail : scan hash js rs = .ok () := by simpa [replayed, checked] using ok
               apply Covered.cons
               · refine ⟨coords.1, coords.2, ?_, ?_, ?_⟩
                 · exact (ScriptExecution.replay_exact _ _ _ _ _ _).mp replayed
                 · exact truth r (by simp)
                 · intro trial digest result member
-                  exact ScriptDigest.check_sound j.original checked member
+                  exact ScriptDigest.check_sound (wire j (by simp)) checked member
               · apply ih rs
                 · intro x member; exact truth x (by simp [member])
+                · intro x member; exact wire x (by simp [member])
                 · exact tail
 
 /-- A reported Script failure is backed by the reached program, all of its
@@ -174,6 +234,7 @@ def FailedSource (hash : Zcash.Primitives.Blake2b256.Interpretation) (prim : VM.
 theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (prim : VM.Primitives) (jobs : List Job) (records : List Record)
     (truth : ∀ r ∈ records, ∀ e ∈ r.events, VM.Meaning prim e)
+    (wire : ∀ j ∈ jobs, j.tx.Wire)
     (occurrence input : Nat) (cause : VM.Failure)
     (failed : scan hash jobs records = .error (.script occurrence input cause)) :
     ∃ j ∈ jobs, ∃ r ∈ records, j.occurrence = occurrence ∧ j.input = input ∧
@@ -195,8 +256,8 @@ theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
         | ok verdict =>
           cases checked : ScriptDigest.check hash j.tx j.previous j.input r.events with
           | error e => simp [replayed, checked] at failed
-          | ok unit =>
-            cases unit
+          | ok valid =>
+            cases valid
             cases verdict with
             | error e =>
               simp only [replayed, checked, Except.mapError, bind, Except.bind] at failed
@@ -207,15 +268,16 @@ theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
                 refine ⟨j, by simp, r, by simp, rfl, rfl, coords.1, coords.2, ?_, truth r (by simp), ?_⟩
                 · exact (ScriptExecution.replay_exact _ _ _ _ _ _).mp replayed
                 · intro trial digest result member
-                  exact ScriptDigest.check_sound j.original checked member
+                  exact ScriptDigest.check_sound (wire j (by simp)) checked member
               · change Except.error Error.association = Except.error (.script occurrence input cause) at failed
                 cases failed
-            | ok unit =>
-              cases unit
+            | ok success =>
+              cases success
               have tail : scan hash js rs = .error (.script occurrence input cause) := by
                 simpa [replayed, checked] using failed
               obtain ⟨found, member, rec, recmem, ho, hi, source⟩ :=
-                ih rs (fun x mem => truth x (by simp [mem])) tail
+                ih rs (fun x mem => truth x (by simp [mem]))
+                  (fun x mem => wire x (by simp [mem])) tail
               exact ⟨found, by simp [member], rec, by simp [recmem], ho, hi, source⟩
 
 /-- Successful replay covers every job, in order, and establishes the real VM
@@ -234,7 +296,7 @@ theorem finish_sound (hash : Zcash.Primitives.Blake2b256.Interpretation)
     | error e => simp [built] at ok
     | ok jobs =>
       refine ⟨bound, jobs, planRows_sound built, ?_⟩
-      apply scan_sound hash prim jobs t.records truth
+      apply scan_sound hash prim jobs t.records truth (planRows_sound built).wire
       simpa [built] using ok
 
 theorem finish_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
@@ -248,7 +310,8 @@ theorem finish_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
   split at failed
   · change Except.error Error.association = Except.error (.script occurrence input cause) at failed
     cases failed
-  · exact scan_failed hash prim jobs t.records truth occurrence input cause (by simpa [built] using failed)
+  · exact scan_failed hash prim jobs t.records truth (planRows_sound built).wire
+      occurrence input cause (by simpa [built] using failed)
 
 /-- Exact row and input coverage, paired with the checked execution of every
 record. The row list is the proposal's own list, not a second caller input. -/

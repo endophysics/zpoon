@@ -1,34 +1,12 @@
 module
 
 public import Zcash.Experimental.NU8.Policy.Exec
-public import Zcash.Experimental.NU8.ShieldedState.Spec
+public import Zcash.Experimental.NU8.Acceptance.Spec
 
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Acceptance
 open Zcash.Types Zcash.Network.Historical
-open Zcash.Validation.Historical (HeaderRecord SproutState NotePoolState PrefixEntry)
-
-/-- The extension replaces the old table; it is not a second store beside it.
-`entries` is the canonical ordered enumeration at a block boundary. Candidate
-creator indices are local to the resolver and never cross that boundary. -/
-structure State where
-  profile : Profile
-  height : Nat
-  tip : Hash32
-  chainWork : Nat
-  headers : Array HeaderRecord
-  entries : List (OutPoint × Coins.Coin)
-  sprout : SproutState
-  sapling : NotePoolState
-  orchard : NotePoolState
-  ironwood : NotePoolState
-  history : Option Zcash.Commitments.Historical.History
-  transparentValueBalance : Int
-  deferredValueBalance : Int
-  fdldf : Int
-  nsmValueBalance : Int
-  «prefix» : Std.TreeMap Nat PrefixEntry
 
 def State.balances (s : State) : Fees.Balances :=
   { physical := { transparent := s.transparentValueBalance, sprout := s.sprout.valueBalance,

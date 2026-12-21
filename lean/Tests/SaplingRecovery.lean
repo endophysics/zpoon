@@ -40,6 +40,7 @@ import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Retained
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs

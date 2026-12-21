@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.Proofs
 public import Zcash.Experimental.NU8.Acceptance.Retained
+public import Zcash.Experimental.NU8.Acceptance.RetainedProofs
 public import Zcash.Chain.Historical.BranchLedgerProofs
 
 @[expose] public section
@@ -10,6 +11,20 @@ namespace Zcash.Experimental.NU8.Acceptance
 open Zcash.Types Zcash.Primitives Zcash.Primitives.Historical Zcash.Validation.Historical
 open Zcash.Chain.Historical Zcash.Validation.Historical.UtxoProvenance
 open Zcash.Validation.Historical.CheckedHistory (sourceWindowAt HistoryOf)
+
+namespace Retained
+
+/-- Detaching the activation transition restores the original historical
+object, not a reconstruction from the experimental embedding. -/
+theorem activation_undo (session generation : Nat) (old : Zcash.Validation.Historical.State)
+    (source : Input) (ok : Ready (scope (embed old) generation source)) :
+    let c : Controller := ⟨⟨.historical old, []⟩, generation, session⟩
+    let next := RetainedCore.install (c := c) (x := source) ok
+    let edge : Edge := ⟨generation, source, .historical old, ok⟩
+    RetainedCore.undo next.session next.generation next.active (handle next edge) = .ok c.active :=
+  RetainedCore.undo_install (c := ⟨⟨.historical old, []⟩, generation, session⟩) (x := source) ok
+
+end Retained
 
 /-- The selected original-byte branch, with execution and independent native
 authorization kept distinct. No post-activation import rule. -/
@@ -80,17 +95,17 @@ theorem Chain.live {m start xs s} (h : Chain m start xs s) (k coin) :
   | origin => rfl
   | next _ step ih => rw [step.inventory,ih]; rfl
 
-theorem Chain.pq_creator {m pr path xs s} (o : Origin m pr path)
-    (h : Chain m (embed path.state) xs s) {k coin} (hit : (k,coin) ∈ s.entries)
+theorem Chain.pq_creator {m old xs s}
+    (h : Chain m (embed old) xs s) {k coin} (hit : (k,coin) ∈ s.entries)
     (pq : coin.payload.kind = .pq) :
     ∃ e ∈ xs, ∃ made, Coins.Born (e.request.before.height + 1) e.rows k made ∧ retainCoin made = coin := by
   have live := (h.live k coin).mp hit
   clear h hit
   induction xs with
   | nil =>
-    have old := (embed_exact path.state).noPQ (k,coin) live
-    change coin.payload.kind = .legacy at old
-    simp [old] at pq
+    have legacy := (embed_exact old).noPQ (k,coin) live
+    change coin.payload.kind = .legacy at legacy
+    simp [legacy] at pq
   | cons head tail ih =>
     rcases live.2 with earlier | created
     · obtain ⟨e,member,made⟩ := ih earlier
@@ -124,7 +139,7 @@ theorem Chain.pool_lookup {m start xs s} (h : Chain m start xs s) (pool : Shield
       intro value
       rw [writes.nullifiers, nullifierAt, ← ih.2]
       split <;> simp_all only [Option.some.injEq, eq_comm, not_true_eq_false, false_and,
-        or_false, true_and, true_or, false_or, not_false_eq_true]
+        or_false, true_and, false_or, not_false_eq_true]
 
 def credits : List Occurrence → Int
   | [] => 0

@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.Ready
-public import Zcash.Experimental.NU8.Acceptance.RetainedProofs
+public import Zcash.Experimental.NU8.Acceptance.RetainedCore
 
 @[expose] public section
 
@@ -53,15 +53,5 @@ def reissue (c : Controller) (p : Pending) (session generation : Nat) (source : 
 def resumeM [Monad m] (check : Checker m) (c : Controller) (p : Pending)
     (session generation : Nat) (source : Input) : m Outcome :=
   RetainedCore.resumeM check c p session generation source
-
-/-- Detaching the activation transition restores the original historical
-object, not a reconstruction from the experimental embedding. -/
-theorem activation_undo (session generation : Nat) (old : Zcash.Validation.Historical.State)
-    (source : Input) (ok : Ready (scope (embed old) generation source)) :
-    let c : Controller := ⟨⟨.historical old, []⟩, generation, session⟩
-    let next := RetainedCore.install (c := c) (x := source) ok
-    let edge : Edge := ⟨generation, source, .historical old, ok⟩
-    RetainedCore.undo next.session next.generation next.active (handle next edge) = .ok c.active :=
-  RetainedCore.undo_install (c := ⟨⟨.historical old, []⟩, generation, session⟩) (x := source) ok
 
 end Zcash.Experimental.NU8.Acceptance.Retained

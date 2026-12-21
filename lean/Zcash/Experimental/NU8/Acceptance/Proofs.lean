@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.Source
+public import Zcash.Experimental.NU8.Acceptance.ReadyProofs
 
 @[expose] public section
 
@@ -109,6 +109,28 @@ theorem validateM_sound {m : Meaning} {q : Scope} {b : Backend Id} {out}
     (ok : validateM b q = .ok out) : Source m q out.after := by
   obtain ⟨c,w,a,trees,mmr,r,collected,ran⟩ := validateM_steps honest.hashes honest.sapling honest.action ok
   exact ⟨b.build,c,w,r,a,trees,mmr,ran.sound prior (honest.header _) (honest.observations _ _ _ collected)⟩
+
+theorem Source.recorded {m q s} (source : Source m q s) :
+    Recorded m.sha Blake2b256.Model.hash q.before q.stop q.input.cursor s := by
+  obtain ⟨_,c,_,_,_,_,_,t⟩ := source
+  exact ⟨c.prepared.block,_,_,_,t.original.context,t.original.bytes.toCommitments,
+    t.original.commitments,t.original.unique,t.writes.profile,t.writes.height,t.writes.tip,
+    t.writes.sprout,by rw [t.writes.history]; rfl,t.writes.original⟩
+
+theorem validate_recorded {m : Meaning} {q : Scope} {header r build out}
+    (prior : Fidelity m q.before) (honest : ∀ owner, header = Header.Reply.result owner true → m.equihash owner)
+    (obs : ∀ c w, Economics.PreparedFrom m.sha q c → beginChecks q c header = .ok w → Evidence m build w.plan r)
+    (ok : validate m.sha m.pedersen m.sinsemilla build q header r = .ok out) :
+    Source m q out.after ∧ Recorded m.sha Blake2b256.Model.hash q.before q.stop q.input.cursor out.after :=
+  let step := validate_sound prior honest obs ok
+  ⟨step,step.recorded⟩
+
+theorem validateM_recorded {m : Meaning} {q : Scope} {b : Backend Id} {out}
+    (prior : Fidelity m q.before) (honest : Faithful m q b)
+    (ok : validateM b q = .ok out) :
+    Source m q out.after ∧ Recorded m.sha Blake2b256.Model.hash q.before q.stop q.input.cursor out.after :=
+  let step := validateM_sound prior honest ok
+  ⟨step,step.recorded⟩
 
 theorem Source.conservation {m q s} (source : Source m q s) :
     Economics.gap s = Economics.gap q.before ∧

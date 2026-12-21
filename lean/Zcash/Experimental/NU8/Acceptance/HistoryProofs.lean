@@ -62,15 +62,15 @@ theorem prepare_info {s : State} {b : Block.Result} {rows : List ShieldedState.E
     parentWindow s p.start = some p.old ∧ s.history = some p.parent ∧
     makeLeaf .v3 (fields s b rows roots) = .ok p.leaf := by
   cases a : s.profile.consensus.activations.nu8 with
-  | none => simp [prepare, a, bind, Except.bind] at h
+  | none => simp [prepare, a] at h
   | some start =>
     by_cases valid : start = 0 ∨ s.height + 1 < start
     · simp [prepare, a, valid, bind, Except.bind] at h
     · cases w : parentWindow s start with
-      | none => simp [prepare, a, valid, w, bind, Except.bind] at h
+      | none => simp [prepare, a, valid, w] at h
       | some old =>
         cases parentEq : s.history with
-        | none => simp [prepare, a, valid, w, parentEq, bind, Except.bind] at h
+        | none => simp [prepare, a, valid, w, parentEq] at h
         | some parent =>
           cases chk : Block.check Model.hash
               (Policy.selectedContext (s.deployment none) b.view.cursor b.view.header parent.root).block b with
@@ -108,7 +108,7 @@ theorem construct_sound {s : State} {b : Block.Result} {rows : List ShieldedStat
     obtain ⟨decoded, imported, root, rooted, finish⟩ := oldRun
     split at finish
     · rename_i same
-      simp [Plan.eval] at finish
+      simp at finish
       subst decoded
       exact ⟨imported, same ▸ rootPlan_sound rooted⟩
     · simp [Plan.eval] at finish
@@ -317,7 +317,7 @@ theorem construct_preserves_representation
       simp only [parentPlan, Plan.eval_bind, Plan.eval_ofExcept, bind_ok] at parent
       obtain ⟨decoded, imported, root, rooted, finish⟩ := parent
       split at finish
-      · simp [Plan.eval] at finish
+      · simp at finish
         subst decoded
         exact imported
       · simp [Plan.eval] at finish
@@ -348,10 +348,10 @@ theorem construct_source {s : State} {b : Block.Result} {rows : List ShieldedSta
   have parentEq : p.parent = history := Option.some.inj (info.2.2.2.1.symm.trans present)
   rw [parentPlan, oldEq, parentEq] at parent
   have imported : importCache old.epoch old.start s.height history = .ok retained := by
-    simp only [parentPlan, Plan.eval_bind, Plan.eval_ofExcept, bind_ok] at parent
+    simp only [Plan.eval_bind, Plan.eval_ofExcept, bind_ok] at parent
     obtain ⟨decoded, decodedOk, root, rooted, finish⟩ := parent
     split at finish
-    · simp [Plan.eval] at finish
+    · simp at finish
       subst decoded
       exact decodedOk
     · simp [Plan.eval] at finish

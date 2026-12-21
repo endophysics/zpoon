@@ -1,0 +1,12 @@
+[package]
+name = "nu8-suffix-miner"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+equihash = { version = "=0.3.1", features = ["solver"] }
+hex = "=0.4.3"
+sha2 = "=0.10.9"

@@ -81,6 +81,7 @@ import all Zcash.Encoding.Words.Exec
 import all Zcash.Encoding.Words.Proofs
 import all Zcash.Encoding.Words.Spec
 import all Zcash.Experimental.NU8.Acceptance.Contract
+import all Zcash.Experimental.NU8.Acceptance.Spec
 import all Zcash.Experimental.NU8.Authorization.Legacy
 import all Zcash.Experimental.NU8.Authorization.LegacyExec
 import all Zcash.Experimental.NU8.Authorization.LegacyProofs

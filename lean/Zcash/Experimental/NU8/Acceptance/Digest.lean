@@ -2,7 +2,6 @@ module
 
 public import Zcash.Experimental.NU8.Block.Staged
 public import Zcash.Experimental.NU8.Block.BatchCommon
-public import Zcash.Primitives.Sha256.Batch.Proofs
 
 @[expose] public section
 
@@ -72,18 +71,5 @@ def sha (msg : ByteArray) : Sha256.Digest :=
 
 /-- Replies preserve request order and echo the complete request. -/
 def send (sha : Sha256.Interpretation) : Block.Staged.ShaExchange := Sha256.Batch.ideal sha
-
- theorem truth (sha : Sha256.Interpretation) (job : Nat) :
-    Block.Batch.ShaSuccess sha (Block.Staged.shaChannel job (send sha)) := by
-  intro requests digests checked
-  by_cases allowed : requests.all (·.job == job)
-  · have eq := Sha256.Batch.check_truthful (Sha256.Batch.ideal_truthful sha requests)
-    simp only [Block.Staged.shaChannel, allowed, ↓reduceIte, send] at checked
-    rw [eq] at checked
-    exact Except.ok.inj checked.symm
-  · simp only [Block.Staged.shaChannel, allowed, Bool.false_eq_true, ↓reduceIte] at checked
-    cases requests with
-    | nil => simp at allowed
-    | cons request requests => simp [Sha256.Batch.check, Sha256.Batch.checkLoop] at checked
 
 end Zcash.Experimental.NU8.Acceptance.Digest

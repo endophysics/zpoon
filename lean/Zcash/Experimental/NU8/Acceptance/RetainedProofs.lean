@@ -60,7 +60,7 @@ theorem rebuild_history {base step} {check : Checker Id}
     History base step result.active := by
   induction inputs generalizing work progress with
   | nil =>
-    simp [rebuildM, Zcash.Chain.Retained.rebuildM, pure, bind] at success
+    simp [rebuildM, Zcash.Chain.Retained.rebuildM, pure] at success
     cases success
     exact history
   | cons x xs ih =>
@@ -75,7 +75,7 @@ theorem atomic_failure {check : Checker Id} {c keys inputs}
     (failed : (switchM check c keys inputs).failure ≠ none) :
     (switchM check c keys inputs).published.active = c.active := by
   cases cut : rewind c.session c.generation c.active keys with
-  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, retire, pure, bind]
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, retire, pure]
   | ok path =>
     cases h : rebuildM check ⟨path, c.generation, c.session⟩ 0 inputs <;>
       simp [switchM, Zcash.Chain.Retained.switchM, cut, h, settle, Zcash.Chain.Retained.settle, pure, bind] at failed ⊢

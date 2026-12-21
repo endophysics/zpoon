@@ -162,7 +162,7 @@ def ActionFold (group : Zcash.Pools.Orchard.Statement.GroupOps)
 
 def Job.BindingFold (group : Zcash.Pools.Orchard.Statement.GroupOps) (j : Job) (e : Evidence) : Prop :=
   match j with
-  | .old r .sapling => True
+  | .old _ .sapling => True
   | .old r pool =>
     let p := match pool with
       | .ironwood => Zcash.Validation.Historical.ActionAuthorization.Pool.ironwood
@@ -194,7 +194,7 @@ not an aggregate-circuit input and therefore does not occur in the receipt's
 proof row. Its correctness is a distinct granular provider premise. -/
 def Job.EphemeralMeaning (j : Job) : Prop :=
   match j with
-  | .old r .sapling => True
+  | .old _ .sapling => True
   | .old r pool =>
     let p := match pool with
       | .ironwood => Zcash.Validation.Historical.ActionAuthorization.Pool.ironwood

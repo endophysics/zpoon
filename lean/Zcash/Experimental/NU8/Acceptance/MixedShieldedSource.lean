@@ -2,6 +2,8 @@ module
 import all Init.Data.String.Defs
 
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
+public import Zcash.Experimental.NU8.Acceptance.MixedShieldedMessageProofs
+public import Zcash.Experimental.NU8.Authorization.Shielded.CompositionProofs
 public import Zcash.Experimental.NU8.Policy.Proofs
 public import Zcash.Experimental.NU8.Block.WireProofs
 

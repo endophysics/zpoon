@@ -42,6 +42,7 @@ import all Zcash.Chain.Historical.SeedTraceProofs
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Retained
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
@@ -50,6 +51,7 @@ import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Runtime.Historical.BranchProbe
+import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.NoteTree

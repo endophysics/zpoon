@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Policy.Exec
-public import Zcash.Validation.Historical.ScriptExecutionProofs
+public import Zcash.Validation.Historical.ScriptExecutionExec
 
 @[expose] public section
 
@@ -23,7 +23,6 @@ structure Job where
   input : Nat
   wire : InputView
   coin : Output
-  original : tx.Wire
 
 structure Record where
   occurrence : Nat
@@ -47,17 +46,6 @@ inductive Error where
 structure Decoded where
   tx : TxView
   coinbase : Bool
-  original : tx.Wire
-
-theorem v5Wire {c v} (h : Zcash.Transaction.V5.decodeExact c = .ok v) :
-    (TxView.v5 v).Wire := by
-  have wire := (Zcash.Transaction.V5.decodeExact_view_iff c v).mp h
-  simpa [TxView.Wire, wire.cursor_eq, wire.next_eq] using wire
-
-theorem v6Wire {c v} (h : Zcash.Transaction.V6.decodeExact c = .ok v) :
-    (TxView.v6 v).Wire := by
-  have wire := (Zcash.Transaction.V6.decodeExact_view_iff c v).mp h
-  simpa [TxView.Wire, wire.cursor_eq, wire.next_eq] using wire
 
 /-- Re-read the same source retained by the resolved frame; dispatch is on the
 frame, not on caller-provided version or a parallel transaction inventory. -/
@@ -65,13 +53,13 @@ def decode (r : Coins.Resolved) : Except Error (Option Decoded) :=
   match r.frame.body with
   | .modern .. => .ok none
   | .old (.v5 _) =>
-    match h : Zcash.Transaction.V5.decodeExact r.frame.request.source with
+    match Zcash.Transaction.V5.decodeExact r.frame.request.source with
     | .error _ => .error (.frame r.frame.request.ordinal)
-    | .ok v => .ok (some ⟨.v5 v, (Fees.LegacyBody.v5 (V5Projection.fields v)).coinbase, v5Wire h⟩)
+    | .ok v => .ok (some ⟨.v5 v, (Fees.LegacyBody.v5 (V5Projection.fields v)).coinbase⟩)
   | .old (.v6 _) =>
-    match h : Zcash.Transaction.V6.decodeExact r.frame.request.source with
+    match Zcash.Transaction.V6.decodeExact r.frame.request.source with
     | .error _ => .error (.frame r.frame.request.ordinal)
-    | .ok v => .ok (some ⟨.v6 v, (Fees.LegacyBody.v6 (V6Projection.fields v)).coinbase, v6Wire h⟩)
+    | .ok v => .ok (some ⟨.v6 v, (Fees.LegacyBody.v6 (V6Projection.fields v)).coinbase⟩)
 
 def outputs (occurrence : Nat) : List Coins.Coin → Except Error (List Output)
   | [] => .ok []
@@ -82,13 +70,13 @@ def outputs (occurrence : Nat) : List Coins.Coin → Except Error (List Output)
     return o :: (← outputs occurrence cs)
 
 /-- This recursive pairing rejects any truncation or wrong outpoint. -/
-def pair (occurrence : Nat) (tx : TxView) (original : tx.Wire) (previous : List Output) :
+def pair (occurrence : Nat) (tx : TxView) (previous : List Output) :
     Nat → List InputView → List Coins.Coin → List Output → Except Error (List Job)
   | _, [], [], [] => .ok []
   | i, w :: ws, c :: cs, o :: os => do
     if w.previousOutput ≠ c.point then throw (.coins occurrence)
-    let tail ← pair occurrence tx original previous (i + 1) ws cs os
-    return ⟨occurrence, tx, previous, i, w, o, original⟩ :: tail
+    let tail ← pair occurrence tx previous (i + 1) ws cs os
+    return ⟨occurrence, tx, previous, i, w, o⟩ :: tail
   | _, _, _, _ => .error (.coins occurrence)
 
 def jobsFor (epoch : Nat) (r : Coins.Resolved) : Except Error (List Job) := do
@@ -98,7 +86,7 @@ def jobsFor (epoch : Nat) (r : Coins.Resolved) : Except Error (List Job) := do
     if !r.spent.isEmpty then throw (.coins r.frame.request.ordinal)
     return []
   let previous ← outputs r.frame.request.ordinal r.spent
-  pair r.frame.request.ordinal d.tx d.original previous 0 d.tx.supported.inputs r.spent previous
+  pair r.frame.request.ordinal d.tx previous 0 d.tx.supported.inputs r.spent previous
 
 def planRows (epoch : Nat) : List Coins.Resolved → Except Error (List Job)
   | [] => .ok []
@@ -149,10 +137,10 @@ inductive Paired (occurrence : Nat) (tx : TxView) (previous : List Output) :
   | nil : Paired occurrence tx previous i [] [] [] []
   | cons {i : Nat} {wire : InputView} {coin : Coins.Coin} {output : Output}
       {wires : List InputView} {coins : List Coins.Coin} {outs : List Output}
-      {jobs : List Job} {original : tx.Wire} (point : wire.previousOutput = coin.point)
+      {jobs : List Job} (point : wire.previousOutput = coin.point)
       (rest : Paired occurrence tx previous (i + 1) wires coins outs jobs) :
       Paired occurrence tx previous i (wire :: wires) (coin :: coins) (output :: outs)
-        (⟨occurrence, tx, previous, i, wire, output, original⟩ :: jobs)
+        (⟨occurrence, tx, previous, i, wire, output⟩ :: jobs)
 
 /-- Format dispatch and all inputs for one source-bound resolved row. -/
 inductive RowCoverage (epoch : Nat) (r : Coins.Resolved) : List Job → Prop where

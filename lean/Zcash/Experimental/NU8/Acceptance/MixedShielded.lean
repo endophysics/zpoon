@@ -1,11 +1,9 @@
 module
 
 public import Zcash.Experimental.NU8.Policy.Exec
-public import Zcash.Experimental.NU8.Authorization.Shielded.CompositionProofs
+public import Zcash.Experimental.NU8.Authorization.Shielded.Coverage
 public import Zcash.Validation.Historical.SaplingAuthorizationExec
 public import Zcash.Validation.Historical.ActionAuthorizationExec
-public import Zcash.Transaction.SignatureDigest.V5.RefinementProofs
-public import Zcash.Transaction.SignatureDigest.V6.Proofs
 
 @[expose] public section
 
@@ -15,6 +13,10 @@ open Zcash.Experimental.NU8
 open Zcash.Validation.Historical
 open Zcash.Primitives.Blake2b256
 abbrev OldView := ActionAuthorization.TxView
+
+private theorem bind_success (x : Except String α) (f : α → Except String β) (z : β) :
+    (x >>= f) = .ok z ↔ ∃ y, x = .ok y ∧ f y = .ok z := by
+  cases x <;> simp [bind, Except.bind]
 
 /-- The legacy message is computed from exactly the resolved output vector.
 PQ outputs cannot be silently reinterpreted as legacy outputs. -/
@@ -48,9 +50,9 @@ private theorem previous_list {coins outputs}
       cases tailAt : coins.mapM (fun (c : Coins.Coin) => (match c.payload with
         | .legacy o => .ok ⟨o.value, o.scriptPubKey⟩
         | .pq _ => .error "oldSpentKind" : Except String Output)) with
-      | error error => simp [List.mapM_cons, payload, bind, Except.bind, tailAt, Functor.map, Except.map] at ok
+      | error error => simp [List.mapM_cons, payload, bind, Except.bind, tailAt] at ok
       | ok tail =>
-        simp [List.mapM_cons, payload, bind, Except.bind, tailAt, Functor.map, Except.map, pure, Except.pure] at ok
+        simp [List.mapM_cons, payload, bind, Except.bind, tailAt, pure, Except.pure] at ok
         subst outputs
         exact .cons payload (ih tailAt)
 
@@ -116,7 +118,7 @@ theorem old_sound {index r v result}
     ∃ outputs message, previous r = .ok outputs ∧
       v.checkedMessage Model.hash outputs = .ok message ∧
       result = .old ⟨index, r, v, outputs, message, pools v⟩ := by
-  simp only [old, Coins.bind_success, pure, Except.pure, Except.ok.injEq] at ok
+  simp only [old, bind_success, pure, Except.pure, Except.ok.injEq] at ok
   obtain ⟨outputs, prev, message, digest, same⟩ := ok
   cases h : v.checkedMessage Model.hash outputs with
   | error e => simp [h, Except.mapError] at digest
@@ -124,35 +126,6 @@ theorem old_sound {index r v result}
     simp [h, Except.mapError] at digest
     subst m
     exact ⟨outputs, message, prev, h, same.symm⟩
-
-/-- The historical digest implementation refines the independent source
-message relation for either original old-format wire grammar. -/
-theorem old_message_source {index r v result}
-    (ok : old index r v = .ok result) (wire : v.Wire) :
-    ∃ outputs message, previous r = .ok outputs ∧
-      v.CommonMessage Model.hash outputs message ∧
-      result = .old ⟨index, r, v, outputs, message, pools v⟩ := by
-  obtain ⟨outputs, message, previousAt, computed, resultAt⟩ := old_sound ok
-  refine ⟨outputs, message, previousAt, ?_, resultAt⟩
-  cases v with
-  | v5 view =>
-    cases h : Zcash.Transaction.SignatureDigest.V5.digest Model.hash view
-        (V5SignatureDigest.shieldedContext outputs) with
-    | error err => simp [ActionAuthorization.TxView.checkedMessage, h, Except.map, Except.mapError] at computed
-    | ok digest =>
-      have eq : digest.raw = message := by
-        simpa [ActionAuthorization.TxView.checkedMessage, h, Except.map, Except.mapError] using computed
-      subst message
-      exact (Zcash.Transaction.SignatureDigest.V5.digest_independent_iff Model.hash _ wire digest).mp h
-  | v6 view =>
-    cases h : Zcash.Transaction.SignatureDigest.V6.digest Model.hash view
-        (V6SignatureDigest.shieldedContext outputs) with
-    | error err => simp [ActionAuthorization.TxView.checkedMessage, h, Except.map, Except.mapError] at computed
-    | ok digest =>
-      have eq : digest.raw = message := by
-        simpa [ActionAuthorization.TxView.checkedMessage, h, Except.map, Except.mapError] using computed
-      subst message
-      exact (Zcash.Transaction.SignatureDigest.V6.digest_independent_iff Model.hash _ wire digest).mp h
 
 def row (cut : Fees.Cut) (i : Nat) (tx : Block.Wire.Tx) (r : Coins.Resolved)
     (sig : Option Zcash.Transaction.Digest.V7.Computed) : Except String Row := do
@@ -200,13 +173,13 @@ theorem rows_length {cut i txs rs sigs result}
       cases sigs with
       | nil => simp [rows] at ok
       | cons sig sigs =>
-        simp only [rows, Coins.bind_success, pure, Except.pure, Except.ok.injEq] at ok
+        simp only [rows, bind_success, pure, Except.pure, Except.ok.injEq] at ok
         obtain ⟨row, _, rest, tail, rfl⟩ := ok
         simp [ih tail]
 
 theorem prepare_length {p plan} (ok : prepare p = .ok plan) :
     plan.rows.length = p.block.view.transactions.length := by
-  simp only [prepare, Coins.bind_success, pure, Except.pure, Except.ok.injEq] at ok
+  simp only [prepare, bind_success, pure, Except.pure, Except.ok.injEq] at ok
   obtain ⟨result, h, rfl⟩ := ok
   exact rows_length h
 
@@ -225,7 +198,7 @@ theorem rows_at {cut start txs rs sigs result} (ok : rows cut start txs rs sigs 
       cases sigs with
       | nil => simp [rows] at ok
       | cons sig sigs =>
-        simp only [rows, Coins.bind_success, pure, Except.pure, Except.ok.injEq] at ok
+        simp only [rows, bind_success, pure, Except.pure, Except.ok.injEq] at ok
         obtain ⟨out, firstOk, rest, restOk, rfl⟩ := ok
         cases i with
         | zero =>
@@ -241,7 +214,7 @@ theorem prepare_at {p plan} (ok : prepare p = .ok plan) {i : Nat} {tx}
     (hit : p.block.view.transactions[i]? = some tx) :
     ∃ r sig out, p.proposal.rows[i]? = some r ∧ p.proposal.signatures[i]? = some sig ∧
       plan.rows[i]? = some out ∧ row p.request.parent.economics.cut i tx r sig = .ok out := by
-  simp only [prepare, Coins.bind_success, pure, Except.pure, Except.ok.injEq] at ok
+  simp only [prepare, bind_success, pure, Except.pure, Except.ok.injEq] at ok
   obtain ⟨result, prepared, rfl⟩ := ok
   simpa using rows_at prepared hit
 
