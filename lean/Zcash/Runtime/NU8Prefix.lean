@@ -1,8 +1,8 @@
 module
 
-meta import Lean.Elab.Command
 public import Zcash.Runtime.Historical.BranchRuntime
-public import Zcash.Experimental.NU8.Acceptance.Contract
+public import Zcash.Experimental.NU8.Acceptance.Domain
+public import Zcash.Experimental.NU8.Acceptance.Digest
 import Zcash.Runtime.FeesProfile
 
 public section
@@ -25,43 +25,50 @@ structure Replay where
   consensus : Json
   controller : Controller
 
-private def historyProfile : String :=
-  include_str "../../../fixtures/nu8-acceptance/configured-regtest-nu8-history.json"
+/-- Bind original file bytes, not a JSON reserialization. Only typed
+consensus fields affect deployment selection. -/
+def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.Profile := do
+  let some text := String.fromUTF8? bytes | throw "profile encoding"
+  let j ← Json.parse text
+  let network ← j.getObjVal? "network"
+  return ⟨← j.getObjValAs? String "profileId", Protocol.hexOfBytes (Acceptance.Digest.sha bytes).val,
+    ← j.getObjVal? "consensus" >>= Protocol.decodeConsensus,
+    ← network.getObjValAs? Bool "zebraCompatible"⟩
 
-private def historySha := "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7"
-
-run_cmd do
-  let digest ← IO.Process.output { cmd := "python3", args := #["-I", "-S", "-c",
-    "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"] } (some historyProfile)
-  unless digest.exitCode == 0 && digest.stdout == historySha ++ "\n" do
-    throwError "unreviewed NU8 funded history"
-
-/-- The extended funding group is selected before genesis. A caller cannot
-carry the expired-stream receipts across the profile boundary. -/
-def replay (input : Inputs) : IO Replay := do
-  let (base,profileId,fingerprint) ←
-    if (← IO.FS.readBinFile input.profile) == historyProfile.toUTF8 then
-      pure (historyProfile, "configured-regtest-nu8-history", historySha)
-    else do
-      let original ← FeesProfile.loadAt input.profile
-      pure (original, "configured-regtest-nu7", FeesProfile.baseSha256)
-  let baseJson ← IO.ofExcept (Json.parse base)
-  let baseConsensus ← IO.ofExcept (baseJson.getObjVal? "consensus" >>= Protocol.decodeConsensus)
+/-- Only the explicitly selected, byte-pinned original regression has an
+external schedule. Never overlay a generic or already scheduled profile. -/
+def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat) : IO Replay := do
+  let bytes ← IO.FS.readBinFile input.profile
+  let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
   let init ← IO.ofExcept (Json.parse line)
   let original ← IO.ofExcept (init.getObjVal? "consensus")
   let supplied ← IO.ofExcept (Protocol.decodeConsensus original)
-  unless decide (supplied = baseConsensus) &&
-      (init.getObjValAs? String "profileId").toOption == some profileId &&
-      (init.getObjValAs? String "profileSha256").toOption == some fingerprint do
+  unless decide (supplied = profile.consensus) &&
+      (init.getObjValAs? String "profileId").toOption == some profile.profileId &&
+      (init.getObjValAs? String "profileSha256").toOption == some profile.profileSha256 &&
+      (init.getObjValAs? Bool "zebraCompatible").toOption == some profile.zebraCompatible do
     throw (IO.userError "foreign genesis deployment")
-  let activations ← IO.ofExcept (original.getObjVal? "activations")
-  let consensus := original.setObjVal! "activations" (activations.setObjVal! "nu8" (toJson (600 : Nat)))
+  let consensus ← if legacyH600 then do
+      unless profile.profileSha256 == FeesProfile.baseSha256 && supplied.activations.nu8.isNone do
+        throw (IO.userError "legacy overlay requires the original unscheduled fixture")
+      let activations ← IO.ofExcept (original.getObjVal? "activations")
+      pure (original.setObjVal! "activations" (activations.setObjVal! "nu8" (toJson (600 : Nat))))
+    else pure original
+  let co ← IO.ofExcept (Protocol.decodeConsensus consensus)
+  let deployment := { profile with consensus := co }
+  let some activation := co.activations.nu8 | throw (IO.userError "unsupported: unscheduled")
+  match Acceptance.Deployment.select deployment activation with
+  | .ok (.modern _) => pure ()
+  | .error (.unsupported reason) => throw (IO.userError ("unsupported: " ++ reason))
+  | _ => throw (IO.userError "invalid deployment")
+  let last := cut.getD (activation - 1)
+  unless last < activation do throw (IO.userError "not a historical cut")
   let changed := init.setObjVal! "consensus" consensus
   let (.ready initial none, .single output) := Protocol.processLine .cold changed.compress
     | throw (IO.userError "invalid checked genesis")
   unless (output.getObjValAs? String "outcome").toOption == some "initialized" &&
-      initial.profile.consensus.activations.nu8 == some 600 do
+      decide (initial.profile = deployment) do
     throw (IO.userError "genesis refused")
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
     ← NoteTree.Backend.create input.native, ← NoteTree.Backend.createSapling input.native,
@@ -69,7 +76,7 @@ def replay (input : Inputs) : IO Replay := do
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
-    for h in [1:600] do
+    for h in [1:last + 1] do
       let row ← file.getLine
       let frame ← IO.ofExcept (Json.parse row)
       unless (frame.getObj?).toOption.any (·.size == 4) &&
@@ -86,11 +93,16 @@ def replay (input : Inputs) : IO Replay := do
       c := result.published
       unless c.active.state.height == h do throw (IO.userError s!"wrong replay height {h}")
     unless (← file.getLine).isEmpty do throw (IO.userError "extra replay commands")
+    unless c.active.state.height == last && decide (c.active.state.profile = deployment) do
+      throw (IO.userError "wrong historical cut")
     return ⟨initial, consensus, c⟩
   finally
     p.note.stop
     p.sapling.stop
     p.history.stop
+
+/-- The modern-only worker cannot opt into a partial prefix. -/
+def replay (input : Inputs) (legacyH600 := false) : IO Replay := replayTo input legacyH600 none
 
 private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
   let (point, coin) := entry
@@ -110,6 +122,6 @@ def observe (r : Replay) (state : Acceptance.State) : IO Json := do
   let historical ← BranchProbe.observe r.initial r.consensus state.asState
   return Json.mkObj [("historical", historical), ("entries", .arr (state.entries.toArray.map typedEntry)),
     ("fdldf", toJson state.fdldf), ("decision", .str "decision:nu8-conformance-2026-12-21"),
-    ("nu8Activation", toJson state.profile.consensus.activations.nu8), ("stop", toJson (640 : Nat))]
+    ("nu8Activation", toJson state.profile.consensus.activations.nu8), ("stop", toJson state.profile.consensus.nu8Stop)]
 
 end Zcash.Runtime.NU8Prefix

@@ -102,6 +102,39 @@ private theorem canonical_bits_success_source (bits : Nat)
   | some target =>
       exact ⟨target, decoded, by simpa [Zcash.Header.Compact.canonicalBits, decoded] using accepted⟩
 
+theorem localFuture_mono (time now later allowance : Nat)
+    (ok : SourceLocalFuture time now allowance) (h : now ≤ later) :
+    SourceLocalFuture time later allowance :=
+  Nat.le_trans ok (Nat.add_le_add_right h allowance)
+
+/-- After the preceding header guards pass, the clock error occurs exactly when
+the independent local-clock condition fails, irrespective of later checks. -/
+theorem headerChecks_localFuture_iff (state : State) (block : Block) (receivedAt : Nat)
+    (parent : block.parentHash = state.tip)
+    (version : 4 ≤ block.version)
+    (window : block.time < 2 ^ 32 ∧ medianTimePast state.headers < block.time)
+    (mtp : match state.profile.consensus.exceptions.mtpFutureFirstHeight with
+      | none => True
+      | some first => state.height + 1 < first ∨
+          block.time ≤ medianTimePast state.headers + state.profile.consensus.exceptions.mtpFutureSeconds) :
+    headerChecks state block receivedAt = .error .localFuture ↔
+      ¬ SourceLocalFuture block.time receivedAt state.profile.consensus.exceptions.localFutureSeconds := by
+  have mtpBool :
+      (match state.profile.consensus.exceptions.mtpFutureFirstHeight with
+      | none => true
+      | some first => state.height + 1 < first ||
+          block.time ≤ medianTimePast state.headers + state.profile.consensus.exceptions.mtpFutureSeconds) = true := by
+    cases h : state.profile.consensus.exceptions.mtpFutureFirstHeight with
+    | none => rfl
+    | some first => simpa [h] using mtp
+  by_cases localOk : SourceLocalFuture block.time receivedAt state.profile.consensus.exceptions.localFutureSeconds <;>
+    by_cases canonical : Zcash.Header.Compact.canonicalBits block.nBits = true <;>
+    by_cases difficulty : expectedBitsAt state.profile.consensus state.height state.headers block.time = some block.nBits <;>
+    simp only [SourceLocalFuture] at localOk <;>
+    cases h : state.profile.consensus.exceptions.mtpFutureFirstHeight <;>
+    simp_all [headerChecks, require, bind, Except.bind, SourceLocalFuture]
+  all_goals simp [Nat.not_le_of_gt localOk]
+
 /-- Successful execution establishes parent binding, relational median time,
 canonical target, and the chronological difficulty relation. -/
 theorem headerChecks_success_source (state : State) (block : Block) (receivedAt : Nat)
@@ -124,7 +157,7 @@ theorem headerChecks_success_source (state : State) (block : Block) (receivedAt 
   have bits : expectedBitsAt state.profile.consensus state.height state.headers block.time = some block.nBits :=
     of_decide_eq_true difficulty
   exact ⟨by simpa using parent, by simpa using version, parentMedian, medianTimePast_source state.headers,
-    sourceTimeWindow, sourceMtpFuture, by simpa using localFuture, sourceCanonical,
+    sourceTimeWindow, sourceMtpFuture, by simpa [SourceLocalFuture] using localFuture, sourceCanonical,
     bits ▸ expectedBitsAt_sound state.profile.consensus state.height state.headers block.time⟩
 
 private theorem coinbase_shape_success_source (coinbase : Transaction)

@@ -289,6 +289,7 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .policy _ => plain ("prepare", "policy-selection")
   | .policyMismatch => plain ("prepare", "policy-mismatch")
   | .prepare (.unsupported .nu8) => plain ("capability", "nu8")
+  | .prepare .localFuture => plain ("operational", "local-future")
   | .prepare (.rejected _ .transactionVersion) => plain ("prepare", "transaction-version")
   | .prepare (.rejected _ .headerTime) => plain ("prepare", "header-time")
   | .prepare (.rejected _ .orchardRestricted) => plain ("prepare", "orchard-restricted")

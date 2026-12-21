@@ -255,6 +255,8 @@ def execute(root, blocks, paths, name, steps):
         cmd = [paths['controls'], basis, controls]
     profile = projection.LIVE_PROFILE if name.startswith('live-') else ROOT / 'profiles/configured-regtest-nu7.json'
     prefix = root / projection.prefix(name)
+    if not name.startswith('live-'):
+        cmd.append('--legacy-h600')
     cmd += [profile, prefix / 'initialize.jsonl', prefix / 'advance.jsonl',
             paths['sha'], paths['blake'], paths['native'], paths['pq'],
             digest(paths['pq']), digest(ROOT / 'crates/bonsai-native/Cargo.lock'), paths['shielded']]

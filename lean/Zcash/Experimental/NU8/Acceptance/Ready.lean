@@ -95,7 +95,7 @@ private def issue (q : Scope) (c : Economics.Candidate) (w : Work) (a : Authoriz
   else .error (.provider "Sprout ledger disagreement")
 
 private def admit (q : Scope) : Except Failure Unit :=
-  if Supported q then .ok () else .error (.unsupported "configured NU8 interval or retained context")
+  if Supported q then .ok () else .error (domainFailure q)
 
 @[no_expose] def validate (sha : Sha256.Interpretation) (pedersen : Pedersen) (sinsemilla : Sinsemilla)
     (build : Authorization.PQ.Build) (q : Scope) (header : Header.Reply) (r : Answers) :
@@ -121,7 +121,7 @@ private def comparison (mmr : MMR) : Except Failure (Option MMR) → Except Fail
 
 @[no_expose] def validateM [Monad m] (backend : Backend m) (q : Scope) :
     m (Except Failure (Ready q)) := do
-  let .ok () := admit q | return .error (.unsupported "configured NU8 interval or retained context")
+  let .ok () := admit q | return .error (domainFailure q)
   backend.milestone "admitted"
   match Economics.staged backend.send q with
   | .error e => return .error e

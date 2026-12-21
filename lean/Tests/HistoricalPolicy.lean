@@ -30,7 +30,7 @@ private def deployment : Profile :=
       #[(⟨0, 11, 13, 7, 100, #[.direct ⟨.transparent, "ecc", recipientScript⟩]⟩ : FundingStream),
         ⟨1, 11, 13, 5, 100, #[.direct ⟨.transparent, "zf", recipientScript⟩]⟩,
         ⟨2, 11, 13, 8, 100, #[.direct ⟨.transparent, "mg", recipientScript⟩]⟩], #[]⟩,
-    ⟨0, none, 0, false, none⟩, some 26, none⟩, false⟩
+    ⟨0, none, 0, false, none⟩, some 26, none, none⟩, false⟩
 
 private def rulesAt (height : Nat) : Option Policy :=
   match selectPolicy deployment ⟨⟨height - 1⟩, height⟩ with
@@ -310,6 +310,42 @@ private def coinbase (height : Nat) (script : ByteArray) (notes : List Hash32) :
 
 private def candidate (height : Nat) (headerRoot : Hash32) (script : ByteArray) (notes : List Hash32 := []) : Block :=
   { emptyBlock with parentHash := 1, commitment := headerRoot, transactions := [coinbase height script notes] }
+
+private def timingParent : State :=
+  let s := parent 9
+  let c := s.profile.consensus
+  { s with profile := { s.profile with consensus :=
+    { c with exceptions := { c.exceptions with localFutureSeconds := 10 } } } }
+
+private def medianLimitedParent : State :=
+  let s := parent 9
+  let c := s.profile.consensus
+  { s with profile := { s.profile with consensus :=
+    { c with exceptions := { c.exceptions with mtpFutureFirstHeight := some 0, mtpFutureSeconds := 100 } } } }
+
+private def headerFailure (s : State) (b : Block) (now : Nat) : Option RuleError :=
+  match headerChecks s b now with
+  | .error e => some e
+  | .ok () => none
+
+-- The same block becomes eligible at the allowance boundary without changing its source.
+#guard headerFailure timingParent (candidate 9 0 recipientScript) 889 == some .localFuture
+#guard headerFailure timingParent (candidate 9 0 recipientScript) 890 == none
+#guard headerFailure (parent 9) (candidate 9 0 recipientScript) 899 == some .localFuture
+#guard headerFailure (parent 9) (candidate 9 0 recipientScript) 900 == none
+#guard (match workerPrepare (.ready (parent 9) none) (candidate 9 0 recipientScript) 899 with
+  | (.ready unchanged none, .operational "local-future") =>
+    unchanged.height == (parent 9).height && unchanged.tip == (parent 9).tip
+  | _ => false)
+-- Median-time and difficulty failures remain permanent once their guard is reached.
+#guard headerFailure (parent 9) { candidate 9 0 recipientScript with time := 0 } 0 ==
+  some (.rejected .prepare .headerTime)
+#guard headerFailure medianLimitedParent (candidate 9 0 recipientScript) 0 ==
+  some (.rejected .prepare .headerTime)
+#guard headerFailure medianLimitedParent (candidate 9 0 recipientScript) 900 ==
+  some (.rejected .prepare .headerTime)
+#guard headerFailure (parent 9) { candidate 9 0 recipientScript with nBits := 0 } 900 ==
+  some (.rejected .prepare .difficulty)
 
 #guard (prepareBlock (parent 8) (candidate 8 0 ByteArray.empty [44]) 900).toOption.isNone
 #guard ((prepareBlock (parent 9) (candidate 9 0 ByteArray.empty [44]) 900).toOption.map fun p =>

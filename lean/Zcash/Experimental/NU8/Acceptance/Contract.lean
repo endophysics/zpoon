@@ -52,6 +52,7 @@ def Scope.request (q : Scope) (funding : Fees.Scope) : Policy.Request :=
   ⟨q.before.deployment q.stop, q.input, q.before.parent, funding⟩
 
 inductive Failure where
+  | timeDeferred
   | rejected (rule : String)
   | unsupported (domain : String)
   | provider (observation : String)

@@ -101,9 +101,9 @@ def _admission_refusal(root: Path, output: Path, label: str, launches: list[dict
     (observed,), call = _trial(output, label, launches, command, 2, 1)
     require(observed["request"]["id"] == label, f"{label}: wrong raw admission request")
     timing = label == RECEIVED_TOO_EARLY
-    code = "header-time" if timing else RAW_V5_REFUSALS[label]
+    code = "local-future" if timing else RAW_V5_REFUSALS[label]
     _prefix_equals(call["command"][3], launch["command"][3], label)
-    _refused(observed, ("prepare", code), original, "header-component", label)
+    _refused(observed, ("operational" if timing else "prepare", code), original, "header-component", label)
     result = _source_reference(observed, reached_header=False)
     received = int(call["command"][4])
     if timing:

@@ -76,6 +76,7 @@ private def scope (profiles : List (String × Profile)) (j : Json) : Except Stri
 
 private def failure (e : Acceptance.Failure) : Json :=
   let (status,reason) := match e with
+    | .timeDeferred => ("operational", "local-future")
     | .rejected s => ("rejected",s) | .unsupported s => ("unsupported",s)
     | .operational s => ("operational",s) | .stale s => ("stale",s) | .provider s => ("provider",s)
   .mkObj [("status",toJson status),("reason",toJson reason)]

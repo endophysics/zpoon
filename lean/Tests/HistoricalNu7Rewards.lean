@@ -30,7 +30,7 @@ private def consensus : Consensus :=
     ⟨200, 9, 0, 17, 16, 32, 150, 75, false, some 299187⟩,
     ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false,
       #[], 6, #[stream], #[]⟩,
-    ⟨0, none, 0, false, none⟩, some 408, some ⟨1_000, 480⟩⟩
+    ⟨0, none, 0, false, none⟩, some 408, some ⟨1_000, 480⟩, none⟩
 
 private def rules : RewardRules :=
   ⟨emissionAt true (some 6) (some 480), true, true⟩

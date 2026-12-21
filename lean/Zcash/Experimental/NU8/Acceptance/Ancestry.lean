@@ -31,9 +31,8 @@ authorization kept distinct. No post-activation import rule. -/
 structure Origin (m : Meaning) (pr : HistoricalPrimitives) (path : Branch.Path) : Prop where
   execution : Branch.BranchHistory m.sha Blake2b256.Model.hash m.sinsemilla m.pedersen path
   authorized : Branch.FullSource pr path
-  cut : path.state.height = 599
+  cut : ActivationCut (embed path.state)
   configuration : Configured (embed path.state)
-  active : path.state.history.isSome = true
   initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen path.state.profile
   initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla
 
@@ -43,17 +42,14 @@ theorem Origin.fidelity {m pr path} (o : Origin m pr path) : Fidelity m (embed p
   obtain ⟨ironwood,_,hi⟩ := modern .ironwood
   refine ⟨⟨sapling,orchard,ironwood⟩,hs,ho,hi,?_⟩
   have recorded := o.execution.ledgerEpoch.2.1
-  cases old : sourceWindowAt path.state.profile.consensus path.state.height with
-  | none =>
-    have absent := recorded.2.2
-    rw [old] at absent
-    have present := o.active
-    change path.state.history = none at absent
-    simp [absent] at present
-  | some window =>
-    have height : (embed path.state).height = 599 := o.cut
-    exact History.historical_prefix_represented (s := embed path.state) (blocks := Branch.occurrences path)
-      o.configuration.2.1 (by decide) (by omega) (by omega) old recorded
+  obtain ⟨_,window⟩ := o.cut.historicalWindow o.configuration
+  exact History.historical_prefix_represented (s := embed path.state) (blocks := Branch.occurrences path)
+    o.cut (Nat.succ_pos _) (Nat.lt_succ_self _) (Nat.le_refl _) window recorded
+
+theorem Origin.lift {m pr path} (o : Origin m pr path) :
+    Embedding path.state (embed path.state) ∧
+    (embed path.state).reserve = path.state.nsmValueBalance ∧ Fidelity m (embed path.state) :=
+  ⟨embed_exact _,o.cut.no_reseed o.configuration,o.fidelity⟩
 
 /-- Every lifted output comes from a recorded creator in the actual active
 prefix, with original value, script, version, physical ordinal and height. -/

@@ -164,7 +164,7 @@ private def configured : Consensus :=
     some 280, some 296, some 412, some 420, some 480, none⟩,
    ⟨200, 9, 0, 17, 16, 32, 150, 75, false, some 299187⟩,
    ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false, #[], 6, #[], #[]⟩,
-   ⟨0, none, 0, false, none⟩, some 408, none⟩
+   ⟨0, none, 0, false, none⟩, some 408, none, none⟩
 
 -- Supplied state/receipts, not an admission witness. The same structurally
 -- bound V5 projection feeds the actual execution-side window and leaf APIs.

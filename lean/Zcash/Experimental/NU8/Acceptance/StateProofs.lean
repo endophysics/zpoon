@@ -75,10 +75,12 @@ theorem embed_exact (s : Zcash.Validation.Historical.State) : Embedding s (embed
     obtain ⟨u,_,rfl⟩ := (entries k c).mp member
     rfl
 
-theorem reserve_after_seed (s : State) (h : s.profile.consensus.activations.nu7 = some 480)
-    (activated : 599 ≤ s.height) : s.reserve = s.nsmValueBalance := by
+theorem reserve_after_seed (s : State) {seed : Nat}
+    (h : s.profile.consensus.activations.nu7 = some seed)
+    (positive : 0 < seed) (activated : seed ≤ s.height) : s.reserve = s.nsmValueBalance := by
   cases params : s.profile.consensus.nu7 <;>
-    simp [State.reserve, h, params, Zcash.Accounting.Historical.nsmLogicalReserve, show s.height ≠ 479 by omega]
+    simp [State.reserve, h, params, Zcash.Accounting.Historical.nsmLogicalReserve,
+      show s.height ≠ seed - 1 by omega]
 
 
 end Zcash.Experimental.NU8.Acceptance

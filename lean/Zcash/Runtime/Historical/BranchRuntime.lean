@@ -131,6 +131,8 @@ public def code : Failure → String
   | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
   | .provider => "provider" | .resource => "resource"
   | .prepare (.prepare (.unsupported .nu8)) => "capability"
+  | .prepare (.prepare .localFuture) => "local-future"
+  | .prepare (.prepare (.rejected _ .headerTime)) => "header-time"
   | .prepare _ => "prepare"
   | .finish (.completion .receipt) => "receipt"
   | .finish (.scriptExecution (.script ..)) => "script"
