@@ -22,20 +22,31 @@ PROFILES = {
     'expired': 'f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e',
     'funded': 'e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421',
     'direct': 'e9ebc9cb848c63e3bb6034bb482f5f0109a414ff0fd64007f05d5c168d385d81',
+    'expiry-activation': 'f8776b16c65fa375360f9b10f1e080839b17ac839149baec6325f02415fdb242',
+    'small-subsidy': 'a2d46b3c4a4edfe38eb757d3a3d1d6b23e199dca3e043f9ae9441476e36a16ab',
+    'history': 'f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7',
 }
 MAX = 2_100_000_000_000_000
 
 
 def _schedule(height, reserve, profile):
     # ZIP-207 adjusted halvings and ZIP-237 ceiling of the parent reserve.
-    halving = (3 * (2 * 6 + 480 - 6) + height - 480) // (3 * 288)
-    scheduled = (1_250_000_000 // 2 // 3) // 2**halving if halving < 64 else 0
-    numerator = 6_931_680_000 // (3 * 288)
-    additional = (reserve * numerator + 10_000_000_000 - 1) // 10_000_000_000 if height >= 600 else 0
+    if profile == 'small-subsidy':
+        halving = (3 * (2 * 6 + 480 - 6) + height - 480) // (3 * 48)
+        scheduled = (1_250_000_000 // 2 // 3) // 2**halving if halving < 64 else 0
+        numerator = 6_931_680_000 // (3 * 48)
+    else:
+        halving = (3 * (2 * 6 + 480 - 6) + height - 480) // (3 * 288)
+        scheduled = (1_250_000_000 // 2 // 3) // 2**halving if halving < 64 else 0
+        numerator = 6_931_680_000 // (3 * 288)
+    reissuance = 486 if profile == 'history' else 600
+    additional = (reserve * numerator + 10_000_000_000 - 1) // 10_000_000_000 if height >= reissuance else 0
     total = scheduled + additional
-    active = profile in ('funded', 'direct') and 600 <= height < 636
+    end = 8050 if profile == 'small-subsidy' else 636
+    active = profile in ('funded', 'direct', 'small-subsidy', 'history') and 296 <= height < end
+    redirected = active and height >= (8000 if profile == 'small-subsidy' else 600)
     return (scheduled, additional, total * 12 // 100 if active else 0,
-            total * 8 // 100 if active and profile == 'funded' else 0)
+            total * 8 // 100 if redirected and profile in ('funded', 'small-subsidy', 'history') else 0)
 
 
 def _height_script(height):
@@ -105,7 +116,8 @@ def original(ident, job, height, profile, reserve, balances, entries, raw, tip, 
     """The inherited framing cut is not the selected funding revision."""
     q = {'id': ident, 'job': job, 'sourceHex': raw.hex(), 'start': 0, 'limit': len(raw),
          'budget': 3_000_000, 'countBudget': 100_000}
-    cut = {'profile':PROFILES[profile], 'revision':wire.SOURCE, 'activation':'600',
+    cut = {'profile':PROFILES[profile], 'revision':wire.SOURCE,
+           'activation':str({'expiry-activation':636, 'small-subsidy':8000}.get(profile, 600)),
            'maxSubsidy':'1250000000', 'parentId':tip, 'parent':str(height-1), 'height':str(height)}
     q['context'] = {'history':root, 'epoch':BRANCH, 'mode':'historyAuthorization', 'cut':cut}
     if construct:
@@ -123,6 +135,46 @@ def _request(ident, job, height, profile, reserve, balances, entries, txs):
     raw[4:36] = bytes.fromhex(TIP)
     return original(ident, job, height, profile, reserve, balances, entries,
                     raw, TIP, '13'*32, construct=True)
+
+
+def _signed_prefix(rows, *, negative, over):
+    """Economic-only V7 occurrences. No assertion about shielded note backing.
+
+    Move X Ironwood to a real earlier-in-block transparent outpoint, optionally
+    remove Y from Ironwood, then return that outpoint to Ironwood. The final
+    balances fit even when exactly one intermediate coordinate exceeds M.
+    """
+    name = 'negative' if negative else 'positive'
+    ident = f'economic-signed-{name}-' + ('one-over' if over else 'endpoint')
+    s, e, _, _ = _schedule(600, 20001, 'expired')
+    subsidy = s + e
+    x = MAX - subsidy + int(over and not negative)
+    y = subsidy + int(over) if negative else 0
+    cb = _modern_cb(600, subsidy, [], 0, 0, 0)
+    effect, auth = admission.shield.orchard(1, flags=1)
+    first = admission._v7(
+        effects=[(0, 0, tr.payload(outs=[tr.legacy(x, b'\x51')])), (4, 0, effect)],
+        auths=[(4, 0, auth)], deltas=[(0, 0, -x), (4, 0, x)], expiry=600)
+    txs = [cb, first]
+    if y:
+        effect, auth = admission.shield.orchard(1, seed=110, flags=1)
+        txs.append(admission._v7(effects=[(4, 0, effect)], auths=[(4, 0, auth)],
+                                 deltas=[(4, 0, y), (6, 0, -y)], expiry=600))
+    context = dict(id=ident, job=len(rows)+1, epoch=BRANCH, budget=3_000_000)
+    outpoint = dict(hash=coin._txid(context, coin._source(first), 1), index=0)
+    effect, auth = admission.shield.orchard(1, seed=120, flags=2)
+    txs.append(admission._v7(
+        effects=[(0, 0, tr.payload(ins=[coin._input(outpoint)])), (4, 0, effect)],
+        auths=[(0, 0, tr.record()), (4, 0, auth)],
+        deltas=[(0, 0, x), (4, 0, -x)], expiry=600))
+    before = [0, 0, 0, 0, MAX-subsidy, 0, 0]
+    after = [subsidy, 0, 0, 0, before[4]-y, 0, 0]
+    assert max(subsidy+x, x+y) == MAX+int(over) and min(after) >= 0 and sum(after) <= MAX
+    request = _request(ident, len(rows)+1, 600, 'expired', 20001, before, [], txs)
+    result = dict(status='ok', scheduled=s, additional=e, deferred=0, fdldf=0,
+                  fees=0, mandatory=0, voluntary=y, reserve=20001-e+y, balances=after, recovered=[])
+    rows.append((ident, 'arithmetic', request,
+                 dict(status='rejected', reason='pools') if over else result))
 
 
 def cases(fixture: dict) -> list[tuple[str, str, dict, dict]]:
@@ -198,6 +250,25 @@ def cases(fixture: dict) -> list[tuple[str, str, dict, dict]]:
     for h in (605, 606, 623, 624, 635, 636, 637):
         add(f'period-and-end-{h}', 'schedule', height=h)
     add('expired-late-activation', 'schedule', profile='expired', height=636)
+    # Activation coincides with the exclusive H3 end, rather than merely
+    # querying the end of a profile activated earlier.
+    for version in (5, 6, 7):
+        add(f'expiry-activation-v{version}', 'schedule', profile='expiry-activation',
+            height=636, version=version)
+    add('fdldf-preserved-at-expiry', 'schedule', height=636,
+        balances=[1_000_000_000,0,0,0,100,100,7])
+    add('fdldf-preserved-after-expiry', 'schedule', height=637,
+        balances=[1_000_000_000,0,0,0,100,100,7])
+    # At height 8000 the scheduled subsidy has halved to zero; reissuance
+    # supplies 8 or 12. Active positive-rate streams round to (0,0) or (1,0).
+    for version in (5, 6, 7):
+        add(f'small-both-zero-v{version}', 'rounding', profile='small-subsidy',
+            height=8000, reserve=1500, version=version)
+        add(f'small-deferred-only-v{version}', 'rounding', profile='small-subsidy',
+            height=8000, reserve=2300, version=version)
+    add('small-wire-zero-fdldf', 'rounding', profile='small-subsidy', height=8000, reserve=2300,
+        deposit_edit=lambda ds: ds + [(1, 0)],
+        expected_error={'status':'rejected','reason':'coinbase'})
     add('opening-nonzero', 'activation', balances=[1_000_000_000,0,0,0,100,100,1],
         expected_error={'status':'rejected','reason':'fdldfOpening'})
     add('later-fdldf-preserved', 'activation', height=601, balances=[1_000_000_000,0,0,0,100,100,7])
@@ -245,11 +316,19 @@ def cases(fixture: dict) -> list[tuple[str, str, dict, dict]]:
     add('pool-one-over-maximum', 'arithmetic', profile='expired',
         balances=[MAX - 104_166_682,0,0,0,0,0,0],
         expected_error={'status':'rejected','reason':'pools'})
-    # Coinbase raises transparent over MAX; the later ordinary spend cancels
-    # it in the final sum but cannot erase the checked occurrence prefix.
+    # Signed changes +104166685, -3 fit. M+2 is not an installed balance.
+    # Preserve the reviewed block; back the supplied parent exactly, including
+    # the untouched remainder. Neither outpoint represents proved ancestry.
     add('pool-overshoot-then-cancellation', 'arithmetic', profile='expired',
-        balances=[MAX - 104_166_683,0,0,0,0,0,0], ordinary=((7,3,0),),
-        expected_error={'status':'rejected','reason':'pools'})
+        balances=[MAX - 104_166_683,0,0,0,0,0,0], ordinary=((7,3,0),))
+    _, _, boundary, expected = rows[-1]
+    spent, = boundary['entries']
+    remainder = boundary['balances'][0] - int(spent['coin']['value'])
+    boundary['entries'].append(coin._entry(coin._coin(seed=66, value=remainder, created=300)))
+    assert expected['balances'][0] == MAX-1 and expected['reserve'] == 19985
+    for negative in (False, True):
+        for over in (False, True):
+            _signed_prefix(rows, negative=negative, over=over)
     add('v5-only-fees', 'fees', version=5, ordinary=((5,3,0),(5,2,0)))
     add('v6-only-fees', 'fees', version=6, ordinary=((6,3,0),(6,2,0)))
     add('ordinary-removal', 'removals', ordinary=((7,3,7),))

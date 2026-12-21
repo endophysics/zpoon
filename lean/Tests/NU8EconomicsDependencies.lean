@@ -658,7 +658,8 @@ run_cmd do
       ``Source.original,``Source.ordered,
       ``Source.coinbase,``Source.coordinates,``Source.aggregate,``Source.accounting,``Source.combined,
       ``Source.fdldf,``Source.no_withdrawal,``Source.gap_eq,``History.conservation,``History.supply,
-      ``retained,``failed] do
+      ``Fees.blockDeltas_iff,``Fees.poolLoop_iff,``Fees.settleBy_iff,``Fees.settle_iff,
+      ``Coins.economicSettle_iff,``Coins.assess_iff,``retained,``failed] do
     let axioms ← collectAxioms root
     for n in axioms do
       unless [``Classical.choice,``propext,``Quot.sound].contains n do throwError "unexpected axiom {n} at {root}"
@@ -674,7 +675,8 @@ run_cmd do
     (``Source.accounting,[``Coins.public_accounting,``Fees.ReserveSource.subsidy_agreement,
       ``Schedule.no_reseed,``Coins.EconomicReadback],[]),
     (``Source.original,[``Policy.PreparedFrom.original,``Coins.EconomicRows.index],[]),
-    (``Source.coordinates,[``Coins.EconomicPoolSteps.sum,``credits,``Schedule.deposits_exact],[]),
+    (``Source.coordinates,[``Coins.EconomicPoolSteps.sum,``Fees.SignedSteps,``Fees.Installed.sum,
+      ``SourceSignedPoolAmounts,``credits,``Schedule.deposits_exact],[]),
     (``History.supply,[``Source.gap_eq,``Source.combined,``Zcash.Chain.Historical.Seed.Certificate.logical_supply],[])]
   for (root,required,forbidden) in tests do
     let seen ← visit env root false
@@ -683,13 +685,24 @@ run_cmd do
     logInfo m!"nu8-economics: private closure {root}: {seen.toList.length}; requires {required}; excludes {forbidden}"
   let runtime ← visit env ``Zcash.Runtime.NU8EconomicsProbe.run true
   for n in [``Economics.prepare,``Economics.staged,``plan,``future,``payments,``Policy.prepare,
-      ``Authorization.submit,``Coins.assess,``Fees.oldClaim,``Fees.reserve,``Fees.settleBy,``finish,
+      ``Authorization.submit,``Coins.assess,``Fees.oldClaim,``Fees.reserve,``Fees.settleBy,
+      ``Fees.blockDeltas,``signedPoolAmounts,``Fees.issuedOk,``finish,
       ``recoveryJob,``checkRecovery,``replayLocal,``localAnswer,``Zcash.Primitives.Blake2b256.hash,
       ``Zcash.Runtime.NU8Recovery.collect,``Zcash.Runtime.NU8Recovery.decode,``consumeCoinbaseOutputMatch] do
     unless runtime.contains n do throwError "runtime bypasses {n}"
     logInfo m!"nu8-economics: executed closure contains {n}"
   logInfo m!"nu8-economics: checked {runtime.toList.length} runtime declarations for substitutions"
 
+#print Fees.SignedSteps
+#print Fees.Installed
+#print Fees.IssuedRange
+#print Coins.EconomicSettlement
+#print Fees.ReserveSource
+#print Fees.blockDeltas
+#print Fees.settleBy
+#print FundingSchedule
+#print Settlement
+#print PreparedFrom
 #print Schedule
 #print Transition
 #print Source

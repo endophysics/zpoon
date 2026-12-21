@@ -13,11 +13,18 @@ open Zcash.Runtime.Historical Zcash.Runtime.LegacyIdentity
 
 private def funded : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-funded.json"
 private def directProfile : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-direct.json"
+private def expiryProfile : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-expiry-activation.json"
+private def smallProfile : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-small-subsidy.json"
+private def historyProfile : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-history.json"
 private def fundedId := "e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421"
 private def directId := "e9ebc9cb848c63e3bb6034bb482f5f0109a414ff0fd64007f05d5c168d385d81"
+private def expiryId := "f8776b16c65fa375360f9b10f1e080839b17ac839149baec6325f02415fdb242"
+private def smallId := "a2d46b3c4a4edfe38eb757d3a3d1d6b23e199dca3e043f9ae9441476e36a16ab"
+private def historyId := "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7"
 
 run_cmd do
-  for (text,expected) in [(funded,fundedId),(directProfile,directId)] do
+  for (text,expected) in [(funded,fundedId),(directProfile,directId),
+      (expiryProfile,expiryId),(smallProfile,smallId),(historyProfile,historyId)] do
     let digest ← IO.Process.output {cmd := "python3",args := #["-I","-S","-c",
       "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"]} (some text)
     unless digest.exitCode == 0 && digest.stdout == expected ++ "\n" do
@@ -62,7 +69,10 @@ private def scope (profiles : List (String × Profile)) (j : Json) : Except Stri
   let input : Block.Input := ⟨⟨← decodeHex (← j.getObjVal? "sourceHex"),
     ← j.getObjValAs? Nat "start",← j.getObjValAs? Nat "limit"⟩,← j.getObjValAs? Nat "job",
     ← j.getObjValAs? Nat "countBudget",← j.getObjValAs? Nat "budget"⟩
-  return ⟨before,some 640,input,1700000000⟩
+  -- The retained research capability window starts at the configured NU8
+  -- activation. Keep the original H640 boundary for the earlier profiles.
+  let stop := max 640 (p.consensus.activations.nu8.getD 600 + 40)
+  return ⟨before,some stop,input,1700000000⟩
 
 private def failure (e : Acceptance.Failure) : Json :=
   let (status,reason) := match e with
@@ -119,8 +129,14 @@ private def checked : Except String α → IO α
 
 def run (native : String) : IO Unit := do
   let base ← FeesProfile.loadAt "profiles/configured-regtest-nu7.json"
+  let expiry ← checked (profile expiryProfile expiryId)
+  let small ← checked (profile smallProfile smallId)
+  let history ← checked (profile historyProfile historyId)
+  unless Zip219.validProfile expiry && Zip219.validProfile small && Zip219.validProfile history do
+    throw (IO.userError "invalid configured economics profile")
   let profiles := [("expired",← checked (profile base FeesProfile.baseSha256 true)),
-    ("funded",← checked (profile funded fundedId)),("direct",← checked (profile directProfile directId))]
+    ("funded",← checked (profile funded fundedId)),("direct",← checked (profile directProfile directId)),
+    ("expiry-activation",expiry),("small-subsidy",small),("history",history)]
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (64 * 1024 * 1024)
   let stream ← IO.getStdout
   repeat

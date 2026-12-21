@@ -129,11 +129,10 @@ def run(root, directory):
         temp = Path(tmp)
         overlay = temp / 'lean'
         shutil.copytree(leanroot / '.lake/build/lib/lean', overlay, copy_function=os.link)
-        for rel in ('fixtures/nu8-economics/configured-regtest-nu8-funded.json',
-                    'fixtures/nu8-economics/configured-regtest-nu8-direct.json'):
-            dst = temp / rel
+        for profile in (root / 'fixtures/nu8-economics').glob('configured-regtest-nu8-*.json'):
+            dst = temp / profile.relative_to(root)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(root / rel, dst)
+            shutil.copyfile(profile, dst)
         path = str(overlay) + os.pathsep + str(leanroot / '.lake/build/lib/lean')
         env['LEAN_PATH'] = path
         lean_command = shutil.which('lean')
