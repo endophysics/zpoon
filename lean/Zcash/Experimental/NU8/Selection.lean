@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Selection.Proofs
+public import Zcash.Experimental.NU8.Selection.Managed
 
 /-!
 Opt-in selection over a locally observed set of checked historical and NU8

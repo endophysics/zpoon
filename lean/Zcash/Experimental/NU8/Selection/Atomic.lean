@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Selection.Spec
+public import Zcash.Experimental.NU8.Selection.History
 public import Zcash.Chain.Historical.CutProofs
 
 @[expose] public section

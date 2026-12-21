@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Selection.Spec
+public import Zcash.Experimental.NU8.Selection.History
 public import Zcash.Experimental.NU8.Block.WireProofs
 public import Zcash.Experimental.NU8.Acceptance.Ancestry
 public import Zcash.Chain.Historical.SelectionProofs
@@ -147,7 +147,7 @@ structure Certified (m : Meaning) (root : Branch.Path) (i : Image) : Prop where
   profile : i.profile = root.state.profile
   cut : i.recent ≠ [] → ActivationCut (embed i.past.state) ∧ Configured (embed i.past.state)
   suffix : Active m i.past i.suffix
-  total : SourceTotal i.past i.recent i.work
+  total : SourceTotal i.past (i.recent.map RetainedCore.Edge.source) i.work
 
 private theorem initial {m root} (h : Branch.Certified (primitives m) root) : Certified m root ⟨root,[]⟩ :=
   ⟨⟨[],.here⟩,h,rfl,rfl,by simp,.root rfl,.base (Zcash.Chain.Historical.Selection.stored_total h)⟩

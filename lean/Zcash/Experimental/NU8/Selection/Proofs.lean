@@ -77,7 +77,7 @@ theorem Provenance.readback (h : Provenance m pr root i) (active : i.recent ≠ 
 /-- The work here is `SourceTotal`, not a caller's number or a number
 extracted from the truncated serialization of an MMR. -/
 theorem greatest (registry : Registry.Sound v (primitives m) root s) (laws : Refines m v)
-    (selected : winner s = some t) : Greatest s t := by
+    (selected : winner s = some t) : Greatest (roster s) t := by
   have best := Zcash.Chain.Historical.Selection.choose_best
     (work := score) (rank := Tip.rank) (xs := eligible s) selected
   obtain ⟨mem,allowed⟩ := Registry.eligible_iff.mp best.1
@@ -91,7 +91,7 @@ theorem greatest (registry : Registry.Sound v (primitives m) root s) (laws : Ref
 theorem source_greatest (registry : Registry.Sound v (primitives m) root s) (laws : Refines m v)
     (selected : winner s = some t) (a : Authority m pr root)
     (residual : ∀ u ∈ eligible s, Residual pr root u.path.image) :
-    Greatest s t ∧ ∀ u ∈ eligible s, Provenance m pr root u.path.image := by
+    Greatest (roster s) t ∧ ∀ u ∈ eligible s, Provenance m pr root u.path.image := by
   refine ⟨greatest registry laws selected,?_⟩
   intro u member
   exact ((registry.valid u (Registry.eligible_iff.mp member).1).certified a.execution laws).provenance
@@ -123,7 +123,7 @@ theorem publication (registry : Registry.Sound v (primitives m) root s) (laws : 
     (current : Valid v root s.current.session s.current.active)
     (ok : (Atomic.publish v s key).status = .published) :
     let next := (Atomic.publish v s key).book
-    ∃ u, winner s = some u ∧ key = ticket s u ∧ Greatest s u ∧
+    ∃ u, winner s = some u ∧ key = ticket s u ∧ Greatest (roster s) u ∧
       Valid v root next.current.session next.current.active ∧ Matches next.current.active u.path ∧
       imageInputs next.current.active.image = imageInputs u.path.image ∧
       next.current.active.image.work = score u ∧ s.current.generation < next.current.generation ∧
@@ -154,7 +154,7 @@ theorem checked_publication (old : Nat → Branch.Controller → Branch.Candidat
     (ok : (publishM (staged old new) s key).status = .published)
     (fresh : Residual pr root (publishM (staged old new) s key).book.current.active.image) :
     let next := (publishM (staged old new) s key).book
-    ∃ u, Greatest s u ∧ key = ticket s u ∧ Matches next.current.active u.path ∧
+    ∃ u, Greatest (roster s) u ∧ key = ticket s u ∧ Matches next.current.active u.path ∧
       imageInputs next.current.active.image = imageInputs u.path.image ∧
       Provenance m pr root next.current.active.image ∧
       ∀ contender ∈ eligible s, Provenance m pr root contender.path.image := by
