@@ -79,9 +79,7 @@ private theorem coinbase_effect {co p x r d flows h f fees reserve parent volunt
     cases body : r.frame.body <;> simp only [EconomicReadback,body] at read
     case old =>
       obtain ⟨_,_,_,_,_,_,flow,_⟩ := read
-      obtain ⟨_,_,_,_,deposits,_,_,_,eq⟩ := claim
-      have total : f.total = sourceDeferredContribution co h reserve.subsidy := by
-        unfold Fees.Funding.total; rw [deposits]; split <;> simp_all
+      have eq := Fees.LegacyTerms.claim claim
       have splitFees := reward.equations.2.1
       rw [flow]; simp only [Fees.Detail.voluntary]; omega
   | modern v proj cb =>

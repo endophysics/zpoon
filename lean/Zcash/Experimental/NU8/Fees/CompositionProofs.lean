@@ -90,9 +90,7 @@ theorem coinbase_effect {co h x d f fees r parent u}
   have splitFees := reward.equations.2.1
   cases d with
   | old l =>
-    obtain ⟨_,_,_,_,deposits,_,_,_,eq⟩ := check
-    have total : f.total = sourceDeferredContribution co h r.subsidy := by
-      unfold Funding.total; rw [deposits]; split <;> simp_all
+    have eq := LegacyTerms.claim check
     simp only [Detail.voluntary, Detail.physical, Detail.flows]; omega
   | modern v p b =>
     cases b with

@@ -57,17 +57,18 @@ def prepare (co : Consensus) (h : Nat) (xs : List Input) : Except String Trace :
   | [] => .error "shape"
   | first :: ordinary => .ok ⟨first,ordinary⟩
 
-/-- This slice cannot settle a disbursement. Use the actual legacy reward owner,
-including its stage order and its independent exact-coinbase claim. -/
+/-- The historical owner checks deferred debits and the exact claim. Add
+FDLDF as an output, not as a fee or a second credit to the deferred pool. -/
 def oldClaim (co : Consensus) (h : Nat) (parent fees value : Int) (f : Funding) (r : Reserve) : Bool :=
   let rules := rewardsAt co h
+  let n := Economics.future co h r.subsidy
   rules.exactCoinbase && (scheduledLockboxDisbursements co h).isEmpty &&
-    match checkedCoinbaseClaimAndDelta rules co h value fees parent with
+    match checkedCoinbaseClaimAndDelta rules co h (value + n) fees parent with
     | none => false
     | some reward =>
       let d := reward.deferredNetChange
-      reward.claim && moneyRange co d && d ≤ r.subsidy &&
-        decide (f.deposits = (if d = 0 then [] else [(0,d)]))
+      reward.claim && signedMoneyRange co value && moneyRange co d && moneyRange co n &&
+        d + n ≤ r.subsidy && decide (f.deposits = Economics.deposits d n)
 
 def entitlement (co : Consensus) (h : Nat) (parent fees : Int) (f : Funding) (r : Reserve) :
     Detail → Except String Unit

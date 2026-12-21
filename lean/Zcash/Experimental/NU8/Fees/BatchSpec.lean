@@ -3,6 +3,7 @@ module
 public import Zcash.Experimental.NU8.Fees.LegacySpec
 public import Zcash.Experimental.NU8.Fees.ModernSpec
 public import Zcash.Experimental.NU8.Fees.ReserveSpec
+public import Zcash.Experimental.NU8.Economics.Streams
 public import Zcash.Experimental.NU8.Zip219.BatchSpec
 public import Zcash.Transaction.V7.Coinbase.Spec
 
@@ -127,13 +128,16 @@ def Trace.rows (t : Trace) := t.first :: t.ordinary
 def Trace.fees (t : Trace) := (t.ordinary.map fun r => r.detail.paid).sum
 def Trace.removals (t : Trace) := (t.rows.map fun r => r.detail.voluntary).sum
 
+/-- ZIP 1018 adds the second lockbox to total output value, including on
+pre-V7 coinbase transactions. No NU6.1 disbursement occurs in this epoch. -/
 def LegacyTerms (co : Consensus) (height : Nat) (value : Int) (f : Funding) (r : Reserve) : Prop :=
   let d := sourceDeferredContribution co height r.subsidy
+  let n := Economics.sourceFuture co height r.subsidy
   sourceActiveAt co.activations.nu6 height = true ∧
   sourceScheduledLockboxDisbursements co height = [] ∧
-  SourceMoney co d ∧ d ≤ r.subsidy ∧ f.deposits = (if d = 0 then [] else [(0,d)]) ∧
-  SourceSignedMoney co value ∧ SourceSignedMoney co (value + d) ∧
-  SourceMoney co (r.subsidy + r.base.minerFees) ∧ value + d = r.subsidy + r.base.minerFees
+  SourceMoney co d ∧ SourceMoney co n ∧ d + n ≤ r.subsidy ∧ f.deposits = Economics.deposits d n ∧
+  SourceSignedMoney co value ∧ SourceSignedMoney co (value + n) ∧ SourceSignedMoney co (value + n + d) ∧
+  SourceMoney co (r.subsidy + r.base.minerFees) ∧ value + n + d = r.subsidy + r.base.minerFees
 
 /-- Compare amounts against the already derived gross fees and parent-derived subsidy.
 Neither the expected map nor the encoded amounts select these quantities. -/

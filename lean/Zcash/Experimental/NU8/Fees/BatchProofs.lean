@@ -139,7 +139,7 @@ theorem oldClaim_iff {co h parent fees u r} (a : ReserveSource co h parent fees 
     oldClaim co h parent fees value f r = true ↔ LegacyTerms co h value f r := by
   let rules := rewardsAt co h
   let d := sourceDeferredContribution co h r.subsidy
-  have act : rules.exactCoinbase = sourceActiveAt co.activations.nu6 h := rfl
+  let n := Economics.sourceFuture co h r.subsidy
   have schedule : scheduledLockboxDisbursements co h = sourceScheduledLockboxDisbursements co h := rfl
   by_cases exactRule : rules.exactCoinbase = true
   · by_cases empty : scheduledLockboxDisbursements co h = []
@@ -153,8 +153,8 @@ theorem oldClaim_iff {co h parent fees u r} (a : ReserveSource co h parent fees 
       have deferred : checkedDeferredNetChange rules co h r.subsidy =
           if signedMoneyRange co d then some d else none := by
         simp [checkedDeferredNetChange, contribution, exactRule, empty, checkedSubtractLockboxDisbursements]
-      have claim : coinbaseClaim rules co h r.subsidy value r.base.minerFees =
-          decide (value + d = r.subsidy + r.base.minerFees) := by
+      have claim : coinbaseClaim rules co h r.subsidy (value+n) r.base.minerFees =
+          decide (value + n + d = r.subsidy + r.base.minerFees) := by
         simp [coinbaseClaim,exactRule,choice]
       have inherited := a.inherited
       dsimp only [rules] at deferred claim
@@ -163,13 +163,14 @@ theorem oldClaim_iff {co h parent fees u r} (a : ReserveSource co h parent fees 
       have act' : sourceActiveAt co.activations.nu6 h = true := exactRule
       have support : SourceMoney co d → signedMoneyRange co d = true := by
         simp [SourceMoney,signedMoneyRange]; omega
-      simp only [act', ← schedule, exact', empty, checkedCoinbaseClaimAndDelta, inherited,
+      simp only [Economics.future_eq, show Economics.sourceFuture co h r.subsidy = n from rfl,
+        act', ← schedule, exact', empty, checkedCoinbaseClaimAndDelta, inherited,
         bind, Option.bind, deferred, claim, List.isEmpty_nil, Bool.true_and, true_and,
         checkedSignedAdd, checkedAdd, subRange, minerRange]
       by_cases ds : signedMoneyRange co d = true
       · simp only [ds, Bool.and_true, ↓reduceIte]
-        by_cases sv : signedMoneyRange co value = true <;>
-          by_cases sa : signedMoneyRange co (value+d) = true <;>
+        by_cases sv : signedMoneyRange co (value+n) = true <;>
+          by_cases sa : signedMoneyRange co (value+n+d) = true <;>
           by_cases sm : moneyRange co (r.subsidy+r.base.minerFees) = true <;>
           simp [sv,sa,sm,← money_iff, show ∀ v, SourceSignedMoney co v ↔ signedMoneyRange co v = true
             from fun v => by simp [SourceSignedMoney,signedMoneyRange],
@@ -183,6 +184,15 @@ theorem oldClaim_iff {co h parent fees u r} (a : ReserveSource co h parent fees 
   · have no : (rewardsAt co h).exactCoinbase = false := Bool.eq_false_iff.mpr exactRule
     have off : sourceActiveAt co.activations.nu6 h = false := no
     simp [oldClaim, LegacyTerms, no, off]
+
+theorem LegacyTerms.claim {co h value f r} (terms : LegacyTerms co h value f r) :
+    value + f.total = r.subsidy + r.base.minerFees := by
+  obtain ⟨_,_,_,_,_,ds,_,_,_,_,eq⟩ := terms
+  unfold Funding.total
+  rw [ds]
+  unfold Economics.deposits
+  split <;> split <;> simp only [List.nil_append, List.cons_append, List.map_cons,
+    List.map_nil, List.sum_cons, List.sum_nil] <;> omega
 
 theorem entitlement_iff {co h parent fees u r} (a : ReserveSource co h parent fees u r)
     (f : Funding) (d : Detail) :
