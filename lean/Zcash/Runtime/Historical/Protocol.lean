@@ -393,7 +393,7 @@ private def nu7Parameters (json : Json) : Decode Nu7Parameters := do
   }
 
 private def consensus (json : Json) : Decode Consensus := do
-  let object ← exactObject ["genesis", "activations", "pow", "subsidy", "exceptions"] json ["orchardRestrictionStart", "nu7"]
+  let object ← exactObject ["genesis", "activations", "pow", "subsidy", "exceptions"] json ["orchardRestrictionStart", "nu7", "nu8Stop"]
   pure {
     genesis := ← genesis (← required object "genesis")
     activations := ← activations (← required object "activations")
@@ -402,6 +402,7 @@ private def consensus (json : Json) : Decode Consensus := do
     exceptions := ← exceptions (← required object "exceptions")
     orchardRestrictionStart := ← optionalField object "orchardRestrictionStart" (nullable u32) none
     nu7 := ← optionalField object "nu7" (nullable nu7Parameters) none
+    nu8Stop := ← optionalField object "nu8Stop" (nullable u32) none
   }
 
 /-- Strict standalone consensus decoder shared with compiled policy observers. -/

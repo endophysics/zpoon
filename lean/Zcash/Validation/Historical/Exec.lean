@@ -148,20 +148,21 @@ def applyOrdinaries (state : State) (selected : Policy) (height time : Nat) : Fo
       let fold ← applyOrdinary state selected height time fold transaction
       applyOrdinaries state selected height time fold transactions
 
-def headerChecks (state : State) (block : Block) (receivedAt : Nat) : Except RejectReason Unit := do
+def headerChecks (state : State) (block : Block) (receivedAt : Nat) : Except RuleError Unit := do
   let consensus := state.profile.consensus
   let height := state.height + 1
   let median := medianTimePast state.headers
-  require (block.parentHash = state.tip) .parent
-  require (block.version ≥ 4) .headerVersion
-  require (block.time < 2 ^ 32 && median < block.time) .headerTime
+  require (block.parentHash = state.tip) (.rejected .prepare .parent)
+  require (block.version ≥ 4) (.rejected .prepare .headerVersion)
+  require (block.time < 2 ^ 32 && median < block.time) (.rejected .prepare .headerTime)
   let mtpFuture := match consensus.exceptions.mtpFutureFirstHeight with
     | none => true
     | some first => height < first || block.time ≤ median + consensus.exceptions.mtpFutureSeconds
-  require mtpFuture .headerTime
-  require (block.time ≤ receivedAt + consensus.exceptions.localFutureSeconds) .headerTime
-  require (Zcash.Header.Compact.canonicalBits block.nBits) .difficulty
-  require (expectedBitsAt consensus state.height state.headers block.time = some block.nBits) .difficulty
+  require mtpFuture (.rejected .prepare .headerTime)
+  require (block.time ≤ receivedAt + consensus.exceptions.localFutureSeconds) .localFuture
+  require (Zcash.Header.Compact.canonicalBits block.nBits) (.rejected .prepare .difficulty)
+  require (expectedBitsAt consensus state.height state.headers block.time = some block.nBits)
+    (.rejected .prepare .difficulty)
 
 def anchorTreesFor (state : State) (joinsplits : List Zcash.Pools.Sprout.JoinSplit) : List SproutAnchorTree :=
   joinsplits.foldl (init := []) fun trees joinSplit =>
@@ -298,7 +299,7 @@ def prepareBlock (state : State) (block : Block) (receivedAt : Nat) : Except Rul
       (.rejected .prepare .blockShape)
     require (selected.era != .nu7 || checkNu7ShieldedBudget block.transactions)
       (.rejected .prepare .shieldedBudget)
-    let _ ← (headerChecks state block receivedAt).mapError (RuleError.rejected .prepare)
+    let _ ← headerChecks state block receivedAt
     require (noBip30Overwrite state.utxos block.transactions) (.rejected .prepare .bip30)
     match block.transactions with
     | [] => .error (.rejected .prepare .blockShape)
@@ -793,6 +794,7 @@ def workerPrepare (worker : Worker) (block : Block) (receivedAt : Nat) : Worker 
     | .ok prepared => (.ready state (some prepared), .prepared prepared.jobs)
     | .error (.unsupported reason) => (worker, .unsupported reason)
     | .error (.rejected stage reason) => (worker, .rejected stage reason)
+    | .error .localFuture => (worker, .operational "local-future")
   | .ready _ (some _) => (worker, .operational "finalize required")
 
 def workerFinalize (worker : Worker) (receipts : List Receipt) : Worker × WorkerResponse :=

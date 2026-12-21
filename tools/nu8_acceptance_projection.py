@@ -94,7 +94,7 @@ def check_initial(root: Path, observed: dict, origin='h599'):
     _eq('initial FDLDF', observed['fdldf'], 0)
     _eq('decision', observed['decision'], DECISION)
     _eq('activation', observed['nu8Activation'], 600)
-    _eq('stop', observed['stop'], 640)
+    _eq('stop', observed['stop'], expected['profile']['consensus'].get('nu8Stop'))
 
 
 def _source(raw):
@@ -416,7 +416,7 @@ def check(root: Path, previous: dict, after: dict, name: str):
     """
     root = Path(root)
     height = 599 + len(lineage(name))
-    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', 640)):
+    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', None)):
         _eq('before ' + key, previous[key], value)
         _eq('after ' + key, after[key], value)
     _eq('observation fields', set(after), {'historical', 'entries', 'fdldf', 'decision', 'nu8Activation', 'stop'})

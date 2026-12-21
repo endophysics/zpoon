@@ -6,6 +6,7 @@ public import Zcash.Runtime.NU8Recovery
 public import Zcash.Runtime.NU8MixedShieldedWire
 public import Zcash.Runtime.NU8Transparent
 public import Zcash.Runtime.TypedCoinReport
+import Zcash.Runtime.FeesProfile
 
 public section
 namespace Zcash.Runtime.NU8Acceptance
@@ -25,6 +26,7 @@ structure Providers where
   shieldedLimits : IO.Ref NU8MixedShieldedWire.Limits
 
 private def failure : Failure → String × String
+  | .timeDeferred => ("timeDeferred","local-future")
   | .rejected e => ("rejected",e)
   | .unsupported e => ("unsupported",e)
   | .operational e => ("operational",e)
@@ -135,7 +137,7 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
     compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
-  let result ← try validateM (exchange backend) q catch _ => pure (.error (.provider "native exchange"))
+  let result ← try validateM (exchange backend) q catch _ => pure (.error (.operational "native exchange"))
   let logged ← log.get
   let origin : Fields := if logged.any (fun field => field.1 == "scope") then [] else
     [("earlySource", .str (encodeHex (Digest.sha q.input.cursor.bytes).val))]
@@ -198,7 +200,7 @@ private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pen
     if let some previous := pending then
       if previous.generation == generation then return (refuse (.stale "already issued"),pending,none)
     let q := scope c.active.state.view generation x
-    if ¬ Supported q then return (refuse (.unsupported "deployment"),pending,none)
+    if ¬ Supported q then return (refuse (domainFailure q),pending,none)
     match Economics.staged (Digest.send Digest.sha) q with
     | .error e => return (refuse e,pending,none)
     | .ok candidate =>
@@ -222,7 +224,8 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
   match basis with
   | .historical => return (r,before)
   | .suppliedFunded =>
-    unless before.profile.profileId == "configured-regtest-nu7" do
+    unless before.profile.profileSha256 == Zcash.Runtime.FeesProfile.baseSha256 &&
+        before.profile.consensus.activations.nu8 == some 600 do
       throw (IO.userError "supplied control requires the expired-stream predecessor")
     let fingerprint := encodeHex (Digest.sha fundedProfile.toUTF8).val
     unless fingerprint == "e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421" do
@@ -235,16 +238,12 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
     -- The genuine historical branch records remain untouched.
     return ({ r with initial := { r.initial with profile }, consensus }, { before with profile })
 
-private def reply (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : String)
+private def reply (basis : String) (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : String)
     (attempts : Array Json) (announced : Option Json) : IO Unit := do
   let c := outcome.published
   let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
   let state := c.active.state.view
   let (kind,detail) := outcome.failure.elim (status,"") failure
-  let basis := match state.profile.profileId with
-    | "configured-regtest-nu8-funded" => "supplied-funded"
-    | "configured-regtest-nu8-history" => "funded-history"
-    | _ => "historical"
   let response := Json.mkObj [("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
     ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
     ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
@@ -253,14 +252,40 @@ private def reply (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : 
   stdout.putStr (response.compress ++ "\n")
   stdout.flush
 
+/-- Diagnose deployment capabilities without launching providers, importing a
+parent or asking the header checker to decide if a block is invalid. -/
+private def report (path : System.FilePath) (h : Nat) : IO Unit := do
+  let bytes ← IO.FS.readBinFile path
+  let .ok profile := NU8Prefix.decodeProfile bytes
+    | return ← IO.println (Json.mkObj [("status",.str "malformed"),("reason",.str "profile")]).compress
+  let (status,reason) := match Deployment.select profile h with
+    | .ok .historical => ("historical","")
+    | .ok (.modern _) => ("modern","")
+    | .error (.unsupported "parameters") => ("malformed","parameters")
+    | .error e => failure e
+  IO.println (Json.mkObj [("status",.str status),("reason",.str reason),
+    ("activation",toJson profile.consensus.activations.nu8),("stop",toJson profile.consensus.nu8Stop)]).compress
+
 /-- Test callers may supply a bounded header provider. The production entry
 point always uses the fixed Equihash provider below. -/
 def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
     (headerCommand : Array String) (headerDeadlineMs : Nat)
     (shieldedLimits : NU8MixedShieldedWire.Limits) : IO Unit := do
+  if let ["--deployment",profile,height] := args then
+    let some h := height.toNat? | throw (IO.userError "expected candidate height")
+    return ← report profile h
+  let (legacyH600,args) := match args with
+    | "--legacy-h600" :: rest => (true,rest)
+    | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
-  let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩) basis
+  let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩ legacyH600) basis
+  let co := before.profile.consensus
+  let label := match basis with
+    | .suppliedFunded => "supplied-funded"
+    | .historical =>
+      if co.subsidy.fundingStreams.any (Economics.redirected co (before.height + 1))
+      then "funded-history" else "historical"
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let mut c := Retained.Controller.start session before
   let mut pending : Option Retained.Pending := none
@@ -269,7 +294,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits⟩
   try
-    reply replay ⟨c,none,0⟩ "initialized" #[] none
+    reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin
     repeat
       let line ← stdin.getLine
@@ -278,7 +303,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       let (outcome,next,job) ← operate (attempt p session traces exchange) c pending line
       c := outcome.published
       pending := next
-      reply replay outcome "ok" (← traces.get) job
+      reply label replay outcome "ok" (← traces.get) job
   finally close p
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO Unit :=

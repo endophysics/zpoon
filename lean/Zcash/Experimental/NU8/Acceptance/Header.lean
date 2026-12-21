@@ -37,6 +37,7 @@ def projected (block : Block.Result) : Zcash.Primitives.Historical.Block :=
     block.view []
 
 /-- Derive the entire contextual record before dispatching the expensive primitive.
+The local clock check is retryable; preceding contextual failures remain permanent.
 This intermediate value alone is not a successful header check. -/
 def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
   let p := q.before.profile.consensus.pow
@@ -48,6 +49,7 @@ def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
     else .error (.unsupported "equihash parameters")
   else
     match headerChecks q.before.asState (projected block) q.receivedAt with
+    | .error .localFuture => .error .timeDeferred
     | .error _ => .error (.rejected "header context")
     | .ok () =>
       match decodeCompact h.nBits.toNat with
@@ -79,6 +81,40 @@ def checkM [Monad m] (exchange : Request → m Reply) (q : Scope) (block : Block
 
 def check (q : Scope) (block : Block.Result) (reply : Reply) : Except Failure HeaderRecord :=
   checkM (m := Id) (fun _ => reply) q block
+
+/-- Permanent header conditions, independent of the local checking clock.
+Difficulty and compact work are stated in the historical source relations,
+not as successful invocations of the header checker. The supplied block's
+original-byte framing and digest binding are separate `Block.Commitments`. -/
+def Admissible (equihash : Request → Prop) (q : Scope) (block : Block.Result)
+    (record : HeaderRecord) : Prop :=
+  let state := q.before.asState
+  let b := projected block
+  b.parentHash = state.tip ∧ 4 ≤ b.version ∧
+  (∃ median, Zcash.Header.Historical.SourceMedianTime state.headers.toList median ∧
+    b.time < 2 ^ 32 ∧ median < b.time ∧
+    (match state.profile.consensus.exceptions.mtpFutureFirstHeight with
+    | none => True
+    | some first => state.height + 1 < first ∨
+      b.time ≤ median + state.profile.consensus.exceptions.mtpFutureSeconds)) ∧
+  (q.before.profile.consensus.pow.equihashN = 48 ∧ q.before.profile.consensus.pow.equihashK = 5 ∧
+      block.view.header.solution.length = 36 ∨
+    q.before.profile.consensus.pow.equihashN = 200 ∧ q.before.profile.consensus.pow.equihashK = 9 ∧
+      block.view.header.solution.length = 1344) ∧
+  (∃ target, SourceCompactTarget block.view.header.nBits.toNat target ∧
+    encodeCompact target = some block.view.header.nBits.toNat ∧
+    target ≤ q.before.profile.consensus.pow.powLimit ∧ block.headerId.value ≤ target) ∧
+  Zcash.Header.Historical.SourceDifficulty state.profile.consensus
+    ⟨state.height, state.headers.toList, b.time⟩ (some b.nBits) ∧
+  equihash (request q block) ∧
+  record.hash = block.headerId ∧ record.time = block.view.header.time.toNat ∧
+  record.nBits = block.view.header.nBits.toNat ∧ SourceCompactWork record.nBits record.work
+
+/-- Environmental check-time eligibility is not a permanent validity rule.
+`receivedAt` denotes the current checking time on a retry, not a reception rank. -/
+def Eligible (q : Scope) (block : Block.Result) : Prop :=
+  SourceLocalFuture (projected block).time q.receivedAt
+    q.before.profile.consensus.exceptions.localFutureSeconds
 
 /-- A primitive interpretation is only Equihash validity for the exact request.
 The header identity itself is justified separately by `Block.Commitments`. -/

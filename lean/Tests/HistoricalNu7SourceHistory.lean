@@ -30,7 +30,7 @@ public def tinyConsensus : Consensus :=
     some 98, some 99, some 102, none⟩,
    ⟨200, 9, 1, 17, 0, 0, 150, 75, true, none⟩,
    ⟨1_000, 4, 0, 48, 96, 100, false, #[⟨"witness-founder", script⟩], 2, #[], #[]⟩,
-   ⟨0, none, 0, false, none⟩, none, some ⟨1, 102⟩⟩
+   ⟨0, none, 0, false, none⟩, none, some ⟨1, 102⟩, none⟩
 
 private def tinyProfile : Profile :=
   ⟨"nu7-source-history-witness", String.ofList (List.replicate 64 'a'), tinyConsensus, false⟩

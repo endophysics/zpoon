@@ -294,6 +294,7 @@ private def protocolRejectCode (stage : Stage) (reason : RejectReason) : String 
 private def validationCode : MixedBlockValidation.Error → String
   | .prepare (.rejected stage reason) => protocolRejectCode stage reason
   | .prepare (.unsupported _) => "unsupported_policy"
+  | .prepare .localFuture => "local_future"
   | .completion reason => protocolRejectCode .finalize reason
   | .transactionRoot => "transaction_root"
   | .policy _ => "policy_selection"

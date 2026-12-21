@@ -29,7 +29,7 @@ def lateBlossomProfile : Profile :=
         #[rotatingStream,
           { rotatingStream with id := 1, numerator := 5 },
           { rotatingStream with id := 2, numerator := 8 }], #[]⟩,
-      ⟨0, none, 0, false, none⟩, none, none⟩, false⟩
+      ⟨0, none, 0, false, none⟩, none, none, none⟩, false⟩
 
 def blossomAt (height : Option Nat) : Consensus :=
   let base := lateBlossomProfile.consensus

@@ -51,7 +51,7 @@ private def staleHistoryFor (q : Scope) (c : Economics.Candidate) (w : Work) (_t
 public def main (args : List String) : IO Unit := do
   let [profile, init, advance, sha, blake, native, block, v5fixture, h601] := args
     | throw (IO.userError "expected profile init advance sha blake native h600.raw v5-fixture.json h601.json")
-  let replay ← replay ⟨profile, init, advance, sha, blake, native⟩
+  let replay ← replay ⟨profile, init, advance, sha, blake, native⟩ (legacyH600 := true)
   let before := embed replay.controller.active.state
   require (before.height == 599) "expected genuine H599"
   let raw ← IO.FS.readBinFile block

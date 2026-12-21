@@ -139,6 +139,9 @@ structure Consensus where
   orchardRestrictionStart : Option Nat := none
   /-- Scheduling NU7 alone does not authorize a legacy deployment to enter it. -/
   nu7 : Option Nu7Parameters := none
+  /-- Exclusive boundary of an explicitly configured NU8 capability. This
+  cannot enable any later rules; historical selection still stops at NU8. -/
+  nu8Stop : Option Nat := none
   deriving DecidableEq, BEq
 
 /-- A source-bound network deployment. -/

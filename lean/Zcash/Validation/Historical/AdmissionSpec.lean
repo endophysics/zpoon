@@ -21,6 +21,10 @@ def SourceCanonicalTarget (bits : Nat) : Prop :=
   ∃ target, Zcash.Header.Compact.decodeCompact bits = some target ∧
     Zcash.Header.Compact.encodeCompact target = some bits
 
+/-- The local-clock admission is independent of consensus timestamp rules. -/
+def SourceLocalFuture (time now allowance : Nat) : Prop :=
+  time ≤ now + allowance
+
 /-- All non-native header/context admissions enforced before block preparation,
 including the relational median and expected difficulty on the supplied suffix. -/
 def SourceHeaderContext (state : State) (block : Block) (receivedAt : Nat) : Prop :=
@@ -32,7 +36,7 @@ def SourceHeaderContext (state : State) (block : Block) (receivedAt : Nat) : Pro
       | none => True
       | some first => state.height + 1 < first ∨
         block.time ≤ parentMedian + state.profile.consensus.exceptions.mtpFutureSeconds) ∧
-      block.time ≤ receivedAt + state.profile.consensus.exceptions.localFutureSeconds ∧
+      SourceLocalFuture block.time receivedAt state.profile.consensus.exceptions.localFutureSeconds ∧
       SourceCanonicalTarget block.nBits ∧
       SourceDifficulty state.profile.consensus ⟨state.height, state.headers.toList, block.time⟩ (some block.nBits)
 

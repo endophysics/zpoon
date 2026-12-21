@@ -142,6 +142,7 @@ inductive Stage where
 inductive RuleError where
   | unsupported (reason : Unsupported)
   | rejected (stage : Stage) (reason : RejectReason)
+  | localFuture
   deriving DecidableEq, BEq
 
 structure Prepared where
