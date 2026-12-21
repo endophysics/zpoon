@@ -154,10 +154,13 @@ import all Zcash.Experimental.NU8.Economics
 import all Zcash.Experimental.NU8.Economics.Exec
 import all Zcash.Experimental.NU8.Economics.History
 import all Zcash.Experimental.NU8.Economics.Payouts
+import all Zcash.Experimental.NU8.Economics.PreparationProofs
 import all Zcash.Experimental.NU8.Economics.Proofs
 import all Zcash.Experimental.NU8.Economics.Recovery
 import all Zcash.Experimental.NU8.Economics.RecoveryProofs
 import all Zcash.Experimental.NU8.Economics.Schedule
+import all Zcash.Experimental.NU8.Economics.ScheduleProofs
+import all Zcash.Experimental.NU8.Economics.Spec
 import all Zcash.Experimental.NU8.Economics.Streams
 import all Zcash.Experimental.NU8.Fees.BatchExec
 import all Zcash.Experimental.NU8.Fees.BatchProofs
@@ -651,7 +654,8 @@ run_cmd do
       ``Schedule.deposits_exact,``Schedule.activation,``no_extension,``consume_iff,``paid_iff,
       ``checkRecovery_sound,``checkRecovery_complete,``recoveryJob_v6_original,``recoveryJob_v7_original,
       ``recoveryJob_prepared_ready,``prepare_sound,``prepare_complete,``staged_sound,``finish_sound,
-      ``complete,``checked,``checked_staged,``assessment_iff,``Source.original,``Source.ordered,
+      ``complete,``checked,``checked_staged,``assessment_iff,``settlement_iff,``Source.settlement,
+      ``Source.original,``Source.ordered,
       ``Source.coinbase,``Source.coordinates,``Source.aggregate,``Source.accounting,``Source.combined,
       ``Source.fdldf,``Source.no_withdrawal,``Source.gap_eq,``History.conservation,``History.supply,
       ``retained,``failed] do
@@ -661,6 +665,8 @@ run_cmd do
     let some info := env.find? root | throwError "missing {root}"
     logInfo m!"nu8-economics: audited {root}: {info.type}; axioms {axioms}"
   let tests := [
+    (``Settlement,[``FundingSchedule,``obligations,``Coins.Assessed,``Payouts,``sourcePayments,``sourceFuture],
+      [``plan,``paid,``finish,``prepare,``Coins.assess]),
     (``Transition,[``Schedule,``Coins.Assessed,``Coins.EconomicRows,``Payouts,``RecoverySource,
       ``Block.Source,``Coins.Component],[``plan,``paid,``finish,``prepare,``checkRecovery,``Coins.assess]),
     (``checked_staged,[``Policy.prepare_staged,``plan_iff,``checkRecovery_sound,``finish_iff,
