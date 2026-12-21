@@ -12,13 +12,15 @@ git clone https://github.com/zcash/zips.git artifacts/modern-zips
 git -C artifacts/modern-zips checkout --detach a2273ec795575a5d2e509fedec37b771c610b598
 rustup toolchain install 1.100.0 --profile minimal
 cargo +1.100.0 fetch --locked --manifest-path crates/modern-oracle/Cargo.toml
-python3 -B tools/zpoon.py verify --suite modern --run-dir artifacts/modern-run
+python3 -B tools/zpoon.py --expected-contract-digest "$REVIEWED_CONTRACT_SHA256" verify --suite modern --run-dir artifacts/modern-run
 python3 -B tools/modern_conformance.py read artifacts/modern-run --receipt-sha256 "$REVIEWED_RECEIPT_SHA256"
 ```
 
 Use a new run directory. Supply the original trusted receipt digest for reconsumption, not one obtained from a changed report. `read` checks the current source, exact original requests, expected and observed frames and build records; it does not execute or attest a new binary. `python3 -B tools/modern_conformance.py propose` prints a proposed ordered case inventory **without running the backend**. Changing the reviewed file is a separate review action, never a recovery step after disagreement. Historical bounded and integration suites do not select this backend.
 
 The process uses a separate lock and a subset of the release packages. It checks the complete upstream source inventories, checksum-matched registry archives and unpacked files, and records the resolved features, compiler, generated outputs and actual executable. This does not certify the host linker, system libraries or the entire Zebra node. Discovery, exit, cutoff, operational failure, precondition, unsupported domain and returned component refusal are distinct. An `ok` observation can contain a negative verification result. A completed comparison means agreement with the **selected observation**, including a required divergence, not universal protocol agreement.
+
+Use the standard rustup installation and crates.io sparse cache. Qualification copies only locked archives and index entries, uses new homes and an empty target, and permits only the reviewed repository Cargo configuration in the crate's ancestry. Both configuration filenames are checked. Host dev builds have no inherited wrappers, compiler flags or feature overrides. No compiled-cache qualification is offered. Earlier cached observations lack a sealed compilation origin; they remain observations, not fresh builds.
 
 - `transaction`: Zebra's public codec, identities and ordered inventories on exact original extents, compared with independent Python readers. Epoch checks are first-party reconstructions; no full transaction verifier. This opt-in branch adds V7 at NU8.
 - `difficulty`: the unmodified Zebra state calculation compiled directly to reach its crate-private API. Configured Testnet target-only histories, not genesis or service admission. At H102 the source selects `03040000`; the required production observation is `0303e946`. H103 agrees at `0303ebaa`. Late activation excludes the *short-window cause* only with a well-sized retained context.

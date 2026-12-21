@@ -9,15 +9,20 @@ import subprocess
 import tarfile
 import tomllib
 
+import modern_cargo as cargo
+from modern_cargo import CRATE
 from modern_review import decision
 from observations import sha256
 from source_identity import vendor_content
 
-CRATE = Path('crates/modern-oracle')
-TOOLCHAIN = '1.100.0'
+# Manifest, release-subset lock and canonical resolved package/feature inventory.
+PIN = ('51dd7121e1d1640d5236b5564abf4856a811a1742e360f912fe5298057b4d612',
+       '41f6e0708637c60e34e04aff3236b471161eeb5452321dcc2da3fa1f5fedf86c',
+       'f14f5817b076b13dcd56099208e984f5599fb28440c8f23060f3cb32b3edd1e3')
 
 
 def sources(root: Path) -> dict:
+    cargo.select(root, PIN)
     selected = decision(root)
     for key in ('zips', 'zebra'):
         pin = selected[key]
@@ -62,23 +67,26 @@ def _registry(crate: Path, checksum: str) -> None:
         raise ValueError(f'unlisted dependency inputs: {crate.name}: {extra}')
 
 
-def build(root: Path, output: Path) -> tuple[Path, dict]:
+def _inputs(root, output):
+    selected = cargo.select(root, PIN)
     crate = root / CRATE
     upstream = _locked(root / 'artifacts/modern-zebra/Cargo.lock')
     locked = _locked(crate / 'Cargo.lock')
     for key, checksum in locked.items():
         if key[0] != 'modern-oracle' and (key not in upstream or upstream[key] != checksum):
             raise ValueError(f'outside Zebra release lock: {key}')
-    compiler = Path(subprocess.check_output(['rustup', 'which', '--toolchain', TOOLCHAIN, 'rustc'], text=True).strip())
-    cargo = compiler.with_name('cargo')
-    # Never inherit a candidate, compiler wrapper, custom target or feature override.
-    env = {k: os.environ[k] for k in ('HOME', 'CARGO_HOME', 'TMPDIR', 'SDKROOT') if k in os.environ}
-    env.update(PATH=f"{compiler.parent}:{os.environ['PATH']}", RUSTC=str(compiler), CARGO_ENCODED_RUSTFLAGS='',
-               CARGO_TARGET_DIR=str(crate / 'target'), CARGO_INCREMENTAL='0')
-    versions = {p.name: {'sha256': sha256(p), 'version': subprocess.check_output([p, '-vV'], env=env, text=True)}
-                for p in (compiler, cargo)}
-    metadata = json.loads(subprocess.check_output([cargo, 'metadata', '--locked', '--offline', '--format-version', '1'],
-                                                 cwd=crate, env=env))
+    work = cargo.prepare(output)
+    home = work / 'cargo'
+    cache = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry'
+    cargo.provision(cache, home, locked)
+    rustup = Path.home() / '.cargo/bin/rustup'
+    compiler = Path(subprocess.check_output([rustup, 'which', '--toolchain', cargo.TOOLCHAIN, 'rustc'], text=True).strip())
+    env = cargo.environment(work, compiler)
+    cargo.configuration(root, home)
+    tools = cargo.tool_info(compiler, env)
+    metadata = json.loads(subprocess.check_output(
+        [compiler.with_name('cargo'), 'metadata', '--locked', '--offline', '--format-version', '1'],
+        cwd=crate, env=dict(env, CARGO_TARGET_DIR=str(work / 'metadata'))))
     packages = {}
     features = {node['id']: node['features'] for node in metadata['resolve']['nodes']}
     for pkg in metadata['packages']:
@@ -86,30 +94,62 @@ def build(root: Path, output: Path) -> tuple[Path, dict]:
         checksum = locked[key]
         folder = Path(pkg['manifest_path']).parent.resolve()
         if pkg['source']:
-            if not pkg['source'].startswith('registry+') or not checksum:
+            if folder != home / 'registry/src' / cargo.INDEX / '-'.join(key[:2]):
                 raise ValueError(f'unselected dependency origin: {key}')
             _registry(folder, checksum)
         elif folder != crate and not folder.is_relative_to(root / 'artifacts/modern-zebra'):
             raise ValueError(f'unselected path dependency: {key}')
         packages['@'.join(key[:2])] = {'source': pkg['source'] or str(folder.relative_to(root)),
                                        'checksum': checksum, 'features': features[pkg['id']]}
-    arguments = ['build', '--locked', '--offline', '--message-format=json-render-diagnostics']
+    if cargo.select(root, PIN, packages) != selected:
+        raise ValueError('adapter selection changed during resolution')
+    return dict(selection=selected, tools=tools, packages=packages, configuration=cargo.policy(crate, env, tools))
+
+
+def compile_bins(root, output, bins=('modern-oracle',), overlay=None):
+    """The optional overlay is for non-qualifying behavioral experiments only."""
+    record = _inputs(root, output)
+    decision = record['configuration']
+    env = decision['environment']
+    home = Path(env['CARGO_HOME'])
+    target = Path(env['CARGO_TARGET_DIR'])
+    if overlay is not None:
+        decision['cwd'] = str(overlay / CRATE)
+        cargo.configuration(overlay, home)
+    cargo.configuration(root, home)
+    if target.is_symlink() or any(target.iterdir()):
+        raise ValueError('nonempty or redirected initial target')
     with (output / 'build.jsonl').open('xb') as stdout, (output / 'build.log').open('xb') as stderr:
-        subprocess.run([cargo, *arguments], cwd=crate, env=env, stdout=stdout, stderr=stderr, check=True)
+        subprocess.run(decision['command'], cwd=decision['cwd'], env=env, stdout=stdout, stderr=stderr, check=True)
+    record['compilation'] = cargo.events(output, decision, bins)
     generated = {}
-    executables = []
     for line in (output / 'build.jsonl').read_bytes().splitlines():
         row = json.loads(line)
-        if row.get('executable') and row['target']['name'] == 'modern-oracle':
-            executables.append(Path(row['executable']))
         if row['reason'] == 'build-script-executed':
             directory = Path(row['out_dir'])
             for path in directory.rglob('*'):
                 if path.is_file():
-                    generated[str(path.relative_to(crate / 'target'))] = sha256(path)
-    binary, = executables
-    if binary != crate / 'target/debug/modern-oracle' or binary.is_symlink():
+                    generated[str(path.relative_to(target))] = sha256(path)
+    record['generated'] = generated
+    if overlay is not None:
+        cargo.configuration(overlay, home)
+    cargo.configuration(root, home)
+    if (cargo.tool_info(Path(env['RUSTC']), env) != record['tools']
+            or cargo.select(root, PIN, record['packages']) != record['selection']):
+        raise ValueError('build inputs changed during compilation')
+    return record
+
+
+def validate(root, output, closure):
+    cargo.validate(root, output, closure, PIN)
+
+
+def build(root: Path, output: Path) -> tuple[Path, dict]:
+    closure = compile_bins(root, output)
+    binary = Path(closure['compilation']['adapters']['modern-oracle'])
+    if binary.is_symlink() or not binary.is_file():
         raise ValueError('unexpected executable origin')
-    return binary, {'command': ['cargo', *arguments], 'tools': versions, 'lock': sha256(crate / 'Cargo.lock'),
-                    'packages': packages, 'generated': generated, 'binary': sha256(binary),
-                    'architecture': subprocess.check_output(['file', '-b', binary], text=True).strip()}
+    closure.update(binary=sha256(binary),
+                   architecture=subprocess.check_output(['/usr/bin/file', '-b', binary], text=True).strip())
+    validate(root, output, closure)
+    return binary, closure

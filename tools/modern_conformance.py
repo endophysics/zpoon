@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 import integrity
-from modern_build import CRATE, build, sources
+from modern_build import CRATE, build, sources, validate
 from modern_review import decision, SELECTED
 from observations import canonical_hash, sha256, source_closure
 
@@ -116,6 +116,7 @@ def readback(root, output, receipt_sha):
     sources(root)
     closure = json.loads((output / 'closure.json').read_bytes())
     require_equal(closure['binary'], sealed['binary'], 'executable identity')
+    validate(root, output, closure)
     count = compare(checked_corpus(root), *(frames(output / f) for f in ('requests.jsonl', 'expected.jsonl', 'responses.jsonl')))
     require_equal(count, sealed['cases'], 'case count')
     return count
@@ -142,7 +143,7 @@ def run(root, output, model, expected_digest):
         (output / 'closure.json').write_bytes(encoded(closure))
         stage = 'backend'
         with (output / 'requests.jsonl').open('rb') as sent, (output / 'responses.jsonl').open('xb') as out, (output / 'stderr.log').open('xb') as err:
-            result = subprocess.run([binary], stdin=sent, stdout=out, stderr=err, timeout=180, cwd=output)
+            result = subprocess.run([binary], stdin=sent, stdout=out, stderr=err, timeout=180, cwd=output, env={})
         if result.returncode:
             stage = 'panic' if result.returncode == 101 else 'process-exit'
             raise ValueError(f'{stage} {result.returncode}; see {output / "stderr.log"}')
