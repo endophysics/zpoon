@@ -45,6 +45,10 @@ def source_closure(root: Path) -> str:
     for name in ("Cargo.toml", "Cargo.lock", "toolchains.lock.toml", "rust-toolchain.toml", ".cargo/config.toml"):
         path = root / name
         inventory.append((name, sha256(path)))
+    for directory in (root, root / "crates", root / "crates/modern-oracle"):
+        path = directory / ".cargo/config"
+        if path.is_file():
+            inventory.append((path.relative_to(root).as_posix(), sha256(path)))
     _, zebra = vendor_content(root / "vendor/zebra")
     inventory.append(("vendor/zebra", zebra))
     for name in ("lean", "crates", "xtask", "fuzz", "requirements", "tools", "profiles", "tests", "fixtures", "scripts", "examples", "decisions", "docs"):
