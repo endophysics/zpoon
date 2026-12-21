@@ -400,16 +400,19 @@ class CatalogViews(unittest.TestCase):
             open_section,
         )
         targets = re.findall(r"\]\(([^)\n]+)\)", open_section + resolved_section)
+        review = "../decisions/modern-review.json"
         self.assertCountEqual(targets, [
             "../decisions/historical-short-window.json",
             "https://github.com/zcash/zips/issues/1418",
             "https://github.com/zcash/zips/issues/1418#issuecomment-6469247120",
             "https://github.com/zcash/zips/issues/1456",
-        ])
-        relative, = [target for target in targets if target.startswith("../")]
-        decision = (zpoon.DOC.parent / relative).resolve()
-        self.assertEqual(decision, ROOT / "decisions/historical-short-window.json")
-        self.assertTrue(decision.is_file())
+        ] + [review] * len(self.catalog["discrepancies"]))
+        for relative in {target for target in targets if target.startswith("../")}:
+            decision = (zpoon.DOC.parent / relative).resolve()
+            self.assertEqual(decision.parent, ROOT / "decisions")
+            self.assertTrue(decision.is_file())
+        self.assertIn("discrepancy:nu8-funding-removal-selection", resolved_section)
+        self.assertNotIn("discrepancy:nu8-funding-removal-selection", open_section)
         self.assertIn("- `discrepancy:nu6-direct-output-multiplicity`: ZIP 207 Revision 1", resolved_section)
 
     def test_rendered_views_do_not_invent_observation_status(self) -> None:

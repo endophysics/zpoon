@@ -1,0 +1,51 @@
+"""Faults in retained component observations, not mutations of a third-party node."""
+from copy import deepcopy
+
+from modern_conformance import compare, replies, require_equal, selection
+
+
+def challenge(rows, observations):
+    frozen = list(replies(rows))
+    sent = [r for r, _ in rows]
+    compare(rows, sent, frozen, observations)
+    indices = {r['id']: i for i, r in enumerate(sent)}
+    cells = selection(rows)
+    killed = {}
+
+    def expect(name, action):
+        try:
+            action()
+        except ValueError as exc:
+            killed[name] = str(exc)
+        else:
+            raise ValueError(f'undetected evidence fault: {name}')
+
+    def fault(name, case, path, replacement, *, request=False, coupled=False):
+        i = indices[case]
+        # Only the targeted row changes. In a coupled fault the reporter's
+        # expected row changes too; it is not the independent selection.
+        changed = list(sent if request else observations)
+        changed[i] = deepcopy(changed[i])
+        item = changed[i]['input' if request else 'result']
+        for key in path[:-1]:
+            item = item[key]
+        key = path[-1]
+        item[key] = replacement(item[key]) if callable(replacement) else replacement
+        expect(name, lambda: compare(rows, changed if request else sent, changed if coupled else frozen,
+                                     observations if request else changed))
+
+    fault('wrong-revision', 'capabilities', ['revision'], '0' * 40)
+    fault('historical-fallback', 'capabilities', ['revision'], '534549fe6b4c851b4785515fd03380cbea9e1a23')
+    fault('missing-operation', 'capabilities', ['operations'], lambda ops: ops[:-1])
+    fault('ignored-activation-override', 'difficulty/window-activation', ['nu7Activation'], 1001, request=True)
+    fault('source-and-reporter-coupled', 'difficulty/short-window-h102-discrepancy', ['bits'], 0x03040000,
+          coupled=True)
+    fault('timeout-as-refusal', 'transaction/v5-truncated', ['status'], 'timeout')
+    fault('unsupported-as-refusal', 'transaction/v5-truncated', ['status'], 'unsupported')
+    stale = deepcopy(cells)
+    stale['cases']['transaction/v6-continuation']['expected'] = '0' * 64
+    expect('stale-vectors', lambda: require_equal(stale, cells, 'selection'))
+    changed = list(observations)
+    changed[-1] = changed[1]
+    expect('same-count-replacement', lambda: compare(rows, sent, frozen, changed))
+    return killed
