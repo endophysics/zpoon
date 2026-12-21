@@ -35,6 +35,10 @@ def challenge(rows, observations):
                                      observations if request else changed))
 
     fault('wrong-revision', 'capabilities', ['revision'], '0' * 40)
+    fault('terminal-as-local', 'callback/v5-nu5-undefined', ['outcome'], 'terminal-demand')
+    fault('absent-as-invalid', 'callback/v6-nu63-missing', ['outcome'], 'local-invalid')
+    fault('premature-demand', 'callback/v6-nu7-unreached', ['callback'], True)
+    fault('ordinary-fail-closed', 'callback/v5-nu7-ordinary', ['outcome'], 'local-invalid')
     fault('historical-fallback', 'capabilities', ['revision'], '534549fe6b4c851b4785515fd03380cbea9e1a23')
     fault('missing-operation', 'capabilities', ['operations'], lambda ops: ops[:-1])
     fault('ignored-activation-override', 'difficulty/window-activation', ['nu7Activation'], 1001, request=True)

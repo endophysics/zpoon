@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod callback;
 mod cut;
 mod difficulty;
 mod economics;
@@ -15,6 +16,7 @@ mod state;
 mod transaction;
 mod transparent;
 
+const NU8: bool = true;
 const LIMIT: u64 = 32 * 1024 * 1024;
 const DECISION: &[u8] = include_bytes!("../../../decisions/modern-conformance.json");
 
@@ -34,7 +36,7 @@ fn discover() -> Result<Value> {
         "revision": source["zebra"]["revision"],
         "decisionSha256": hex::encode(Sha256::digest(DECISION)),
         "lockSha256": hex::encode(Sha256::digest(include_bytes!("../Cargo.lock"))),
-        "operations": ["cut", "difficulty", "economics", "history", "shielded", "state", "transaction", "transparent"],
+        "operations": ["callback", "cut", "difficulty", "economics", "history", "shielded", "state", "transaction", "transparent"],
     }))
 }
 
@@ -70,6 +72,7 @@ fn main() -> Result<()> {
             discover()?
         } else {
             match op.as_str() {
+                "callback" => callback::observe(input)?,
                 "cut" => cut::observe(input)?,
                 "difficulty" => difficulty::observe(input)?,
                 "economics" => economics::observe(input)?,

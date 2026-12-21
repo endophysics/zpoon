@@ -14,7 +14,7 @@ from observations import canonical_hash, sha256, source_closure
 
 ROOT = Path(__file__).resolve().parents[1]
 SELECTION = Path('decisions/modern-corpus.json')
-OPERATIONS = ('cut', 'difficulty', 'economics', 'history', 'shielded', 'state', 'transaction', 'transparent')
+OPERATIONS = ('callback', 'cut', 'difficulty', 'economics', 'history', 'shielded', 'state', 'transaction', 'transparent')
 
 
 def encoded(row):
