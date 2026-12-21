@@ -16,5 +16,6 @@ public import Zcash.Experimental.NU8.Authorization.PQ.Instruction
 public import Zcash.Experimental.NU8.Block.Spec
 public import Zcash.Experimental.NU8.Policy.Spec
 public import Zcash.Experimental.NU8.ShieldedState.Spec
+public import Zcash.Experimental.NU8.Economics.Spec
 
 /-! Opt-in wire, digest, ZIP 219 and public accounting meanings, not a validator. -/

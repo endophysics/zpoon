@@ -51,4 +51,10 @@ theorem assessment_iff (s : Acceptance.State) (plan' : Plan) (rows : List Coins.
       Payouts plan'.required rows := by
   rw [plan_iff,Coins.assess_iff,paid_iff]
 
+theorem settlement_iff (s : Acceptance.State) (p : Plan) (rows : List Coins.Resolved)
+    (out : Coins.EconomicProposal) :
+    (plan s = .ok p ∧ Coins.assess s.profile s.parent.economics p.funding rows = .ok out ∧
+      paid p.required rows = true) ↔ Settlement s.profile s.parent.economics p rows out :=
+  assessment_iff s p rows out
+
 end Zcash.Experimental.NU8.Economics

@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Economics.Exec
+public import Zcash.Experimental.NU8.Economics.PreparationProofs
 public import Zcash.Experimental.NU8.Economics.RecoveryProofs
 public import Zcash.Experimental.NU8.Coins.AccountingProofs
 
@@ -60,6 +60,11 @@ theorem PreparedFrom.assessed (a : PreparedFrom sha s c) :
   have eq := Fees.Scope.feesAndFields.inj funding
   rw [eq,← parent]
   exact done
+
+theorem Source.settlement (a : Source sha prim s c r x) :
+    Settlement s.before.profile s.before.parent.economics c.schedule
+      c.prepared.proposal.rows c.prepared.proposal.economics :=
+  ⟨a.ready.schedule, a.ready.assessed, a.payouts⟩
 
 /-- No dropped/repeated/reordered economic occurrences, even with repeated
 transaction payloads. The transparent gross flow is the actual resolver flow. -/

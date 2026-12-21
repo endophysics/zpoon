@@ -7,17 +7,6 @@ public import Zcash.Experimental.NU8.Economics.Schedule
 namespace Zcash.Experimental.NU8.Economics
 open Zcash.Validation.Historical
 
-/-- Read the physical vector, not the spendable index. A PQ key commitment
-is not an encoding of a transparent script or a shielded recipient. -/
-def eligible (row : Coins.Resolved) : List Output :=
-  row.frame.outputs.filterMap fun
-    | .legacy o => some ⟨o.value,o.scriptPubKey⟩
-    | .pq _ => none
-
-def Payouts (required : List CoinbaseOutputObligation) (rows : List Coins.Resolved) : Prop :=
-  ∃ cb tail, rows = cb :: tail ∧
-    SourceConsumeCoinbaseOutputs SourceTransparentCoinbaseOutputMatch (eligible cb) required []
-
 def consume (outputs : List Output) (required : List CoinbaseOutputObligation) :=
   outputs.foldl (init := required) fun remaining o =>
     consumeCoinbaseOutputMatch (transparentCoinbaseOutputMatch o) remaining

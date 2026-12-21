@@ -30,7 +30,7 @@ theorem Schedule.activation {old before p} (a : Schedule before p) (projection :
     Activation old before ∧ before.fdldf = 0 ∧ before.nsmValueBalance = old.logicalNsmValueBalance ∧
     before.balances.issued = trackedLedgerValue old := by
   subst old
-  have zero := a.2.1 cut
+  have zero : before.fdldf = 0 := a.2.1 cut
   have same : before.balances = historical before.asState := by
     simp [Acceptance.State.balances,historical,Acceptance.State.asState,zero]
   refine ⟨⟨rfl,cut,same,before.reserve_eq⟩,zero,a.no_reseed.1.symm.trans before.reserve_eq,?_⟩
