@@ -120,11 +120,27 @@
     "history/wrong-predecessor-root",
     "history/unlinked-then-mixed-continuation",
     "shielded/sapling-positive",
+    "shielded/sapling-spendProof-0",
     "shielded/sapling-changed-message",
+    "shielded/sapling-spendProof-1",
+    "shielded/sapling-later-message",
+    "shielded/sapling-outputProof-0",
+    "shielded/sapling-outputProof-1",
+    "shielded/sapling-binding",
+    "shielded/sapling-continuation",
     "shielded/orchard-positive",
+    "shielded/orchard-aggregate-0",
+    "shielded/orchard-aggregate-1",
     "shielded/orchard-changed-message",
+    "shielded/orchard-later-message",
+    "shielded/orchard-binding",
+    "shielded/orchard-continuation",
     "shielded/ironwood-positive",
+    "shielded/ironwood-aggregate-0",
+    "shielded/ironwood-aggregate-1",
     "shielded/ironwood-changed-message",
+    "shielded/ironwood-later-message",
+    "shielded/ironwood-binding",
     "shielded/unselected-revision",
     "shielded/ironwood-continuation",
     "state/mixed-typed-spends-and-creations",
@@ -660,25 +676,89 @@
       "request": "f42fd4c508e02dd44d7d6b9dc7a991776b4f7521be7ffe2492db8aa675c9075e",
       "expected": "8d608a17565406d384a2f4c76817a70076218dab6cb6a94ec800e8048d2470a0"
     },
+    "shielded/sapling-spendProof-0": {
+      "request": "562a81941a75ab00bc8b2bec6eac6951261fdbff577ae8214eb9790105babf5a",
+      "expected": "c828f8966ec13a30756c807e69e76b971e657a6131e31584078f0bcd5d3af238"
+    },
     "shielded/sapling-changed-message": {
       "request": "7f6b59d4d6df0d980f6f2fc0b93d38a60487feb0abe81d7e3bc7f1535d2f8d5d",
       "expected": "5d55dd542e7acc4a4b961d7016d3aeed36bfb87ad7df6974da6b3cb8f3853dcb"
+    },
+    "shielded/sapling-spendProof-1": {
+      "request": "fe7aecb5ae2a7446710af67b1be85e05187967798114e4920b0aa8a92c7772a8",
+      "expected": "c4547fa85a32576b9a72eb301764cf10e4f160e936534d3c34beaabb9b55b137"
+    },
+    "shielded/sapling-later-message": {
+      "request": "af6153faee5efa020b3b3c39147f6cfb79addf0309b253b1a36d1e5c75f5b51d",
+      "expected": "22f69e843b318920a5d41cf7507ffb0f1c0c3e272795db819fac7309b6abb931"
+    },
+    "shielded/sapling-outputProof-0": {
+      "request": "5e452068d752569c5abd56d38fb4f7913bca59258e934f222041436ca128a58e",
+      "expected": "9a03e6a16177bc024a92a7dfa36c960d9046c1c7243a736a1f0a24c9f15c5d68"
+    },
+    "shielded/sapling-outputProof-1": {
+      "request": "21709a8104c5a481e21374302d8a4889bbf3045abc2c217e0449cb9d7a766657",
+      "expected": "29ad7759b9d78da7d824d2c42813248c0ea5c31e5d95540e32ac7fd5abd297aa"
+    },
+    "shielded/sapling-binding": {
+      "request": "3594fb899e6115c87366665a4adf13c72dfd5baf8af0b932f04b58d9bc8aaeec",
+      "expected": "c3afa67584cb8d1c36221d5e817618f71036643655daacde38e96654dea0ef0d"
+    },
+    "shielded/sapling-continuation": {
+      "request": "b6934d5b15b2193417d9afa5ab81413303837c994388db576e7f721d365ff016",
+      "expected": "8d608a17565406d384a2f4c76817a70076218dab6cb6a94ec800e8048d2470a0"
     },
     "shielded/orchard-positive": {
       "request": "4052af303a84c3850d94c6afaa1e061c4b9774b98ecc33d06fce7d17e9117d17",
       "expected": "2b317e5b4b6c95d37c46504801d01ddc11fa13ca5bd3fd369721cb3bbe6a762d"
     },
+    "shielded/orchard-aggregate-0": {
+      "request": "c6a884a2000c79e7792055fd99d43635092e95d1b42e74967ac8dd4a5e9d2cfc",
+      "expected": "ed61fa9fdf52fb7a43f20d098355f86764be85b9ad5bf220d20ba6a00c972d6d"
+    },
+    "shielded/orchard-aggregate-1": {
+      "request": "854377327de66b18e5e31f9aa1574edbeec1686a4c9b2ea6fde1519651809c01",
+      "expected": "226d6e2f66cd86d020920e5178fc3b8b25656cf8f3d30c760d8ce46c6c6dbc3b"
+    },
     "shielded/orchard-changed-message": {
       "request": "6642c48ac1518254b40c34ca8b3e59bf6f3b15bba1a5d54c8e0816620418d8fd",
       "expected": "0cbfdd820d7956065e662b878db3ea27e80dd14b9836c4bd29155b426f117d72"
+    },
+    "shielded/orchard-later-message": {
+      "request": "2c63ea33cc86b84e48260cc110a2f2c16fc961a3a2727ff542f327fc0f369bb4",
+      "expected": "2b1e5c786b78ce4293b3a624939a0d3ac9258c43489bfad8af6b61c53a5befdc"
+    },
+    "shielded/orchard-binding": {
+      "request": "3c9ab344029edf56605303c1b20f2e73d24ac5a027ef91b3d0a0bb524e663af1",
+      "expected": "f08d0d9d79e748461a7077628201ae80d75c6eca1a1112b1fe4f898c475b65ea"
+    },
+    "shielded/orchard-continuation": {
+      "request": "e9df350970df4c9661d3ed68bc59c7c57aa6037e2c5bbfa31883b2368ca41018",
+      "expected": "2b317e5b4b6c95d37c46504801d01ddc11fa13ca5bd3fd369721cb3bbe6a762d"
     },
     "shielded/ironwood-positive": {
       "request": "77c977d81b770d65276f50483e745edb5ae30dacc8d950f88f1ca5a39a96572d",
       "expected": "20c6be7d66f2558f9b61366c388f3c0cb739ff50062fade435b9e5d161d8ed37"
     },
+    "shielded/ironwood-aggregate-0": {
+      "request": "3b42f45254d411a5b6f2cbce2cc5e55cab135d76b034d383429231be07958646",
+      "expected": "3b7377af29ee466f991ab9accc212aedfe6632c75d0fc87b937ea6fac910b8ab"
+    },
+    "shielded/ironwood-aggregate-1": {
+      "request": "1652bfea3328b2a2b6b69781e1eb2121f107c4284b41340c615b0e3332b5c98d",
+      "expected": "ad8a2ef5af7611a8fc5ed16c71dc3fbef69de3ece232fc5686a32cb193c125d5"
+    },
     "shielded/ironwood-changed-message": {
       "request": "3e73dda38b8abe58e1236bd607c7d425a267e011e1994b5c284be22579016e55",
       "expected": "0e6e1b945cc80178ff92067b5efabcd23a3ac7ff5f39e915a632f99df2d5d1ee"
+    },
+    "shielded/ironwood-later-message": {
+      "request": "79123fbca4967ddbde3ec73e7d7ea8852c8d2d383a4b1c72ca2f6eb779f798fb",
+      "expected": "7b2c04d3c8c130fecf4e4fd30c67bc38493328b2cde13f9b98f9f12d14e15145"
+    },
+    "shielded/ironwood-binding": {
+      "request": "5e1a5f219d1f6711577b77c37b28fea738260b07b52460dced080ef6d0ee4a3b",
+      "expected": "b82353c628d8820f6d31e0e1e51c318f5ad49a9595cb7c93c67d0592d5c6f541"
     },
     "shielded/unselected-revision": {
       "request": "28b2f6504481aba04d9c99c624a2498872282d7c79d18aaa67dfb0a0aaf964dd",

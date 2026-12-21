@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 import integrity
+import modern_shielded
 from modern_build import CRATE, build, sources, validate
 from modern_review import decision, SELECTED
 from observations import canonical_hash, sha256, source_closure
@@ -76,6 +77,7 @@ def require_equal(want, got, label):
 
 def checked_corpus(root):
     rows = list(corpus(root))
+    modern_shielded.validate(rows)
     require_equal(json.loads((root / SELECTION).read_bytes()), selection(rows), 'frozen case selection')
     return rows
 
@@ -86,13 +88,17 @@ def replies(rows):
 
 def compare(rows, requests, expected, actual):
     count = 0
+    shielded = []
     for (req, want), sent, frozen, got in zip(rows, requests, expected, actual, strict=True):
         name = req['id']
         require_equal(req, sent, name + ' original request')
         answer = dict(id=name, op=req['op'], result=want)
         require_equal(answer, frozen, name + ' frozen result')
         require_equal(answer, got, name + ' observation')
+        if req['op'] == 'shielded':
+            shielded.append((sent, got['result']))
         count += 1
+    modern_shielded.validate(shielded)
     return count - 1
 
 
