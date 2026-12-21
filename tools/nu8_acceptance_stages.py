@@ -4,6 +4,13 @@ The reader checks source joins and native observations; it never reinterprets
 receipt substitution as a primitive failure or runs a native verifier.
 """
 from hashlib import sha256
+import json
+
+from ironwood_recovery_reference import check_action
+from nu8_acceptance_bundles import legacy_plan
+from nu8_acceptance_exact import exact
+from nu8_acceptance_scripts import check_scripts
+import nu8_acceptance_trees as runtime
 
 import nu8_acceptance_projection as projection
 from nu8_recoverable import recovery_request
@@ -11,7 +18,6 @@ import typed_coin_reference as coins
 import v7_authorization_reference as authorization
 import v7_digest_reference as signing
 import zip229_reference as v6
-import zip244_reference as v5
 
 A, B, C, D = projection.PRIMARY
 L0, L1, L2, L3 = projection.LIVE
@@ -90,60 +96,65 @@ def original_tx(occurrence, ordinal):
     return {'ordinal': str(ordinal), 'selection': None, 'source': projection._source(tx)}
 
 
+def modern_scope(raw, occ, q, row, cut, pool):
+    """Parse with the block as backing storage so every map and site span is absolute."""
+    start, stop = map(str, occ['span'])
+    budget = dict.fromkeys(('perMap', 'entries', 'payload', 'totalPayload', 'items'), q['budget'])
+    decoded = projection.shielded.observe({'bytes': raw.hex(), 'start': start, 'limit': stop, 'budget': budget})
+    part = decoded['pools'][projection.POOLS.index(pool)]
+    need(part['status'] == 'projected', 'missing projected pool')
+    delta = part['delta']
+    proofs = part['spendProofs'] + part['outputProofs'] if pool == 'sapling' else [part['proof']]
+    return {'cut': cut, 'job': q['job'], 'ordinal': row['ordinal'], 'epoch': q['epoch'],
+            'txid': row['txid'], 'auth': row['signing']['auth'], 'source': [start, stop],
+            'key': [part['type'], part['variant']], 'effect': [part['effect'][0], part['effect'][3]],
+            'authorization': [part['auth'][0], part['auth'][3]],
+            'delta': None if delta is None else [delta[0], delta[1][0], part['balance']],
+            'proofs': [p[:2] for p in proofs],
+            'records': [[s['info'][:2], s['signature'][:2]] for s in part['signatures'] + [part['binding']]]}
+
+
 def check_jobs(name, case, a, raw, occurrences, q, rows, cut):
     expected_jobs = JOBS.get(case, [])
-    need(len(a['shielded']) == len(expected_jobs), name + ' shielded job count')
-    bad = []
+    need(type(a['shielded']) is list and len(a['shielded']) == len(expected_jobs), name + ' shielded job count')
     plans = {}
+    bad = []
     for observation, (i, pool, roles) in zip(a['shielded'], expected_jobs, strict=True):
-        req, reply = observation['request'], observation['response']
-        need(reply['request'] == req and req['pool'] == pool and req['revision'] ==
-             ('Sapling' if pool == 'sapling' else 'PostNu6_3'), name + ' request echo / protocol')
-        calls, scope = reply['calls'], req['scope']
-        need([(c['role'], c['index']) for c in calls] == roles, name + ' proof and signature inventory')
-        need(all(type(c['accepted']) is bool for c in calls), name + ' primitive outcome')
-        bad.extend((pool, c['role'], c['index']) for c in calls if not c['accepted'])
         row, occ = rows[i], occurrences[i]
         start, stop = map(int, occ['span'])
         tx = raw[start:stop]
-        need(tx.hex() == occ['rawHex'] and scope['cut'] == cut and int(scope['job']) == a['generation'] and
-             int(scope['ordinal']) == i, name + ' shielded source')
+        need(tx.hex() == occ['rawHex'], name + ' shielded occurrence')
         if row['version'] == '7':
-            need(scope['source'] == [str(start), str(stop)] and scope['txid'] == row['txid'] and
-                 scope['auth'] == row['signing']['auth'], name + ' V7 source span')
             if i not in plans:
                 request = {**q, 'transactions': [original_tx(occ, i)],
                            'entries': [{'coin': c} for c in row['spent']], 'context': cut}
                 plans[i] = {plan['pool']: plan for plan in authorization.inventory(request, 0)}
             plan = plans[i][pool]
-            need(plan['bundle'] == req['bundle'] and all(
-                c['args'] == required['args'] for c, required in zip(calls, plan['calls'], strict=True)),
-                name + ' V7 original per-site calls')
+            scope = modern_scope(raw, occ, q, row, cut, pool)
         else:
-            lib = v5 if row['version'] == '5' else v6
-            message = lib.signature_tree(lib.parse(tx), {'target': 'shielded', 'inputIndex': None,
-                                         'hashType': None, 'previousOutputs': []})['digest']
-            need(scope == {'cut': cut, 'job': a['generation'], 'ordinal': i, 'start': start, 'stop': stop,
-                           'source': tx.hex(), 'previous': [], 'header': projection._display(a['scope']['block']),
-                           'fingerprint': projection._display(a['scope']['fingerprint'])}, name + ' old scope')
-            bundle = req['bundle']
-            for call in calls:
-                args = call['args']
-                if 'message' in args:
-                    if call['role'] == 'binding':
-                        item = bundle['binding']
-                    else:
-                        item = bundle['spends' if pool == 'sapling' else 'actions'][call['index']]['auth']
-                    need(args['message'] == message == item['message'] and args['signature'] == item['signature'] and
-                         bytes.fromhex(args['signature']) in tx, name + ' common-message authorization')
-                else:
-                    need(bytes.fromhex(args['proof']) in tx, name + ' old proof source')
+            plan = legacy_plan(tx, int(row['version']), pool, row['spent'])
+            scope = {'cut': cut, 'job': a['generation'], 'ordinal': i, 'start': start, 'stop': stop,
+                     'source': tx.hex(), 'header': projection._display(a['scope']['block']),
+                     'fingerprint': projection._display(a['scope']['fingerprint']),
+                     'previous': [{'value': int(c['value']), 'scriptPubKey': c['script']} for c in row['spent']]}
+        calls = plan['calls']
+        need([(c['role'], c['index']) for c in calls] == roles, name + ' original proof and signature inventory')
+        for call in calls:
+            site = pool, call['role'], call['index']
+            if site == FALSE.get(name):
+                call['accepted'] = False
+                bad.append(site)
+        req = {'scope': scope, 'pool': plan['pool'], 'revision': plan['revision'], 'bundle': plan['bundle']}
+        reply = {'request': req, 'derived': calls[-1]['args']['key'], 'calls': calls}
+        need(type(observation) is dict and set(observation) == {'request', 'response'}, name + ' shielded fields')
+        exact(observation['request'], req, name + ' ' + pool + ' request')
+        exact(observation['response'], reply, name + ' ' + pool + ' response')
     need(bad == ([FALSE[name]] if name in FALSE else []), name + ' native false site')
 
 
 def check_recovery(name, case, a, raw, occurrences):
     jobs = a['recovery']
-    need(len(jobs) == int(case in (C, L2)), name + ' recovery cardinality')
+    need(type(jobs) is list and len(jobs) == int(case in (C, L2)), name + ' recovery cardinality')
     if not jobs:
         return
     cb = bytes.fromhex(occurrences[0]['rawHex'])
@@ -154,43 +165,66 @@ def check_recovery(name, case, a, raw, occurrences):
         req = {'recovery': 'ironwood-v3', 'rawSha256': sha256(raw).hexdigest(), 'branchId': projection.BRANCH,
                'actions': [(x.cv + x.nullifier + x.rk + x.cmx + x.ephemeral_key + x.encrypted_ciphertext +
                             x.out_ciphertext).hex() for x in actions]}
-    need(jobs[0]['exit'] == 0 and jobs[0]['request'] == req, name + ' recovery source')
-    reply = jobs[0]['response']
+    job, = jobs
+    need(type(job) is dict and set(job) == {'exit', 'request', 'response'}, name + ' recovery fields')
+    exact(job['exit'], 0, name + ' recovery exit')
+    exact(job['request'], req, name + ' recovery source')
+    reply = job['response']
     if name == RECOVERY:
-        need(reply == {'ok': False, 'code': 'invalid-note', 'actionIndex': 0, 'request': req}, name + ' invalid note')
+        exact(reply, {'ok': False, 'code': 'invalid-note', 'actionIndex': 0, 'request': req}, name + ' invalid note')
         return
-    values = [5, 0] if case == C else [0, 5]
-    need(reply['ok'] is True and [(x['outputIndex'], x['value']) for x in reply['recoveredOutputs']] ==
-         list(enumerate(values)), name + ' recovered notes')
-    need([(x['actionIndex'], x['action'], x['rawSha256'], x['branchId']) for x in reply['ironwoodRecovery']] ==
-         [(i, action, req['rawSha256'], req['branchId']) for i, action in enumerate(req['actions'])],
-         name + ' recovery observations')
-    roles = ['ock', 'out', 'pkd', 'shared', 'kdf', 'note', 'esk', 'gd', 'psi', 'rcm', 'commit', 'epk']
-    need(all([call['role'] for call in row['calls']] == roles for row in reply['ironwoodRecovery']),
-         name + ' recovery operations')
+    need(type(reply) is dict and set(reply) == {'ok', 'recoveredOutputs', 'ironwoodRecovery'}
+         and reply['ok'] is True, name + ' recovery response')
+    traces, outputs = reply['ironwoodRecovery'], reply['recoveredOutputs']
+    need(type(traces) is list and type(outputs) is list and
+         len(traces) == len(req['actions']) == len(outputs) == 2, name + ' recovery inventory')
+    values = []
+    for i, (action, trace, output) in enumerate(zip(req['actions'], traces, outputs, strict=True)):
+        checked = check_action(bytes.fromhex(action), trace, req['rawSha256'], req['branchId'], i, output)
+        values.append(checked['value'])
+    exact(values, [5, 0] if case == C else [0, 5], name + ' recovered notes')
 
 
-def operation_check(name, a, original, session, generation, success, *, root, profile, fault=''):
+def isolated_parent(root, case):
+    """For standalone observation probes, establish the same checked predecessor as the session loop."""
+    def read(name):
+        return json.loads((root / 'Campaign' / (name + '.json')).read_bytes())['observed']
+    origin = 'live-h599' if case.startswith('live-') else 'funded-h599' if case == FUNDED else 'h599'
+    previous = read(origin)
+    projection.check_initial(root, previous, origin)
+    for name in projection.lineage(case)[:-1]:
+        child = read(name)
+        projection.check(root, previous, child, name)
+        previous = child
+    return previous
+
+
+def operation_check(name, a, original, session, generation, success, *, root, profile, fault='',
+                    parent=None, transcript=None):
     fields, stages = expected(name, success, fault, generation, root)
     need(set(a) == fields and a['stages'] == stages, name + ' stage prefix')
     raw = bytes.fromhex(original['sourceHex'])
     fingerprint = sha256(raw).hexdigest()
     header = sha256(sha256(raw[:1487]).digest()).digest()[::-1].hex()
     height = int(name.split('-h')[-1][:3] if name.startswith(('live-', 'funded-')) else name[1:4])
-    need(a['generation'] == generation and a['parent'] == raw[4:36][::-1].hex() and a['height'] == height and
-         a['receivedAt'] == original['receivedAt'] and a['profile'] == profile and a['treeJob'] > 0,
-         name + ' source and deployment')
+    exact([a['generation'], a['parent'], a['height'], a['receivedAt'], a['profile']],
+          [generation, raw[4:36][::-1].hex(), height, original['receivedAt'], profile], name + ' source and deployment')
+    need(type(a['treeJob']) is int and a['treeJob'] > 0, name + ' tree job')
     if 'equihash' in fields:
-        need(a['equihash'] == {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()},
-                                'valid': name not in INVALID_EQ}, name + ' Equihash request and verdict')
+        exact(a['equihash'], {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()},
+                              'valid': name not in INVALID_EQ}, name + ' Equihash request and verdict')
     if 'history' not in fields:
-        need(not a['sapling'] and not a['action'], name + ' premature tree exchange')
+        exact([a['sapling'], a['action']], [[], []], name + ' premature tree exchange')
     if 'earlySource' in fields:
         need(a['earlySource'] == fingerprint, name + ' early original')
         return
     case = ORIGINALS.get(name, name)
-    need(a['scope'] == {'block': header, 'fingerprint': fingerprint, 'generation': generation, 'session': session},
-         name + ' input scope')
+    exact(a['scope'], {'block': header, 'fingerprint': fingerprint, 'generation': generation, 'session': session},
+          name + ' input scope')
+    if parent is None:
+        parent = isolated_parent(root, case)
+    before = parent['historical']['snapshot'][0]['state']
+    exact([before['tip'], before['height']], [a['parent'], height - 1], name + ' checked predecessor')
     need(a['revision'] == 'a2273ec795575a5d2e509fedec37b771c610b598', name + ' revision')
     cut = {'profile': profile, 'parentId': raw[4:36].hex(), 'parent': str(height - 1), 'height': str(height),
            'activation': '600', 'maxSubsidy': '1250000000', 'revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
@@ -198,46 +232,31 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
     need(resolution['id'] == f'{session}:{generation}' and resolution['parent']['context'] == cut,
          name + ' resolution owner')
     rows = resolution['rows']
-    need([int(r['version']) for r in rows] == VERSIONS[case], name + ' complete formats')
-    occurrences = projection._parsed(raw)['occurrences']
+    exact([r['version'] for r in rows], list(map(str, VERSIONS[case])), name + ' complete formats')
+    parsed = projection._parsed(raw)
+    occurrences = parsed['occurrences']
+    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
     q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
-    for i, (row, occ) in enumerate(zip(rows, occurrences, strict=True)):
+    frames = []
+    for i, (row, occ, resolved_row) in enumerate(zip(rows, occurrences, resolved, strict=True)):
         body = original_tx(occ, i)
-        version, txid, cb, ins, _, _ = coins._frame(q, body)
-        need((int(row['ordinal']), row['txid'], int(row['version']), row['coinbase']) == (i, txid, version, cb) and
-             [(x['hash'], int(x['index']), x['kind']) for x in row['spent']] == ins, name + ' resolution occurrence')
+        frame = coins._frame(q, body)
+        frames.append(frame)
+        version, txid, cb, _, _, _ = frame
+        exact([row['ordinal'], row['txid'], row['version'], row['coinbase'], row['spent']],
+              [str(i), txid, str(version), cb, resolved_row[1]], name + ' resolution occurrence')
+        signature = None
         if version == 7:
-            signature = signing.expected(coins._digest_request(q, body, 'all', row['spent']))
-            seen = row['signing']
-            need(seen['job'] == generation and seen['occurrence'] == i and [seen['start'], seen['limit']] ==
-                 list(map(int, occ['span'])) and all(seen[k] == signature[k] for k in ('txid', 'auth', 'signatures')),
-                 name + ' original signing sites')
-    need([(r['transaction'], r['input'], r['events']) for r in a['old']] ==
-         ([(2, 0, [])] if case == B else []), name + ' old Script sites')
-    legacy = a['transparent']['legacy']
-    expected_legacy = ([(1, 'falseTop')] if name == TRANSPARENT else [(1, 'ok'), (3, 'ok')] if case == B
-                       else [(1, 'ok')] if case in (L1, X) else [])
-    need([(r['occurrence'], r['outcome']) for r in legacy] == expected_legacy, name + ' legacy outcomes')
-    for r in legacy:
-        row = rows[r['occurrence']]
-        need(r['index'] == 0 and r['lock'] == row['spent'][0]['script'] and
-             r['message'] == row['signing']['signatures'][0]['digest'] and
-             r['unlock'] in occurrences[r['occurrence']]['rawHex'], name + ' Script association')
-        if r['occurrence'] == 1:
-            events = r['events']
-            need([e['kind'] for e in events] == ['hash', 'attempt', 'verify'] and
-                 events[-1]['result'] is (name != TRANSPARENT) and events[-1]['digest'] == r['message'] and
-                 events[-1]['der'] in r['unlock'], name + ' original ECDSA result')
-        else:
-            need(not r['events'], name + ' unexpected Script primitives')
+            request = coins._digest_request(q, body, 'all', resolved_row[1])
+            request.update(source=original['sourceHex'], start=int(occ['span'][0]), limit=int(occ['span'][1]))
+            signature = signing.expected(request)
+            need(signature['status'] == 'ok', name + ' signing source')
+        exact(row['signing'], signature, name + ' original signing sites')
+    check_scripts(name, case, a, occurrences, frames, rows)
     cost = int(case in (C, L2))
-    pq = a['transparent']['pq']
-    need([(r['occurrence'], r['index'], r['dynamic'], r['sigops'], r['outcome']) for r in pq] ==
-         [(1, 0, 1, 1, 'ok')] * cost, name + ' PQ input')
     if cost:
-        need(rows[1]['spent'][0]['kind'] == 'pq' and (rows[1]['fee'], rows[1]['voluntary']) == ('13', '2') and
-             pq[0]['message'] == rows[1]['signing']['signatures'][0]['digest'] and
-             [e['accepted'] for e in pq[0]['events']] == [True], name + ' subsequent PQ spend')
+        need(rows[1]['spent'][0]['kind'] == 'pq' and (rows[1]['fee'], rows[1]['voluntary']) == ('13', '2'),
+             name + ' subsequent PQ spend')
     if case == B:
         need(rows[2]['spent'][0]['creator'] == '1' and rows[2]['spent'][0]['hash'] == rows[1]['txid'] and
              [(r['fee'], r['voluntary']) for r in rows] == [('0', '0'), ('7', '0'), ('4', '0'), ('11', '3')],
@@ -248,18 +267,13 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
         check_jobs(name, case, a, raw, occurrences, q, rows, cut)
         check_recovery(name, case, a, raw, occurrences)
     if 'history' in fields:
-        need(a['history']['leaves'] == height - 599 and a['history']['branch'] == projection.BRANCH and
-             a['history']['root'] == projection._history(root, case)['root'], name + ' history construction')
-        # The two H603 alternatives append the same number of commitments.
-        # The live Ironwood append starts from the original H599 frontier.
-        cardinality = {B: (64, 131), C: (64, 129), L2: (64, 131), D: (98, 129), SPENDS: (98, 129)}
-        need((len(a['sapling']), len(a['action'])) == cardinality.get(case, (64, 96)),
-             name + ' tree cardinality')
-        for pool in ('sapling', 'action'):
-            need(a[pool] and all(x['replies'] and x['request']['job'] == a['treeJob'] and
-                 x['request']['rawSha256'] == fingerprint and x['request']['candidate'] == header and
-                 x['request']['parent'] == a['parent'] and [r['request'] for r in x['replies']] == [x['request']]
-                 for x in a[pool]), name + ' ' + pool + ' exchange')
+        history = projection._history(root, case)
+        exact(a['history'], {'leaves': height - 599, 'branch': projection.BRANCH, 'nodes': history['nodeCount'],
+                             'root': history['root']}, name + ' history construction')
+        if transcript is None:
+            transcript = runtime.transcript(root)
+        runtime.check(a, before, effects, header, fingerprint, transcript)
     if success:
-        need(a['status'] == 'ok' and a['charges'] == {'total': cost, 'pq': cost, 'p2sh': 0,
-             'dynamic': cost, 'covered': cost * 7858}, name + ' actual PQ charge')
+        need(a['status'] == 'ok', name + ' success status')
+        exact(a['charges'], {'total': cost, 'pq': cost, 'p2sh': 0, 'dynamic': cost, 'covered': cost * 7858},
+              name + ' actual PQ charge')

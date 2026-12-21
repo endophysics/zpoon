@@ -250,7 +250,9 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
         if type(echo) is not dict or set(echo) != set(req) or any(type(echo[k]) is not type(v) or echo[k] != v for k, v in req.items()):
             raise ValueError("trace echo")
         key = (kind, level, left, right)
-        if key not in primitives or replies[0]["result"] != primitives[key] or type(replies[0]["result"]) is not type(primitives[key]):
+        if key not in primitives:
+            raise ValueError("missing primitive input")
+        if replies[0]["result"] != primitives[key] or type(replies[0]["result"]) is not type(primitives[key]):
             raise ValueError("trace primitive")
         cursor += 1
         value = primitives[key]

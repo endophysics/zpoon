@@ -252,18 +252,19 @@ def verify(root, evidence, manifest, archive_revision=None, excluded=None):
     return obj
 
 
+def expect(label, call):
+    try:
+        call()
+    except ValueError as exc:
+        if str(exc) != label:
+            raise
+        print('IDENTITY CONTROL: ' + label)
+        return
+    raise AssertionError('surviving identity change: ' + label)
+
+
 def controls(root, evidence, manifest, revision_id):
     """Change one actual verifier input per isolated control. Never run a substituted program."""
-    def expect(label, call):
-        try:
-            call()
-        except ValueError as exc:
-            if str(exc) != label:
-                raise
-            print('IDENTITY CONTROL: ' + label)
-            return
-        raise AssertionError('surviving identity change: ' + label)
-
     expect('archive revision mismatch', lambda: verify(root, evidence, manifest, '0' * 40))
     with tempfile.TemporaryDirectory(prefix='nu8-identity-controls-') as tmp:
         tmp = Path(tmp)
@@ -300,7 +301,9 @@ def controls(root, evidence, manifest, revision_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'verify', 'controls'))
+    parser.add_argument('action', choices=('build', 'bind-reader', 'verify', 'controls'))
+    parser.add_argument('--producer-archive', type=Path)
+    parser.add_argument('--native', type=Path)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--workspace', type=Path)
@@ -311,16 +314,20 @@ def main():
         if not args.workspace:
             parser.error('build needs --workspace')
         build(root, evidence, args.workspace.resolve(), args.revision)
-    else:
-        manifest = evidence / 'Proofs/Qualification.json'
-        excluded = None
-        if (root.parent / 'manifest.json').is_file():
-            archive = load(root.parent / 'manifest.json')
-            require(archive['source_revision'] == args.revision, 'descriptor revision mismatch')
-            excluded = archive['excluded']
-        verify(root, evidence, manifest, args.revision, excluded)
-        if args.action == 'controls':
-            controls(root, evidence, manifest, args.revision)
+        return
+    import nu8_acceptance_reader as reader
+    if args.action == 'bind-reader':
+        if not args.producer_archive or not args.native:
+            parser.error('bind-reader needs --producer-archive and --native')
+        require(root == Path(__file__).resolve().parents[1], 'foreign reader source root')
+        reader.bind(root, evidence, args.revision, args.producer_archive, args.native.resolve(strict=True))
+        return
+    excluded = None
+    if (root.parent / 'manifest.json').is_file():
+        archive = load(root.parent / 'manifest.json')
+        require(archive['source_revision'] == args.revision, 'descriptor revision mismatch')
+        excluded = archive['excluded']
+    reader.verify(root, evidence, args.revision, excluded, controls=args.action == 'controls')
 
 
 if __name__ == '__main__':

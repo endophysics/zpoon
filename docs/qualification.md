@@ -2522,6 +2522,46 @@ python3 -B tools/nu8_acceptance_capsule.py verify --archive "$ARCHIVE" \
   --descriptor "$ARCHIVE.json" --log "$LOG"
 ```
 
+**Reader-only qualification.** For the existing `80c9f2c368037cd3999b52d635c22226acedaa89`
+campaign, use a separate writable copy of the original evidence, its original
+`.tar.xz` and the matching `historical-canopy-reference`. Instead of `build`
+and `run`, issue the following once from the clean reader revision. Then use
+the same detached `verify` and `controls` commands above. Reviewers of the
+new capsule need only the detached commands, not the original archive or binary.
+
+```sh
+python3 -B tools/nu8_acceptance_identity.py bind-reader --evidence "$E" --revision "$REV" \
+  --producer-archive "$ORIGINAL_ARCHIVE" --native "$HISTORICAL_NATIVE"
+```
+
+`Proofs/Producer` contains the original build-source inventory from the
+pinned archive. It must still pass the original build, audit, program and
+campaign checks. `Proofs/Reader.json` binds that producer and its exact
+receipts to the separate consumer revision, listing both sides of every
+allowed Python change. All other inventoried inputs must agree. Neither the
+old build nor any old worker observation is attributed to the reader.
+`Proofs/TreeSupplement.json` covers only missing compression inputs, queried
+on the hash-checked original provider. The collector uses requests, never
+the candidate replies. It does not rerun a block, proof or historical replay.
+The detached reader checks the schedule and consumes the recorded answers;
+it does not establish provider authenticity or cryptographic correctness.
+
+| Native observation | Required detached consumer | Remaining boundary |
+| --- | --- | --- |
+| Equihash header, job, parameters, verdict | Original header and `nu8_header_provider.verify`, exact stage and generation | Recorded worker, configured context |
+| V7 digest inputs, sites and results; resolved coins | `v7_digest_reference` over block spans and spent vectors replayed from the checked parent, including same-block outputs | Independent source and digest readers |
+| V5/V6 and V7 shielded scopes, bundles, proof bytes and instances, messages, keys, signatures, derived binding key, ordered verdicts | `nu8_acceptance_bundles.legacy_plan`, `v7_authorization_reference.inventory` and exact request/response joins | Native proof and signature truth, including prescribed false sites |
+| Old Script, legacy ECDSA and PQ script, commitment, sites, operands, events, results and charges | Empty unlock / `OP_TRUE` for the old input; `v7_legacy_reference` and `v7_pq_reference` interpreters for the selected V7 programs | Reference agreement on these inputs, not general Script conformance |
+| V6/V7 Ironwood request, action, twelve calls, SDK plaintext, recipient, value, index and version | `ironwood_recovery_reference.check_action` for every output, including zero; separate exact `invalid-note` response | DiversifyHash and Sinsemilla NoteCommit; native early refusal |
+| Sapling and shared Orchard/Ironwood rounds, echoes and results | `Trees.append` from checked parent frontiers and original commitments, then `verify_runtime_trace` through eager empties, unchanged parents, appends and final roots | Recorded Pedersen and Sinsemilla compression answers |
+| History root, counts and resulting retained state | Original-byte MMR and independent complete-state projection, including cold replay and rollback | Historical origin and primitive meanings above |
+
+The ordinary verifier challenges the checked observations in memory after
+integrity checks. Wrong operands, even in a valid prerequisite of a failing
+block, must fail at the named semantic join. A missing independent answer is
+missing evidence, not an invalid tree or an invitation to use the worker's
+reply. These challenges do not demonstrate production false acceptance.
+
 `nu8_prefix_replay.py` reconstructs the historical input from the pinned
 script authority (H1–483 with Sapling recovery supplement) and the configured
 original corpus plus historical native adapter (H484–599). The ten original

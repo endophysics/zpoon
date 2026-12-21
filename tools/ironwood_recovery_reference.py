@@ -198,7 +198,13 @@ def _hex(value, width=None):
     return out
 
 
-def _check_action(action, trace, digest, branch, index):
+def check_action(action, trace, digest, branch, index, output):
+    """Check one original 820-byte action, its ordered derivation and full output.
+
+    The caller selects the source occurrence, branch, block digest and ordinal.
+    DiversifyHash and Sinsemilla NoteCommit retain the module's shared premises.
+    """
+    _require(isinstance(trace, dict), 'trace type')
     _require(set(trace) == {'rawSha256','branchId','actionIndex','action','calls','sdkPlaintext'}, 'trace fields')
     _require(type(trace['branchId']) is int and type(trace['actionIndex']) is int and
              trace['rawSha256'] == digest and trace['branchId'] == branch and trace['actionIndex'] == index and
@@ -242,8 +248,13 @@ def _check_action(action, trace, digest, branch, index):
     commit = call(10, b'z.cash:Orchard-NoteCommit'+rcm+gd+pkd+value+nf+psi, 32)
     _require(commit == cmx, 'commitment mismatch')
     _require(call(11, esk+gd, 32) == _encode(_mul(scalar, gd_point)) == epk, 'ephemeral key mismatch')
-    return {'actionIndex': index, 'notePlaintext': note.hex(), 'memo': note[52:].hex(),
-            'recipient': (d+pkd).hex(), 'value': int.from_bytes(value, 'little'), 'version': 3}
+    row = {'actionIndex': index, 'notePlaintext': note.hex(), 'memo': note[52:].hex(),
+           'recipient': (d+pkd).hex(), 'value': int.from_bytes(value, 'little'), 'version': note[0]}
+    _require(isinstance(output, dict) and all(type(output.get(k)) is int for k in
+             ('outputIndex', 'value', 'plaintextVersion')) and output == {
+                 'outputIndex': index, 'recipient': row['recipient'], 'value': row['value'],
+                 'plaintextVersion': row['version']}, 'recovered output mismatch')
+    return row
 
 
 def _block_hash(raw, header_end):
@@ -285,12 +296,7 @@ def check_receipts(raw: bytes, height: int, receipts: list) -> list[dict]:
     _require(isinstance(traces, list) and isinstance(outputs, list) and len(traces) == len(spans) == len(outputs), 'recovery inventory')
     evidence = []
     for i, ((start, stop), trace, output) in enumerate(zip(spans, traces, outputs)):
-        _require(isinstance(trace, dict), 'trace type')
-        row = _check_action(raw[start:stop], trace, digest, tx[2], i)
-        _require(isinstance(output, dict) and all(type(output.get(k)) is int for k in
-                 ('outputIndex', 'value', 'plaintextVersion')) and output == {
-                     'outputIndex': i, 'recipient': row['recipient'], 'value': row['value'],
-                     'plaintextVersion': row['version']}, 'recovered output mismatch')
+        row = check_action(raw[start:stop], trace, digest, tx[2], i, output)
         row.update({'txSpan': [tx[0], tx[1]], 'actionSpan': [start, stop], 'txIndex': 0,
                     'branchId': tx[2], 'rawSha256': digest,
                     'sharedAssumptions': ['DiversifyHash', 'Sinsemilla NoteCommit']})

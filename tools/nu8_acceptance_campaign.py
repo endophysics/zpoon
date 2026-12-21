@@ -15,6 +15,9 @@ import subprocess
 
 import nu8_acceptance_identity as qualification
 import nu8_acceptance_projection as projection
+import nu8_acceptance_reader as reader
+import nu8_acceptance_reader_controls as challenges
+import nu8_acceptance_trees as runtime
 from nu8_acceptance_stages import (A, B, C, D, ALT, FUNDED, SPENDS, L0, L1, L2, L3, X, Y,
                                    FALSE, INVALID_EQ, RECOVERY, VERSIONS, operation_check)
 import nu8_acceptance_negatives as adjacent
@@ -303,6 +306,7 @@ def run(root, paths, revision):
     inventory = {p.name: digest(p) for p in directory.iterdir()}
     (directory / 'files.json').write_bytes(wire(inventory))
     qualification.seal_after(manifest, ROOT, root, paths)
+    runtime.collect(root, paths['native'])
     verify(root)
 
 
@@ -325,10 +329,10 @@ def verify(root):
     export = ROOT.parent / 'manifest.json'
     if export.is_file() and root == ROOT.parent / 'evidence':
         archive = json.loads(export.read_bytes())
-        qualification.verify(ROOT, root, root / 'Proofs/Qualification.json',
-                             archive['source_revision'], archive['excluded'])
+        producer, consumer = reader.verify(ROOT, root, archive['source_revision'], archive['excluded'])
     else:
-        qualification.verify(ROOT, root, root / 'Proofs/Qualification.json')
+        producer, consumer = reader.verify(ROOT, root)
+    transcript = runtime.transcript(root)
     for path in names:
         require(inventory[path] == digest(folder / path), 'altered observation ' + path)
     def read(key):
@@ -341,8 +345,8 @@ def verify(root):
             'tools/nu8_acceptance_projection.py', 'lean/lakefile.toml', 'lean/Tests/NU8AcceptanceControls.lean',
             'lean/Zcash/Runtime/NU8Acceptance.lean', 'lean/Zcash/Runtime/NU8AcceptanceProbe.lean'}, 'source inventory')
     for path, value in identity['source'].items():
-        require(digest(ROOT / path) == value, 'wrong reviewed source ' + path)
-    known, sessions_seen, jobs = {}, set(), 0
+        require(digest(producer / path) == value, 'wrong reviewed source ' + path)
+    known, sessions_seen, jobs, rounds = {}, set(), 0, 0
     for key, steps in workers.items():
         prev = read(key)
         session = prev['session']
@@ -356,7 +360,7 @@ def verify(root):
         projection.check_initial(root, prev['observed'], origin)
         profile = prev['observed']['historical']['profile']['profileSha256']
         require(prev['observed'] == known.setdefault(origin, prev['observed']), key + ' cold predecessor')
-        chain, handles = [origin], []
+        chain, handles, tree_job = [origin], [], 0
         for step in steps:
             name = step.name
             require((folder / (name + '.request.json')).read_bytes() == wire(step.request(blocks, prev)),
@@ -374,8 +378,15 @@ def verify(root):
             require(now['progress'] == progress, name + ' progress')
             for i, block in enumerate(attempted):
                 a = now['attempts'][i]
+                # Both tree providers allocate once per attempted block, even on early rejection.
+                # Generation also advances on detach; it is not the tree job number.
+                tree_job += 1
+                require(a['treeJob'] == tree_job, name + ' tree job allocation')
+                prior = attempted[i - 1] if i else chain[-1 - step.detach]
                 operation_check(block, a, blocks[block], session, g + i, i < progress,
-                                root=root, profile=profile, fault=step.fault if i == len(attempted) - 1 else '')
+                                root=root, profile=profile, fault=step.fault if i == len(attempted) - 1 else '',
+                                parent=known[prior], transcript=transcript)
+                rounds += len(a['sapling']) + len(a['action'])
                 if i >= progress:
                     require((a['status'], a['reason']) == (step.status, step.reason), name + ' failure stage')
                 if step.fault in ('root', 'reset', 'late'):
@@ -440,9 +451,12 @@ def verify(root):
             continue
         raise AssertionError('surviving inventory omission: ' + omission)
     negative_controls(root, blocks, read)
+    rejected = challenges.controls(root, blocks, read, known, transcript)
     print(json.dumps({'qualified': 'recorded-observations', 'cases': sum(map(len, workers.values())),
                       'attempts': jobs, 'boots': len(workers), 'projections': sorted(known),
-                      'source': identity['revision'], 'native_reexecuted_by_verifier': False}, sort_keys=True))
+                      'tree_rounds': rounds, 'primitive_inputs': len(transcript),
+                      'reader_controls': rejected, 'producer': identity['revision'], 'consumer': consumer,
+                      'native_reexecuted_by_verifier': False}, sort_keys=True))
 
 
 def negative_controls(root, blocks, read):
