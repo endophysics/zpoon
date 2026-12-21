@@ -1,0 +1,244 @@
+module
+
+public import Zcash.Experimental.NU8.Acceptance.Retained
+public import Zcash.Runtime.NU8Prefix
+public import Zcash.Runtime.NU8Recovery
+public import Zcash.Runtime.NU8MixedShieldedWire
+public import Zcash.Runtime.NU8Transparent
+public import Zcash.Runtime.TypedCoinReport
+
+public section
+namespace Zcash.Runtime.NU8Acceptance
+open Lean Zcash.Types Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
+open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
+
+private abbrev Fields := List (String × Json)
+private abbrev Log := IO.Ref Fields
+
+structure Providers where
+  scripts : NU8PolicyProviders.Backends
+  sapling : NoteTree.Backend
+  action : NoteTree.Backend
+  shielded : String
+
+private def failure : Failure → String × String
+  | .rejected e => ("rejected",e)
+  | .unsupported e => ("unsupported",e)
+  | .operational e => ("operational",e)
+  | .provider e => ("provider",e)
+  | .stale e => ("stale",e)
+
+private def headerWire (r : Header.Request) : Json := Json.mkObj [
+  ("job",toJson r.job),("raw",.str (encodeHex r.raw)),("n",toJson r.n),("k",toJson r.k)]
+
+private def equihash (log : Log) (r : Header.Request) : IO Header.Reply := do
+  let row := headerWire r
+  let run ← IO.Process.output {cmd := "python3", args := #["-I","-S","-B","tools/nu8_header_provider.py"]}
+    (some (row.compress ++ "\n"))
+  let .ok j := Json.parse run.stdout | return .unavailable "Equihash response"
+  log.modify (("equihash",j) :: ·)
+  if run.exitCode != 0 || !run.stderr.isEmpty then return .unavailable "Equihash process"
+  let .ok echo := j.getObjVal? "request" | return .unavailable "Equihash owner"
+  let .ok valid := j.getObjValAs? Bool "valid" | return .unavailable "Equihash capability"
+  if echo != row || j.getObj?.toOption.map (·.size) != some 2 then return .unavailable "Equihash association"
+  return .result r valid
+
+private def oldRecord (r : OldScript.Record) : Json :=
+  .mkObj [("transaction",toJson r.occurrence),("input",toJson r.input),
+    ("events",.arr (r.events.toArray.map ScriptBackend.eventJson))]
+
+private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
+    (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
+  let job := c.original.input.job
+  let id := s!"{session}:{job}"
+  let original := Json.mkObj [("session",toJson session),("generation",toJson job),
+    ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
+  let .ok coins := TypedCoinReport.report id c.prepared.request.parent c.prepared.proposal
+    | return .error (.operational "coin observation")
+  log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
+    ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
+  let t ← match ← NU8Transparent.collect p.scripts id original c.prepared with
+    | .error (.provider "limit") => return .error (.operational "script representation")
+    | .error (.provider "timeout") => return .error (.operational "script timeout")
+    | .error (.provider "capability") => return .error (.operational "script capability")
+    | .error (.provider e) => return .error (.provider e)
+    | .error (.oldPlan _) => return .error (.provider "old script collection")
+    | .ok t => pure t
+  log.modify ([("transparent",NU8PolicyProviders.report t.observations),
+    ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
+  let (shielded,rows) ← match ← NU8MixedShieldedWire.run p.shielded plan with
+    | .error "limit" => return .error (.operational "shielded representation")
+    | .error "unsupported" => return .error (.unsupported "shielded request")
+    | .error "invalid" => return .error (.rejected "shielded input")
+    | .error e => return .error (.provider ("shielded: " ++ e))
+    | .ok pair => pure pair
+  log.modify (("shielded",toJson rows) :: ·)
+  let trace ← IO.mkRef []
+  let recovery ← NU8Recovery.collect p.shielded c.job trace
+  let exchanges ← trace.get
+  log.modify (("recovery",toJson exchanges) :: ·)
+  return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
+
+private def charges (v : Policy.Charges) : Json := .mkObj [
+  ("total",toJson v.total),("p2sh",toJson v.p2sh),("pq",toJson v.pq),
+  ("dynamic",toJson v.dynamic),("covered",toJson v.covered)]
+
+private def mmrWire (h : MMR) : Json := .mkObj [("branch",toJson h.branchId),
+  ("root",.str h.root.displayHex),("leaves",toJson h.leafCount),("nodes",toJson h.nodeCount)]
+
+private def close (p : Providers) : IO Unit := do
+  try NU8PolicyProviders.stop p.scripts finally
+    try p.sapling.stop finally p.action.stop
+
+/-- The test runner can damage primitive observations, not the resolver,
+state, validation algorithm or installation function. The production worker
+exposes no such knob on its command line or transport. -/
+abbrev ExchangeMap := Backend IO → Backend IO
+
+private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) : Retained.Checker IO := fun q => do
+  let .ok job ← p.sapling.allocateJob | return .error (.operational "Sapling round")
+  let .ok paired ← p.action.allocateJob | return .error (.operational "Action round")
+  unless job == paired do return .error (.provider "tree sessions")
+  let s ← IO.mkRef #[]
+  let a ← IO.mkRef #[]
+  let log ← IO.mkRef [("generation",toJson q.input.job),("treeJob",toJson job),
+    ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
+  let backend : Backend IO := {
+    send := Digest.send Digest.sha, header := equihash log, build := p.scripts.pq.build,
+    collect := collect p session log, sapling := SaplingTree.exchange p.sapling (some s),
+    action := p.action.exchange (some a), treeJob := job,
+    compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
+  let result ← try validateM (exchange backend) q catch _ => pure (.error (.provider "native exchange"))
+  let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get))] ++ (← log.get)
+  let details ← match result with
+    | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
+    | .error e => do
+      close p
+      pure [("status",.str (failure e).1),("reason",.str (failure e).2)]
+  traces.modify (·.push (.mkObj (details ++ fields)))
+  return result
+
+private def exact (j : Json) (names : List String) : Except String Unit := do
+  let obj ← j.getObj?
+  unless obj.size == names.length && names.all (obj.contains ·) do throw "unexpected command fields"
+
+private def input (j : Json) : Except String Retained.Input := do
+  exact j ["sourceHex","receivedAt"]
+  let receivedAt ← j.getObjValAs? Nat "receivedAt"
+  if receivedAt ≥ 2^64 then throw "receivedAt out of range"
+  return ⟨← decodeHex (← j.getObjVal? "sourceHex"),receivedAt⟩
+
+private inductive Operation where
+  | change (handles : List Nat) (blocks : List Retained.Input)
+  | prepare (block : Retained.Input)
+  | resume (block : Retained.Input)
+
+private def decode (line : String) : Except String (Nat × Nat × Operation) := do
+  if line.utf8ByteSize > 32*1024*1024 then throw "command limit"
+  let j ← Json.parse line
+  if j.compress ++ "\n" != line then throw "expected canonical JSONL"
+  let session ← j.getObjValAs? Nat "session"
+  let g ← j.getObjValAs? Nat "generation"
+  match ← j.getObjValAs? String "op" with
+  | "switch" =>
+    exact j ["op","session","generation","detach","blocks"]
+    let blocks ← j.getObjValAs? (List Json) "blocks"
+    return (session,g,.change (← j.getObjValAs? (List Nat) "detach") (← blocks.mapM input))
+  | "prepare" =>
+    exact j ["op","session","generation","block"]
+    return (session,g,.prepare (← input (← j.getObjVal? "block")))
+  | "resume" =>
+    exact j ["op","session","generation","block"]
+    return (session,g,.resume (← input (← j.getObjVal? "block")))
+  | _ => throw "unknown command"
+
+private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pending : Option Retained.Pending)
+    (line : String) : IO (Retained.Outcome × Option Retained.Pending × Option Json) := do
+  let refuse (e : Failure) : Retained.Outcome := ⟨c,some e,0⟩
+  let .ok (session,generation,op) := decode line | return (refuse (.operational "command"),pending,none)
+  if session != c.session || generation != c.generation then
+    return (refuse (.stale "session/generation"),pending,none)
+  match op with
+  | .change ids blocks =>
+    match Retained.selectHandles c ids with
+    | .error e => return (refuse e,pending,none)
+    | .ok keys => return (← Retained.switchM check c keys blocks,pending,none)
+  | .prepare x =>
+    if let some previous := pending then
+      if previous.generation == generation then return (refuse (.stale "already issued"),pending,none)
+    let q := scope c.active.state.view generation x
+    if ¬ Supported q then return (refuse (.unsupported "deployment"),pending,none)
+    match Economics.staged (Digest.send Digest.sha) q with
+    | .error e => return (refuse e,pending,none)
+    | .ok candidate =>
+      let job := headerWire (Header.request q candidate.prepared.block)
+      return (⟨c,none,0⟩,some (Retained.pending c x),some job)
+  | .resume x =>
+    let some work := pending | return (refuse (.stale "no outstanding job"),none,none)
+    return (← Retained.resumeM check c work session generation x,none,none)
+
+/-- The nonzero-stream control has a different pre-H600 schedule. Its
+supplied predecessor is never a certificate of that alternate ancestry. -/
+inductive Basis where
+  | historical | suppliedFunded
+
+private def fundedProfile : String := include_str "../../../fixtures/nu8-economics/configured-regtest-nu8-funded.json"
+
+private def startup (r : NU8Prefix.Replay) (basis : Basis) :
+    IO (NU8Prefix.Replay × Zcash.Validation.Historical.State) := do
+  let before := r.controller.active.state
+  match basis with
+  | .historical => return (r,before)
+  | .suppliedFunded =>
+    let fingerprint := encodeHex (Digest.sha fundedProfile.toUTF8).val
+    unless fingerprint == "e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421" do
+      throw (IO.userError "funded profile digest mismatch")
+    let j ← IO.ofExcept (Json.parse fundedProfile)
+    let consensus ← IO.ofExcept (j.getObjVal? "consensus")
+    let co ← IO.ofExcept (Protocol.decodeConsensus consensus)
+    let profile : Zcash.Network.Historical.Profile := ⟨"configured-regtest-nu8-funded",fingerprint,co,false⟩
+    -- Only the serializer's profile and the supplied predecessor change.
+    -- The genuine historical branch records remain untouched.
+    return ({ r with initial := { r.initial with profile }, consensus }, { before with profile })
+
+private def reply (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : String)
+    (attempts : Array Json) (announced : Option Json) : IO Unit := do
+  let c := outcome.published
+  let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
+  let state := c.active.state.view
+  let (kind,detail) := outcome.failure.elim (status,"") failure
+  let basis := if state.profile.profileId == "configured-regtest-nu8-funded" then "supplied-funded" else "historical"
+  let response := Json.mkObj [("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
+    ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
+    ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
+    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced)]
+  let stdout ← IO.getStdout
+  stdout.putStr (response.compress ++ "\n")
+  stdout.flush
+
+def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO Unit := do
+  let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
+    | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
+  let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩) basis
+  let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
+  let mut c := Retained.Controller.start session before
+  let mut pending : Option Retained.Pending := none
+  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded⟩
+  try
+    reply replay ⟨c,none,0⟩ "initialized" #[] none
+    let stdin ← IO.getStdin
+    repeat
+      let line ← stdin.getLine
+      if line.isEmpty then break
+      let traces ← IO.mkRef #[]
+      let (outcome,next,job) ← operate (attempt p session traces exchange) c pending line
+      c := outcome.published
+      pending := next
+      reply replay outcome "ok" (← traces.get) job
+  finally close p
+
+def run (args : List String) : IO Unit := runWith args id .historical
+
+end Zcash.Runtime.NU8Acceptance

@@ -85,7 +85,7 @@ theorem Suffix.restore_all {base edges tip} (h : Suffix base edges tip) (generat
     let edge : Edge := ⟨issued, source, parent.state, result⟩
     have applies : applicable generation result.after edge (handle generation edge) = true :=
       applicable_self generation edge
-    simp only [List.reverse_append, List.reverse_singleton, List.singleton_append, List.map_cons, rewind, undo]
+    simp only [List.reverse_append, List.reverse_singleton, List.singleton_append, List.map_cons, rewind, Zcash.Chain.Retained.rewind, undo]
     rw [ite_eq_left applies]
     exact ih
 
@@ -96,18 +96,18 @@ theorem rewind_cut {p : Interpreters} {generation tip keys base}
     Certified p base ∧ ∃ edges, Extension p base edges tip ∧ edges.length = keys.length := by
   induction keys generalizing tip with
   | nil =>
-    simp only [rewind, Except.ok.injEq] at success
+    simp only [rewind, Zcash.Chain.Retained.rewind, Except.ok.injEq] at success
     subst tip
     exact ⟨history, [], .here, rfl⟩
   | cons key rest ih =>
     cases history with
-    | genesis init => simp [rewind, undo] at success
+    | genesis init => simp [rewind, Zcash.Chain.Retained.rewind, undo] at success
     | @step parent issued source result prior observed =>
       by_cases good : applicable generation result.after ⟨issued, source, parent.state, result⟩ key = true
-      · simp only [rewind, undo, good, ↓reduceIte] at success
+      · simp only [rewind, Zcash.Chain.Retained.rewind, undo, good, ↓reduceIte] at success
         obtain ⟨certified, edges, path, length⟩ := ih prior success
         exact ⟨certified, _, .next path observed, by simp [length]⟩
-      · simp [rewind, undo, good] at success
+      · simp [rewind, Zcash.Chain.Retained.rewind, undo, good] at success
 
 /-- The source sequence is chronological and its occurrences keep the actual
 buffers and receipt times, including repeated transaction identifiers. -/
@@ -124,10 +124,10 @@ theorem rebuild_history {p : Interpreters} {check : Checker Id} (sound : Refines
     exact ⟨[], by simpa using path, rfl, rfl⟩
   | cons x rest ih =>
     cases h : check work x with
-    | error e => simp [rebuildM, h, bind, pure] at success
+    | error e => simp [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] at success
     | ok accepted =>
       have tail : rebuildM check (install accepted) (progress + 1) rest = .ok result := by
-        simpa [rebuildM, h, bind, pure] using success
+        simpa [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] using success
       have next : Extension p base (earlier ++ [recorded accepted]) (install accepted).active :=
         .next path (sound work x accepted h)
       obtain ⟨later, built, sources, gen⟩ := ih next tail
@@ -145,15 +145,15 @@ theorem switch_success {p : Interpreters} {check : Checker Id} (sound : Refines 
     ∃ base old fresh, Certified p base ∧ Extension p base old c.active ∧
       Extension p base fresh next.active ∧ fresh.map Edge.source = blocks.map Candidate.source := by
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure] at success
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, pure] at success
   | ok base =>
     obtain ⟨certified, old, discarded, _⟩ := rewind_cut history cut
     cases h : rebuildM check ⟨base, c.generation⟩ 0 blocks with
-    | error e => simp [switchM, cut, bind, pure, h, settle] at success
+    | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, h, settle, Zcash.Chain.Retained.settle] at success
     | ok result =>
       obtain ⟨fresh, built, sources, gen⟩ := rebuild_history sound (base := base) .here h
       simp only [List.nil_append] at built
-      simp only [switchM, cut, bind, pure, h, settle]
+      simp only [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, h, settle, Zcash.Chain.Retained.settle]
       split <;> refine ⟨built.history certified, ?_, base, old, fresh, certified, discarded, built, sources⟩ <;>
         simp only [retire] at * <;> omega
 
@@ -176,7 +176,7 @@ theorem replay_equivalence {p work progress blocks result target}
     rfl
   | cons x rest ih =>
     cases h : validate p work x with
-    | error e => simp [rebuildM, h, bind, pure] at success
+    | error e => simp [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] at success
     | ok ok =>
       obtain ⟨scope, ready, done⟩ := validate_steps h
       cases source with
@@ -184,7 +184,7 @@ theorem replay_equivalence {p work progress blocks result target}
         simp [MixedBlockValidation.validateExact, ready, done, bind, Except.bind] at direct
         cases direct
         apply ih (work := install ok) (progress := progress + 1) _ tail
-        simpa [rebuildM, h, bind, pure] using success
+        simpa [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] using success
 
 /-- Starting with the retained common cut, the published alternative is
 exactly the endpoint of a separate original-buffer validation, including
@@ -195,20 +195,20 @@ theorem switch_replay {p : Interpreters} {c : Controller} {base old blocks targe
     (switchBranch p c (old.reverse.map (handle c.generation)) blocks).published.active.state = target := by
   have restored := cut.restore_all c.generation
   cases h : rebuildM (m := Id) (validate p) ⟨base, c.generation⟩ 0 blocks with
-  | error e => simp only [switchBranch, switchM, restored, bind, pure, h, settle, reduceCtorEq] at success
+  | error e => simp only [switchBranch, switchM, Zcash.Chain.Retained.switchM, restored, bind, pure, h, settle, Zcash.Chain.Retained.settle, reduceCtorEq] at success
   | ok result =>
     have same := replay_equivalence h replay
-    simp only [switchBranch, switchM, restored, bind, pure, h, settle]
+    simp only [switchBranch, switchM, Zcash.Chain.Retained.switchM, restored, bind, pure, h, settle, Zcash.Chain.Retained.settle]
     split <;> exact same
 
 theorem atomic_failure {check : Checker Id} {c keys blocks}
     (failed : (switchM check c keys blocks).failure ≠ none) :
     (switchM check c keys blocks).published.active = c.active := by
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure, retire]
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, pure, retire]
   | ok base =>
     cases h : rebuildM check ⟨base, c.generation⟩ 0 blocks <;>
-      simp [switchM, cut, h, bind, pure, settle] at failed ⊢
+      simp [switchM, Zcash.Chain.Retained.switchM, cut, h, bind, pure, settle, Zcash.Chain.Retained.settle] at failed ⊢
 
 theorem stale_resume {check : Checker Id} {c : Controller} {plan : Pending} {live}
     (old : plan.generation ≠ c.generation) :
@@ -225,7 +225,7 @@ theorem healthy_after_failure {check : Checker Id} {c keys blocks x}
     (switchM check c keys blocks).published.active = c.active ∧
     switchM check (switchM check c keys blocks).published [] [x] = ⟨install ok, none, 1⟩ := by
   refine ⟨atomic_failure failed, ?_⟩
-  simp only [switchM, rewind, rebuildM, bind, pure, settle] at accepted ⊢
+  simp only [switchM, Zcash.Chain.Retained.switchM, rewind, Zcash.Chain.Retained.rewind, rebuildM, Zcash.Chain.Retained.rebuildM, bind, pure, settle, Zcash.Chain.Retained.settle] at accepted ⊢
   rw [accepted]
   rfl
 
@@ -249,9 +249,9 @@ theorem rebuild_monotone (check : Checker Id) (work : Controller) (progress : Na
   | nil => exact Nat.le_refl _
   | cons x rest ih =>
     cases h : check work x with
-    | error e => simp [rebuildM, h, pure, bind, nextUnused]
+    | error e => simp [rebuildM, Zcash.Chain.Retained.rebuildM, h, pure, bind, nextUnused]
     | ok ok =>
-      simp only [rebuildM, h, bind]
+      simp only [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind]
       exact Nat.le_trans (Nat.le_succ _) (ih (install ok) (progress + 1))
 
 theorem Issued.bound {check work blocks scope x} (issued : Issued check work blocks scope x)
@@ -260,12 +260,12 @@ theorem Issued.bound {check work blocks scope x} (issued : Issued check work blo
   induction issued generalizing progress with
   | @here work x rest =>
     cases h : check work x with
-    | error e => simp [rebuildM, h, pure, bind, nextUnused]
+    | error e => simp [rebuildM, Zcash.Chain.Retained.rebuildM, h, pure, bind, nextUnused]
     | ok ok =>
-      simp only [rebuildM, h, bind]
+      simp only [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind]
       exact rebuild_monotone check (install ok) (progress + 1) rest
   | next h _ ih =>
-    simpa only [rebuildM, h, pure, bind] using ih (progress + 1)
+    simpa only [rebuildM, Zcash.Chain.Retained.rebuildM, h, pure, bind] using ih (progress + 1)
 
 theorem issued_before_publication {check : Checker Id} {c : Controller} {keys blocks base scope x}
     (cut : rewind c.generation c.active keys = .ok base)
@@ -275,11 +275,11 @@ theorem issued_before_publication {check : Checker Id} {c : Controller} {keys bl
   cases h : rebuildM check ⟨base, c.generation⟩ 0 blocks with
   | error stop =>
     rw [h] at bound
-    simpa only [switchM, cut, h, pure, bind, settle, nextUnused] using bound
+    simpa only [switchM, Zcash.Chain.Retained.switchM, cut, h, pure, bind, settle, Zcash.Chain.Retained.settle, nextUnused] using bound
   | ok work =>
     rw [h] at bound
     change scope.generation < work.generation at bound
-    simp only [switchM, cut, h, pure, bind, settle]
+    simp only [switchM, Zcash.Chain.Retained.switchM, cut, h, pure, bind, settle, Zcash.Chain.Retained.settle]
     split
     · exact Nat.lt_succ_of_lt bound
     · exact bound
@@ -287,10 +287,10 @@ theorem issued_before_publication {check : Checker Id} {c : Controller} {keys bl
 theorem switch_fresh (check : Checker Id) (c : Controller) (keys : List Handle) (blocks : List Candidate) :
     c.generation < (switchM check c keys blocks).published.generation := by
   cases cut : rewind c.generation c.active keys with
-  | error reason => simp [switchM, cut, retire, pure]
+  | error reason => simp [switchM, Zcash.Chain.Retained.switchM, cut, retire, pure]
   | ok base =>
     cases blocks with
-    | nil => simp [switchM, cut, rebuildM, settle, retire, pure, bind]
+    | nil => simp [switchM, Zcash.Chain.Retained.switchM, cut, rebuildM, Zcash.Chain.Retained.rebuildM, settle, Zcash.Chain.Retained.settle, retire, pure, bind]
     | cons x rest =>
       exact issued_before_publication (check := check) (blocks := x :: rest)
         (scope := ⟨base, c.generation⟩) (x := x) cut .here

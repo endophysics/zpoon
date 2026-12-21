@@ -15,8 +15,8 @@ structure Backends where
   pq : V7PQ.Backend
 
 /-- The legacy worker is opened lazily; PQ invokes its pinned executable per call. -/
-def setup (legacyPath pqPath binarySha256 lockSha256 : String) (trace : Bool := false) : IO Backends := do
-  return ⟨← ScriptBackend.Backend.create legacyPath, ⟨pqPath, ⟨binarySha256, lockSha256⟩, trace⟩⟩
+def setup (legacyPath pqPath binarySha256 lockSha256 lockFile : String) (trace : Bool := false) : IO Backends := do
+  return ⟨← ScriptBackend.Backend.create legacyPath, ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace⟩⟩
 
 def stop (b : Backends) : IO Unit := b.legacy.stop
 

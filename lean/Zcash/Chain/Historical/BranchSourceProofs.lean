@@ -113,16 +113,16 @@ theorem switch_fullSource {p : Interpreters} {check : Checker Id} (sound : Refin
       SourceAcceptedHistory primitives (switchM check c keys blocks).published.active.state ∧
       SourceMonetaryHistory (switchM check c keys blocks).published.active.state := by
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure] at success
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, pure] at success
   | ok base =>
     obtain ⟨baseHistory, baseSource, old, discarded, _⟩ := rewind_fullSource_cut history source cut
     cases built : rebuildM check ⟨base, c.generation⟩ 0 blocks with
-    | error e => simp [switchM, cut, bind, pure, built, settle] at success
+    | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, built, settle, Zcash.Chain.Retained.settle] at success
     | ok result =>
       obtain ⟨fresh, replacement, sources, _⟩ := rebuild_history sound (base := base) .here built
       simp only [List.nil_append] at replacement
       have published : (switchM check c keys blocks).published.active = result.active := by
-        simp only [switchM, cut, bind, pure, built, settle]
+        simp only [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, built, settle, Zcash.Chain.Retained.settle]
         split <;> rfl
       have lengths : fresh.length = blocks.length := by
         simpa using congrArg List.length sources
