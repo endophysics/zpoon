@@ -18,7 +18,7 @@ private def research : Profile :=
     ⟨200, 9, 1, 17, 16, 32, 150, 75, false, some 299187⟩,
     ⟨2_100_000_000_000_000, 1_250_000_000, 0, 144, 288, 100, false,
      #[⟨"research", ⟨#[81]⟩⟩], 6, #[], #[]⟩,
-    ⟨0, none, 0, false, none⟩, some 408, none⟩, false⟩
+    ⟨0, none, 0, false, none⟩, some 408, none, none⟩, false⟩
 
 private def exact (b : ByteArray) : Cursor := ⟨b,0,b.size⟩
 
