@@ -1316,6 +1316,14 @@ def load(root: Path) -> dict[str, Any]:
     theorem_roles = model.get("theorem_roles") if isinstance(model.get("theorem_roles"), list) else []
     scenarios = model.get("scenarios") if isinstance(model.get("scenarios"), list) else []
     discrepancies = model.get("discrepancies") if isinstance(model.get("discrepancies"), list) else []
+    if __package__:
+        from .modern_review import attach
+    else:
+        from modern_review import attach
+    try:
+        attach(root, discrepancies, rules)
+    except (OSError, ValueError, KeyError) as error:
+        errors.append(f"modern adjudication: {error}")
     _validate_model_links(root, sources, rules, obligations, reviewed_obligations, operations, theorem_roles,
                           scenarios, discrepancies, profiles, canonical_upgrades, errors)
     deployments = _semantics_deployments(root, profiles, errors)

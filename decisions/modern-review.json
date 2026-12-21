@@ -1,0 +1,115 @@
+{
+  "decision": "decision:nu8-conformance-2026-12-21",
+  "checked": "2026-12-21",
+  "basis": "Relative paths in authority refer to zips, implementation to zebra in decisions/modern-conformance.json. Original catalog source, scope and rationale retain historical locators and witnesses. Review is static unless a named comparison actually ran. Unlinked upstream resolution status not independently confirmed.",
+  "records": {
+    "script-prohibited-message": {
+      "classification": "normative clarification needed",
+      "authority": "zips/zip-0244.rst:519-531; ZIP 229 V6 digest inheritance: prohibited demand is a consensus failure, not a defined message.",
+      "implementation": "zebra-script/src/lib.rs:425-456,490-515: V5/V6 callback error reporting differs from the historical interface (534549f:195-256); V7 has a distinct ALL-only flag.",
+      "condition": "Require terminal failure at demand, not on unreached instructions. No restriction to standard scripts. The supplied model regression does not establish public reachability or upstream resolution."
+    },
+    "nu8-funding-removal-selection": {
+      "classification": "superseded source",
+      "authority": "zips/zip-1018.md:89-163; ZIP 233:121-166 and ZIP 280:98-131. The old selection/fallback clause no longer exists.",
+      "implementation": "zebra-chain/src/block.rs:347-374 adds actual removals to NSM, and accounts separately for scheduled FDLDF. No committee process in that calculation.",
+      "condition": "Use only actual ZIP 233 amounts, separately from fees; no automatic transfer, deadline check or fallback. Testnet activates after funding ends. Does not revise archived deployments."
+    },
+    "protocol-nu5-branch-literal": {
+      "classification": "normative clarification needed",
+      "authority": "protocol/protocol.tex:7183-7184 still prints F919A198; ZIP 252:69-79 assigns c2d6d0b4.",
+      "implementation": "zebra-chain/src/parameters/network_upgrade.rs:237-251 selects c2d6d0b4, as does Zcash.Network.branchId.",
+      "condition": "Containing NU5 epoch uses deployment ID for every applicable signature, including V4. Request an editorial correction in section 4.10, not a raw digest helper restriction."
+    },
+    "nu63-v5-input-output-presence": {
+      "classification": "normative clarification needed",
+      "authority": "zips/zip-0229.md:270-281 truncates V5 at NU6.3; protocol.tex:14094-14101 retains V5 checks and adds the Ironwood-aware V6 predicate.",
+      "implementation": "zebra-consensus/src/transaction/check.rs:155-164 checks both sides without an upper V5 cut. Later coinbase-bundle and nonzero-removal exceptions are impossible on V5.",
+      "condition": "Retain input AND output presence on V5 at and after NU6.3, independently of V6. Ask for [NU5 onward] on the V5 replacement; no cross-version field lifting."
+    },
+    "nu61-predecessor-debit-order": {
+      "classification": "proved agreement on domain",
+      "authority": "zips/zip-0271.md:80-83 still requires predecessor sufficiency; zcash/zips#1418 open, comment 6469247120 discusses public equivalence.",
+      "implementation": "zebra-chain/src/parameters/network/subsidy/check.rs:172-205 computes C-L; block.rs:347 installs a net delta. D+C>=L need not imply D>=L.",
+      "condition": "Reuse the public genesis/schedule result D=L with its original native premises. Configured or imported D must independently cover L (or C=0 for equivalent tests) before claiming source agreement. Net-only contexts remain component-scoped."
+    },
+    "historical-short-history-difficulty": {
+      "classification": "supported-domain limitation",
+      "authority": "protocol/protocol.tex:15089-15109 limits the threshold through window height, not just the mean.",
+      "implementation": "zebra-state/src/service/check/difficulty.rs:247-273,344-363 adjusts even a limit-valued mean and uses the oldest available endpoint when the older sample is absent.",
+      "condition": "Exclude partial-window Canopy 10 overlap. Canopy 30 has 17+11 predecessors under the recorded schedule, not under arbitrary truncation. Preserve the earlier original-SDK authority and profile identities."
+    },
+    "nu7-short-window-threshold": {
+      "classification": "supported-domain limitation",
+      "authority": "protocol/protocol.tex:15103-15109 selects the limit at h<=102 under NU7. The H102 and H103 literals in historical_difficulty_vectors.py are separate source/native expectations.",
+      "implementation": "zebra-state/src/service/check/difficulty.rs:214-271 applies the adjustment after selecting the mean. modern_difficulty compares this unmodified module with the preserved anchors.",
+      "condition": "A well-sized cache at H480 or a public NU7 activation excludes this shortcut; an arbitrary supplied array does not. No claim of full formula or ancestry agreement from cache size."
+    },
+    "p2sh-invalid-extraction": {
+      "classification": "historical-only distinction",
+      "authority": "Inherited invalid-pair counting model in tools/script_sigops_reference.py, separate from successful interpreter execution.",
+      "implementation": "zebra-script/src/lib.rs:772-818 still extracts typed pushes and treats a failed extraction as zero.",
+      "condition": "Do not widen the invalid-input experiment into an accepted-spend equality. Actual spend execution remains a separate obligation."
+    },
+    "zip221-activation-personalization": {
+      "classification": "proved agreement on domain",
+      "authority": "zips/zip-0221.rst:189-195 selects the branch covering the MMR.",
+      "implementation": "zebra-chain/src/history_tree.rs:158-195,238-255 builds a new tree at the candidate epoch change, not a reinterpretation of the parent.",
+      "condition": "Compare prior commitment and next epoch separately; condition on the existing hash interpretation and prior tree."
+    },
+    "history-work-overflow": {
+      "classification": "supported-domain limitation",
+      "authority": "zips/zip-0221.rst, node commitments and work: uint256 modular aggregate, versus exact unbounded addition.",
+      "implementation": "Cargo.lock: zcash_history 0.6.0; the retained native overflow observation is not a normal returned node or a new release execution.",
+      "condition": "Exact and modular addition agree below 2^256. Preserve wrap at the boundary, exclude overflowing native observation and do not infer block rejection."
+    },
+    "zip143-undefined-hash-type-bits": {
+      "classification": "historical-only distinction",
+      "authority": "zips/zip-0143.rst:73-88,154-171 masks for component selection and serializes the full word; protocol.tex:7162-7169 is not a word rewrite.",
+      "implementation": "zebra-script/src/lib.rs:457-468 uses a raw byte on the older callback path. This is not a full arbitrary-word V3 oracle.",
+      "condition": "Preserve the selected zcashd raw LE32 model; neither script admissibility nor V5+ behavior follows."
+    },
+    "ironwood-coinbase-accounting": {
+      "classification": "superseded source",
+      "authority": "protocol/protocol.tex, transaction value rules and ZIP 229; zcash/zips#1456 closed completed 2026-11-18. See decisions/ironwood-coinbase-accounting.json.",
+      "implementation": "zebra-chain/src/parameters/network/subsidy/check.rs:321-392 and transaction balance projection include Ironwood separately, not folded into Orchard.",
+      "condition": "Retain the scoped V6 accounting regression; neither receiver recovery nor V7 admission follows."
+    },
+    "nu6-direct-output-multiplicity": {
+      "classification": "proved agreement on domain",
+      "authority": "zips/zip-0207.rst, Revision 1 direct recipients require distinct matches, not exact equality with the entire output list.",
+      "implementation": "zebra-chain/src/parameters/network/subsidy/check.rs:96-97,209-218 removes one matching occurrence per recipient.",
+      "condition": "Use distinct direct outputs even for coincident obligations. Do not equate lockbox deposits with direct outputs."
+    },
+    "nu6-checked-amount-staging": {
+      "classification": "historical-only distinction",
+      "authority": "ZIP 256, integer hardening versus earlier NU6 implementation semantics. An in-range quotient does not justify an unchecked product.",
+      "implementation": "zebra-chain/src/amount.rs:144-159,383-424 checks arithmetic at the operator boundary.",
+      "condition": "Match the staged historical operators on the selected exact-claim domain only; do not backdate the later protocol deployment."
+    },
+    "historical-zebra-checked-pools": {
+      "classification": "supported-domain limitation",
+      "authority": "zips/zip-0256.md:69-120 separates pool and issued-total bounds. Earlier zcashd checkpoint behavior remains separately scoped.",
+      "implementation": "zebra-chain/src/block.rs:297-374 accumulates transaction balances before installing deferred, FDLDF and NSM adjustments.",
+      "condition": "Use checked serialized coordinate accumulation only in its selected era. Do not turn that order into a signed type-ID prefix rule or include NSM as issued supply."
+    },
+    "nu6-no-deferred-payout": {
+      "classification": "proved agreement on domain",
+      "authority": "ZIP 2001 accumulation versus the one-time ZIP 271:80-83 disbursement at NU6.1.",
+      "implementation": "zebra-chain/src/parameters/network/subsidy/check.rs:172-183 selects disbursements by exact NU6.1 activation.",
+      "condition": "No NU6 withdrawal before activation. Debit ordering on the activation block is a separate open question."
+    },
+    "nu62-proof-length-parser-stage": {
+      "classification": "supported-domain limitation",
+      "authority": "zips/zip-0257.md:183-190 canonical length at NU6.2; the original parser observation is narrower than contextual proof verification.",
+      "implementation": "Cargo.lock: zcash_primitives 0.32.0, src/transaction/components/orchard.rs:223-227 calls try_from_parts with the selected bundle version and exempts historical insecure_v1.",
+      "condition": "Keep exact historical wrong-length cause and original-byte evidence under 0.31.0. No automatic attribution to a new parser error or use of the wire epoch to select a key."
+    },
+    "historical-transaction-merkle-authority": {
+      "classification": "historical-only distinction",
+      "authority": "Original zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 src/primitives/block.cpp BuildMerkleTree final real-pair event, not arbitrary duplicate identity.",
+      "implementation": "zebra-consensus/src/block/check.rs:261-279 compares the root and checks duplicate transaction hashes separately.",
+      "condition": "Preserve the V1–V4 component authority, order, real-tail versus padding distinction and duplicate observation. Do not replace the historical boolean with a modern duplicate test."
+    }
+  }
+}
