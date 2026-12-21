@@ -61,6 +61,7 @@ CATALOG_TESTS = (
     "test_seed_distribution.py",
     "catalog_requirements.py",
     "catalog_views.py",
+    "modern_controls.py",
     "contract_integrity_regressions.py",
     "observation_controls.py",
     "blake2b256_evidence_controls.py",
@@ -415,6 +416,7 @@ MANDATORY_CASES = {
         "test_reviewed_zip221_locator_cannot_revert", "test_future_zip_dispositions_do_not_imply_deployment",
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
+    "modern_controls.py": {"test_frozen_component_boundary", "test_reached_demand_is_terminal"},
     "source_package_regressions.py": {
         "test_empty_export_publishes_only_the_verified_tree",
         "test_zip_source_deterministic_staging_and_failed_publish",

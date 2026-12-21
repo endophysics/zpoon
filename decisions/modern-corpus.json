@@ -1,0 +1,687 @@
+{
+  "decisionSha256": "43811e7e1f1f7e15e06109b7dae1daf7ae3f24e5ee573a75b26ef5c8873310c7",
+  "order": [
+    "capabilities",
+    "cut/mixed-600",
+    "cut/unlinked",
+    "cut/wrong-tree",
+    "cut/mixed-601",
+    "cut/missing-pq",
+    "cut/mixed-602",
+    "difficulty/window-predecessor",
+    "difficulty/window-activation",
+    "difficulty/window-successor",
+    "difficulty/even-shortened-older-median",
+    "difficulty/mean-remainder-carry",
+    "difficulty/mean-upward-rounding",
+    "difficulty/pow-limit-final-cap",
+    "difficulty/mixed-exponent-target-mean",
+    "difficulty/negative-damping-truncates-toward-zero",
+    "difficulty/lower-adjustment-clamp",
+    "difficulty/upper-adjustment-clamp",
+    "difficulty/division-order-crossover",
+    "difficulty/testnet-gap-449",
+    "difficulty/testnet-gap-450",
+    "difficulty/testnet-gap-451",
+    "difficulty/testnet-last-ineligible-parent",
+    "difficulty/short-window-h102-discrepancy",
+    "difficulty/missing-history",
+    "difficulty/short-window-h103-agreement",
+    "economics/mainnet-3684999",
+    "economics/mainnet-3685000",
+    "economics/mainnet-3685001",
+    "economics/testnet-4725999",
+    "economics/testnet-4726000",
+    "economics/testnet-4726001",
+    "economics/mainnet-expiry-6132389",
+    "economics/mainnet-expiry-6132390",
+    "economics/mainnet-expiry-6132391",
+    "economics/testnet-expiry-4497947",
+    "economics/testnet-expiry-4497948",
+    "economics/testnet-expiry-4497949",
+    "economics/configured-479",
+    "economics/configured-480",
+    "economics/configured-481",
+    "economics/configured-599",
+    "economics/configured-600",
+    "economics/configured-601",
+    "economics/coinbase-valid",
+    "economics/coinbase-wrong-subsidy",
+    "economics/coinbase-underclaim",
+    "economics/coinbase-continuation",
+    "economics/v7-fees-match",
+    "economics/v7-fees-mismatch",
+    "economics/v7-fees-continuation",
+    "economics/coinbase-voluntary-removal",
+    "economics/mainnet-fdldf-valid",
+    "economics/mainnet-fdldf-omitted",
+    "economics/mainnet-fdldf-continuation",
+    "economics/v5-coinbase-valid",
+    "economics/v5-coinbase-underclaim",
+    "economics/v6-coinbase-valid",
+    "economics/v6-coinbase-underclaim",
+    "economics/configured-activation-coinbase",
+    "economics/mixed-formats-valid",
+    "economics/mixed-formats-wrong-fee",
+    "economics/mixed-formats-continuation",
+    "economics/v5-gross-fee",
+    "economics/v6-gross-fee",
+    "economics/v7-gross-fee",
+    "economics/negative-remaining",
+    "economics/codec-refusal",
+    "economics/after-codec",
+    "economics/earlier-profile-unsupported",
+    "history/activation-reset",
+    "history/wrong-predecessor-root",
+    "history/unlinked-then-mixed-continuation",
+    "shielded/sapling-positive",
+    "shielded/sapling-changed-message",
+    "shielded/orchard-positive",
+    "shielded/orchard-changed-message",
+    "shielded/ironwood-positive",
+    "shielded/ironwood-changed-message",
+    "shielded/unselected-revision",
+    "shielded/ironwood-continuation",
+    "state/mixed-typed-spends-and-creations",
+    "state/v6-spend-creation",
+    "state/v5-spend-creation",
+    "state/v5-to-v6-residual",
+    "state/v6-to-v7-residual",
+    "state/missing-supplied-coin",
+    "state/wrong-coin-kind",
+    "state/chain-balance-refusal",
+    "state/codec-refusal",
+    "state/ironwood-events-empty-tree",
+    "state/ironwood-nsm-coordinate-deltas",
+    "state/one-action-wrong-proof-length",
+    "state/ironwood-nonempty-parent",
+    "state/healthy-after-refusal-coordinate-control",
+    "transaction/v5-original-all-pools",
+    "transaction/v5-changed-authorization",
+    "transaction/v5-truncated",
+    "transaction/v5-version-before-nu5",
+    "transaction/v5-adjacent-branch",
+    "transaction/v5-bounded-prefix",
+    "transaction/v5-trailing-exact",
+    "transaction/v5-continuation",
+    "transaction/v6-transparent-ordered",
+    "transaction/v6-changed-authorization",
+    "transaction/v6-changed-effect",
+    "transaction/v6-original-sapling-reframed",
+    "transaction/v6-before-activation",
+    "transaction/v6-adjacent-branch",
+    "transaction/v6-wire-preactivation-branch",
+    "transaction/v6-truncated",
+    "transaction/v6-continuation",
+    "transaction/configured-activation-coinbase",
+    "transaction/v7-transparent-ordered",
+    "transaction/v7-pq-transparent-ordered",
+    "transaction/v7-changed-authorization",
+    "transaction/v7-changed-effect",
+    "transaction/v7-version-before-activation",
+    "transaction/v7-wire-preactivation-branch",
+    "transaction/v7-truncated",
+    "transaction/v7-bounded-prefix",
+    "transaction/v7-trailing-exact",
+    "transaction/v7-empty-nonadmission",
+    "transaction/v7-continuation",
+    "transaction/v5-nu8-branch",
+    "transaction/v6-nu8-branch",
+    "transparent/legacy_signed",
+    "transparent/legacy_changed_coin",
+    "transparent/legacy_first_site",
+    "transparent/legacy_second_site",
+    "transparent/pq_signed",
+    "transparent/pq_changed_context",
+    "transparent/wrong_outpoint",
+    "transparent/unsupported_shielded",
+    "transparent/refused_codec",
+    "transparent/healthy_after_refusal"
+  ],
+  "cases": {
+    "capabilities": {
+      "request": "9000124f9e976559567cdf249e9c285ceadaa17b526c1a665474e326e05abc10",
+      "expected": "9e168bd867cdc8c3cc0daaa8a5f0f61ea777e6a2575dc0e401f8cfab60a094c5"
+    },
+    "cut/mixed-600": {
+      "request": "b9ae32ebb112f1b8fcdc23bd63f412d89bd185ef4de987ef8db006244d1c36fb",
+      "expected": "6d7069b5b84d7b05e12583dfec6b6458fe32b522df68a83a6d10d8dbfb748a71"
+    },
+    "cut/unlinked": {
+      "request": "03d2da736521eb624bf5cb2d07bd73ce4ddd72d51aed80f715cac453b4310141",
+      "expected": "8b2d0425c6209e74e535cbd5a5988032f1d161083e3cdf3f6cc412df7ee5be5f"
+    },
+    "cut/wrong-tree": {
+      "request": "051f15bc230c7e797d06ecb402ff165516f4597cec2d20a7c5f35f13bb065d29",
+      "expected": "5d20f0a682fb3489bd5f5edcd4f7b25b8b831462636dac1420d04795529ab8d6"
+    },
+    "cut/mixed-601": {
+      "request": "dcc9ce85fc49e706a03d6a406fee2a5b287e27736c4d929434a9fd92638cb520",
+      "expected": "d4d57f42c6f2471f7f4324c8ae1d7a7613d4b21595f2ba5495ab7193f2103f82"
+    },
+    "cut/missing-pq": {
+      "request": "392530e39eb4f9955a0188c5ae33272b630d8dc86a30dce21b914ec974a3cd88",
+      "expected": "020dce48cf049b77b83236204d5e544586983d6d96568375b9f1f54315e946cd"
+    },
+    "cut/mixed-602": {
+      "request": "68ad9d336707379a6daabe2ceec54bc96bd0fbd5932bc54b63178cbb63236409",
+      "expected": "60241cd33768cac1e47cf123f08c700ec6799bb28d8fe7467d0c577af052de69"
+    },
+    "difficulty/window-predecessor": {
+      "request": "fce0a0a8696f573b434f363be0f2f55e1b2f5e3ea2dd6500eecc30de590a27f8",
+      "expected": "cecc6cc66136e23f5fd8062fcad45d490a56cc16665899bcacb719bfeca931d9"
+    },
+    "difficulty/window-activation": {
+      "request": "f571d62f4a5eee2606686321b418235be3cd3f2cd18ba594b7e10b83063d0129",
+      "expected": "a22eef08e2215400f42204ef444d77d2963fb8b472676ef93161b5b50978303a"
+    },
+    "difficulty/window-successor": {
+      "request": "3fbdfd5ed077ff88711bd597e724e66de144c2044de768155a36985095eaf58c",
+      "expected": "a22eef08e2215400f42204ef444d77d2963fb8b472676ef93161b5b50978303a"
+    },
+    "difficulty/even-shortened-older-median": {
+      "request": "d3ac18877550a8ff2fc2d85ba1fee6a0fa18404f82b16a4b8c9609c5d1dadae9",
+      "expected": "2326a960442bb74f183c9324feac6f71151cb2468385ce8ccdb9f7ad04a28d35"
+    },
+    "difficulty/mean-remainder-carry": {
+      "request": "9638d9e1b7799e67138e9f4bb5b61e4c7653dcf81e9859cf3efa9779c1d45316",
+      "expected": "f3971a741d6179434839e72d4edb72fd3e01532dd1ca3d1e6c271dc31f0c16f6"
+    },
+    "difficulty/mean-upward-rounding": {
+      "request": "011e922a4bf756a8e78781e0f79e3715fd71cc9d25cee25be427e18b20081c29",
+      "expected": "f4ee7cd7b71350c0c86c4fb3f4c410ba0d540f2cdf9cdc018d54bb95258d2f6a"
+    },
+    "difficulty/pow-limit-final-cap": {
+      "request": "b0ff4c998faac89fc7677ba3cbc4e29e078d11b7f7574a85631b04857b24ebde",
+      "expected": "52c677eaf5ce8fc7e2e9028116cad4523008d64200b3074d96485be0e05e5e87"
+    },
+    "difficulty/mixed-exponent-target-mean": {
+      "request": "6f233227667c297204448242eca5559a7a36b3e315ffff2001327ffe9ec57f5a",
+      "expected": "7cff6cb5af19b1044beac9e1ebd4f5c942883e190f7220953fc59baa813109bd"
+    },
+    "difficulty/negative-damping-truncates-toward-zero": {
+      "request": "d26ed2277a067ddf5eab0f07f66d9a0074e447aae324b1169675b27c85508ee4",
+      "expected": "60f8dde4a7ae52c6a2c6a575ae2e0883f4b92f7909cd41659d2aea3e18c23cf7"
+    },
+    "difficulty/lower-adjustment-clamp": {
+      "request": "db47c9a65ab4012561946b276094dfbf0b65c7e17a55f1500396e082145ef62b",
+      "expected": "d303c5709fd617bb11f49858916024a0f5a37ecde4b60ef9fc276b60e38d83f6"
+    },
+    "difficulty/upper-adjustment-clamp": {
+      "request": "7a4c2db028b2aab73887d0d7a9d316b7ccf0e5825f67124a656da2e0f98e410b",
+      "expected": "0eba616e5255cf8ad5efc3ea4642dc0923f47383029d6c60939c09a641c4cb67"
+    },
+    "difficulty/division-order-crossover": {
+      "request": "84f7610d8f068b71eb82ccdf841ed962c002efa6768b2790358f531e64f5b792",
+      "expected": "797370ba51655d6dcf1588135e8b410a8cd686ddcb84c748c7de85a53b965d7e"
+    },
+    "difficulty/testnet-gap-449": {
+      "request": "3f4fc37e3198cbd1ec8928aa511c40409fabaf975a4fabd503ded1253ba08c3c",
+      "expected": "60f8dde4a7ae52c6a2c6a575ae2e0883f4b92f7909cd41659d2aea3e18c23cf7"
+    },
+    "difficulty/testnet-gap-450": {
+      "request": "a25cd38146013a2d272a310ce88529855ee7ce38c7448128d611ac6df940fcaa",
+      "expected": "60f8dde4a7ae52c6a2c6a575ae2e0883f4b92f7909cd41659d2aea3e18c23cf7"
+    },
+    "difficulty/testnet-gap-451": {
+      "request": "de5b426d693d89fbd28364bf548102dc3fbde1a95e322a90900bc2045efe59b3",
+      "expected": "52c677eaf5ce8fc7e2e9028116cad4523008d64200b3074d96485be0e05e5e87"
+    },
+    "difficulty/testnet-last-ineligible-parent": {
+      "request": "f85d5c32744fed537390e355616bdbd1b968160f5682e934ea2ee67980202f1a",
+      "expected": "a63cce60b9d31de12d5eaa8ad7a5b1f3cac388131e6243a5eae3d1a4f5fc5d3e"
+    },
+    "difficulty/short-window-h102-discrepancy": {
+      "request": "9bdf653e9daa273a568bfce56e412a17eedfbd5dfc04816eedfd5e5b1bf317ba",
+      "expected": "12ec24ea7eb56ca29555b98a92cefd49ecc30f8d5250105e31e7c8101804b465"
+    },
+    "difficulty/missing-history": {
+      "request": "65d2b14524f7761c0e09e600e5ebb43cafa93bde439cfeb948b90115ca9898c2",
+      "expected": "48dab4b94e659dd2c9bd696c58a1084195fe15227395f9784f17525e04cfbacf"
+    },
+    "difficulty/short-window-h103-agreement": {
+      "request": "4e94a459b5caa3b55315111e10c93eb2dfe3b5c2e686332bdc79733dc13e9eab",
+      "expected": "06a1282eae1ddaa2bf9610598b93d37f7724d0780f1eca5f4ecb53ae7bb5599c"
+    },
+    "economics/mainnet-3684999": {
+      "request": "21c69e1892c58e9eaf3346b55d5e3d4e691685f1420da600b517933baa842aa6",
+      "expected": "e9e393bbfe98229226e6ca52448e4389d8268a375d6c43873678ac8b1029af5e"
+    },
+    "economics/mainnet-3685000": {
+      "request": "b5028a30637db0a947e046bd51ecf3c20f11aef92f920467c88b43d4e97f4a66",
+      "expected": "4ad9f1ef790898f858992ba316a566a3e20e8a9bdb699688996c1f433ccee364"
+    },
+    "economics/mainnet-3685001": {
+      "request": "0742126512559f267abaabffa90a3c887060b569a02840453a7581780df088f7",
+      "expected": "7cc3cf09d61cbd1dd7cfbd02ebca8b6bd41b1f3162f27ce8a90a71bb01db5555"
+    },
+    "economics/testnet-4725999": {
+      "request": "5181d0a89639e21721e44fb3596309d8bf40c9e0a9cbbf3756a4b407d139fca6",
+      "expected": "3e341664eddd422bf9c76cfe0353c9b49d47b53ccd76832b62a735bbd2f55ef8"
+    },
+    "economics/testnet-4726000": {
+      "request": "2fb71648c34da8dc4877265c0f12a02fa0c6f7c69c23a2042ca325b9fb217652",
+      "expected": "5d1e6ddc2b87dd1031e9de4e6130a407f6e5dc5a920609ffbeedf4bd49c1ed25"
+    },
+    "economics/testnet-4726001": {
+      "request": "26cb1f9304063d24b96b942ed7c3973ed5d0f74be0e6411c9a3ea4fe1841ce9e",
+      "expected": "65cdabe2dafe3094b9e38d2f245382171d2a064908b18363df1fb22bf2755a70"
+    },
+    "economics/mainnet-expiry-6132389": {
+      "request": "8d5428ed97cc2fb8d9e3dc1546422188f992a469398075b010f8b12d89e84521",
+      "expected": "6dadea69d5df1e282db723bc111aa50ed86f81aa6f7ddd24a4b365db88094278"
+    },
+    "economics/mainnet-expiry-6132390": {
+      "request": "a4c6d51120f8f01eba08fb81d15b5ea2d0351feae80c97c654baba84a4b6f3cc",
+      "expected": "1953b3614082554a1bfb749d496886df8ffa84e5132b521d248623c2be3191dd"
+    },
+    "economics/mainnet-expiry-6132391": {
+      "request": "2529ef30dae7a5957c076d76a7fc40fde32449569f448c53e217c28f07b696fb",
+      "expected": "8a9df4a6112ee7e1a5700862faf605ce6bef7fc47e648db85ac0d7704243bc62"
+    },
+    "economics/testnet-expiry-4497947": {
+      "request": "32ef2e948523c55763384b0b1b16fdd34907c0764144c9315746d964fdc23b73",
+      "expected": "04211f32ef2d74091c28caba256696650a5a7875cf53fdaafb84e50f8873171d"
+    },
+    "economics/testnet-expiry-4497948": {
+      "request": "11251075043ec19c28e904a5ccd92d1ccc81e39e47898e36cc942c86fc4a7509",
+      "expected": "ed2879c23267c72c568506b1f148a346c1d728844a075673ce559e8b0f9a93c9"
+    },
+    "economics/testnet-expiry-4497949": {
+      "request": "e946c7b67b3f6d96cc0e72588f6e3fae1b2fb6b440f4f77cecd2bfe8f64ade6e",
+      "expected": "9a36717021a5ed51e37ab8c72e1357598ba8d581bc4bd45b197529d758465e6e"
+    },
+    "economics/configured-479": {
+      "request": "89c4ef7188c098109696cf8dc2da9f6449ac0151e14f921c80c0aad51380653e",
+      "expected": "7c518481366221804dd9f0ea24ee090c91dcbc0fe4baf5e24fbbfbdb98bae580"
+    },
+    "economics/configured-480": {
+      "request": "ed9e2acb1b9dfce1a1228ac669702b6b5f687666b3a7761f1e5fc3c1b2a7d1e2",
+      "expected": "1fa83a1bbb2c38a8dcceb2e391215118cc12cce9e4d117e609948d863cbcf948"
+    },
+    "economics/configured-481": {
+      "request": "f0b3ea7561f47aa9345d4d40ea5ef1e01cfb15b500373e882803bcf9fa202c8a",
+      "expected": "22f6a92f2c2fbe52b23089c8697f6d474cd3e7659ce67df8b01f554468bb5e9b"
+    },
+    "economics/configured-599": {
+      "request": "111c56d89cff9e9725489e7c5fb60dc442a30e2aa261dbde30826e79cb739834",
+      "expected": "04a5acef171d11e5953e0f5687a027450c8482274ce81f98294ba92c19e5d1ab"
+    },
+    "economics/configured-600": {
+      "request": "38beca704072136339438896732a9158dbd36f5b576b465fc0795f51f5512f1a",
+      "expected": "2c79b63d444459c52ef68957d49aadcc78f465219b287d97ba841d229efd45eb"
+    },
+    "economics/configured-601": {
+      "request": "0a038d1c6338b3411ce6b5406ee3fcf3ebe17e2b82874f6822870168826033c9",
+      "expected": "13ca582b73ffc827419c11e9694595ded2eac213fa9961411f6893b854e43ff6"
+    },
+    "economics/coinbase-valid": {
+      "request": "b6dbeb764bdf303d83f9ac3c4ba7d7bcd4d37a3f5c62e7424958a67148dc8e73",
+      "expected": "7624dd7751fa115594f265e86830e993be0c64d32278d7f1f1e4ee28a8765cee"
+    },
+    "economics/coinbase-wrong-subsidy": {
+      "request": "ba57bce7bdb4bbea3f6fbe5420e63eceb60506689a7b81225775f4974d70018d",
+      "expected": "f92c24ebcbe805f2a724fb0159afa60b475e6ae91dc40dfb1963c99f42c6719c"
+    },
+    "economics/coinbase-underclaim": {
+      "request": "cb86c9f09ae5039cdf40e9cf9e25d0853364378d0dc7a70c5e8f15993bfce32a",
+      "expected": "768cb254c2c8942b323f599589e3d1ec720b689e3650965d8666dc0f29da7924"
+    },
+    "economics/coinbase-continuation": {
+      "request": "01df9fdded77e6d2296bb1c8e08f9ef8c17fa9997ac2ed830a3c42e990614a67",
+      "expected": "7624dd7751fa115594f265e86830e993be0c64d32278d7f1f1e4ee28a8765cee"
+    },
+    "economics/v7-fees-match": {
+      "request": "761be2102809b8bb380ba0a2840b3579d8f317cc9b9772ad423456055ea862c5",
+      "expected": "29b833d7a0f536d57d20fc5f89ff05c04b12f215ba1f91af942134e6da5a797b"
+    },
+    "economics/v7-fees-mismatch": {
+      "request": "b6ffd1f8665fcf587023a14d0d19437afc839f69c162d1f0333423b4164a1a2d",
+      "expected": "de12942e6a63dd398eb2541bd1e2d4261e0974abbfd3118c7037603939262292"
+    },
+    "economics/v7-fees-continuation": {
+      "request": "14439c2e89442dc57c84a649ae877837f21eed3d9e7fb1bbe73bc879e9f7298d",
+      "expected": "29b833d7a0f536d57d20fc5f89ff05c04b12f215ba1f91af942134e6da5a797b"
+    },
+    "economics/coinbase-voluntary-removal": {
+      "request": "75342032bc1644bec7a3099d3ff1bc77542f56b4b13b4d56ce362adc24ac1d5f",
+      "expected": "b21edf17e0b5e6c120fe6badb55af9ea42958d7285dda6283a8c39a30d37be33"
+    },
+    "economics/mainnet-fdldf-valid": {
+      "request": "8e757bd5831dc9d53a941b1a0d2f58894e99aa16ec87c848cad9192e3501d80f",
+      "expected": "3aad60eeff8c9461ea16428bc096bd3adc49da85913997cb800275457a19d659"
+    },
+    "economics/mainnet-fdldf-omitted": {
+      "request": "b260b9c305b2495621dea502375ea02705a8d534e40465ac228d91f7cc04e32e",
+      "expected": "2e0e72dd88b3295c2a768987ef4ce1bdfb38bfb2d3febc13b2ec67f6ae2ffbff"
+    },
+    "economics/mainnet-fdldf-continuation": {
+      "request": "9959c301e13e1fb9cc2b753ece0c01f7080158ff7229f4da03ec81b00bec9ecd",
+      "expected": "3aad60eeff8c9461ea16428bc096bd3adc49da85913997cb800275457a19d659"
+    },
+    "economics/v5-coinbase-valid": {
+      "request": "4638ff5d2399df83afd4ff15d73a0ca75822dbce350b5ae613cec029cce5bb93",
+      "expected": "157943d78c08fcc6dee79cd075e1c9a46bdb2908d0c4c5e00663d9c3b900c516"
+    },
+    "economics/v5-coinbase-underclaim": {
+      "request": "b2ce0ea11d10d3892da8f37109d9bf82738e108339e1c66c9ecdbd85e76f6d48",
+      "expected": "3b1bca9ee9b562da6cde7f20fba4a1bc2603e84543fc6fca9991ed98e4fc7021"
+    },
+    "economics/v6-coinbase-valid": {
+      "request": "baa3bf987a3701236e1c89fbdf172c7142001c23dc93a0c388f54ad222783c2a",
+      "expected": "c174321aafb9f8e27e448940893c58e79dc3119a9f1cca9da542779d56f4364e"
+    },
+    "economics/v6-coinbase-underclaim": {
+      "request": "01b65944df24a9d4faaff7ab1b61705033aefde0d18e2ee361bc42d951966d89",
+      "expected": "b738e0ee430fdc7e4e217ebfd016438d6035822e5a97a9029d70d51801a78111"
+    },
+    "economics/configured-activation-coinbase": {
+      "request": "05d284fa3f16c7c167d048be275c9cbff0a2154c8a168520ee9a067528375ef4",
+      "expected": "6efb7db3e665dfbb9a6804f5055a207d65a39f70bb77019cb960aac78f6fd54a"
+    },
+    "economics/mixed-formats-valid": {
+      "request": "6ab2f204c32cd1f349405f741a7388d0d9704d44eafee18b2508ac2c0e229bbd",
+      "expected": "13d3074041b38e85bbdf926cd68fb85c7a7528876a98cb1f30533b121697e656"
+    },
+    "economics/mixed-formats-wrong-fee": {
+      "request": "a2e17c11c71994df04f619814030a88b2e8a2b4108db473a06159677414b959e",
+      "expected": "46f3df6d21519937f8c0bef48df4822eaa5fcdf6d91cc90ea3604d9c25d7a720"
+    },
+    "economics/mixed-formats-continuation": {
+      "request": "f57dbe8e108e32ace04446e0110adeae0bb7ea52fc0cc84735ef2d37e833e47b",
+      "expected": "13d3074041b38e85bbdf926cd68fb85c7a7528876a98cb1f30533b121697e656"
+    },
+    "economics/v5-gross-fee": {
+      "request": "c60cb4e3a5ede165c2a53cb5966adbbcab2098654964a1fd04c3a0679492da97",
+      "expected": "b94230b7e482ea2512ba4ce7e882aaae61b1a9c3814b772108a879c6677f53bf"
+    },
+    "economics/v6-gross-fee": {
+      "request": "fdcf99da5f4a099442b678489a4ff41bc39cea4b4db843fb84bdfd8785c444f9",
+      "expected": "db3f624072470ab752c1bbf1f3002a8d8e1f93870760344e81bce66320cd6fd1"
+    },
+    "economics/v7-gross-fee": {
+      "request": "0556e091af572575f0f4508c23a7fee07e3db77fafc211c1d5b92a62c3b90cdd",
+      "expected": "11548df490f91209ed49ececc12a35057f8503ff6fd1cb89471b7c7c3572fdd7"
+    },
+    "economics/negative-remaining": {
+      "request": "82bac6d02f4b24a735faffe177ac3f95e8d4d698b2b452045392851c7682553e",
+      "expected": "302fbe7ccfff7d6c6abf27a583e8200e822fa2558db64f86a4e86514d746c667"
+    },
+    "economics/codec-refusal": {
+      "request": "40fe4ee1bb3ebb59c648dd81485fbe8e985404d1313dc72127119490428c74fb",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "economics/after-codec": {
+      "request": "39cc536c0463179778609773861175bfda99ac1bb0a58cbb7f45277df54e6ce3",
+      "expected": "676698ad8edda1144ce748d1408ec3195aa88f3dfedf01a3b2e110f60d6ea1db"
+    },
+    "economics/earlier-profile-unsupported": {
+      "request": "5390e6022cd18d022cb01162ef7773455966660d29d13f4d24cf55dc2c731b7d",
+      "expected": "b390d3ad49b1337e2c7da11eeb5ab1b4c568f2e44e1071e35baf4bfdc01dc5e0"
+    },
+    "history/activation-reset": {
+      "request": "0a402ae68bb917479dde3c0e253beef8a69b678930c850fd828f74b063c8c53d",
+      "expected": "53c4b9e79f187a7a39cae8f0f06a8c3e554b6ba63274aae9848c20f39544a0d5"
+    },
+    "history/wrong-predecessor-root": {
+      "request": "5aaaa8e06f2350d9a3b9a96372604140e22d0231fc58b1bf620e4551e907a43b",
+      "expected": "9e0407f99418c3c9799ccda1ab8eeb2f595ef196ab73365f72cf66b679e4b11b"
+    },
+    "history/unlinked-then-mixed-continuation": {
+      "request": "28dde2ffd3382140e2bc21c5053ba503292ef0144bfa933df8cd02d0b1baf12e",
+      "expected": "8324ed850c1b44093bbd4bf86c9f356fd272ad543212ee5af64a850e7f6c0e11"
+    },
+    "shielded/sapling-positive": {
+      "request": "f42fd4c508e02dd44d7d6b9dc7a991776b4f7521be7ffe2492db8aa675c9075e",
+      "expected": "8d608a17565406d384a2f4c76817a70076218dab6cb6a94ec800e8048d2470a0"
+    },
+    "shielded/sapling-changed-message": {
+      "request": "7f6b59d4d6df0d980f6f2fc0b93d38a60487feb0abe81d7e3bc7f1535d2f8d5d",
+      "expected": "5d55dd542e7acc4a4b961d7016d3aeed36bfb87ad7df6974da6b3cb8f3853dcb"
+    },
+    "shielded/orchard-positive": {
+      "request": "4052af303a84c3850d94c6afaa1e061c4b9774b98ecc33d06fce7d17e9117d17",
+      "expected": "2b317e5b4b6c95d37c46504801d01ddc11fa13ca5bd3fd369721cb3bbe6a762d"
+    },
+    "shielded/orchard-changed-message": {
+      "request": "6642c48ac1518254b40c34ca8b3e59bf6f3b15bba1a5d54c8e0816620418d8fd",
+      "expected": "0cbfdd820d7956065e662b878db3ea27e80dd14b9836c4bd29155b426f117d72"
+    },
+    "shielded/ironwood-positive": {
+      "request": "77c977d81b770d65276f50483e745edb5ae30dacc8d950f88f1ca5a39a96572d",
+      "expected": "20c6be7d66f2558f9b61366c388f3c0cb739ff50062fade435b9e5d161d8ed37"
+    },
+    "shielded/ironwood-changed-message": {
+      "request": "3e73dda38b8abe58e1236bd607c7d425a267e011e1994b5c284be22579016e55",
+      "expected": "0e6e1b945cc80178ff92067b5efabcd23a3ac7ff5f39e915a632f99df2d5d1ee"
+    },
+    "shielded/unselected-revision": {
+      "request": "28b2f6504481aba04d9c99c624a2498872282d7c79d18aaa67dfb0a0aaf964dd",
+      "expected": "c76b0a4822f3fb6c9fba2d62d62fbe47f790d96bedc856144646c340da624901"
+    },
+    "shielded/ironwood-continuation": {
+      "request": "35b5feab0181554f8603b63521c91fe916400d7ef0b8614af3be62a6fca6e242",
+      "expected": "20c6be7d66f2558f9b61366c388f3c0cb739ff50062fade435b9e5d161d8ed37"
+    },
+    "state/mixed-typed-spends-and-creations": {
+      "request": "bd8ba3eaa082198376b8e1bef627791d7a02d3f84a39c2c5004bd2db4520d2a5",
+      "expected": "cc361eb25fcf7bf97f477fc8401f06bde5ff92ea8cbdf87836afe76bada0aa17"
+    },
+    "state/v6-spend-creation": {
+      "request": "ec364615f1266be9563dc234576a095dbd3d4e9bfb9e2488fc6fc11043003499",
+      "expected": "705b3be31bf2803e684ee4a2916c28d011410c81e4ab909495aafa7adacdd88c"
+    },
+    "state/v5-spend-creation": {
+      "request": "8b14a8517a775c38f52526ec7425f78ac13637de5f383f627c7334fa4eab35e2",
+      "expected": "0365b3e5c67034433d233968c33a4489bb2ee3e715e4bbf97546960a9e835aaf"
+    },
+    "state/v5-to-v6-residual": {
+      "request": "2fb9d1fbf90f6fe79e4a47f54fdd5c107fbad350c797cabe26635693fd2b34d7",
+      "expected": "0f74064b036e0fad8bfbea6a903f414eee84ed445b221d9dec388fa67e6ae165"
+    },
+    "state/v6-to-v7-residual": {
+      "request": "412bf44f8c147064ad277d60af955387c03ee87dc2227be9b0400f51ca155abf",
+      "expected": "bb256d7bc8f8b9c95e1065c8cb17b38ac613b3c36ae48ea0a02d7dab62aa0d8b"
+    },
+    "state/missing-supplied-coin": {
+      "request": "e4f81cfaacda6a17d96b3bfc1bd2cfe75b95c80083443ed5d4d131f5a7069051",
+      "expected": "020dce48cf049b77b83236204d5e544586983d6d96568375b9f1f54315e946cd"
+    },
+    "state/wrong-coin-kind": {
+      "request": "0d8667cb108d77bfc52f43fdb15727c27a3b57b53b8640687a8591e664a5db31",
+      "expected": "47f4afff3fd8433f63e06a169570d648308e30692093819afa8fa1e3e320f90c"
+    },
+    "state/chain-balance-refusal": {
+      "request": "02b088dc80bd79e4699bb87df1400fee928d918526dc837161b010a45f951e8f",
+      "expected": "2ee074dfc14d0122bb68e00a69d229f4666d8ef254496950742fd59fc08bde4b"
+    },
+    "state/codec-refusal": {
+      "request": "1129c501995a65a4d722b49339934c29b6f045a8a23cd2ab895306f4e2d741b2",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "state/ironwood-events-empty-tree": {
+      "request": "91353a4a07137385d4aa59bd3351853a589eaf0cc0417e34387cfb675a2e3251",
+      "expected": "d5015b6d3bfb2300c3fc53b5abe539d6e40bba81d753bb26ebf5d8c97fbcc5d6"
+    },
+    "state/ironwood-nsm-coordinate-deltas": {
+      "request": "9838fc5a92585ea468de9b048da7a7621eba9291fc0ca7c120fc6cc2dd3fa026",
+      "expected": "6a69f1df432a4d1f3dcd62dcc22ea3af3939ff1234384dcf003adc9096472c45"
+    },
+    "state/one-action-wrong-proof-length": {
+      "request": "51446aea9f9e137429c34c6ba94aa832fa189bb7c85d7110b3bddacb78c99644",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "state/ironwood-nonempty-parent": {
+      "request": "396bf6b02fb04cbf2b6ed2f9a63a467074607acdc4aac3fbb6cab539047a0df1",
+      "expected": "c1d805f8a525486e27db87cf6bfd3d459b504f9088ed805176177a17818ee161"
+    },
+    "state/healthy-after-refusal-coordinate-control": {
+      "request": "5b402d12f9c806263d2a648619c549fbcbcaa5c7a041abd026c030a7ee531ef7",
+      "expected": "903a3ea10d30f437a941f8a0d5191c5d2df2fefb9a91338266533d11334e9dac"
+    },
+    "transaction/v5-original-all-pools": {
+      "request": "2247079f6bc3986a25dc8fdcccc16b29a4c1724226dd3901fa65a952c01bac53",
+      "expected": "72aa93c7556bc714e2fa4457c40b7ac8916233c69aab405f411aa4618965797a"
+    },
+    "transaction/v5-changed-authorization": {
+      "request": "cb8d330d484de5b83bcdfc60835f17b7f90eedcc28a1b7266c9191e7e0f2b696",
+      "expected": "f19dd22577a712f800fed1198f80ddfcf4c9c2d373deea866538b7910351ad04"
+    },
+    "transaction/v5-truncated": {
+      "request": "ca2453e605ff0452846627b9c991d466b9b15c9f00dd92d50d472ab1d518c0a9",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transaction/v5-version-before-nu5": {
+      "request": "21117b65ff086161662a3165ca157d741728e0a288080fad5b74569fdac5ec40",
+      "expected": "710e0036e5a79d3dd6d7fbc5d1e5ae96609194dfca382512966af9b8e12ece94"
+    },
+    "transaction/v5-adjacent-branch": {
+      "request": "2414334aa8aa98fb1813940e450917bb21cb7fd1b5b3f3ebb54084708108bdbb",
+      "expected": "36ba6dd941493ee8a1f6705d7b81949bc1c7dcdd310e48216d4dd1d573956a2f"
+    },
+    "transaction/v5-bounded-prefix": {
+      "request": "c3574aae858af49a12bf749ecb95fc97e254390dc049e7797e7023fcc915f1dc",
+      "expected": "33017d91954903883e6af3125e5d573d4af26f5cd55705ddf800525d1a7a3152"
+    },
+    "transaction/v5-trailing-exact": {
+      "request": "33ebc8b7443129f6d571804768052c56d320747674763a1914ae2f4cba011f84",
+      "expected": "cb37282757466f63899892854ba69b527d7cf6cd0db256b1c86ef4abaa46a51e"
+    },
+    "transaction/v5-continuation": {
+      "request": "c0745604107747690f747a877bf4174b5f343bbb10a7027bcb7bea383f3b7806",
+      "expected": "72aa93c7556bc714e2fa4457c40b7ac8916233c69aab405f411aa4618965797a"
+    },
+    "transaction/v6-transparent-ordered": {
+      "request": "9cbd52d627c9b27d95f8b0bace953a935c6bbba86352cd05bbdd367c7ea743bd",
+      "expected": "e3449c025e3cd89b46dedea1458438dd5db042334311b386dde23a6a14c630b7"
+    },
+    "transaction/v6-changed-authorization": {
+      "request": "0a3a0197b1ff804500e5ec45b2cd44f4034452133e8640d6ccc584112db0ce69",
+      "expected": "360b96f58ae84e05b9a0f017b2f29ade852d225d3cf8f280ad55d5a85785854c"
+    },
+    "transaction/v6-changed-effect": {
+      "request": "c5bc3601478a94f23ae234bfe9c6c2062525849465f4d778911ef789fa467f33",
+      "expected": "1fa52680a3bda962b4591fc1ec99e98fd869e68bcbf3cf7802c895f22049f9d3"
+    },
+    "transaction/v6-original-sapling-reframed": {
+      "request": "9c9b10f9ad1ea69503bc81c3863d3153d1632c23f635c4ec47f92c49e07c1368",
+      "expected": "6e383933daedf5431e5ef1f3c9fa0414d7d39634eea81f227b21485f868df521"
+    },
+    "transaction/v6-before-activation": {
+      "request": "e589c3cf7e93168e79443d346ea7ed75f26a4e210c9bef63fa915abb4f813b4d",
+      "expected": "0b998172a4b617bba7e93e9c23ed94ff3e39d180c96d4ef5e2f8fba5ee5847c3"
+    },
+    "transaction/v6-adjacent-branch": {
+      "request": "5fd9a8b5a831aa5fc534144f2e0dd8470a92b91f1ae35f9b7ac91c38c2108934",
+      "expected": "346901562895f8af8f10525d727c6f7bb745536c9d022828b810161f82f8830a"
+    },
+    "transaction/v6-wire-preactivation-branch": {
+      "request": "574250bccf70b7cee45ee0393b0109a171ecae24a534363d567a30f83310f046",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transaction/v6-truncated": {
+      "request": "88601c8b5fae0485c165c0a5b9a764581bed182145a0b4b193e49742d88e637b",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transaction/v6-continuation": {
+      "request": "ba1ae52d280756a14c3c382cc33dce73d731bde838ebf690d0241797cffd6fc5",
+      "expected": "e3449c025e3cd89b46dedea1458438dd5db042334311b386dde23a6a14c630b7"
+    },
+    "transaction/configured-activation-coinbase": {
+      "request": "5488f83ee0dab400a693f0ffe516601dfd9326694ab7aefd1243a600c6b3a71b",
+      "expected": "404a4706bd77557c7ca4d8fc2479bda711f327df53b80bffa87631c099199cf4"
+    },
+    "transaction/v7-transparent-ordered": {
+      "request": "3165c18aa4c2a570b755ad310f5bd11dcc7b6dd2dee2e7f78998352780a33455",
+      "expected": "fd8bccf5592558b26dbcd9611a89738fe389d06cbcc431e98d8fc9fd9c3d76af"
+    },
+    "transaction/v7-pq-transparent-ordered": {
+      "request": "e17c29f0ae8e3de30f3aa443552f07b7046da23d441dba3e64aa2bc60ec08db4",
+      "expected": "43ee40fc65abb1b4e569f1e20d7262f0e794f7ed18bf3f218722f081f86158fc"
+    },
+    "transaction/v7-changed-authorization": {
+      "request": "e0ceb70aba739eeaf600e306d2d8f882274f9dfa7cd4bf5d943a3842e236abae",
+      "expected": "708a289f0910cd283821e1e124e5ae0daafa2ea969fee5f69d5c92463926b570"
+    },
+    "transaction/v7-changed-effect": {
+      "request": "2fef335cfc8772068fc328dfae2ac773ea1c487455257e2225f3fa5d26c45be8",
+      "expected": "ecc427f6e14cba1b21a7dab85602bfe5187d75dfe324366504314584c9a0c17d"
+    },
+    "transaction/v7-version-before-activation": {
+      "request": "8b7b6031f3f46c4679eaa6227b7831c19f9cbf0055eea7587ddba4ae914cd7a1",
+      "expected": "1c6f7748292b30d6a2f61655ce441f11382da0722c9d84def243ab001565a697"
+    },
+    "transaction/v7-wire-preactivation-branch": {
+      "request": "fd332f3aa43181b76642ef9da47bbfd0f1f787210db09f7808c4fb98f6e308be",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transaction/v7-truncated": {
+      "request": "d1d45b1192b5cb5eb3ebeed960ee214b3afaae3c434e54ff773c1684becb827c",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transaction/v7-bounded-prefix": {
+      "request": "12ec9380991e3add5326e19e2861abf21fc04aea906232a1aaf2a4a629310155",
+      "expected": "fd23dc79e0f8837d7bcdc45c7615e07a036a9284b52ba1a480c4951efe1d365f"
+    },
+    "transaction/v7-trailing-exact": {
+      "request": "a2fbebfaf375b30864fe53d65f1872e62accb2ca9d4add73ced1de9993500999",
+      "expected": "75aae786dbbd3dcb9d6b6bbf3069f569f3dd5d686aa29bea24ccbf9c9bea11cb"
+    },
+    "transaction/v7-empty-nonadmission": {
+      "request": "8fd79eeb27e8c2a115e79e25d3862e8433a55c95b7c223c0079ded171683a60c",
+      "expected": "7dae1327e6f84220280ad70a3fb00a4713c009884314f850da6ce0ad296ca9ec"
+    },
+    "transaction/v7-continuation": {
+      "request": "960eabdd94755b852533677e95166b709e37320fe107161bd4c81926eb83f758",
+      "expected": "fd8bccf5592558b26dbcd9611a89738fe389d06cbcc431e98d8fc9fd9c3d76af"
+    },
+    "transaction/v5-nu8-branch": {
+      "request": "c147ba564328b255e58ac60256914a552e388579fe91c4235009587728603093",
+      "expected": "39dcfa88e7796195b934c54abb80ba367a9c9f5417bab352b899e59e67ada0f3"
+    },
+    "transaction/v6-nu8-branch": {
+      "request": "fbc7d3796593c5a7dc7cebd6fe91051f52b94a5d65b9438deae093638b567a8c",
+      "expected": "0f4634f8c0e296623fc6ee566929c9fdb5a5dc2df7b68473089cef1b015de3e4"
+    },
+    "transparent/legacy_signed": {
+      "request": "d6fa9ea13a61f5bc8159cc3afadc605c43bcd540a2bc80b59cfa1f5fefd5a3bf",
+      "expected": "da0a9de7946b9a8ff78dbae0fce8eca9c0831e7f4e10f51e75c114f011d29bec"
+    },
+    "transparent/legacy_changed_coin": {
+      "request": "1513167084bc810abeecf0da964e32260a04a9cad69e3f50a9dd60ac6e978b48",
+      "expected": "8efc2d2ae907051a8c736af7f2d36207e27b95116b7b8dfaa5d1bf899f7e5b9c"
+    },
+    "transparent/legacy_first_site": {
+      "request": "0d2412fa12e72e1fa96f51867c443a719af505d25a2cd755aa87a4b2ce4a32a8",
+      "expected": "5c3f44ff8de066338d44408fb05b45cc4023cdcab049b9e9b05117fd6895744e"
+    },
+    "transparent/legacy_second_site": {
+      "request": "027bf29b9aa8e669c262ea9433a76a8960a9293b870f08861ea77cc6b2b2fd21",
+      "expected": "2e15355a1a67188532bb8f4a54182e8a0a389d9ab854fe0daa9e21cfc6d05a12"
+    },
+    "transparent/pq_signed": {
+      "request": "5aa050417d13d6245c60d0a30ef764d9d0d6d58d9d039e702dfe1f486bf52d58",
+      "expected": "9241f5fcf8f1bbd10e57f45597fb3f56999ce68377aa5d3c35f7a4b5d2cf5350"
+    },
+    "transparent/pq_changed_context": {
+      "request": "28da2555df4ea3e882c2a3ff0343ce107217c1d3e7fb704c3e3321f5b114e477",
+      "expected": "35abf12c170a3b5173d2502f247dddcba86474ca888bd87ac0f9e8fcd3e13674"
+    },
+    "transparent/wrong_outpoint": {
+      "request": "dd841874b3c9fc47b1960cad69018c5dd1f8d475b21413c9cca4b63e3ed292f1",
+      "expected": "8970be9fbb0168f039acd85041619be8c5951286dbefbb1dea98408bdeb49554"
+    },
+    "transparent/unsupported_shielded": {
+      "request": "c1e64a27712136c276c1df0c141763953c90cb5803589e0372107fe9cc8b6204",
+      "expected": "cf372957c84bfb1e30140438ce93720e56af0c03863df8cb56bf4b114b878020"
+    },
+    "transparent/refused_codec": {
+      "request": "fa49df6c4aa7c81a686e678e11a36811cfb91d5a87e3b061fa7a067b555c372d",
+      "expected": "2cc17f0e1490312bb335a683622cae3b18fbd95b144e7074b72d021eed3aa608"
+    },
+    "transparent/healthy_after_refusal": {
+      "request": "7e6c1702ebf6b5ed0a2cef8ceebb6c1873ffa376856e1f6a38123ec0f6f4e484",
+      "expected": "9241f5fcf8f1bbd10e57f45597fb3f56999ce68377aa5d3c35f7a4b5d2cf5350"
+    }
+  }
+}

@@ -185,7 +185,10 @@ def _discrepancy_line(entry: dict) -> str:
         if not catalog.is_external_issue(target):
             target = quote(Path(os.path.relpath(ROOT / target, DOC.parent)).as_posix())
         label = f"[{label}]({target})"
-    return f"- {label}: {entry['rationale']}"
+    review = entry["review"]
+    return (f"- {label}: {entry['rationale']} "
+            f"[{review['classification']} · {review['checked']}](../decisions/modern-review.json). "
+            f"{review['condition']}")
 
 
 def render_docs(model: dict, report: Path | None) -> str:
@@ -304,7 +307,7 @@ def main() -> int:
     query_output.add_argument("--graph", action="store_true")
     query_output.add_argument("--semantics", action="store_true", help="show scoped semantic definitions, refinements, evidence, and gaps")
     verify = sub.add_parser("verify", help="check the contract and run selected actual bounded native/oracle work")
-    verify.add_argument("--suite", required=True, choices=("bounded", "integration"))
+    verify.add_argument("--suite", required=True, choices=("bounded", "integration", "modern"))
     verify.add_argument("--profile")
     common_native(verify)
     adversarial = sub.add_parser("adversarial", help="execute isolated historical semantic experiments")
@@ -349,6 +352,12 @@ def main() -> int:
             return 0
         config_inputs = offline_config.check(ROOT)
         model = {**catalog.load(ROOT), "configuration_inputs": config_inputs}
+        if args.command == "verify" and args.suite == "modern":
+            if args.profile or args.inputs or args.source_archives or not args.run_dir:
+                parser.error("modern requires --run-dir and uses only the separately pinned component inputs")
+            import modern_conformance
+            modern_conformance.run(ROOT, fresh_dir(args.run_dir), model, args.expected_contract_digest)
+            return 0
         if args.command == "query":
             result = catalog.graph(model) if args.graph else catalog.view(model, domain=args.domain, upgrade=args.upgrade,
                                                                          source=args.source, obligation=args.obligation,
